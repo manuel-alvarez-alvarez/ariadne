@@ -1,4 +1,4 @@
-//! A session's trajectory: its events folded into typed turns (040).
+//! A session's trajectory: its events folded into typed turns (trajectory).
 //!
 //! `GET /v1/sessions/{id}/trajectory` answers a [`TrajectorySnapshotDto`],
 //! and `/trajectory/stream` opens on one and follows it with
@@ -460,7 +460,7 @@ pub struct MessageStepDto {
     pub turn_id: String,
     pub lane: String,
     pub created_at: String,
-    /// The place of the step in its turn (040, rule 59).
+    /// The place of the step in its turn (trajectory, "Place of a step").
     #[serde(default)]
     pub place: Option<u64>,
     pub content: Vec<ContentBlockDto>,
@@ -468,8 +468,9 @@ pub struct MessageStepDto {
     pub streaming: bool,
     /// The ACP `messageId`, where the agent sent one.
     pub message_id: Option<String>,
-    /// `console` for a message the user sent into the running turn (021,
-    /// rule 28). None for the agent's own text.
+    /// `console` for a message the user sent into the running turn
+    /// (acp-runtime, "Store of a steered message"). None for the agent's own
+    /// text.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<String>,
 }
@@ -481,7 +482,7 @@ pub struct ThoughtStepDto {
     pub turn_id: String,
     pub lane: String,
     pub created_at: String,
-    /// The place of the step in its turn (040, rule 59).
+    /// The place of the step in its turn (trajectory, "Place of a step").
     #[serde(default)]
     pub place: Option<u64>,
     pub content: Vec<ContentBlockDto>,
@@ -494,7 +495,7 @@ pub struct ToolCallStepDto {
     pub turn_id: String,
     pub lane: String,
     pub created_at: String,
-    /// The place of the step in its turn (040, rule 59).
+    /// The place of the step in its turn (trajectory, "Place of a step").
     #[serde(default)]
     pub place: Option<u64>,
     pub tool_call_id: String,
@@ -549,7 +550,7 @@ pub struct PermissionStepDto {
     pub turn_id: String,
     pub lane: String,
     pub created_at: String,
-    /// The place of the step in its turn (040, rule 59).
+    /// The place of the step in its turn (trajectory, "Place of a step").
     #[serde(default)]
     pub place: Option<u64>,
     pub tool_call_id: String,
@@ -604,14 +605,14 @@ pub struct SubagentRefDto {
     pub title: String,
 }
 
-/// A question the agent asked through an ACP form elicitation (021).
+/// A question the agent asked through an ACP form elicitation (acp-runtime).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
 pub struct QuestionStepDto {
     pub id: String,
     pub turn_id: String,
     pub lane: String,
     pub created_at: String,
-    /// The place of the step in its turn (040, rule 59).
+    /// The place of the step in its turn (trajectory, "Place of a step").
     #[serde(default)]
     pub place: Option<u64>,
     pub request_id: String,
@@ -658,7 +659,7 @@ pub struct NoteStepDto {
     pub turn_id: String,
     pub lane: String,
     pub created_at: String,
-    /// The place of the step in its turn (040, rule 59).
+    /// The place of the step in its turn (trajectory, "Place of a step").
     #[serde(default)]
     pub place: Option<u64>,
     /// The kind of the event the note is about.
@@ -680,11 +681,12 @@ pub struct ErrorStepDto {
     pub turn_id: String,
     pub lane: String,
     pub created_at: String,
-    /// The place of the step in its turn (040, rule 59).
+    /// The place of the step in its turn (trajectory, "Place of a step").
     #[serde(default)]
     pub place: Option<u64>,
     pub text: String,
-    /// The advisory diagnosis of the error (024), once one arrived.
+    /// The advisory diagnosis of the error (advisory-failure-diagnosis), once
+    /// one arrived.
     pub diagnosis: Option<String>,
 }
 
@@ -695,7 +697,7 @@ pub struct SubagentStepDto {
     pub turn_id: String,
     pub lane: String,
     pub created_at: String,
-    /// The place of the step in its turn (040, rule 59).
+    /// The place of the step in its turn (trajectory, "Place of a step").
     #[serde(default)]
     pub place: Option<u64>,
     pub subagent_id: String,
@@ -716,7 +718,7 @@ pub struct CompactionStepDto {
     pub turn_id: String,
     pub lane: String,
     pub created_at: String,
-    /// The place of the step in its turn (040, rule 59).
+    /// The place of the step in its turn (trajectory, "Place of a step").
     #[serde(default)]
     pub place: Option<u64>,
     pub compaction_id: String,

@@ -1,6 +1,7 @@
-//! The images and files of a draft (008, rule 75): the `@` completion of the
-//! paths of the session, the image path that a paste or `ctrl-v` attaches,
-//! and the list of attachments above the input box.
+//! The images and files of a draft (sessions-terminals-and-logs, "Attachments
+//! from attach"): the `@` completion of the paths of the session, the image
+//! path that a paste or `ctrl-v` attaches, and the list of attachments above
+//! the input box.
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::text::{Line, Span};

@@ -365,7 +365,8 @@ async fn disabled_auto_switch_stays_exhausted() {
 }
 
 /// A rank stored before the selection does not make a model of a gateway a
-/// target: its rank is always `local` (011 rule 16a).
+/// target: its rank is always `local` (models-effort-and-pins, "Fixed rank of a
+/// gateway row").
 #[tokio::test]
 async fn an_exhausted_model_never_switches_to_a_model_of_a_gateway() {
     let world = world(codex_error(), true, &["claude-acp"]).await;
@@ -403,7 +404,8 @@ async fn an_exhausted_model_never_switches_to_a_model_of_a_gateway() {
 }
 
 /// An unranked model has no model to switch to, so the exhausted task fails
-/// and waits for an automatic retry (009 rule 50).
+/// and waits for an automatic retry (scheduler-attention-and-watchdogs,
+/// "Automatic retry").
 #[tokio::test]
 async fn an_exhausted_task_with_no_switch_left_fails_and_is_retried_later() {
     let world = world(codex_error(), true, &["other"]).await;
@@ -591,7 +593,8 @@ async fn an_in_place_switch_does_not_return_to_the_exhausted_model() {
 }
 
 /// The switch of an exhausted task agent to another agent starts a process,
-/// so it waits for the hold of the host as any other start does (009, rule 53).
+/// so it waits for the hold of the host as any other start does
+/// (scheduler-attention-and-watchdogs, "Starts that are paced").
 #[tokio::test]
 async fn the_switch_of_an_exhausted_agent_waits_for_the_hold() {
     use crate::agent_starts::{CALM, sample};

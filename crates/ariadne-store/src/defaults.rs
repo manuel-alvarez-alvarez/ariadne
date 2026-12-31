@@ -61,20 +61,20 @@ pub struct BuiltinSkill {
 /// the launcher loads this skill for every orchestrator session.
 pub const ORCHESTRATION_SKILL: &str = "orchestration";
 
-/// The skill that keeps an open request moving (026, 030): the `pr` column
-/// of `develop-review-pr` stages it, and its agent keeps the request until a
-/// human merges or closes it. Its seat is a fact of the name, as the
-/// orchestrator's is.
+/// The skill that keeps an open request moving (pull-requests, workflows): the
+/// `pr` column of `develop-review-pr` stages it, and its agent keeps the
+/// request until a human merges or closes it. Its seat is a fact of the name,
+/// as the orchestrator's is.
 pub const PR_BABYSIT_SKILL: &str = "pr-babysit";
 
-/// The skill of a reviewer pull request session (029): the daemon loads it
-/// for every session it starts on an open request that asks for the user's
-/// review. Its seat is a fact of the name, as `pr-babysit`'s is.
+/// The skill of a reviewer pull request session (reviewing-a-request): the
+/// daemon loads it for every session it starts on an open request that asks for
+/// the user's review. Its seat is a fact of the name, as `pr-babysit`'s is.
 pub const PR_REVIEWER_SKILL: &str = "pr-reviewer";
 
-/// The skill of an explainer session (044): the daemon loads it for every
-/// explanation of a change. Its seat is a fact of the name, and nothing is
-/// staffed on it.
+/// The skill of an explainer session (explanations): the daemon loads it for
+/// every explanation of a change. Its seat is a fact of the name, and nothing
+/// is staffed on it.
 pub const EXPLAINER_SKILL: &str = "explainer";
 
 /// The skills a fresh database is seeded with, grouped by what they are for:
@@ -169,7 +169,9 @@ pub fn default_skill_document(name: &str) -> Option<&'static str> {
 }
 
 /// What Ariadne adds for one shipped skill in one seat: the tools and the
-/// calls that skill's plain words stand for there (006 rule 21).
+/// calls that skill's plain words stand for there
+/// (prompts-and-simplified-technical-english, "Supplement of a skill and a
+/// seat").
 ///
 /// A shipped skill names no Ariadne word, so the one document reads the same
 /// in any harness. What it means in Ariadne is this text, compiled in from
@@ -262,14 +264,16 @@ pub const DEFAULT_WORKFLOW: &str = "develop-review-merge";
 /// The workflow that lands a task by a request a human merges or closes.
 pub const PULL_REQUEST_WORKFLOW: &str = "develop-review-pr";
 
-/// The name a review task (029) records as its workflow. No workflow of the
-/// catalog has it: the task's one column is [`pr_operation_step`], fixed by
-/// Ariadne, and a workflow of the user's own cannot take the name.
+/// The name a review task (reviewing-a-request) records as its workflow. No
+/// workflow of the catalog has it: the task's one column is
+/// [`pr_operation_step`], fixed by Ariadne, and a workflow of the user's own
+/// cannot take the name.
 pub(crate) const PR_REVIEW_WORKFLOW: &str = "pr-review";
 
-/// The name a babysit task (032) records as its workflow. No workflow of the
-/// catalog has it: the task's one column is [`pr_operation_step`], fixed by
-/// Ariadne, and a workflow of the user's own cannot take the name.
+/// The name a babysit task (babysitting-a-request-by-hand) records as its
+/// workflow. No workflow of the catalog has it: the task's one column is
+/// [`pr_operation_step`], fixed by Ariadne, and a workflow of the user's own
+/// cannot take the name.
 pub(crate) const PR_BABYSIT_WORKFLOW: &str = "pr-babysit";
 
 /// The name an operation's task records as its workflow.
@@ -285,9 +289,10 @@ pub(crate) fn is_pr_operation_workflow(name: &str) -> bool {
     name == PR_REVIEW_WORKFLOW || name == PR_BABYSIT_WORKFLOW
 }
 
-/// The one column of an operation's task (029, 032). Ariadne fixes it: the
-/// column loads the operation's own skill, allows the balanced, frontier and
-/// flagship ranks, and waits for the request to merge or close.
+/// The one column of an operation's task (reviewing-a-request,
+/// babysitting-a-request-by-hand). Ariadne fixes it: the column loads the
+/// operation's own skill, allows the balanced, frontier and flagship ranks, and
+/// waits for the request to merge or close.
 pub fn pr_operation_step(
     operation: ariadne_core::workflow::PrOperation,
 ) -> ariadne_core::workflow::WorkflowStep {
@@ -385,9 +390,10 @@ pub fn skill_text(document: &str) -> String {
 ///
 /// It says what the seat owes and nothing about the work itself: what an
 /// agent can do comes from the skills it loads, so this text is Ariadne's own
-/// and no row overrides it. A pull request reviewer (029) has a seat text of
-/// its own, [`pull_request_system_prompt`], and so does a request's keeper
-/// (032), [`pull_request_keeper_system_prompt`]. An explainer (044) has its
+/// and no row overrides it. A pull request reviewer (reviewing-a-request) has a
+/// seat text of its own, [`pull_request_system_prompt`], and so does a
+/// request's keeper (babysitting-a-request-by-hand),
+/// [`pull_request_keeper_system_prompt`]. An explainer (explanations) has its
 /// own.
 pub fn default_system_prompt(seat: Seat) -> &'static str {
     match seat {
@@ -413,10 +419,11 @@ pub fn default_prompt_text(kind: PromptKind) -> &'static str {
     }
 }
 
-/// The system prompt of a session that reviews a request (029): what the
-/// seat owes, as [`default_system_prompt`] says it for the task seats. The
-/// work itself is the [`PR_REVIEWER_SKILL`] document. The user can ask for
-/// a review regardless of authorship or GitHub review assignment (029).
+/// The system prompt of a session that reviews a request (reviewing-a-request):
+/// what the seat owes, as [`default_system_prompt`] says it for the task seats.
+/// The work itself is the [`PR_REVIEWER_SKILL`] document. The user can ask for
+/// a review regardless of authorship or GitHub review assignment
+/// (reviewing-a-request).
 pub fn pull_request_system_prompt() -> &'static str {
     PULL_REQUEST_REVIEW_SYSTEM_PROMPT
 }
@@ -429,8 +436,8 @@ pub fn pull_request_briefing_prompt() -> &'static str {
 
 /// The prompt the daemon wakes a session with when a request has news: one
 /// line per thing it has not been told yet, rendered by `forge::news`. The
-/// session is the review session of a request (029), or the agent of the
-/// `pr` column of the task that opened it (030).
+/// session is the review session of a request (reviewing-a-request), or the
+/// agent of the `pr` column of the task that opened it (workflows).
 pub fn pull_request_news_prompt() -> &'static str {
     PULL_REQUEST_NEWS
 }
@@ -451,9 +458,10 @@ pub const PULL_REQUEST_PLACEHOLDERS: [&str; 9] = [
 ];
 
 /// The system prompt of a session that keeps a request asked for by hand
-/// (032): what the seat owes, as [`default_system_prompt`]
-/// says it for the task seats. The work itself is the [`PR_BABYSIT_SKILL`]
-/// document, the same one the `pr` column of a task stages (030).
+/// (babysitting-a-request-by-hand): what the seat owes, as
+/// [`default_system_prompt`] says it for the task seats. The work itself is the
+/// [`PR_BABYSIT_SKILL`] document, the same one the `pr` column of a task stages
+/// (workflows).
 pub fn pull_request_keeper_system_prompt() -> &'static str {
     PULL_REQUEST_KEEPER_SYSTEM_PROMPT
 }
@@ -477,7 +485,7 @@ pub const PULL_REQUEST_KEEPER_PLACEHOLDERS: [&str; 7] = [
     "push_command",
 ];
 
-/// The briefing an explainer session starts on (044): the change it
+/// The briefing an explainer session starts on (explanations): the change it
 /// explains, and the end of its turn.
 pub fn explainer_briefing_prompt() -> &'static str {
     EXPLAINER_BRIEFING
@@ -498,13 +506,15 @@ pub const EXPLAINER_PLACEHOLDERS: [&str; 5] =
 /// Ariadne's own like the agent's. The skill names no Ariadne word: the
 /// tool of each step, `write_plan` among them, the form of the plan document
 /// and the model rules are
-/// the skill's orchestrator supplement (006 rule 21).
+/// the skill's orchestrator supplement
+/// (prompts-and-simplified-technical-english, "Supplement of a skill and a
+/// seat").
 ///
 /// What is owed is what no skill edit is allowed to take away: the plan is
 /// made *with* the user — the orchestrator is the one seat that talks to
 /// them — it writes no code, and a point it cannot settle goes to the user
-/// rather than being decided alone. How to ask is the session rules' (013),
-/// which every seat reads, so this text names no tool.
+/// rather than being decided alone. How to ask is the session rules'
+/// (mcp-tool-surface), which every seat reads, so this text names no tool.
 const ORCHESTRATOR_SYSTEM_PROMPT: &str = r#"Never write code. Plan the goal with the user. Decide no open point alone. Ask the user before you agree to a spec. A stage is a column. Your instructions are the briefing."#;
 
 /// The one task seat text: what the agent of a column owes, whatever the
@@ -514,8 +524,9 @@ const ORCHESTRATOR_SYSTEM_PROMPT: &str = r#"Never write code. Plan the goal with
 /// is the session rules'. The stop rule is here too, and nowhere else: a
 /// column's skill can tell an agent how to fix one thing, never how long to
 /// keep trying it. Its last line binds the plain words a shipped skill uses
-/// to the Ariadne words they stand for (006 rule 21), so no skill names the
-/// orchestrator, a column or a step call.
+/// to the Ariadne words they stand for
+/// (prompts-and-simplified-technical-english, "Plain words of a shipped
+/// skill"), so no skill names the orchestrator, a column or a step call.
 const AGENT_SYSTEM_PROMPT: &str = r#"Work only in the task's worktree, on its branch. Do only the work of your current column. Read its skills first.
 - Call `complete_step` when your work is done, to send the report and pass the work.
 - Call `fail_step` when the previous column must fix something, to return the work.
@@ -554,13 +565,13 @@ const STEP_RETURN: &str = "Resume \"{task_title}\" at {step_title}. {direction}\
 /// turn spent on nothing the task needed.
 const AGENT_RESUME: &str = "Not a new request: continue \"{task_title}\" at {step_title}. Check if the work is done. Make the call that ends the column, or go on. Write no reply about this nudge.";
 
-/// Seat text of a reviewer pull request session (029): what the seat owes,
-/// and nothing a layer it already reads says. How to review is the skill's,
-/// and the skills header tells every seat to read it; when the turn ends is
-/// the briefing's and the news prompt's, which each end on it.
+/// Seat text of a reviewer pull request session (reviewing-a-request): what the
+/// seat owes, and nothing a layer it already reads says. How to review is the
+/// skill's, and the skills header tells every seat to read it; when the turn
+/// ends is the briefing's and the news prompt's, which each end on it.
 const PULL_REQUEST_REVIEW_SYSTEM_PROMPT: &str = r#"You review one open pull or merge request that the user explicitly asks Ariadne to review. The author can be the user, another person or a bot. The user needs no GitHub review assignment. The request can be a draft. Work only in your worktree, detached at the head of the request. Commit nothing and push nothing."#;
 
-/// Initial briefing of a reviewer pull request session (029).
+/// Initial briefing of a reviewer pull request session (reviewing-a-request).
 const PULL_REQUEST_REVIEW_BRIEFING: &str = r#"# Review pull request: {title}
 
 {url}
@@ -580,11 +591,13 @@ const PULL_REQUEST_NEWS: &str = r#"News on "{title}":
 
 Handle each item. Then end your turn."#;
 
-/// Seat text of a session that keeps a request asked for by hand (032).
+/// Seat text of a session that keeps a request asked for by hand
+/// (babysitting-a-request-by-hand).
 const PULL_REQUEST_KEEPER_SYSTEM_PROMPT: &str = r#"You keep one open request the user asked you to keep. Work only in your worktree, on its branch. When the request needs a fix, commit it and push it with the briefing's push command. Ariadne ends this session when the request merges or closes."#;
 
-/// Initial briefing of a keeper session (032): the request, the worktree and
-/// branch it works on, and the command that pushes a fix to the request.
+/// Initial briefing of a keeper session (babysitting-a-request-by-hand): the
+/// request, the worktree and branch it works on, and the command that pushes a
+/// fix to the request.
 const PULL_REQUEST_KEEPER_BRIEFING: &str = r#"# Keep pull request: {title}
 
 {url}
@@ -597,12 +610,12 @@ const PULL_REQUEST_KEEPER_BRIEFING: &str = r#"# Keep pull request: {title}
 
 Keep this request. End your turn."#;
 
-/// Seat text of the session that explains one change (044): what no skill
-/// says. How to read and explain is the [`EXPLAINER_SKILL`] document.
+/// Seat text of the session that explains one change (explanations): what no
+/// skill says. How to read and explain is the [`EXPLAINER_SKILL`] document.
 const EXPLAINER_SYSTEM_PROMPT: &str =
     r#"You explain one change that the user picked. Ariadne ends this session after you submit."#;
 
-/// Initial briefing of an explainer session (044).
+/// Initial briefing of an explainer session (explanations).
 const EXPLAINER_BRIEFING: &str = r#"# Explain this change: {title}
 
 {about}
@@ -618,8 +631,8 @@ Explain this change. Then end your turn."#;
 /// every column, and the repositories it works in.
 ///
 /// No numbers. How many tasks a goal takes is what the conversation with the
-/// user settles (003), and a cap written down before that conversation could
-/// only be a guess the orchestrator then has to plan around.
+/// user settles (planning-a-goal), and a cap written down before that
+/// conversation could only be a guess the orchestrator then has to plan around.
 ///
 /// The workflow is settled before planning starts — at the goal, not asked
 /// task by task — so it is read here rather than asked for. Its columns are
@@ -688,8 +701,8 @@ const INCOMING_MESSAGE: &str = r#"Message from {from}:
 If the message asks a question, answer it{answer_to}. Then go on with your work."#;
 
 /// What the orchestrator is told when an exhausted agent moved to another
-/// model on its own (021): the column, the task, both models, and that the
-/// user hears of it. Rendered by the scheduler that made the switch.
+/// model on its own (acp-runtime): the column, the task, both models, and that
+/// the user hears of it. Rendered by the scheduler that made the switch.
 const EXHAUSTED_SWITCH_NOTICE: &str = r#"The {column} agent of "{task_title}" moved from {old} to {new}. The old model ran out. Tell the user."#;
 
 /// The notice an orchestrator is sent when the scheduler moved an exhausted
@@ -699,8 +712,8 @@ pub fn exhausted_switch_notice() -> &'static str {
 }
 
 /// What the daemon's next prompt starts with after a turn ended cancelled
-/// (021). A cancel answers every open permission request `cancelled`, and an
-/// agent reads that as the user refusing the call.
+/// (acp-runtime). A cancel answers every open permission request `cancelled`,
+/// and an agent reads that as the user refusing the call.
 const CANCELLED_TURN_NOTE: &str = "Your last turn was cancelled. The cancel stopped its open tool calls. Nobody refused them. Do the work that this turn asks for.";
 
 /// The note the first daemon prompt after a cancelled turn starts with.
@@ -946,10 +959,13 @@ pub(crate) mod tests {
         const KIND_TOTAL: usize = 1500;
         // Every seat text, every kind and the three pull request texts. It
         // rose from 3400 to 3600 with the agent seat text, for the line that
-        // binds the plain words of a shipped skill (006 rule 21), and to 3800 with
-        // the turn-end rule and the field names of the step calls (006 rule 3).
-        // It rose to 4450 with the two texts of the explainer (044), and came
-        // down to 4150 when the `explainer` skill took their rules.
+        // binds the plain words of a shipped skill
+        // (prompts-and-simplified-technical-english, "Plain words of a shipped
+        // skill"), and to 3800 with the turn-end rule and the field names of
+        // the step calls (prompts-and-simplified-technical-english, "Agent seat
+        // text"). It rose to 4450 with the two texts of the explainer
+        // (explanations), and came down to 4150 when the `explainer` skill took
+        // their rules.
         const GRAND_TOTAL: usize = 4150;
 
         // A cap per seat. The orchestrator's carried its playbook up to
@@ -957,12 +973,13 @@ pub(crate) mod tests {
         // what is left to the seat text it is. The agent's seven steps fit in
         // 750, and the pull request reviewer's and keeper's one paragraph
         // each in 400. The agent's rose to 950 for the line that binds the
-        // plain words of a shipped skill to Ariadne (006 rule 21): that line
-        // is what lets `code-review` and `architecture-review` drop every
-        // Ariadne word, so it is paid once per seat rather than per skill. It rose
-        // to 1000 for the turn-end rule and the `reason` and `body` field
-        // names: a model that guesses a field or ends a turn with no call
-        // stalls the task or burns a refused call.
+        // plain words of a shipped skill to Ariadne
+        // (prompts-and-simplified-technical-english, "Plain words of a shipped
+        // skill"): that line is what lets `code-review` and
+        // `architecture-review` drop every Ariadne word, so it is paid once per
+        // seat rather than per skill. It rose to 1000 for the turn-end rule and
+        // the `reason` and `body` field names: a model that guesses a field or
+        // ends a turn with no call stalls the task or burns a refused call.
         let system_cap = |seat: Seat| match seat {
             Seat::Agent => 1000,
             Seat::Orchestrator => 200,
@@ -1031,7 +1048,8 @@ pub(crate) mod tests {
         );
     }
 
-    /// A cap per supplement, and one over them all (006 rule 21).
+    /// A cap per supplement, and one over them all
+    /// (prompts-and-simplified-technical-english, "Size caps of supplements").
     ///
     /// A supplement rides in the system prompt beside its seat text, so a
     /// session pays for it on the first turn and after every model switch,
@@ -1063,14 +1081,14 @@ pub(crate) mod tests {
     /// supplement is 2,800: the tool of each playbook step, from
     /// `list_hosts` to `complete_goal`, the model rules, which name the
     /// column ranks, `local` and the ACP agents, and 950 for the form of the
-    /// plan document (046), which the orchestrator writes from this text alone. The skill dropped all of it
-    /// to name no Ariadne word. The explainer seat's `explainer` supplement is 180: the
-    /// call that reads the diff with its two filters, and the call that
-    /// submits. The total is 7,030, the nine caps with a sentence of
-    /// room: it rose from 3,750 by 1,850 and 950 for the orchestrator, 50 for the reviewer's retry rule, 100 for
-    /// the diff filters and 180 for the explainer.
-    /// A new pair needs a cap of its own here, argued the same way, and the
-    /// total holds them all.
+    /// plan document (plan-documents), which the orchestrator writes from this
+    /// text alone. The skill dropped all of it to name no Ariadne word. The
+    /// explainer seat's `explainer` supplement is 180: the call that reads the
+    /// diff with its two filters, and the call that submits. The total is
+    /// 7,030, the nine caps with a sentence of room: it rose from 3,750 by
+    /// 1,850 and 950 for the orchestrator, 50 for the reviewer's retry rule,
+    /// 100 for the diff filters and 180 for the explainer. A new pair needs a
+    /// cap of its own here, argued the same way, and the total holds them all.
     #[test]
     fn supplement_size_caps_hold() {
         const TOTAL: usize = 7_030;
@@ -1109,7 +1127,8 @@ pub(crate) mod tests {
     }
 
     /// A supplement is looked up by the skill and the seat, and a pair with
-    /// none gives nothing (006 rule 21).
+    /// none gives nothing (prompts-and-simplified-technical-english, "Pair with
+    /// no supplement").
     #[test]
     fn a_supplement_is_picked_by_its_skill_and_its_seat() {
         let agent = skill_supplement("code-review", Seat::Agent).unwrap();
@@ -1358,7 +1377,8 @@ pub(crate) mod tests {
 
     /// Every text this ticket gave word for word is the text that ships: the
     /// five seat texts, the end of the keeper briefing, the explainer briefing, the last line of a step briefing, an incoming message,
-    /// the end of a goal attention and the switch notice (006).
+    /// the end of a goal attention and the switch notice
+    /// (prompts-and-simplified-technical-english).
     #[test]
     fn the_agreed_texts_ship_word_for_word() {
         assert_eq!(
@@ -1489,7 +1509,9 @@ pub(crate) mod tests {
     /// hosts, the skills, the models, the plan document, the tasks after its
     /// approval, the posts, the failed tasks and the end of the goal. The skill names no
     /// tool, so the orchestrator seat's `orchestration` supplement holds
-    /// these in this order, and the seat text holds none (006 rule 21).
+    /// these in this order, and the seat text holds none
+    /// (prompts-and-simplified-technical-english, "Calls of the orchestration
+    /// phases").
     pub(crate) const PLAYBOOK_CALLS: [&str; 10] = [
         "Call `list_hosts` once for the goal.",
         "Call `list_skills` once for the goal.",
@@ -1540,9 +1562,10 @@ pub(crate) mod tests {
     /// The orchestrator ends its turn after a plan with no problems, reads a task
     /// with `get_task` before it posts to its agent or moves it, takes each
     /// question an agent sends for the user to the user, posts the answer
-    /// back, and asks the user before it agrees to an agent's spec (006
-    /// rule 5). The spec rule is the seat's to owe, and the rest are calls,
-    /// so they are the supplement's.
+    /// back, and asks the user before it agrees to an agent's spec
+    /// (prompts-and-simplified-technical-english, "Owner of asking the user").
+    /// The spec rule is the seat's to owe, and the rest are calls, so they are
+    /// the supplement's.
     #[test]
     fn the_orchestrator_relays_an_agents_question_and_asks_before_it_agrees_to_a_spec() {
         let seat = default_system_prompt(Seat::Orchestrator);
@@ -1596,11 +1619,12 @@ pub(crate) mod tests {
         }
     }
 
-    /// The plan document is the one way to plan (046): the supplement names
-    /// the call that reads it and the one that writes it, and no text names
-    /// a call that starts a plan, since only the user's approval does. The
-    /// skill names no tool, so it writes the document in plain words (006
-    /// rule 21).
+    /// The plan document is the one way to plan (plan-documents): the
+    /// supplement names the call that reads it and the one that writes it, and
+    /// no text names a call that starts a plan, since only the user's approval
+    /// does. The skill names no tool, so it writes the document in plain words
+    /// (prompts-and-simplified-technical-english, "Plain words of a shipped
+    /// skill").
     #[test]
     fn the_orchestrator_is_briefed_with_the_plan_document_and_no_other_plan_call() {
         let supplement = skill_supplement(ORCHESTRATION_SKILL, Seat::Orchestrator).unwrap();
@@ -1629,8 +1653,8 @@ pub(crate) mod tests {
     }
 
     /// The form of the plan document in the supplement is the form that the
-    /// check of a save takes (046): the form with its placeholders filled in
-    /// parses with no problem, and each field of it reaches the task.
+    /// check of a save takes (plan-documents): the form with its placeholders
+    /// filled in parses with no problem, and each field of it reaches the task.
     #[test]
     fn the_form_of_the_plan_document_in_the_supplement_parses() {
         let supplement = skill_supplement(ORCHESTRATION_SKILL, Seat::Orchestrator).unwrap();
@@ -1714,7 +1738,8 @@ pub(crate) mod tests {
 
     /// The orchestrator is told that it plans in plan mode, that the
     /// Ariadne tools are permitted there, that the user's approval ends it, and
-    /// not to call `ExitPlanMode` (003 rule 18).
+    /// not to call `ExitPlanMode` (planning-a-goal, "Plan mode text of the
+    /// briefing").
     #[test]
     fn the_orchestrator_briefing_explains_plan_mode() {
         let briefing = default_prompt_text(PromptKind::OrchestratorBriefing);

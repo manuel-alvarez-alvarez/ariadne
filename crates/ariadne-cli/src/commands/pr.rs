@@ -1,8 +1,8 @@
 //! Pull request commands: the open requests of the enabled repositories,
 //! read live off the forge and narrowed to the user's own or to the ones
-//! that ask for their review (026, 029), as the desktop's Pull requests tab
-//! narrows them. Ariadne keeps a request only while it works on it, and
-//! nothing here adds or removes one: that is all automatic.
+//! that ask for their review (pull-requests, reviewing-a-request), as the
+//! desktop's Pull requests tab narrows them. Ariadne keeps a request only while
+//! it works on it, and nothing here adds or removes one: that is all automatic.
 use std::time::{Duration, Instant};
 
 use super::{
@@ -75,7 +75,8 @@ pub(crate) enum PrCommand {
         #[arg(long)]
         repo: Option<String>,
     },
-    /// Ask Ariadne to review a request of your own, or stop its review (029)
+    /// Ask Ariadne to review a request of your own, or stop its review
+    /// (reviewing-a-request)
     Review {
         /// The repository, by id or path
         #[arg(add = clap_complete::engine::ArgValueCandidates::new(crate::complete::repo_ids))]
@@ -102,7 +103,8 @@ pub(crate) enum PrCommand {
         #[arg(long, conflicts_with_all = ["model", "effort", "skills", "attach", "stop"])]
         again: bool,
     },
-    /// Ask Ariadne to keep an open request by hand, or stop (032)
+    /// Ask Ariadne to keep an open request by hand, or stop
+    /// (babysitting-a-request-by-hand)
     Babysit {
         /// The repository, by id or path
         #[arg(add = clap_complete::engine::ArgValueCandidates::new(crate::complete::repo_ids))]
@@ -179,9 +181,9 @@ fn babysit_skills_label(skills: &[String]) -> String {
 }
 
 /// What Ariadne does with a request, for `pr ls`'s `ariadne` column: keeps
-/// it for a task (030), reviews it — out of a review request or a
-/// self-review asked by hand (029) — babysits it by hand (032), both of
-/// the last two together, or nothing.
+/// it for a task (workflows), reviews it — out of a review request or a
+/// self-review asked by hand (reviewing-a-request) — babysits it by hand
+/// (babysitting-a-request-by-hand), both of the last two together, or nothing.
 fn ariadne_label(r: &PullRequestDto) -> String {
     if r.origin_task_id.is_some() {
         return "keeps".to_string();
@@ -513,8 +515,8 @@ pub(crate) async fn run(client: &Client, command: PrCommand, format: Format) -> 
 /// pin and no skills travel with a request to stop, as the desktop's own
 /// Stop review sends — else `{asked: true, model, effort, skills}` on the
 /// pin the caller gave. Every review starts manually now, so `--model` is
-/// required with no `--stop` (029): there is no repository pin to fall
-/// back to any more.
+/// required with no `--stop` (reviewing-a-request): there is no repository pin
+/// to fall back to any more.
 fn review_request(
     stop: bool,
     model: Option<String>,
@@ -535,7 +537,7 @@ fn review_path(repo_id: &str, number: i64) -> String {
 }
 
 /// The body `pr babysit` sends, the same shape `review_request` builds
-/// (032).
+/// (babysitting-a-request-by-hand).
 fn babysit_request(
     stop: bool,
     model: Option<String>,
@@ -577,9 +579,10 @@ async fn wait_for_review_session(client: &Client, pull_request_id: &str) -> Resu
 
 /// `pr babysit --attach`: the same poll `wait_for_review_session` runs,
 /// since both wait for the one live session the scheduler starts on a
-/// request Ariadne has just been asked to work on (032). Filtered to its
-/// own seat: a row can carry a reviewer and a keeper session at once (032
-/// rule 11), and each `--attach` opens its own, never the other's.
+/// request Ariadne has just been asked to work on
+/// (babysitting-a-request-by-hand). Filtered to its own seat: a row can carry a
+/// reviewer and a keeper session at once (babysitting-a-request-by-hand,
+/// "Keeper seat"), and each `--attach` opens its own, never the other's.
 async fn wait_for_keeper_session(client: &Client, pull_request_id: &str) -> Result<String> {
     poll_review_session(
         client,
@@ -977,7 +980,8 @@ mod tests {
     }
 
     /// `pr babysit --stop` is its own request too, and conflicts with every
-    /// asking flag the same way `pr review --stop` does (032).
+    /// asking flag the same way `pr review --stop` does
+    /// (babysitting-a-request-by-hand).
     #[test]
     fn pr_babysit_refuses_stop_combined_with_an_asking_flag_and_a_bare_default_model() {
         #[derive(clap::Parser)]
@@ -1074,7 +1078,7 @@ mod tests {
     /// `pr review` with no `--model` and no `--stop` is refused — naming the
     /// flag — rather than asking the daemon with nothing to pin a session
     /// on: every review starts manually now, so there is no repository pin
-    /// to fall back to (029).
+    /// to fall back to (reviewing-a-request).
     #[tokio::test]
     async fn pr_review_with_no_model_and_no_stop_is_refused() {
         let repo = crate::commands::fixtures::repository("repo-1", "/work/widgets", "main");
@@ -1106,8 +1110,8 @@ mod tests {
 
     /// `pr babysit --model a:m --effort high --skill coding` sends the pin
     /// whole, and `--stop` sends `{asked: false}` with no pin and no
-    /// skills (032): the same two-request shape `pr review` sends, on its
-    /// own route.
+    /// skills (babysitting-a-request-by-hand): the same two-request shape
+    /// `pr review` sends, on its own route.
     #[tokio::test]
     async fn pr_babysit_sends_the_ask_body_with_its_pin_and_the_stop_body_alone() {
         let calls: Calls = Arc::default();
@@ -1176,7 +1180,7 @@ mod tests {
     }
 
     /// `pr babysit` with no `--model` and no `--stop` is refused — naming
-    /// the flag — the same way `pr review` is (032).
+    /// the flag — the same way `pr review` is (babysitting-a-request-by-hand).
     #[tokio::test]
     async fn pr_babysit_with_no_model_and_no_stop_is_refused() {
         let repo = crate::commands::fixtures::repository("repo-1", "/work/widgets", "main");
@@ -1317,8 +1321,9 @@ mod tests {
 
     /// `pr review --attach` and `pr babysit --attach` each open their own
     /// seat's console, never the other's, on a row that carries both at
-    /// once (032 rule 11): the poll sends `seat=` and a stub that actually
-    /// filters by it answers each with its own session alone.
+    /// once (babysitting-a-request-by-hand, "Keeper seat"): the poll sends
+    /// `seat=` and a stub that actually filters by it answers each with its own
+    /// session alone.
     #[tokio::test]
     async fn attach_opens_the_session_of_its_own_seat_and_not_the_others() {
         async fn seated_sessions(
@@ -1443,7 +1448,7 @@ mod tests {
     /// The `ariadne` column names every way Ariadne works a request: a
     /// task's own keeping beats everything else, a review and a keeper
     /// session asked by hand on the same row both show, and nothing shows
-    /// a dash (030, 029, 032).
+    /// a dash (workflows, reviewing-a-request, babysitting-a-request-by-hand).
     #[test]
     fn pr_ls_names_babysitting_beside_a_review_in_the_ariadne_column() {
         let mut pull: PullRequestDto = serde_json::from_value(row()).unwrap();

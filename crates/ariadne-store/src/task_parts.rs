@@ -40,7 +40,7 @@ pub struct TaskParts {
 /// in one of the maps has nothing of that kind.
 #[derive(Debug, Default)]
 pub struct TaskListParts {
-    /// The tasks the daemon has still to choose a host for (037).
+    /// The tasks the daemon has still to choose a host for (hosts).
     pub unplaced: HashSet<String>,
     /// The tasks another host runs.
     pub references: HashMap<String, SourceTaskReference>,

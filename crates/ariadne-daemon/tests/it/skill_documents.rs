@@ -438,8 +438,9 @@ async fn a_shipped_skill_cannot_be_deleted() {
 /// The orchestrator's playbook is the `orchestration` skill, and it reaches
 /// an orchestrator session the way a task agent's skills reach it: the system
 /// prompt is the seat text, then the skill's orchestrator supplement with the
-/// calls of its steps (006 rule 21), then an index naming the skill, and the
-/// path the index names holds the document in the run directory.
+/// calls of its steps (prompts-and-simplified-technical-english, "Order of the
+/// system prompt"), then an index naming the skill, and the path the index
+/// names holds the document in the run directory.
 #[tokio::test]
 async fn an_orchestrator_session_indexes_the_orchestration_skill() {
     let h = harness().await;

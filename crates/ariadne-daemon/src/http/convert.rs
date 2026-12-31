@@ -622,7 +622,8 @@ pub(crate) async fn pull_request_dto_of(
     row: ariadne_store::PullRequest,
 ) -> Result<ariadne_api::pull_requests::PullRequestDto, StoreError> {
     // A request a task opened is kept by the agent of the task's current
-    // column (030); any other has a session of its own (029).
+    // column (workflows); any other has a session of its own
+    // (reviewing-a-request).
     let filter = match &row.origin_task_id {
         Some(task_id) if row.role == "author" => SessionFilter {
             task_id: Some(task_id.clone()),
@@ -662,7 +663,7 @@ pub(crate) async fn pull_request_dto_of(
             }
             // No task: the filter above already scoped the list to this
             // row's own sessions alone, review's or keeper's. An explainer
-            // works on no request (044).
+            // works on no request (explanations).
             _ => session.seat() != Some(Seat::Explainer),
         })
         .map(|session| session.id);
@@ -681,8 +682,9 @@ pub(crate) async fn pull_request_dto_of(
     // The review and keeper sessions are the row's own, whoever keeps the
     // request. Each is named only while its ask stands, and only as the
     // session of the operation that runs now: a session belongs to the
-    // operation that started it (029, 032), so one of a stopped operation
-    // is never the one a new ask runs.
+    // operation that started it (reviewing-a-request,
+    // babysitting-a-request-by-hand), so one of a stopped operation is never
+    // the one a new ask runs.
     let (review_session_id, babysit_session_id) = if row.review_asked || row.babysit_asked {
         let seated = store
             .list_sessions(SessionFilter {

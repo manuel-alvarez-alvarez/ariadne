@@ -1,6 +1,7 @@
-//! Change-only sample storage (033, rules 3a to 3d). A sample is stored only
-//! when the value of its series changes, so a read needs the export times of
-//! the series' writer to give each export its point again.
+//! Change-only sample storage (telemetry, "Sample written only on a change" to
+//! "Query as from every export"). A sample is stored only when the value of its
+//! series changes, so a read needs the export times of the series' writer to
+//! give each export its point again.
 
 use std::collections::HashMap;
 

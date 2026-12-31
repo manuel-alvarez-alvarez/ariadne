@@ -1,5 +1,6 @@
 //! The load of each host's machine, and the hold of new work on a host over
-//! its limits (037; the scheduler's half is 009).
+//! its limits (hosts; the scheduler's half is
+//! scheduler-attention-and-watchdogs).
 //!
 //! Each test sets every limit itself: the machine running the tests can be
 //! over the default ones. A memory hold level of 0 % holds any machine, and

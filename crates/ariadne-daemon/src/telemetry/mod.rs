@@ -1,4 +1,4 @@
-//! The daemon's OpenTelemetry pipeline (033): the daemon's own `tracing`
+//! The daemon's OpenTelemetry pipeline (telemetry): the daemon's own `tracing`
 //! events and recorded metrics flow through the OpenTelemetry SDK to the
 //! telemetry store, rather than through a store call of their own. Bridges
 //! `tracing` into an [`SdkLoggerProvider`] and sets an [`SdkMeterProvider`]
@@ -123,7 +123,8 @@ impl Telemetry {
 
 /// The label key each stored metric point carries its resource's
 /// `service.name` under. The metric exporter moves aside an attribute that
-/// takes it, and the query routes (034) read the service from this key alone.
+/// takes it, and the query routes (telemetry-query-apis) read the service from
+/// this key alone.
 pub(crate) use ariadne_store::telemetry::RESOURCE_SERVICE_LABEL;
 
 /// `key` with `exported_` added until `taken` holds no such key: where a

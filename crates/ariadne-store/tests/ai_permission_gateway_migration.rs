@@ -1,5 +1,5 @@
 //! Upgrading keeps the switch and the stored thresholds of the `ai` permission
-//! mode, and drops what described the installed model (022).
+//! mode, and drops what described the installed model (the-ai-permission-mode).
 use ariadne_store::Store;
 
 /// The settings row after an upgrade of a database whose row `change` moved.

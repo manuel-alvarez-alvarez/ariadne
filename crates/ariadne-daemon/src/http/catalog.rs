@@ -40,7 +40,7 @@ pub(super) mod agents {
     /// Replace a registry agent's flags.
     ///
     /// The agent may be one only a `ready` host's `GET /v1/acp-agents`
-    /// lists: the flags are stored here and pushed to the hosts (037).
+    /// lists: the flags are stored here and pushed to the hosts (hosts).
     ///
     /// The list is replaced whole, and an empty one is a legitimate answer.
     /// Restoring the defaults is this same call with the `default_flags` the
@@ -317,9 +317,10 @@ pub(super) mod acp_agents {
     /// gets an `upgrade_version`.
     ///
     /// With a default decision model, `local` then starts to give each
-    /// unranked model of its own and of its ready hosts a rank (011). The
-    /// answer does not wait for it: `GET /v1/models/ranking` and the event
-    /// `model_ranking_updated` say how far it is.
+    /// unranked model of its own and of its ready hosts a rank
+    /// (models-effort-and-pins). The answer does not wait for it:
+    /// `GET /v1/models/ranking` and the event `model_ranking_updated` say how
+    /// far it is.
     #[utoipa::path(post, path = "/v1/acp-agents/refresh", tag = "acp-agents",
         responses((status = 200, body = [AcpAgentDto])))]
     pub(crate) async fn refresh(
@@ -681,7 +682,7 @@ pub(super) mod models {
     }
 
     /// How far the ranking that a refresh started is, or how the last one
-    /// ended (011). A daemon start begins with no ranking.
+    /// ended (models-effort-and-pins). A daemon start begins with no ranking.
     #[utoipa::path(get, path = "/v1/models/ranking", tag = "models",
         responses((status = 200, body = ModelRankingDto)))]
     pub(crate) async fn ranking(State(state): State<AppState>) -> Json<ModelRankingDto> {
@@ -703,7 +704,7 @@ pub(super) mod models {
         Ok(())
     }
 
-    /// Store the ranks and disabled flags another daemon pushes (037).
+    /// Store the ranks and disabled flags another daemon pushes (hosts).
     ///
     /// An id that no catalog entry carries is stored all the same: the
     /// catalog lists only what discovery found, so the entry has no effect
@@ -753,7 +754,7 @@ pub(super) mod models {
     }
 
     /// The rank of an entry: the user's, and always `local` for a model of an
-    /// AI gateway (042).
+    /// AI gateway (ai-gateways).
     fn rank_of(
         entry: &ModelDto,
         ranks: &std::collections::BTreeMap<String, ModelRank>,
@@ -843,7 +844,7 @@ pub(super) mod models {
         registry: &crate::acp_discovery::AgentRegistry,
         model: &str,
     ) -> Option<Vec<String>> {
-        // A model of an AI gateway takes none, listed now or not (042).
+        // A model of an AI gateway takes none, listed now or not (ai-gateways).
         if let Ok(Some(_)) = registry.gateway_of(model).await {
             return Some(Vec::new());
         }

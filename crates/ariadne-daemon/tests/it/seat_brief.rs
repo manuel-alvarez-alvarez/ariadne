@@ -1,4 +1,5 @@
-//! Where the seat text and the skill index reach an agent (006).
+//! Where the seat text and the skill index reach an agent
+//! (prompts-and-simplified-technical-english).
 //!
 //! The MCP server's instructions carry both for every seat. No adapter is
 //! proven to keep those instructions in its real system prompt through a
@@ -376,7 +377,8 @@ async fn a_session_resumed_before_its_first_prompt_still_gets_and_records_the_br
 }
 
 /// A slash command carries no brief, so a session that is resumed after
-/// commands alone gets it with its next turn (021 rule 4).
+/// commands alone gets it with its next turn (acp-runtime, "Brief after a
+/// command").
 #[tokio::test]
 async fn a_session_resumed_after_a_command_alone_gets_the_brief_with_its_next_turn() {
     let h = harness().await;

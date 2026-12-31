@@ -43,15 +43,15 @@ pub struct Launcher {
     /// a column's agent makes reaches the clients watching its diff.
     pub branches: BranchWatchers,
     /// What the forge said of each request Ariadne works on, on its last
-    /// read (026): held here, never stored.
+    /// read (pull-requests): held here, never stored.
     pub live: crate::forge::live::LivePulls,
-    /// The tasks that can start and have no host yet (037).
+    /// The tasks that can start and have no host yet (hosts).
     pub placements: crate::http::placer::Placements,
 }
 
 impl Launcher {
-    /// The request row `id` keeps, as the forge read it last (026): an
-    /// error until a fetch has read it, which the next fetch does.
+    /// The request row `id` keeps, as the forge read it last (pull-requests):
+    /// an error until a fetch has read it, which the next fetch does.
     pub(crate) async fn pull_view(&self, id: &str) -> Result<PullRequest> {
         let row = self.store.get_pull_request(id).await?;
         crate::forge::live::of_row(&self.store, &self.live, row)
@@ -134,10 +134,11 @@ impl Launcher {
     /// The orchestrator is staffed by nobody, so its one skill — the
     /// playbook — is named in code, and an edit to it reaches the next
     /// launch the way any task agent's skill does. A review session is
-    /// staffed by the daemon, so its skill is named in code too (029). A
-    /// column's agent loads what it was staffed with, its column's skills
-    /// where it was staffed with none. An explainer is staffed by nobody, and
-    /// its skill is named in code as well (044).
+    /// staffed by the daemon, so its skill is named in code too
+    /// (reviewing-a-request). A column's agent loads what it was staffed with,
+    /// its column's skills where it was staffed with none. An explainer is
+    /// staffed by nobody, and its skill is named in code as well
+    /// (explanations).
     async fn skills_of(&self, session: &AgentSession) -> Result<Vec<ariadne_store::Skill>> {
         let seat = session.seat().context("a staffed session needs a seat")?;
         if seat == Seat::Explainer {
@@ -147,7 +148,8 @@ impl Launcher {
         if let Some(pull_request_id) = &session.pull_request_id {
             // A review or a keeper staffed as an operation's agent loads
             // what that agent was staffed with: its column's skills and the
-            // ones the user picked (029, 032).
+            // ones the user picked (reviewing-a-request,
+            // babysitting-a-request-by-hand).
             if matches!(seat, Seat::Reviewer | Seat::Keeper)
                 && let Some(agent_id) = &session.task_agent_id
             {
@@ -174,9 +176,10 @@ impl Launcher {
         })
     }
 
-    /// What a review session loads (029): `pr-reviewer`, its playbook, and
-    /// the skills the user picked when asking, regardless of authorship. A
-    /// skill deleted since is passed over rather than failing the launch.
+    /// What a review session loads (reviewing-a-request): `pr-reviewer`, its
+    /// playbook, and the skills the user picked when asking, regardless of
+    /// authorship. A skill deleted since is passed over rather than failing the
+    /// launch.
     async fn review_skills(&self, pull: &PullRequest) -> Result<Vec<ariadne_store::Skill>> {
         let mut skills = vec![
             self.store
@@ -191,10 +194,10 @@ impl Launcher {
         Ok(skills)
     }
 
-    /// What a keeper session loads (032): `pr-babysit`, the same playbook
-    /// the `pr` column of a task stages (030), and the skills the user
-    /// picked when asking. A skill deleted since is passed over rather
-    /// than failing the launch.
+    /// What a keeper session loads (babysitting-a-request-by-hand):
+    /// `pr-babysit`, the same playbook the `pr` column of a task stages
+    /// (workflows), and the skills the user picked when asking. A skill deleted
+    /// since is passed over rather than failing the launch.
     async fn keeper_skills(&self, pull: &PullRequest) -> Result<Vec<ariadne_store::Skill>> {
         let mut skills = vec![
             self.store
@@ -243,7 +246,8 @@ impl Launcher {
             anyhow::bail!("a staffed session needs a goal, task, or pull request");
         }
         // The orchestrator plans in its agent's plan mode while its goal is
-        // in planning (021 rule 22). No other seat changes mode.
+        // in planning (acp-runtime, "Launches with plan mode"). No other seat
+        // changes mode.
         let plan_mode = match (&session.goal_id, &session.pull_request_id) {
             (Some(goal_id), None) if seat == Seat::Orchestrator => {
                 self.store.get_goal(goal_id).await?.status() == GoalStatus::Planning
@@ -329,7 +333,7 @@ impl Launcher {
                 Some(self.store.get_repository(&task.repo_id).await?)
             }
             // A pull request session works in its request's repository, on
-            // the request's head branch (026).
+            // the request's head branch (pull-requests).
             None if session.pull_request_id.is_some() => {
                 let pull = self
                     .pull_view(session.pull_request_id.as_deref().unwrap_or_default())
@@ -398,7 +402,8 @@ impl Launcher {
             })
             .await
             .context("spawning the ACP agent")?;
-        // What the next start is paced from (009, rule 53).
+        // What the next start is paced from (scheduler-attention-and-watchdogs,
+        // "Starts that are paced").
         if crate::scheduler::is_paced(session) {
             self.cfg.load.agent_started(tokio::time::Instant::now());
         }
@@ -665,10 +670,10 @@ impl Launcher {
     /// its earlier conversation resumed where it left one on the pin the
     /// agent still has, a fresh one where it did not, where the last launch
     /// died on arrival, or where a staffing edit moved the agent's model or
-    /// effort since — a session freezes its pin at its first launch (011), so
-    /// the new pin gets a session of its own and the old one stays as
-    /// history. The scheduler supplies the durable column prompt after this
-    /// launch.
+    /// effort since — a session freezes its pin at its first launch
+    /// (models-effort-and-pins), so the new pin gets a session of its own and
+    /// the old one stays as history. The scheduler supplies the durable column
+    /// prompt after this launch.
     pub async fn start_step_agent(&self, task: &Task, agent: &TaskAgent) -> Result<AgentSession> {
         self.assert_no_live_session(
             task.goal_id.as_deref(),
@@ -847,7 +852,7 @@ impl Launcher {
                 .join(task.goal_id.as_deref().map(tail).unwrap_or("tasks"))
                 .join(format!("{}-eng", tail(&task.id))),
         };
-        // A task that moved here starts its branch afresh, once (037): the
+        // A task that moved here starts its branch afresh, once (hosts): the
         // tree and the branch of an earlier run on this host go first.
         let fresh = self
             .store
@@ -900,9 +905,10 @@ impl Launcher {
     /// Merge each of `branches` into the task's branch, in order, in its
     /// worktree, which is created first where it is not on disk: the
     /// upstream branches a dependent starts on, and the base branch before
-    /// its request opens (001 rule 10). A merge that conflicts is aborted
-    /// and named in the answer. A branch this call cut goes again with its
-    /// worktree then, so a later start cuts it afresh.
+    /// its request opens (goal-and-task-lifecycle, "Start on the upstream
+    /// branches"). A merge that conflicts is aborted and named in the answer. A
+    /// branch this call cut goes again with its worktree then, so a later start
+    /// cuts it afresh.
     pub async fn merge_into_task(
         &self,
         task: &Task,
@@ -960,7 +966,8 @@ impl Launcher {
     /// process on the same row and the same conversation, told
     /// `instruction` as its first turn. The process it replaces goes with
     /// the launch, and the session itself does not end — a relaunch is not
-    /// an end (008), so a console open over it stays open.
+    /// an end (sessions-terminals-and-logs), so a console open over it stays
+    /// open.
     pub async fn relaunch_session(
         &self,
         session_id: &str,
@@ -1271,7 +1278,7 @@ impl Launcher {
                     };
                     let agent = self.store.get_task_agent(agent_id).await?;
                     // The agent resumes on a column it works: its own, or
-                    // one that runs in its session (030).
+                    // one that runs in its session (workflows).
                     let column = task.step.as_deref().unwrap_or_default();
                     if ariadne_store::agent_column(&steps, column) != agent.step {
                         return Ok(None);
@@ -1326,7 +1333,7 @@ impl Launcher {
         let agent = self.store.get_task_agent(agent_id).await?;
         let steps = self.store.task_steps(&task).await?;
         // A switch while the task is in a column that runs in this agent's
-        // session briefs on that column (030); else on the agent's own.
+        // session briefs on that column (workflows); else on the agent's own.
         let current = task
             .step
             .as_deref()
@@ -1408,7 +1415,7 @@ impl Launcher {
         let (store, acp) = (self.store.clone(), self.acp.clone());
         let (session_id, task_id) = (session_id.to_string(), task_id.map(str::to_string));
         // A submission ends its explainer here, and its cut worktree goes
-        // with the agent (044).
+        // with the agent (explanations).
         let cut = self
             .store
             .get_session(&session_id)
@@ -1502,7 +1509,8 @@ impl Launcher {
             .await?
         {
             // An explainer reads the change of a task that is over as well
-            // as of one under way: only its worktree going ends it (044).
+            // as of one under way: only its worktree going ends it
+            // (explanations).
             if self.acp.is_user_resumed(&session.id) || session.seat() == Some(Seat::Explainer) {
                 continue;
             }
@@ -1563,7 +1571,7 @@ impl Launcher {
             .await?
         {
             // The worktree cut for an explanation goes with its
-            // explanation, not with its task (044).
+            // explanation, not with its task (explanations).
             if self.acp.is_user_resumed(&session.id) || self.explanation_cut(&session).is_some() {
                 continue;
             }
@@ -1731,11 +1739,11 @@ async fn kill_gated_session(
 }
 
 /// A review session: its worktree detached at the request's head, its row,
-/// and its agent (029). The daemon staffs it on the pin asked directly on
-/// the row; no goal, task or orchestrator is behind it. A request of the
-/// user's own has none: its task's `pr` column keeps it (030), unless the
-/// user asked Ariadne to keep it by hand instead, on a keeper session of
-/// its own (032).
+/// and its agent (reviewing-a-request). The daemon staffs it on the pin asked
+/// directly on the row; no goal, task or orchestrator is behind it. A request
+/// of the user's own has none: its task's `pr` column keeps it (workflows),
+/// unless the user asked Ariadne to keep it by hand instead, on a keeper
+/// session of its own (babysitting-a-request-by-hand).
 impl Launcher {
     /// Where a request's worktree is cut: one per request, named by its id.
     fn pull_request_worktree_path(&self, pull_request_id: &str) -> PathBuf {
@@ -1752,9 +1760,9 @@ impl Launcher {
         self.pull_request_worktree_path(pull_request_id).exists()
     }
 
-    /// Where a request's keeper worktree is cut (032): one per request,
-    /// distinct from the reviewer's, since the two may run beside each
-    /// other on the same request.
+    /// Where a request's keeper worktree is cut
+    /// (babysitting-a-request-by-hand): one per request, distinct from the
+    /// reviewer's, since the two may run beside each other on the same request.
     fn keeper_worktree_path(&self, pull_request_id: &str) -> PathBuf {
         self.cfg
             .worktree_root
@@ -1766,8 +1774,9 @@ impl Launcher {
         self.keeper_worktree_path(pull_request_id).exists()
     }
 
-    /// The local branch a keeper session commits and pushes on (032): one
-    /// per request, so the worktree beside it is never an orphan.
+    /// The local branch a keeper session commits and pushes on
+    /// (babysitting-a-request-by-hand): one per request, so the worktree beside
+    /// it is never an orphan.
     fn keeper_branch(&self, pull_request_id: &str) -> String {
         format!("ariadne/keep-{pull_request_id}")
     }
@@ -1837,10 +1846,10 @@ impl Launcher {
         Ok(())
     }
 
-    /// The worktree of a request the user reviews (029), detached at the
-    /// request's head: created on the first spawn, and moved to the head on
-    /// every later call. The base branch is fetched into its remote-tracking
-    /// ref alone.
+    /// The worktree of a request the user reviews (reviewing-a-request),
+    /// detached at the request's head: created on the first spawn, and moved to
+    /// the head on every later call. The base branch is fetched into its
+    /// remote-tracking ref alone.
     pub(crate) async fn review_worktree(
         &self,
         pull: &PullRequest,
@@ -1876,11 +1885,12 @@ impl Launcher {
         Ok(worktree)
     }
 
-    /// The worktree of a request the user keeps by hand (032), on a local
-    /// branch cut from the fetched head branch: created on the first spawn
-    /// alone. Unlike [`Self::review_worktree`] this worktree commits and
-    /// pushes, so a later call never moves it back to the head — that
-    /// would throw away work the keeper has not pushed yet.
+    /// The worktree of a request the user keeps by hand
+    /// (babysitting-a-request-by-hand), on a local branch cut from the fetched
+    /// head branch: created on the first spawn alone. Unlike
+    /// [`Self::review_worktree`] this worktree commits and pushes, so a later
+    /// call never moves it back to the head — that would throw away work the
+    /// keeper has not pushed yet.
     pub(crate) async fn keeper_worktree(
         &self,
         pull: &PullRequest,
@@ -1917,17 +1927,17 @@ impl Launcher {
     }
 
     /// Where a keeper pushes a fix to, and checks its safety against
-    /// (032): the repository's own configured remote, whatever protocol it
-    /// uses, for a head on the same repository — the forge always reports
-    /// that one over HTTPS, which an SSH-only remote cannot push to — or,
-    /// for a genuine fork, that remote's own push URL, with the fork's
-    /// owner and name swapped in for the one it is configured with. A
-    /// fork needs authenticated transport to fetch a private one, same as
-    /// to push to it, and the push URL is the one the user's credentials
-    /// are actually set up for — the fetch URL is often plain HTTPS even
-    /// where the push one is SSH, exactly because fetching never used to
-    /// need to authenticate. Falls back to the forge's own URL where the
-    /// configured remote's own cannot be read or rewritten.
+    /// (babysitting-a-request-by-hand): the repository's own configured remote,
+    /// whatever protocol it uses, for a head on the same repository — the forge
+    /// always reports that one over HTTPS, which an SSH-only remote cannot push
+    /// to — or, for a genuine fork, that remote's own push URL, with the fork's
+    /// owner and name swapped in for the one it is configured with. A fork
+    /// needs authenticated transport to fetch a private one, same as to push to
+    /// it, and the push URL is the one the user's credentials are actually set
+    /// up for — the fetch URL is often plain HTTPS even where the push one is
+    /// SSH, exactly because fetching never used to need to authenticate. Falls
+    /// back to the forge's own URL where the configured remote's own cannot be
+    /// read or rewritten.
     async fn keeper_remote(&self, pull: &PullRequest, repo: &Repository) -> Result<String> {
         let configured = repo
             .forge
@@ -1958,9 +1968,9 @@ impl Launcher {
         )
     }
 
-    /// The command a keeper session pushes a fix with (032): its local
-    /// branch onto the request's own head branch, on the request's head
-    /// repository.
+    /// The command a keeper session pushes a fix with
+    /// (babysitting-a-request-by-hand): its local branch onto the request's own
+    /// head branch, on the request's head repository.
     ///
     /// The agent runs this line in its own shell, so the remote and the
     /// head branch are each quoted into one argument: a head branch may
@@ -1975,15 +1985,14 @@ impl Launcher {
     }
 
     /// Whether a keeper's local branch is safe for teardown to discard
-    /// (032): its tip is already what the request's head repository has
-    /// for the head branch, read with `git ls-remote` rather than a fetch.
-    /// Where the remote carries no such branch any more — a merge that
-    /// deleted it, most often — safe instead where the request is
-    /// actually merged and the local tip is exactly the head the forge
-    /// itself last read for it: an unmerged request whose source
-    /// vanished has nowhere else its commit is known, whatever head the
-    /// forge last read, so teardown must not throw away the only copy of
-    /// it either way.
+    /// (babysitting-a-request-by-hand): its tip is already what the request's
+    /// head repository has for the head branch, read with `git ls-remote`
+    /// rather than a fetch. Where the remote carries no such branch any more —
+    /// a merge that deleted it, most often — safe instead where the request is
+    /// actually merged and the local tip is exactly the head the forge itself
+    /// last read for it: an unmerged request whose source vanished has nowhere
+    /// else its commit is known, whatever head the forge last read, so teardown
+    /// must not throw away the only copy of it either way.
     async fn keeper_branch_is_safe_to_discard(
         &self,
         repo_path: &Path,
@@ -2036,12 +2045,12 @@ impl Launcher {
     ///
     /// Nothing between here and a real `git` call ever runs a shell over
     /// the branch — `GitManager` always passes it as its own argument, and
-    /// the keeper's push command is quoted into one (032) — but a forge
-    /// that hands back a value git's own ref rules reject is sending
-    /// something no real branch ever is, so no worktree, fetch or session
-    /// starts on it. The refusal is recorded on the request the same way a
-    /// spawn-retry budget running out already is, since both are automatic
-    /// recovery giving up on this row (026).
+    /// the keeper's push command is quoted into one
+    /// (babysitting-a-request-by-hand) — but a forge that hands back a value
+    /// git's own ref rules reject is sending something no real branch ever is,
+    /// so no worktree, fetch or session starts on it. The refusal is recorded
+    /// on the request the same way a spawn-retry budget running out already is,
+    /// since both are automatic recovery giving up on this row (pull-requests).
     async fn assert_valid_head_branch(&self, pull: &PullRequest, seat: Seat) -> Result<()> {
         if ariadne_core::probe::probe_status(
             "git",
@@ -2133,10 +2142,11 @@ impl Launcher {
     }
 
     /// Put a request's session back on its feet, as a column's agent is
-    /// (009): the same row, on the conversation it left behind, in its
-    /// worktree. A fresh session is spawned where there is nothing to resume,
-    /// where the last launch died on arrival, or where the pin moved since
-    /// the last session started: an agent's conversation keeps its model.
+    /// (scheduler-attention-and-watchdogs): the same row, on the conversation
+    /// it left behind, in its worktree. A fresh session is spawned where there
+    /// is nothing to resume, where the last launch died on arrival, or where
+    /// the pin moved since the last session started: an agent's conversation
+    /// keeps its model.
     ///
     /// The resume carries the request's briefing again: one short turn that
     /// ends, after which the session waits on the forge for its next news.
@@ -2206,10 +2216,10 @@ impl Launcher {
     }
 
     /// Start a fresh keeper session on a request asked
-    /// for by hand (032): its worktree on a local branch cut from the
-    /// fetched head, a row on the operation's task and agent, with no goal, titled by
-    /// the request, and an agent on `pin` that loads `pr-babysit` and is
-    /// briefed on the request.
+    /// for by hand (babysitting-a-request-by-hand): its worktree on a local
+    /// branch cut from the fetched head, a row on the operation's task and
+    /// agent, with no goal, titled by the request, and an agent on `pin` that
+    /// loads `pr-babysit` and is briefed on the request.
     pub async fn spawn_keeper_session(
         &self,
         pull: &PullRequest,
@@ -2268,7 +2278,8 @@ impl Launcher {
             .map_err(Into::into)
     }
 
-    /// Put a request's keeper session back on its feet (032), as
+    /// Put a request's keeper session back on its feet
+    /// (babysitting-a-request-by-hand), as
     /// [`Self::resume_pull_request_session`] does a reviewer's.
     pub(crate) async fn resume_keeper_session(
         &self,
@@ -2314,8 +2325,8 @@ impl Launcher {
     }
 
     /// The briefing a request's keeper session is started and resumed on
-    /// (032): the request, its worktree and local branch, and the command
-    /// that pushes a fix to it.
+    /// (babysitting-a-request-by-hand): the request, its worktree and local
+    /// branch, and the command that pushes a fix to it.
     pub(crate) async fn keeper_briefing_of(
         &self,
         pull: &PullRequest,
@@ -2360,8 +2371,8 @@ impl Launcher {
     }
 
     /// Kill a request's reviewer session and remove its worktree alone
-    /// (029): a keeper session the same row still carries, if any, is left
-    /// running.
+    /// (reviewing-a-request): a keeper session the same row still carries, if
+    /// any, is left running.
     pub(crate) async fn end_reviewer_sessions(
         &self,
         pull_request_id: &str,
@@ -2372,10 +2383,10 @@ impl Launcher {
     }
 
     /// Kill a request's keeper session, remove its worktree and delete its
-    /// local branch (032): a reviewer session the same row still carries,
-    /// if any, is left running. `pull` is the request's live read, which
-    /// the keeper's own safety check reads its head branch and repository
-    /// off.
+    /// local branch (babysitting-a-request-by-hand): a reviewer session the
+    /// same row still carries, if any, is left running. `pull` is the request's
+    /// live read, which the keeper's own safety check reads its head branch and
+    /// repository off.
     pub(crate) async fn end_keeper_sessions(
         &self,
         pull_request_id: &str,
@@ -2391,9 +2402,9 @@ impl Launcher {
     /// the keeper ever commits there.
     ///
     /// A keeper's worktree and branch are removed only once its work is
-    /// confirmed safe to discard (032): a failed removal is returned
-    /// rather than swallowed, so the scheduler retries teardown instead of
-    /// deleting the row over a worktree still on disk.
+    /// confirmed safe to discard (babysitting-a-request-by-hand): a failed
+    /// removal is returned rather than swallowed, so the scheduler retries
+    /// teardown instead of deleting the row over a worktree still on disk.
     async fn end_seated_pull_request_work(
         &self,
         pull_request_id: &str,
@@ -2436,7 +2447,7 @@ impl Launcher {
         // Computed once, whether or not a worktree still exists: a branch
         // nobody checked out any more can still hold a commit the
         // request's head repository never got, and teardown must not
-        // drop the only reference to it (032).
+        // drop the only reference to it (babysitting-a-request-by-hand).
         let branch_safe = match &keeper_branch {
             Some(branch) if self.git.branch_exists(&repo_path, branch).await? => match pull {
                 Some(pull) => {
@@ -2503,8 +2514,8 @@ impl Launcher {
     }
 }
 
-/// The explainer of a change (044): one session per explanation, with no
-/// conversation before it and none after it.
+/// The explainer of a change (explanations): one session per explanation, with
+/// no conversation before it and none after it.
 impl Launcher {
     /// Start an explanation: its row, its session and an agent on the
     /// session, briefed with `briefing` in the worktree `new` names. A start
@@ -2661,7 +2672,8 @@ impl Launcher {
     }
 }
 
-/// The start of the name of each worktree cut for an explanation (044).
+/// The start of the name of each worktree cut for an explanation
+/// (explanations).
 const EXPLANATION_CUT_PREFIX: &str = "explain-";
 
 /// Remove a worktree cut for an explanation. Git runs inside it, which needs

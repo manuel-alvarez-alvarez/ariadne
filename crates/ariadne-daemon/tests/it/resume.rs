@@ -4,7 +4,7 @@
 //! conversation, in the same worktree — so a column's agent stays one session
 //! however many times its column is entered, rather than growing a sibling
 //! row per entry. Every column of a task works in the one worktree the task
-//! has (030).
+//! has (workflows).
 //!
 //! The agents are the harness's stub, and what each was launched with is read
 //! from the session's launch file. `git` is real — a column's first launch
@@ -658,7 +658,7 @@ async fn a_session_with_a_deleted_worktree_revives_in_the_repository_checkout() 
 
 /// A shared column whose session went down is worked on in that session
 /// again: the scheduler relaunches the named column's agent in the session
-/// it has, and nudges it on the shared column (030).
+/// it has, and nudges it on the shared column (workflows).
 #[tokio::test]
 async fn the_scheduler_relaunches_the_shared_session_on_its_shared_column() {
     let h = harness().scheduler().await;

@@ -222,7 +222,8 @@ impl Store {
             )));
         }
         // The goals of a pull request operation record these names, and no
-        // workflow of the catalog runs them (029, 032).
+        // workflow of the catalog runs them (reviewing-a-request,
+        // babysitting-a-request-by-hand).
         if is_pr_operation_workflow(name) {
             return Err(StoreError::Conflict(format!(
                 "workflow name {name} is reserved for pull request operations"

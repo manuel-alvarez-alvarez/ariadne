@@ -1,5 +1,5 @@
 //! What a pull request holds beyond the list fetch's fields, through
-//! `gh api` (026): its comments of every kind with their threads, the
+//! `gh api` (pull-requests): its comments of every kind with their threads, the
 //! checks that failed on its head, and whether its head is behind its base.
 use std::collections::{HashMap, HashSet};
 
@@ -221,12 +221,11 @@ impl Github {
             self.pages::<IssueComment>(host, &issue_comments),
             self.pages::<Review>(host, &reviews),
         )?;
-        // The viewer's own pending reviews (031): `reviews`, already read
-        // above, already lists each (`submitted_at` absent, or `state`
-        // still `PENDING`) for no further cost. Ignored here (the human
-        // must finish and submit them directly on the forge): no comment,
-        // reply or thread of theirs is ever analyzed, told as news, or
-        // woken for.
+        // The viewer's own pending reviews (needs-attention): `reviews`,
+        // already read above, already lists each (`submitted_at` absent, or
+        // `state` still `PENDING`) for no further cost. Ignored here (the human
+        // must finish and submit them directly on the forge): no comment, reply
+        // or thread of theirs is ever analyzed, told as news, or woken for.
         let pending = pending_review_ids(&reviews);
         let mut comments = Vec::new();
         for c in review_comments {
@@ -498,10 +497,10 @@ sys.exit(1)
         // Review 9 is still pending by `submitted_at` alone; review 13 is
         // still pending by `state` alone, carrying a `submitted_at` value
         // GitHub can leave behind on one it has not actually submitted
-        // (029, 031); review 8 is a submitted review of a different
-        // user's. Comment 10 is the pending review's own; comment 11 is a
-        // reply to it, also under the pending review's id; comment 12
-        // belongs to the submitted review and stays.
+        // (reviewing-a-request, needs-attention); review 8 is a submitted
+        // review of a different user's. Comment 10 is the pending review's own;
+        // comment 11 is a reply to it, also under the pending review's id;
+        // comment 12 belongs to the submitted review and stays.
         let comments = r#"[
             {"id":10,"in_reply_to_id":null,"user":{"login":"me"},"body":"a finding",
              "path":"src/lib.rs","line":1,"created_at":"2026-10-01T00:00:00Z",
@@ -564,7 +563,8 @@ sys.exit(1)
     /// GitHub names the side of a review comment, and answers a null `line`
     /// for one it no longer places on the diff: the line it was written on
     /// stays its `line`, and `outdated` says so. A comment on the whole file
-    /// has no line either, and is not outdated for that (026 rule 10).
+    /// has no line either, and is not outdated for that (pull-requests,
+    /// "Comment on a whole file").
     #[tokio::test]
     async fn a_review_comment_keeps_its_side_and_says_when_it_is_outdated() {
         let dir = tempfile::tempdir().unwrap();

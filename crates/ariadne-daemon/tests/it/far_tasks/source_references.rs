@@ -735,8 +735,8 @@ async fn source_trajectory_stream_and_terminal_connections_reach_the_worker_sess
 }
 
 /// The forwarder opens the worker's terminal as the user does, so it says when
-/// an agent is at the other end: that agent cannot change the mode (021, rule
-/// 26).
+/// an agent is at the other end: that agent cannot change the mode
+/// (acp-runtime, "Only the user changes a setting").
 #[tokio::test]
 async fn an_agent_cannot_choose_a_mode_through_the_terminal_of_a_worker_session() {
     use futures_util::SinkExt;
@@ -1011,8 +1011,9 @@ async fn changing_the_host_endpoint_cannot_replace_the_recorded_execution_owner(
     let source = draft(&p, &goal, "Keep worker ownership", &[]).await;
     *p.front.protocol_override.lock().unwrap() =
         Some(json!({"protocol":"remote-tasks-v1","daemon_id":"another-daemon"}));
-    // The source reads the identity of the host once for each `ready` (041,
-    // rule 1): the endpoint now leads to another daemon.
+    // The source reads the identity of the host once for each `ready`
+    // (daemon-link, "One read of the protocol for each ready"): the endpoint
+    // now leads to another daemon.
     go_away(&p).await;
     back(&p).await;
     p.local
@@ -1951,8 +1952,8 @@ async fn far_events_name_a_different_worker_or_an_unreachable_one_by_error() {
 }
 
 /// The worker sees no caller of a forwarded start, so the source refuses a
-/// session itself: only the user starts an explanation (044). The user's call
-/// reaches the worker, which has no branch of the task to explain.
+/// session itself: only the user starts an explanation (explanations). The
+/// user's call reaches the worker, which has no branch of the task to explain.
 #[tokio::test]
 async fn only_the_user_starts_an_explanation_of_a_far_task() {
     let l = listed().await;
@@ -2145,7 +2146,7 @@ async fn worktree_on_worker(l: &Listed) {
 
 /// The worker names the explainer by its own session id, which the source
 /// does not hold: the start and the read each answer the `far~` id, and that
-/// id opens the session (044).
+/// id opens the session (explanations).
 #[tokio::test]
 async fn the_explainer_of_a_far_task_opens_by_the_session_id_the_source_answers() {
     let l = listed().await;
@@ -2183,7 +2184,7 @@ async fn the_explainer_of_a_far_task_opens_by_the_session_id_the_source_answers(
 
 /// The source passes the body of a start to the worker, whose rules hold: the
 /// worker runs the picked model, refuses what it cannot run, and answers a
-/// kept explanation, which the source tells of too (044).
+/// kept explanation, which the source tells of too (explanations).
 #[tokio::test]
 async fn the_start_of_a_far_explanation_reaches_the_worker_with_its_model() {
     let l = listed().await;
@@ -2233,7 +2234,7 @@ async fn the_start_of_a_far_explanation_reaches_the_worker_with_its_model() {
 
 /// A worker whose agent is slow to take the pick answers after the deadline of
 /// an ordinary call to a host. The source still waits, and passes the answer
-/// on (044).
+/// on (explanations).
 #[tokio::test]
 async fn a_far_explanation_that_starts_late_outlasts_an_ordinary_call_to_the_host() {
     let far_call = std::time::Duration::from_secs(2);
@@ -2275,7 +2276,7 @@ async fn a_far_explanation_that_starts_late_outlasts_an_ordinary_call_to_the_hos
 }
 
 /// The end of the explanation reaches the source with its steps, under the
-/// `far~` id, so a client shows the walkthrough with no read (044).
+/// `far~` id, so a client shows the walkthrough with no read (explanations).
 async fn the_steps_reach_the_source(p: Pair) {
     let l = listed_on(p).await;
     worktree_on_worker(&l).await;

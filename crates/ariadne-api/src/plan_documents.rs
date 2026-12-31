@@ -1,11 +1,12 @@
-//! Plan document DTOs (046).
+//! Plan document DTOs (plan-documents).
 
 use ariadne_core::GoalStatus;
 use ariadne_core::plan_document::{ApprovedPlanTask, PlanDocumentAuthor, PlanProblem};
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 
-/// A review of the plan document that the orchestrator runs now (046).
+/// A review of the plan document that the orchestrator runs now
+/// (plan-documents).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct PlanReviewDto {
     /// The revision that the user sent back for review.

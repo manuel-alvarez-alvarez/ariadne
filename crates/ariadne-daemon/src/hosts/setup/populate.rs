@@ -227,9 +227,10 @@ fn npm_needed(package: &str, command: &str, update: bool) -> String {
     }
 }
 
-/// The script that finds or installs what `agent` needs on the worker (043, rule 62), and
-/// each runtime that it uses with the shell test that says so. The script installs no
-/// agent: the sync does.
+/// The script that finds or installs what `agent` needs on the worker
+/// (agent-install, "Install of what an agent lacks"), and each runtime that it
+/// uses with the shell test that says so. The script installs no agent: the
+/// sync does.
 fn prepare_script(
     id: &str,
     kind: AgentInstallKind,

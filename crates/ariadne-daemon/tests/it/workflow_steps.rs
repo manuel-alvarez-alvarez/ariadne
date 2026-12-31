@@ -1868,7 +1868,7 @@ async fn a_cancelled_goal_kills_its_running_turn_at_once() {
 }
 
 /// A workflow whose `check` column runs in the session of `develop`, and
-/// whose `land` column has an agent of its own (030). `check` repeats the
+/// whose `land` column has an agent of its own (workflows). `check` repeats the
 /// `coding` skill of `develop`, so its agent holds that skill once.
 pub(crate) const SHARED_DOC: &str = "workflow shared\n  develop[Develop]\n    Build it.\n    skills: coding\n    gate: committed\n  check[Check]\n    Check it.\n    skills: coding, code-review\n    session: develop\n    gate: merged\n  land[Land]\n    Land it.\n    skills: merge\n";
 

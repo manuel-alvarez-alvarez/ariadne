@@ -1,8 +1,8 @@
 //! The AI permission model, the decision model of an AI gateway that answers
-//! permission requests in the `ai` permission mode (022).
+//! permission requests in the `ai` permission mode (the-ai-permission-mode).
 //!
 //! One settings row behind `/v1/permissions/ai`: the switch, the two danger
-//! thresholds, and the gateway (042) and model to ask.
+//! thresholds, and the gateway (ai-gateways) and model to ask.
 
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
@@ -84,7 +84,7 @@ pub struct UpdateLearnedPermissionRequest {
     pub scope: LearnedPermissionScope,
 }
 
-/// One learned permission to write whole, as another daemon pushes it (037).
+/// One learned permission to write whole, as another daemon pushes it (hosts).
 /// A row with the same repository, tool name, level and key keeps its id and
 /// `created_at`, and takes everything else from the request.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]

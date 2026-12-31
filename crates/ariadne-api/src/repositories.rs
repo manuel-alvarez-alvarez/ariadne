@@ -25,7 +25,7 @@ pub struct RepositoryDto {
     /// answered.
     pub permission_mode: PermissionMode,
     /// The forge its remote is on, or null where the checkout has no usable
-    /// remote (025).
+    /// remote (forge-integration).
     pub forge: Option<ForgeDto>,
     pub created_at: String,
     pub updated_at: String,
@@ -49,7 +49,7 @@ pub struct WebhookDto {
     pub rights_refused: bool,
 }
 
-/// Where the webhook tunnel stands (027).
+/// Where the webhook tunnel stands (webhooks-and-tunnel).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum TunnelState {
@@ -63,7 +63,7 @@ pub enum TunnelState {
 }
 
 /// The forge settings and the tunnel state, as `GET /v1/forge/tunnel` and
-/// `forge_settings_updated` carry them (027).
+/// `forge_settings_updated` carry them (webhooks-and-tunnel).
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct ForgeTunnelDto {
     /// The switch: whether the daemon opens a tunnel.
@@ -181,7 +181,7 @@ pub struct CreateRepositoryRequest {
 
 /// A clone of a forge repository into `~/workspace/<name>` of the daemon's
 /// user, and its registration. A host takes it from the sync of a
-/// repository it has no checkout of (037, rule 119).
+/// repository it has no checkout of (hosts, "Clone of a missing repository").
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CloneRepositoryRequest {

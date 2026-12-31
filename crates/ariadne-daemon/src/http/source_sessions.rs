@@ -18,7 +18,7 @@ use super::{
 const LIST_READS: usize = 8;
 
 /// The worker rows of the far tasks of `goal`, or of `task` alone, under
-/// their `far~` ids (037), and the hosts that did not answer. The hosts are
+/// their `far~` ids (hosts), and the hosts that did not answer. The hosts are
 /// read at once. A host that fails a read, or does not finish all its reads
 /// within `far_call`, loses its own rows and no other.
 pub(super) async fn list(
@@ -138,7 +138,7 @@ async fn task_rows(
 }
 
 /// `GET /v1/events` of a far session (`far~TASK~SESSION`), or of a far task
-/// with no session, read from the worker under the source scope (037).
+/// with no session, read from the worker under the source scope (hosts).
 /// The worker holds no source goal, so `goal` is checked here and not sent.
 pub(super) async fn events(
     state: &AppState,

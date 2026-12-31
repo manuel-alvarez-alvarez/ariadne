@@ -31,7 +31,8 @@ pub struct ModelDto {
     /// The user-set rank, or `null` when the model is unranked. A gateway
     /// row always has the rank `local`.
     pub rank: Option<ModelRank>,
-    /// The AI gateway that serves the model (042). Absent on every other row.
+    /// The AI gateway that serves the model (ai-gateways). Absent on every
+    /// other row.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gateway: Option<String>,
 }
@@ -78,7 +79,7 @@ pub struct EffortDto {
 }
 
 /// Body of `PUT /v1/models/sync`: the ranks and disabled flags another daemon
-/// pushes (037). Unlike the two routes above, it takes an id that this
+/// pushes (hosts). Unlike the two routes above, it takes an id that this
 /// daemon's catalog does not carry: the entry waits for the model to appear.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]

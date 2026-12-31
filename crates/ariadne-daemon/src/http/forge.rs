@@ -1,5 +1,6 @@
-//! The webhook tunnel's switch and state (027), and detecting the forge a
-//! checkout's remote is on ahead of registering it (025).
+//! The webhook tunnel's switch and state (webhooks-and-tunnel), and detecting
+//! the forge a checkout's remote is on ahead of registering it
+//! (forge-integration).
 
 use axum::extract::State;
 

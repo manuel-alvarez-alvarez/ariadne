@@ -99,7 +99,8 @@ const CODEX_AGENT_ID: &str = "codex-acp";
 const CLAUDE_AGENT_ID: &str = "claude-acp";
 
 /// Whether a launch of `agent_id` sets the session's mode to `default`, so
-/// that the agent asks the daemon for each permission (021 rule 25).
+/// that the agent asks the daemon for each permission (acp-runtime, "Default
+/// mode of Claude").
 pub(crate) fn starts_in_default_mode(agent_id: &str) -> bool {
     agent_id == CLAUDE_AGENT_ID
 }
@@ -142,8 +143,8 @@ pub(crate) fn least_context_window(agent_id: &str) -> Option<u64> {
     (agent_id == CLAUDE_AGENT_ID).then_some(CLAUDE_LEAST_CONTEXT_WINDOW)
 }
 
-/// The model of an AI gateway that a launch runs on (042). It holds the key,
-/// so it has no `Debug`.
+/// The model of an AI gateway that a launch runs on (ai-gateways). It holds the
+/// key, so it has no `Debug`.
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct GatewayModel {
     /// The address of the OpenAI API of the gateway, as the user gave it.
@@ -264,16 +265,17 @@ pub struct AcpLaunch {
     pub permission_mode: PermissionMode,
     /// The goal this session orchestrates; None for every other seat. While
     /// that goal is in planning, the daemon refuses the agent's
-    /// `ExitPlanMode` (021 rule 22).
+    /// `ExitPlanMode` (acp-runtime, "ExitPlanMode of a planning orchestrator").
     #[serde(default)]
     pub orchestrated_goal: Option<String>,
-    /// Whether the launch sets the session's mode to `default` (021 rule
-    /// 25). A launch retained by an earlier release has none: its relay holds
-    /// a setup without that call, and a reconnect has to repeat the same one.
+    /// Whether the launch sets the session's mode to `default` (acp-runtime,
+    /// "Launch of an earlier release"). A launch retained by an earlier release
+    /// has none: its relay holds a setup without that call, and a reconnect has
+    /// to repeat the same one.
     #[serde(default)]
     pub default_mode: bool,
     /// The AI gateway model the agent runs on, or none for a model of its own
-    /// (042). The environment carries it, so no option call pins it.
+    /// (ai-gateways). The environment carries it, so no option call pins it.
     #[serde(default)]
     pub gateway: Option<GatewayModel>,
 }
@@ -336,7 +338,8 @@ struct Inner {
     timeouts: Timeouts,
     /// Where the agents write the transcripts a launch reads its usage from.
     transcripts: TranscriptHomes,
-    /// The token prices that a launch's usage takes its cost from (045).
+    /// The token prices that a launch's usage takes its cost from
+    /// (model-prices).
     prices: Option<Prices>,
     /// Live agents by Ariadne session id.
     running: Mutex<HashMap<String, RunningAgent>>,
@@ -347,7 +350,7 @@ struct Inner {
     /// ([`AcpRuntime::hold_kill`]).
     held_kills: Mutex<HashSet<String>>,
     /// The key, or none, of the AI gateway of each session whose last launch
-    /// runs on one (042).
+    /// runs on one (ai-gateways).
     gateways: Mutex<HashMap<String, Option<String>>>,
     /// Agents taken down whose driver has not reaped them yet, by Ariadne
     /// session id, each beside its launch id. A launch waits on these as
@@ -394,7 +397,8 @@ struct Inner {
     goal_done_open: Mutex<HashMap<String, String>>,
     /// The domain-event bus, used to announce when a plan review ends.
     events: Option<EventBus>,
-    /// Live plan document reviews (046), shared with `events` when wired.
+    /// Live plan document reviews (plan-documents), shared with `events` when
+    /// wired.
     plan_reviews: PlanReviews,
 }
 
@@ -454,15 +458,16 @@ impl PromptSource {
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 struct Prompt {
     text: String,
-    /// The images and files of console input, after the text (021, rule 29).
+    /// The images and files of console input, after the text (acp-runtime,
+    /// "Order of the attachment blocks").
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     attachments: Vec<v1::ContentBlock>,
     source: PromptSource,
-    /// What this prompt delivers: a step briefing, a post (039) or a pull
-    /// request's news (026). The driver claims it right before the prompt
-    /// goes out. A nudge and console input carry none. A turn file that an
-    /// earlier release wrote can name a delivery this build does not know,
-    /// such as an agent message. It loads with none.
+    /// What this prompt delivers: a step briefing, a post (posts-to-a-session)
+    /// or a pull request's news (pull-requests). The driver claims it right
+    /// before the prompt goes out. A nudge and console input carry none. A turn
+    /// file that an earlier release wrote can name a delivery this build does
+    /// not know, such as an agent message. It loads with none.
     #[serde(default, deserialize_with = "known_or_none")]
     delivery: Option<Delivery>,
     /// The lifecycle kind of a daemon prompt that has one, recorded as
@@ -470,7 +475,8 @@ struct Prompt {
     #[serde(default, deserialize_with = "known_or_none")]
     kind: Option<PromptKind>,
     /// The entry of the session state's queue that this message waits under
-    /// (021 rule 30). None where it did not wait.
+    /// (acp-runtime, "Queued list of the display state"). None where it did not
+    /// wait.
     #[serde(default)]
     queued: Option<String>,
 }
@@ -508,7 +514,7 @@ pub(crate) enum PlanReviewStartError {
 
 /// Keeps a goal's plan review active while its review prompt is queued or
 /// running, and ends it on every exit path: turn completion, turn failure,
-/// cancellation, or session stop (046).
+/// cancellation, or session stop (plan-documents).
 struct PlanReviewGuard {
     inner: Arc<Inner>,
     goal_id: String,
@@ -569,8 +575,8 @@ async fn publish_plan_document(inner: &Inner, goal_id: &str) {
 struct QueuedPrompt {
     prompt: Prompt,
     work: Work,
-    /// Present for a plan document review turn (046); dropped when the turn
-    /// ends, fails, or the session stops.
+    /// Present for a plan document review turn (plan-documents); dropped when
+    /// the turn ends, fails, or the session stops.
     review: Option<PlanReviewGuard>,
 }
 
@@ -654,43 +660,43 @@ pub(crate) enum Delivery {
     StepTitle(String),
     /// An initial orchestrator briefing that claimed the goal's naming instruction.
     GoalTitle(String),
-    /// A post (039), by a one-off id. It has no row to claim.
+    /// A post (posts-to-a-session), by a one-off id. It has no row to claim.
     Post(String),
-    /// The news of a pull request (026). Boxed: it carries two marks and a
-    /// list, where a step carries an id.
+    /// The news of a pull request (pull-requests). Boxed: it carries two marks
+    /// and a list, where a step carries an id.
     PullRequestNews(Box<NewsDelivery>),
-    /// A goal's failed and stalled tasks (031), named by id with the
-    /// `updated_at` each failure carried at the moment this was queued —
-    /// a later retry of the same task stamps a new one, so an old
-    /// confirmation never answers for a new failure of it. Confirmed only
-    /// once this exact prompt's own turn ends (`prompt_once`), never by an
-    /// unrelated turn landing on the same session: nothing here is written
-    /// to the store until this delivery's own `session/prompt` call
-    /// returns. The key comes off the launch's queue ledger
-    /// (`claim_message`) when that turn ends either way, confirmed or
-    /// not: its only job was keeping this one in-flight attempt from
-    /// being queued twice, and a failed write already leaves the store
-    /// itself reading unconfirmed, which is what makes the next pass
-    /// retry — a key still held over a failed write would instead refuse
-    /// that retry's own attempt to queue, past the point the store was
-    /// already free to correct it. Confirming and taking the key off
-    /// happen under `AcpRuntime::goal_attention_lock`, the same lock a
-    /// scheduler pass holds across its own read of this goal's confirmed
-    /// list and its own send: on the daemon's multi-threaded runtime,
-    /// neither task's lack of an intervening `await` excludes the other
-    /// from running on a different worker at the same moment, so the lock
-    /// is what actually keeps a pass from reading "not confirmed yet" in
-    /// the gap this turn's own confirmation is landing in.
+    /// A goal's failed and stalled tasks (needs-attention), named by id with
+    /// the `updated_at` each failure carried at the moment this was queued — a
+    /// later retry of the same task stamps a new one, so an old confirmation
+    /// never answers for a new failure of it. Confirmed only once this exact
+    /// prompt's own turn ends (`prompt_once`), never by an unrelated turn
+    /// landing on the same session: nothing here is written to the store until
+    /// this delivery's own `session/prompt` call returns. The key comes off the
+    /// launch's queue ledger (`claim_message`) when that turn ends either way,
+    /// confirmed or not: its only job was keeping this one in-flight attempt
+    /// from being queued twice, and a failed write already leaves the store
+    /// itself reading unconfirmed, which is what makes the next pass retry — a
+    /// key still held over a failed write would instead refuse that retry's own
+    /// attempt to queue, past the point the store was already free to correct
+    /// it. Confirming and taking the key off happen under
+    /// `AcpRuntime::goal_attention_lock`, the same lock a scheduler pass holds
+    /// across its own read of this goal's confirmed list and its own send: on
+    /// the daemon's multi-threaded runtime, neither task's lack of an
+    /// intervening `await` excludes the other from running on a different
+    /// worker at the same moment, so the lock is what actually keeps a pass
+    /// from reading "not confirmed yet" in the gap this turn's own confirmation
+    /// is landing in.
     GoalAttention {
         goal_id: String,
         failed_tasks: Vec<(String, String)>,
     },
-    /// The news of an automatic retry (009 rule 50), by the unique id of
-    /// its stored notice. It is claimed as the prompt goes out and forgotten
-    /// when the prompt's own turn ends.
+    /// The news of an automatic retry (scheduler-attention-and-watchdogs,
+    /// "Notices of a retry"), by the unique id of its stored notice. It is
+    /// claimed as the prompt goes out and forgotten when the prompt's own turn
+    /// ends.
     RetryNotice(String),
-    /// The news that the user approved the plan (046), by the goal id. It is
-    /// claimed as the prompt goes out.
+    /// The news that the user approved the plan (plan-documents), by the goal
+    /// id. It is claimed as the prompt goes out.
     PlanNotice(String),
 }
 
@@ -741,7 +747,8 @@ struct AvailableCommands {
 struct Run {
     /// `agent_thought` or `agent_message`: the kind the run is stored as.
     kind: &'static str,
-    /// The id every live chunk of the run and its stored whole carry (021).
+    /// The id every live chunk of the run and its stored whole carry
+    /// (acp-runtime).
     item_id: String,
     /// The ACP `messageId` its chunks carry, where they carry one.
     message_id: Option<String>,
@@ -778,7 +785,7 @@ impl Run {
     }
 }
 
-/// The largest content block stored whole, in bytes (021).
+/// The largest content block stored whole, in bytes (acp-runtime).
 pub(crate) const MAX_STORED_BLOCK: usize = 1024 * 1024;
 
 /// The size of a content block: the bytes of its data, text or embedded
@@ -827,7 +834,7 @@ struct Turn {
     agent_session: Option<String>,
     /// The run of chunks being written. The next thing the agent reports
     /// ends it — or a chunk of another kind or another message — and it is
-    /// stored where it stands (021).
+    /// stored where it stands (acp-runtime).
     text: Option<Run>,
     tools: HashMap<String, OpenToolCall>,
     /// The order the next call opens in, so open calls are read in the
@@ -835,7 +842,8 @@ struct Turn {
     next_tool: u64,
     available_commands: Option<AvailableCommands>,
     /// Each compaction the agent reported this launch, by id, as its
-    /// updates and summary chunks patched it (021 rule 24).
+    /// updates and summary chunks patched it (acp-runtime, "Patch of a
+    /// compaction update").
     compactions: HashMap<String, Compaction>,
 }
 
@@ -1034,7 +1042,7 @@ impl Turn {
 }
 
 /// `payload` with the `subagent` field of the announced child it is from,
-/// where it is from one (021).
+/// where it is from one (acp-runtime).
 fn tagged(mut payload: Value, subagent: Option<&Value>) -> Value {
     if let Some(subagent) = subagent {
         payload["subagent"] = subagent.clone();
@@ -1057,7 +1065,8 @@ struct RunningAgent {
     /// sent at once if the agent is between turns and queued, in order,
     /// behind whichever one is running.
     prompts: QueueSender<QueuedPrompt>,
-    /// Console input to deliver to the turn that runs (021, rule 28).
+    /// Console input to deliver to the turn that runs (acp-runtime, "Input sent
+    /// now during a turn").
     now: mpsc::UnboundedSender<QueuedPrompt>,
     /// How many prompts are queued or in their turn ([`Work`]).
     pending: Arc<AtomicUsize>,
@@ -1069,7 +1078,7 @@ struct RunningAgent {
     queued_messages: HashSet<String>,
     /// The reply channel while the agent waits on one permission request.
     permission: Arc<Mutex<Option<oneshot::Sender<String>>>>,
-    /// The questions the agent asks the user and waits on (021).
+    /// The questions the agent asks the user and waits on (acp-runtime).
     questions: Questions,
     /// The turn in flight, shared with the driver that fills it.
     turn: Arc<tokio::sync::Mutex<Turn>>,
@@ -1080,7 +1089,8 @@ struct RunningAgent {
     /// The notification path into the agent, for `session/cancel`.
     outbound: Outbound,
     /// The children this launch's agent has announced, for the console's
-    /// cancel route (021): the same registry the driver folds updates into.
+    /// cancel route (acp-runtime): the same registry the driver folds updates
+    /// into.
     subagents: Subagents,
     /// This launch's turn reports, for [`AcpRuntime::turn_reports`].
     reports: Followers,
@@ -1209,7 +1219,8 @@ struct DriverIo {
     pending: Arc<AtomicUsize>,
     /// [`Rpc::recovered`], as [`AcpRuntime::recover_queue`] read it.
     recovered: Vec<(String, Vec<v1::ContentBlock>, Option<String>)>,
-    /// The live plan review restored for an in-flight relay turn (046).
+    /// The live plan review restored for an in-flight relay turn
+    /// (plan-documents).
     active_review: Option<PlanReviewGuard>,
 }
 
@@ -1261,7 +1272,7 @@ impl AcpRuntime {
 
     /// Share the daemon's domain-event bus with the runtime, so live plan
     /// review state rides on `plan_document_updated` events and clears when a
-    /// review turn ends, fails, or its session stops (046).
+    /// review turn ends, fails, or its session stops (plan-documents).
     pub fn with_events(mut self, events: EventBus) -> Self {
         let inner = Arc::get_mut(&mut self.inner).expect("runtime is not shared while configured");
         inner.plan_reviews = events.plan_reviews();
@@ -1414,7 +1425,8 @@ impl AcpRuntime {
         self
     }
 
-    /// Take the cost of each launch's usage from `prices` (012, rule 16).
+    /// Take the cost of each launch's usage from `prices`
+    /// (http-api-event-stream-and-usage, "Usage from the transcript").
     pub fn with_prices(mut self, prices: Prices) -> Self {
         Arc::get_mut(&mut self.inner)
             .expect("the runtime is not shared while it is configured")
@@ -1462,8 +1474,8 @@ impl AcpRuntime {
         self
     }
 
-    /// Give this runtime the daemon's optional failure classifier (024)
-    /// before it is shared.
+    /// Give this runtime the daemon's optional failure classifier
+    /// (advisory-failure-diagnosis) before it is shared.
     pub fn with_failure_diagnosis(
         mut self,
         failure_diagnosis: crate::failure_diagnosis::FailureDiagnosis,
@@ -1593,7 +1605,8 @@ impl AcpRuntime {
         Some(turn.running || turn.owed)
     }
 
-    /// Whether this session's agent is at work (009, rule 54): it owes a turn,
+    /// Whether this session's agent is at work
+    /// (scheduler-attention-and-watchdogs, "Agents at work"): it owes a turn,
     /// or a prompt waits for it. False where no agent is driven here.
     pub(crate) async fn at_work(&self, session_id: &str) -> bool {
         let (turn, pending) = {
@@ -1747,8 +1760,8 @@ impl AcpRuntime {
     }
 
     /// Queue the user's choice of a mode (`option_id` none) or of a config
-    /// option, and show it as pending (021 rule 27). The driver takes it
-    /// between turns, and the session state says how it ended.
+    /// option, and show it as pending (acp-runtime, "Queue of a choice"). The
+    /// driver takes it between turns, and the session state says how it ended.
     ///
     /// Errs where no agent runs for the session, or the agent does not offer
     /// the value.
@@ -1813,7 +1826,8 @@ impl AcpRuntime {
     }
 
     /// End the `plan` mode the session's launch set: the user approved the
-    /// plan (021 rule 22). The session goes back to the mode it ran in before ([`ModeOffer::mode_after`]).
+    /// plan (acp-runtime, "Mode after the approval"). The session goes back to
+    /// the mode it ran in before ([`ModeOffer::mode_after`]).
     ///
     /// The call goes out on its own task, and nothing waits on it: the
     /// approval can come inside a turn, and an agent may hold a mode change
@@ -1904,8 +1918,8 @@ impl AcpRuntime {
     }
 
     /// Hand the running orchestrator a prompt naming its goal's failed and
-    /// stalled tasks (031), tagged with exactly the failures named so the
-    /// turn that answers it can confirm exactly those, and no other.
+    /// stalled tasks (needs-attention), tagged with exactly the failures named
+    /// so the turn that answers it can confirm exactly those, and no other.
     pub(crate) fn send_goal_attention(
         &self,
         session_id: &str,
@@ -1936,7 +1950,7 @@ impl AcpRuntime {
     }
 
     /// Hand the running orchestrator the news that the plan of its goal
-    /// started (046).
+    /// started (plan-documents).
     pub(crate) fn send_plan_notice(
         &self,
         session_id: &str,
@@ -1946,10 +1960,10 @@ impl AcpRuntime {
         self.queue_daemon_prompt(session_id, text, Some(Delivery::PlanNotice(goal_id)), None)
     }
 
-    /// Hand the running agent a pull request's news as a prompt (026). The
-    /// driver writes the told marks right before the prompt goes out, and
-    /// gives them back where it never went out; news of a request still
-    /// queued is not queued again.
+    /// Hand the running agent a pull request's news as a prompt
+    /// (pull-requests). The driver writes the told marks right before the
+    /// prompt goes out, and gives them back where it never went out; news of a
+    /// request still queued is not queued again.
     pub(crate) fn send_news(
         &self,
         session_id: &str,
@@ -1964,8 +1978,9 @@ impl AcpRuntime {
         )
     }
 
-    /// Hand the running agent a post as a prompt (039). It writes no row and
-    /// ends no pending request of the session when its turn ends.
+    /// Hand the running agent a post as a prompt (posts-to-a-session). It
+    /// writes no row and ends no pending request of the session when its turn
+    /// ends.
     pub(crate) fn send_post(&self, session_id: &str, text: String) -> Result<()> {
         self.queue_daemon_prompt(
             session_id,
@@ -1975,14 +1990,15 @@ impl AcpRuntime {
         )
     }
 
-    /// The live plan document review running for `goal_id`, if any (046).
+    /// The live plan document review running for `goal_id`, if any
+    /// (plan-documents).
     pub(crate) fn plan_review(&self, goal_id: &str) -> Option<PlanReviewDto> {
         self.inner.plan_reviews.get(goal_id)
     }
 
     /// Start a review turn for `revision` of `goal_id`'s plan document on the
-    /// live orchestrator `session_id` (046). Keeps the review active until the
-    /// turn ends, fails, or the session stops.
+    /// live orchestrator `session_id` (plan-documents). Keeps the review active
+    /// until the turn ends, fails, or the session stops.
     pub(crate) fn start_plan_review(
         &self,
         session_id: &str,
@@ -2183,8 +2199,9 @@ impl AcpRuntime {
 
     /// Hand the running agent console input. A pending permission consumes it
     /// as an option answer; otherwise it becomes a prompt. With
-    /// [`InputDelivery::Now`], a turn that runs gets it at once (021, rule
-    /// 28). Between turns it is a prompt like any other.
+    /// [`InputDelivery::Now`], a turn that runs gets it at once (acp-runtime,
+    /// "Input sent now during a turn"). Between turns it is a prompt like any
+    /// other.
     ///
     /// Errs where there is nobody here to hear it: no agent runs for this
     /// session. A pending permission refuses input with `attachments`, which
@@ -2233,7 +2250,8 @@ impl AcpRuntime {
         let message = ariadne_store::SessionQueuedMessage {
             id: new_id(),
             text: text.clone(),
-            // The running turn takes it: no console lists it (rule 31).
+            // The running turn takes it: no console lists it (acp-runtime,
+            // "Input sent now is not listed").
             sent_now: to_turn,
         };
         let prompt = QueuedPrompt {
@@ -2369,8 +2387,8 @@ impl AcpRuntime {
     }
 
     /// Send a queued console message now: it leaves the queue and reaches the
-    /// agent as input with [`InputDelivery::Now`] does (rule 28). Between
-    /// turns it is the next prompt.
+    /// agent as input with [`InputDelivery::Now`] does (acp-runtime, "Send of a
+    /// queued message"). Between turns it is the next prompt.
     pub(crate) async fn send_queued_now(&self, session_id: &str, message_id: &str) -> Result<()> {
         let queue = self.queue_of(session_id)?;
         queue.outbound.refuse_during_login()?;
@@ -2490,7 +2508,8 @@ impl AcpRuntime {
     }
 
     /// Cancel one child the session's agent announced: ACP `session/cancel`,
-    /// sent with the child's own session id rather than the parent's (021).
+    /// sent with the child's own session id rather than the parent's
+    /// (acp-runtime).
     ///
     /// Errs where there is nothing to cancel: no agent runs for this
     /// session, or `subagent_id` names a child that is unknown, has already
@@ -2786,7 +2805,8 @@ impl AcpRuntime {
         };
         // Restore any in-flight plan review from a reconnected relay turn
         // before `reconnect_relays` returns so reads, saves, approvals, and
-        // event subscribers observe it right away (046, rule 60).
+        // event subscribers observe it right away (plan-documents, "Event of a
+        // review that starts").
         let active_review = match relay
             .as_ref()
             .and_then(|relay| relay.active_turn.as_ref())
@@ -3144,9 +3164,10 @@ impl AcpRuntime {
             .collect()
     }
 
-    /// Read what a reconnect takes over from the old daemon's queue (021
-    /// rule 30). The messages of the turn are asked again, each with its
-    /// entry. Every other entry went with the old daemon, and is reported.
+    /// Read what a reconnect takes over from the old daemon's queue
+    /// (acp-runtime, "Queued messages after a reconnect"). The messages of the
+    /// turn are asked again, each with its entry. Every other entry went with
+    /// the old daemon, and is reported.
     async fn recover_queue(
         &self,
         launch: &AcpLaunch,
@@ -3497,7 +3518,7 @@ impl AcpRuntime {
         }
         // A claimed delivery whose prompt never reached the agent's stdin —
         // the write failed, or a kill came first — waits for the next live
-        // agent again (026).
+        // agent again (pull-requests).
         if let Some(delivery) = in_flight.unwritten() {
             let released = match &delivery {
                 Delivery::Step(id) => self.inner.store.release_step_briefing(id, None).await,
@@ -3640,8 +3661,9 @@ impl AcpRuntime {
                 )
                 .await;
             // The advisory diagnosis is considered only once the session's
-            // own error is recorded and published (024): it never holds
-            // this up, and runs as its own bounded task from here on.
+            // own error is recorded and published (advisory-failure-diagnosis):
+            // it never holds this up, and runs as its own bounded task from
+            // here on.
             if let Some(failure_diagnosis) = &self.inner.failure_diagnosis {
                 // The model that reads the error can be on another gateway.
                 let message = sink.without_key(message);
@@ -3873,7 +3895,8 @@ struct EventSink {
     console: broadcast::Sender<AgentEventDto>,
 }
 
-/// Where one launch's usage and cost come from (012, rule 16).
+/// Where one launch's usage and cost come from
+/// (http-api-event-stream-and-usage, "Usage from the transcript").
 #[derive(Default)]
 struct LaunchSpend {
     /// The session's transcript, read for what this launch spent: from
@@ -3974,7 +3997,7 @@ fn without_key(key: Option<&str>, text: String) -> String {
 
 impl EventSink {
     /// Replace the key of the session's gateway in what the agent reported:
-    /// the agent has it in its environment, and can print it (042).
+    /// the agent has it in its environment, and can print it (ai-gateways).
     fn without_key(&self, text: String) -> String {
         without_key(self.runtime.gateway_key(&self.session_id).as_deref(), text)
     }
@@ -4040,7 +4063,8 @@ impl EventSink {
     }
 
     /// An id that stays the same when a relay replays the output frame
-    /// being handled (021, rule 19): the frame's own source, else a new id.
+    /// being handled (acp-runtime, "Identity of a normalized effect"): the
+    /// frame's own source, else a new id.
     fn identity(&self) -> String {
         match &self.effect {
             Some(effect) => format!("{}:{}", self.launch_id, effect.source),
@@ -4170,7 +4194,8 @@ impl EventSink {
     }
 
     /// Say that each listed message but those of `kept` did not reach the
-    /// agent, and take it off the queue (021 rule 30).
+    /// agent, and take it off the queue (acp-runtime, "Queued messages of an
+    /// ended session").
     async fn report_unsent(&self, session_id: &Value, kept: &[&str]) {
         let state = self
             .runtime
@@ -4201,9 +4226,11 @@ impl EventSink {
         }
     }
 
-    /// Each model's usage beside the price that model has now (012, rule 16).
-    /// An empty model is the session's own, whose agent's prices all of them
-    /// take. A model of an AI gateway has none (045, rule 24).
+    /// Each model's usage beside the price that model has now
+    /// (http-api-event-stream-and-usage, "Usage from the transcript"). An empty
+    /// model is the session's own, whose agent's prices all of them take. A
+    /// model of an AI gateway has none (model-prices, "Price of a gateway
+    /// model").
     async fn priced(&self, models: BTreeMap<String, TokenUsage>) -> Vec<ModelUsage> {
         let inner = &self.runtime.inner;
         let prices = inner
@@ -4322,7 +4349,7 @@ impl CallEnds for EventSink {
 
 struct Rpc {
     /// Whether the agent runs on a model of an AI gateway, which its
-    /// environment pins (042).
+    /// environment pins (ai-gateways).
     on_gateway: bool,
     active_turn: Option<PersistedTurn>,
     active_review: Option<PlanReviewGuard>,
@@ -4349,7 +4376,8 @@ struct Rpc {
     turn_ended: Arc<Notify>,
     /// The questions the agent waits on, which an interrupt cancels.
     questions: Questions,
-    /// Console input to deliver to the turn that runs (rule 28).
+    /// Console input to deliver to the turn that runs (acp-runtime, "Input sent
+    /// now during a turn").
     now: mpsc::UnboundedReceiver<QueuedPrompt>,
     /// The count of the prompts queued or in their turn, which a message of
     /// `recovered` takes a place in.
@@ -4368,14 +4396,15 @@ struct Rpc {
     reports: Followers,
     /// The agent message whose prompt is going out.
     in_flight: MessageInFlight,
-    /// The seat text and skill index this launch sends in a turn (006).
-    /// None for a session with no seat.
+    /// The seat text and skill index this launch sends in a turn
+    /// (prompts-and-simplified-technical-english). None for a session with no
+    /// seat.
     seat_brief: Option<String>,
     /// The brief `session/new` carried as the system prompt, until the first
     /// prompt records it.
     system_brief: Option<String>,
     /// Whether the last turn ended cancelled: the next daemon prompt then
-    /// says the calls the cancel cut off were not refused (021).
+    /// says the calls the cancel cut off were not refused (acp-runtime).
     after_cancel: bool,
     /// The seat brief the next turn carries: set at the launch and again
     /// after a model switch, and taken by the first turn after either.
@@ -4383,7 +4412,8 @@ struct Rpc {
     /// A daemon reconnecting to a relay that runs this launch already: its
     /// setup answers come from the relay's record, not from the agent now.
     reconnected: bool,
-    /// Whether this launch sets the session's mode to `default` (021 rule 25).
+    /// Whether this launch sets the session's mode to `default` (acp-runtime,
+    /// "Default mode of Claude").
     default_mode: bool,
     /// The repository's permission mode, which a launch that cannot be put in
     /// `default` is checked against.
@@ -4398,8 +4428,9 @@ struct Rpc {
 impl Rpc {
     /// Tell apart, by model and kind of token, the usage this launch wrote
     /// before there were costs, so the next write prices only what comes after
-    /// it (012, rule 15). Its totals name the point of the transcript, or the
-    /// prompt response, that they were read at.
+    /// it (http-api-event-stream-and-usage, "Past point of a taken-over
+    /// launch"). Its totals name the point of the transcript, or the prompt
+    /// response, that they were read at.
     async fn split_past_usage(&self, transcript: LaunchTranscript) -> Result<LaunchTranscript> {
         let (store, session, launch) = (
             &self.sink.runtime.inner.store,
@@ -4562,7 +4593,8 @@ impl Rpc {
         }
     }
 
-    /// Keep what `initialize` said the agent takes in a prompt (rule 29).
+    /// Keep what `initialize` said the agent takes in a prompt (acp-runtime,
+    /// "Prompt capabilities").
     async fn learn_prompt_capabilities(&self, initialized: &v1::InitializeResponse) {
         let told = &initialized.agent_capabilities.prompt_capabilities;
         let capabilities = ariadne_store::PromptCapabilities {
@@ -4741,7 +4773,8 @@ struct Steering {
     settled: Arc<AtomicBool>,
 }
 
-/// What an agent did with a message sent into its turn (rule 28).
+/// What an agent did with a message sent into its turn (acp-runtime, "Steering
+/// request").
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum SteerOutcome {
     /// `injected` or `startedNewTurn`: the agent has the message.
@@ -4948,7 +4981,8 @@ impl RuntimeIncoming {
         // replaces nothing.
         let subagent = self.subagents.tag(&session_id);
         // A child's options, title and cost are its own, and never the
-        // session's display state (rule 24).
+        // session's display state (acp-runtime, "Subagent update and the
+        // display state").
         if subagent.is_some()
             && matches!(
                 update_kind,
@@ -5227,7 +5261,7 @@ impl RuntimeIncoming {
                 merge_tool_call(&mut call.call, &update);
                 // A running call's progress is stored at most once per
                 // interval, counted from when the store took the call's last
-                // stored event (021).
+                // stored event (acp-runtime).
                 let due = call
                     .stored_at
                     .is_none_or(|stored| stored.elapsed() >= interval);
@@ -5497,7 +5531,8 @@ impl RuntimeIncoming {
                         // A permission decision blocks the agent's turn; an
                         // advisory diagnosis blocks nothing. Abort one
                         // reaching this same model first, so it never makes
-                        // this decision wait behind it (024).
+                        // this decision wait behind it
+                        // (advisory-failure-diagnosis).
                         ai_permissions.preempt_diagnosis();
                         Some(
                             decide(
@@ -5770,10 +5805,11 @@ impl RuntimeIncoming {
     }
 
     /// Answer a planning orchestrator's permission request with `selected`,
-    /// in every repository permission mode (021 rule 9): the rejecting
-    /// option for `ExitPlanMode`, because the user's approval is what ends plan
-    /// mode, and the allowing option for an Ariadne tool. The request and
-    /// the reply are recorded as every daemon answer is, decided by `plan`.
+    /// in every repository permission mode (acp-runtime, "ExitPlanMode of a
+    /// planning orchestrator"): the rejecting option for `ExitPlanMode`,
+    /// because the user's approval is what ends plan mode, and the allowing
+    /// option for an Ariadne tool. The request and the reply are recorded as
+    /// every daemon answer is, decided by `plan`.
     async fn answer_in_planning(
         &self,
         params: &Value,
@@ -5922,8 +5958,9 @@ async fn run_protocol(
         .or_else(|| seat_brief_of(&config.system_prompt))
         .filter(|_| capable);
     let mut setup = session_setup(rpc, cwd, config, &initialized, system_prompt.as_deref()).await?;
-    // Where the agent takes a system prompt, no turn carries the brief (006
-    // rule 2).
+    // Where the agent takes a system prompt, no turn carries the brief
+    // (prompts-and-simplified-technical-english, "No copy in the turns of a
+    // capable agent").
     if capable {
         if delivered.is_none() {
             rpc.system_brief = system_prompt;
@@ -6021,10 +6058,10 @@ async fn run_protocol(
         options = enter_plan_mode(rpc, &session_id, options, setup.modes.as_ref()).await;
     }
     // The launch's display state starts from what the session opened with,
-    // after the pins and the plan mode (rule 24). A mode change the agent
-    // reported meanwhile is newer than the answer, unless the daemon set
-    // `plan` after it. A reconnect replays setup answers that the state has
-    // moved past, so it writes nothing.
+    // after the pins and the plan mode (acp-runtime, "Opening state of a
+    // launch"). A mode change the agent reported meanwhile is newer than the
+    // answer, unless the daemon set `plan` after it. A reconnect replays setup
+    // answers that the state has moved past, so it writes nothing.
     let planning = matches!(
         rpc.outbound
             .plan_mode
@@ -6128,8 +6165,9 @@ async fn run_protocol(
 /// does. Only one turn is ever in flight — `prompt_once` does not return
 /// until the agent's response does — so nothing here is sent while another
 /// `session/prompt` is outstanding. A message sent now that no turn took goes
-/// out before the queue (rule 28). A prompt that carries an agent message
-/// is claimed before it goes out, and skipped where the claim fails.
+/// out before the queue (acp-runtime, "Message that its turn did not take"). A
+/// prompt that carries an agent message is claimed before it goes out, and
+/// skipped where the claim fails.
 async fn serve_with_input(
     rpc: &mut Rpc,
     session_id: &str,
@@ -6206,7 +6244,8 @@ async fn serve_with_input(
                 }
             }
             () = rpc.connection.incoming_closed() => return Ok(()),
-            // A line of an ended turn can arrive late (012, rule 16).
+            // A line of an ended turn can arrive late
+            // (http-api-event-stream-and-usage, "Last read of a turn").
             () = tokio::time::sleep(rpc.sink.runtime.inner.timeouts.transcript_poll),
                 if rpc.sink.spend.transcript_says(LaunchTranscript::owes_lines) =>
             {
@@ -6262,9 +6301,10 @@ fn chosen_option<'a>(
     }
 }
 
-/// Send a user's choice to the agent and record how it ended (021 rule 27):
-/// a confirmed one leaves the pending choices and shows as the current value,
-/// and a refused one stays with its reason beside the old value.
+/// Send a user's choice to the agent and record how it ended (acp-runtime,
+/// "Confirmed choice"): a confirmed one leaves the pending choices and shows as
+/// the current value, and a refused one stays with its reason beside the old
+/// value.
 async fn apply_choice(
     rpc: &mut Rpc,
     session_id: &str,
@@ -6396,10 +6436,10 @@ async fn apply_choice(
 }
 
 /// Claim the delivery a prompt carries, right before the prompt goes out
-/// (026). Answers whether the prompt goes out. A prompt that carries no
-/// delivery always does. One whose delivery is claimed already does not:
-/// the agent has that text, and the prompt would say it twice. A pull
-/// request's news is claimed by writing its told marks.
+/// (pull-requests). Answers whether the prompt goes out. A prompt that carries
+/// no delivery always does. One whose delivery is claimed already does not: the
+/// agent has that text, and the prompt would say it twice. A pull request's
+/// news is claimed by writing its told marks.
 async fn claim_message(rpc: &Rpc, prompt: &mut Prompt) -> bool {
     let Some(delivery) = &prompt.delivery else {
         return true;
@@ -6542,10 +6582,11 @@ impl MessageInFlight {
 /// It reads and writes the worktree itself rather than through the agent, and
 /// runs no terminal for it. Its session extensions are the config options
 /// that carry the model and effort pins, and the notices and compactions it
-/// stores for the trajectory (021 rule 24). It asks for no compaction: the
-/// agent compacts its own conversation and reports it.
+/// stores for the trajectory (acp-runtime, "Session state of an agent"). It
+/// asks for no compaction: the agent compacts its own conversation and reports
+/// it.
 ///
-/// It understands subagents (021): `subagents: {}` asks the agent to
+/// It understands subagents (acp-runtime): `subagents: {}` asks the agent to
 /// announce each child and send the child's updates under the child's own
 /// session id. It stores plans by id: `plan: {}` asks for `plan_update` and
 /// `plan_removed`. The SDK models both fields only behind its unstable
@@ -6983,7 +7024,7 @@ fn category_name(category: &v1::SessionConfigOptionCategory) -> &str {
 
 /// Whether `tool_name` is `mcp__<server>__<tool>`, with `<tool>` holding no
 /// `__`: a tool of another server whose name only starts the same way has a
-/// further `__` in the rest (021 rule 9).
+/// further `__` in the rest (acp-runtime, "Name of an Ariadne tool").
 fn names_server_tool(server: &str, tool_name: &str) -> bool {
     tool_name
         .strip_prefix("mcp__")
@@ -6995,11 +7036,13 @@ fn names_server_tool(server: &str, tool_name: &str) -> bool {
 /// The id of the mode in which Claude's agent asks for each permission.
 const DEFAULT_MODE: &str = "default";
 
-/// The id of the mode an orchestrator plans in (021 rule 22).
+/// The id of the mode an orchestrator plans in (acp-runtime, "Detection of plan
+/// mode").
 const PLAN_MODE: &str = "plan";
 
 /// The tool an agent calls to leave its plan mode. A planning orchestrator
-/// leaves it when the user approves the plan instead (021 rule 22).
+/// leaves it when the user approves the plan instead (acp-runtime,
+/// "ExitPlanMode of a planning orchestrator").
 const EXIT_PLAN_MODE: &str = "ExitPlanMode";
 
 /// How an agent offers a mode, and so how the daemon sets it.
@@ -7131,7 +7174,8 @@ async fn set_offered_mode(
 
 /// Set the session's mode to `default`, where the agent offers it and runs
 /// in another, so that its permission requests reach the daemon and the
-/// repository's permission mode decides them (021 rule 25).
+/// repository's permission mode decides them (acp-runtime, "Default mode of
+/// Claude").
 ///
 /// It goes before the plan mode, which then goes back to `default` and not
 /// to the mode the agent started in.
@@ -7187,8 +7231,9 @@ fn current_mode(
 }
 
 /// Set the session's `plan` mode, where the agent offers one, before the
-/// first prompt of a launch whose goal is in planning (021 rule 22). A mode
-/// that landed is kept for [`AcpRuntime::end_plan_mode`].
+/// first prompt of a launch whose goal is in planning (acp-runtime, "Launches
+/// with plan mode"). A mode that landed is kept for
+/// [`AcpRuntime::end_plan_mode`].
 async fn enter_plan_mode(
     rpc: &mut Rpc,
     session_id: &str,
@@ -7246,8 +7291,9 @@ async fn recorded_brief(sink: &EventSink) -> Result<Option<String>> {
 
 /// The seat brief of a launch, None where it has none. The MCP server's
 /// instructions carry it too, but no adapter is proven to keep them in its
-/// real system prompt through a compaction (006 rule 2). So the daemon sends
-/// it itself.
+/// real system prompt through a compaction
+/// (prompts-and-simplified-technical-english, "MCP instructions as a second
+/// copy"). So the daemon sends it itself.
 fn seat_brief_of(system_prompt: &str) -> Option<String> {
     (!system_prompt.is_empty()).then(|| system_prompt.to_string())
 }
@@ -7358,7 +7404,8 @@ async fn prompt_once(
     let sink = rpc.sink.clone();
     *sink.spend.reported.lock().expect("reported cost") = None;
     // Antigravity's transcript tells this turn's requests by the count of the
-    // prompts before its own, which is recorded by now (012, rule 16).
+    // prompts before its own, which is recorded by now
+    // (http-api-event-stream-and-usage, "Claude requests").
     if sink.runs_antigravity().await {
         let prompts = sink.prompts_of(session_id).await;
         sink.spend.begin_turn(prompts.saturating_sub(1)).await;
@@ -7508,7 +7555,8 @@ async fn prompt_once(
         .await
         .filter(|models| models.values().any(spent) || !spent(&rpc.launch_usage));
     // Antigravity's transcript can appear after a turn ends, so its reader
-    // stays (012, rule 16).
+    // stays (http-api-event-stream-and-usage, "Antigravity reader with no
+    // transcript").
     if from_transcript.is_none() && !rpc.sink.runs_antigravity().await {
         *rpc.sink.spend.transcript.lock().expect("launch transcript") = None;
     }
@@ -7668,7 +7716,7 @@ fn adapter_usage(usage: &Value, read_field: &str) -> Option<TokenUsage> {
 /// Where an open call is kept in the turn: by its `toolCallId`, under the
 /// child's id for a child's call, so that two agents' ids never meet.
 /// Whether a prompt response that came back reports a failed turn: the
-/// model limit JetBrains Air answers with (021, rule 14).
+/// model limit JetBrains Air answers with (acp-runtime, "Exhausted prompt").
 fn hit_a_limit(response: &Value) -> bool {
     response
         .pointer("/_meta/jetbrains/air/sessionFailure/category")
@@ -7679,7 +7727,8 @@ fn hit_a_limit(response: &Value) -> bool {
 /// Store one `tool_call_abandoned` for each call still open, in the order
 /// they opened, under the turn lock the caller holds. A call closes once the
 /// store holds its event. A call whose write failed, or was cut off, stays
-/// open, and a later try stores it once (021, rule 7).
+/// open, and a later try stores it once (acp-runtime, "Retry of a refused
+/// abandonment").
 async fn abandon_calls(turn: &mut Turn, ends: &impl CallEnds, reason: &'static str) {
     for (key, identity, payload) in turn.abandonments(reason) {
         if ends
@@ -8299,8 +8348,8 @@ mod tests {
 
     /// A call whose abandonment the store refused stays open, out of the
     /// snapshot, and the next try stores it once under its first reason. A
-    /// call with no stored event is never shown open, nor abandoned (021,
-    /// rule 7).
+    /// call with no stored event is never shown open, nor abandoned
+    /// (acp-runtime, "Retry of a refused abandonment").
     #[tokio::test]
     async fn a_call_whose_abandonment_the_store_refused_is_stored_on_the_next_try() {
         let mut turn = Turn {
@@ -8835,7 +8884,7 @@ mod tests {
     }
 
     /// A tool is Ariadne's only as `mcp__<server>__<tool>`, for the server
-    /// the daemon passed (021 rule 9).
+    /// the daemon passed (acp-runtime, "Name of an Ariadne tool").
     #[test]
     fn an_ariadne_tool_is_named_by_the_server_the_daemon_passed() {
         use super::names_server_tool as named;
@@ -8891,7 +8940,7 @@ mod tests {
 
     /// A session whose mode before `plan` is unknown goes back to
     /// `default`, else to the first offered mode that is not `plan`
-    /// (021 rule 22).
+    /// (acp-runtime, "Mode after the approval").
     #[test]
     fn an_unknown_mode_before_plan_mode_ends_in_default() {
         let plan = |offered: &[&str]| super::ModeOffer {

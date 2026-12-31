@@ -1,4 +1,4 @@
-//! Far tasks (037): the orchestrator creates a task on a named host, and the
+//! Far tasks (hosts): the orchestrator creates a task on a named host, and the
 //! goal's daemon sends it to that host and mirrors its state.
 //!
 //! Two harness daemons: the far one on a loopback TCP port behind a
@@ -154,14 +154,14 @@ impl Default for Front {
 
 impl Front {
     /// Put a `resync` frame into each open stream, as the far daemon does
-    /// when a client lags (012).
+    /// when a client lags (http-api-event-stream-and-usage).
     pub(crate) fn resync(&self) {
         let _ = self
             .stream_frames
             .send("event: resync\ndata: {\"missed\":1}\n\n");
     }
 
-    /// Answer the protocol route as a host without part A of spec 041.
+    /// Answer the protocol route as a host without part A of `daemon-link`.
     pub(crate) async fn speak_037(&self, far: &Harness) {
         let mut protocol: Value = far.get("/v1/remote-tasks/protocol").await;
         protocol["capabilities"]
@@ -467,8 +467,8 @@ pub(crate) async fn pair_on(scheduler: bool) -> Pair {
 }
 
 /// [`pair`] with a far daemon that does not list `link-stream-v1`: the host
-/// gets the stream, the health checks and the dispatch of spec 037 (041,
-/// rule 1).
+/// gets the stream, the health checks and the dispatch of `hosts` (daemon-link,
+/// "Host without part A").
 pub(crate) async fn pair_037() -> Pair {
     let pair = pair_setup(false).await;
     pair.front.speak_037(&pair.far).await;
@@ -1481,7 +1481,7 @@ async fn a_far_task_mirrors_the_state_its_host_reports() {
 }
 
 /// The wait reason of a far task follows the host's, set, changed and cleared
-/// while the task stays `in_progress` (037 rule 116).
+/// while the task stays `in_progress` (hosts, "Wait reason of a far task").
 #[tokio::test]
 async fn a_far_task_mirrors_the_wait_reason_its_host_reports() {
     let p = pair().await;
@@ -1698,7 +1698,7 @@ async fn a_repository_set_up_later_joins_the_same_linked_goal() {
 
 #[tokio::test]
 async fn a_far_task_cancelled_here_stays_cancelled_whatever_its_host_reports() {
-    // Spec 037 toward a host without part A of spec 041: the host gets no
+    // `hosts` toward a host without part A of `daemon-link`: the host gets no
     // cancel of a task cancelled here alone, and goes on with it.
     let p = pair_037().await;
     let repo = forge_repository(&p.local, "mine", "acme/widgets").await;
@@ -1783,7 +1783,7 @@ async fn a_far_task_cancelled_here_stays_cancelled_whatever_its_host_reports() {
 
 #[tokio::test]
 async fn a_far_task_of_a_completed_goal_is_unreachable_while_its_host_is_away() {
-    // Spec 037 toward a host without part A of spec 041.
+    // `hosts` toward a host without part A of `daemon-link`.
     let p = pair_037().await;
     let repo = forge_repository(&p.local, "mine", "acme/widgets").await;
     forge_repository(&p.far, "theirs", "acme/widgets").await;
@@ -1826,7 +1826,7 @@ async fn a_far_task_of_a_completed_goal_is_unreachable_while_its_host_is_away() 
 
 #[tokio::test]
 async fn a_host_back_at_the_same_endpoint_is_read_again_while_its_worker_is_busy() {
-    // Spec 037 toward a host without part A of spec 041.
+    // `hosts` toward a host without part A of `daemon-link`.
     let p = pair_037().await;
     let repo = forge_repository(&p.local, "mine", "acme/widgets").await;
     forge_repository(&p.far, "theirs", "acme/widgets").await;
@@ -1955,7 +1955,7 @@ async fn a_task_the_host_made_is_found_again_after_its_linked_goal_ended() {
 
 #[tokio::test]
 async fn a_read_that_answers_after_the_host_left_writes_nothing() {
-    // Spec 037 toward a host without part A of spec 041.
+    // `hosts` toward a host without part A of `daemon-link`.
     let p = pair_037().await;
     let repo = forge_repository(&p.local, "mine", "acme/widgets").await;
     forge_repository(&p.far, "theirs", "acme/widgets").await;

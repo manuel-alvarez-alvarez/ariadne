@@ -1,6 +1,7 @@
-//! The digest of the settings a source syncs to this daemon (041 rules 32
-//! and 33). A host answers it from its own state, and a source computes the
-//! same digest of each item it would push, so the two compare by key.
+//! The digest of the settings a source syncs to this daemon (daemon-link,
+//! "Digest route", "Digest of all items"). A host answers it from its own
+//! state, and a source computes the same digest of each item it would push, so
+//! the two compare by key.
 
 use std::collections::BTreeMap;
 
@@ -168,7 +169,8 @@ pub(crate) fn ai(settings: &ariadne_store::AiPermissionSettings) -> String {
 
 /// The portable fields of `config` that the source manages: each field but
 /// the agents, then each agent's id and optional icon, and the flags of each
-/// flag entry. No `command`: a host keeps its own (037 rule 65).
+/// flag entry. No `command`: a host keeps its own (hosts, "Precedence of a
+/// worker command").
 pub(crate) fn config(config: &PortableConfigDto) -> String {
     let mut fields = to_value(config);
     if let Some(fields) = fields.as_object_mut() {
@@ -217,8 +219,8 @@ pub(crate) fn ai_gateway(gateway: &ariadne_store::StoredAiGateway) -> String {
     of(&json!({"base_url": gateway.base_url, "api_key": gateway.api_key}))
 }
 
-/// The coding models of a gateway, in order (042). Its own item, so a host
-/// that lacks the route still agrees on the gateway.
+/// The coding models of a gateway, in order (ai-gateways). Its own item, so a
+/// host that lacks the route still agrees on the gateway.
 pub(crate) fn coding_models(gateway: &ariadne_store::StoredAiGateway) -> String {
     of(&json!({"models": gateway.coding_models}))
 }
@@ -227,14 +229,15 @@ pub(crate) fn decision_model(selection: &DecisionModelDto) -> String {
     of(&to_value(selection))
 }
 
-/// The ids and the versions of a set of agents, in any order (043 rule 58).
+/// The ids and the versions of a set of agents, in any order (agent-install,
+/// "Digest item of the set").
 pub(crate) fn agent_set<'a>(agents: impl Iterator<Item = (&'a str, &'a str)>) -> String {
     of(&json!(agents.collect::<BTreeMap<&str, &str>>()))
 }
 
 /// What a worker keeps of the last accepted `PUT /v1/config/sync`: the ids
 /// of its agents and of its flag entries. The digest of `config` covers
-/// those and no worker-only entry (041 rule 33).
+/// those and no worker-only entry (daemon-link, "Digest of the configuration").
 #[derive(Debug, Default, Serialize, serde::Deserialize)]
 pub(crate) struct Managed {
     pub(crate) agents: Vec<String>,

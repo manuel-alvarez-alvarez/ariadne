@@ -1,4 +1,4 @@
-//! The sync of this daemon's catalogs and settings to each host (037).
+//! The sync of this daemon's catalogs and settings to each host (hosts).
 //!
 //! Two harness daemons: the far one served on a loopback TCP port, and the
 //! local one with a `direct` host that points at it.
@@ -2100,7 +2100,7 @@ async fn gateway_on(h: &Harness, name: &str) -> Option<(String, Option<String>)>
 
 /// A gateway goes with its key on the full push and on each change, a cleared
 /// key is cleared on the host, a local delete removes the host's, and a
-/// gateway only the host has stays (042).
+/// gateway only the host has stays (ai-gateways).
 #[tokio::test]
 async fn ai_gateways_follow_local_with_their_keys_and_leave_host_only_ones() {
     let (far, local, _dir) = far_and_local().await;
@@ -2447,9 +2447,9 @@ async fn a_cleared_rank_and_an_enabled_model_reach_the_host_after_recovery() {
     local.state.hosts.shutdown().await;
 }
 
-/// The full push sends the settings in the order of rule 23: models,
-/// dashboards, the tunnel switch, the AI gateways, the installed agents, the
-/// AI permissions, then the configuration.
+/// The full push sends the settings in the order of `hosts`, "Push on ready":
+/// models, dashboards, the tunnel switch, the AI gateways, the installed
+/// agents, the AI permissions, then the configuration.
 #[tokio::test]
 async fn the_full_push_sends_the_settings_in_the_stated_order() {
     full_push_settings_order(true).await;
@@ -2469,7 +2469,8 @@ async fn full_push_settings_order(has_decision_model: bool) {
         move |request: axum::extract::Request, next: axum::middleware::Next| {
             let seen = seen.clone();
             async move {
-                // A host without the digest: the full push of 037 rule 23.
+                // A host without the digest: the full push of `hosts`, "Push on
+                // ready".
                 if request.uri().path() == "/v1/sync/digest" {
                     return StatusCode::NOT_FOUND.into_response();
                 }
@@ -3251,7 +3252,7 @@ async fn a_staging_root_that_cannot_hold_the_clone_refuses_it_and_writes_nothing
     assert_eq!(std::fs::read_to_string(&root).unwrap(), "not a directory");
 }
 
-// ---- the digest and the changed items (041, part B) ----
+// ---- the digest and the changed items (daemon-link, part B) ----
 
 /// How the far daemon answers `GET /v1/sync/digest`.
 #[derive(Clone, Copy)]
@@ -3515,8 +3516,8 @@ async fn raw(
 }
 
 /// A host that has no digest, or one of an unknown format, gets the full
-/// push of 037 rule 23: an item the host already holds is written again, and
-/// the digest is not read again.
+/// push of `hosts`, "Push on ready": an item the host already holds is written
+/// again, and the digest is not read again.
 #[tokio::test]
 async fn a_host_without_the_digest_gets_the_full_push() {
     let (far, spy, local, _dir) = spied(Digest::Missing, RUNS_OUT / 10).await;
@@ -3818,7 +3819,8 @@ async fn a_worker_command_or_worker_only_flag_list_causes_no_push_again() {
 }
 
 /// A call to the host goes through one client, so through the connections it
-/// already holds: more calls open no more connection (041 rule 24).
+/// already holds: more calls open no more connection (daemon-link, "Open
+/// connections of the client").
 #[tokio::test]
 async fn calls_to_a_host_reuse_one_connection() {
     let (_far, spy, local, _dir) = spied(Digest::Real, TIMEOUT).await;
@@ -4252,7 +4254,7 @@ async fn a_retry_writes_the_current_value_and_not_the_one_that_failed() {
 
 /// A workflow deleted and made again while both changes wait in the queue
 /// is never deleted on the host: the later change supersedes the deletion
-/// (037 rule 25).
+/// (hosts, "Change that supersedes a deletion").
 #[tokio::test]
 async fn a_workflow_made_again_supersedes_its_queued_deletion() {
     let far = harness().await;
@@ -4311,8 +4313,8 @@ async fn a_workflow_made_again_supersedes_its_queued_deletion() {
 }
 
 /// A daemon with several hosts makes one scan, not one for each host
-/// (041 rule 30). With a `host_check` that never comes, the scan has made
-/// its first pass and no other.
+/// (daemon-link, "One scan for each daemon"). With a `host_check` that never
+/// comes, the scan has made its first pass and no other.
 #[tokio::test]
 async fn one_scan_for_each_daemon_not_for_each_host() {
     let mut endpoints = Vec::new();
@@ -4668,7 +4670,7 @@ async fn a_repository_retry_that_cannot_read_the_store_stays_failed() {
 
 /// A created repository that the host clones takes one read of the host
 /// list: the clone answers the registration, which pairs with no second
-/// read (041 rule 29).
+/// read (daemon-link, "Cloned repository in the list").
 #[tokio::test]
 async fn a_created_repository_that_the_host_clones_reads_the_list_once() {
     let (far, spy, local, _dir) = spied(Digest::Real, TIMEOUT).await;
@@ -4701,7 +4703,8 @@ async fn a_created_repository_that_the_host_clones_reads_the_list_once() {
 
 /// A deletion that waits for its retry behind another held retry is
 /// checked against the local state when it runs: a workflow made again in
-/// the meantime goes to the host, and is never deleted there (037 rule 25).
+/// the meantime goes to the host, and is never deleted there (hosts, "Change
+/// that supersedes a deletion").
 #[tokio::test]
 async fn a_deletion_retry_after_the_item_is_made_again_writes_the_item() {
     let far = harness().await;
@@ -5180,7 +5183,8 @@ async fn the_problems_of_a_host_that_leaves_ready_stay_until_a_push_repairs_them
 }
 
 /// A warning shows only while the sync is `in_sync` or `pending_restart`
-/// (rule 143), so the update that shows the host down lists none.
+/// (hosts, "Warnings across a sync request"), so the update that shows the host
+/// down lists none.
 #[tokio::test]
 async fn a_host_that_leaves_ready_lists_no_warning() {
     let far = harness().await;

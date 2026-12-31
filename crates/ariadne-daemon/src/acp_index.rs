@@ -11,7 +11,7 @@ use serde_json::Value;
 
 use ariadne_api::agents::AgentInstallKind;
 
-/// One agent of the index (043).
+/// One agent of the index (agent-install).
 #[derive(Clone, Debug)]
 pub(crate) struct IndexAgent {
     pub(crate) id: String,
@@ -45,7 +45,7 @@ pub(crate) struct Package {
     pub(crate) env: BTreeMap<String, String>,
 }
 
-/// How one machine installs an agent (043, rule 6).
+/// How one machine installs an agent (agent-install, "Choice of a kind").
 #[derive(Clone, Debug)]
 pub(crate) enum Distribution {
     Binary(Target),
@@ -308,7 +308,8 @@ pub(crate) fn this_platform() -> String {
     platform_key(OS, ARCH, is_musl(Path::new("/"))).unwrap_or_else(|| format!("{OS}-{ARCH}"))
 }
 
-/// Refuse a program or arguments that start a shell (012, rule 20).
+/// Refuse a program or arguments that start a shell
+/// (http-api-event-stream-and-usage, "Index entry that names a shell").
 pub(crate) fn refuse_shell(program: &str, args: &[String]) -> Result<(), String> {
     let command: Vec<String> = std::iter::once(program.to_string())
         .chain(args.iter().cloned())

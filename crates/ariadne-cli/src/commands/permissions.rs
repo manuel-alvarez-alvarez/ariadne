@@ -1,4 +1,5 @@
-//! `ariadne permissions ...` — the AI permission model behind the `ai` permission mode (022).
+//! `ariadne permissions ...` — the AI permission model behind the `ai`
+//! permission mode (the-ai-permission-mode).
 
 use anyhow::Result;
 use clap::Subcommand;

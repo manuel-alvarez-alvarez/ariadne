@@ -14,7 +14,8 @@ const NODE_INSTALL: &str = r#"v=$(curl -fsSL https://nodejs.org/dist/index.json 
 const UV_INSTALL: &str =
     "curl -LsSf https://astral.sh/uv/install.sh | UV_UNMANAGED_INSTALL=\"$HOME/.local/bin\" sh";
 
-/// An agent of this daemon that a worker can be prepared for (043, rule 63).
+/// An agent of this daemon that a worker can be prepared for (agent-install,
+/// "Agents of an inspection").
 #[derive(Clone, Serialize, Deserialize)]
 pub(super) struct SourceAgent {
     pub(super) id: String,
@@ -171,7 +172,8 @@ pub(super) fn agent_sign_in(id: &str) -> Option<&'static str> {
     }
 }
 
-/// Every credential reference that a setup request accepts (rule 54).
+/// Every credential reference that a setup request accepts (hosts, "Credential
+/// references").
 pub(super) fn sign_ins() -> Vec<SignIn> {
     [
         ("codex", "Codex", true, Some("codex login")),

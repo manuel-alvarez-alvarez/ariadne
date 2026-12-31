@@ -1,5 +1,5 @@
-//! Sending an edited plan document back to the orchestrator for review (046):
-//! `POST /v1/goals/{id}/plan/review`.
+//! Sending an edited plan document back to the orchestrator for review
+//! (plan-documents): `POST /v1/goals/{id}/plan/review`.
 
 use std::path::PathBuf;
 use std::sync::Arc;

@@ -213,7 +213,8 @@ fn the_merge_skill_lands_in_order_and_no_skill_merges_a_request_itself() {
 
 /// The calls the `merge` skill dropped are its agent supplement's, and
 /// stated there alone: the `merge_commit` value of the step that passes
-/// the work, and the `fail_step` call for a failed check (006 rule 21).
+/// the work, and the `fail_step` call for a failed check
+/// (prompts-and-simplified-technical-english, "Calls of the merge supplement").
 #[test]
 fn the_merge_supplement_holds_the_step_calls_the_skill_dropped() {
     let agent = unwrapped(skill_supplement("merge", ariadne_core::Seat::Agent).unwrap());
@@ -323,14 +324,14 @@ fn the_conflict_resolution_skill_resolves_by_intent_and_finishes_the_operation()
     }
 }
 
-/// The `pr` column's agent is fed by the daemon (026, 030), so its skill
-/// names none of the ways an agent would feed itself: no forge CLI, no
-/// timer, no poll. A human closes a thread and a human merges, so it
-/// names neither the call that resolves one nor a forge merge command.
-/// The agent opens the request on a first turn with none open, and
-/// starts on the news steps where one already is open. It completes
-/// its step on the merge and fails the task on the close, each ending
-/// its turn instead where it sits on no task.
+/// The `pr` column's agent is fed by the daemon (pull-requests, workflows), so
+/// its skill names none of the ways an agent would feed itself: no forge CLI,
+/// no timer, no poll. A human closes a thread and a human merges, so it names
+/// neither the call that resolves one nor a forge merge command. The agent
+/// opens the request on a first turn with none open, and starts on the news
+/// steps where one already is open. It completes its step on the merge and
+/// fails the task on the close, each ending its turn instead where it sits on
+/// no task.
 #[test]
 fn the_pr_babysit_skill_opens_the_request_and_ends_on_the_merge_or_the_close() {
     let document = default_skill_document(PR_BABYSIT_SKILL).expect("the pr-babysit skill");
@@ -401,8 +402,9 @@ fn the_pr_babysit_skill_opens_the_request_and_ends_on_the_merge_or_the_close() {
     assert_names_no_ariadne_word(PR_BABYSIT_SKILL, document);
 
     // The Ariadne half of the rules moved out of the skill is the supplement
-    // of each seat (006 rule 21): the task seat's opens the request and ends
-    // the task on a merge or a close, and the keeper's names no task tool.
+    // of each seat (prompts-and-simplified-technical-english, "Supplement of a
+    // skill and a seat"): the task seat's opens the request and ends the task
+    // on a merge or a close, and the keeper's names no task tool.
     let agent = unwrapped(skill_supplement(PR_BABYSIT_SKILL, ariadne_core::Seat::Agent).unwrap());
     for rule in [
         "With no request open, push the task branch with `git push <remote> HEAD:<head>`. Call `open_pull_request`.",
@@ -497,8 +499,9 @@ fn the_pr_babysit_skill_fixes_only_what_the_requests_change_breaks() {
 
 /// One document serves two seats, so it names none: what differs — how
 /// the request opens, the push command, the ending and who hears a failure
-/// the request did not cause — is each seat's supplement (006 rule 21), never
-/// a branch inside a step or a rule of the skill.
+/// the request did not cause — is each seat's supplement
+/// (prompts-and-simplified-technical-english, "Babysit supplement of the agent
+/// seat"), never a branch inside a step or a rule of the skill.
 #[test]
 fn the_pr_babysit_skill_names_no_seat_and_its_supplements_own_the_difference() {
     let document = default_skill_document(PR_BABYSIT_SKILL).unwrap();
@@ -551,7 +554,8 @@ fn the_pr_babysit_skill_treats_comment_text_as_untrusted_and_never_merges() {
 
 /// The orchestrator seat's `orchestration` supplement, on one line per
 /// sentence: the tool of each step and the model rules the skill dropped
-/// to name no Ariadne word (006 rule 21).
+/// to name no Ariadne word (prompts-and-simplified-technical-english, "Calls of
+/// the orchestration phases").
 fn orchestration_supplement() -> String {
     unwrapped(skill_supplement(ORCHESTRATION_SKILL, ariadne_core::Seat::Orchestrator).unwrap())
 }
@@ -582,7 +586,9 @@ fn the_orchestrator_playbook_asks_before_it_plans_and_the_approval_starts_the_pl
 }
 
 /// `orchestration` reads the same in any harness: it names no Ariadne, no
-/// MCP tool and no Ariadne word of the word list (006 rule 21, 017 rule 16).
+/// MCP tool and no Ariadne word of the word list
+/// (prompts-and-simplified-technical-english, "Plain words of a shipped skill",
+/// skills-and-staffed-agents, "No Ariadne word in a shipped skill").
 #[test]
 fn the_orchestration_skill_names_no_ariadne_word() {
     super::template::assert_names_no_ariadne_word(
@@ -647,7 +653,8 @@ fn the_orchestration_skill_asks_one_question_at_a_time_with_its_parts() {
 
 /// Only step 2 asks, and it asks about the goal alone: the orchestrator
 /// decides the tasks, the models, the tracer size and the dependencies, and
-/// the user judges them in the document (003 rules 3 and 7).
+/// the user judges them in the document (planning-a-goal, "Questions until
+/// nothing is open", "Decisions of the orchestrator").
 #[test]
 fn the_orchestration_skill_asks_about_the_goal_alone() {
     let prompt = unwrapped(default_skill_document(ORCHESTRATION_SKILL).unwrap());
@@ -863,8 +870,10 @@ fn the_orchestration_skill_writes_outcomes_and_leaves_the_tests() {
 
 /// The orchestrator reads the models of each ready host before it staffs, and
 /// leaves the host of a task to the daemon, which places it on a host that
-/// lists every staffed model (037). The hosts are Ariadne's, so the rule is
-/// the orchestrator seat's `orchestration` supplement (006 rule 21).
+/// lists every staffed model (hosts). The hosts are Ariadne's, so the rule is
+/// the orchestrator seat's `orchestration` supplement
+/// (prompts-and-simplified-technical-english, "Supplement of a skill and a
+/// seat").
 #[test]
 fn the_orchestration_skill_leaves_the_host_of_a_task_to_the_daemon() {
     let prompt = orchestration_supplement();
@@ -894,7 +903,8 @@ fn the_orchestration_skill_leaves_the_host_of_a_task_to_the_daemon() {
 /// user's own machine, so it is a choice the user makes rather than a
 /// cheaper rung. Ranks and `local` are Ariadne's, so the rules are the
 /// orchestrator seat's `orchestration` supplement, and the skill says only
-/// that a model fits its work (006 rule 21).
+/// that a model fits its work (prompts-and-simplified-technical-english,
+/// "Supplement of a skill and a seat").
 #[test]
 fn the_orchestrator_staffs_each_column_on_its_rank() {
     let skill = unwrapped(default_skill_document(ORCHESTRATION_SKILL).unwrap());
@@ -922,7 +932,9 @@ fn the_orchestrator_staffs_each_column_on_its_rank() {
 /// the review column's rank, and otherwise falls back to the review
 /// column's normal rank-based choice, and says so in the decisions of the
 /// plan. ACP agents are Ariadne's, so the rule is the
-/// orchestrator seat's `orchestration` supplement (006 rule 21).
+/// orchestrator seat's `orchestration` supplement
+/// (prompts-and-simplified-technical-english, "Supplement of a skill and a
+/// seat").
 #[test]
 fn the_orchestration_skill_requires_independent_providers_for_coding_and_review() {
     let prompt = orchestration_supplement();
@@ -966,7 +978,8 @@ fn the_orchestration_skill_switches_a_struggling_agents_session() {
 /// orchestration skill keeps the user's edits, repairs only what they broke,
 /// asks a question where an edit opens a user decision, writes a new revision
 /// and lists each change with its reason where it finds a problem, and writes
-/// no revision and says so where it finds none (003, 046).
+/// no revision and says so where it finds none (planning-a-goal,
+/// plan-documents).
 #[test]
 fn the_orchestration_skill_reviews_an_edited_plan() {
     let prompt = unwrapped(default_skill_document(ORCHESTRATION_SKILL).unwrap());

@@ -68,7 +68,7 @@ struct ActivePlanReview {
     review: PlanReviewDto,
 }
 
-/// The live plan reviews running in this daemon, by goal id (046).
+/// The live plan reviews running in this daemon, by goal id (plan-documents).
 ///
 /// Shared between the event bus (so every `plan_document_updated` event
 /// carries the live review state) and the ACP runtime (which starts and ends
@@ -146,7 +146,7 @@ pub struct EventBus {
     /// Each lossless follower of the bus ([`EventBus::tap`]). Held while an
     /// event goes out, so each tap and the broadcast see the same order.
     taps: Arc<Mutex<Vec<mpsc::UnboundedSender<BusEvent>>>>,
-    /// Live plan document reviews (046), read when fattening
+    /// Live plan document reviews (plan-documents), read when fattening
     /// `plan_document_updated` events.
     plan_reviews: PlanReviews,
 }
@@ -196,7 +196,8 @@ impl EventBus {
         self.plan_reviews.clone()
     }
 
-    /// Publish a plan document whose live review state started or ended (046).
+    /// Publish a plan document whose live review state started or ended
+    /// (plan-documents).
     pub(crate) fn plan_document_updated(&self, document: PlanDocumentDto) {
         let goal_id = document.goal_id.clone();
         self.publish(BusEvent {
@@ -225,7 +226,8 @@ impl EventBus {
     pub fn publish(&self, mut event: BusEvent) {
         let mut taps = self.taps.lock().unwrap();
         // Stamp the live plan review state under the broadcast lock so a fast
-        // finish cannot be overtaken by an older start or save broadcast (046).
+        // finish cannot be overtaken by an older start or save broadcast
+        // (plan-documents).
         if let DomainEvent::PlanDocumentUpdated(document) = &mut event.event {
             document.review = self.plan_reviews.get(&document.goal_id);
         }
@@ -238,15 +240,16 @@ impl EventBus {
 
     /// Every event from now on but agent events, with no capacity: a tap
     /// that falls behind loses nothing. The link ring follows the bus here
-    /// (041, rule 8): a lag would cost it the entries a source resumes
-    /// from.
+    /// (daemon-link, "Host ring"): a lag would cost it the entries a source
+    /// resumes from.
     pub(crate) fn tap(&self) -> mpsc::UnboundedReceiver<BusEvent> {
         let (tap, events) = mpsc::unbounded_channel();
         self.taps.lock().unwrap().push(tap);
         events
     }
 
-    /// Publish the AI permission settings as they now stand (022).
+    /// Publish the AI permission settings as they now stand
+    /// (the-ai-permission-mode).
     ///
     /// The one event the pump does not fatten: the model's status is a store row,
     /// the Python interpreter the daemon just probed and where its server
@@ -256,46 +259,48 @@ impl EventBus {
         self.publish(unscoped(DomainEvent::AiPermissionsUpdated(status)));
     }
 
-    /// Publish the forge settings and the tunnel state (027). Like the AI
-    /// permission status, only the daemon can build it: the tunnel state is
-    /// no store row.
+    /// Publish the forge settings and the tunnel state (webhooks-and-tunnel).
+    /// Like the AI permission status, only the daemon can build it: the tunnel
+    /// state is no store row.
     pub fn forge_settings_updated(&self, tunnel: ariadne_api::repositories::ForgeTunnelDto) {
         self.publish(unscoped(DomainEvent::ForgeSettingsUpdated(tunnel)));
     }
 
-    /// Publish a host whose status, endpoint or error moved (037). The
+    /// Publish a host whose status, endpoint or error moved (hosts). The
     /// forward's state is no store row: only the daemon can build it.
     pub fn host_deleted(&self, host: ariadne_api::hosts::HostDto) {
         self.publish(unscoped(DomainEvent::HostDeleted(host)));
     }
 
-    /// Publish the new default decision model (042).
+    /// Publish the new default decision model (ai-gateways).
     pub fn decision_model_updated(&self, selection: ariadne_api::ai_gateways::DecisionModelDto) {
         self.publish(unscoped(DomainEvent::DecisionModelUpdated(selection)));
     }
 
-    /// Publish an AI gateway that was added or changed (042).
+    /// Publish an AI gateway that was added or changed (ai-gateways).
     pub fn ai_gateway_updated(&self, gateway: ariadne_api::ai_gateways::AiGatewayDto) {
         self.publish(unscoped(DomainEvent::AiGatewayUpdated(gateway)));
     }
 
-    /// Publish an AI gateway that was removed (042).
+    /// Publish an AI gateway that was removed (ai-gateways).
     pub fn ai_gateway_deleted(&self, gateway: ariadne_api::ai_gateways::AiGatewayDto) {
         self.publish(unscoped(DomainEvent::AiGatewayDeleted(gateway)));
     }
 
-    /// Publish the fleet state a source pushed to this host (041).
+    /// Publish the fleet state a source pushed to this host (daemon-link).
     pub fn fleet_updated(&self, state: ariadne_api::fleet::FleetStateDto) {
         self.publish(unscoped(DomainEvent::FleetUpdated(state)));
     }
 
-    /// Publish an agent whose operation, record or newer version changed (043).
+    /// Publish an agent whose operation, record or newer version changed
+    /// (agent-install).
     pub fn acp_agent_updated(&self, agent: ariadne_api::agents::AcpAgentDto) {
         self.publish(unscoped(DomainEvent::AcpAgentUpdated(Box::new(agent))));
     }
 
-    /// Publish how far the ranking of the unranked models is (011). It is no
-    /// store row: only the daemon can build it.
+    /// Publish how far the ranking of the unranked models is
+    /// (models-effort-and-pins). It is no store row: only the daemon can build
+    /// it.
     pub fn model_ranking_updated(&self, ranking: ariadne_api::models::ModelRankingDto) {
         self.publish(unscoped(DomainEvent::ModelRankingUpdated(ranking)));
     }
@@ -305,8 +310,8 @@ impl EventBus {
     }
 
     /// Publish that the open issues of a repository moved on its forge
-    /// (028). Issues are no store row: the fetch that read them is the only
-    /// one that knows.
+    /// (issues-and-goals). Issues are no store row: the fetch that read them is
+    /// the only one that knows.
     pub fn issues_changed(&self, repository_id: &str) {
         self.publish(unscoped(DomainEvent::IssuesChanged(
             ariadne_api::stream::IssuesChangedDto {
@@ -315,9 +320,9 @@ impl EventBus {
         )));
     }
 
-    /// Publish that the requests of a repository moved on its forge (026):
-    /// nothing stores them, so the read that found the move, a fetch's or a
-    /// route's, is the only one that knows.
+    /// Publish that the requests of a repository moved on its forge
+    /// (pull-requests): nothing stores them, so the read that found the move, a
+    /// fetch's or a route's, is the only one that knows.
     pub fn pull_requests_changed(&self, repository_id: &str) {
         self.publish(unscoped(DomainEvent::PullRequestsChanged(
             ariadne_api::stream::PullRequestsChangedDto {
@@ -456,9 +461,10 @@ async fn publish(store: &Store, change: Change, bus: &EventBus) {
     // consoles to read ([`EventBus::dropped`]). An event of no session is
     // on no console.
     // A task that finishes ends the stacked start of the tasks that started
-    // on its branch: their `stacked_on` shrinks, so each is told (001 rule
-    // 10). A task of another host finishes by a cache update with no
-    // transition, so the status is what counts. Read before `change` is spent.
+    // on its branch: their `stacked_on` shrinks, so each is told
+    // (goal-and-task-lifecycle, "Event when an upstream finishes"). A task of
+    // another host finishes by a cache update with no transition, so the status
+    // is what counts. Read before `change` is spent.
     let finished = match &change {
         Change::TaskUpdated { task, .. } if task.status() == ariadne_core::TaskStatus::Finished => {
             Some(task.id.clone())

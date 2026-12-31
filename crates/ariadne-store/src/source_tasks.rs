@@ -24,7 +24,7 @@ pub struct SourceTaskReference {
     pub progress_at: Option<String>,
     pub created_at: String,
     pub updated_at: String,
-    /// The move that made the worker copy, empty where no move made it (037).
+    /// The move that made the worker copy, empty where no move made it (hosts).
     #[sqlx(default)]
     pub move_id: String,
     /// The column a moved copy starts on, until the worker starts it.
@@ -126,7 +126,8 @@ impl Store {
 
     /// Cache only an answer from the persistent execution owner. Where
     /// `fresh`, the reference is no longer stale; a link stream that catches
-    /// up caches with `fresh` false (041, rule 11).
+    /// up caches with `fresh` false (daemon-link, "Held snapshots after a
+    /// failed resume").
     pub async fn cache_source_task(
         &self,
         id: &str,
@@ -143,7 +144,7 @@ impl Store {
                 .await?
                 .ok_or_else(|| crate::not_found("source task reference", id))?;
         // A move under way decides the owner; the old worker's answer waits
-        // for it (037).
+        // for it (hosts).
         // An answer about another copy of the task is not this one's.
         if reference.moving.is_some()
             || cache["execution_context"]["move_id"]
@@ -296,7 +297,7 @@ impl Store {
 
     /// Claim authorization after checking source controls in one write
     /// transaction. Only the copy on the worker `worker_id` of `host` that
-    /// the reference names can get it, and none while a move runs (037).
+    /// the reference names can get it, and none while a move runs (hosts).
     pub async fn source_authorization(
         &self,
         id: &str,

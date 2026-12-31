@@ -220,7 +220,8 @@ pub(crate) fn row(id: impl Into<String>, label: impl Into<String>) -> Row {
 tokio::task_local! {
     /// Set while `--host all` merges a list: a whole id is then looked up on
     /// the host like a short one, so a host that lacks it fails with not-found
-    /// instead of answering an empty list (spec 014, rule 46a).
+    /// instead of answering an empty list (command-line-interface, "Filter ID
+    /// that a host lacks").
     pub(crate) static CHECK_WHOLE_IDS: bool;
 }
 
@@ -347,8 +348,8 @@ fn whole_id(typed: &str) -> Option<String> {
 }
 
 /// The whole id of the session of a task on another host, `far~TASK~SESSION`
-/// (037, rule 105). The session list has such a row only under a goal or task
-/// filter, so a lookup would not find it.
+/// (hosts, "Far session IDs"). The session list has such a row only under a
+/// goal or task filter, so a lookup would not find it.
 fn far_session_id(typed: &str) -> Option<String> {
     let id = typed.trim().to_lowercase();
     let (task, session) = id.strip_prefix("far~")?.split_once('~')?;
@@ -653,7 +654,8 @@ mod tests {
     }
 
     /// No session list without a goal or task filter holds the session of a
-    /// task on another host, so a lookup would refuse its id (037, rule 105).
+    /// task on another host, so a lookup would refuse its id (hosts, "Filter
+    /// and page of far session rows").
     #[tokio::test]
     async fn a_far_session_id_resolves_without_a_lookup() {
         const FAR: &str = "far~01mb4q9zdmra71vqreqctmtwre~01mb4qbhhd7f79jgcv4cf4gc8k";

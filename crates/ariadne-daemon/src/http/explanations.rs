@@ -1,5 +1,5 @@
-//! Explanations of a change (044): the start of one, the read of the one
-//! asked last, and the submission that ends it.
+//! Explanations of a change (explanations): the start of one, the read of the
+//! one asked last, and the submission that ends it.
 
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -259,7 +259,7 @@ pub(super) async fn pinned_diff(
 }
 
 /// Refuse the start of an explanation to every session. A task on another host
-/// is checked on its source, since the worker sees no caller (044).
+/// is checked on its source, since the worker sees no caller (explanations).
 pub(super) async fn only_the_user(state: &AppState, headers: &HeaderMap) -> ApiResult<()> {
     match call_ctx(&state.store, headers).await?.session {
         Some(_) => Err(ApiError::forbidden("only the user starts an explanation")),

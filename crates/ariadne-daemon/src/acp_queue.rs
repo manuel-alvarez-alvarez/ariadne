@@ -1,6 +1,6 @@
 //! The prompts that wait behind a running turn, in an order that can change
-//! (021, rule 31). A channel holds its items where nobody can reach them, and
-//! the user removes and moves their own.
+//! (acp-runtime, "Change of a queued message"). A channel holds its items where
+//! nobody can reach them, and the user removes and moves their own.
 
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, MutexGuard};

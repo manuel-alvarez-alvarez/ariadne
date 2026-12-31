@@ -1,5 +1,5 @@
 //! Daemon-log endpoints: what the process itself is saying, read off the
-//! telemetry store (033) rather than an in-memory ring.
+//! telemetry store (telemetry) rather than an in-memory ring.
 
 use std::convert::Infallible;
 use std::future::Future;

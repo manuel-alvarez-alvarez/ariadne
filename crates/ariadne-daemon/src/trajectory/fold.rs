@@ -1,5 +1,5 @@
 //! The fold: a session's events, one at a time, into turns and the ops that
-//! say what each event changed (040).
+//! say what each event changed (trajectory).
 //!
 //! A fold takes two kinds of input. A full event carries its payload, and
 //! makes and changes steps. A head carries only the event's facts
@@ -40,10 +40,11 @@ use super::steps::{
 pub(crate) const ATTENTION_ERRORS: usize = 20;
 
 /// How many waiting permissions and questions a turn's `attention` holds,
-/// the newest first: the read limit of 040 rule 16. A hundred is five
-/// screens, and with the 20 errors and a running turn's window it fits the
-/// payload budget of one read, so a cold read and a warm hub hold the same
-/// ones. `attention_more` counts the rest, and the steps route returns them.
+/// the newest first: the read limit of `trajectory`, "Attention limits on every
+/// path". A hundred is five screens, and with the 20 errors and a running
+/// turn's window it fits the payload budget of one read, so a cold read and a
+/// warm hub hold the same ones. `attention_more` counts the rest, and the steps
+/// route returns them.
 pub(crate) const ATTENTION_WAITS: usize = 100;
 
 /// How many warning notes and compactions a turn's `notices` holds, the
@@ -136,7 +137,8 @@ struct Turn {
     /// Whether the fold holds the turn by its heads alone: a read kept it
     /// and did not choose it to show. It shows only once a read loads it.
     partial: bool,
-    /// The place the next step of the turn takes, in any lane (rule 59).
+    /// The place the next step of the turn takes, in any lane (trajectory,
+    /// "Counter of the places").
     next_place: u64,
 }
 
@@ -192,8 +194,8 @@ pub(crate) struct Lane {
 pub(crate) struct Opener {
     pub(crate) step: String,
     pub(crate) row: Option<String>,
-    /// The place of the step in its turn (rule 59).
-    /// None while a streamed message waits for its stored whole.
+    /// The place of the step in its turn (trajectory, "Place of a streamed
+    /// message"). None while a streamed message waits for its stored whole.
     pub(crate) place: Option<u64>,
 }
 
@@ -528,8 +530,9 @@ impl Lane {
     fn segments_dto(&self, running: bool) -> Vec<TurnSegmentDto> {
         // The cursor that pages the run before the segment `at`: the entry
         // there, where the store holds it. A message that still streams is
-        // the newest step of its lane (021, rule 6), so the run before it is
-        // the last the store holds, and pages with no cursor.
+        // the newest step of its lane (acp-runtime, "Order of a chunk and its
+        // stored whole"), so the run before it is the last the store holds, and
+        // pages with no cursor.
         let before = |at: usize| match self.segments.get(at) {
             Some(Segment::Entry {
                 step, stored: true, ..
@@ -701,7 +704,8 @@ pub(crate) struct TurnIndex {
 
 /// The state of a session as its row says it, before any event: its
 /// status, attention, usage and context, and the display state its current
-/// launch reported (021, rule 24), where it reported one.
+/// launch reported (acp-runtime, "Display state of a session"), where it
+/// reported one.
 pub(crate) fn session_state(
     session: &SessionDto,
     display: Option<&SessionDisplayState>,
@@ -807,7 +811,8 @@ fn head_facts(head: &EventHead) -> EventFacts {
 
 impl Fold {
     /// Hold the lifecycle events that came before the first prompt, for the
-    /// prompt to take as notes (rule 22).
+    /// prompt to take as notes (trajectory, "Lifecycle notes before the first
+    /// prompt").
     pub(crate) fn seed_lifecycle(&mut self, heads: &[EventHead]) {
         for head in heads {
             self.lifecycle.push(AgentEventDto {
@@ -1306,8 +1311,9 @@ impl Fold {
         };
         let candidates = &turns[turns.len().saturating_sub(limit)..];
         // The newest turns that fit the budget of a read whole, as a cold
-        // read chooses them (rule 38): a snapshot is no larger than a read.
-        // A turn the fold holds by its heads alone is not shown.
+        // read chooses them (trajectory, "Budget of the turn wholes"): a
+        // snapshot is no larger than a read. A turn the fold holds by its heads
+        // alone is not shown.
         let whole = candidates
             .iter()
             .rev()
@@ -1339,7 +1345,7 @@ impl Fold {
     }
 
     /// How many of `turns`, newest first, fit the budget of a read whole
-    /// (rule 38).
+    /// (trajectory, "Budget of the turn wholes").
     fn chosen(&self, turns: &[&Turn], lane: &str) -> usize {
         let actions: Vec<Vec<String>> = turns
             .iter()
@@ -2021,7 +2027,7 @@ impl Fold {
         }
         let turn = &mut self.turns[index];
         // A streamed step takes its place at its whole, where a read of the
-        // store counts it (rule 59).
+        // store counts it (trajectory, "Place of a streamed message").
         let placed = turn
             .lanes
             .get_mut(&input.lane)
@@ -3094,9 +3100,9 @@ fn note_step(
 }
 
 /// The status, the summary and the error of a compaction update. A stored
-/// update holds the whole summary so far (021, rule 24): an empty one is a
-/// summary the agent cleared, and replaces the last. None where the update
-/// sends no summary.
+/// update holds the whole summary so far (acp-runtime, "Patch of a compaction
+/// update"): an empty one is a summary the agent cleared, and replaces the
+/// last. None where the update sends no summary.
 fn compaction_of(
     payload: &Value,
     session_id: &str,
@@ -3202,8 +3208,8 @@ fn error_step(event: &AgentEventDto, turn_id: &str) -> StepDto {
     })
 }
 
-/// A question step: a native `question` (021, rule 21), or a legacy
-/// `agent_request` with a question.
+/// A question step: a native `question` (acp-runtime, "Question of an agent"),
+/// or a legacy `agent_request` with a question.
 fn question_step(event: &AgentEventDto, turn_id: &str, key: &str) -> QuestionStepDto {
     let payload = &event.payload;
     let mut step = QuestionStepDto {
@@ -4046,7 +4052,7 @@ mod tests {
     }
 
     /// A call's step previews its output and counts the lines of its diffs
-    /// (rule 13).
+    /// (trajectory, "Preview of a call", "Diff stat of a call").
     #[test]
     fn a_call_previews_its_output_and_counts_its_diff() {
         let mut s = Session::new();
@@ -4084,7 +4090,9 @@ mod tests {
     }
 
     /// The lifecycle events are notes, and a pin fallback is a warning
-    /// (rule 17); a start in a running turn interrupts it (rule 3).
+    /// (trajectory, "Note steps of session events", "Warning for a pin
+    /// fallback"); a start in a running turn interrupts it (trajectory, "Turn
+    /// ended by a session event or a prompt").
     #[test]
     fn lifecycle_events_are_notes_and_a_restart_interrupts_the_turn() {
         use ariadne_api::trajectory::NoteSeverity;
@@ -4220,7 +4228,8 @@ mod tests {
 
     /// A request the daemon answers itself waits on nobody: no revision
     /// between it and its reply holds a pending step, an attention step or a
-    /// call that waits (rules 16, 21, 23).
+    /// call that waits (trajectory, "Attention of a turn", "Call that waits for
+    /// permission", "Step of a permission request").
     #[test]
     fn a_permission_the_daemon_answers_never_waits() {
         use ariadne_api::trajectory::ToolCallStatus;
@@ -4301,7 +4310,7 @@ mod tests {
     }
 
     /// A compaction is one step by its id, which a later update changes
-    /// (rule 18).
+    /// (trajectory, "Step of a compaction").
     #[test]
     fn a_compaction_is_one_step_that_its_updates_change() {
         use ariadne_api::trajectory::CompactionStatus;
@@ -4327,7 +4336,8 @@ mod tests {
     /// A turn carries its warning notes and its compactions in `notices`,
     /// newest first, and no info note; a compaction there shows its newest
     /// update, and the change comes as an update of the turn. `attention`
-    /// holds none of them (rules 26, 27).
+    /// holds none of them (trajectory, "Note steps of session events", "Change
+    /// of a compaction step").
     #[test]
     fn a_turn_carries_its_warnings_and_compactions_in_its_notices() {
         use ariadne_api::trajectory::CompactionStatus;
@@ -4501,7 +4511,8 @@ mod tests {
         assert_eq!(earlier, 5, "a thought, two calls, a message and a note");
     }
 
-    /// A diagnosis reads onto the error it names (rule 21).
+    /// A diagnosis reads onto the error it names (trajectory, "Diagnosis of an
+    /// error").
     #[test]
     fn a_diagnosis_reads_onto_the_error_it_names() {
         let mut s = Session::new();
@@ -4520,7 +4531,8 @@ mod tests {
         assert!(step.diagnosis.is_some(), "{step:?}");
     }
 
-    /// A block with bytes carries a blob URL and never the bytes (rule 24).
+    /// A block with bytes carries a blob URL and never the bytes (trajectory,
+    /// "Blob URL of a content block").
     #[test]
     fn a_block_with_bytes_carries_a_blob_url_and_not_the_bytes() {
         let mut s = Session::new();
@@ -4544,7 +4556,8 @@ mod tests {
         assert!(!serde_json::to_string(content).unwrap().contains("iVBOR"));
     }
 
-    /// A plan keeps the id of its first event across its updates (rule 28).
+    /// A plan keeps the id of its first event across its updates (trajectory,
+    /// "Plan named by its first event").
     #[test]
     fn a_plan_keeps_the_id_of_its_first_event() {
         let mut s = Session::new();
@@ -4605,7 +4618,8 @@ mod tests {
     }
 
     /// A markdown plan keeps its text until its `plan_removed` marks it removed,
-    /// and a later update of its `plan_id` opens it again (rule 32).
+    /// and a later update of its `plan_id` opens it again (trajectory, "Removed
+    /// plan opened again").
     #[test]
     fn a_markdown_plan_is_removed_by_its_plan_id_and_keeps_its_text_until_then() {
         let mut s = Session::new();
@@ -4647,7 +4661,7 @@ mod tests {
 
     /// A launch that reported no commands has none, whatever an older daemon
     /// stored; a session whose launch reported nothing reads the stored list
-    /// (rule 33).
+    /// (trajectory, "Stored command list of an earlier daemon").
     #[test]
     fn a_reported_empty_command_list_stands_against_a_stored_one() {
         let stored_list = json!({"available_commands": [{"name": "old", "description": "Old"}]});
@@ -4675,7 +4689,8 @@ mod tests {
 
     /// A compaction's update replaces its summary, an empty one included,
     /// and changes the step of its own lane: a compaction of the same ACP id
-    /// in another lane keeps its step (rule 27).
+    /// in another lane keeps its step (trajectory, "One compaction step in a
+    /// lane").
     #[test]
     fn a_compaction_takes_each_whole_summary_and_keeps_to_its_lane() {
         let mut s = Session::new();
@@ -4726,7 +4741,8 @@ mod tests {
     }
 
     /// A compaction that a later turn finishes changes the step of the turn
-    /// it began in, and the later turn counts no step for it (rules 17, 27).
+    /// it began in, and the later turn counts no step for it (trajectory,
+    /// "Counts of the activity", "Turn of a compaction").
     #[test]
     fn a_compaction_across_a_prompt_changes_its_first_step() {
         let mut s = Session::new();
@@ -4758,7 +4774,7 @@ mod tests {
     }
 
     /// A removal that comes before a plan's first update names the plan, as
-    /// a read of the store names it (rule 32).
+    /// a read of the store names it (trajectory, "Plan names in a read").
     #[test]
     fn a_removal_before_a_plans_first_update_names_the_plan() {
         let mut s = Session::new();
@@ -4776,7 +4792,7 @@ mod tests {
     }
 
     /// A subagent's notice is a note of its lane, and the main lane does not
-    /// count it (rules 26, 31).
+    /// count it (trajectory, "Lane of a note", "Activity of a subagent").
     #[test]
     fn a_subagents_notice_is_a_note_of_its_lane() {
         let mut s = Session::new();
@@ -4802,7 +4818,8 @@ mod tests {
 
     /// The display state the session starts from gives its commands, which a
     /// stored list of an older daemon does not replace; a live display
-    /// change is a `session_patch` (rule 33).
+    /// change is a `session_patch` (trajectory, "Patch of a display state
+    /// change").
     #[test]
     fn a_display_change_is_a_session_patch_and_a_stored_list_yields_to_it() {
         let mut s = Session::new();
@@ -4850,7 +4867,7 @@ mod tests {
     }
 
     /// The session's state follows its row, its running turn and the
-    /// commands its agent offers (rule 29).
+    /// commands its agent offers (trajectory, "Session from the row").
     #[test]
     fn the_session_state_follows_the_row_the_running_turn_and_the_commands() {
         let mut s = Session::new();
@@ -4908,7 +4925,8 @@ mod tests {
 
     /// The state names its seat, step, host, agent, model and effort, and a
     /// patch carries each change of them: a switch to another model of the
-    /// same agent, and a change of the step (rule 33).
+    /// same agent, and a change of the step (trajectory, "Patch of a staffing
+    /// change").
     #[test]
     fn the_session_state_names_its_seat_step_host_agent_model_and_effort_and_patches_each_change() {
         let mut row = a_row();
@@ -4962,7 +4980,8 @@ mod tests {
     }
 
     /// The model and the effort are the values of their config options while
-    /// the agent offers them, else the stored ones (rule 33).
+    /// the agent offers them, else the stored ones (trajectory, "Model of the
+    /// session").
     #[test]
     fn the_model_and_the_effort_are_the_config_options_values_else_the_stored_ones() {
         let row = a_row();
@@ -5006,7 +5025,8 @@ mod tests {
     /// A prompt holds the seat brief that its content carries ahead of its
     /// text, with the note of a cancelled turn before it left out, and none
     /// for a prompt that carried no brief. `content` and `text` keep their
-    /// values, and a prompt stored before `brief` reads the same (rule 9).
+    /// values, and a prompt stored before `brief` reads the same (trajectory,
+    /// "Brief of a prompt").
     #[test]
     fn a_prompt_holds_the_seat_brief_ahead_of_its_text() {
         let note = ariadne_store::defaults::cancelled_turn_note();
@@ -5065,7 +5085,8 @@ mod tests {
 
     /// A run with no `item_id` streams under the id of the chunk that opened
     /// it, with no promise across a new open, and takes the id of its stored
-    /// whole when it ends: the id a read of the store gives it (rule 20).
+    /// whole when it ends: the id a read of the store gives it (trajectory, "Id
+    /// of a streamed run").
     #[test]
     fn a_run_without_an_item_id_takes_its_wholes_id_when_it_ends() {
         let mut live = Session::new();
@@ -5100,7 +5121,7 @@ mod tests {
     }
 
     /// A stored whole keeps a block per chunk, and reads as the one text the
-    /// stream appended (rule 28).
+    /// stream appended (trajectory, "Adjacent text blocks").
     #[test]
     fn a_stored_whole_reads_its_chunks_as_one_text() {
         let mut s = Session::new();
@@ -5119,7 +5140,8 @@ mod tests {
     }
 
     /// A chunk that arrives after the whole of its item closed the step is
-    /// late, and changes nothing: the whole holds its text (rule 19).
+    /// late, and changes nothing: the whole holds its text (trajectory, "Late
+    /// chunk").
     #[test]
     fn a_chunk_after_its_whole_changes_nothing() {
         let mut s = Session::new();
@@ -5178,7 +5200,7 @@ mod tests {
     /// status, each opener of a reused call id apart, and runs from its
     /// first event to its newest. `shown` holds the content of the messages
     /// and of the question with its answer, and the answer is the last
-    /// message (rules 13, 15).
+    /// message (trajectory, "Content of a closed turn", "Answer of a turn").
     #[test]
     fn a_turn_gives_its_messages_questions_and_runs_in_order() {
         let mut s = Session::new();
@@ -5289,7 +5311,7 @@ mod tests {
     /// A streamed message takes its place at its stored whole, where a read
     /// of the store counts it: a step stored between its chunk and its whole
     /// keeps the same place live and in a replay of the stored events alone
-    /// (rule 59).
+    /// (trajectory, "Same place on every path").
     #[test]
     fn a_streamed_message_takes_its_place_at_its_whole() {
         fn places(s: &Session) -> (Option<u64>, Option<u64>) {
@@ -5330,7 +5352,7 @@ mod tests {
     /// Each kind of step takes the next place of its turn as it opens, in
     /// every lane: the places sort in the order the steps opened, where the
     /// ids do not. A later change of a step keeps its place, in the update
-    /// and in the snapshot (rule 59).
+    /// and in the snapshot (trajectory, "Place kept by an update").
     #[test]
     fn each_step_takes_the_next_place_of_its_turn_as_it_opens() {
         let mut s = Session::new();

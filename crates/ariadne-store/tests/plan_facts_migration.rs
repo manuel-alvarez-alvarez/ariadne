@@ -1,5 +1,6 @@
 //! The upgrade fills the plan facts of the plan events stored before it
-//! (040, rule 6), and leaves the facts of every other event as they were.
+//! (trajectory, "Fill again for a later fact"), and leaves the facts of every
+//! other event as they were.
 use ariadne_store::Store;
 
 #[tokio::test]

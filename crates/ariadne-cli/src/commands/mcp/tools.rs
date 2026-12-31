@@ -705,8 +705,9 @@ impl AriadneMcp {
         // that reads the document.
         //
         // A skill with no document, shipped or written, is left out: an old
-        // staffing on it keeps its row (017 rule 7), but staffing a new
-        // agent on it would hand that agent an empty document to read.
+        // staffing on it keeps its row (skills-and-staffed-agents, "Dropped row
+        // that an open goal loads"), but staffing a new agent on it would hand
+        // that agent an empty document to read.
         json_result(serde_json::Value::Array(
             skills
                 .into_iter()
@@ -1285,7 +1286,7 @@ mod tests {
     }
 
     /// An explainer reads the diff of its task, narrowed as it asks, and puts
-    /// its steps to the explanation its environment names (044).
+    /// its steps to the explanation its environment names (explanations).
     #[tokio::test]
     async fn the_explainers_tools_read_its_change_and_put_its_steps() {
         let (endpoint, seen) =
@@ -1335,7 +1336,7 @@ mod tests {
     }
 
     /// `escalate_comment` posts its reason to the escalate route of the
-    /// comment, on the request the keeper keeps (026).
+    /// comment, on the request the keeper keeps (pull-requests).
     #[tokio::test]
     async fn escalating_a_comment_posts_its_reason_to_the_escalate_route() {
         let (endpoint, seen) = recording_daemon().await;
@@ -1371,7 +1372,7 @@ mod tests {
     }
 
     /// The request tools of a column's agent reach the routes of the request
-    /// its task opened (030): each call finds that request through the
+    /// its task opened (workflows): each call finds that request through the
     /// ledger, then reads it with the worktree, repository path and login
     /// beside it, lists its comments, posts one reply, and reports.
     #[tokio::test]
@@ -1595,9 +1596,9 @@ mod tests {
     }
 
     /// The tools of a reviewer pull request session reach the routes of its
-    /// own request (029): the diff from a sha, one review with its findings
-    /// and their priorities, the report of the reviewed sha, the resolve of a
-    /// thread it opened and the escalation of one.
+    /// own request (reviewing-a-request): the diff from a sha, one review with
+    /// its findings and their priorities, the report of the reviewed sha, the
+    /// resolve of a thread it opened and the escalation of one.
     #[tokio::test]
     async fn the_pull_request_reviewer_tools_call_the_routes_of_the_sessions_request() {
         let (endpoint, seen) = recording_daemon().await;
@@ -1686,10 +1687,11 @@ mod tests {
 
     /// Every refusal a tool builds, and every result string it writes rather
     /// than passing the daemon's own JSON back, is Simplified Technical
-    /// English (006 rule 11): the same two rules the session rules and the
+    /// English (prompts-and-simplified-technical-english, "Simplified Technical
+    /// English of shipped texts"): the same two rules the session rules and the
     /// tool descriptions hold to. This covers every local check a tool makes
-    /// before it calls the daemon — `staffing` and `addressee` included —
-    /// not only the ones the daemon itself refuses.
+    /// before it calls the daemon — `staffing` and `addressee` included — not
+    /// only the ones the daemon itself refuses.
     #[tokio::test]
     async fn every_refusal_and_result_string_is_simplified_technical_english() {
         use ariadne_store::defaults::ste;
@@ -1862,7 +1864,8 @@ mod tests {
     }
 
     /// `submit_review` names the quiet submit, so a round with nothing new
-    /// to say gives an empty body and no findings (029 rule 13).
+    /// to say gives an empty body and no findings (reviewing-a-request, "Quiet
+    /// round").
     #[test]
     fn submit_review_names_the_quiet_submit() {
         let description = AriadneMcp::tool_router()
@@ -1875,7 +1878,8 @@ mod tests {
         assert!(description.contains("nothing is posted"));
     }
 
-    /// `submit_review` lets a round retry after an off-diff refusal (029).
+    /// `submit_review` lets a round retry after an off-diff refusal
+    /// (reviewing-a-request).
     #[test]
     fn submit_review_allows_a_retry_after_an_off_diff_refusal() {
         let description = AriadneMcp::tool_router()
@@ -2071,13 +2075,14 @@ mod tests {
         );
     }
 
-    /// `pull-request` left the catalog (017), so an old staffing on it reads
-    /// as a row with no document (017 rule 7): the catalog leaves it out
-    /// rather than staff a fresh agent on an empty document, while a skill
-    /// that still has one, shipped or written, still lists. A document of
-    /// blank space only reads the same as no document: `create_skill` and
-    /// `set_skill_document` take it, so the catalog, not the store, is what
-    /// keeps a new agent from staffing on it.
+    /// `pull-request` left the catalog (skills-and-staffed-agents), so an old
+    /// staffing on it reads as a row with no document
+    /// (skills-and-staffed-agents, "Dropped row that an open goal loads"): the
+    /// catalog leaves it out rather than staff a fresh agent on an empty
+    /// document, while a skill that still has one, shipped or written, still
+    /// lists. A document of blank space only reads the same as no document:
+    /// `create_skill` and `set_skill_document` take it, so the catalog, not the
+    /// store, is what keeps a new agent from staffing on it.
     #[tokio::test]
     async fn the_skill_catalog_excludes_a_skill_with_no_document() {
         let (endpoint, _seen) = recording_daemon_answering(
@@ -2336,7 +2341,7 @@ mod tests {
     /// `post_to_session` posts the three parameters to the posts route of the
     /// task, its own where none is named, and its description permits a
     /// question, an answer or a blocker report and tells the sender to end
-    /// its turn after a question (039).
+    /// its turn after a question (posts-to-a-session).
     #[tokio::test]
     async fn post_to_session_posts_to_the_posts_route_and_says_to_end_the_turn() {
         let (endpoint, seen) = recording_no_content_daemon().await;
@@ -2381,7 +2386,7 @@ mod tests {
 
     /// `post_to_session` hands the sender the receipt of the daemon: when the
     /// post arrives, what holds it, and the note. A daemon that answers no
-    /// body still reads as posted (039 rule 21).
+    /// body still reads as posted (posts-to-a-session, "Receipt of a post").
     #[tokio::test]
     async fn post_to_session_returns_when_the_post_arrives() {
         let (endpoint, _) = recording_daemon_answering(
@@ -2515,7 +2520,7 @@ mod tests {
 
     /// A host named on `create_task` is the host the daemon is asked for,
     /// and a task that names none sends no host, so the daemon places it
-    /// (037).
+    /// (hosts).
     #[tokio::test]
     async fn a_created_task_passes_its_host_to_the_daemon() {
         assert!(
@@ -2906,7 +2911,7 @@ mod tests {
     /// worst pressure level and hold, in the order the daemon lists them,
     /// and `list_models` with a host asks for that host's models.
     /// `move_task` posts the host to the move route, and answers the task's
-    /// id, its new host and its status (037).
+    /// id, its new host and its status (hosts).
     #[tokio::test]
     async fn a_moved_task_answers_its_new_host() {
         let (endpoint, seen) = recording_daemon_answering(

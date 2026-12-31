@@ -1,5 +1,6 @@
-//! The queued messages of the user (008, rule 74): the list above the input
-//! box, the keys that change it, and what a refused change reads again.
+//! The queued messages of the user (sessions-terminals-and-logs, "List of the
+//! queued messages"): the list above the input box, the keys that change it,
+//! and what a refused change reads again.
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::text::Line;

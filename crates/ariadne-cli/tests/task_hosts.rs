@@ -1,4 +1,5 @@
-//! `task ls` shows the host of each task of a goal (spec 014, rules 58 to 61).
+//! `task ls` shows the host of each task of a goal (command-line-interface,
+//! "Host column of the task list" to "Projected task shown once").
 use ariadne_api::tasks::{TaskDto, TaskPageDto, TaskRowDto, TaskUsageDto};
 use ariadne_core::TaskStatus;
 use axum::http::StatusCode;

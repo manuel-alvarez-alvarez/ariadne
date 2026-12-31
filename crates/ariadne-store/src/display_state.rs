@@ -1,7 +1,7 @@
-//! What an ACP agent last said about its session, kept for display (021
-//! rule 24): the session modes, the config options, the agent's title for
-//! the session, its cost, the commands it offers, whether it steers and what its
-//! prompts can hold.
+//! What an ACP agent last said about its session, kept for display
+//! (acp-runtime, "Session state of an agent"): the session modes, the config
+//! options, the agent's title for the session, its cost, the commands it
+//! offers, whether it steers and what its prompts can hold.
 //!
 //! The state belongs to one launch. A report from a launch that the session
 //! has replaced changes nothing, and the first report of a new launch starts
@@ -34,12 +34,13 @@ pub struct SessionDisplayState {
     /// What the agent takes in a prompt beside text and links.
     pub prompt_capabilities: PromptCapabilities,
     /// Each mode or option a user chose that the agent has not confirmed:
-    /// the pending ones, and the refused ones with their reason (021 rule 27).
+    /// the pending ones, and the refused ones with their reason (acp-runtime,
+    /// "Choices in the display state").
     pub choices: Vec<SessionChoice>,
     /// Login methods in the console's JSON shape while an action is blocked.
     pub login: Option<Value>,
     /// Each console message that waits behind a turn, oldest first
-    /// (021 rule 30).
+    /// (acp-runtime, "Queued list of the display state").
     pub queued: Vec<SessionQueuedMessage>,
 }
 
@@ -49,8 +50,8 @@ pub struct SessionDisplayState {
 pub struct SessionQueuedMessage {
     pub id: String,
     pub text: String,
-    /// The user sent it into the running turn (021 rule 31): no console lists
-    /// it, and it stays here until it goes out.
+    /// The user sent it into the running turn (acp-runtime, "Input sent now is
+    /// not listed"): no console lists it, and it stays here until it goes out.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub sent_now: bool,
 }

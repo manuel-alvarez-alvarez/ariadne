@@ -1,6 +1,6 @@
-//! Integration tests for the metric catalog (035): each instrument read back
-//! from the telemetry store the daemon's meter exports into, at the seam that
-//! records it.
+//! Integration tests for the metric catalog (metrics): each instrument read
+//! back from the telemetry store the daemon's meter exports into, at the seam
+//! that records it.
 
 use crate::common;
 
@@ -860,7 +860,8 @@ async fn a_requested_switch_counts_the_models_left_and_entered() {
 
 /// A tool call counts once, at its opening, whatever the daemon stores about
 /// it after: stored progress and the end of a call the turn left open add
-/// nothing to `ariadne.tool_calls` (021, rule 7).
+/// nothing to `ariadne.tool_calls` (acp-runtime, "No tool call count from
+/// progress or abandonment").
 #[tokio::test]
 async fn stored_tool_progress_and_abandoned_calls_count_no_tool_call() {
     let mut scripted = script();

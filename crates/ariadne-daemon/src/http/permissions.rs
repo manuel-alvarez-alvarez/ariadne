@@ -1,8 +1,9 @@
-//! The AI permission settings behind the `ai` permission mode (022).
+//! The AI permission settings behind the `ai` permission mode
+//! (the-ai-permission-mode).
 //!
 //! Three endpoints over one settings row: read it, write it, or test a
-//! request. The model runs on an AI gateway (042), so turning it on asks that
-//! gateway whether it lists the model, and starts nothing.
+//! request. The model runs on an AI gateway (ai-gateways), so turning it on
+//! asks that gateway whether it lists the model, and starts nothing.
 
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
@@ -62,7 +63,7 @@ pub(super) async fn delete_learned(
 }
 
 /// Write one learned row whole: what another daemon pushes when it syncs
-/// this one (037). A row with the same repository, tool name, level and key
+/// this one (hosts). A row with the same repository, tool name, level and key
 /// keeps its id and `created_at`.
 #[utoipa::path(post, path = "/v1/permissions/learned", tag = "permissions",
     request_body = RecordLearnedPermissionRequest,

@@ -1,10 +1,10 @@
-//! Pull request ledger wire types (026).
+//! Pull request ledger wire types (pull-requests).
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 
-/// A pull request as the forge holds it now, read live (026), with what
-/// Ariadne keeps of it where Ariadne works on it: the request a task opened,
-/// one that asks for the user's review, or one of the user's they asked
+/// A pull request as the forge holds it now, read live (pull-requests), with
+/// what Ariadne keeps of it where Ariadne works on it: the request a task
+/// opened, one that asks for the user's review, or one of the user's they asked
 /// Ariadne to review.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct PullRequestDto {
@@ -41,7 +41,7 @@ pub struct PullRequestDto {
     pub updated_at: String,
     /// `author` for a request of the user's, `reviewer` for any other.
     pub role: String,
-    /// Whether the request asks for the user's review (029).
+    /// Whether the request asks for the user's review (reviewing-a-request).
     #[serde(default)]
     pub review_requested: bool,
     /// The threads that wait on the user's login. Read where Ariadne works
@@ -55,12 +55,12 @@ pub struct PullRequestDto {
     /// Whether the base branch has commits the head does not.
     #[serde(default)]
     pub behind_base: bool,
-    /// The task that opened the request: its author keeps it (005).
+    /// The task that opened the request: its author keeps it (workflows).
     #[serde(default)]
     pub origin_task_id: Option<String>,
 
     /// Whether the user asked Ariadne to review this request of their own
-    /// (029).
+    /// (reviewing-a-request).
     #[serde(default)]
     pub review_asked: bool,
     /// The pin the user picked for that review.
@@ -72,7 +72,7 @@ pub struct PullRequestDto {
     #[serde(default)]
     pub review_skills: Vec<String>,
     /// Whether the user asked Ariadne to keep this request of their own by
-    /// hand (032).
+    /// hand (babysitting-a-request-by-hand).
     #[serde(default)]
     pub babysit_asked: bool,
     /// The pin the user picked for that keeper session.
@@ -84,21 +84,23 @@ pub struct PullRequestDto {
     #[serde(default)]
     pub babysit_skills: Vec<String>,
     /// The newest session on this request, if any: its review or keeper
-    /// session (029, 032), or the author of the task that opened it (005).
+    /// session (reviewing-a-request, babysitting-a-request-by-hand), or the
+    /// author of the task that opened it (workflows).
     #[serde(default)]
     pub session_id: Option<String>,
     /// The session of the review that runs now on this request, while the
-    /// user asks Ariadne to review it (029); null otherwise, and null while
-    /// a new review waits for its session.
+    /// user asks Ariadne to review it (reviewing-a-request); null otherwise,
+    /// and null while a new review waits for its session.
     #[serde(default)]
     pub review_session_id: Option<String>,
     /// The session of the babysit that runs now on this request, while the
-    /// user asks Ariadne to babysit it (032); null otherwise, and null while
-    /// a new babysit waits for its session.
+    /// user asks Ariadne to babysit it (babysitting-a-request-by-hand); null
+    /// otherwise, and null while a new babysit waits for its session.
     #[serde(default)]
     pub babysit_session_id: Option<String>,
     /// The open tasks of Ariadne's operations on this request, one per
-    /// operation (029, 032): what Forge reads to link the task.
+    /// operation (reviewing-a-request, babysitting-a-request-by-hand): what
+    /// Forge reads to link the task.
     #[serde(default)]
     pub operations: Vec<PullRequestOperationRefDto>,
 }
@@ -121,8 +123,8 @@ pub struct FailedCheckDto {
     pub conclusion: String,
 }
 
-/// One comment on a request, as the forge holds it now, read live (026),
-/// with the marks Ariadne keeps of it.
+/// One comment on a request, as the forge holds it now, read live
+/// (pull-requests), with the marks Ariadne keeps of it.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct PullRequestCommentDto {
     /// The forge's id of the comment, `rc-<n>`, `ic-<n>`, `rv-<n>` or
@@ -155,7 +157,7 @@ pub struct PullRequestCommentDto {
     pub resolved: bool,
     /// When the request's session was told of it.
     pub told_at: Option<String>,
-    /// An Ariadne review session posted it (029).
+    /// An Ariadne review session posted it (reviewing-a-request).
     #[serde(default)]
     pub from_review: bool,
 }
@@ -181,7 +183,7 @@ pub struct EscalateCommentRequest {
     pub reason: String,
 }
 
-/// Query of `GET /v1/pull-requests/{id}/diff` (029).
+/// Query of `GET /v1/pull-requests/{id}/diff` (reviewing-a-request).
 #[derive(Debug, Clone, Default, Serialize, Deserialize, IntoParams)]
 pub struct PullRequestDiffQuery {
     /// Read the diff from this sha to the head, not from the base.
@@ -193,8 +195,8 @@ pub struct PullRequestDiffQuery {
     pub path: Option<String>,
 }
 
-/// Body of `POST /v1/pull-requests/{id}/reviews` (029): one review, posted
-/// in the name of the integration login.
+/// Body of `POST /v1/pull-requests/{id}/reviews` (reviewing-a-request): one
+/// review, posted in the name of the integration login.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SubmitReviewRequest {
@@ -213,7 +215,7 @@ pub struct SubmitReviewRequest {
     pub comments: Vec<ReviewCommentRequest>,
 }
 
-/// One inline comment of a review (029).
+/// One inline comment of a review (reviewing-a-request).
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ReviewCommentRequest {
@@ -230,7 +232,8 @@ pub struct ReviewCommentRequest {
 }
 
 /// Body of `PUT /v1/repositories/{id}/pull-requests/{number}/ariadne-review`:
-/// whether Ariadne reviews a request (029), regardless of its author.
+/// whether Ariadne reviews a request (reviewing-a-request), regardless of its
+/// author.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct AskReviewRequest {
@@ -250,7 +253,7 @@ pub struct AskReviewRequest {
 
 /// Body of
 /// `PUT /v1/repositories/{id}/pull-requests/{number}/ariadne-babysit`:
-/// whether Ariadne keeps a request by hand (032), the
+/// whether Ariadne keeps a request by hand (babysitting-a-request-by-hand), the
 /// same shape as [`AskReviewRequest`].
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
@@ -279,8 +282,8 @@ pub struct PullRequestListQuery {
     pub role: Option<String>,
     /// The task that opened the request.
     pub task: Option<String>,
-    /// True for the requests that ask for the user's review (029), false
-    /// for the ones that do not.
+    /// True for the requests that ask for the user's review
+    /// (reviewing-a-request), false for the ones that do not.
     pub requested: Option<bool>,
     /// Only the requests where every word of this text is in the number
     /// (`#12`), the title, the description, the author or the head branch,

@@ -1,4 +1,5 @@
-//! The registry agents that Ariadne installed (043), one row for each.
+//! The registry agents that Ariadne installed (agent-install), one row for
+//! each.
 
 use std::collections::HashSet;
 

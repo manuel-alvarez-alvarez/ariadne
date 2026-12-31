@@ -45,10 +45,10 @@ pub struct HealthResponse {
     pub uptime_secs: u64,
     /// The process that answered. A daemon from before this field sends
     /// none: a worker update tells by it whether the service's own process
-    /// answers (037).
+    /// answers (hosts).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pid: Option<u32>,
-    /// The latest sample of the daemon's machine (037). Null before the
+    /// The latest sample of the daemon's machine (hosts). Null before the
     /// first sample, and from a daemon from before this field.
     #[serde(default)]
     pub stats: Option<hosts::HostStatsDto>,

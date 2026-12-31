@@ -1,5 +1,5 @@
 //! The questions an agent asks the user with ACP `elicitation/create` in
-//! form mode (021).
+//! form mode (acp-runtime).
 //!
 //! The daemon holds each request open until a person answers it, cancels it,
 //! or the session ends. No permission mode answers one. The open questions of

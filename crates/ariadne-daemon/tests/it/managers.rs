@@ -103,8 +103,9 @@ async fn git_worktree_lifecycle_and_merge_verification() {
     git.remove_worktree(&repo, &wt).await.unwrap();
 }
 
-/// A detached worktree — what a pull request review runs in (029) — is
-/// moved to the branch's new tip, and whatever was left in it goes.
+/// A detached worktree — what a pull request review runs in
+/// (reviewing-a-request) — is moved to the branch's new tip, and whatever was
+/// left in it goes.
 #[tokio::test]
 async fn a_detached_worktree_is_refreshed_to_the_new_tip() {
     let (dir, repo) = toy_repo();

@@ -84,7 +84,7 @@ async fn a_codex_launch_disables_guardian_approval() {
 
 /// Every Codex process runs with the feature that lets the agent ask the
 /// user in its default mode, whose question reaches the daemon as an
-/// `elicitation/create` (021).
+/// `elicitation/create` (acp-runtime).
 #[tokio::test]
 async fn a_codex_launch_lets_the_agent_ask_the_user() {
     let h = harness().await;
@@ -2050,10 +2050,10 @@ async fn reconnect_restores_commands_offered_in_a_completed_turn() {
     runtime.kill_and_wait(&session.id).await;
 }
 
-/// A reconnect keeps what a completed turn reported (021 rule 24): a
-/// compaction that the next turn completes holds the summary chunks of the
-/// earlier turn, and the reported options are not replaced by the replayed
-/// setup answer.
+/// A reconnect keeps what a completed turn reported (acp-runtime, "Compactions
+/// after a relay reconnect"): a compaction that the next turn completes holds
+/// the summary chunks of the earlier turn, and the reported options are not
+/// replaced by the replayed setup answer.
 #[tokio::test]
 async fn reconnect_keeps_a_compactions_summary_and_the_reported_options() {
     use ariadne_daemon::acp::AcpRuntime;

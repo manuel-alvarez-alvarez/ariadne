@@ -6,7 +6,8 @@
 //! - Model and effort: session configuration options with the `model` and
 //!   `thought_level` categories
 //! - System prompt and skills: the MCP server's instructions, and also the
-//!   first turn after a launch or a model switch (006)
+//!   first turn after a launch or a model switch
+//!   (prompts-and-simplified-technical-english)
 //! - MCP: the stdio server in `session/new`, `session/resume`, or
 //!   `session/load`
 //! - Events: the ACP runtime maps the agent's updates onto the event

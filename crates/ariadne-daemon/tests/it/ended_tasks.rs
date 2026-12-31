@@ -1,5 +1,6 @@
 //! What the scheduler still does for a task without a goal once it has ended
-//! (009): the cleanup it owes, once, and nothing after it.
+//! (scheduler-attention-and-watchdogs): the cleanup it owes, once, and nothing
+//! after it.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;

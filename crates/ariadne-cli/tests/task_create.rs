@@ -1,4 +1,5 @@
-//! `task create` with no goal makes a task of its own (spec 014, rules 62 to 66).
+//! `task create` with no goal makes a task of its own (command-line-interface,
+//! "Goal of task create" to "No-goal with goal").
 use std::sync::{Arc, Mutex};
 
 use axum::extract::{Query, State};

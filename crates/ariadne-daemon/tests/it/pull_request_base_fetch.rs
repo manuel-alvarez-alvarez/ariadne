@@ -1,5 +1,5 @@
 //! The reads of a pull request share one recent fetch of its base branch
-//! (026), proved by the fetches the checkout's remote serves.
+//! (pull-requests), proved by the fetches the checkout's remote serves.
 
 use std::path::{Path, PathBuf};
 

@@ -1,6 +1,6 @@
-//! Pull requests through HTTP and the forge CLI boundary (026): each fetch
-//! holds the forge's list, and requests are kept only while Ariadne works on
-//! them.
+//! Pull requests through HTTP and the forge CLI boundary (pull-requests): each
+//! fetch holds the forge's list, and requests are kept only while Ariadne works
+//! on them.
 use crate::common::forge::{answer, check_states, stub_forge_cli};
 use crate::common::{assert_quiet, delete, get, harness, post_json, sh};
 use axum::http::StatusCode;
@@ -103,9 +103,10 @@ fn script(list: Vec<Value>, view: Value) -> Value {
 /// The fetch's held open requests include every one, mine, or the ones that
 /// ask for my review, and one of them whole, its checks and comments read
 /// with it. A request of mine Ariadne was not asked to review stays
-/// untracked; a request that asks for my review gets a row (029), so a human
-/// still has something to start by hand — but nothing starts its session on
-/// its own, and nothing adds or removes a row here by hand.
+/// untracked; a request that asks for my review gets a row
+/// (reviewing-a-request), so a human still has something to start by hand — but
+/// nothing starts its session on its own, and nothing adds or removes a row
+/// here by hand.
 #[tokio::test]
 async fn the_fetch_holds_the_list_and_tracks_only_a_request_that_asks_for_my_review() {
     use crate::common::{TIMEOUT, eventually};
@@ -220,9 +221,10 @@ async fn a_detail_read_asks_the_forge_for_its_parts_together() {
     assert_eq!(one["behind_base"], false);
 }
 
-/// A request that asks for my review is one Ariadne tracks (029): the
-/// fetch that finds it gives it a row, which lists with its id. Once it
-/// merged the row goes, so it takes no room; nothing brings it back.
+/// A request that asks for my review is one Ariadne tracks
+/// (reviewing-a-request): the fetch that finds it gives it a row, which lists
+/// with its id. Once it merged the row goes, so it takes no room; nothing
+/// brings it back.
 #[tokio::test]
 async fn a_review_request_has_a_row_while_it_is_reviewed_and_none_once_it_merged() {
     use crate::common::{TIMEOUT, eventually};
@@ -360,9 +362,9 @@ async fn wakes_during_a_fetch_coalesce_into_one_following_fetch() {
     .await;
 }
 
-/// A request of mine is Ariadne's to work on once a task opened it (005,
-/// 030): the agent of the task's `pr` column opens it, the open gives it a
-/// row, the task its origin, and the list joins the row's id and the task to
+/// A request of mine is Ariadne's to work on once a task opened it (workflows,
+/// workflows): the agent of the task's `pr` column opens it, the open gives it
+/// a row, the task its origin, and the list joins the row's id and the task to
 /// the forge's read. The fetch that lists it alone gives it none.
 #[tokio::test]
 async fn a_request_of_mine_has_a_row_once_a_task_opened_it_and_not_before() {
@@ -524,13 +526,13 @@ async fn startup_fetches_enabled_repositories_and_reads_a_missing_row_as_merged(
 }
 
 /// A fetch of a tracked GitHub request's detail read drops the viewer's
-/// own pending review outright (031): `pulls/{number}/reviews` already
-/// answers it, `submitted_at` absent, and GitHub's own
-/// `pulls/{number}/comments` is undocumented for whether it also answers
-/// that pending review's own inline comments and replies — it does, the
-/// shape pull request #110 showed waking the reviewer and keeper agents —
-/// so every comment naming the pending review's id is filtered the same
-/// way its own body already is, and the live comment list ends up empty.
+/// own pending review outright (needs-attention): `pulls/{number}/reviews`
+/// already answers it, `submitted_at` absent, and GitHub's own
+/// `pulls/{number}/comments` is undocumented for whether it also answers that
+/// pending review's own inline comments and replies — it does, the shape pull
+/// request #110 showed waking the reviewer and keeper agents — so every comment
+/// naming the pending review's id is filtered the same way its own body already
+/// is, and the live comment list ends up empty.
 #[tokio::test]
 async fn a_fetch_drops_the_viewers_own_pending_review_and_its_comments() {
     use crate::common::{TIMEOUT, eventually};
@@ -738,9 +740,9 @@ async fn disabling_during_a_fetch_cancels_it_without_starting_work() {
 }
 
 /// Each fetch reads the repository's open issues too, and publishes
-/// `issues_changed` where they moved since its last read (028): the first
-/// read, then a new issue. A read that finds the same issues publishes
-/// nothing.
+/// `issues_changed` where they moved since its last read (issues-and-goals):
+/// the first read, then a new issue. A read that finds the same issues
+/// publishes nothing.
 #[tokio::test]
 async fn a_fetch_publishes_issues_changed_only_when_the_open_issues_moved() {
     use crate::common::{QUIET, TIMEOUT, eventually, next_event};
@@ -793,8 +795,8 @@ async fn a_fetch_publishes_issues_changed_only_when_the_open_issues_moved() {
 }
 
 /// Each fetch publishes `pull_requests_changed` where the repository's
-/// requests moved since its last read (026): the desktop reads them live,
-/// so this is what tells it to read again. The same requests are no news.
+/// requests moved since its last read (pull-requests): the desktop reads them
+/// live, so this is what tells it to read again. The same requests are no news.
 #[tokio::test]
 async fn a_fetch_publishes_pull_requests_changed_only_when_the_requests_moved() {
     use crate::common::{QUIET, TIMEOUT, eventually, next_event};
@@ -826,7 +828,7 @@ async fn a_fetch_publishes_pull_requests_changed_only_when_the_requests_moved() 
     .await;
     h.state.forge_poll.set_mode(&id, Mode::WakeOnly);
     // The first fetch both inserts the request's row — a review request
-    // is tracked the moment it is seen (029) — and latches the
+    // is tracked the moment it is seen (reviewing-a-request) — and latches the
     // listed/requested state `pulls_moved` watches, each
     // publishing its own event; drain the second before the quiet check
     // below, which is about a later, unchanged fetch, not this first one.
@@ -853,7 +855,8 @@ async fn a_fetch_publishes_pull_requests_changed_only_when_the_requests_moved() 
 /// A mergeability-only transition — every other hashed field unchanged —
 /// still publishes `pull_requests_changed`: a client watching only the
 /// hashed fields for news would otherwise miss exactly the change the
-/// `pull_request` attention producer's readiness item depends on (031).
+/// `pull_request` attention producer's readiness item depends on
+/// (needs-attention).
 #[tokio::test]
 async fn a_mergeability_only_transition_publishes_pull_requests_changed() {
     use crate::common::{QUIET, TIMEOUT, eventually, next_event};
@@ -943,7 +946,7 @@ async fn a_mergeability_only_transition_publishes_pull_requests_changed() {
 /// request itself reads exactly as it did, but `Live::evidence_ok` flips,
 /// and a client watching only the other fields would otherwise miss
 /// exactly the transition a `pull_request` readiness item depends on
-/// (031). The next fetch that succeeds again, still on that head,
+/// (needs-attention). The next fetch that succeeds again, still on that head,
 /// publishes the recovery the same way; an unchanged fetch after that is
 /// no news either.
 #[tokio::test]

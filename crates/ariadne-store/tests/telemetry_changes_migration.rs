@@ -1,5 +1,5 @@
-//! The move to change-only sample storage (033) keeps the samples a database
-//! holds, and no later export repeats their values.
+//! The move to change-only sample storage (telemetry) keeps the samples a
+//! database holds, and no later export repeats their values.
 use ariadne_store::telemetry::{MetricKind, MetricPoint, TelemetryStore, TimeRange};
 
 fn point(series: &str, ts: &str) -> MetricPoint {

@@ -1,4 +1,4 @@
-//! The far tasks of a goal (037): tasks that run on another host. The goal's
+//! The far tasks of a goal (hosts): tasks that run on another host. The goal's
 //! daemon keeps each one in its own task list, with its host, the linked goal
 //! on that host and the task there, and mirrors what the host reports of it.
 
@@ -34,7 +34,7 @@ impl Store {
     }
 
     /// The hosts other than `local` of the tasks and source references of
-    /// goal `goal_id` (041, rule 15).
+    /// goal `goal_id` (daemon-link, "Dispatch of a goal event").
     pub async fn far_hosts_of_goal(&self, goal_id: &str) -> Result<Vec<String>> {
         Ok(sqlx::query_scalar(
             "SELECT host FROM tasks WHERE goal_id = ? AND host <> 'local'
@@ -47,7 +47,7 @@ impl Store {
     }
 
     /// The tasks on a host other than `local` that depend on `task_id`, and
-    /// the host of each (041, rule 15).
+    /// the host of each (daemon-link, "Dispatch of a task event").
     pub async fn far_dependents(&self, task_id: &str) -> Result<Vec<(String, String)>> {
         Ok(sqlx::query_as(
             "SELECT t.id, t.host FROM task_dependencies d
@@ -113,7 +113,8 @@ impl Store {
 
     /// [`Store::set_host_unreachable`], except for the tasks in `except`,
     /// which keep their flag: a link stream that caught up leaves stale the
-    /// tasks whose frames it holds for a replay (041, rule 11).
+    /// tasks whose frames it holds for a replay (daemon-link, "Holds from
+    /// frames during the batched read").
     pub async fn set_host_unreachable_except(
         &self,
         host: &str,
@@ -163,10 +164,10 @@ impl Store {
     }
 
     /// Record that the host has no task for legacy far task `task_id` any
-    /// more: its status there has ended, and no cancel is due (041, rule
-    /// 17). A snapshot no newer than the last one written, a frame that
-    /// came late or again, writes nothing over it; a newer one still
-    /// writes.
+    /// more: its status there has ended, and no cancel is due (daemon-link,
+    /// "Decision from the source store"). A snapshot no newer than the last one
+    /// written, a frame that came late or again, writes nothing over it; a
+    /// newer one still writes.
     pub async fn far_task_gone(&self, task_id: &str) -> Result<()> {
         sqlx::query(
             "INSERT INTO far_task_versions (task_id, host_updated_at, host_status)
@@ -191,9 +192,10 @@ impl Store {
     /// Write what the host reports of a far task. Where `fresh`, the task is
     /// no longer `host_unreachable`. A link stream that catches up writes
     /// with `fresh` false: the task stays stale until the catch-up ends
-    /// (041, rule 11). `version` is the host's `updated_at` of the
-    /// snapshot: one older than the newest written writes nothing, in the
-    /// same transaction as the check (041, rule 10).
+    /// (daemon-link, "Held snapshots after a failed resume"). `version` is the
+    /// host's `updated_at` of the snapshot: one older than the newest written
+    /// writes nothing, in the same transaction as the check (daemon-link,
+    /// "Older snapshot after the batched read").
     pub async fn mirror_far_task(
         &self,
         task_id: &str,
@@ -208,7 +210,7 @@ impl Store {
     /// Record the answer of the send of legacy far task `task_id`: the
     /// goal and the task the host made, and its snapshot, in one
     /// transaction. No reader sees the one without the other, and a send
-    /// cut off between them leaves neither (041, rule 7).
+    /// cut off between them leaves neither (daemon-link, "Ring positions").
     pub async fn record_far_task(
         &self,
         task_id: &str,
@@ -241,7 +243,7 @@ impl Store {
         let mut tx = self.w().begin().await?;
         let task: Task = Self::fetch_by_in_tx(&mut tx, "task", "tasks", task_id).await?;
         // Only a far task takes what a host reports. A task that moved to
-        // this daemon while the report was on its way takes nothing (037).
+        // this daemon while the report was on its way takes nothing (hosts).
         if task.host.is_none() {
             return Ok(false);
         }
@@ -401,7 +403,8 @@ impl Store {
     }
 
     /// The status the host gave in the newest snapshot written of legacy far
-    /// task `task_id`, if one was written with its version (041, rule 17).
+    /// task `task_id`, if one was written with its version (daemon-link,
+    /// "Decision from the source store").
     pub async fn far_task_host_status(&self, task_id: &str) -> Result<Option<TaskStatus>> {
         let status: Option<String> =
             sqlx::query_scalar("SELECT host_status FROM far_task_versions WHERE task_id = ?")

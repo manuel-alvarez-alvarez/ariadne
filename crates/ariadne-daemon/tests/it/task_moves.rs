@@ -1,4 +1,4 @@
-//! A task with no running agent moves to another host (037):
+//! A task with no running agent moves to another host (hosts):
 //! `POST /v1/tasks/{id}/move`.
 
 use axum::http::StatusCode;

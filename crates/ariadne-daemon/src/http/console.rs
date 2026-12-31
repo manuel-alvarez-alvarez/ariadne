@@ -377,10 +377,12 @@ impl Resync {
 /// the agent is between turns, or queued, in order, behind whichever one is
 /// running and sent the moment it ends. With `delivery: "now"`, a turn that
 /// runs takes the text at once where the agent steers; elsewhere the turn is
-/// cancelled and the text goes out before each queued prompt (021, rule 28).
+/// cancelled and the text goes out before each queued prompt (acp-runtime,
+/// "Agent without steering").
 ///
-/// `attachments` go with the text, wherever it goes (021, rule 29). A
-/// pending permission request takes none, so it refuses the input.
+/// `attachments` go with the text, wherever it goes (acp-runtime, "Attachments
+/// of console input"). A pending permission request takes none, so it refuses
+/// the input.
 ///
 /// Both halves of "live" matter: the row's status, because a finished
 /// session takes no more input, and the runtime itself, which has no agent to
@@ -438,8 +440,9 @@ pub(super) async fn take_input(
     Ok(())
 }
 
-/// Take a queued console message back: the agent never gets it (021, rule
-/// 31). The answer holds its text, for a client that edits it.
+/// Take a queued console message back: the agent never gets it (acp-runtime,
+/// "Removal of a queued message"). The answer holds its text, for a client that
+/// edits it.
 #[utoipa::path(delete, path = "/v1/sessions/{id}/console/queue/{message_id}", tag = "sessions",
     operation_id = "console_queue_remove",
     params(("id" = String, Path, description = "session id"),
@@ -469,7 +472,8 @@ pub(super) async fn take_queued(
         .map_err(|e| ApiError::conflict(e.to_string()))
 }
 
-/// Move a queued console message among the queued ones (021, rule 31).
+/// Move a queued console message among the queued ones (acp-runtime, "Move of a
+/// queued message").
 #[utoipa::path(post, path = "/v1/sessions/{id}/console/queue/{message_id}/move",
     tag = "sessions", operation_id = "console_queue_move",
     request_body = MoveQueuedMessageRequest,
@@ -502,7 +506,8 @@ pub(super) async fn move_queued_to(
         .map_err(|e| ApiError::conflict(e.to_string()))
 }
 
-/// Send one queued console message now (021, rules 28 and 31).
+/// Send one queued console message now (acp-runtime, "Send of a queued
+/// message", "Input sent now during a turn").
 #[utoipa::path(post, path = "/v1/sessions/{id}/console/queue/{message_id}/send",
     tag = "sessions", operation_id = "console_queue_send",
     params(("id" = String, Path, description = "session id"),
@@ -564,9 +569,9 @@ pub(super) async fn login(
 /// is not live, one whose agent process is gone, and one between turns all
 /// have nothing to cancel, and say so with `409`.
 ///
-/// Naming a `subagent_id` (021) sends `session/cancel` with that child's own
-/// session id instead, and leaves the session's own turn as it is. It is
-/// refused with `409` where the child is unknown, has already ended, or
+/// Naming a `subagent_id` (acp-runtime) sends `session/cancel` with that
+/// child's own session id instead, and leaves the session's own turn as it is.
+/// It is refused with `409` where the child is unknown, has already ended, or
 /// never advertised the capability in its announcement.
 #[utoipa::path(post, path = "/v1/sessions/{id}/console/cancel", tag = "sessions",
     operation_id = "console_cancel",
@@ -607,7 +612,7 @@ pub(super) async fn cancel_turn(state: &AppState, id: &str) -> ApiResult<()> {
 }
 
 /// What a `subagent_id` on `POST /console/cancel` does, for the HTTP handler
-/// and the terminal console alike (021): the session's own turn is left
+/// and the terminal console alike (acp-runtime): the session's own turn is left
 /// alone either way.
 pub(super) async fn cancel_subagent_turn(
     state: &AppState,

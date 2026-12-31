@@ -1,5 +1,6 @@
 //! Replying to a comment on a pull request, and resolving a review thread
-//! a reviewer session opened once a push fixed it, through `gh` (026, 029).
+//! a reviewer session opened once a push fixed it, through `gh` (pull-requests,
+//! reviewing-a-request).
 use serde::Deserialize;
 
 use super::Github;

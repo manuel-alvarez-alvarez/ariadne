@@ -1,4 +1,4 @@
-//! A session's trajectory over HTTP (040): the snapshot, its stream, the
+//! A session's trajectory over HTTP (trajectory): the snapshot, its stream, the
 //! pages of older turns and of a turn's steps, the detail of one call, and
 //! the bytes of one content block.
 //!
@@ -72,7 +72,8 @@ pub struct Trajectories {
 struct Hub {
     /// An async lock: one event, its apply and the refill it calls for, is
     /// one revision under it, and a subscriber that joins meanwhile waits for
-    /// the whole revision (040, rule 16).
+    /// the whole revision (trajectory, "One revision for an event and its
+    /// refill").
     state: tokio::sync::Mutex<HubState>,
     frames: broadcast::Sender<Frame>,
     /// A subscriber left: the hub ends once nobody follows it.
@@ -761,7 +762,7 @@ mod tests {
 
     /// A refill whose load fails gives its rows back to load again, and
     /// says how many it could not give; a later load that succeeds fills
-    /// them (040, rule 16).
+    /// them (trajectory, "Failed load of a refill").
     #[tokio::test]
     async fn a_failed_refill_leaves_its_rows_to_load_again() {
         let mut state = hub_lacking_one_question();

@@ -1,4 +1,4 @@
-//! `POST /v1/hosts/{name}/reconnect`: one host reconnects at once (037).
+//! `POST /v1/hosts/{name}/reconnect`: one host reconnects at once (hosts).
 
 use std::time::Duration;
 

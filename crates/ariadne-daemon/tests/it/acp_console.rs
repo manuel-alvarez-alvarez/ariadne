@@ -677,7 +677,7 @@ async fn available_commands_reach_the_trajectory_without_storage() {
 
 /// A listed slash command reaches the agent unchanged, and so does every
 /// later prompt: only the first turn of a launch carries the seat brief, on
-/// an agent that takes it in a turn (006).
+/// an agent that takes it in a turn (prompts-and-simplified-technical-english).
 #[tokio::test]
 async fn only_available_slash_commands_skip_the_system_prompt() {
     let agent_dir = tempfile::tempdir().unwrap();
@@ -782,7 +782,8 @@ async fn ask_raises_attention_and_a_console_answer_unblocks_the_turn() {
 
 /// A post to an agent that waits for a permission answers nothing: the
 /// request stays pending with its attention, the post waits behind the turn,
-/// and the console answer is the only one the agent gets (039 rule 6).
+/// and the console answer is the only one the agent gets (posts-to-a-session,
+/// "Post and a pending permission or question").
 #[tokio::test]
 async fn a_post_leaves_a_pending_permission_and_its_attention_alone() {
     let root = tempfile::tempdir().unwrap();
@@ -1042,9 +1043,10 @@ async fn widening_a_row_to_all_answers_a_second_repository() {
     assert_eq!(permission_decider(&h, &session_again.id).await, "learned");
 }
 
-/// `ai` answers each request through the model (022). Until it does, it is
-/// `learn`: it asks the first time and remembers an allowing answer under the
-/// repository, so a matching request afterwards interrupts nobody.
+/// `ai` answers each request through the model (the-ai-permission-mode). Until
+/// it does, it is `learn`: it asks the first time and remembers an allowing
+/// answer under the repository, so a matching request afterwards interrupts
+/// nobody.
 #[tokio::test]
 async fn ai_asks_once_and_remembers_the_approval_as_learn_does() {
     let root = tempfile::tempdir().unwrap();
@@ -2069,7 +2071,8 @@ async fn console_input_is_reported_as_its_text_from_the_console() {
     assert_eq!(prompts[0]["payload"]["source"], "daemon");
     assert_eq!(prompts[1]["payload"]["text"], "stream it");
     assert_eq!(prompts[1]["payload"]["source"], "console");
-    // A later turn carries its own text alone (006).
+    // A later turn carries its own text alone
+    // (prompts-and-simplified-technical-english).
     assert_eq!(
         prompts[1]["payload"]["prompt"], "stream it",
         "{}",
@@ -2203,7 +2206,7 @@ async fn subagent_session(
 }
 
 /// Cancelling an announced, still-running, cancellable subagent sends
-/// `session/cancel` with the child's own session id (021), and the
+/// `session/cancel` with the child's own session id (acp-runtime), and the
 /// session's own turn — already ended — is left exactly as it is.
 #[tokio::test]
 async fn cancelling_an_announced_subagent_sends_session_cancel_with_its_own_id() {

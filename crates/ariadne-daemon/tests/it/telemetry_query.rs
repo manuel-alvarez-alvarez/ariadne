@@ -1,6 +1,6 @@
-//! Integration tests for the Prometheus and Loki query routes (034): points
-//! and records written straight to the telemetry store, read back through
-//! the HTTP API in each protocol's own shape.
+//! Integration tests for the Prometheus and Loki query routes
+//! (telemetry-query-apis): points and records written straight to the telemetry
+//! store, read back through the HTTP API in each protocol's own shape.
 
 use crate::common;
 
@@ -191,8 +191,9 @@ async fn an_instant_query_answers_a_vector_under_prometheus_names() {
     assert_eq!(p50["result"][0]["value"][1], "1.5");
 }
 
-/// The store keeps only the changes of a series (033, rule 3a), so a query
-/// must read each export in between, and no point after the series is gone.
+/// The store keeps only the changes of a series (telemetry, "Sample written
+/// only on a change"), so a query must read each export in between, and no
+/// point after the series is gone.
 #[tokio::test]
 async fn an_unchanged_series_answers_as_if_each_export_was_stored() {
     let h = harness().await;

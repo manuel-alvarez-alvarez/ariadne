@@ -95,7 +95,7 @@ pub(super) async fn create(
         pin,
     };
     // A repeated create answers the oldest active linked goal of its origin
-    // goal (037), with the repositories it lacks added, so neither a lost
+    // goal (hosts), with the repositories it lacks added, so neither a lost
     // answer nor two creates at once make a second goal. A linked goal that
     // ended is not replaced: the create is a conflict.
     let (goal, created) = match req.linked {
@@ -233,7 +233,7 @@ pub(super) async fn delete(
             .await
             .map_err(|e| ApiError::conflict(e.to_string()))?;
     }
-    // An explainer names its task and no goal (044).
+    // An explainer names its task and no goal (explanations).
     for session in state.store.unsettled_explainers().await? {
         let Some(task_id) = &session.task_id else {
             continue;

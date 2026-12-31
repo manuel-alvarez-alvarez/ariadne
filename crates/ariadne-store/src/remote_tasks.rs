@@ -14,7 +14,7 @@ pub struct RemoteTaskContext {
     pub request: String,
     pub revision: i64,
     pub authorized_revision: Option<i64>,
-    /// The move that made this copy, empty where no move made it (037).
+    /// The move that made this copy, empty where no move made it (hosts).
     #[sqlx(default)]
     pub move_id: String,
     /// The move whose revoke cancelled this copy.
@@ -37,11 +37,11 @@ pub struct NewRemoteTask {
     pub request: String,
     pub steps: Vec<GoalStep>,
     pub agents: Vec<NewTaskAgent>,
-    /// Where the source moved the task here (037).
+    /// Where the source moved the task here (hosts).
     pub moved: Option<RemoteMove>,
 }
 
-/// The move that brings a task to this worker (037).
+/// The move that brings a task to this worker (hosts).
 pub struct RemoteMove {
     /// The move, unique for each one.
     pub id: String,
@@ -51,7 +51,7 @@ pub struct RemoteMove {
     pub branch: String,
 }
 
-/// What a revoke did to a worker copy (037).
+/// What a revoke did to a worker copy (hosts).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RevokeOutcome {
     Revoked,
@@ -96,7 +96,7 @@ impl Store {
     }
 
     /// Create a task as [`Store::create_standalone_task`] does, whose host
-    /// the daemon chooses (037).
+    /// the daemon chooses (hosts).
     pub async fn create_unplaced_standalone_task(
         &self,
         repo_id: &str,
@@ -323,7 +323,7 @@ impl Store {
         self.get_repository(&new.repo_id).await?;
         let mut tx = self.w().begin().await?;
         // A copy that the source revoked before its create arrived is never
-        // made (037).
+        // made (hosts).
         let generation = new
             .moved
             .as_ref()
@@ -408,7 +408,7 @@ impl Store {
         Ok((task, true))
     }
 
-    /// A task that moves back to this worker (037) replaces the copy the
+    /// A task that moves back to this worker (hosts) replaces the copy the
     /// worker holds of it: one that is cancelled, or one that never got
     /// authorization. The copy keeps its transitions, and is a new draft on
     /// new agent rows: no session of the old copy resumes, and no launch it
@@ -489,7 +489,7 @@ impl Store {
     }
 
     /// Revoke the copy of task `id` that move `move_id` made, for the move
-    /// `by` (037): the source owns it no more. In one write the copy is
+    /// `by` (hosts): the source owns it no more. In one write the copy is
     /// cancelled, so it never starts after this. The same revoke again
     /// answers `Revoked`. A copy of another move is left as it is, and so,
     /// unless `force`, is a copy that started, has a running agent, or
@@ -590,7 +590,7 @@ impl Store {
     }
 
     /// Authorize revision `revision` of the copy of task `id`. Where the
-    /// source names `move_id`, only the copy that move made gets it (037).
+    /// source names `move_id`, only the copy that move made gets it (hosts).
     pub async fn authorize_remote_task(
         &self,
         id: &str,

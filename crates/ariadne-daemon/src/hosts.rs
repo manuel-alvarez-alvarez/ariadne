@@ -1,4 +1,4 @@
-//! The hosts a client can address (037), and the SSH forward of each
+//! The hosts a client can address (hosts), and the SSH forward of each
 //! `ssh://` host: one `ssh -N -L` child per host, kept up with a capped
 //! backoff, and its state on `GET /v1/hosts`. The health of each host is
 //! checked again and again, so its status stays true. Each host is also kept
@@ -52,7 +52,8 @@ const BACKOFF_CAP: Duration = Duration::from_secs(60);
 
 /// The wait before a forward is started again: `base` at first, doubled
 /// after each wait that ran out, up to [`BACKOFF_CAP`], and back to `base`
-/// where a forward came up or a reconnect cut the wait (037 rule 36).
+/// where a forward came up or a reconnect cut the wait (hosts, "Backoff after a
+/// reconnect").
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Backoff {
     base: Duration,
@@ -134,12 +135,12 @@ struct Inner {
     /// `None`: what its sync waits on.
     ready: Vec<watch::Sender<Option<String>>>,
     /// The link stream that a far worker holds open on each configured
-    /// host, and when its last frame came (041, rules 13 and 14).
+    /// host, and when its last frame came (daemon-link, "Frame as an answer").
     links: Vec<watch::Sender<Option<Beat>>>,
     /// For each configured host, which `ready` it is in: a number that no
     /// other `ready` of any host has, set where the host enters `ready` and
     /// kept while it stays. The fleet pusher tells a new `ready` at the same
-    /// endpoint by it, whatever events it lost (041).
+    /// endpoint by it, whatever events it lost (daemon-link).
     entered: Vec<AtomicU64>,
     /// The reconnects asked of each configured host.
     reconnects: Vec<mpsc::UnboundedSender<Reconnect>>,
@@ -164,10 +165,11 @@ struct Inner {
 #[derive(Clone)]
 struct Shared {
     /// The one client of each host, with the endpoint it was made for
-    /// (041 rule 24).
+    /// (daemon-link, "Connection pool of a host").
     clients: Arc<Mutex<std::collections::HashMap<String, (String, Client)>>>,
     /// The changes of the files that the one scan of this daemon finds, and
-    /// of the agent flags (041 rule 31). Each host sync follows it.
+    /// of the agent flags (daemon-link, "Queue of a changed skill"). Each host
+    /// sync follows it.
     changes: broadcast::Sender<scan::Change>,
     /// How many passes the scan has made.
     scans: Arc<std::sync::atomic::AtomicU64>,
@@ -417,8 +419,9 @@ impl Hosts {
 
     /// Sample this daemon's machine at each `host_check`, until
     /// [`Hosts::shutdown`], and publish `local` where its stats, pressure
-    /// or hold changed. The scheduler reads the hold (009). The sample
-    /// blocks, so it runs off the async runtime.
+    /// or hold changed. The scheduler reads the hold
+    /// (scheduler-attention-and-watchdogs). The sample blocks, so it runs off
+    /// the async runtime.
     pub async fn start_load(&self) {
         // The first sample is in before this returns: the scheduler starts
         // after it and never reads a machine that has not been measured.
@@ -431,7 +434,7 @@ impl Hosts {
                 sleep(hosts.0.timeouts.host_check).await;
                 // A sample that failed took its sampler with it. The next
                 // check makes a new one: paced work waits for a newer sample
-                // (009, rule 53).
+                // (scheduler-attention-and-watchdogs, "Starts that are paced").
                 let next = sampler
                     .take()
                     .unwrap_or_else(|| crate::host_load::Sampler::new(&hosts.0.cfg.root));
@@ -658,8 +661,9 @@ struct Beat {
 /// Tells each open of a link stream from the one before.
 static NEXT_LINK: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
-/// A link stream that a far worker holds open on a host (041, rules 12 to
-/// 14). Its drop starts the health checks of the host again.
+/// A link stream that a far worker holds open on a host (daemon-link, "Health
+/// checks after a closed link stream"). Its drop starts the health checks of
+/// the host again.
 pub(crate) struct LinkGuard {
     inner: Arc<Inner>,
     index: usize,
@@ -678,7 +682,8 @@ impl LinkGuard {
         });
     }
 
-    /// The host published its own load (rule 12).
+    /// The host published its own load (daemon-link, "Publication of a changed
+    /// host load").
     pub(crate) fn load(&self, local: &HostDto) {
         self.inner
             .set_load_of(self.index, local.stats.clone(), local.pressure);
@@ -706,8 +711,9 @@ pub(crate) fn ready_endpoint(host: &HostDto) -> Option<String> {
 }
 
 /// A host that is not `ready` has no push under way: its sync is `pending`,
-/// with no error and no retry (037, rule 25). Its failures stay and its
-/// warnings go (rule 143).
+/// with no error and no retry (hosts, "Pending sync of a host that leaves
+/// ready"). Its failures stay and its warnings go (hosts, "Problems of a host
+/// that leaves ready").
 fn hold_unready(host: &mut HostDto) {
     if host.status != HostStatus::Ready {
         host.sync.state = SyncState::Pending;
@@ -720,8 +726,8 @@ fn hold_unready(host: &mut HostDto) {
 }
 
 /// The host's id for each of the `local` repositories that has a checkout
-/// on the host, by the pairing of rule 26 (037). A local repository with
-/// none is not in the map.
+/// on the host, by the pairing of `hosts`, "Forge repository match". A local
+/// repository with none is not in the map.
 pub(crate) async fn host_repositories(
     local: Vec<ariadne_api::repositories::RepositoryDto>,
     client: &Client,
@@ -746,24 +752,27 @@ pub(crate) fn client_for(endpoint: &str) -> Client {
 impl Hosts {
     /// The one client of the host `name` at `endpoint`: every call to the
     /// host goes through it, and so through its open connections. A changed
-    /// endpoint gets a new client (041 rule 24).
+    /// endpoint gets a new client (daemon-link, "Client of a changed
+    /// endpoint").
     pub(crate) fn client(&self, name: &str, endpoint: &str) -> Client {
         self.0.client(name, endpoint)
     }
 
-    /// How many passes the one scan of this daemon has made (041 rule 30).
+    /// How many passes the one scan of this daemon has made (daemon-link, "One
+    /// scan for each daemon").
     pub fn scan_passes(&self) -> u64 {
         self.0.shared.scans.load(Ordering::SeqCst)
     }
 
     /// An agent's flags changed in the store, which no file shows: each
-    /// `ready` host gets the configuration push (041 rule 31).
+    /// `ready` host gets the configuration push (daemon-link, "Queue of an
+    /// agent flag write").
     pub(crate) fn config_changed(&self) {
         let _ = self.0.shared.changes.send(scan::Change::Config);
     }
 
     /// A model's rank or enabled flag changed in the store: each `ready`
-    /// host gets the model push now, not at the next `host_check` (037).
+    /// host gets the model push now, not at the next `host_check` (hosts).
     pub(crate) fn models_changed(&self) {
         let _ = self.0.shared.changes.send(scan::Change::Models);
     }
@@ -1395,7 +1404,7 @@ impl Inner {
     /// about the machine of host `index`. Answers why it is `down`. While a
     /// far worker holds the link stream of the host open, no check runs: a
     /// stream with no frame for `host_unanswered` makes the host `down`
-    /// (041, rules 13 and 14).
+    /// (daemon-link, "Silent link stream").
     async fn until_silent(&self, index: usize, client: &Client, endpoint: &str) -> String {
         let unanswered = self.timeouts.host_unanswered;
         let mut answered = Instant::now();
@@ -1571,8 +1580,8 @@ impl Hosts {
     }
 
     /// Note that a far worker holds the link stream of host `name` open
-    /// (041): while the guard lives, the frames of the stream stand in for
-    /// the health checks of the host. `None` for a name with no host.
+    /// (daemon-link): while the guard lives, the frames of the stream stand in
+    /// for the health checks of the host. `None` for a name with no host.
     pub(crate) fn open_link(&self, name: &str) -> Option<LinkGuard> {
         let extra: Vec<Arc<Inner>> = self
             .0
@@ -1632,7 +1641,8 @@ mod tests {
     use ariadne_api::hosts::SyncProblemDto;
 
     /// A sync task can publish before it sees that its host left `ready`.
-    /// The host still reads `pending` (037, rule 25).
+    /// The host still reads `pending` (hosts, "Pending sync of a host that
+    /// leaves ready").
     #[tokio::test]
     async fn a_late_sync_publish_leaves_a_host_that_is_down_pending() {
         let home = tempfile::tempdir().unwrap();
@@ -1729,7 +1739,8 @@ mod tests {
     }
 
     /// The forward also carries the desktop app and agent text, so it never
-    /// asks `ssh` for compression (041 rule 27).
+    /// asks `ssh` for compression (daemon-link, "No Compression on the
+    /// forward").
     #[test]
     fn a_forward_does_not_set_compression() {
         let args = ssh_args("ssh://me@box:2222", "/run/a.sock", 4100).unwrap();

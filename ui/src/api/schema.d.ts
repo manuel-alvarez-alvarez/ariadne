@@ -61,9 +61,10 @@ export interface paths {
          *     again. It installs nothing: an agent with a newer version in the index
          *     gets an `upgrade_version`.
          * @description With a default decision model, `local` then starts to give each
-         *     unranked model of its own and of its ready hosts a rank (011). The
-         *     answer does not wait for it: `GET /v1/models/ranking` and the event
-         *     `model_ranking_updated` say how far it is.
+         *     unranked model of its own and of its ready hosts a rank
+         *     (models-effort-and-pins). The answer does not wait for it:
+         *     `GET /v1/models/ranking` and the event `model_ranking_updated` say how
+         *     far it is.
          */
         post: operations["acp-agents_refresh"];
         delete?: never;
@@ -172,7 +173,7 @@ export interface paths {
         /**
          * Replace a registry agent's flags.
          * @description The agent may be one only a `ready` host's `GET /v1/acp-agents`
-         *     lists: the flags are stored here and pushed to the hosts (037).
+         *     lists: the flags are stored here and pushed to the hosts (hosts).
          *
          *     The list is replaced whole, and an empty one is a legitimate answer.
          *     Restoring the defaults is this same call with the `default_flags` the
@@ -453,11 +454,11 @@ export interface paths {
          *
          *     A source daemon names itself with `source`, its persistent daemon ID.
          *     Its stream then also carries `source_post` frames (`SourcePostDto`): the
-         *     posts of worker agents to the orchestrator of that source (039). A post
-         *     goes on the newest open stream of the source alone, at once, and no stream
-         *     gets it again.
+         *     posts of worker agents to the orchestrator of that source
+         *     (posts-to-a-session). A post goes on the newest open stream of the source
+         *     alone, at once, and no stream gets it again.
          *
-         *     A source daemon that sends `link=v1` opens a link stream (041). It
+         *     A source daemon that sends `link=v1` opens a link stream (daemon-link). It
          *     carries only the task, branch and session frames of the source's tasks,
          *     `host_updated` and `host_deleted` of `local`, and the posts. Each such
          *     frame has its ring position as `id`. With `after`, a position of the
@@ -730,7 +731,7 @@ export interface paths {
         put?: never;
         /**
          * Send the last revision of a goal's plan document back to its live
-         *     orchestrator for review (046). The call is the user's alone.
+         *     orchestrator for review (plan-documents). The call is the user's alone.
          * @description The daemon hands the orchestrator the last revision and its difference from
          *     the orchestrator's own last revision. While the review turn runs, the user
          *     cannot save or approve; the state ends when the turn ends, fails, or the
@@ -2208,7 +2209,7 @@ export interface paths {
         };
         /**
          * How far the ranking that a refresh started is, or how the last one
-         *     ended (011). A daemon start begins with no ranking.
+         *     ended (models-effort-and-pins). A daemon start begins with no ranking.
          */
         get: operations["models_ranking"];
         put?: never;
@@ -2228,7 +2229,7 @@ export interface paths {
         };
         get?: never;
         /**
-         * Store the ranks and disabled flags another daemon pushes (037).
+         * Store the ranks and disabled flags another daemon pushes (hosts).
          * @description An id that no catalog entry carries is stored all the same: the
          *     catalog lists only what discovery found, so the entry has no effect
          *     until the model appears, and the list stays as it was. The last model
@@ -2296,7 +2297,7 @@ export interface paths {
         put?: never;
         /**
          * Write one learned row whole: what another daemon pushes when it syncs
-         *     this one (037). A row with the same repository, tool name, level and key
+         *     this one (hosts). A row with the same repository, tool name, level and key
          *     keeps its id and `created_at`.
          */
         post: operations["permissions_record_learned"];
@@ -2349,11 +2350,11 @@ export interface paths {
         };
         /**
          * The open requests of the enabled repositories, answered from the last
-         *     fetch of each (026): every one, or with `role` and `requested` the
+         *     fetch of each (pull-requests): every one, or with `role` and `requested` the
          *     user's own or the ones that ask for their review, each with what Ariadne
          *     keeps of it where it works on it. A repository with no fetch yet answers
          *     none of its requests. With `task`, the request a task opened, which its
-         *     author keeps (005). `q` narrows every held request before the list is
+         *     author keeps (workflows). `q` narrows every held request before the list is
          *     cut into pages of [`PULL_REQUEST_PAGE_SIZE`], the most recently updated
          *     first; `cursor` names the page after the one that sent it.
          */
@@ -2391,7 +2392,7 @@ export interface paths {
         };
         /**
          * A request Ariadne works on, as the last fetch found it, or read off the
-         *     forge now where nothing has read it yet (026).
+         *     forge now where nothing has read it yet (pull-requests).
          */
         get: operations["pull-requests_get"];
         put?: never;
@@ -2450,16 +2451,16 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Escalate the thread of one comment to a human (026): the keeping agent
-         *     and the reviewer disagree, and a person settles it on the forge. The
-         *     request's keeping agent escalates any comment: the current column agent
-         *     of the task that opened it (`Seat::Agent`), or the keeper of a request
-         *     kept by hand (`Seat::Keeper`, 032). Its review session (`Seat::Reviewer`,
-         *     029) escalates only a comment the review posted alone: a `from_review`
-         *     comment of the integration login. The daemon marks the comment and
-         *     raises a `pull_request` attention item for its thread (031), the same
-         *     whichever seat escalated. It calls no forge and posts nothing: the
-         *     comment is looked up in the last read alone.
+         * Escalate the thread of one comment to a human (pull-requests): the keeping
+         *     agent and the reviewer disagree, and a person settles it on the forge. The
+         *     request's keeping agent escalates any comment: the current column agent of
+         *     the task that opened it (`Seat::Agent`), or the keeper of a request kept by
+         *     hand (`Seat::Keeper`, babysitting-a-request-by-hand). Its review session
+         *     (`Seat::Reviewer`, reviewing-a-request) escalates only a comment the review
+         *     posted alone: a `from_review` comment of the integration login. The daemon
+         *     marks the comment and raises a `pull_request` attention item for its thread
+         *     (needs-attention), the same whichever seat escalated. It calls no forge and
+         *     posts nothing: the comment is looked up in the last read alone.
          */
         post: operations["pull-requests_escalate"];
         delete?: never;
@@ -2479,8 +2480,8 @@ export interface paths {
         put?: never;
         /**
          * Reply to one comment. The daemon posts the reply through the forge CLI,
-         *     marks it the review's where a review session posts it (029), and reads
-         *     the request again.
+         *     marks it the review's where a review session posts it (reviewing-a-request),
+         *     and reads the request again.
          */
         post: operations["pull-requests_reply"];
         delete?: never;
@@ -2500,9 +2501,9 @@ export interface paths {
         put?: never;
         /**
          * Resolve the thread of one comment, once a push fixed what it found
-         *     (029). Only a review session resolves, and only a thread it opened under
-         *     the integration login: the threads of anyone else stay open for the
-         *     person who wrote them.
+         *     (reviewing-a-request). Only a review session resolves, and only a thread it
+         *     opened under the integration login: the threads of anyone else stay open for
+         *     the person who wrote them.
          */
         post: operations["pull-requests_resolve"];
         delete?: never;
@@ -2519,11 +2520,11 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * The change of the request (029): `git diff <base>...<head>`, or
-         *     `git diff <since>..<head>` where `since` is given, read where
+         * The change of the request (reviewing-a-request): `git diff <base>...<head>`,
+         *     or `git diff <since>..<head>` where `since` is given, read where
          *     [`read_change`] finds it. The base is the remote's copy of the base branch
-         *     where the checkout holds one, else the local branch. The request's
-         *     explainer reads the whole change as its explanation started on it (044).
+         *     where the checkout holds one, else the local branch. The request's explainer
+         *     reads the whole change as its explanation started on it (explanations).
          */
         get: operations["pull-requests_diff"];
         put?: never;
@@ -2601,10 +2602,11 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Post one round of a review of a request, in the user's name (029): only
-         *     its new findings, as one review of inline comments, each led by its
-         *     priority. There is no summary of any kind. A round with an empty body and
-         *     no finding is quiet: it records the reviewed revision and posts nothing. `request_changes` stands on a P0 or P1 finding, new or
+         * Post one round of a review of a request, in the user's name
+         *     (reviewing-a-request): only its new findings, as one review of inline
+         *     comments, each led by its priority. There is no summary of any kind. A round
+         *     with an empty body and no finding is quiet: it records the reviewed revision
+         *     and posts nothing. `request_changes` stands on a P0 or P1 finding, new or
          *     still open. Any other event is refused, an approval above all: the user
          *     gives every approval. What it posted is marked as the review's.
          */
@@ -2659,9 +2661,9 @@ export interface paths {
         put?: never;
         /**
          * Read many tasks in one request: what a source reads again after a link
-         *     stream that did not resume (041, rule 10). The answer keeps the order of
-         *     `ids`. An id that names no task is in `missing`. A request takes 500 ids
-         *     at most.
+         *     stream that did not resume (daemon-link, "Batched read when not resumed").
+         *     The answer keeps the order of `ids`. An id that names no task is in
+         *     `missing`. A request takes 500 ids at most.
          */
         post: operations["tasks_read"];
         delete?: never;
@@ -2765,7 +2767,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Revoke the copy of a task that a move made (037): the source moved the
+         * Revoke the copy of a task that a move made (hosts): the source moved the
          *     task to another host. A copy that has not started is cancelled in one
          *     write, so it never starts. A later copy is left as it is, and so,
          *     without `force`, is a copy that started or has a running agent.
@@ -2808,7 +2810,8 @@ export interface paths {
          * Clone a forge repository into `~/workspace/<name>` and register it.
          * @description A checkout of the same forge repository that is already at the
          *     destination is registered, and nothing is cloned. Any other content there
-         *     refuses the request and stays as it is (037, rule 119).
+         *     refuses the request and stays as it is (hosts, "Other content at the
+         *     destination").
          */
         post: operations["repositories_clone"];
         delete?: never;
@@ -2892,9 +2895,9 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * One open request of a repository (026): its own read, its checks and its
-         *     comments, with what Ariadne keeps of it where it works on it. What the
-         *     desktop's panel shows. Where the daemon holds a read of the request, the
+         * One open request of a repository (pull-requests): its own read, its checks
+         *     and its comments, with what Ariadne keeps of it where it works on it. What
+         *     the desktop's panel shows. Where the daemon holds a read of the request, the
          *     route answers it at once and reads the forge behind the answer, and
          *     `pull_requests_changed` says that the read found a change. With no held
          *     read, and for a session, the route reads the forge before it answers.
@@ -2918,13 +2921,13 @@ export interface paths {
         get?: never;
         /**
          * Ask Ariadne to keep any open request by hand on the model the user
-         *     picks, or stop asking (032), regardless of its author. Asking starts one
-         *     staffed task for the babysit, with no goal and no orchestrator, in one
-         *     `babysit` column that Ariadne fixes: the model must be ranked inside that
-         *     column's band, else 400. Asking again keeps the open task and moves its
-         *     pin and skills. A request a task already keeps is refused to avoid
-         *     competing keepers. The task finishes when the request merges and fails on close.
-         *     Stopping cancels the task and ends only the keeper session,
+         *     picks, or stop asking (babysitting-a-request-by-hand), regardless of its
+         *     author. Asking starts one staffed task for the babysit, with no goal and no
+         *     orchestrator, in one `babysit` column that Ariadne fixes: the model must be
+         *     ranked inside that column's band, else 400. Asking again keeps the open task
+         *     and moves its pin and skills. A request a task already keeps is refused to
+         *     avoid competing keepers. The task finishes when the request merges and fails
+         *     on close. Stopping cancels the task and ends only the keeper session,
          *     preserving an asked review. Pushes use the head repository and remain
          *     subject to its permissions.
          */
@@ -2946,16 +2949,16 @@ export interface paths {
         get?: never;
         /**
          * Ask Ariadne to review any open request on the model the user picks,
-         *     or stop asking (029). Authorship and GitHub review assignments do not
-         *     restrict the ask. Asking starts one staffed task for the review, with no
-         *     goal and no orchestrator, in one `review` column that Ariadne fixes: the
-         *     model must be ranked inside that column's band, else 400. Asking again
-         *     keeps the open task and moves its pin and skills. The session waits while
-         *     the request is a draft. A review of the user's own request posts as a
-         *     comment; other reviews may request changes. The task finishes when the
-         *     request merges, and fails if the request closes. Stopping cancels the task and ends
-         *     only the reviewer session, keeping any task or keeper that also works on
-         *     the request.
+         *     or stop asking (reviewing-a-request). Authorship and GitHub review
+         *     assignments do not restrict the ask. Asking starts one staffed task for the
+         *     review, with no goal and no orchestrator, in one `review` column that
+         *     Ariadne fixes: the model must be ranked inside that column's band, else 400.
+         *     Asking again keeps the open task and moves its pin and skills. The session
+         *     waits while the request is a draft. A review of the user's own request posts
+         *     as a comment; other reviews may request changes. The task finishes when the
+         *     request merges, and fails if the request closes. Stopping cancels the task
+         *     and ends only the reviewer session, keeping any task or keeper that also
+         *     works on the request.
          */
         put: operations["pull-requests_ask_review"];
         post?: never;
@@ -3007,7 +3010,7 @@ export interface paths {
         };
         /**
          * List Ariadne sessions, newest activity first. A goal or task filter
-         *     adds the worker sessions of its far tasks, under their `far~` ids (037).
+         *     adds the worker sessions of its far tasks, under their `far~` ids (hosts).
          */
         get: operations["sessions_list"];
         put?: never;
@@ -3076,9 +3079,9 @@ export interface paths {
          *     is not live, one whose agent process is gone, and one between turns all
          *     have nothing to cancel, and say so with `409`.
          *
-         *     Naming a `subagent_id` (021) sends `session/cancel` with that child's own
-         *     session id instead, and leaves the session's own turn as it is. It is
-         *     refused with `409` where the child is unknown, has already ended, or
+         *     Naming a `subagent_id` (acp-runtime) sends `session/cancel` with that
+         *     child's own session id instead, and leaves the session's own turn as it is.
+         *     It is refused with `409` where the child is unknown, has already ended, or
          *     never advertised the capability in its announcement.
          */
         post: operations["sessions_console_cancel"];
@@ -3125,10 +3128,12 @@ export interface paths {
          *     the agent is between turns, or queued, in order, behind whichever one is
          *     running and sent the moment it ends. With `delivery: "now"`, a turn that
          *     runs takes the text at once where the agent steers; elsewhere the turn is
-         *     cancelled and the text goes out before each queued prompt (021, rule 28).
+         *     cancelled and the text goes out before each queued prompt (acp-runtime,
+         *     "Agent without steering").
          *
-         *     `attachments` go with the text, wherever it goes (021, rule 29). A
-         *     pending permission request takes none, so it refuses the input.
+         *     `attachments` go with the text, wherever it goes (acp-runtime, "Attachments
+         *     of console input"). A pending permission request takes none, so it refuses
+         *     the input.
          *
          *     Both halves of "live" matter: the row's status, because a finished
          *     session takes no more input, and the runtime itself, which has no agent to
@@ -3175,8 +3180,9 @@ export interface paths {
         put?: never;
         post?: never;
         /**
-         * Take a queued console message back: the agent never gets it (021, rule
-         *     31). The answer holds its text, for a client that edits it.
+         * Take a queued console message back: the agent never gets it (acp-runtime,
+         *     "Removal of a queued message"). The answer holds its text, for a client that
+         *     edits it.
          */
         delete: operations["sessions_console_queue_remove"];
         options?: never;
@@ -3193,7 +3199,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Move a queued console message among the queued ones (021, rule 31). */
+        /**
+         * Move a queued console message among the queued ones (acp-runtime, "Move of a
+         *     queued message").
+         */
         post: operations["sessions_console_queue_move"];
         delete?: never;
         options?: never;
@@ -3210,7 +3219,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Send one queued console message now (021, rules 28 and 31). */
+        /**
+         * Send one queued console message now (acp-runtime, "Send of a queued
+         *     message", "Input sent now during a turn").
+         */
         post: operations["sessions_console_queue_send"];
         delete?: never;
         options?: never;
@@ -3529,9 +3541,9 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * What this daemon holds of each setting a source syncs to it (041 rule
-         *     32). The `ETag` is the digest of the whole, and an equal `If-None-Match`
-         *     gets `304`.
+         * What this daemon holds of each setting a source syncs to it (daemon-link,
+         *     "Digest route"). The `ETag` is the digest of the whole, and an equal
+         *     `If-None-Match` gets `304`.
          */
         get: operations["hosts_digest"];
         put?: never;
@@ -4348,7 +4360,7 @@ export interface components {
         /**
          * @description Body of
          *     `PUT /v1/repositories/{id}/pull-requests/{number}/ariadne-babysit`:
-         *     whether Ariadne keeps a request by hand (032), the
+         *     whether Ariadne keeps a request by hand (babysitting-a-request-by-hand), the
          *     same shape as [`AskReviewRequest`].
          */
         AskBabysitRequest: {
@@ -4368,7 +4380,8 @@ export interface components {
         };
         /**
          * @description Body of `PUT /v1/repositories/{id}/pull-requests/{number}/ariadne-review`:
-         *     whether Ariadne reviews a request (029), regardless of its author.
+         *     whether Ariadne reviews a request (reviewing-a-request), regardless of its
+         *     author.
          */
         AskReviewRequest: {
             asked: boolean;
@@ -4389,7 +4402,7 @@ export interface components {
          * @description What kind of blocker an item is, in the one vocabulary every producer
          *     shares. `Unknown` is for a blocker a producer raises without reliable
          *     evidence of which of the other four it is — it is never grouped with
-         *     another item, unknown or not (009, "Unknown causes remain separate").
+         *     another item, unknown or not (needs-attention, "Unknown items stay apart").
          * @enum {string}
          */
         AttentionCause: "access" | "quota" | "configuration" | "resource" | "unknown";
@@ -4397,9 +4410,8 @@ export interface components {
         AttentionItemDto: {
             /**
              * @description Every entity this blocker's affected work names. A grouped item
-             *     (009, "A shared access or resource failure produces one grouped
-             *     item") lists every one of them here rather than splitting into an
-             *     item per entity.
+             *     (needs-attention, "Grouping on a reliable cause") lists every one of
+             *     them here rather than splitting into an item per entity.
              */
             affected: components["schemas"]["AttentionSubjectDto"][];
             /**
@@ -4494,7 +4506,7 @@ export interface components {
         };
         AuthorizeRemoteTaskRequest: {
             /**
-             * @description The move that made the copy the source authorizes (037). A worker
+             * @description The move that made the copy the source authorizes (hosts). A worker
              *     refuses the authorization of another copy.
              */
             move_id?: string | null;
@@ -4573,7 +4585,7 @@ export interface components {
         /**
          * @description A clone of a forge repository into `~/workspace/<name>` of the daemon's
          *     user, and its registration. A host takes it from the sync of a
-         *     repository it has no checkout of (037, rule 119).
+         *     repository it has no checkout of (hosts, "Clone of a missing repository").
          */
         CloneRepositoryRequest: {
             /** @description The branch to check out and register. */
@@ -4630,7 +4642,7 @@ export interface components {
             lane: string;
             /**
              * Format: int64
-             * @description The place of the step in its turn (040, rule 59).
+             * @description The place of the step in its turn (trajectory, "Place of a step").
              */
             place?: number | null;
             status: components["schemas"]["CompactionStatus"];
@@ -4684,10 +4696,10 @@ export interface components {
         };
         /**
          * @description Body of `POST /v1/sessions/{id}/console/cancel`. Omitted, or omitting
-         *     `subagent_id`, cancels the session's own running turn, as before (021).
-         *     Naming a child cancels that child's turn instead, and is refused with
-         *     `409` where the child is unknown, has already ended, or never advertised
-         *     the capability.
+         *     `subagent_id`, cancels the session's own running turn, as before
+         *     (acp-runtime). Naming a child cancels that child's turn instead, and is
+         *     refused with `409` where the child is unknown, has already ended, or never
+         *     advertised the capability.
          */
         ConsoleCancelRequest: {
             subagent_id?: string | null;
@@ -5026,7 +5038,7 @@ export interface components {
             /** @enum {string} */
             event: "goal_deleted";
         } | {
-            /** @description A new revision of a goal's plan document was saved (046). */
+            /** @description A new revision of a goal's plan document was saved (plan-documents). */
             data: components["schemas"]["PlanDocumentDto"];
             /** @enum {string} */
             event: "plan_document_updated";
@@ -5113,7 +5125,10 @@ export interface components {
             /** @enum {string} */
             event: "repository_deleted";
         } | {
-            /** @description The AI permission settings or the state of its install moved (022). */
+            /**
+             * @description The AI permission settings or the state of its install moved
+             *     (the-ai-permission-mode).
+             */
             data: components["schemas"]["AiPermissionsStatusDto"];
             /** @enum {string} */
             event: "ai_permissions_updated";
@@ -5130,14 +5145,14 @@ export interface components {
             /** @enum {string} */
             event: "learned_permission_deleted";
         } | {
-            /** @description The forge settings or the tunnel state moved (027). */
+            /** @description The forge settings or the tunnel state moved (webhooks-and-tunnel). */
             data: components["schemas"]["ForgeTunnelDto"];
             /** @enum {string} */
             event: "forge_settings_updated";
         } | {
             /**
-             * @description The open issues of one repository moved on its forge (028): read them
-             *     again from `GET /v1/repositories/{id}/issues`.
+             * @description The open issues of one repository moved on its forge (issues-and-goals):
+             *     read them again from `GET /v1/repositories/{id}/issues`.
              */
             data: components["schemas"]["IssuesChangedDto"];
             /** @enum {string} */
@@ -5145,23 +5160,24 @@ export interface components {
         } | {
             /**
              * @description The requests of one repository moved: on its forge, or in what
-             *     Ariadne keeps of them (026). Read them again; they are the forge's.
+             *     Ariadne keeps of them (pull-requests). Read them again; they are the
+             *     forge's.
              */
             data: components["schemas"]["PullRequestsChangedDto"];
             /** @enum {string} */
             event: "pull_requests_changed";
         } | {
-            /** @description A host's status, endpoint or error changed (037). */
+            /** @description A host's status, endpoint or error changed (hosts). */
             data: components["schemas"]["HostDto"];
             /** @enum {string} */
             event: "host_updated";
         } | {
-            /** @description A host was removed from the settings database (037). */
+            /** @description A host was removed from the settings database (hosts). */
             data: components["schemas"]["HostDto"];
             /** @enum {string} */
             event: "host_deleted";
         } | {
-            /** @description An AI gateway was added or changed (042). */
+            /** @description An AI gateway was added or changed (ai-gateways). */
             data: components["schemas"]["AiGatewayDto"];
             /** @enum {string} */
             event: "ai_gateway_updated";
@@ -5170,32 +5186,32 @@ export interface components {
             /** @enum {string} */
             event: "decision_model_updated";
         } | {
-            /** @description An AI gateway was removed (042): the row that is gone. */
+            /** @description An AI gateway was removed (ai-gateways): the row that is gone. */
             data: components["schemas"]["AiGatewayDto"];
             /** @enum {string} */
             event: "ai_gateway_deleted";
         } | {
-            /** @description A source daemon pushed a new fleet state to this host (041). */
+            /** @description A source daemon pushed a new fleet state to this host (daemon-link). */
             data: components["schemas"]["FleetStateDto"];
             /** @enum {string} */
             event: "fleet_updated";
         } | {
             /**
              * @description An operation, the installed version or the newer version of an agent
-             *     changed (043).
+             *     changed (agent-install).
              */
             data: components["schemas"]["AcpAgentDto"];
             /** @enum {string} */
             event: "acp_agent_updated";
         } | {
-            /** @description An explanation of a change started or ended (044). */
+            /** @description An explanation of a change started or ended (explanations). */
             data: components["schemas"]["ExplanationDto"];
             /** @enum {string} */
             event: "explanation_updated";
         } | {
             /**
              * @description The ranking of the unranked models started, got an answer or ended
-             *     (011).
+             *     (models-effort-and-pins).
              */
             data: components["schemas"]["ModelRankingDto"];
             /** @enum {string} */
@@ -5242,13 +5258,16 @@ export interface components {
         };
         ErrorStepDto: {
             created_at: string;
-            /** @description The advisory diagnosis of the error (024), once one arrived. */
+            /**
+             * @description The advisory diagnosis of the error (advisory-failure-diagnosis), once
+             *     one arrived.
+             */
             diagnosis?: string | null;
             id: string;
             lane: string;
             /**
              * Format: int64
-             * @description The place of the step in its turn (040, rule 59).
+             * @description The place of the step in its turn (trajectory, "Place of a step").
              */
             place?: number | null;
             text: string;
@@ -5471,16 +5490,16 @@ export interface components {
             webhook_enabled: boolean;
         };
         /**
-         * @description The forge a repository's remote is on (025): which CLI speaks to it. An
-         *     enum, rather than an open string, so that a later forge is added as a new
-         *     variant every match arm must answer for, not a string a caller could
-         *     mistype.
+         * @description The forge a repository's remote is on (forge-integration): which CLI speaks
+         *     to it. An enum, rather than an open string, so that a later forge is added
+         *     as a new variant every match arm must answer for, not a string a caller
+         *     could mistype.
          * @enum {string}
          */
         ForgeKind: "github";
         /**
          * @description The forge settings and the tunnel state, as `GET /v1/forge/tunnel` and
-         *     `forge_settings_updated` carry them (027).
+         *     `forge_settings_updated` carry them (webhooks-and-tunnel).
          */
         ForgeTunnelDto: {
             /** @description The switch: whether the daemon opens a tunnel. */
@@ -5583,7 +5602,7 @@ export interface components {
              * Format: int32
              * @description The process that answered. A daemon from before this field sends
              *     none: a worker update tells by it whether the service's own process
-             *     answers (037).
+             *     answers (hosts).
              */
             pid?: number | null;
             pressure?: components["schemas"]["HostPressureDto"] | null;
@@ -5609,7 +5628,7 @@ export interface components {
          */
         HeartbeatDto: {
             /**
-             * @description On a link stream (041), an idle heartbeat after the `link` frame
+             * @description On a link stream (daemon-link), an idle heartbeat after the `link` frame
              *     carries the newest position that the host sent or left out for this
              *     stream. Absent on every other heartbeat.
              */
@@ -5677,7 +5696,7 @@ export interface components {
             warn: number | null;
         };
         /**
-         * @description The one global set of host limits (037), in the `host_limits` section of
+         * @description The one global set of host limits (hosts), in the `host_limits` section of
          *     the settings file. A metric that is not given keeps its default levels.
          */
         HostLimitsDto: {
@@ -5724,7 +5743,7 @@ export interface components {
              */
             swap_used_gb: components["schemas"]["HostLimitDto"];
         };
-        /** @description The level of each metric of a host's stats, and the worst of them (037). */
+        /** @description The level of each metric of a host's stats, and the worst of them (hosts). */
         HostPressureDto: {
             cpu: components["schemas"]["PressureLevel"];
             disk: components["schemas"]["PressureLevel"];
@@ -5743,7 +5762,7 @@ export interface components {
             steps: components["schemas"]["SetupStep"][];
             tools?: components["schemas"]["SetupTools"] | null;
         };
-        /** @description One sample of a host's machine (037). */
+        /** @description One sample of a host's machine (hosts). */
         HostStatsDto: {
             /**
              * Format: int32
@@ -5788,7 +5807,7 @@ export interface components {
          * @enum {string}
          */
         HostStatus: "ready" | "connecting" | "down";
-        /** @description The sync of one host (037). */
+        /** @description The sync of one host (hosts). */
         HostSyncDto: {
             /** @description Why the last push failed, when it did. */
             error?: string | null;
@@ -5846,8 +5865,8 @@ export interface components {
             ssh: string;
         };
         /**
-         * @description One agent that setup can prepare the inspected machine for (043). Setup
-         *     installs what the agent needs there, and the sync installs the agent.
+         * @description One agent that setup can prepare the inspected machine for (agent-install).
+         *     Setup installs what the agent needs there, and the sync installs the agent.
          */
         InspectedAgent: {
             /** @description Who installs what the agent needs on the inspected machine. */
@@ -5964,7 +5983,8 @@ export interface components {
             items: components["schemas"]["LearnedPermissionDto"][];
         };
         /**
-         * @description Payload of the `link` control event of a link stream (041, rule 8).
+         * @description Payload of the `link` control event of a link stream (daemon-link, "Link
+         *     frame of a resume").
          *
          *     Sent once, after the opening `heartbeat` and after the replay, if any.
          */
@@ -6048,12 +6068,13 @@ export interface components {
             message_id?: string | null;
             /**
              * Format: int64
-             * @description The place of the step in its turn (040, rule 59).
+             * @description The place of the step in its turn (trajectory, "Place of a step").
              */
             place?: number | null;
             /**
-             * @description `console` for a message the user sent into the running turn (021,
-             *     rule 28). None for the agent's own text.
+             * @description `console` for a message the user sent into the running turn
+             *     (acp-runtime, "Store of a steered message"). None for the agent's own
+             *     text.
              */
             source?: string | null;
             /** @description Still taking text: `text_append` ops extend it. */
@@ -6104,7 +6125,10 @@ export interface components {
              *     where it is shown as off and refused as a pin.
              */
             enabled: boolean;
-            /** @description The AI gateway that serves the model (042). Absent on every other row. */
+            /**
+             * @description The AI gateway that serves the model (ai-gateways). Absent on every
+             *     other row.
+             */
             gateway?: string | null;
             /** @example claude-acp:claude-opus-5 */
             id: string;
@@ -6170,7 +6194,7 @@ export interface components {
         };
         /**
          * @description Body of `POST /v1/tasks/{id}/move`: the host a task with no running agent
-         *     moves to (037).
+         *     moves to (hosts).
          */
         MoveTaskRequest: {
             /**
@@ -6192,7 +6216,7 @@ export interface components {
             origin: string;
             /**
              * Format: int64
-             * @description The place of the step in its turn (040, rule 59).
+             * @description The place of the step in its turn (trajectory, "Place of a step").
              */
             place?: number | null;
             severity: components["schemas"]["NoteSeverity"];
@@ -6299,7 +6323,7 @@ export interface components {
             options: components["schemas"]["PermissionOptionDto"][];
             /**
              * Format: int64
-             * @description The place of the step in its turn (040, rule 59).
+             * @description The place of the step in its turn (trajectory, "Place of a step").
              */
             place?: number | null;
             question: string;
@@ -6395,7 +6419,10 @@ export interface components {
             line: number;
             message: string;
         };
-        /** @description A review of the plan document that the orchestrator runs now (046). */
+        /**
+         * @description A review of the plan document that the orchestrator runs now
+         *     (plan-documents).
+         */
         PlanReviewDto: {
             /**
              * Format: int64
@@ -6422,7 +6449,10 @@ export interface components {
             agent_flags: {
                 [key: string]: string[];
             };
-            /** @description Whether a failed session gets an advisory diagnosis (024). */
+            /**
+             * @description Whether a failed session gets an advisory diagnosis
+             *     (advisory-failure-diagnosis).
+             */
             ai_failure_diagnosis?: boolean;
             auto_switch: boolean;
             delete_merged_branches: boolean;
@@ -6454,7 +6484,8 @@ export interface components {
         /**
          * @description Answer of `POST /v1/tasks/{id}/posts` and of
          *     `POST /v1/remote-tasks/{id}/posts`: when the post arrives, read off its
-         *     recipient at the moment the daemon queued it (039 rule 21).
+         *     recipient at the moment the daemon queued it (posts-to-a-session, "arrives
+         *     of a receipt").
          */
         PostReceiptDto: {
             arrives: components["schemas"]["PostArrival"];
@@ -6482,7 +6513,8 @@ export interface components {
         /**
          * @description The work Ariadne does on one pull request as a goal of its own: one active
          *     goal per request and operation, staffed by one task whose single column
-         *     Ariadne fixes for that operation, on no workflow of the catalog (029, 030).
+         *     Ariadne fixes for that operation, on no workflow of the catalog
+         *     (reviewing-a-request, workflows).
          * @enum {string}
          */
         PrOperation: "review" | "babysit";
@@ -6532,8 +6564,8 @@ export interface components {
             text?: string | null;
         };
         /**
-         * @description One comment on a request, as the forge holds it now, read live (026),
-         *     with the marks Ariadne keeps of it.
+         * @description One comment on a request, as the forge holds it now, read live
+         *     (pull-requests), with the marks Ariadne keeps of it.
          */
         PullRequestCommentDto: {
             /** @description A later comment in the thread is by the integration login. */
@@ -6542,7 +6574,7 @@ export interface components {
             author_login: string;
             body: string;
             created_at: string;
-            /** @description An Ariadne review session posted it (029). */
+            /** @description An Ariadne review session posted it (reviewing-a-request). */
             from_review?: boolean;
             /**
              * @description The forge's id of the comment, `rc-<n>`, `ic-<n>`, `rv-<n>` or
@@ -6573,9 +6605,9 @@ export interface components {
             told_at?: string | null;
         };
         /**
-         * @description A pull request as the forge holds it now, read live (026), with what
-         *     Ariadne keeps of it where Ariadne works on it: the request a task opened,
-         *     one that asks for the user's review, or one of the user's they asked
+         * @description A pull request as the forge holds it now, read live (pull-requests), with
+         *     what Ariadne keeps of it where Ariadne works on it: the request a task
+         *     opened, one that asks for the user's review, or one of the user's they asked
          *     Ariadne to review.
          */
         PullRequestDto: {
@@ -6584,7 +6616,7 @@ export interface components {
             author_login: string;
             /**
              * @description Whether the user asked Ariadne to keep this request of their own by
-             *     hand (032).
+             *     hand (babysitting-a-request-by-hand).
              */
             babysit_asked?: boolean;
             babysit_effort?: string | null;
@@ -6592,8 +6624,8 @@ export interface components {
             babysit_model?: string | null;
             /**
              * @description The session of the babysit that runs now on this request, while the
-             *     user asks Ariadne to babysit it (032); null otherwise, and null while
-             *     a new babysit waits for its session.
+             *     user asks Ariadne to babysit it (babysitting-a-request-by-hand); null
+             *     otherwise, and null while a new babysit waits for its session.
              */
             babysit_session_id?: string | null;
             /** @description The skills that keeper session loads beside `pr-babysit`. */
@@ -6626,27 +6658,28 @@ export interface components {
             opened_at: string;
             /**
              * @description The open tasks of Ariadne's operations on this request, one per
-             *     operation (029, 032): what Forge reads to link the task.
+             *     operation (reviewing-a-request, babysitting-a-request-by-hand): what
+             *     Forge reads to link the task.
              */
             operations?: components["schemas"]["PullRequestOperationRefDto"][];
-            /** @description The task that opened the request: its author keeps it (005). */
+            /** @description The task that opened the request: its author keeps it (workflows). */
             origin_task_id?: string | null;
             repository_id: string;
             /**
              * @description Whether the user asked Ariadne to review this request of their own
-             *     (029).
+             *     (reviewing-a-request).
              */
             review_asked?: boolean;
             review_decision: string;
             review_effort?: string | null;
             /** @description The pin the user picked for that review. */
             review_model?: string | null;
-            /** @description Whether the request asks for the user's review (029). */
+            /** @description Whether the request asks for the user's review (reviewing-a-request). */
             review_requested?: boolean;
             /**
              * @description The session of the review that runs now on this request, while the
-             *     user asks Ariadne to review it (029); null otherwise, and null while
-             *     a new review waits for its session.
+             *     user asks Ariadne to review it (reviewing-a-request); null otherwise,
+             *     and null while a new review waits for its session.
              */
             review_session_id?: string | null;
             /** @description The skills that review loads beside `pr-reviewer`. */
@@ -6655,7 +6688,8 @@ export interface components {
             role: string;
             /**
              * @description The newest session on this request, if any: its review or keeper
-             *     session (029, 032), or the author of the task that opened it (005).
+             *     session (reviewing-a-request, babysitting-a-request-by-hand), or the
+             *     author of the task that opened it (workflows).
              */
             session_id?: string | null;
             /** @description `open`, `merged` or `closed`. */
@@ -6704,7 +6738,7 @@ export interface components {
         QuestionAction: "accept" | "decline" | "cancel";
         /**
          * @description One open question an agent asks with ACP `elicitation/create` in form
-         *     mode, as `GET /v1/sessions/{id}/questions` lists it (021).
+         *     mode, as `GET /v1/sessions/{id}/questions` lists it (acp-runtime).
          */
         QuestionDto: {
             created_at: string;
@@ -6723,7 +6757,7 @@ export interface components {
         };
         /** @enum {string} */
         QuestionState: "open" | "answered" | "declined" | "cancelled";
-        /** @description A question the agent asked through an ACP form elicitation (021). */
+        /** @description A question the agent asked through an ACP form elicitation (acp-runtime). */
         QuestionStepDto: {
             /** @description The answer, once it was answered. */
             answer?: string | null;
@@ -6738,7 +6772,7 @@ export interface components {
             options: components["schemas"]["QuestionOptionDto"][];
             /**
              * Format: int64
-             * @description The place of the step in its turn (040, rule 59).
+             * @description The place of the step in its turn (trajectory, "Place of a step").
              */
             place?: number | null;
             question: string;
@@ -6780,7 +6814,7 @@ export interface components {
             received_at: string;
         };
         /**
-         * @description One learned permission to write whole, as another daemon pushes it (037).
+         * @description One learned permission to write whole, as another daemon pushes it (hosts).
          *     A row with the same repository, tool name, level and key keeps its id and
          *     `created_at`, and takes everything else from the request.
          */
@@ -6894,7 +6928,7 @@ export interface components {
             /** Format: int64 */
             revision: number;
         };
-        /** @description One inline comment of a review (029). */
+        /** @description One inline comment of a review (reviewing-a-request). */
         ReviewCommentRequest: {
             /** @description What goes wrong, and how to fix it. */
             body: string;
@@ -6924,7 +6958,7 @@ export interface components {
         RevokeOutcome: "revoked" | "ended" | "finished" | "newer" | "missing" | "running" | "changed";
         /**
          * @description Body of `POST /v1/remote-tasks/{id}/revoke`: the source no longer owns
-         *     the copy that move `move_id` made (037).
+         *     the copy that move `move_id` made (hosts).
          */
         RevokeRemoteTaskRequest: {
             /**
@@ -7015,8 +7049,9 @@ export interface components {
         };
         /**
          * @description Where an agent sits: the orchestrator of a goal, the agent of one workflow
-         *     column of a task, the reviewer or keeper of a pull request (029, 032), or
-         *     the explainer of a change (044).
+         *     column of a task, the reviewer or keeper of a pull request
+         *     (reviewing-a-request, babysitting-a-request-by-hand), or the explainer of a
+         *     change (explanations).
          *
          *     A seat is a position, not an identity. Every agent below the orchestrator
          *     is generic, and what it can do comes from the skills it loads; the seat is
@@ -7083,8 +7118,8 @@ export interface components {
              */
             model: string;
             /**
-             * @description The pull request this session watches (026); null for every other
-             *     session.
+             * @description The pull request this session watches (pull-requests); null for every
+             *     other session.
              */
             pull_request_id?: string | null;
             seat?: components["schemas"]["Seat"] | null;
@@ -7493,7 +7528,7 @@ export interface components {
             lane: string;
             /**
              * Format: int64
-             * @description The place of the step in its turn (040, rule 59).
+             * @description The place of the step in its turn (trajectory, "Place of a step").
              */
             place?: number | null;
             started_at: string;
@@ -7510,8 +7545,8 @@ export interface components {
             steps: components["schemas"]["ExplanationStepDto"][];
         };
         /**
-         * @description Body of `POST /v1/pull-requests/{id}/reviews` (029): one review, posted
-         *     in the name of the integration login.
+         * @description Body of `POST /v1/pull-requests/{id}/reviews` (reviewing-a-request): one
+         *     review, posted in the name of the integration login.
          */
         SubmitReviewRequest: {
             /** @description The body of this review round, published above its inline findings. */
@@ -7540,7 +7575,8 @@ export interface components {
         };
         /**
          * @description What a daemon holds of each setting a source syncs to it: a digest for
-         *     each item key, and one for the whole (041 rules 32 and 33).
+         *     each item key, and one for the whole (daemon-link, "Digest route", "Digest
+         *     of all items").
          */
         SyncDigestDto: {
             /** @description The lowercase hex SHA-256 of the keys and digests in key order. */
@@ -7565,13 +7601,13 @@ export interface components {
         };
         /**
          * @description Body of `PUT /v1/models/sync`: the ranks and disabled flags another daemon
-         *     pushes (037). Unlike the two routes above, it takes an id that this
+         *     pushes (hosts). Unlike the two routes above, it takes an id that this
          *     daemon's catalog does not carry: the entry waits for the model to appear.
          */
         SyncModelsRequest: {
             models: components["schemas"]["SyncModelEntry"][];
         };
-        /** @description One problem of the sync of a host (037). */
+        /** @description One problem of the sync of a host (hosts). */
         SyncProblemDto: {
             /** @description When the problem last occurred, as RFC 3339. */
             at: string;
@@ -7715,7 +7751,7 @@ export interface components {
              *     reason, a dependency that never landed, a cancelled goal. For a task
              *     that has not ended, why it waits to start or to start its next
              *     column, for example "Waiting: host malvarez is over capacity (memory
-             *     92 %)" (037). Null otherwise, and for an ending nobody gave a reason
+             *     92 %)" (hosts). Null otherwise, and for an ending nobody gave a reason
              *     for.
              */
             reason?: string | null;
@@ -7723,8 +7759,9 @@ export interface components {
             repo_id: string;
             /**
              * @description Ids of the dependencies the task started on, before they finished
-             *     (001 rule 10), that have not finished yet. Empty for every other
-             *     task, and once every one of them has finished.
+             *     (goal-and-task-lifecycle, "Stacked upstreams of a task"), that have not
+             *     finished yet. Empty for every other task, and once every one of them has
+             *     finished.
              */
             stacked_on?: string[];
             /** @description Set when the agent went idle without advancing the task. */
@@ -7757,7 +7794,7 @@ export interface components {
             authorized_revision?: number | null;
             /** @description Persistent daemon ID of the worker that owns execution. */
             execution_owner: string;
-            /** @description The move that made this copy, empty where no move made it (037). */
+            /** @description The move that made this copy, empty where no move made it (hosts). */
             move_id?: string;
             /**
              * Format: int64
@@ -8038,7 +8075,7 @@ export interface components {
             lane: string;
             /**
              * Format: int64
-             * @description The place of the step in its turn (040, rule 59).
+             * @description The place of the step in its turn (trajectory, "Place of a step").
              */
             place?: number | null;
             streaming: boolean;
@@ -8130,7 +8167,7 @@ export interface components {
             permission?: string | null;
             /**
              * Format: int64
-             * @description The place of the step in its turn (040, rule 59).
+             * @description The place of the step in its turn (trajectory, "Place of a step").
              */
             place?: number | null;
             /** @description The start of what the call gave back. */
@@ -8260,7 +8297,7 @@ export interface components {
         /** @enum {string} */
         TreeEntryKind: "file" | "symlink" | "submodule";
         /**
-         * @description Where the webhook tunnel stands (027).
+         * @description Where the webhook tunnel stands (webhooks-and-tunnel).
          * @enum {string}
          */
         TunnelState: "up" | "down" | "off";
@@ -9483,7 +9520,7 @@ export interface operations {
                  */
                 source?: string | null;
                 /**
-                 * @description `v1` opens a link stream (041): only the frames of the source's
+                 * @description `v1` opens a link stream (daemon-link): only the frames of the source's
                  *     tasks, each with its ring position as `id`, then a `link` frame.
                  */
                 link?: string | null;
@@ -11334,8 +11371,8 @@ export interface operations {
                 /** @description The task that opened the request. */
                 task?: string | null;
                 /**
-                 * @description True for the requests that ask for the user's review (029), false
-                 *     for the ones that do not.
+                 * @description True for the requests that ask for the user's review
+                 *     (reviewing-a-request), false for the ones that do not.
                  */
                 requested?: boolean | null;
                 /**
@@ -13745,7 +13782,7 @@ export interface operations {
                 /** @description Filter by status. */
                 status?: components["schemas"]["TaskStatus"] | null;
                 /**
-                 * @description The task that runs this far task of another daemon (037), in whatever
+                 * @description The task that runs this far task of another daemon (hosts), in whatever
                  *     goal and status: one task at most.
                  */
                 origin_task_id?: string | null;

@@ -1,5 +1,5 @@
 //! Explanations of a change: the guided walkthrough a fresh explainer
-//! session submits for a task or a pull request (044).
+//! session submits for a task or a pull request (explanations).
 
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;

@@ -284,10 +284,10 @@ async fn the_watch_goes_with_the_worktree() {
 
 /// A goal cancelled while its tasks stand in every shape cleanup can find
 /// them: one still running, one already failed on its own, one already
-/// cancelled on its own. Rule 10 takes the worktree of every one of them
-/// once the goal itself is over, whatever each task's own status is — and
-/// cancelling a goal never deletes a branch, which may hold commits nobody
-/// has looked at yet.
+/// cancelled on its own. `repositories-branches-and-worktrees`, "Removal at the
+/// end of a goal", takes the worktree of every one of them once the goal itself
+/// is over, whatever each task's own status is — and cancelling a goal never
+/// deletes a branch, which may hold commits nobody has looked at yet.
 #[tokio::test]
 async fn a_cancelled_goal_removes_every_tasks_worktree_but_keeps_its_branches() {
     let h = harness().scheduler().await;

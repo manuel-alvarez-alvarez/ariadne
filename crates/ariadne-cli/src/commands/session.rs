@@ -631,7 +631,7 @@ async fn page_listing(client: &Client, options: &ListOptions, format: Format) ->
 }
 
 /// Title each pull request session by its request, with the request's URL
-/// beside it (026): what the session works on, and where to read it.
+/// beside it (pull-requests): what the session works on, and where to read it.
 fn link_pull_requests(page: &mut SessionPageDto, pulls: &[PullRequestDto]) {
     for session in &mut page.sessions {
         let Some(pull) = session

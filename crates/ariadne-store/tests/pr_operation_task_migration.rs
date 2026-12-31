@@ -1,5 +1,6 @@
 //! The upgrade turns each pull request operation goal into its goal-less
-//! task (029, 032) and leaves every ordinary goal as it was.
+//! task (reviewing-a-request, babysitting-a-request-by-hand) and leaves every
+//! ordinary goal as it was.
 use ariadne_core::workflow::PrOperation;
 use ariadne_store::{SessionFilter, Store};
 

@@ -1,5 +1,5 @@
-//! The plan document of a goal (046): `GET` and `PUT /v1/goals/{id}/plan`.
-//! Its approval is in [`crate::plan_approval`].
+//! The plan document of a goal (plan-documents): `GET` and
+//! `PUT /v1/goals/{id}/plan`. Its approval is in [`crate::plan_approval`].
 //!
 //! A save is checked as a task creation is, so the refusals of
 //! `POST /v1/goals/{goal_id}/tasks` are what the problems are held to here.

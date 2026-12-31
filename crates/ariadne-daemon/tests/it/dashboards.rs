@@ -141,7 +141,7 @@ fn steady(name: &str, unit: Option<&str>, labels: Value, value: f64) -> Vec<Metr
 /// The series behind the shipped dashboard's one 0/0 division (Success rate)
 /// and its one empty-histogram quantile family (Scheduler pass), and the
 /// counters of its other panels, held flat rather than absent over the sweep
-/// below (036).
+/// below (dashboards).
 async fn seed_zero_increase_series(h: &Harness) {
     let mut points = Vec::new();
     points.extend(steady(
@@ -223,9 +223,9 @@ async fn no_panel_query_in_the_shipped_dashboard_gives_nan_over_an_empty_range()
 }
 
 /// The cost panels name the counter as the store exports it, `ariadne.cost`
-/// in USD as `ariadne_cost_total` (035), and give the charge itself: here the
-/// one export of a model that spent once, read just after it and at the last
-/// instant its window holds it.
+/// in USD as `ariadne_cost_total` (metrics), and give the charge itself: here
+/// the one export of a model that spent once, read just after it and at the
+/// last instant its window holds it.
 #[tokio::test]
 async fn the_cost_panels_of_the_shipped_dashboard_read_the_cost_counter() {
     let h = harness().await;

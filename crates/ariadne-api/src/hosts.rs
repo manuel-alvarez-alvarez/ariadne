@@ -1,4 +1,4 @@
-//! Host DTOs (037).
+//! Host DTOs (hosts).
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
@@ -72,7 +72,7 @@ pub struct HostDto {
     pub held_reason: Option<String>,
 }
 
-/// One sample of a host's machine (037).
+/// One sample of a host's machine (hosts).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
 pub struct HostStatsDto {
     /// When the sample was taken, as RFC 3339.
@@ -110,7 +110,7 @@ pub enum PressureLevel {
     Hold,
 }
 
-/// The level of each metric of a host's stats, and the worst of them (037).
+/// The level of each metric of a host's stats, and the worst of them (hosts).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct HostPressureDto {
     /// The worst level of the five metrics.
@@ -186,7 +186,7 @@ impl HostLimitDto {
     }
 }
 
-/// The one global set of host limits (037), in the `host_limits` section of
+/// The one global set of host limits (hosts), in the `host_limits` section of
 /// the settings file. A metric that is not given keeps its default levels.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, ToSchema)]
 #[serde(default, deny_unknown_fields)]
@@ -231,7 +231,7 @@ pub enum SyncState {
     PendingRestart,
 }
 
-/// The sync of one host (037).
+/// The sync of one host (hosts).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct HostSyncDto {
     pub state: SyncState,
@@ -270,7 +270,7 @@ pub enum SyncProblemKind {
     Warning,
 }
 
-/// One problem of the sync of a host (037).
+/// One problem of the sync of a host (hosts).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct SyncProblemDto {
     pub kind: SyncProblemKind,
@@ -482,7 +482,8 @@ pub struct PortableConfigDto {
     /// sent only where it is set.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub host_agent_limit: Option<u32>,
-    /// Whether a failed session gets an advisory diagnosis (024).
+    /// Whether a failed session gets an advisory diagnosis
+    /// (advisory-failure-diagnosis).
     #[serde(default)]
     pub ai_failure_diagnosis: bool,
 }
@@ -499,7 +500,8 @@ pub struct PortableAgentDto {
 }
 
 /// What a daemon holds of each setting a source syncs to it: a digest for
-/// each item key, and one for the whole (041 rules 32 and 33).
+/// each item key, and one for the whole (daemon-link, "Digest route", "Digest
+/// of all items").
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct SyncDigestDto {
     /// The format of the digests. A source that does not know it pushes
@@ -594,8 +596,8 @@ pub struct InspectedBinaries {
     pub uncommitted: bool,
 }
 
-/// One agent that setup can prepare the inspected machine for (043). Setup
-/// installs what the agent needs there, and the sync installs the agent.
+/// One agent that setup can prepare the inspected machine for (agent-install).
+/// Setup installs what the agent needs there, and the sync installs the agent.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct InspectedAgent {
     pub id: String,

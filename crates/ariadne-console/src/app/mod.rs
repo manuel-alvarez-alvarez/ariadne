@@ -1,5 +1,5 @@
-//! The full-screen console: a session's trajectory (040) drawn as turns on
-//! the whole screen, with the input box under it.
+//! The full-screen console: a session's trajectory (trajectory) drawn as turns
+//! on the whole screen, with the input box under it.
 //!
 //! The screen has two zones. The transcript zone is every turn of the
 //! trajectory: whole actor messages and questions, with one fold for each
@@ -8,7 +8,8 @@
 //! their own, under the bar of the tabs on the top row. The input zone is the
 //! box the next prompt is typed into, with the plan, a pending permission or
 //! an open question above it and two status rows under it. One zone at a time
-//! has the keys, and Tab moves them (008, rules 39 to 61).
+//! has the keys, and Tab moves them (sessions-terminals-and-logs, "Attach on a
+//! terminal" to "Screen after the overlay").
 //!
 //! The console draws from the client [`View`] of the trajectory and nothing
 //! else, so a frame never adds a line twice: a reconnect's snapshot replaces
@@ -91,7 +92,8 @@ const WHEEL: usize = 3;
 /// The most turns the console prints on the way out.
 const FAREWELL_TURNS: usize = 20;
 
-/// One frame of the trajectory stream (040), whichever transport carries it.
+/// One frame of the trajectory stream (trajectory), whichever transport carries
+/// it.
 #[derive(Debug, Clone)]
 pub enum Frame {
     /// The trajectory as it stands: what every stream opens with, and what
@@ -107,7 +109,8 @@ pub enum Frame {
 
 /// What the console sends to the session and reads from it, over whichever
 /// transport the host has. Each method takes `&self`: the reads of the host
-/// run while the console takes keys and sends (008, rule 63).
+/// run while the console takes keys and sends (sessions-terminals-and-logs,
+/// "Reads beside the loop").
 pub trait Host {
     /// Post a typed prompt, or the id of the option a permission was
     /// answered with. `delivery` says when a turn that runs takes a prompt.
@@ -119,8 +122,9 @@ pub trait Host {
         delivery: InputDelivery,
     ) -> impl Future<Output = Result<(), String>> + Send;
 
-    /// Whether this host takes attachments (008, rule 75). The console of a
-    /// host that takes none offers none.
+    /// Whether this host takes attachments (sessions-terminals-and-logs, "No
+    /// attachments on the terminal route"). The console of a host that takes
+    /// none offers none.
     fn attaches(&self) -> bool {
         false
     }
@@ -178,7 +182,7 @@ pub trait Host {
         std::future::ready(Err(NO_QUEUE.to_string()))
     }
 
-    /// Answer the agent's question `question_id` (021).
+    /// Answer the agent's question `question_id` (acp-runtime).
     fn answer(
         &self,
         question_id: &str,
@@ -186,8 +190,8 @@ pub trait Host {
     ) -> impl Future<Output = Result<(), String>> + Send;
 
     /// Start the login method `method_id` of the agent, or retry the blocked
-    /// action with no method (021). The error is what the console says about
-    /// a login that the daemon refused.
+    /// action with no method (acp-runtime). The error is what the console says
+    /// about a login that the daemon refused.
     fn login(&self, method_id: Option<String>) -> impl Future<Output = Result<(), String>> + Send;
 
     /// The newest report that the session needs a login, which holds why
@@ -212,9 +216,9 @@ pub trait Host {
     fn cancel(&self) -> impl Future<Output = ()> + Send;
 
     /// Cancel the subagent `subagent_id` of the session, and leave the
-    /// session's own turn as it is (021). A host must cancel it, or say why it
-    /// cannot: the key that asks for it is offered wherever this host shows
-    /// subagent tabs.
+    /// session's own turn as it is (acp-runtime). A host must cancel it, or say
+    /// why it cannot: the key that asks for it is offered wherever this host
+    /// shows subagent tabs.
     fn cancel_subagent(&self, subagent_id: &str) -> impl Future<Output = ()> + Send;
 
     /// Every step of a closed turn, oldest first: the view holds the steps
@@ -283,8 +287,8 @@ pub trait Host {
     }
 
     /// The typed detail of the tool call step `step_id`, with its raw input
-    /// and raw output where `raw` asks for them (040). A host that cannot
-    /// read it says so, and the step opens to its preview.
+    /// and raw output where `raw` asks for them (trajectory). A host that
+    /// cannot read it says so, and the step opens to its preview.
     fn detail(
         &self,
         step_id: &str,
@@ -337,7 +341,7 @@ pub enum Action {
     EditQueued(String),
     /// Move a queued message to this position in the queue.
     MoveQueued { id: String, position: usize },
-    /// Answer the agent's question of this id (021).
+    /// Answer the agent's question of this id (acp-runtime).
     Answer {
         question_id: String,
         answer: AnswerQuestionRequest,
@@ -426,7 +430,8 @@ enum Choice {
 }
 
 /// A row of an open turn: one step, at its depth, or a group of consecutive
-/// read and search steps (rule 59).
+/// read and search steps (sessions-terminals-and-logs, "Group of read and
+/// search steps").
 enum Entry<'a> {
     Step(usize, &'a StepDto),
     Group(Vec<&'a StepDto>),
@@ -599,7 +604,8 @@ pub struct App {
     model: Option<String>,
     /// The seat of the session as the listing names it, `agent · develop`,
     /// and the host it runs on, as the host read them: row 2 under the input
-    /// shows both (rule 57).
+    /// shows both (sessions-terminals-and-logs, "Seat and host in both console
+    /// hosts").
     seat: Option<String>,
     host: Option<String>,
     /// The blocks that hold the view of the transcript. `None` follows the
@@ -608,7 +614,8 @@ pub struct App {
     /// The item whose head row the next draw keeps on this screen row.
     pin: RefCell<Option<(Item, usize)>>,
     /// The block the reader opened, and the screen row of its head, until
-    /// its body shows whole or the reader moves the view (rule 46).
+    /// its body shows whole or the reader moves the view
+    /// (sessions-terminals-and-logs, "Body that arrives after the open").
     unfold: RefCell<Option<(Item, usize)>>,
     /// The end of the transcript when the view left it.
     left_at: RefCell<Option<scroll::Tail>>,
@@ -799,7 +806,7 @@ impl App {
     }
 
     /// The host the session runs on, which row 2 names: `local` for
-    /// the daemon itself, else the name of a host (037).
+    /// the daemon itself, else the name of a host (hosts).
     pub fn host(&mut self, host: &str) {
         self.host = (!host.is_empty()).then(|| host.to_string());
     }
@@ -1163,7 +1170,8 @@ impl App {
         self.answered_permissions.retain(|_, option| option != sent);
         if let Some(at) = self.pending.iter().rposition(|pending| pending == sent) {
             self.pending.remove(at);
-            // A prompt goes back to the box it was typed in (rule 75).
+            // A prompt goes back to the box it was typed in
+            // (sessions-terminals-and-logs, "Refused prompt with attachments").
             self.input.pull(sent);
         }
         self.failed(reason);
@@ -1230,8 +1238,9 @@ impl App {
                 _ => None,
             })
             .collect();
-        // The notices the turn carries show above its steps (rule 55), so a
-        // step that is one of them has no second row.
+        // The notices the turn carries show above its steps
+        // (sessions-terminals-and-logs, "No second row for a notice step"), so
+        // a step that is one of them has no second row.
         let noticed: HashSet<&str> = turn.notices.iter().map(step_id).collect();
         let top: Vec<&StepDto> = steps
             .iter()
@@ -1240,7 +1249,8 @@ impl App {
                 lane == MAIN_LANE || !(announced.contains(lane) || self.has_tab(lane))
             })
             .filter(|step| !noticed.contains(step_id(step)))
-            // The answer of the turn shows under it, not as a row (rule 42).
+            // The answer of the turn shows under it, not as a row (trajectory,
+            // "Answer beside the segments").
             .filter(|step| turn.answer_step_id.as_deref() != Some(step_id(step)))
             .collect();
         Some(unmarked(top).into_iter().map(|step| (0, step)).collect())

@@ -1,5 +1,6 @@
 //! The three reads of a task's change: its diff, the tree at its head and one
-//! file of that head, before the merge and after it (012).
+//! file of that head, before the merge and after it
+//! (http-api-event-stream-and-usage).
 
 use std::path::PathBuf;
 

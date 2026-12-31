@@ -1,4 +1,4 @@
-//! Far tasks (037): tasks that the orchestrator creates on another host.
+//! Far tasks (hosts): tasks that the orchestrator creates on another host.
 //!
 //! The goal's daemon keeps each far task in its own task list. A far task
 //! stays `pending` here until every task it depends on has merged, on any
@@ -15,7 +15,7 @@
 //! far task again, and clears `host_unreachable`. A [`Link`] epoch makes a
 //! return at the same endpoint a next `ready` too.
 //!
-//! A host that lists `link-stream-v1` gets the link of spec 041, part A,
+//! A host that lists `link-stream-v1` gets the link of `daemon-link`, part A,
 //! instead ([`link`]): a filtered stream that resumes from a cursor, one
 //! batched read where it cannot, and requests only for the actions that are
 //! due.
@@ -93,7 +93,8 @@ pub fn start(state: &AppState, timeouts: Timeouts) -> FarTasks {
 /// A host name and the id of a task: of the source, or of the host.
 type HostTask = (String, String);
 
-/// Frames that a link stream holds for a replay (041, rules 7 and 11).
+/// Frames that a link stream holds for a replay (daemon-link, "Ring positions",
+/// "Cursor that only grows").
 struct Hold {
     /// The ring position of the first frame held. `None` where the replay
     /// could not send it again (a new boot, or out of the ring): the send
@@ -150,28 +151,31 @@ impl HeldFrame {
 struct Ctx {
     /// Where a link stream stands in for the health checks of its host.
     hosts: Hosts,
-    /// The cursor of the link stream of each host, by host name (041, rule
-    /// 7): a new worker of the same host uses it.
+    /// The cursor of the link stream of each host, by host name (daemon-link,
+    /// "Cursor of the source"): a new worker of the same host uses it.
     cursors: Arc<Mutex<HashMap<String, String>>>,
     /// The legacy linked goals, by host and id, whose end the host took
-    /// (041, rule 18).
+    /// (daemon-link, "End of a legacy linked goal").
     ended: Arc<Mutex<HashSet<(String, String)>>>,
     /// The sends of legacy far tasks, by host and task id, that went out and
     /// whose answer this daemon has not recorded, with the linked goal where
-    /// its answer came (041, rules 18 and 21).
+    /// its answer came (daemon-link, "End of a legacy linked goal", "Retry of
+    /// an unanswered request").
     sending: Arc<Mutex<HashMap<HostTask, Option<String>>>>,
     /// For each host, the first frame that the link stream could not write
     /// while sends to the host were under way, and the sends that may have
-    /// made its task: the cursor stays before the frame (041, rule 11).
+    /// made its task: the cursor stays before the frame (daemon-link, "Send
+    /// under way at a failed resume").
     holds: Arc<Mutex<HashMap<String, Hold>>>,
     /// The hosts whose link stream opens again: the sends of a hold are
     /// over, and the replay brings the held frames to the tasks they made
-    /// (041, rules 7 and 8).
+    /// (daemon-link, "Ring positions", "Replay after a resume").
     reopen: Arc<Mutex<HashSet<String>>>,
     store: Store,
     events: crate::bus::EventBus,
     sched: Option<mpsc::UnboundedSender<SchedEvent>>,
-    /// Where a worker agent's post reaches the orchestrator session (039).
+    /// Where a worker agent's post reaches the orchestrator session
+    /// (posts-to-a-session).
     launcher: Arc<crate::launcher::Launcher>,
     timeouts: Timeouts,
 }
@@ -207,7 +211,7 @@ enum Kick {
     /// Look at every far task and source reference of the host.
     All,
     /// A local task changed: act on it, and on each task of the host that
-    /// depends on it (041, rule 15).
+    /// depends on it (daemon-link, "Dispatch of a task event").
     Task(String),
     /// A local goal changed: act on its far tasks and source references on
     /// the host, and on its linked goal there.
@@ -222,8 +226,8 @@ enum Kick {
 struct Worker {
     ready: watch::Sender<Link>,
     kick: mpsc::UnboundedSender<Kick>,
-    /// Whether the worker follows a link stream (041): it then gets only
-    /// the events of rule 15.
+    /// Whether the worker follows a link stream (daemon-link): it then gets
+    /// only the events of `daemon-link`, "Dispatch of a task event".
     linked: Arc<AtomicBool>,
     task: JoinHandle<()>,
 }
@@ -257,8 +261,9 @@ async fn supervise(ctx: Ctx, hosts: Hosts, mut events: broadcast::Receiver<BusEv
                 }
                 DomainEvent::GoalUpdated(goal) => route_goal(&ctx, &workers, &goal.id).await,
                 DomainEvent::GoalDeleted(goal) => route_goal(&ctx, &workers, &goal.id).await,
-                // A reservation of no goal publishes only this event (041,
-                // rule 21): its worker sends the request, and tries again.
+                // A reservation of no goal publishes only this event
+                // (daemon-link, "Retry of an unanswered request"): its worker
+                // sends the request, and tries again.
                 DomainEvent::AttentionChanged(_) => {
                     for worker in workers.values() {
                         worker.kick(if worker.linked() {
@@ -290,8 +295,9 @@ async fn supervise(ctx: Ctx, hosts: Hosts, mut events: broadcast::Receiver<BusEv
 }
 
 /// Send a local task event to the worker of the task's host and of each
-/// host with a task that depends on it (041, rule 15). A worker that follows
-/// no link stream gets every event, as in 037.
+/// host with a task that depends on it (daemon-link, "Dispatch of a task
+/// event"). A worker that follows no link stream gets every event, as in
+/// `hosts`.
 async fn route_task(ctx: &Ctx, workers: &HashMap<String, Worker>, id: &str, host: &str) {
     let mut to: HashSet<String> = HashSet::new();
     if workers.values().any(Worker::linked) {
@@ -315,7 +321,7 @@ async fn route_task(ctx: &Ctx, workers: &HashMap<String, Worker>, id: &str, host
 }
 
 /// Send a local goal event to the worker of each host with a far task or a
-/// source reference in the goal (041, rule 15).
+/// source reference in the goal (daemon-link, "Dispatch of a goal event").
 async fn route_goal(ctx: &Ctx, workers: &HashMap<String, Worker>, id: &str) {
     let mut to: HashSet<String> = HashSet::new();
     if workers.values().any(Worker::linked) {
@@ -408,8 +414,9 @@ async fn work(
             while kicks.try_recv().is_ok() {}
             continue;
         };
-        // One agreement and one client for each `ready` (041, rule 1): a
-        // stream that opens again in it uses both.
+        // One agreement and one client for each `ready` (daemon-link, "One read
+        // of the protocol for each ready"): a stream that opens again in it
+        // uses both.
         let mut follower = Follower {
             ctx: &ctx,
             host: &host,
@@ -504,16 +511,17 @@ struct Follower<'a> {
     epoch: u64,
     link: watch::Receiver<Link>,
     /// The daemon ID of the host, where it lists `link-stream-v1`: read once
-    /// for each `ready` (041, rule 1).
+    /// for each `ready` (daemon-link, "One read of the protocol for each
+    /// ready").
     worker_id: Option<String>,
 }
 
 /// What a follower found the host to speak.
 #[derive(Clone, Copy)]
 enum Agreed {
-    /// The link of spec 041, part A.
+    /// The link of `daemon-link`, part A.
     Link,
-    /// The stream, health checks and dispatch of spec 037.
+    /// The stream, health checks and dispatch of `hosts`.
     Old,
     /// The host left `ready` meanwhile.
     Left,
@@ -543,9 +551,9 @@ impl Follower<'_> {
         self.current().then_some(answer)
     }
 
-    /// Read `GET /v1/remote-tasks/protocol` once for this `ready` (041, rule
-    /// 1). A host that answers `404`, or lists no `link-stream-v1`, speaks
-    /// spec 037.
+    /// Read `GET /v1/remote-tasks/protocol` once for this `ready` (daemon-link,
+    /// "Host without part A"). A host that answers `404`, or lists no
+    /// `link-stream-v1`, speaks `hosts`.
     async fn agree(&mut self) -> Agreed {
         let protocol = self
             .fenced(
@@ -588,7 +596,8 @@ impl Follower<'_> {
         // Fenced as each call is: a host that leaves `ready` while the stream
         // opens does not hold back its far tasks' `host_unreachable`.
         // The stream names this daemon as the source, so the worker sends on
-        // it the posts of its agents to the orchestrator here (039).
+        // it the posts of its agents to the orchestrator here
+        // (posts-to-a-session).
         let path = match self.ctx.store.daemon_id().await {
             Ok(daemon_id) => format!("/v1/events/stream?source={daemon_id}"),
             Err(error) => {
@@ -810,7 +819,7 @@ impl Follower<'_> {
     }
 
     /// Publish an explanation of a far task here, with its explainer under
-    /// the `far~` id (044). One of a pull request is the host's own.
+    /// the `far~` id (explanations). One of a pull request is the host's own.
     async fn relay_explanation(&self, mut explanation: ExplanationDto) -> Result<(), ClientError> {
         if explanation.subject_kind != ExplanationSubjectKind::Task {
             return Ok(());
@@ -847,7 +856,8 @@ impl Follower<'_> {
     /// wake the scheduler when its status moved: a task that depends on it
     /// may start now. Where `fresh`, the task is no longer
     /// `host_unreachable`. A snapshot of a legacy far task older than the
-    /// newest one written writes nothing (041, rule 10).
+    /// newest one written writes nothing (daemon-link, "Older snapshot after
+    /// the batched read").
     async fn write(
         &self,
         task_id: &str,
@@ -1017,7 +1027,8 @@ impl Follower<'_> {
         // The send is under way from its first request: a frame of a task
         // that the host made before, which comes while an answer is on its
         // way, is held for this send; and a send that recovers what the host
-        // made needs to know (041, rules 7 and 11).
+        // made needs to know (daemon-link, "Send under way at a failed
+        // resume").
         let sending = (self.host.to_string(), task.id.clone());
         self.ctx
             .sending
@@ -1118,7 +1129,7 @@ impl Follower<'_> {
         if !self.current() {
             return Err(Unsent::Left);
         }
-        // A host without part A: the send of 037 ends here.
+        // A host without part A: the send of `hosts` ends here.
         if self.worker_id.is_none() {
             self.ctx
                 .store
@@ -1153,7 +1164,8 @@ impl Follower<'_> {
     /// the mapping comes after the answer, and the version check lets it
     /// win at the same time too. A frame that came before the mapping is held:
     /// where it says more than the answer, the send ends with a replay, and
-    /// the task stays stale until then (041, rules 7 and 11).
+    /// the task stays stale until then (daemon-link, "Held snapshots after a
+    /// failed resume").
     async fn record_answer(&self, task_id: &str, far: &TaskDto) -> Result<(), Unsent> {
         if !self.current() {
             return Err(Unsent::Left);
@@ -1252,7 +1264,8 @@ impl Follower<'_> {
 
     /// Send the cancel of legacy far task `task_id`, which the host knows
     /// as `far_id`, that was made here during its send. A `409` reads that
-    /// one task (041, rule 20): the host ended it first.
+    /// one task (daemon-link, "Conflict reads one object"): the host ended it
+    /// first.
     async fn cancel_far(&self, task_id: &str, far_id: &str) -> Result<(), Unsent> {
         let path = format!("/v1/tasks/{far_id}");
         let answer = match self
@@ -1279,7 +1292,8 @@ impl Follower<'_> {
 }
 
 /// The refusal for a repository that the host has no checkout of. It names
-/// the repository, the host, and the setup step that adds it (037, rule 63).
+/// the repository, the host, and the setup step that adds it (hosts, "Far task
+/// on a host with no checkout").
 pub(crate) fn lacks_repository(host: &str, repo: &Repository) -> String {
     let name = repository_name(repo);
     format!(
@@ -1504,10 +1518,10 @@ impl Follower<'_> {
     }
 
     /// Cancel each copy of a moved task that the worker of this host still
-    /// holds (037). A copy that has ended there, or that the worker never
+    /// holds (hosts). A copy that has ended there, or that the worker never
     /// made, is forgotten too. A host that now names another worker keeps
     /// the copies of the old one.
-    /// Finish or end each move that waits for this host (037): ask the old
+    /// Finish or end each move that waits for this host (hosts): ask the old
     /// worker again to revoke its copy, by the move, and settle the move by
     /// the answer. `only` narrows it to one task. Answers whether a move still
     /// waits.
@@ -1558,7 +1572,7 @@ impl Follower<'_> {
     }
 
     /// Revoke each copy that the source does not own and that the worker of
-    /// this host still holds (037). Answers whether a record stays, for the
+    /// this host still holds (hosts). Answers whether a record stays, for the
     /// next pass to try again.
     pub(crate) async fn revoked_copies(&self) -> Result<bool, Unsent> {
         let store = &self.ctx.store;
@@ -1602,7 +1616,8 @@ impl Follower<'_> {
         self.cache_reference_as(reference, far, true).await
     }
 
-    /// [`Self::cache_reference`], fresh or not (041, rule 11).
+    /// [`Self::cache_reference`], fresh or not (daemon-link, "Held snapshots
+    /// after a failed resume").
     async fn cache_reference_as(
         &self,
         reference: &ariadne_store::SourceTaskReference,
@@ -1638,8 +1653,8 @@ impl Follower<'_> {
                 error => Unsent::from(error),
             })?;
         self.ctx.wake(&reference.id);
-        // A goal-less task (037 rule 111) has no goal to reconcile: waking
-        // one for the empty id fails on every refresh of its cache.
+        // A goal-less task (hosts, "No goal wake") has no goal to reconcile:
+        // waking one for the empty id fails on every refresh of its cache.
         if let Some(sched) = &self.ctx.sched
             && !reference.goal_id.is_empty()
         {
@@ -1679,7 +1694,7 @@ async fn task_made_of(client: &Client, origin: &str) -> Result<Option<TaskDto>, 
 }
 
 /// Whether the worker that `protocol` describes takes moved tasks and
-/// revokes their copies (037).
+/// revokes their copies (hosts).
 pub(crate) fn takes_moves(protocol: &ariadne_api::tasks::RemoteTaskProtocol) -> bool {
     protocol
         .capabilities
@@ -1696,7 +1711,7 @@ pub(crate) enum CopyRevoke {
     Keep,
 }
 
-/// Revoke `copy` on its worker through `client` (037). The revoke names the
+/// Revoke `copy` on its worker through `client` (hosts). The revoke names the
 /// worker, and a worker that `moves` revokes only the copy that the copy's
 /// move made, and records the revoke. An older worker gets no request: its
 /// record stays until it lists `task-moves-v1`.

@@ -1,7 +1,8 @@
 //! Learned ACP permission choices: every user choice and every denial, one
-//! row per repository, tool name, level and normalized input (021, rule 9).
-//! A row is written for its own repository, but one widened to scope `all`
-//! answers a matching request in any repository that holds none of its own.
+//! row per repository, tool name, level and normalized input (acp-runtime,
+//! "Learned permission row"). A row is written for its own repository, but one
+//! widened to scope `all` answers a matching request in any repository that
+//! holds none of its own.
 
 use ariadne_core::id::new_id;
 use serde_json::Value;

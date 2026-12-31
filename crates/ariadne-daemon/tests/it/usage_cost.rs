@@ -1,6 +1,7 @@
-//! The cost of a session, a task and a goal (012): a new session of each
-//! agent that has prices, the cost an agent reports itself, and the one cost
-//! that usage from before the costs gets when the daemon starts.
+//! The cost of a session, a task and a goal (http-api-event-stream-and-usage):
+//! a new session of each agent that has prices, the cost an agent reports
+//! itself, and the one cost that usage from before the costs gets when the
+//! daemon starts.
 //!
 //! A model's price is a power of ten apart for each kind of token, so a cost
 //! says how many of each it priced.

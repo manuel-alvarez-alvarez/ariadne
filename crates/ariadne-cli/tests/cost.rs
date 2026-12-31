@@ -1,5 +1,5 @@
-//! The CLI shows the cost beside the tokens (spec 014, rule 68), and its JSON
-//! carries the whole `usage` object.
+//! The CLI shows the cost beside the tokens (command-line-interface, "Cost
+//! beside the tokens"), and its JSON carries the whole `usage` object.
 use ariadne_api::goals::{GoalDto, GoalUsageDto};
 use ariadne_api::sessions::{SessionDto, SessionEntryDto, SessionPageDto};
 use ariadne_api::tasks::{AgentUsageDto, TaskDto, TaskPageDto, TaskRowDto, TaskUsageDto};

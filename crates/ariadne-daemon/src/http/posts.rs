@@ -1,10 +1,11 @@
-//! Text from one agent put straight into the session of another (spec 039).
+//! Text from one agent put straight into the session of another
+//! (posts-to-a-session).
 //!
 //! A post is a prompt in a live session and nothing else: it writes no row,
 //! answers no pending permission or question, and clears no attention.
 //!
-//! A post crosses to a worker-protocol task on another host (037 rule 101).
-//! The source orchestrator's post goes to the worker's
+//! A post crosses to a worker-protocol task on another host (hosts, "Remote
+//! task protocol"). The source orchestrator's post goes to the worker's
 //! `POST /v1/remote-tasks/{id}/posts`, and the worker applies the rules of a
 //! local post. A worker agent's post to `orchestrator` goes out as a
 //! `source_post` frame on the event stream that the source holds open on the
@@ -139,7 +140,8 @@ enum Orchestrator {
     Source(String),
 }
 
-/// The local rules of a post (039), for a task that runs on this daemon.
+/// The local rules of a post (posts-to-a-session), for a task that runs on this
+/// daemon.
 async fn deliver(
     state: &AppState,
     task: &Task,
@@ -172,7 +174,7 @@ async fn deliver(
         .map(|session| Orchestrator::Local(Box::new(session))),
     };
     // A column with `session:` is worked by the agent of the column it names,
-    // and a post to it reaches that agent's session (030).
+    // and a post to it reaches that agent's session (workflows).
     let steps = state.store.task_steps(task).await?;
     let current_column = task.step.clone().unwrap_or_default();
     let current_agent = state.store.current_column_agent(task).await?;

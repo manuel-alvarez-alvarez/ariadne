@@ -1,4 +1,5 @@
-//! Portable configuration, live policy reads, and maintenance admission (037).
+//! Portable configuration, live policy reads, and maintenance admission
+//! (hosts).
 use std::collections::{BTreeMap, HashSet};
 use std::sync::{Mutex, RwLock};
 
@@ -350,9 +351,10 @@ impl PortableRuntime {
     /// True only after admitted tasks and their active turns have ended.
     ///
     /// A session's row is no answer to whether a turn is in flight: it reads
-    /// `running` from the agent's start on (009, rule 11), and an agent
-    /// resumed by hand with no prompt never ends a turn to read `idle`. The
-    /// runtime that drives the agent answers instead.
+    /// `running` from the agent's start on (scheduler-attention-and-watchdogs,
+    /// "Turn in flight"), and an agent resumed by hand with no prompt never
+    /// ends a turn to read `idle`. The runtime that drives the agent answers
+    /// instead.
     pub async fn restart_ready(&self, store: &Store, acp: &AcpRuntime) -> Result<bool> {
         if self.maintenance.lock().unwrap().is_none() || self.error.lock().unwrap().is_some() {
             return Ok(false);
@@ -406,7 +408,7 @@ fn drained(drain: &Drain, session: &AgentSession) -> bool {
 /// not yet sent, or a turn whose `stop` and usage are not yet written. A
 /// `running` or `idle` row whose agent is between turns waits on nobody, and
 /// neither does one whose agent is gone: the liveness sweep retires that row
-/// (009).
+/// (scheduler-attention-and-watchdogs).
 async fn working(acp: &AcpRuntime, session: &AgentSession) -> bool {
     match session.status() {
         SessionStatus::Starting => true,

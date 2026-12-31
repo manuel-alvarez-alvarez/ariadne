@@ -1,5 +1,5 @@
-//! The forge a repository's remote is on (025): one row per repository, and
-//! none where the checkout has no usable remote.
+//! The forge a repository's remote is on (forge-integration): one row per
+//! repository, and none where the checkout has no usable remote.
 //!
 //! A write here is a write to the repository as clients see it, so it
 //! publishes [`Change::RepositoryUpdated`] with the forge on the row. A

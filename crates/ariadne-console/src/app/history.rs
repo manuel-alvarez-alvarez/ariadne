@@ -27,7 +27,7 @@ pub(crate) fn typed(turns: &[TurnDto]) -> Vec<String> {
         .collect()
 }
 
-/// The message of a step that the user sent into a running turn (021).
+/// The message of a step that the user sent into a running turn (acp-runtime).
 pub(super) fn steered(step: &StepDto) -> Option<&MessageStepDto> {
     match step {
         StepDto::Message(message) if message.source.as_deref() == Some("console") => Some(message),

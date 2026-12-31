@@ -1,4 +1,4 @@
-//! `ariadne ai-gateway` through the executable and a stub daemon (042).
+//! `ariadne ai-gateway` through the executable and a stub daemon (ai-gateways).
 use std::sync::{Arc, Mutex};
 
 use axum::Router;

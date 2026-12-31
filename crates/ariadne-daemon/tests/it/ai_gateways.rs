@@ -1,4 +1,5 @@
-//! AI gateways: the rows, their keys and the models each one lists (042).
+//! AI gateways: the rows, their keys and the models each one lists
+//! (ai-gateways).
 
 use std::sync::{Arc, Mutex};
 

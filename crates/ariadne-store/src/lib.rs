@@ -270,16 +270,16 @@ pub struct Store {
     attention_order: Arc<tokio::sync::Mutex<()>>,
     /// One lock per request (`repository#number`): what starts, stops and
     /// reconciles the operation goals of a request holds, so a pass never
-    /// reads the half of a start the route has not finished (029). Shared by
-    /// every clone.
+    /// reads the half of a start the route has not finished
+    /// (reviewing-a-request). Shared by every clone.
     pr_locks: Arc<std::sync::Mutex<std::collections::HashMap<String, Arc<pr_operations::PrLock>>>>,
     /// Why each task the scheduler holds back waits, by task id: in memory,
     /// since the scheduler sets it again on its first pass after a restart.
     /// Shared by every clone.
     task_waits: Arc<std::sync::Mutex<std::collections::HashMap<String, String>>>,
     /// Held by each write of a legacy far task's host snapshot, so its wait
-    /// goes in after its commit, in commit order (041, rule 10). Shared by
-    /// every clone.
+    /// goes in after its commit, in commit order (daemon-link, "Older snapshot
+    /// after the batched read"). Shared by every clone.
     far_mirrors: Arc<tokio::sync::Mutex<()>>,
 }
 
@@ -361,7 +361,7 @@ impl Store {
             far_mirrors: Arc::default(),
         };
         // The facts migration 0031 added are filled for the rows before it
-        // once, here, before any read leans on them (040).
+        // once, here, before any read leans on them (trajectory).
         store.fill_event_facts().await?;
         store.seed_builtin_skills().await?;
         store.seed_builtin_workflows().await?;
@@ -411,7 +411,7 @@ impl Store {
 
     /// Open the database at `path` for reading alone: no migration, no seed,
     /// and every connection read-only, so a write through it fails. For a
-    /// reader on a runtime of its own — the metric collector (035) — whose
+    /// reader on a runtime of its own — the metric collector (metrics) — whose
     /// connections must not be the daemon's: a pool returns a connection on
     /// the runtime that dropped it.
     pub async fn open_read_only(path: impl AsRef<Path>) -> Result<Self> {

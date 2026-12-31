@@ -257,7 +257,8 @@ pub(crate) async fn reconnect(
 }
 
 /// What a command does, which decides the hosts that `--host` may name for it
-/// (spec 014, rules 44 to 48). Each command path declares one in [`KINDS`].
+/// (command-line-interface, "Endpoint of local" to "Synced flags on a named
+/// host"). Each command path declares one in [`KINDS`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Kind {
     /// A list each host answers with its own rows.
@@ -465,7 +466,8 @@ pub(crate) fn kind(path: &str, command: &Command) -> Kind {
 }
 
 /// Why a named host refuses this host-owned write: a flag of a setting that
-/// `local` writes and syncs (spec 037, rule 26).
+/// `local` writes and syncs (hosts, "Refused synced-setting commands on a
+/// host").
 fn synced_flag(command: &Command) -> Option<String> {
     match command {
         Command::Repo { command } => {
@@ -781,8 +783,9 @@ enum Read {
 }
 
 /// A list on every ready host, read at the same time and drawn as one list
-/// in registry order (spec 014, rules 46 and 46a). A host that lacks the ID of a
-/// filter adds no rows; each other host that cannot answer gets a warning.
+/// in registry order (command-line-interface, "List on all hosts", "Filter ID
+/// that a host lacks"). A host that lacks the ID of a filter adds no rows; each
+/// other host that cannot answer gets a warning.
 async fn merge_lists(
     cli: &Cli,
     hosts: &[HostDto],
@@ -1054,8 +1057,8 @@ async fn has_id(client: &Client, id: &str) -> Result<()> {
 }
 
 /// The one ready host that has the session, task or goal `id` names, for
-/// `attach` and for a follow of one ID (spec 014, rule 46b). Each host that
-/// is not ready or fails gets a warning.
+/// `attach` and for a follow of one ID (command-line-interface, "Read of one ID
+/// on all hosts"). Each host that is not ready or fails gets a warning.
 pub(crate) async fn host_with_id<'h>(
     hosts: &'h [HostDto],
     local: &Arc<Client>,
@@ -1205,7 +1208,7 @@ fn with_host(host: &str, text: &str) -> Value {
 
 /// A read of one ID with `--host all`: the answer of the one host that has
 /// the ID, after a `host:` line in text, or with a `host` field in JSON
-/// (spec 014, rule 46b).
+/// (command-line-interface, "Read of one ID on all hosts").
 async fn read_one(format: Format, hosts: &[HostDto], local: &Arc<Client>) -> Result<ExitCode> {
     let (host, (code, text)) = the_one(run_on_each(hosts, local).await)?;
     if format == Format::Json {
@@ -1219,7 +1222,8 @@ async fn read_one(format: Format, hosts: &[HostDto], local: &Arc<Client>) -> Res
 
 /// A read that every host answers with `--host all`: one block for each host
 /// that answered, headed by its name, or a JSON array whose items each have a
-/// `host` field (spec 014, rule 46b).
+/// `host` field (command-line-interface, "Blocks of a read that every host
+/// answers").
 async fn read_each(format: Format, hosts: &[HostDto], local: &Arc<Client>) -> Result<ExitCode> {
     let replies = run_on_each(hosts, local).await;
     warn(&replies, true);
@@ -1262,7 +1266,8 @@ fn first_failure<'c>(codes: impl IntoIterator<Item = &'c ExitCode>) -> ExitCode 
 }
 
 /// `daemon logs --host all`: the recent lines of each host that answered,
-/// each led by its host name, in registry order (spec 014, rule 46b).
+/// each led by its host name, in registry order (command-line-interface,
+/// "Daemon logs on all hosts").
 async fn logs_each(hosts: &[HostDto], local: &Arc<Client>) -> Result<ExitCode> {
     let replies = run_on_each(hosts, local).await;
     warn(&replies, true);

@@ -1122,7 +1122,8 @@ printf '%s\n' "$HOME"
         self.begin(name, "service")?;
         // A daemon that answers on the worker socket but is not the service's
         // own process would keep the socket from the daemon the service
-        // starts, which then cannot start at all (037, rule 49).
+        // starts, which then cannot start at all (hosts, "Stray daemon before a
+        // service restart").
         if let Some(stray) = self.answering_pid(request, &worker_cli, &remote).await
             && Some(stray) != self.service_pid(request, lines[0]).await?
         {

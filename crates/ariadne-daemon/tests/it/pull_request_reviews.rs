@@ -1,7 +1,7 @@
 //! A request where I am a requested reviewer gets a reviewer session of its
-//! own (029): detached at the request's head, told of each push once, posting
-//! one review through the daemon, and taken down once the request ends or no
-//! longer asks for my review.
+//! own (reviewing-a-request): detached at the request's head, told of each push
+//! once, posting one review through the daemon, and taken down once the request
+//! ends or no longer asks for my review.
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -210,8 +210,8 @@ pub(crate) async fn repository(h: &Harness, path: &Path) -> String {
 }
 
 /// Ask Ariadne to review request `number` on `model`: the manual start
-/// every review now takes (029), where a test once relied on the
-/// repository's own review pin.
+/// every review now takes (reviewing-a-request), where a test once relied on
+/// the repository's own review pin.
 ///
 /// Waits for the row's own live cache evidence that the repository's
 /// last-triggered fetch actually finished reading it, not merely that the
@@ -358,7 +358,7 @@ async fn an_open_request_i_review_gets_one_session_detached_at_its_head() {
 
     assert_eq!(session.model, PIN);
     assert_eq!(session.seat.as_deref(), Some("reviewer"));
-    // The review is one goal-less task (029).
+    // The review is one goal-less task (reviewing-a-request).
     let task = h
         .store
         .active_pr_task(&repo, 1, ariadne_core::workflow::PrOperation::Review)
@@ -470,8 +470,8 @@ async fn a_review_requested_pull_request_starts_no_session_until_asked() {
     h.state.forge_poll.set_mode(&repo, Mode::WakeOnly);
     h.state.forge_poll.wake(&repo);
     // The request still gets a row — nobody else will ever start a review
-    // for it, so a human still has something to start by hand (029) — but
-    // asking nobody starts no session of its own.
+    // for it, so a human still has something to start by hand
+    // (reviewing-a-request) — but asking nobody starts no session of its own.
     let id = the_request(&h).await;
     // Wait for the row's own live cache evidence that the fetch's detail
     // read actually finished, not merely that the forge CLI's `compare`
@@ -686,8 +686,8 @@ async fn a_reply_in_a_review_thread_starts_one_round() {
 /// replies — the shape pull request #110 showed waking the reviewer
 /// agent too, not only the keeper — give the reviewer session's own
 /// `list_comments` nothing of it, and no news to wake it with: the
-/// detail read's own filter (026 rule 9) covers a reviewer's request the
-/// same way it covers a kept one's
+/// detail read's own filter (pull-requests, "Pending review of the viewer
+/// dropped") covers a reviewer's request the same way it covers a kept one's
 /// (`kept_requests.rs::a_pending_reviews_comments_give_no_live_view_comment_and_no_news`).
 #[tokio::test]
 async fn a_pending_review_gives_the_reviewer_session_no_live_view_comment_or_news() {
@@ -1229,13 +1229,15 @@ async fn a_review_posts_its_findings_by_priority_and_an_approval_is_refused() {
     let call = &posts[0];
     assert_eq!(call[1], "repos/acme/widgets/pulls/1/reviews");
     // One JSON body on standard input, each comment a whole object: `gh`'s
-    // `-f comments[][...]` fields split them across objects (029).
+    // `-f comments[][...]` fields split them across objects
+    // (reviewing-a-request).
     assert!(call.ends_with(&["--input".into(), "-".into()]), "{call:?}");
     let (_, review) = review_bodies(&stub).pop().unwrap();
     assert_eq!(
         review,
         json!({"event": "REQUEST_CHANGES", "commit_id": head, "body": "Reviewed abc: request changes with 2 findings.\n\n<!-- ariadne:review -->", "comments": [
-            // Each finding is signed the review's, invisibly (029).
+            // Each finding is signed the review's, invisibly
+            // (reviewing-a-request).
             {"path": "a.txt", "line": 1, "side": "RIGHT",
              "body": "**[P0] Empty list**\n\nAn empty list panics.\n\n<!-- ariadne:review -->"},
             {"path": "a.txt", "line": 2, "side": "RIGHT",
@@ -1414,7 +1416,8 @@ async fn a_review_resolves_its_own_fixed_finding() {
     assert!(call.args.contains(&"id=PRRT_501".to_string()), "{call:?}");
     // The forge stub still reads the thread open, as a poll that began before
     // the resolve would: the thread's comments are told to the reviewer, so
-    // no `thread reply` round follows (rule 8a).
+    // no `thread reply` round follows (reviewing-a-request, "No round on a
+    // resolved thread").
     assert_eq!(
         h.store.reviewer_told_comments(&id).await.unwrap(),
         std::slice::from_ref(&mine),
@@ -1447,9 +1450,9 @@ async fn a_review_resolves_its_own_fixed_finding() {
 
 /// A reported `reviewed_sha` is stored, but raises nothing of its own on
 /// the session: a pr-reviewer session finishing its review must notify
-/// nobody (029), and the `pull_request` attention producer never reads a
-/// `waiting_user` flag to decide anything. The same sha again, and a later
-/// one, both leave the session's attention alone.
+/// nobody (reviewing-a-request), and the `pull_request` attention producer
+/// never reads a `waiting_user` flag to decide anything. The same sha again,
+/// and a later one, both leave the session's attention alone.
 #[tokio::test]
 async fn a_submitted_review_stores_its_head_and_raises_no_waiting_user() {
     let stub = stub_forge_cli(json!([]));
@@ -1475,7 +1478,7 @@ async fn a_submitted_review_stores_its_head_and_raises_no_waiting_user() {
 
 /// A round with nothing new to say submits an empty body and no finding:
 /// the daemon stores the checkout head, makes no forge call and answers
-/// success (029 rule 15).
+/// success (reviewing-a-request, "Reviewed head of a quiet submit").
 #[tokio::test]
 async fn a_quiet_submit_stores_the_checkout_head_and_calls_no_forge() {
     let stub = stub_forge_cli(json!([]));
@@ -1512,7 +1515,7 @@ async fn a_quiet_submit_stores_the_checkout_head_and_calls_no_forge() {
 
 /// A push fetched while a round runs leaves the checkout on the head the
 /// reviewer inspected: the stored `reviewed_sha` and the posted review name
-/// that head, not the live forge head (029).
+/// that head, not the live forge head (reviewing-a-request).
 #[tokio::test]
 async fn a_submitted_review_stores_the_checkout_head_when_the_forge_head_moved() {
     let stub = stub_forge_cli(json!([]));
@@ -1868,10 +1871,10 @@ async fn a_request_withdrawn_after_my_review_keeps_its_manual_review() {
 }
 
 /// A request of mine gets no review session until the user asks Ariadne for
-/// one, on the model they pick (029). Then it gets one on that pin — not the
-/// repository's — detached at its head, whose review is posted as a comment
-/// whatever it found: no forge takes a change request from a request's own
-/// author. Asking no more takes the session down.
+/// one, on the model they pick (reviewing-a-request). Then it gets one on that
+/// pin — not the repository's — detached at its head, whose review is posted as
+/// a comment whatever it found: no forge takes a change request from a
+/// request's own author. Asking no more takes the session down.
 #[tokio::test]
 async fn a_request_of_mine_is_reviewed_once_asked_and_its_review_is_a_comment() {
     let stub = stub_forge_cli(json!([]));
@@ -2009,8 +2012,8 @@ async fn a_request_of_mine_is_reviewed_once_asked_and_its_review_is_a_comment() 
 }
 
 /// Asking needs a model the catalog holds. A request that asks for my
-/// review takes the same asking a request of mine does (029): nothing
-/// else will ever start a session for it.
+/// review takes the same asking a request of mine does (reviewing-a-request):
+/// nothing else will ever start a session for it.
 #[tokio::test]
 async fn asking_needs_a_model_and_takes_a_review_request_of_anothers() {
     let stub = stub_forge_cli(json!([]));
@@ -2069,7 +2072,8 @@ async fn asking_needs_a_model_and_takes_a_review_request_of_anothers() {
     .await;
 
     // A request that asks for my review takes a manual ask the same way a
-    // request of mine does: nobody else is going to start it (029).
+    // request of mine does: nobody else is going to start it
+    // (reviewing-a-request).
     let mut theirs = script(&Shown::open(&head));
     theirs.as_array_mut().unwrap().insert(
         0,
@@ -2108,7 +2112,8 @@ async fn asking_needs_a_model_and_takes_a_review_request_of_anothers() {
 
 /// A detail read before any fetch says nothing of whether the request still
 /// asks for my review: a request I review still asks until a fetch says
-/// otherwise, so the review it has is not taken for withdrawn (029).
+/// otherwise, so the review it has is not taken for withdrawn
+/// (reviewing-a-request).
 #[tokio::test]
 async fn a_detail_read_before_any_fetch_keeps_a_review_request_asking() {
     let stub = stub_forge_cli(json!([]));
@@ -3445,7 +3450,7 @@ async fn a_base_the_repository_lacks_is_fetched_or_the_refusal_names_it() {
 }
 
 /// The reads with no live session, and the start of an explanation in a cut,
-/// share one fetch of a base the repository lacks (026).
+/// share one fetch of a base the repository lacks (pull-requests).
 #[tokio::test]
 async fn reads_with_no_worktree_share_one_fetch_of_the_base() {
     let u = Unkept::reusing(TIMEOUT * 10).await;
@@ -3504,8 +3509,8 @@ async fn a_session_of_another_request_reads_none_of_the_change() {
 }
 
 /// The current column's agent of the task that opened a request keeps it
-/// with no request of its own (030): its worktree is the one read, with no
-/// session, and not that of a live session of an earlier column. A task with
+/// with no request of its own (workflows): its worktree is the one read, with
+/// no session, and not that of a live session of an earlier column. A task with
 /// no current agent leaves the commits of the request to read.
 #[tokio::test]
 async fn the_reads_of_a_task_kept_request_use_its_current_agents_worktree() {

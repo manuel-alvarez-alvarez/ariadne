@@ -1,7 +1,7 @@
-//! What the daemon keeps of the session state an ACP agent reports (021,
-//! rule 24): plans, notices and compactions as stored events, a mode change
-//! as `mode_update`, and the display state on the session row — its modes,
-//! config options, title, cost and commands.
+//! What the daemon keeps of the session state an ACP agent reports
+//! (acp-runtime, "Session state of an agent"): plans, notices and compactions
+//! as stored events, a mode change as `mode_update`, and the display state on
+//! the session row — its modes, config options, title, cost and commands.
 //!
 //! The agent is the scriptable stub (`common::acp`).
 

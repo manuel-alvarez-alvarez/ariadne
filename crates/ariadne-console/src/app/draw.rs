@@ -1356,7 +1356,8 @@ impl App {
     /// groups stand in as many columns as the width holds, and the screen
     /// shows no text cursor under them.
     fn draw_keys(&self, frame: &mut Draw, area: Rect) {
-        // The cancel of a subagent is listed only where it would act (008, rule 70).
+        // The cancel of a subagent is listed only where it would act
+        // (sessions-terminals-and-logs, "Ctrl-X row of the key list").
         let mut keys: Vec<(&str, Vec<(&str, &str)>)> = KEYS
             .iter()
             .map(|(zone, keys)| (*zone, keys.to_vec()))

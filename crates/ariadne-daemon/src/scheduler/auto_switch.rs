@@ -107,7 +107,7 @@ impl super::Scheduler {
     }
 
     pub(super) async fn auto_switch_exhausted(&mut self, session: &AgentSession) {
-        // An explainer never moves to another model: it fails (044).
+        // An explainer never moves to another model: it fails (explanations).
         if session.status() != SessionStatus::Exited || session.seat() == Some(Seat::Explainer) {
             return;
         }
@@ -130,7 +130,8 @@ impl super::Scheduler {
             return;
         }
         // A store that would not answer is waited out for the next sweep
-        // (009 rule 26): neither call spends a switch attempt on it.
+        // (scheduler-attention-and-watchdogs, "Budget for the agent"): neither
+        // call spends a switch attempt on it.
         let Ok((used, switches)) = switch_chain(&self.store, session).await else {
             return;
         };
@@ -215,7 +216,8 @@ impl super::Scheduler {
     }
 
     /// No switch is left for an exhausted column agent: its task fails, and
-    /// an automatic retry is scheduled (009 rule 50).
+    /// an automatic retry is scheduled (scheduler-attention-and-watchdogs,
+    /// "Automatic retry").
     async fn fail_exhausted_task(&mut self, session: &AgentSession) {
         let (Some(task_id), Some(Seat::Agent), None) =
             (&session.task_id, session.seat(), &session.pull_request_id)

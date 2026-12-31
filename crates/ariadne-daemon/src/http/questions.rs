@@ -1,5 +1,5 @@
-//! The questions an agent asks the user with ACP `elicitation/create` (021):
-//! the open ones of a session, and the answer that closes one.
+//! The questions an agent asks the user with ACP `elicitation/create`
+//! (acp-runtime): the open ones of a session, and the answer that closes one.
 
 use ariadne_api::sessions::{AnswerQuestionRequest, QuestionDto};
 use axum::extract::{Path, State};

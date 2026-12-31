@@ -32,7 +32,7 @@ fn choice(repository_id: &str, selected: &str) -> NewLearnedPermission {
 
 /// The routes read, delete and widen or narrow recorded choices. A person
 /// creates none: `POST` takes a whole row, as a daemon that syncs to this one
-/// pushes a decision made there (037). `PUT` only ever changes
+/// pushes a decision made there (hosts). `PUT` only ever changes
 /// `scope`, and refuses an unknown id or a scope that is neither
 /// `repository` nor `all`. Each change publishes its event.
 #[tokio::test]
@@ -224,7 +224,7 @@ async fn learned_permission_routes_read_and_delete_and_publish_fat_events() {
     assert_eq!(missing.error.code, "learned_permission_not_found");
 }
 
-/// `POST` writes a whole row as a syncing daemon pushes it (037): a row with
+/// `POST` writes a whole row as a syncing daemon pushes it (hosts): a row with
 /// the same repository, tool name, level and key keeps its id, and an
 /// unknown repository is a 404.
 #[tokio::test]

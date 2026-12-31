@@ -1,5 +1,5 @@
 //! What a step is made of: the parts of an event's payload that a step of
-//! the trajectory shows (040).
+//! the trajectory shows (trajectory).
 
 use serde_json::Value;
 
@@ -114,11 +114,11 @@ pub(super) fn content_of(
         .unwrap_or_default()
 }
 
-/// The seat brief a prompt carried (040, rule 9): what the text the agent
-/// read holds ahead of the text as it was submitted, without the note of a
-/// cancelled turn that may come before it. A prompt stored before `brief`
-/// has the same fields, so it reads the same, and a prompt with no brief,
-/// or whose parts do not fit this form, has none.
+/// The seat brief a prompt carried (trajectory, "Brief of a prompt"): what the
+/// text the agent read holds ahead of the text as it was submitted, without the
+/// note of a cancelled turn that may come before it. A prompt stored before
+/// `brief` has the same fields, so it reads the same, and a prompt with no
+/// brief, or whose parts do not fit this form, has none.
 pub(crate) fn brief_of(payload: &Value) -> Option<String> {
     // A brief that went out as the system prompt is in no turn's content.
     if let Some(brief) = string_at(payload, "/brief") {
@@ -136,9 +136,10 @@ pub(crate) fn brief_of(payload: &Value) -> Option<String> {
 }
 
 /// ACP content blocks, with every byte left behind a `blob` URL. A stored
-/// run keeps one block per chunk (021, rule 6), and a live run appends its
-/// chunks to one: adjacent text blocks read as one, so both are the same.
-/// A block too large to store reads by its placeholder's `mime_type`.
+/// run keeps one block per chunk (acp-runtime, "Content blocks of a run"), and
+/// a live run appends its chunks to one: adjacent text blocks read as one, so
+/// both are the same. A block too large to store reads by its placeholder's
+/// `mime_type`.
 pub(super) fn blocks_of(
     blocks: &[Value],
     session_id: &str,
@@ -503,11 +504,11 @@ fn commands_in(list: Option<&Value>) -> Vec<CommandDto> {
         .collect()
 }
 
-/// Put each field of a display state (021, rule 24) that `display` holds
-/// into the session's state: the whole state the row keeps, or the fields
-/// a `display_state_update` says changed. Each mode, option and command is
-/// the ACP JSON the agent sent. Answers whether `display` held a list of
-/// commands, an empty one included.
+/// Put each field of a display state (acp-runtime, "Display state of a
+/// session") that `display` holds into the session's state: the whole state the
+/// row keeps, or the fields a `display_state_update` says changed. Each mode,
+/// option and command is the ACP JSON the agent sent. Answers whether `display`
+/// held a list of commands, an empty one included.
 pub(super) fn apply_display(session: &mut SessionStateDto, display: &Value) -> bool {
     if let Some(login) = display.get("login") {
         session.login = serde_json::from_value(login.clone()).ok();

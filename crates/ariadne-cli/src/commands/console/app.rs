@@ -1,6 +1,6 @@
 //! `ariadne attach` on a terminal: the full-screen console of
 //! [`ariadne_console::app`] on the process terminal, driven from the
-//! daemon's trajectory stream (040).
+//! daemon's trajectory stream (trajectory).
 //!
 //! The screen, its keys and its loop are ariadne-console's. What is here is
 //! what only the CLI has. The terminal: [`Screen`] takes the alternate
@@ -528,7 +528,7 @@ impl Host for Posts<'_> {
 }
 
 /// The largest image file: its base64 takes the 1 MiB the daemon accepts
-/// (008, rule 12a).
+/// (sessions-terminals-and-logs, "Shape of an image attachment").
 const MAX_IMAGE: u64 = 768 * 1024;
 
 /// The image file at `path` on this machine, `~/` being the home of the user.

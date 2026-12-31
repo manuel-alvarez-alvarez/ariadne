@@ -1,4 +1,5 @@
-//! What the fleet state reads from the store, and its revision (041, part C).
+//! What the fleet state reads from the store, and its revision (daemon-link,
+//! part C).
 use crate::{Goal, Result, Store, Task};
 
 /// The open goals of this daemon and their tasks, newest change first.

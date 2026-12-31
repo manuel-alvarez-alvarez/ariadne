@@ -1,5 +1,6 @@
 //! The record of a completed cleanup of an ended task, and the tasks without
-//! a local goal that the scheduler still has work for (009).
+//! a local goal that the scheduler still has work for
+//! (scheduler-attention-and-watchdogs).
 
 use crate::{Result, Store, Task};
 

@@ -1,4 +1,5 @@
-//! Integration tests for the forge integration of a repository (025).
+//! Integration tests for the forge integration of a repository
+//! (forge-integration).
 //!
 //! The daemon reads the forge off the checkout's remote at registration, on
 //! every edit and once at start, and the user enables the integration.

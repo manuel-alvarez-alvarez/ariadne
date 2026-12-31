@@ -1,5 +1,6 @@
 //! A stub AI gateway: what it lists on `GET /v1/models`, and how a harness
-//! selects its decision model for the `ai` permission mode (022, 042).
+//! selects its decision model for the `ai` permission mode
+//! (the-ai-permission-mode, ai-gateways).
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};

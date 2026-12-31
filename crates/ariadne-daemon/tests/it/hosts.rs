@@ -1,4 +1,4 @@
-//! Integration tests for the host list and its configuration (037).
+//! Integration tests for the host list and its configuration (hosts).
 
 use crate::common;
 use ariadne_core::flaky_test;

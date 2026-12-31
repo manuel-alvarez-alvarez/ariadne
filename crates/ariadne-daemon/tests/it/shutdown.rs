@@ -1,6 +1,7 @@
 //! How a daemon stops, and how it refuses to start beside one that runs
-//! (016): a bounded HTTP drain, the socket and pid files of the daemon that
-//! came after it, and the databases of the daemon that still runs.
+//! (install-service-and-release): a bounded HTTP drain, the socket and pid
+//! files of the daemon that came after it, and the databases of the daemon that
+//! still runs.
 
 use axum::Router;
 use axum::routing::get;

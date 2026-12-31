@@ -1,5 +1,5 @@
 //! What the forge says of the requests Ariadne works on, held in memory
-//! alone (026).
+//! alone (pull-requests).
 //!
 //! The database keeps Ariadne's own bookkeeping of a request
 //! ([`PullRequestRow`]) and a mark per comment ([`CommentMark`]), never what
@@ -36,7 +36,7 @@ const DETAILS_MAX_AGE: Duration = Duration::from_secs(15 * 60);
 #[derive(Debug, Clone)]
 pub struct Live {
     pub pull: ForgePullRequest,
-    /// Whether the request asks for the user's review (029).
+    /// Whether the request asks for the user's review (reviewing-a-request).
     pub review_requested: bool,
     /// What a detail read found; None where the request was only listed.
     pub details: Option<Details>,
@@ -157,11 +157,11 @@ pub struct Details {
     pub resolved_threads: HashMap<String, u64>,
 }
 
-/// The last list a fetch read of one repository (026): every open request
-/// and which of them ask for the user's review, as `forge::poll::fetch`
-/// read them off the forge, and when. `GET /v1/pull-requests` and its
-/// search answer from this alone: a repository with no fetch yet holds
-/// none, which both read as empty rather than calling the forge themselves.
+/// The last list a fetch read of one repository (pull-requests): every open
+/// request and which of them ask for the user's review, as `forge::poll::fetch`
+/// read them off the forge, and when. `GET /v1/pull-requests` and its search
+/// answer from this alone: a repository with no fetch yet holds none, which
+/// both read as empty rather than calling the forge themselves.
 #[derive(Debug, Clone, Default)]
 pub struct RepositoryList {
     identity: RepositoryListIdentity,
@@ -323,8 +323,8 @@ impl LivePulls {
     }
 
     /// Keep what a fetch just read of `repository_id`'s open requests
-    /// (026): every fetch replaces the whole list, since the forge's own is
-    /// the only truth of what is open now.
+    /// (pull-requests): every fetch replaces the whole list, since the forge's
+    /// own is the only truth of what is open now.
     pub fn set_list(
         &self,
         repository_id: &str,
@@ -361,8 +361,8 @@ impl LivePulls {
     }
 
     /// The details of the request `key` names, read off the forge in a
-    /// [`Turn`] that identical reads share (026). `id` is the row the read
-    /// is of, where Ariadne works on the request.
+    /// [`Turn`] that identical reads share (pull-requests). `id` is the row the
+    /// read is of, where Ariadne works on the request.
     pub(crate) async fn read_details(
         &self,
         client: ForgeClient,
@@ -715,9 +715,9 @@ fn merge_fresh_details(
 /// A fingerprint of all that one read holds of a request. Two reads that
 /// hold the same data fingerprint the same, in whatever order the forge
 /// listed their comments and checks. A read is announced only where the
-/// fingerprint moved (026): the desktop reads again on each announcement,
-/// and that read starts a forge read, so an announcement of the same data
-/// would never stop.
+/// fingerprint moved (pull-requests): the desktop reads again on each
+/// announcement, and that read starts a forge read, so an announcement of the
+/// same data would never stop.
 pub(crate) fn fingerprint(live: &Live) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
@@ -834,25 +834,26 @@ pub(crate) fn comment_role(role: &str, babysit_asked: bool) -> &str {
 
 /// Whether a comment is the integration login's own side: written under
 /// the login, except for review findings the task or keeper must answer
-/// on the author's side (029, 032).
+/// on the author's side (reviewing-a-request, babysitting-a-request-by-hand).
 fn is_mine(comment: &PullRequestComment, role: &str, login: &str) -> bool {
     comment.author_login.eq_ignore_ascii_case(login) && !(comment.from_review && role == "author")
 }
 
-/// Whether `comment` is the review's own summary (029): the one comment it
-/// posts to the conversation thread, under the integration's own `login`,
-/// rather than to a line of the diff. `forge/news.rs` reads this to leave
-/// it out of the news, since its findings are already told as inline
-/// comments; `attention::pull_requests::ready_evidence` reads it to leave
-/// it out of what a reply must still answer, since a summary carries
-/// nothing to answer.
+/// Whether `comment` is the review's own summary (reviewing-a-request): the one
+/// comment it posts to the conversation thread, under the integration's own
+/// `login`, rather than to a line of the diff. `forge/news.rs` reads this to
+/// leave it out of the news, since its findings are already told as inline
+/// comments; `attention::pull_requests::ready_evidence` reads it to leave it
+/// out of what a reply must still answer, since a summary carries nothing to
+/// answer.
 pub(crate) fn is_review_summary(comment: &PullRequestComment, login: &str) -> bool {
     comment.thread_id == CONVERSATION
         && comment.from_review
         && comment.author_login.eq_ignore_ascii_case(login)
 }
 
-/// A later comment on the login's own side answers earlier comments in its thread (026).
+/// A later comment on the login's own side answers earlier comments in its
+/// thread (pull-requests).
 pub fn answered(
     mut comments: Vec<PullRequestComment>,
     role: &str,
@@ -872,8 +873,8 @@ pub fn answered(
     comments
 }
 
-/// The threads that wait on the login (026): one with a comment of the
-/// other side nobody answered, in a thread nobody resolved.
+/// The threads that wait on the login (pull-requests): one with a comment of
+/// the other side nobody answered, in a thread nobody resolved.
 pub fn waiting_threads(
     comments: &[PullRequestComment],
     role: &str,
@@ -1001,10 +1002,10 @@ mod tests {
     }
 
     /// A thread waits on my login while its last word is another login's
-    /// and nobody resolved it (026): a thread I answered last waits on
-    /// nobody, and nor does a resolved one. A comment is told once, and my
-    /// own comments are never news. A later comment by another login opens
-    /// an answered thread again.
+    /// and nobody resolved it (pull-requests): a thread I answered last waits
+    /// on nobody, and nor does a resolved one. A comment is told once, and my
+    /// own comments are never news. A later comment by another login opens an
+    /// answered thread again.
     #[test]
     fn a_thread_waits_on_the_login_until_it_answers_and_a_comment_is_told_once() {
         let mut resolved = comment("3", "t3", "carol", "2026-10-02T00:00:00Z");
@@ -1049,7 +1050,7 @@ mod tests {
         assert!(!answered(all, "author", "me")[0].answered);
     }
 
-    /// A keeper hears unanswered comments in every thread (026).
+    /// A keeper hears unanswered comments in every thread (pull-requests).
     #[test]
     fn a_keeper_hears_unanswered_comments_in_every_thread() {
         let forge = [
@@ -1065,8 +1066,9 @@ mod tests {
     }
 
     /// On my own request or one I babysit, an Ariadne review comment is
-    /// another side's (029, 032): it waits on the task's author.
-    /// The author's reply answers it without waking the reviewer.
+    /// another side's (reviewing-a-request, babysitting-a-request-by-hand): it
+    /// waits on the task's author. The author's reply answers it without waking
+    /// the reviewer.
     #[test]
     fn an_ariadne_finding_on_my_request_is_the_authors_and_a_reply_answers_it() {
         let forge = [

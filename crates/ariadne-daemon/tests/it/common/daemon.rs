@@ -5,7 +5,7 @@ use std::ffi::OsStr;
 use std::io::{Read, Seek};
 use std::path::{Path, PathBuf};
 
-/// Turns off the daemon's daily fetch of the model prices (045).
+/// Turns off the daemon's daily fetch of the model prices (model-prices).
 const PRICE_FETCH: &str = "ARIADNE_PRICE_FETCH";
 
 /// The command of `binary`, an `ariadned` that a test starts itself. Its

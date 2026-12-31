@@ -236,8 +236,8 @@ pub(crate) fn answer(args: &[&str], exit: i32, stdout: &str) -> Value {
 
 /// The request a task opened at `url`, as `gh pr view --json` answers it:
 /// open, by the integration login `me`, from `head` onto `main`, with no
-/// rollup of its own (026): `checks` is seeded apart from this, through
-/// [`check_states`].
+/// rollup of its own (pull-requests): `checks` is seeded apart from this,
+/// through [`check_states`].
 pub(crate) fn opened_pull(url: &str, head: &str) -> Value {
     let number: i64 = url.rsplit('/').next().unwrap().parse().unwrap();
     json!({"number": number, "url": url, "title": "feat: ship it",
@@ -252,8 +252,8 @@ pub(crate) fn opened_pull(url: &str, head: &str) -> Value {
 /// read of the combined check state of each `(number, state)` of `pairs`,
 /// `state` GitHub's own combined enum
 /// (https://docs.github.com/en/graphql/reference/enums#statuscheckrollupstate)
-/// (026). Matched by `-f` rather than `--paginate`, the review threads
-/// read's own flag (`Github::threads`), so a script that stubs both
+/// (pull-requests). Matched by `-f` rather than `--paginate`, the review
+/// threads read's own flag (`Github::threads`), so a script that stubs both
 /// answers each from an entry of its own.
 pub(crate) fn check_states(host: &str, pairs: &[(i64, &str)]) -> Value {
     let mut repository = serde_json::Map::new();
@@ -490,9 +490,9 @@ exit 1
 "#;
 
 /// A request Ariadne works on, as a fetch would leave its read in memory
-/// (026): open on github.com/acme/widgets, by `author`, from `head` onto
-/// `main` at `head_sha`, with nothing on it to tell. What a test that writes
-/// the row itself seeds, since no fetch read it.
+/// (pull-requests): open on github.com/acme/widgets, by `author`, from `head`
+/// onto `main` at `head_sha`, with nothing on it to tell. What a test that
+/// writes the row itself seeds, since no fetch read it.
 pub(crate) fn seed_live(
     h: &super::Harness,
     row: &ariadne_store::PullRequestRow,

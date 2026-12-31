@@ -1,6 +1,6 @@
-//! Console input with `delivery: "now"` (021, rule 28): a running turn takes
-//! it where the agent steers, and elsewhere the turn is cancelled and the
-//! message is the next prompt.
+//! Console input with `delivery: "now"` (acp-runtime, "Input sent now during a
+//! turn"): a running turn takes it where the agent steers, and elsewhere the
+//! turn is cancelled and the message is the next prompt.
 //!
 //! The agent is the scriptable stub (`common::acp`).
 
@@ -883,7 +883,8 @@ impl Held {
 }
 
 /// The user's messages are listed, moved and removed. A post keeps its place
-/// in the queue and is not listed (021, rule 31).
+/// in the queue and is not listed (acp-runtime, "No entry for daemon
+/// messages").
 #[tokio::test]
 async fn the_queue_lists_moves_and_removes_the_users_messages_alone() {
     let held = Held::start(script()).await;

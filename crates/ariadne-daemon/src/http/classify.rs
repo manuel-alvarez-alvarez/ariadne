@@ -164,8 +164,8 @@ pub(crate) fn summarize(kind: &str, payload: &serde_json::Value) -> String {
     if kind == "subagent_update" {
         return finish(&subagent_summary(payload));
     }
-    // A question the agent asks with its own tool (021): its message, and
-    // how it closed.
+    // A question the agent asks with its own tool (acp-runtime): its message,
+    // and how it closed.
     if kind == crate::acp_questions::QUESTION_EVENT {
         return finish(&match non_empty_str(payload.pointer("/question/message")) {
             Some(message) => format!("question · {message}"),
@@ -226,8 +226,8 @@ fn permission_reply_summary(payload: &serde_json::Value) -> String {
 }
 
 /// A `session.diagnosis` event's one line: the same advisory note the
-/// console and the desktop app show beside the original failure (024), or
-/// `…` for a payload nothing here can read.
+/// console and the desktop app show beside the original failure
+/// (advisory-failure-diagnosis), or `…` for a payload nothing here can read.
 fn diagnosis_summary(payload: &serde_json::Value) -> String {
     ariadne_api::events::diagnosis_note(payload).unwrap_or_else(|| "…".to_string())
 }
@@ -244,8 +244,8 @@ fn pin_fallback_summary(payload: &serde_json::Value) -> String {
     }
 }
 
-/// A `subagent_update` event's one line (021): the child's title and its
-/// state, `subagent explorer · running`.
+/// A `subagent_update` event's one line (acp-runtime): the child's title and
+/// its state, `subagent explorer · running`.
 fn subagent_summary(payload: &serde_json::Value) -> String {
     let title = non_empty_str(payload.pointer("/subagent/title"))
         .or_else(|| non_empty_str(payload.pointer("/subagent/id")))
@@ -298,7 +298,8 @@ fn tool_call_summary(payload: &serde_json::Value) -> Option<String> {
 fn agent_text(kind: &str, payload: &serde_json::Value) -> Option<String> {
     let text = match kind {
         // The prompt's own text first: `prompt` is the seat's system prompt
-        // over it (021), which every prompt of a session begins with alike.
+        // over it (acp-runtime), which every prompt of a session begins with
+        // alike.
         "user_prompt_submit" => {
             non_empty_str(payload.get("text")).or_else(|| non_empty_str(payload.get("prompt")))
         }
@@ -414,13 +415,15 @@ mod tests {
             assert!(acted_on, "{kind} is reported but ingested as a no-op");
         }
         // Not among them: a compaction the agent ran by itself, which the
-        // daemon neither asks for nor advertises (007, rule 17).
+        // daemon neither asks for nor advertises (acp-runtime, "Compaction
+        // capability for storage alone").
         assert!(status_for_event("compaction_update").is_none());
         assert!(attention_for_event("compaction_update", &json!({})).is_none());
     }
 
     /// A running call's stored progress and the end of a call a turn left
-    /// open move neither the status nor the attention flag (021, rule 7).
+    /// open move neither the status nor the attention flag (acp-runtime, "No
+    /// status change from progress or abandonment").
     #[test]
     fn stored_progress_and_an_abandoned_call_move_nothing() {
         for kind in ["tool_call_update", "tool_call_abandoned"] {
@@ -433,7 +436,7 @@ mod tests {
 
     /// A `session.diagnosis` is an advisory, read well after the session's
     /// own lifecycle: it moves neither the status nor the attention flag,
-    /// whatever its category (024).
+    /// whatever its category (advisory-failure-diagnosis).
     #[test]
     fn a_subagent_update_reads_as_the_child_and_its_state() {
         let update = |state: serde_json::Value| {
@@ -791,9 +794,10 @@ mod tests {
         assert_eq!(summarize("session_start", &payload), "…");
     }
 
-    /// Rules 5 and 6: a path under the payload's `cwd` prints relative to
-    /// it, one outside is left exactly as it came, and the cwd itself is
-    /// never what ends up in the summary either way.
+    /// `http-api-event-stream-and-usage`, "Relative paths in a summary": a path
+    /// under the payload's `cwd` prints relative to it, one outside is left
+    /// exactly as it came, and the cwd itself is never what ends up in the
+    /// summary either way.
     #[test]
     fn a_path_under_the_cwd_prints_relative_and_the_cwd_never_appears() {
         let inside = json!({
@@ -813,8 +817,8 @@ mod tests {
         assert_eq!(summarize("pre_tool_use", &outside), "Read: /etc/hosts");
     }
 
-    /// Rule 8: a summary longer than 200 characters is cut there, and the
-    /// cut is marked.
+    /// `http-api-event-stream-and-usage`, "Length of a summary": a summary
+    /// longer than 200 characters is cut there, and the cut is marked.
     #[test]
     fn a_long_summary_is_cut_at_200_characters() {
         let payload = json!({"tool_name": "Bash", "tool_input": {"command": "x".repeat(250)}});

@@ -282,9 +282,10 @@ async fn the_parse_route_refuses_each_bad_session_key_naming_its_line() {
     }
 }
 
-/// The catalog holds no workflow for a pull request operation (029, 032):
-/// neither name is listed, read or taken by a new workflow, and no ordinary
-/// goal or repository default can name either.
+/// The catalog holds no workflow for a pull request operation
+/// (reviewing-a-request, babysitting-a-request-by-hand): neither name is
+/// listed, read or taken by a new workflow, and no ordinary goal or repository
+/// default can name either.
 #[tokio::test]
 async fn the_catalog_holds_no_pull_request_operation_workflow() {
     let h = harness().await;

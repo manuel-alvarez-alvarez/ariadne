@@ -79,7 +79,7 @@ impl super::Scheduler {
             .set_session_status(&session.id, SessionStatus::Exited)
             .await;
         // Nothing takes up a dead explainer's work: its explanation fails,
-        // and says so itself (044).
+        // and says so itself (explanations).
         if session.seat() == Some(Seat::Explainer) {
             if let Ok(session) = self.store.get_session(&session.id).await {
                 self.settle_explainer(&session).await;

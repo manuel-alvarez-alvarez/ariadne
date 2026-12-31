@@ -1,4 +1,4 @@
-//! The push of the fleet state to each `ready` host (041, part C).
+//! The push of the fleet state to each `ready` host (daemon-link, part C).
 //!
 //! One task for all hosts, started with the root of the hosts. It follows
 //! the local bus for the changes that the fleet state holds, reads what it
@@ -28,10 +28,12 @@ use tracing::warn;
 use super::Hosts;
 use crate::bus::BusEvent;
 
-/// The most goals and the most tasks a fleet state holds (rule 46).
+/// The most goals and the most tasks a fleet state holds (daemon-link, "Goal
+/// limit of the fleet state", "Task limit of the fleet state").
 const MAX_GOALS: usize = 100;
 const MAX_TASKS: usize = 500;
-/// The longest a title is, in characters (rule 46).
+/// The longest a title is, in characters (daemon-link, "Title length in the
+/// fleet state").
 const TITLE_CHARS: usize = 120;
 /// The longest wait between two tries of one push.
 const BACKOFF_CAP: Duration = Duration::from_secs(60);
@@ -329,7 +331,8 @@ async fn read(
 }
 
 /// Why a host is held, by the names of its metrics and no value: a value
-/// is a raw load figure, which the fleet state does not carry (rule 44).
+/// is a raw load figure, which the fleet state does not carry (daemon-link,
+/// "Fields that the fleet state never has").
 fn held_metrics(host: &ariadne_api::hosts::HostDto) -> Option<String> {
     host.held
         .then(|| host.pressure.as_ref().and_then(|p| p.held_metrics()))

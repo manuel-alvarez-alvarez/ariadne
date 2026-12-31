@@ -52,14 +52,16 @@ impl StepGate {
 
 /// The work Ariadne does on one pull request as a goal of its own: one active
 /// goal per request and operation, staffed by one task whose single column
-/// Ariadne fixes for that operation, on no workflow of the catalog (029, 030).
+/// Ariadne fixes for that operation, on no workflow of the catalog
+/// (reviewing-a-request, workflows).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum PrOperation {
-    /// A live review of the request (029).
+    /// A live review of the request (reviewing-a-request).
     Review,
-    /// Keeping the request until it merges or closes (032).
+    /// Keeping the request until it merges or closes
+    /// (babysitting-a-request-by-hand).
     Babysit,
 }
 
@@ -316,7 +318,7 @@ impl ColumnBuilder {
     }
 }
 
-/// Parse a workflow document, as the syntax of `specs/030-workflows.md`
+/// Parse a workflow document, as the syntax of `workflows`
 /// states it: a `workflow <name>` line, then one or more columns, each a
 /// `<id>[<Title>]` line and the body lines that follow it.
 ///

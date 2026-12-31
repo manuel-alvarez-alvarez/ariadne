@@ -1,4 +1,4 @@
-//! The SSH forward of each `ssh://` host, against a stub `ssh` (037).
+//! The SSH forward of each `ssh://` host, against a stub `ssh` (hosts).
 //!
 //! The stub relays its `-L` port to its remote as `ssh` does, so a second
 //! harness daemon served on a socket stands in for the far machine.

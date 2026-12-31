@@ -1,5 +1,6 @@
-//! Which work starts next on this host, and what the rest waits for (009,
-//! rules 46 to 49 and 53 to 56).
+//! Which work starts next on this host, and what the rest waits for
+//! (scheduler-attention-and-watchdogs, "No new task on a held host" to "Switch
+//! on a held host", "One agent start at a time" to "End of a waiting reason").
 //!
 //! Every start of an agent for a task or a request asks [`Scheduler::blocked`]
 //! first: the host's hold, the limit on the agents at work, and the pacing of
@@ -355,7 +356,8 @@ impl super::Scheduler {
     }
 
     /// The sessions at work on tasks and requests here: each one that is
-    /// starting or owes a turn (009, rule 54).
+    /// starting or owes a turn (scheduler-attention-and-watchdogs, "Agents at
+    /// work").
     async fn agents_at_work(&self) -> anyhow::Result<HashSet<String>> {
         let live = self
             .store

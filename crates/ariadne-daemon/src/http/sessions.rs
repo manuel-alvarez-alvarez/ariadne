@@ -14,7 +14,7 @@ use super::error::{ApiError, ApiResult, Json};
 use crate::acp_sessions::{Filter, QueryError};
 
 /// List Ariadne sessions, newest activity first. A goal or task filter
-/// adds the worker sessions of its far tasks, under their `far~` ids (037).
+/// adds the worker sessions of its far tasks, under their `far~` ids (hosts).
 #[utoipa::path(get, path = "/v1/sessions", tag = "sessions",
     params(SessionPageQuery),
     responses((status = 200, body = SessionPageDto), (status = 400)))]

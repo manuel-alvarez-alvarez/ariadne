@@ -1,6 +1,6 @@
-//! The cost of a session's usage (012): how it grows with each write, what a
-//! reported cost does to it, and the one cost that usage from before the
-//! costs gets after an upgrade.
+//! The cost of a session's usage (http-api-event-stream-and-usage): how it
+//! grows with each write, what a reported cost does to it, and the one cost
+//! that usage from before the costs gets after an upgrade.
 
 use ariadne_core::{Price, TokenUsage};
 use ariadne_store::{
