@@ -2,7 +2,7 @@
  * Everything the session views read from and write to the daemon.
  *
  * Nothing here subscribes to domain events: `session_created` and
- * `session_updated` already patch `sessions.detail` and invalidate
+ * `session_updated` already patch `sessions.detail` and every entry of
  * `sessions.lists` in `src/events/dispatch.ts`, so these queries go live for
  * free. The mutations still write their response into the cache, because the
  * action's result should be on screen before the event that confirms it
@@ -17,23 +17,37 @@
  * the original.
  */
 
-import { queryOptions, useMutation, useQueryClient } from "@tanstack/react-query"
+import {
+  infiniteQueryOptions,
+  queryOptions,
+  useMutation,
+  useQueryClient,
+} from "@tanstack/react-query"
+import { useEffect, useMemo, useRef } from "react"
 
 import {
   api,
   type CacheSnapshot,
   cacheRow,
+  compareSessions,
   type Host,
+  hostStates,
+  type MorePages,
   optimisticStatus,
   qk,
   restoreCache,
   type Seat,
   type SessionDto,
   type SessionEntryDto,
+  type SessionPageFilters,
   type SessionRowDto,
+  type SessionRowPage,
   type SessionStatus,
   type SwitchSessionRequest,
+  sessionOrder,
+  sessionTotal,
   unwrap,
+  useHostPages,
 } from "@/api"
 
 import { isLiveStatus, sessionAttention } from "./session-display"
@@ -117,6 +131,148 @@ async function everyAriadneSession(
     cursor = page.next_cursor ?? undefined
   } while (cursor)
   return sessions
+}
+
+/** How many sessions the screen reads and draws at a time. */
+const SCREEN_PAGE = 50
+
+/** A lower bound that every session is after. */
+const EPOCH = "1970-01-01T00:00:00Z"
+
+/**
+ * The sessions of one host that the daemon filters, newest activity first, a
+ * page at a time. {@link sessionsQueryOptions} reads every row; this reads the
+ * pages that the reader gets to.
+ */
+function sessionPagesQueryOptions(host: Host, filters: SessionPageFilters) {
+  const { live, since, until, ...query } = filters
+  return infiniteQueryOptions({
+    queryKey: qk.sessions.pages(host, filters),
+    queryFn: async ({ pageParam, signal }): Promise<SessionRowPage> => {
+      const page = await unwrap(
+        api(host).GET("/v1/sessions", {
+          params: {
+            query: {
+              ...query,
+              // Without `all`, the daemon lists the live sessions alone, of the
+              // last week only unless the request has a bound of its own.
+              all: live ? undefined : true,
+              since: since ?? (live && !until ? EPOCH : undefined),
+              until,
+              limit: SCREEN_PAGE,
+              cursor: pageParam ?? undefined,
+            },
+          },
+          signal,
+        }),
+      )
+      const sessions = page.sessions.map(ariadneSession)
+      const last = sessions.at(-1)
+      const next_cursor = page.next_cursor ?? null
+      return {
+        sessions,
+        next_cursor,
+        total: page.total,
+        end: next_cursor !== null && last ? sessionOrder(last) : null,
+      }
+    },
+    initialPageParam: null as string | null,
+    getNextPageParam: (page) => page.next_cursor,
+  })
+}
+
+/** A session and the host that lists it. */
+export interface ListedSession {
+  session: SessionRowDto
+  host: Host
+}
+
+/**
+ * The loaded sessions of several hosts in one order, newest activity first,
+ * and the way to the pages that are not read.
+ *
+ * A host with pages left has said nothing of what is older than its last page.
+ * So the rows stop at the newest of those ends: an older row of another host
+ * waits until the pages between are read, and no page adds rows above others.
+ *
+ * `pageErrors` holds the hosts whose next page failed. They are read again by
+ * `retryPages` alone, and hold back no row of the other hosts.
+ */
+export function useSessionPages(hosts: readonly Host[], filters: SessionPageFilters) {
+  const { names, results, pages } = useHostPages(hosts, JSON.stringify(filters), (host) =>
+    sessionPagesQueryOptions(host, filters),
+  )
+  const { status, live, attention } = filters
+  const rows = useMemo(() => {
+    const ends = results.flatMap((result) => {
+      const end = result.isFetchNextPageError ? null : result.data?.pages.at(-1)?.end
+      return end ? [end] : []
+    })
+    return results
+      .flatMap((result, index) =>
+        (result.data?.pages ?? []).flatMap((page) =>
+          page.sessions.map((session): ListedSession => ({ session, host: names[index] as Host })),
+        ),
+      )
+      .filter(
+        ({ session }) =>
+          // A kill shows its status before the list is patched.
+          (!status || session.status === status) &&
+          (!live || isLiveStatus(session.status)) &&
+          (!attention || sessionAttention(session) !== null) &&
+          ends.every((end) => compareSessions(sessionOrder(session), end) <= 0),
+      )
+      .sort((a, b) => compareSessions(sessionOrder(a.session), sessionOrder(b.session)))
+  }, [results, names, status, live, attention])
+
+  const states = hostStates(names, results)
+  const failed = (index: number) => {
+    const result = results[index]
+    return !!result?.isFetchNextPageError && !result.isFetching
+  }
+  const next = results.filter((result, index) => result.hasNextPage && !failed(index))
+  const fetchNextPage = () => {
+    for (const result of next) if (!result.isFetching) void result.fetchNextPage()
+  }
+  const isFetching = next.some((result) => result.isFetching)
+
+  // A page can hold only `waiting_user` rows, which are hidden, and events can
+  // take every loaded row out of the filter. That must not look like the end of
+  // the list, so the next page is read until one adds a row.
+  const read = useRef({ key: "", pages: 0, rows: 0 })
+  const key = JSON.stringify([names, filters])
+  const settled = states.isSettled && !isFetching
+  // biome-ignore lint/correctness/useExhaustiveDependencies: it runs for each page that lands
+  useEffect(() => {
+    if (!settled) return
+    const before = read.current.key === key ? read.current : { pages: 0, rows: 0 }
+    read.current = { key, pages, rows: rows.length }
+    const hidden = attention && pages > before.pages && rows.length <= before.rows
+    if (rows.length === 0 || hidden) fetchNextPage()
+  }, [attention, settled, key, pages, rows.length])
+
+  return {
+    rows,
+    ...states,
+    errors: states.errors.filter(({ host }) => !results[names.indexOf(host)]?.isFetchNextPageError),
+    refetch: () => {
+      for (const result of results) {
+        if (result.error && !result.isFetchNextPageError) void result.refetch()
+      }
+    },
+    /** How many sessions the filters leave, by the daemons. */
+    total: results.reduce((sum, result) => sum + sessionTotal(result.data), 0),
+    pageErrors: states.errors.filter(({ host }) => failed(names.indexOf(host))),
+    retryPages: () => {
+      for (const [index, result] of results.entries())
+        if (failed(index)) void result.fetchNextPage()
+    },
+    pages,
+    hasNextPage: next.length > 0,
+    isFetching,
+    isFetchingNextPage: next.some((result) => result.isFetchingNextPage),
+    fetchNextPage,
+  } satisfies MorePages & Record<string, unknown>
 }
 
 /**

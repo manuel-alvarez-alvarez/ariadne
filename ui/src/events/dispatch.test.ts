@@ -23,7 +23,12 @@
  * stale would leave the screen showing what the daemon said before the gap.
  */
 
-import { InfiniteQueryObserver, QueryClient, QueryObserver } from "@tanstack/react-query"
+import {
+  InfiniteQueryObserver,
+  QueryClient,
+  type QueryKey,
+  QueryObserver,
+} from "@tanstack/react-query"
 import { describe, expect, it, vi } from "vitest"
 
 import {
@@ -34,6 +39,10 @@ import {
   type RepositoryDto,
   rememberHosts,
   type SessionDto,
+  type SessionPageFilters,
+  type SessionPages,
+  type SessionRowDto,
+  type SessionRowPage,
   type TaskDto,
   type TaskPages,
   type TaskStatus,
@@ -47,6 +56,7 @@ import {
   aPlanDocument,
   aRepository,
   aSession,
+  aSessionList,
   aTask,
   aTaskList,
   aTaskPage,
@@ -783,20 +793,260 @@ describe("session events", () => {
     expect(ids(queryClient)).toEqual(["b", "a"])
   })
 
-  it("refetches a list whose read is still under way, which a patch would lose to", async () => {
+  /** A read of a list that the test answers by hand. */
+  function heldRead<T>(queryClient: QueryClient, queryKey: QueryKey) {
+    let answer: (data: T) => void = () => {}
+    const queryFn = vi.fn(
+      () =>
+        new Promise<T>((resolve) => {
+          answer = resolve
+        }),
+    )
+    const reading = queryClient.fetchQuery({ queryKey, queryFn })
+    return {
+      queryFn,
+      answer: (data: T) => {
+        answer(data)
+        return reading
+      },
+    }
+  }
+
+  it("patches a list once its read ends, and starts no other read for the events in it", async () => {
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-    let answer: (rows: SessionDto[]) => void = () => {}
-    const pending = new Promise<SessionDto[]>((resolve) => {
-      answer = resolve
+    const key = qk.sessions.list("local", {})
+    const read = heldRead<SessionDto[]>(queryClient, key)
+    const session = aSession({ id: "a", status: "running" })
+
+    dispatch(queryClient, { event: "session_updated", data: { ...session, status: "idle" } })
+    dispatch(queryClient, { event: "session_updated", data: { ...session, status: "exited" } })
+    await read.answer([session])
+
+    const rows = queryClient.getQueryData<SessionDto[]>(key)
+    expect(rows?.map((row) => [row.id, row.status])).toEqual([["a", "exited"]])
+    expect(stale(queryClient, key)).toBe(false)
+    expect(read.queryFn).toHaveBeenCalledTimes(1)
+  })
+
+  describe("in a paged list", () => {
+    const hour = (value: number) => `2026-11-21T${String(value).padStart(2, "0")}:00:00Z`
+    const row = (
+      id: string,
+      at: number,
+      overrides: Partial<SessionRowDto> = {},
+    ): SessionRowDto => ({
+      ...aSession({ id, last_activity_at: hour(at) }),
+      ...overrides,
     })
-    const queryFn = vi.fn(() => pending)
-    const reading = queryClient.fetchQuery({ queryKey: qk.sessions.list("local", {}), queryFn })
 
-    dispatch(queryClient, { event: "session_updated", data: aSession({ status: "exited" }) })
+    function client(filters: SessionPageFilters, list: SessionPages): QueryClient {
+      const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+      queryClient.setQueryData(qk.sessions.pages("local", filters), list)
+      return queryClient
+    }
 
-    expect(stale(queryClient, qk.sessions.list("local", {}))).toBe(true)
-    answer([aSession({ status: "running" })])
-    await reading
+    /** The ids of each loaded page, and the total. */
+    function shown(queryClient: QueryClient, filters: SessionPageFilters = {}) {
+      const list = queryClient.getQueryData<SessionPages>(qk.sessions.pages("local", filters))
+      return {
+        pages: list?.pages.map((page) => page.sessions.map(({ id }) => id)),
+        total: list?.pages.at(-1)?.total,
+      }
+    }
+
+    const update = (data: SessionRowDto): DomainEvent => ({ event: "session_updated", data })
+
+    it("moves a loaded session to its place, and keeps every other row the same object", () => {
+      const list = aSessionList(9, [row("a", 20), row("b", 18)], [row("c", 16), row("d", 14)])
+      const queryClient = client({}, list)
+
+      dispatch(queryClient, update(row("d", 19)))
+
+      expect(shown(queryClient)).toEqual({ pages: [["a", "d", "b"], ["c"]], total: 9 })
+      const after = queryClient.getQueryData<SessionPages>(qk.sessions.pages("local", {}))
+      expect(after?.pages[0]?.sessions[2]).toBe(list.pages[0]?.sessions[1])
+      expect(after?.pages[1]?.sessions[0]).toBe(list.pages[1]?.sessions[0])
+      expect(stale(queryClient, qk.sessions.pages("local", {}))).toBe(false)
+    })
+
+    it("puts a session of a page that is not read at the top, and does not count it twice", () => {
+      const queryClient = client({}, aSessionList(9, [row("a", 20), row("b", 18)]))
+
+      dispatch(queryClient, update(row("old", 21)))
+
+      expect(shown(queryClient)).toEqual({ pages: [["old", "a", "b"]], total: 9 })
+    })
+
+    it("leaves a session that is older than the loaded pages to its own page", () => {
+      const queryClient = client({}, aSessionList(9, [row("a", 20), row("b", 18)]))
+
+      dispatch(queryClient, update(row("old", 10)))
+
+      expect(shown(queryClient)).toEqual({ pages: [["a", "b"]], total: 9 })
+    })
+
+    it("places by where the next page starts, also after the last row moved up", () => {
+      const queryClient = client({}, aSessionList(9, [row("a", 20), row("b", 18)]))
+
+      dispatch(queryClient, update(row("b", 21)))
+      // Between the last loaded row and the start of the next page.
+      dispatch(queryClient, update(row("c", 19)))
+
+      expect(shown(queryClient)).toEqual({ pages: [["b", "a", "c"]], total: 9 })
+    })
+
+    it("orders equal times by agent and then id, and reads times below a millisecond", () => {
+      const at = (id: string, model: string, last_activity_at: string) =>
+        row(id, 0, { model, last_activity_at })
+      const queryClient = client(
+        {},
+        aSessionList(3, [
+          at("z", "alpha:m", "2026-11-21T10:00:00.1234Z"),
+          at("b", "beta:m", "2026-11-21T10:00:00.1234Z"),
+          at("c", "alpha:m", "2026-11-21T10:00:00.1232Z"),
+        ]),
+      )
+
+      dispatch(queryClient, update(at("a", "beta:m", "2026-11-21T10:00:00.1234Z")))
+      dispatch(queryClient, update(at("d", "zeta:m", "2026-11-21T10:00:00.1233Z")))
+
+      expect(shown(queryClient).pages).toEqual([["z", "a", "b", "d", "c"]])
+    })
+
+    it("counts a new session, and one that leaves", () => {
+      const filters = { status: "running" } as const
+      const queryClient = client(filters, aSessionList(9, [row("a", 20), row("b", 18)]))
+
+      dispatch(queryClient, { event: "session_created", data: row("new", 21) })
+      expect(shown(queryClient, filters)).toEqual({ pages: [["new", "a", "b"]], total: 10 })
+
+      dispatch(queryClient, update(row("a", 22, { status: "exited" })))
+      expect(shown(queryClient, filters)).toEqual({ pages: [["new", "b"]], total: 9 })
+    })
+
+    it("counts by the row before the event a session that no loaded page holds", () => {
+      const filters = { status: "running" } as const
+      const queryClient = client(filters, aSessionList(9, [row("a", 20), row("b", 18)]))
+      const known = (id: string, status: SessionDto["status"]) =>
+        queryClient.setQueryData(qk.sessions.detail("local", id), row(id, 1, { status }))
+      known("enters", "exited")
+      known("leaves", "running")
+
+      dispatch(queryClient, update(row("enters", 21)))
+      expect(shown(queryClient, filters)).toEqual({ pages: [["enters", "a", "b"]], total: 10 })
+
+      dispatch(queryClient, update(row("leaves", 22, { status: "exited" })))
+      expect(shown(queryClient, filters)).toEqual({ pages: [["enters", "a", "b"]], total: 9 })
+    })
+
+    const SUBJECT = row("s", 12, {
+      goal_id: "g",
+      task_id: "t",
+      seat: "agent",
+      model: "codex-acp:gpt",
+      status: "idle",
+      attention_reason: "agent_error",
+      worktree_path: "/work/alpha/build",
+      title: "Build the Parser",
+    })
+
+    it.each<[SessionPageFilters, SessionPageFilters]>([
+      [{ goal: "g" }, { goal: "other" }],
+      [{ task: "t" }, { task: "other" }],
+      [{ status: "idle" }, { status: "running" }],
+      [{ live: true }, { live: true, status: "exited" }],
+      [{ attention: true }, { attention: true, goal: "other" }],
+      [{ seat: "agent" }, { seat: "orchestrator" }],
+      [{ agent: "codex-acp" }, { agent: "codex" }],
+      [{ dir: "/work/alpha/" }, { dir: "/work/al" }],
+      [{ since: hour(12) }, { since: hour(13) }],
+      [{ until: hour(12) }, { until: "2026-11-21T11:59:59.999999999Z" }],
+      [{ q: "parser" }, { q: "docs" }],
+    ])("adds a session to the list of %o and not to that of %o", (holds, misses) => {
+      const queryClient = client(holds, aSessionList(0, []))
+      queryClient.setQueryData(qk.sessions.pages("local", misses), aSessionList(0, []))
+      queryClient.setQueryData(
+        qk.tasks.detail("local", "t"),
+        aTask({ id: "t", title: SUBJECT.title ?? "" }),
+      )
+      const { title: _title, ...event } = SUBJECT
+
+      dispatch(queryClient, { event: "session_created", data: event })
+
+      expect(shown(queryClient, holds)).toEqual({ pages: [["s"]], total: 1 })
+      expect(shown(queryClient, misses)).toEqual({ pages: [[]], total: 0 })
+    })
+
+    it("puts a far session in the list of its goal, and not in the list of every session", () => {
+      const queryClient = client({}, aSessionList(0, []))
+      queryClient.setQueryData(qk.sessions.pages("local", { goal: "g" }), aSessionList(0, []))
+
+      dispatch(queryClient, {
+        event: "session_created",
+        data: row("far~t~s", 12, { goal_id: "g", task_id: "t" }),
+      })
+
+      expect(shown(queryClient, { goal: "g" })).toEqual({ pages: [["far~t~s"]], total: 1 })
+      expect(shown(queryClient)).toEqual({ pages: [[]], total: 0 })
+    })
+
+    it("does not take a session out of the total of a read that left it out already", async () => {
+      const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+      const filters = { status: "running" } as const
+      const read = heldRead<SessionPages>(queryClient, qk.sessions.pages("local", filters))
+      queryClient.setQueryData(qk.sessions.detail("local", "ended"), row("ended", 10))
+
+      dispatch(queryClient, update(row("ended", 10, { status: "exited" })))
+      await read.answer(aSessionList(8, [row("a", 20)]))
+
+      expect(shown(queryClient, filters)).toEqual({ pages: [["a"]], total: 8 })
+    })
+
+    it("keeps the pages of a list whose next page is read, and reads that page once", async () => {
+      const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+      const answers: ((page: SessionRowPage) => void)[] = []
+      const queryFn = vi.fn(() => new Promise<SessionRowPage>((resolve) => answers.push(resolve)))
+      const observer = new InfiniteQueryObserver<
+        SessionRowPage,
+        Error,
+        SessionPages,
+        QueryKey,
+        string | null
+      >(queryClient, {
+        queryKey: qk.sessions.pages("local", {}),
+        queryFn,
+        initialPageParam: null,
+        getNextPageParam: (page) => page.next_cursor,
+        staleTime: Number.POSITIVE_INFINITY,
+      })
+      const stop = observer.subscribe(() => {})
+      const [first, second] = aSessionList(
+        4,
+        [row("a", 20), row("b", 18)],
+        [row("c", 16), row("d", 14)],
+      ).pages
+      if (!first || !second) throw new Error("no pages")
+      answers[0]?.(first)
+      await vi.waitFor(() => expect(observer.getCurrentResult().hasNextPage).toBe(true))
+
+      const next = observer.fetchNextPage()
+      for (const at of [21, 22, 23]) dispatch(queryClient, update(row("b", at)))
+      dispatch(queryClient, { event: "session_created", data: row("new", 24) })
+      // The page is read after the new session, so its total has it already.
+      answers[1]?.({ ...second, next_cursor: null, end: null, total: 5 })
+      await next
+
+      expect(shown(queryClient)).toEqual({
+        pages: [
+          ["new", "b", "a"],
+          ["c", "d"],
+        ],
+        total: 5,
+      })
+      expect(queryFn).toHaveBeenCalledTimes(2)
+      expect(observer.getCurrentResult().isFetching).toBe(false)
+      stop()
+    })
   })
 })
 

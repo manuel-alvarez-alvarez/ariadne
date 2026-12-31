@@ -1,7 +1,7 @@
 /**
  * Both sessions tables in real layout, in Chromium and WebKit (desktop-app,
  * "Shared look of the application tables"): in a narrow window the row menu stays at the right edge
- * and opens.
+ * and opens. The Sessions screen reads its next page at the end of a scroll.
  */
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
@@ -13,6 +13,7 @@ import { userEvent as realInput } from "vitest/browser"
 
 import { DetailPanels } from "@/components/detail-panels"
 import { TooltipProvider } from "@/components/ui/tooltip"
+import { frames } from "@/test/browser-frames"
 import { daemonFetch } from "@/test/browser-setup"
 import { aSession, aSessionPage } from "@/test/fixtures"
 import { aSnapshot } from "@/test/trajectory"
@@ -62,6 +63,60 @@ it.each([
       .getAllByRole("menuitem")
       .map((item) => item.getAttribute("aria-label")),
   ).toEqual(["Open", "Copy session ID", "Open console", "Open web console", "Switch", "Kill"])
+})
+
+it("reads one more page each time the reader scrolls to the end of the Sessions screen", async () => {
+  const sessions = Array.from({ length: 130 }, (_, index) => ({
+    ...SESSION,
+    id: `01JMANY${String(index).padStart(19, "0")}`,
+    last_activity_at: new Date(Date.UTC(2026, 10, 10) - index * 60_000).toISOString(),
+  }))
+  const asked: (string | null)[] = []
+  daemonFetch.mockImplementation(async (input) => {
+    const url = new URL(input instanceof Request ? input.url : input)
+    if (url.pathname !== "/v1/sessions") return Response.json([])
+    asked.push(url.searchParams.get("cursor"))
+    const start = Number(url.searchParams.get("cursor") ?? 0)
+    const end = start + Number(url.searchParams.get("limit"))
+    return Response.json(
+      aSessionPage(sessions.slice(start, end), {
+        total: sessions.length,
+        next_cursor: end < sessions.length ? String(end) : null,
+      }),
+    )
+  })
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } })
+  render(
+    <QueryClientProvider client={client}>
+      <TooltipProvider delay={0}>
+        <MemoryRouter initialEntries={["/sessions"]}>
+          <main style={{ height: "500px", overflowY: "auto" }}>
+            <SessionsPage />
+          </main>
+        </MemoryRouter>
+      </TooltipProvider>
+    </QueryClientProvider>,
+  )
+  const main = screen.getByRole("main")
+  const drawn = () => main.querySelectorAll("tr[data-table-row]").length
+
+  await expect.poll(drawn).toBe(50)
+  await frames(5)
+  expect(asked).toEqual([null])
+
+  main.scrollTop = main.scrollHeight / 3
+  await frames(5)
+  expect(asked).toEqual([null])
+
+  main.scrollTop = main.scrollHeight
+  await expect.poll(drawn).toBe(100)
+  await frames(5)
+  expect(asked).toEqual([null, "50"])
+
+  main.scrollTop = main.scrollHeight
+  await expect.poll(drawn).toBe(130)
+  expect(asked).toEqual([null, "50", "100"])
+  expect(screen.getByText("130 of 130 sessions")).toBeTruthy()
 })
 
 /** The menu moves focus in an animation frame, which a busy WebKit can delay past the default second. */

@@ -78,16 +78,16 @@ export function useResumeAction(host: Host, onResumed?: (session: SessionDto) =>
 }
 
 /** The goal of a worker copy lives elsewhere. Both action surfaces use the same lookup. */
-export function useSessionGoalCancelled(host: Host, session: SessionDto, enabled = true) {
+export function useSessionGoalCancelled(host: Host, session: SessionDto) {
   const task = useQuery({
     ...taskQueryOptions(host, session.task_id ?? ""),
-    enabled: enabled && Boolean(session.goal_id && session.task_id),
+    enabled: Boolean(session.goal_id && session.task_id),
   })
   const waitingForTask = Boolean(session.task_id) && task.isPending
   const needsGoal = Boolean(session.goal_id) && !task.data?.execution_context
   const goal = useQuery({
     ...goalQueryOptions(host, session.goal_id ?? ""),
-    enabled: enabled && needsGoal && !waitingForTask,
+    enabled: needsGoal && !waitingForTask,
   })
   return {
     cancelled: goal.data?.status === "cancelled",

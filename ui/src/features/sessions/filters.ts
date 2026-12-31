@@ -20,10 +20,15 @@
  * goals board's `filters.ts` / `use-status-filter.ts` pair.
  */
 
-import { type Host, LOCAL_HOST, type Seat, type SessionStatus } from "@/api"
+import {
+  type Host,
+  LOCAL_HOST,
+  type Seat,
+  type SessionPageFilters,
+  type SessionStatus,
+} from "@/api"
 import { SEAT_LABELS } from "@/lib/format"
 
-import type { SessionListFilters } from "./queries"
 import { SESSION_STATUS_META } from "./session-display"
 
 /** The params the filters travel in, alongside `?session=`. */
@@ -67,9 +72,9 @@ export const SCOPE_QUERY_PARAMS = [GOAL_PARAM, GOAL_HOST_PARAM, TASK_PARAM, TASK
 export const ALL = "all"
 
 /**
- * The one choice the daemon cannot answer on its own: the three statuses a
- * session with a live agent can be in. `GET /v1/sessions` takes a single status,
- * so this one is narrowed client-side — see `SessionListFilters.live`.
+ * The three statuses a session with a live agent can be in. `GET /v1/sessions`
+ * takes a single status, and lists these three where the request asks for no
+ * status and not for `all` — see `SessionPageFilters.live`.
  */
 export const LIVE = "live"
 
@@ -78,8 +83,8 @@ export const LIVE = "live"
  * raised a reason on. It sits in the status dropdown because it is what that
  * dropdown is opened for — "show me the ones I have to do something about" —
  * and because it is exclusive with picking a status, being a cut across all of
- * them. Narrowed client-side by the strip's own rule; see
- * `SessionListFilters.attention`.
+ * them. The daemon answers it, and `useSessionPages` drops what the strip does
+ * not raise.
  */
 export const ATTENTION = "attention"
 
@@ -163,13 +168,10 @@ export function withFilter(
   return next
 }
 
-/**
- * `?status=` as the list's filters: the two that are not statuses are narrowed
- * here, anything else at the daemon.
- */
+/** `?status=` as the list's filters. */
 export function statusFilters(
   value: StatusValue | null,
-): Pick<SessionListFilters, "status" | "live" | "attention"> {
+): Pick<SessionPageFilters, "status" | "live" | "attention"> {
   if (value === LIVE) return { live: true }
   if (value === ATTENTION) return { attention: true }
   return value ? { status: value } : {}

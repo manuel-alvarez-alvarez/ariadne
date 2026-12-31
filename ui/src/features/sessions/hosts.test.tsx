@@ -16,7 +16,13 @@ import { useSettingsStore } from "@/stores/settings"
 import { FakeEventSource, stubEventSource } from "@/test/event-source"
 import { aGoal, aSession, aSessionPage, aTask, aTaskPage } from "@/test/fixtures"
 import { errorResponse, jsonResponse, renderScreen } from "@/test/harness"
-import { BOX as BOX_HOST, forgetHosts, LOCAL as LOCAL_HOST_ROW, stubHosts } from "@/test/hosts"
+import {
+  BOX as BOX_HOST,
+  forgetHosts,
+  LOCAL as LOCAL_HOST_ROW,
+  LOCAL_ORIGIN,
+  stubHosts,
+} from "@/test/hosts"
 import { openRowMenu } from "@/test/row-menu"
 import { byContent } from "@/test/text-content"
 import { aSnapshot, aTurn, text } from "@/test/trajectory"
@@ -64,7 +70,13 @@ const LOCAL: SessionRowDto = {
 beforeEach(() => {
   stubEventSource()
   localStorage.clear()
-  useSettingsStore.setState({ hostFilter: "" })
+  useSettingsStore.setState({
+    hostFilter: "",
+    sessionStatusFilter: "",
+    sessionSeatFilter: "",
+    sessionGoalFilter: "",
+    sessionTaskFilter: "",
+  })
 })
 afterEach(() => forgetHosts())
 
@@ -118,43 +130,18 @@ const FAR = aSession({
   host_daemon_id: BOX_ID,
 })
 
-it("shows under a pick the sessions that run on it, those of a goal on local included", async () => {
-  useSettingsStore.setState({ hostFilter: "box" })
-  stubDaemons({
-    local: {
-      "/v1/sessions": aSessionPage([LOCAL, FAR]),
-      "/v1/goals": [],
-      "/v1/tasks": aTaskPage([]),
-    },
-    box: {
-      "/v1/sessions": aSessionPage([REMOTE]),
-      "/v1/goals": [GOAL],
-      "/v1/tasks": aTaskPage([TASK]),
-    },
-  })
+it.each([
+  ["box", "Task on box"],
+  ["local", "Task on local"],
+])("reads under the pick %s that host alone, which lists what it runs", async (pick, title) => {
+  useSettingsStore.setState({ hostFilter: pick })
+  const seen = stubDaemons(BOTH)
   renderScreen(<SessionsPage />, { route: "/sessions" })
 
-  // The far session and the box's own: not the one that runs on local.
-  expect(await screen.findByText("2 of 2 sessions")).toBeTruthy()
-})
-
-it("shows under the local pick only the sessions that run on this machine", async () => {
-  useSettingsStore.setState({ hostFilter: "local" })
-  stubDaemons({
-    local: {
-      "/v1/sessions": aSessionPage([LOCAL, FAR]),
-      "/v1/goals": [],
-      "/v1/tasks": aTaskPage([]),
-    },
-    box: {
-      "/v1/sessions": aSessionPage([REMOTE]),
-      "/v1/goals": [GOAL],
-      "/v1/tasks": aTaskPage([TASK]),
-    },
-  })
-  renderScreen(<SessionsPage />, { route: "/sessions" })
-
+  expect(await screen.findByRole("row", { name: title })).toBeTruthy()
   expect(await screen.findByText("1 of 1 sessions")).toBeTruthy()
+  const asked = seen.filter((one) => one.url.pathname === "/v1/sessions")
+  expect(asked.map((one) => one.origin)).toEqual([pick === "box" ? BOX : LOCAL_ORIGIN])
 })
 
 it("shows a session of an unknown host only under All, with the label unknown host", async () => {
@@ -177,7 +164,7 @@ it("shows a session of an unknown host only under All, with the label unknown ho
     },
   }
   for (const [pick, count] of [
-    ["local", "1 of 1 sessions"],
+    ["local", "1 of 2 sessions"],
     ["box", "1 of 1 sessions"],
     ["", "3 of 3 sessions"],
   ] as const) {
@@ -322,7 +309,10 @@ it("keeps the host of a goal chip and applies it to that host's sessions under a
 
 it("takes the host of a goal picked in a row, and Clear filters removes both chips", async () => {
   const user = userEvent.setup({ delay: null })
-  stubDaemons(BOTH)
+  stubDaemons({
+    ...BOTH,
+    box: { ...BOTH.box, "/v1/sessions": aSessionPage([{ ...REMOTE, status: "failed" }]) },
+  })
   renderScreen(<SessionsPage />, { route: "/sessions?status=failed" })
 
   await user.click(
@@ -732,29 +722,82 @@ it("names a worker session by the task's saved workflow", async () => {
   expect(screen.getByText("Source")).toBeTruthy()
 })
 
-it("applies the goal of a source daemon under a worker pick, and hides the sessions of other daemons", async () => {
-  const user = userEvent.setup({ delay: null })
+it("shows every session of a goal chip under a worker pick, and names the host of each outside it", async () => {
   useSettingsStore.setState({ hostFilter: "box" })
   const sourceGoal = aGoal({ id: "g-local", title: "Goal on local" })
-  stubDaemons({
+  const seen = stubDaemons({
     local: {
-      "/v1/sessions": aSessionPage([FAR]),
+      "/v1/sessions": aSessionPage([LOCAL, FAR]),
       "/v1/goals": [sourceGoal],
       "/v1/tasks": aTaskPage([]),
     },
+    box: BOTH.box,
+  })
+  renderScreen(<SessionsPage />, { route: `/sessions?goal=${sourceGoal.id}` })
+
+  expect(await screen.findByRole("button", { name: "Show sessions for every goal" })).toBeTruthy()
+  expect(await screen.findByText("2 of 2 sessions")).toBeTruthy()
+  const rowOf = (id: string) => screen.getByTitle(id).closest("tr") as HTMLElement
+  await waitFor(() =>
+    expect(within(rowOf(LOCAL.id)).getByRole("img", { name: "local" })).toBeTruthy(),
+  )
+  await waitFor(() =>
+    expect(rowOf(FAR.id).querySelector('[data-slot="host-icon"][aria-label]')).toBeNull(),
+  )
+  const asked = seen.filter((one) => one.url.pathname === "/v1/sessions")
+  expect(asked.map((one) => one.origin)).toEqual([LOCAL_ORIGIN])
+  expect(useSettingsStore.getState().sessionGoalHost).toBe("local")
+})
+
+it("keeps one order over the hosts, and holds an older row until the pages between are read", async () => {
+  const at = (id: string, title: string, day: number): SessionRowDto => ({
+    ...aSession({ id, last_activity_at: `2026-11-${day}T12:00:00Z` }),
+    task_id: null,
+    goal_id: null,
+    title,
+  })
+  const page = (url: URL) =>
+    jsonResponse(
+      url.searchParams.has("cursor")
+        ? aSessionPage([at("L3", "local 14", 14), at("L4", "local 12", 12)], { total: 4 })
+        : aSessionPage([at("L1", "local 20", 20), at("L2", "local 18", 18)], {
+            total: 4,
+            next_cursor: "next",
+          }),
+    )
+  stubDaemons({
+    local: { ...BOTH.local, "/v1/sessions": page },
     box: {
-      "/v1/sessions": aSessionPage([REMOTE]),
-      "/v1/goals": [GOAL],
-      "/v1/tasks": aTaskPage([TASK]),
+      ...BOTH.box,
+      "/v1/sessions": aSessionPage([
+        at("B1", "box 19", 19),
+        at("B2", "box 15", 15),
+        at("B3", "box 13", 13),
+      ]),
     },
   })
   renderScreen(<SessionsPage />, { route: "/sessions" })
+  const names = () =>
+    screen
+      .getAllByRole("row")
+      .map((row) => row.getAttribute("aria-label"))
+      .filter(Boolean)
 
-  expect(await screen.findByText("2 of 2 sessions")).toBeTruthy()
-  await user.click(
-    await screen.findByRole("button", { name: "Show the sessions of the goal Goal on local" }),
-  )
-  expect(await screen.findByRole("button", { name: "Show sessions for every goal" })).toBeTruthy()
-  expect(await screen.findByText("1 of 1 sessions")).toBeTruthy()
-  expect(useSettingsStore.getState().sessionGoalHost).toBe("local")
+  expect(await screen.findByText("3 of 7 sessions")).toBeTruthy()
+  expect(names()).toEqual(["local 20", "box 19", "local 18"])
+
+  await userEvent
+    .setup({ delay: null })
+    .click(screen.getByRole("button", { name: "Load more sessions" }))
+  expect(await screen.findByText("7 of 7 sessions")).toBeTruthy()
+  expect(names()).toEqual([
+    "local 20",
+    "box 19",
+    "local 18",
+    "box 15",
+    "local 14",
+    "box 13",
+    "local 12",
+  ])
+  expect(screen.queryByRole("button", { name: "Load more sessions" })).toBeNull()
 })

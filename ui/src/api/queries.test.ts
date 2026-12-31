@@ -36,6 +36,26 @@ describe("optimisticStatus", () => {
     ])
   })
 
+  it("flips the row on its page of a paged list, and puts it back", async () => {
+    const queryClient = new QueryClient()
+    const key = qk.sessions.pages("local", {})
+    const list = {
+      pages: [
+        { sessions: [OTHER], total: 2 },
+        { sessions: [RUNNING], total: 2 },
+      ],
+    }
+    queryClient.setQueryData(key, list)
+
+    const snapshot = await optimisticStatus(queryClient, qk.sessions, "local", "s1", "exited")
+    expect(queryClient.getQueryData(key)).toEqual({
+      pages: [list.pages[0], { sessions: [{ ...RUNNING, status: "exited" }], total: 2 }],
+    })
+
+    restoreCache(queryClient, snapshot)
+    expect(queryClient.getQueryData(key)).toEqual(list)
+  })
+
   it("restores what it found when the daemon refuses", async () => {
     const queryClient = seed()
 

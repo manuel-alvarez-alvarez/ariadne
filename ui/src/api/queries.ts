@@ -354,12 +354,16 @@ export async function optimisticStatus<S extends string>(
     rows.map((row) => (row.id === id ? { ...row, status } : row))
   queryClient.setQueriesData({ queryKey: listsKey }, (list: unknown) => {
     if (Array.isArray(list)) return flip(list as StatusRow[])
-    // The task lists hold pages of rows.
-    const paged = list as InfiniteData<{ tasks?: StatusRow[] }> | undefined
+    // The task lists and the paged sessions lists hold pages of rows.
+    const paged = list as InfiniteData<{ tasks?: StatusRow[]; sessions?: StatusRow[] }> | undefined
     if (!paged?.pages) return list
     return {
       ...paged,
-      pages: paged.pages.map((page) => (page.tasks ? { ...page, tasks: flip(page.tasks) } : page)),
+      pages: paged.pages.map((page) => ({
+        ...page,
+        ...(page.tasks && { tasks: flip(page.tasks) }),
+        ...(page.sessions && { sessions: flip(page.sessions) }),
+      })),
     }
   })
 

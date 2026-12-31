@@ -35,19 +35,10 @@ export function SessionRowMenu({
   onDialog: (dialog: SessionRowDialog) => void
 }) {
   const trigger = useRef<HTMLButtonElement>(null)
-  const [readActions, setReadActions] = useState(false)
-  const { cancelled, checking } = useSessionGoalCancelled(host, session, readActions)
   const menuOpen = useRef(false)
   const afterClose = useRef<(() => void) | null>(null)
   const [openingPanel, setOpeningPanel] = useState(false)
   const resume = useResumeAction(host, (revived) => openPanel(() => onSelect(revived)))
-  const live = isLiveStatus(session.status)
-  const webConsole = useWebConsole({ kind: "session", id: session.id }, host)
-  const entries = sessionMenuEntries(
-    session.id,
-    host,
-    webConsole && { open: () => openPanel(webConsole.open) },
-  )
 
   /**
    * Open a panel once the menu has closed. `PanelSheet` records the active
@@ -74,7 +65,6 @@ export function SessionRowMenu({
         menuOpen.current = true
         afterClose.current = null
         setOpeningPanel(false)
-        setReadActions(true)
       }}
       onOpenChangeComplete={(open) => {
         if (open) return
@@ -86,6 +76,48 @@ export function SessionRowMenu({
         openNow()
       }}
     >
+      <SessionMenuItems
+        host={host}
+        session={session}
+        resume={resume}
+        onSelect={onSelect}
+        openPanel={openPanel}
+        openDialog={openDialog}
+      />
+    </RowMenu>
+  )
+}
+
+/**
+ * The items of an open menu. They read the goal and the task of the session and
+ * follow the route, so a closed menu mounts none of them: a table has one menu
+ * for each row.
+ */
+function SessionMenuItems({
+  host,
+  session,
+  resume,
+  onSelect,
+  openPanel,
+  openDialog,
+}: {
+  host: Host
+  session: SessionDto
+  resume: ReturnType<typeof useResumeAction>
+  onSelect: (session: SessionDto) => void
+  openPanel: (open: () => void) => void
+  openDialog: (kind: SessionRowDialog["kind"]) => void
+}) {
+  const { cancelled, checking } = useSessionGoalCancelled(host, session)
+  const live = isLiveStatus(session.status)
+  const webConsole = useWebConsole({ kind: "session", id: session.id }, host)
+  const entries = sessionMenuEntries(
+    session.id,
+    host,
+    webConsole && { open: () => openPanel(webConsole.open) },
+  )
+  return (
+    <>
       <RowMenuItem label="Open" onClick={() => openPanel(() => onSelect(session))} />
       {entries.map((entry) => (
         <RowMenuItem
@@ -118,7 +150,7 @@ export function SessionRowMenu({
           onClick={() => resume.resume(session.id)}
         />
       )}
-    </RowMenu>
+    </>
   )
 }
 

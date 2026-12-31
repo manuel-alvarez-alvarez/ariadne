@@ -24,6 +24,7 @@
  */
 
 import { type Host, LOCAL_HOST } from "./client"
+import type { SessionPageFilters } from "./session-rows"
 import type { SessionStatus, TaskStatus } from "./types"
 
 interface PageFilters {
@@ -154,6 +155,9 @@ export const qk = {
     lists: (host: Host) => [host, "sessions", "list"] as const,
     list: (host: Host, filters?: SessionFilters) =>
       [host, "sessions", "list", filters ?? {}] as const,
+    /** The list that the daemon filters and pages: its entry holds pages, not rows. */
+    pages: (host: Host, filters: SessionPageFilters) =>
+      [host, "sessions", "list", filters, "pages"] as const,
     details: (host: Host) => [host, "sessions", "detail"] as const,
     detail: (host: Host, id: string) => [host, "sessions", "detail", id] as const,
     /** The session's open native questions (`GET /v1/sessions/{id}/questions`). */
