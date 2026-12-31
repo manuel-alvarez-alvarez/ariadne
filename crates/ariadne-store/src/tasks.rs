@@ -10,7 +10,7 @@ use ariadne_core::{Actor, AttentionReason, GoalStatus, TaskStatus, check_transit
 use crate::query::Filtered;
 use crate::task_parts::{IDS, ids_json};
 use crate::{
-    Change, Goal, GoalStep, NewTaskAgent, Result, Store, StoreError, Task, TaskAgent,
+    Change, Goal, GoalStep, NewTaskAgent, Repository, Result, Store, StoreError, Task, TaskAgent,
     TaskTransition, not_found, now,
 };
 
@@ -623,23 +623,11 @@ impl Store {
     ) -> Result<Task> {
         let goal = self.get_goal(&new.goal_id).await?;
         self.check_workflow_staffing(&goal, &mut new.agents).await?;
-        let repo = self.get_repository(&new.repo_id).await?;
-        if !self
-            .list_goal_repositories(&goal.id)
-            .await?
-            .iter()
-            .any(|r| r.id == repo.id)
-        {
-            return Err(StoreError::Invalid(format!(
-                "repo {} does not belong to goal {}",
-                repo.id, goal.id
-            )));
-        }
+        self.get_repository(&new.repo_id).await?;
+        let repositories = self.list_goal_repositories(&goal.id).await?;
+        Self::check_goal_repository(&goal.id, &repositories, &new.repo_id)?;
 
         let id = new_id();
-        let ts = now();
-        let branch = branch_name(&new.title, &id);
-
         let mut tx = self.w().begin().await?;
         // A linked goal that ended takes no new task: checked in the write
         // transaction, so a goal that ends at the same time cannot let one in.
@@ -656,28 +644,7 @@ impl Store {
                 )));
             }
         }
-        sqlx::query(
-            "INSERT INTO tasks (id, goal_id, repo_id, title, description, status, branch,
-                                created_at, updated_at, host, origin_task_id)
-             VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?)",
-        )
-        .bind(&id)
-        .bind(&goal.id)
-        .bind(&repo.id)
-        .bind(&new.title)
-        .bind(&new.description)
-        .bind(&branch)
-        .bind(&ts)
-        .bind(&ts)
-        .bind(host)
-        .bind(origin_task_id)
-        .execute(&mut *tx)
-        .await?;
-
-        if unplaced {
-            Self::mark_unplaced_in_tx(&mut tx, &id).await?;
-        }
-        Self::staff_agents_in_tx(&mut tx, &id, &new.agents).await?;
+        Self::insert_task_in_tx(&mut tx, &id, &new, host, origin_task_id, unplaced).await?;
 
         if !new.depends_on.is_empty() {
             Self::insert_dependencies(&mut tx, &goal.id, &id, &new.depends_on).await?;
@@ -687,6 +654,56 @@ impl Store {
         let task = self.get_task(&id).await?;
         self.publish(Change::TaskCreated(task.clone()));
         Ok(task)
+    }
+
+    /// Refuse a repository that is not one of the `repositories` of the goal.
+    pub(crate) fn check_goal_repository(
+        goal_id: &str,
+        repositories: &[Repository],
+        repo_id: &str,
+    ) -> Result<()> {
+        if !repositories.iter().any(|repo| repo.id == repo_id) {
+            return Err(StoreError::Invalid(format!(
+                "repo {repo_id} does not belong to goal {goal_id}"
+            )));
+        }
+        Ok(())
+    }
+
+    /// Write a new `pending` task of a goal with its agents. Its dependencies
+    /// are the caller's to write.
+    pub(crate) async fn insert_task_in_tx(
+        tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+        id: &str,
+        new: &NewTask,
+        host: Option<&str>,
+        origin_task_id: Option<&str>,
+        unplaced: bool,
+    ) -> Result<()> {
+        let ts = now();
+        sqlx::query(
+            "INSERT INTO tasks (id, goal_id, repo_id, title, description, status, branch,
+                                created_at, updated_at, host, origin_task_id)
+             VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?)",
+        )
+        .bind(id)
+        .bind(&new.goal_id)
+        .bind(&new.repo_id)
+        .bind(&new.title)
+        .bind(&new.description)
+        .bind(branch_name(&new.title, id))
+        .bind(&ts)
+        .bind(&ts)
+        .bind(host)
+        .bind(origin_task_id)
+        .execute(&mut **tx)
+        .await?;
+
+        if unplaced {
+            Self::mark_unplaced_in_tx(tx, id).await?;
+        }
+        Self::staff_agents_in_tx(tx, id, &new.agents).await?;
+        Ok(())
     }
 
     pub(crate) async fn mark_unplaced_in_tx(

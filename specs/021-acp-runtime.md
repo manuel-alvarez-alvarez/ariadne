@@ -662,11 +662,13 @@ it leaves nothing to delete.
       runs in the agent's own mode. A `session.pin_fallback` event names the
       option `mode`, the value `plan`, the mode the agent runs in, and the
       reason.
-    - When `finalize_plan` succeeds, the daemon sets the live session back
+    - When `finalize_plan` or the approval of the plan document (046, rule 52)
+      succeeds, the daemon sets the live session back
       to the mode it ran in before `plan`. Where that mode is unknown or is
       `plan`, it uses `default`, else the first offered mode that is not
       `plan`. The call goes out on its own task, because the orchestrator
-      calls `finalize_plan` inside a turn. A failed call is logged.
+      calls `finalize_plan` inside a turn. A failed call is logged. A launch
+      that is under way at that moment sets `plan` and then ends it itself.
     - While the goal is in `planning`, the daemon answers the orchestrator's
       permission request for `ExitPlanMode` with the agent's rejecting
       option. This applies in `auto`, `ask`, `learn` and `ai`. The request
@@ -1055,6 +1057,9 @@ it leaves nothing to delete.
   why (`plan_mode.rs::a_refused_plan_mode_runs_the_session_in_the_agents_own_mode`).
 - `finalize_plan` puts the session back in its own mode
   (`plan_mode.rs::finalizing_the_plan_puts_the_orchestrator_back_in_its_own_mode`),
+  and so does an approval, also one during a launch
+  (`::approving_the_plan_puts_the_orchestrator_back_in_its_own_mode`,
+  `::an_approval_during_a_launch_ends_plan_mode_too`),
   in `default` or the first other mode where it was already in `plan`
   (`::a_session_that_was_already_planning_goes_back_to_default`), and where
   its mode was unknown

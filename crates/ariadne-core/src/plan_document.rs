@@ -30,6 +30,16 @@ crate::wire_enum! { PlanDocumentAuthor, "plan document author", [
     Orchestrator = "orchestrator",
 ]}
 
+/// A task that the approval of a plan document created.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct ApprovedPlanTask {
+    /// The key of the task in the document.
+    pub key: String,
+    /// The id of the task.
+    pub id: String,
+}
+
 /// One thing that is wrong in a plan document, and where.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
@@ -84,6 +94,28 @@ pub struct PlanTask {
     /// The keys of the tasks that must finish before this one starts.
     pub depends_on: Vec<String>,
     pub agents: Vec<PlanAgent>,
+}
+
+impl PlanTask {
+    /// The ticket: the text of the four ticket sections, each under its
+    /// heading. A section with no text says `None`.
+    pub fn ticket(&self) -> String {
+        let texts = [
+            &self.objective,
+            &self.criteria,
+            &self.interfaces,
+            &self.out_of_scope,
+        ];
+        let sections: Vec<String> = TASK_SECTIONS
+            .iter()
+            .zip(texts)
+            .map(|(name, text)| {
+                let text = if text.is_empty() { "None" } else { text };
+                format!("## {name}\n\n{text}")
+            })
+            .collect();
+        sections.join("\n\n")
+    }
 }
 
 /// The agent of one column of a task.
@@ -737,6 +769,22 @@ Model: codex-acp:o3
         let found = problems(from, to);
         assert_eq!(found.len(), 1, "{found:?}");
         found.into_iter().next().unwrap()
+    }
+
+    /// The ticket of a task is its four ticket sections, in their order.
+    #[test]
+    fn a_ticket_is_the_text_of_the_four_ticket_sections() {
+        let task = PlanTask {
+            objective: "One.".into(),
+            criteria: "1. Two.\n\n#### Note\nThree.".into(),
+            out_of_scope: "Four.".into(),
+            ..PlanTask::default()
+        };
+        assert_eq!(
+            task.ticket(),
+            "## Objective\n\nOne.\n\n## Criteria\n\n1. Two.\n\n#### Note\nThree.\n\n\
+             ## Interfaces\n\nNone\n\n## Out of scope\n\nFour."
+        );
     }
 
     #[test]
