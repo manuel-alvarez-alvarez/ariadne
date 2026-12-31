@@ -29,6 +29,32 @@ githooks_crate_for() {
     esac
 }
 
+# Copy the tracked files of COMMIT under each PATH into the new directory DIR:
+#   githooks_copy_tree COMMIT DIR PATH...
+# It writes each blob as Git stores it. `git archive` and a checkout both obey
+# attributes, which can leave a file out or change its text.
+githooks_copy_tree() {
+    local commit="$1" dir="$2" mode type object path
+    shift 2
+    mkdir -p "$dir"
+    git ls-tree -r -z --full-tree "$commit" -- "$@" > "$dir/.entries" || return 1
+    while IFS=' ' read -r -d '' mode type object; do
+        path="${object#*$'\t'}"
+        object="${object%%$'\t'*}"
+        # A submodule has no blob here to copy.
+        [ "$type" = blob ] || return 1
+        mkdir -p "$(dirname "$dir/$path")" || return 1
+        case "$mode" in
+            120000) ln -s "$(git cat-file blob "$object")" "$dir/$path" || return 1 ;;
+            *) git cat-file blob "$object" > "$dir/$path" || return 1 ;;
+        esac
+        if [ "$mode" = 100755 ]; then
+            chmod 755 "$dir/$path" || return 1
+        fi
+    done < "$dir/.entries"
+    rm -f "$dir/.entries"
+}
+
 # Print a command, then run it. Print and exit 1 on the command that failed.
 githooks_run() {
     local git_var

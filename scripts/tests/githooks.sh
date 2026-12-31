@@ -464,7 +464,9 @@ case "$test_case" in
 cd "$(dirname "$0")/.." || exit 1
 ! grep -q invalid openspec/specs/seeded.md
 EOF
-        git -C "$repo" commit -q -am "test: refuse an invalid spec"
+        printf 'schema: spec-driven\n' > "$repo/openspec/config.yaml"
+        git -C "$repo" add -A
+        git -C "$repo" commit -q -m "test: refuse an invalid spec"
         base="$(git -C "$repo" rev-parse HEAD)"
         printf 'valid\n' >> "$repo/$spec"
         git -C "$repo" commit -q -am "docs(specs): add a valid line"
@@ -489,6 +491,14 @@ EOF
         grep -F 'FAILED: scripts/openspec.sh validate --all --strict' "$TEST_ROOT/output"
         # Each ref of one push is checked.
         if { push_line main-copy "$valid"; push_line other "$invalid"; } | accepts; then exit 1; fi
+        # An attribute that hides a file from `git archive`, or changes it,
+        # does not hide it from the check.
+        printf '%s\n' "$spec export-ignore" "$spec filter=hide" > "$repo/.git/info/attributes"
+        git -C "$repo" config filter.hide.smudge 'sed s/invalid/hidden/'
+        if push_line other "$invalid" | accepts; then exit 1; fi
+        grep -F 'FAILED: scripts/openspec.sh validate --all --strict' "$TEST_ROOT/output"
+        push_line main-copy "$valid" | accepts
+        rm "$repo/.git/info/attributes"
         # A commit with no tree cannot be checked.
         if push_line empty "$empty" | accepts; then exit 1; fi
         grep -F "Refuse push: commit $empty has no OpenSpec tree to check." "$TEST_ROOT/output"

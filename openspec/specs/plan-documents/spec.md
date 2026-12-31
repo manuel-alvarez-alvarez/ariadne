@@ -934,7 +934,7 @@ be able to save new revisions during its review turn.
 
 #### Scenario: A save whose check started before the review
 - **GIVEN** a save by the user whose check started before the review
-- **WHEN** the review still runs when the check ends
+- **WHEN** the review still runs at the last check of the review state, before the write
 - **THEN** that save gets 409
 
 ### Requirement: End of a review

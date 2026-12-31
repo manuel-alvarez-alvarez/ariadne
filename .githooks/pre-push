@@ -32,7 +32,7 @@ run_dashboard=0
 run_tauri=0
 run_openspec=0
 had_line=0
-# The pushed commits whose OpenSpec tree is checked from the commit itself.
+# The tip of each pushed ref whose OpenSpec tree is checked from the commit.
 openspec_commits=()
 
 mark_area() {
@@ -241,8 +241,8 @@ check_tauri() {
 }
 
 # A run by hand and a main push check the worktree, which is what they are
-# about. Any other push checks each commit that it sends, from a copy of its
-# tree: that commit can differ from the files that are checked out.
+# about. Any other push checks the tip of each ref that changes OpenSpec, from
+# a copy of its tree: that commit can differ from the files that are checked out.
 check_openspec() {
     local commit copy
 
@@ -251,8 +251,8 @@ check_openspec() {
     fi
     for commit in "${openspec_commits[@]+"${openspec_commits[@]}"}"; do
         copy="$log_dir/openspec-$commit"
-        mkdir -p "$copy"
-        if ! git archive "$commit" openspec scripts/openspec.sh 2>/dev/null | tar -xf - -C "$copy"; then
+        if ! githooks_copy_tree "$commit" "$copy" openspec scripts/openspec.sh ||
+            [ ! -d "$copy/openspec" ] || [ ! -x "$copy/scripts/openspec.sh" ]; then
             echo "Refuse push: commit $commit has no OpenSpec tree to check." >&2
             exit 1
         fi

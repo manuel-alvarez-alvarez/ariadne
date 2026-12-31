@@ -312,10 +312,11 @@ Out: what the daemon does once running (009, 012).
     `scripts/openspec.sh validate --all --strict` checks `openspec/`. The pre-push
     hook runs it when a push changes `openspec/` or that script, on each main push,
     and with `--all`. A file that moves out of `openspec/` is a change of it. A push
-    to another branch checks each commit that it sends, and not the worktree. The
-    hook refuses a commit that has no OpenSpec tree to check. A run by hand and a
-    main push check the worktree. CI runs it on each pull request and on each push
-    to `main`.
+    to another branch checks the last commit of each ref with such a change, and not
+    the worktree. It reads the tracked files as Git stores them, whatever the Git
+    attributes say. The hook refuses a commit that has no OpenSpec tree to check. A
+    run by hand and a main push check the worktree. CI runs it on each pull request
+    and on each push to `main`.
 
 ## Acceptance criteria
 
@@ -353,7 +354,8 @@ Out: what the daemon does once running (009, 012).
   alone, and a refusal fails the push (rule 25):
   `scripts/tests/githooks.sh openspec-push`. A main push and `--all` run it too:
   `main-push` and `all`. A spec that moves out runs it: `openspec-rename`. The
-  pushed commit decides, and not the worktree: `openspec-outgoing`.
+  last commit of a pushed ref decides, and not the worktree or a Git attribute:
+  `openspec-outgoing`.
 - The CLI has one exact version, no telemetry, and needs no OpenSpec install
   (rule 25): `scripts/tests/githooks.sh openspec-command`. The `openspec` job of
   `.github/workflows/ci.yml` runs the same command.
