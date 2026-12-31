@@ -126,8 +126,8 @@ impl Store {
 
     /// Cache only an answer from the persistent execution owner. Where
     /// `fresh`, the reference is no longer stale; a link stream that catches
-    /// up caches with `fresh` false (daemon-link, "Held snapshots after a
-    /// failed resume").
+    /// up caches with `fresh` false (daemon-link, "Unreachable flag after a
+    /// resume").
     pub async fn cache_source_task(
         &self,
         id: &str,

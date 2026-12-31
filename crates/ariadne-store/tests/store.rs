@@ -1782,7 +1782,7 @@ fn retry_delays() -> [std::time::Duration; 3] {
 /// A failed task that waits for its automatic retry is on its way, so what
 /// depends on it waits; once the retries are spent it is as final as a failure.
 /// An ended goal keeps no automatic retry (scheduler-attention-and-watchdogs,
-/// "Automatic retry").
+/// "Retry of an ended goal").
 #[tokio::test]
 async fn a_cancelled_goal_keeps_no_automatic_retry() {
     let w = World::new().await;

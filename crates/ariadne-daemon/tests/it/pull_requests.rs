@@ -362,8 +362,8 @@ async fn wakes_during_a_fetch_coalesce_into_one_following_fetch() {
     .await;
 }
 
-/// A request of mine is Ariadne's to work on once a task opened it (workflows,
-/// workflows): the agent of the task's `pr` column opens it, the open gives it
+/// A request of mine is Ariadne's to work on once a task opened it
+/// (workflows): the agent of the task's `pr` column opens it, the open gives it
 /// a row, the task its origin, and the list joins the row's id and the task to
 /// the forge's read. The fetch that lists it alone gives it none.
 #[tokio::test]

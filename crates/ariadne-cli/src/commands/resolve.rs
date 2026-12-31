@@ -654,8 +654,8 @@ mod tests {
     }
 
     /// No session list without a goal or task filter holds the session of a
-    /// task on another host, so a lookup would refuse its id (hosts, "Filter
-    /// and page of far session rows").
+    /// task on another host, so a lookup would refuse its id (hosts, "Worker
+    /// sessions in a filtered list").
     #[tokio::test]
     async fn a_far_session_id_resolves_without_a_lookup() {
         const FAR: &str = "far~01mb4q9zdmra71vqreqctmtwre~01mb4qbhhd7f79jgcv4cf4gc8k";

@@ -2981,7 +2981,7 @@ async fn on_the_pr_column_with_a_kept_request(w: &World) -> (AgentSession, Strin
 /// `waiting_user` of its own when its agent comes back (needs-attention): the
 /// bare `ready` flag says nothing of a current approval, an open comment, a
 /// failing check or an unconfirmed mergeability, and no attention item says
-/// that a request is ready (needs-attention, "Use of the readiness evidence").
+/// that a request is ready (needs-attention, "Request that is ready to merge").
 #[tokio::test]
 async fn a_pr_agent_whose_open_request_reads_ready_raises_no_waiting_user_on_its_restart() {
     let w = World::on_pull_requests().await;

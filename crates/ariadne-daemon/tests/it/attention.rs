@@ -1653,8 +1653,8 @@ async fn a_review_request_recovery_has_given_up_on_carries_no_second_item() {
 
 /// A kept request with every check green, a clean merge state and no open
 /// comment raises no item: a merge is the user's own step on the forge, and
-/// nothing in Needs attention announces it (needs-attention, "Use of the
-/// readiness evidence").
+/// nothing in Needs attention announces it (needs-attention, "Request that is
+/// ready to merge").
 #[tokio::test]
 async fn a_kept_request_ready_to_merge_raises_no_item() {
     let h = harness().await;

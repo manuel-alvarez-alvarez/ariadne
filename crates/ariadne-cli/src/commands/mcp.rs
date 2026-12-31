@@ -833,12 +833,11 @@ pub(crate) mod tests {
         assert!(!instructions.contains("01TASK"), "{instructions}");
     }
 
-    /// A reviewer pull request session (reviewing-a-request) is listed eleven
+    /// A reviewer pull request session (reviewing-a-request) is listed eight
     /// tools: the request, its diff, its comments, one comment, a reply, the
-    /// three pending-edit tools (mcp-tool-surface, "No readiness tools"), the
-    /// escalation and the resolve of a thread it opened, one review and the
-    /// report. It has no task tool and no message tool, and nothing it is
-    /// listed approves or merges.
+    /// escalation and the resolve of a thread it opened, and one review. It has
+    /// no task tool and no message tool, and nothing it is listed approves or
+    /// merges.
     #[test]
     fn the_pull_request_reviewer_seat_lists_its_tools_and_no_task_or_message_tool() {
         assert_eq!(
