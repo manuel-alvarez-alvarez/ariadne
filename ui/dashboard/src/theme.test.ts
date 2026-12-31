@@ -1,5 +1,5 @@
 /**
- * The dashboard's look is the app's look (spec 036). The expected values come
+ * The dashboard's look is the app's look (dashboards). The expected values come
  * from `ui/src/index.css`, the app's own source of truth, converted here from
  * `oklch()` with a second, test-only converter — not from `theme.ts`.
  */

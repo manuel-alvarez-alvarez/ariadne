@@ -1,5 +1,5 @@
 /**
- * How a host's load shows (spec 015, "Host load"): the three meters of the
+ * How a host's load shows (desktop-app, "Meters of the Load column"): the three meters of the
  * Hosts table with the hover card of exact values, the pressure dot, and the
  * lines the host selectors put under a host name. All of it is read from the
  * host row the daemon sends (`stats`, `pressure`, `held`), so `host_updated`

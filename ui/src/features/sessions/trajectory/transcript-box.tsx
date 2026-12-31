@@ -2,13 +2,15 @@
  * One tab of the transcript region: a scroll box, owned by its
  * `TranscriptScroll` (`transcript-scroll.ts`). The main transcript and each
  * subagent tab is one, under a transcript key of its own, so each keeps its
- * own place and follows the end on its own (008, rule 53).
+ * own place and follows the end on its own (sessions-terminals-and-logs,
+ * "Strip of subagent links").
  *
  * A tab that is not shown stays drawn and hidden, and lets its box go. When
  * it shows again, its scroll puts back the place it holds.
  *
  * A drag in the box is no click (`drag-guard.ts`). A click on the head of a
- * block that opens or closes holds that head in place (spec 015, rule 96g):
+ * block that opens or closes holds that head in place (desktop-app,
+ * "Head of a block that opens or closes"):
  * the head is a control with `aria-expanded`, or the section of the control
  * that shows the folded lines of a text. `Jump to latest` shows while the
  * view does not follow, marked `New output` once the agent wrote output.
@@ -75,7 +77,7 @@ export function TranscriptBox({
         aria-label={label}
         data-transcript={viewKey}
         data-active={active || undefined}
-        // biome-ignore lint/a11y/noNoninteractiveTabindex: the transcript zone takes focus for its cursor keys (008, rule 43)
+        // biome-ignore lint/a11y/noNoninteractiveTabindex: the transcript zone takes focus for its cursor keys (sessions-terminals-and-logs, "Two zones of the screen")
         tabIndex={0}
         className="h-full overflow-y-auto px-3 py-2 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/40 [overflow-anchor:none] [&_[data-cursor]]:rounded-md [&_[data-cursor]]:bg-muted/70"
         onPointerDownCapture={guard.onPointerDown}

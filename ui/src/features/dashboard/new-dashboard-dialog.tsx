@@ -1,7 +1,7 @@
 /**
  * A dashboard of your own: a name, and what it starts from.
  *
- * "Empty" is a valid, empty Perses dashboard (036) — a blank canvas to build
+ * "Empty" is a valid, empty Perses dashboard (dashboards) — a blank canvas to build
  * panels on. "Copy" takes the picked dashboard's own panels, layouts,
  * variables and time settings and files them under the new name, a starting
  * point rather than a blank one. Offered only while a dashboard is picked to

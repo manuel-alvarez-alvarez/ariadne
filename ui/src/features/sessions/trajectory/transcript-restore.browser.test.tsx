@@ -1,6 +1,7 @@
 /**
  * `Jump to latest` and its `New output` mark, and the place that a return
- * puts back (spec 015, rules 96h and 99h). Proven with real layout in
+ * puts back (desktop-app, "Jump to latest", "First open of a
+ * console"). Proven with real layout in
  * Chromium and WebKit, with real wheel and mouse input
  * (`@/test/browser-console`).
  */

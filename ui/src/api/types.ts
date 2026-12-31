@@ -120,7 +120,7 @@ export type PullRequestCommentDto = Schemas["PullRequestCommentDto"]
 /** One file of a task's or a request's change (the worktree browser). */
 export type TreeEntryDto = Schemas["TreeEntryDto"]
 
-/** The walkthrough of a change an explainer session submits (044). */
+/** The walkthrough of a change an explainer session submits (explanations). */
 export type PlanDocumentDto = Schemas["PlanDocumentDto"]
 export type ExplanationDto = Schemas["ExplanationDto"]
 export type StartExplanationRequest = Schemas["StartExplanationRequest"]
@@ -129,7 +129,10 @@ export type QueuedMessageDto = Schemas["QueuedMessageDto"]
 export type InputAttachment = Schemas["InputAttachment"]
 export type QuestionDto = Schemas["QuestionDto"]
 
-/** A session folded into turns by the daemon (040): the snapshot, its updates and their parts. */
+/**
+ * A session folded into turns by the daemon (trajectory): the snapshot, its updates and their
+ * parts.
+ */
 export type TrajectorySnapshotDto = Schemas["TrajectorySnapshotDto"]
 export type TrajectoryUpdateDto = Schemas["TrajectoryUpdateDto"]
 export type TrajectoryStepsDto = Schemas["TrajectoryStepsDto"]

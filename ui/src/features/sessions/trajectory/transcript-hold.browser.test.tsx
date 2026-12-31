@@ -1,5 +1,7 @@
 /**
- * The hold of the transcript (spec 015, rules 96, 96e, 96g, 96i and 96j): the
+ * The hold of the transcript (desktop-app, "Pages of older
+ * turns", "Held block at the top edge", "Head of a block that opens or closes",
+ * "Selection of transcript text", "Open step detail at the end of its step"): the
  * block at the top keeps its offset, the head of a block that opens or
  * closes keeps its place, older turns load near the top, and a selection
  * stops the follow. Proven with real layout in Chromium and WebKit, with

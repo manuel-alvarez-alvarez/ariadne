@@ -238,7 +238,10 @@ export function CodeBlock({
   firstLine?: number
   /** Tint these lines, first to last, by the numbers `firstLine` gives them. */
   markLines?: [number, number]
-  /** Hide untrusted markers and highlight the text between them (rule 114); Copy keeps the markers. */
+  /**
+   * Hide untrusted markers and highlight the text between them (desktop-app,
+   * "Highlight of untrusted prose"); Copy keeps the markers.
+   */
   marked?: boolean
   /** The text Copy puts on the clipboard, where the block shows only a part of it. */
   copy?: string

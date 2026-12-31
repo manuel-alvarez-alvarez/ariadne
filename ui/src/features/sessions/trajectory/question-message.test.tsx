@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 
 /**
- * A question of a turn is a message of the transcript (008, rule 41): the
+ * A question of a turn is a message of the transcript (sessions-terminals-and-logs,
+ * "Head of an open question", "Folded row of a closed question"): the
  * head `◇ Question`, the text and the numbered choices while it is open, and
  * one folded row of what came of it once it is over, which opens to the
  * whole question and its answer as a User message.

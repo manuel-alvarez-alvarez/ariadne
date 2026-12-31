@@ -75,7 +75,7 @@ export function useRefreshAcpAgents() {
 }
 
 /**
- * The install, upgrade and uninstall of a registry agent (043). Each goes to
+ * The install, upgrade and uninstall of a registry agent (agent-install). Each goes to
  * `local`, which syncs its agents to the other hosts.
  *
  * The answer is not written into the cache: an operation can end before its
@@ -125,7 +125,7 @@ export function useUninstallAcpAgent() {
  * call with the agent's `default_flags`.
  *
  * The write always goes to `local`, which owns the flags and pushes them to
- * the other hosts (037), even for an agent only a remote host reported. `hosts`
+ * the other hosts (hosts), even for an agent only a remote host reported. `hosts`
  * are the lists the screen reads: they are refetched, so a host the push has
  * not reached yet is seen to differ from `local`.
  */

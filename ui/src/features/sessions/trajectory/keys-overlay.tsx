@@ -1,4 +1,7 @@
-/** The list of every key of the turn console, by zone, that `?` or `? keys` opens (008, rule 61). */
+/**
+ * The list of every key of the turn console, by zone, that `?` or `? keys` opens
+ * (sessions-terminals-and-logs, "Keys overlay").
+ */
 
 import { SectionTitle } from "@/components/section-title"
 import { Dialog, DialogContent } from "@/components/ui/dialog"

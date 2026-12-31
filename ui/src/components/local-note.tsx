@@ -2,7 +2,7 @@
  * The note of a screen `local` owns.
  *
  * The skills, workflows, permissions, agents and repositories screens write
- * `local`, and the daemon pushes what it holds to each host (037). The note
+ * `local`, and the daemon pushes what it holds to each host (hosts). The note
  * says so while a named host is listed. How far that push got is the host
  * picker's drop down to say, and no screen's.
  */

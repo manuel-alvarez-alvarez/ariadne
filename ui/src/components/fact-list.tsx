@@ -7,7 +7,7 @@
  * The column count follows the width of the pane or the sheet, not the width
  * of the window: the list measures its own box.
  *
- * The rules of a value (spec 015, rule 151):
+ * The rules of a value (desktop-app, "One design of the facts blocks"):
  *
  * - An identifier and a path are a `CopyableId`, a branch is a `BranchValue`,
  *   a commit is a `CommitValue` and a pull request is a `PrLink`.

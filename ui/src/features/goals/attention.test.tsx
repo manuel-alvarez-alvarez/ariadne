@@ -165,7 +165,8 @@ it("does not also count a task's own row once a recovery item already names it",
 it("raises no row for a failed task once a complete recovery read has nothing to say about it", async () => {
   // A complete, empty `/v1/attention` is what the daemon answers while a
   // failed task's own orchestrator is still the one being told of it —
-  // that silence is the whole point of the suppression (009), and it must
+  // that silence is the whole point of the suppression (scheduler-attention-and-watchdogs), and it
+  // must
   // read the same as "recovery looked and found nothing", not as "recovery
   // never named this task so fall back to the bare status". A membership
   // check on recovery's own `affected` lists cannot tell those two apart;

@@ -1,4 +1,4 @@
-/** The size of the settings dialog in real layout (spec 015, rule 81). */
+/** The size of the settings dialog in real layout (desktop-app, "Size of the settings dialog"). */
 
 import { QueryClientProvider } from "@tanstack/react-query"
 import { fireEvent, render, screen, within } from "@testing-library/react"

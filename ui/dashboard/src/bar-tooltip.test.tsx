@@ -2,7 +2,8 @@
 
 /**
  * The tooltip of a stacked bar is ECharts's own, which names no time. It must
- * give the date and time of the bar (036, rule 17), so `patches/` gives it a
+ * give the date and time of the bar (dashboards, "Bar of each calendar period"), so `patches/`
+ * gives it a
  * formatter. The chart itself is a stand-in here: jsdom draws none.
  */
 

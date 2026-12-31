@@ -337,7 +337,9 @@ function twoCopies(
   })
 }
 
-/** The host label beside a piece of Ariadne's work in the panel, by rule 74. */
+/**
+ * The host label beside a piece of Ariadne's work in the panel, by desktop-app, "Host on a panel".
+ */
 const hostOfWork = (text: string) =>
   screen
     .getByText(text)

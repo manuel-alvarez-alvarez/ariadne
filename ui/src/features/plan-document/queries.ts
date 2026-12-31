@@ -27,7 +27,7 @@ export function planDocumentRevisionQueryOptions(host: Host, goalId: string, rev
           params: { path: { id: goalId }, query: { revision } },
         }),
       ),
-    // No saved revision changes later (046, rule 16).
+    // No saved revision changes later (plan-documents, "Revision for each save").
     staleTime: Number.POSITIVE_INFINITY,
   })
 }

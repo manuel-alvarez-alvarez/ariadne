@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 /**
- * The `Tree` switch of the goals board (spec 015, rule 144): a task under a
+ * The `Tree` switch of the goals board (desktop-app, "Place of the Tree toggle"): a task under a
  * task it depends on, and the mark that counts the other dependencies. The
  * order itself is in `task-tree.test.ts`, the lines in the browser tests.
  */

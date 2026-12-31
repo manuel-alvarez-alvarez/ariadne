@@ -1,6 +1,7 @@
 /**
  * A file dropped where nothing takes it would replace the app with the file:
- * the webview opens it (015, rule 46a). One document-level listener, bound
+ * the webview opens it (desktop-app, "File dropped where nothing takes it"). One document-level
+ * listener, bound
  * once by the shell, stops that. A drop target handles its drop first.
  */
 

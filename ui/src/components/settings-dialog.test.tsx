@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 
 /**
- * The sections of the settings dialog (spec 015, rule 81), and its webhook
- * tunnel against a stubbed daemon (027).
+ * The sections of the settings dialog (desktop-app, "One settings section at a time"), and its
+ * webhook
+ * tunnel against a stubbed daemon (webhooks-and-tunnel).
  *
  * The daemon URL is a local store write with nothing to stub; the tunnel is
  * the daemon's own switch, written the moment it is flipped, and its state is

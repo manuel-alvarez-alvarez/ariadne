@@ -1,5 +1,6 @@
 /**
- * The two status rows under the input (008, rule 57), and the subtitle of
+ * The two status rows under the input (sessions-terminals-and-logs, "Two status rows"), and the
+ * subtitle of
  * the console.
  *
  * Row 1 shows the state icon, the state word with the count of the running
@@ -25,7 +26,7 @@
  * never shows them.
  *
  * Each choice of the mode or an option that the agent has not confirmed has a
- * line under row 2 (015, rule 136). The plus menu makes those choices.
+ * line under row 2 (desktop-app, "Pending choice of a setting"). The plus menu makes those choices.
  *
  * The subtitle is the title the agent gave the session, and nothing else: the
  * session panel already shows its own heading.

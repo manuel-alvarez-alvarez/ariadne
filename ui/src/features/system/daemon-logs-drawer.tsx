@@ -55,7 +55,7 @@ const LEVEL_TINT: Record<string, string> = {
 const ALL = "all"
 
 /** The three services the daemon's telemetry pipeline can carry a record
- * for (033): this daemon, the desktop app, and the CLI. */
+ * for (telemetry): this daemon, the desktop app, and the CLI. */
 const SERVICES = [
   { value: ALL, label: "All services" },
   { value: "ariadned", label: "ariadned" },

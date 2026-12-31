@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 /**
- * A host's load and hold on screen (spec 015, "Host load"): the Hosts table's
+ * A host's load and hold on screen (desktop-app, "Meters of the Load column"): the Hosts table's
  * Load column and Held pill, and the host picker's dot and summary line.
  * The values are the daemon's `HostDto.stats`, `pressure` and `held`, live
  * through `host_updated`.

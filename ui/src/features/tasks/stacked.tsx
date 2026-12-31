@@ -2,7 +2,8 @@
  * "Stacked on", wherever it is said.
  *
  * A task that started on the branches of upstream tasks that had not finished
- * (spec 001, rule 10) says so with one pill, on the board card and in the
+ * (goal-and-task-lifecycle, "Start on the upstream branches") says so with one pill, on the board
+ * card and in the
  * panel header: the first upstream's title, and a count of the others. The
  * full list is in the pill's hint and in its accessible name. The panel
  * header's pill instead links each title to that task.

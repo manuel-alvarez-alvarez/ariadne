@@ -1,6 +1,7 @@
 /**
  * What a run did, in words, as the terminal console's run handle says it
- * (008, rule 42), and the segments of a turn that the daemon sent with none.
+ * (sessions-terminals-and-logs, "Content of a run handle"), and the segments of a turn that the
+ * daemon sent with none.
  *
  * - `runSummary` names the verbs of the run from the kinds of its calls:
  *   `Explored 3 files · 1 search` for reads and searches alone, else the

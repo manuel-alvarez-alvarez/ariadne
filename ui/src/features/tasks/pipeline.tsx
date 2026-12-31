@@ -51,7 +51,7 @@ const CLEAR_REM = 0.5
 /**
  * How the marks of a workflow of `count` steps stand: on one line, or for a
  * long one on several, so that up to 200 steps no mark is too small to see or
- * to point at (spec 015, rule 142).
+ * to point at (desktop-app, "Marks up to 200 steps").
  * `rem` is the most that one mark takes with its line.
  */
 function marksLayout(count: number) {

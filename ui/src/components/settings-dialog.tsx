@@ -1,6 +1,7 @@
 /**
  * What this window and its daemon let the user set, in named sections with one
- * pane each (spec 015, rule 81). The hosts the daemon is configured with live
+ * pane each (desktop-app, "One settings section at a time"). The hosts the daemon is configured
+ * with live
  * on the Hosts screen.
  *
  * Only the daemon URL waits for a save. The other settings are written the

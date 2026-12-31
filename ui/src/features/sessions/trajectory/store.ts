@@ -1,5 +1,5 @@
 /**
- * The state of the turn console: what the daemon's trajectory (040) says,
+ * The state of the turn console: what the daemon's trajectory (trajectory) says,
  * held as it says it.
  *
  * The daemon folds the events into turns and steps, so nothing here folds an
@@ -33,7 +33,7 @@ import type {
   TurnDto,
 } from "@/api"
 
-/** The lane of the session's own agent (040). A subagent's lane is its id. */
+/** The lane of the session's own agent (trajectory). A subagent's lane is its id. */
 const MAIN_LANE = "main"
 
 type SessionState = TrajectorySnapshotDto["session"]
@@ -261,7 +261,10 @@ export function queuePrompt(
   return { ...state, queued: [...state.queued, { id, text, after, now, attachments }], echoed }
 }
 
-/** The messages the user sent into a turn while it ran (021, rule 28), oldest first. */
+/**
+ * The messages the user sent into a turn while it ran (acp-runtime,
+ * "Input sent now during a turn"), oldest first.
+ */
 export function sentIntoTurn(turn: TurnDto) {
   const messages = new Map<string, Extract<StepDto, { type: "message" }>>()
   for (const step of [...turn.shown, ...turn.steps])

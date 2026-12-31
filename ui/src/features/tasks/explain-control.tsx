@@ -1,6 +1,6 @@
 /**
  * The one control of a change's explanation in the toolbar of the worktree
- * browser (044). It reads "Explain" while there is none, says that one runs,
+ * browser (explanations). It reads "Explain" while there is none, says that one runs,
  * and moves over the steps of one that is done. Its popover lists the steps,
  * or picks the model of the next explanation.
  */
