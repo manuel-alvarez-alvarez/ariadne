@@ -234,7 +234,7 @@ check_tauri() {
 # copy can differ from it. A run by hand validates the working copy, and so does
 # a main push, whose worktree is the outgoing commit.
 check_openspec() {
-    local sha tree path
+    local sha tree entry path
     if [ -n "$main_head" ] || [ "${#outgoing[@]}" = 0 ]; then
         githooks_run scripts/openspec.sh validate --all --strict
     fi
@@ -245,14 +245,19 @@ check_openspec() {
         # Two refs can push one commit.
         [ -d "$tree" ] && continue
         mkdir "$tree"
-        # Copy each committed file as it is. `git archive` and a checkout would
-        # both apply attributes, which can drop a file or change its text.
-        git ls-tree -r -z --name-only "$sha" -- openspec scripts/openspec.sh |
-            while IFS= read -r -d '' path; do
+        # Copy each committed file as it is, with its mode: a link stays a link,
+        # and only an executable file gets the bit. `git archive` and a checkout
+        # would both apply attributes, which can drop a file or change its text.
+        git ls-tree -r -z "$sha" -- openspec scripts/openspec.sh |
+            while IFS= read -r -d '' entry; do
+                path="${entry#*$'\t'}"
                 mkdir -p "$tree/$(dirname "$path")"
-                git cat-file blob "$sha:$path" > "$tree/$path"
+                case "$entry" in
+                    120000*) ln -s "$(git cat-file blob "$sha:$path")" "$tree/$path" ;;
+                    *) git cat-file blob "$sha:$path" > "$tree/$path" ;;
+                esac
+                case "$entry" in 100755*) chmod +x "$tree/$path" ;; esac
             done
-        chmod +x "$tree/scripts/openspec.sh"
         (cd "$tree" && githooks_run scripts/openspec.sh validate --all --strict)
     done
 }

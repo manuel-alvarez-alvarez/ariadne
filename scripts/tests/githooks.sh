@@ -512,6 +512,36 @@ case "$test_case" in
         printf 'refs/heads/topic %s refs/heads/topic %s\n' "$head" "$base" \
             | "$TEST_ROOT/repo/.githooks/pre-push" origin > "$TEST_ROOT/output" 2>&1
         ;;
+    openspec-mode)
+        # A commit that takes the executable bit off the script fails, as in CI,
+        # also when the working copy still has the bit.
+        setup_repo
+        base="$(git -C "$TEST_ROOT/repo" rev-parse HEAD)"
+        git -C "$TEST_ROOT/repo" update-index --chmod=-x scripts/openspec.sh
+        git -C "$TEST_ROOT/repo" commit -q -m "chore(scripts): drop the executable bit"
+        head="$(git -C "$TEST_ROOT/repo" rev-parse HEAD)"
+        [ -x "$TEST_ROOT/repo/scripts/openspec.sh" ]
+        if printf 'refs/heads/topic %s refs/heads/topic %s\n' "$head" "$base" \
+            | "$TEST_ROOT/repo/.githooks/pre-push" origin > "$TEST_ROOT/output" 2>&1; then
+            false
+        fi
+        grep -F 'Permission denied' "$TEST_ROOT/output"
+        grep -F 'FAILED: scripts/openspec.sh validate --all --strict' "$TEST_ROOT/output"
+        ;;
+    openspec-link)
+        # A spec that is a relative link inside openspec/ gives the linked text.
+        setup_repo
+        base="$(git -C "$TEST_ROOT/repo" rev-parse HEAD)"
+        printf 'linked text\n' > "$TEST_ROOT/repo/openspec/shared.md"
+        ln -sf ../../shared.md "$TEST_ROOT/repo/openspec/specs/seeded/spec.md"
+        git -C "$TEST_ROOT/repo" add -A
+        git -C "$TEST_ROOT/repo" commit -q -m "docs(specs): link a spec"
+        head="$(git -C "$TEST_ROOT/repo" rev-parse HEAD)"
+        printf '#!/bin/sh\ngrep -x "linked text" openspec/specs/seeded/spec.md\n' \
+            > "$TEST_ROOT/bin/npx"
+        printf 'refs/heads/topic %s refs/heads/topic %s\n' "$head" "$base" \
+            | "$TEST_ROOT/repo/.githooks/pre-push" origin > "$TEST_ROOT/output" 2>&1
+        ;;
     openspec-telemetry)
         # The wrapper turns the telemetry off, also where the caller has it on.
         # It needs npx alone: no openspec is on PATH.
