@@ -9,7 +9,7 @@ import { qk, type SessionRowDto } from "@/api"
 import type { TokenFigure } from "@/components/token-figure"
 import { dispatchDomainEvent, invalidateEverything } from "@/events/dispatch"
 import { useSettingsStore } from "@/stores/settings"
-import { aSession, aSessionPage, aTask, aTokenUsage } from "@/test/fixtures"
+import { aSession, aSessionList, aSessionPage, aTask, aTokenUsage } from "@/test/fixtures"
 import { daemonFetch, errorResponse, jsonResponse, renderScreen } from "@/test/harness"
 import { TestPageHeader } from "@/test/page-header"
 import { openRowMenu } from "@/test/row-menu"
@@ -275,15 +275,17 @@ it("stops after three more pages that show nothing, and reads on when the reader
 })
 
 it("reads one page after a gap in the stream, whatever was loaded before it", async () => {
-  const user = userEvent.setup({ delay: null })
   const sessions = manySessions(200)
   const asked = stubSessions((query) => pageOf(sessions, query))
-  const { queryClient } = renderScreen(<SessionsPage />, { route: "/sessions" })
-  for (const shown of [100, 150]) {
-    await user.click(await screen.findByRole("button", { name: "Load more sessions" }))
-    await screen.findByText(`${shown} of 200 sessions`)
-  }
-  asked.length = 0
+  // Three short pages: each row that jsdom draws costs time.
+  const pages = [0, 5, 10].map((start) => sessions.slice(start, start + 5))
+  const { queryClient } = renderScreen(<SessionsPage />, {
+    route: "/sessions",
+    seed: (client) =>
+      client.setQueryData(qk.sessions.pages("local", {}), aSessionList(200, ...pages)),
+  })
+  await screen.findByText("15 of 200 sessions")
+  expect(asked).toHaveLength(0)
 
   act(() => invalidateEverything(queryClient, "local"))
 

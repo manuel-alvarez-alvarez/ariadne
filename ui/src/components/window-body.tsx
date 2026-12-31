@@ -30,6 +30,12 @@ const FIRST = 50
 
 type Blocks<T> = readonly (readonly T[])[]
 
+/** A row, and the block that held it when it was last seen. */
+interface KeptRow<T> {
+  key: string
+  block: readonly T[]
+}
+
 /** Each block with the place of its first row. */
 function* placed<T>(blocks: Blocks<T>): Generator<[block: readonly T[], from: number]> {
   let from = 0
@@ -122,8 +128,9 @@ export function WindowBody<T>({
   const heights = useRef<Heights<T>>(null)
   heights.current ??= new Heights(rowKey)
   const height = heights.current
-  const rowOf = useRef(new WeakMap<Element, { key: string; index: number }>())
-  const focused = useRef<{ key: string; index: number } | null>(null)
+  const rowOf = useRef(new WeakMap<Element, KeptRow<T>>())
+  const focused = useRef<KeptRow<T> | null>(null)
+  const drawnBlocks = useRef<ReadonlySet<readonly T[]>>(new Set())
   const [, redraw] = useReducer((count: number) => count + 1, 0)
 
   const count = blocks.reduce((sum, block) => sum + block.length, 0)
@@ -160,13 +167,14 @@ export function WindowBody<T>({
       if (!here) break
       const drawn = node.getBoundingClientRect().height
       if (drawn > 0) seen.push({ ...here, height: drawn })
-      rowOf.current.set(node, { key: height.key(here.row), index })
+      rowOf.current.set(node, { key: height.key(here.row), block: here.block })
       // A screen reader counts by these, since most rows are not there. The
       // heading is the first row.
       node.ariaRowIndex = String(index + 2)
       index += 1
     }
     height.measured(seen)
+    drawnBlocks.current = new Set(blocks)
     const table = body.current?.closest("table")
     if (table) table.ariaRowCount = String(count + 1)
     latestPlace.current()
@@ -202,9 +210,10 @@ export function WindowBody<T>({
     drawn.push(<Fragment key={`row ${height.key(row)}`}>{renderRow(row)}</Fragment>)
     from = index + 1
   }
-  if (focused.current) focused.current = find(blocks, height, focused.current)
+  const found = focused.current && find(blocks, height, focused.current, drawnBlocks.current)
+  focused.current = found && { key: found.key, block: found.block }
   const { start, end } = range.current
-  const kept = focused.current?.index ?? -1
+  const kept = found?.index ?? -1
   if (kept >= 0 && kept < start) drawRow(kept)
   for (let index = start; index < Math.min(end, count); index += 1) drawRow(index)
   if (kept >= end) drawRow(kept)
@@ -263,21 +272,20 @@ function rowAt<T>(blocks: Blocks<T>, height: Heights<T>, y: number): number {
 }
 
 /**
- * Where a row is now. An event moves a row by one place or to the top, so the
- * search starts at both, and goes through every row only for one that left.
+ * Where a row is now, or `null` where it left. It is in the block that held it,
+ * or that block changed: then it is in a block that was not drawn before, or in
+ * none. So the blocks that stayed the same are not gone through.
  */
 function find<T>(
   blocks: Blocks<T>,
   height: Heights<T>,
-  { key, index }: { key: string; index: number },
-): { key: string; index: number } | null {
-  for (const near of [index, index + 1, index - 1, 0]) {
-    const row = near < 0 ? undefined : cursor(blocks)(near)?.row
-    if (row && height.key(row) === key) return { key, index: near }
-  }
+  kept: KeptRow<T>,
+  drawn: ReadonlySet<readonly T[]>,
+): (KeptRow<T> & { index: number }) | null {
   for (const [block, from] of placed(blocks)) {
-    const at = block.findIndex((row) => height.key(row) === key)
-    if (at >= 0) return { key, index: from + at }
+    if (block !== kept.block && drawn.has(block)) continue
+    const at = block.findIndex((row) => height.key(row) === kept.key)
+    if (at >= 0) return { key: kept.key, block, index: from + at }
   }
   return null
 }

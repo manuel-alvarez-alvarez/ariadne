@@ -52,7 +52,7 @@ export function sortRows(
 
 /**
  * The rows after an event, from those before it. `null` where the sources differ
- * in more than some rows of their pages: a page landed, or a host came or went.
+ * in more rows than an event moves: a full page landed, or a host came or went.
  */
 export function moveRows(
   before: RowBlocks,
@@ -65,15 +65,14 @@ export function moveRows(
   const come: ListedSession[] = []
   for (const [index, { host, pages }] of to.entries()) {
     const old = from[index]
-    if (old?.host !== host || old.pages.length !== pages.length) return null
-    for (const [at, page] of pages.entries()) {
-      const was = old.pages[at] ?? []
-      if (was === page) continue
-      const has = new Set(page)
-      const had = new Set(was)
-      for (const session of was) if (!has.has(session)) gone.push({ session, host })
-      for (const session of page) if (!had.has(session)) come.push({ session, host })
-    }
+    if (old?.host !== host) return null
+    // A patch can split a page or join two, so they are matched by what they are.
+    const were = new Set(old.pages)
+    const are = new Set(pages)
+    const had = new Set(old.pages.filter((page) => !are.has(page)).flat())
+    const has = new Set(pages.filter((page) => !were.has(page)).flat())
+    for (const session of had) if (!has.has(session)) gone.push({ session, host })
+    for (const session of has) if (!had.has(session)) come.push({ session, host })
   }
   if (gone.length + come.length > SIZE) return null
 
@@ -85,7 +84,9 @@ export function moveRows(
     const next = block.filter(({ session }) => session !== row.session)
     // The order did not find it, so the rows are not what `from` says.
     if (next.length !== block.length - 1) return null
-    blocks.splice(at, 1, ...(next.length > 0 ? [next] : []))
+    const after = blocks[at + 1]
+    if (after && next.length + after.length <= SIZE) blocks.splice(at, 2, [...next, ...after])
+    else blocks.splice(at, 1, ...(next.length > 0 ? [next] : []))
     count -= 1
   }
   for (const row of come.filter(keep)) {

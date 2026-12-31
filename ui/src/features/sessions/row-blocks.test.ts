@@ -93,13 +93,38 @@ it("adds the first row of an empty list, and takes out the last one", () => {
   expect(added && moveRows(added, one, empty, everyRow)).toEqual({ blocks: [], count: 0 })
 })
 
-it("asks for a new sort when a page landed or a host went", () => {
+it("finds the one row that moved when its page was split or joined to another", () => {
+  const from = twoHosts()
+  const before = sortRows(from, everyRow)
+  const [local, box] = from
+  const [first = [], second = [], ...rest] = local?.pages ?? []
+  if (!local || !box) throw new Error("no hosts")
+  const next = session("local-0", 5)
+  const row = [next, ...first.slice(1)]
+  const split = [row.slice(0, 20), row.slice(20), second, ...rest]
+  const joined = [[...row, ...second], ...rest]
+
+  for (const pages of [split, joined]) {
+    const to = [{ ...local, pages }, box]
+    const after = moveRows(before, from, to, everyRow)
+    expect(after && rowsOf(after)).toEqual(rowsOf(sortRows(to, everyRow)))
+    expect(after?.blocks.filter((block) => !before.blocks.includes(block))).toHaveLength(1)
+  }
+})
+
+it("asks for a new sort when a full page landed or a host went", () => {
   const from = twoHosts()
   const before = sortRows(from, everyRow)
   const [local, box] = from
   if (!local || !box) throw new Error("no hosts")
 
   expect(moveRows(before, from, [local], everyRow)).toBeNull()
-  const landed = { ...box, pages: [...box.pages, [session("late", -900)]] }
+  const landed = {
+    ...box,
+    pages: [
+      ...box.pages,
+      Array.from({ length: 51 }, (_, index) => session(`late-${index}`, -900 - index)),
+    ],
+  }
   expect(moveRows(before, from, [local, landed], everyRow)).toBeNull()
 })

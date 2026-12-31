@@ -1104,6 +1104,37 @@ describe("session events", () => {
       expect(after?.pages.filter((page, index) => page !== before?.pages[index])).toHaveLength(3)
     })
 
+    it("keeps each page short while events move every session to the top", () => {
+      const at = (minute: number) =>
+        new Date(Date.UTC(2026, 10, 10) + minute * 60_000).toISOString()
+      const rows = Array.from({ length: 1_000 }, (_, index) =>
+        aSession({ id: `s${index}`, last_activity_at: at(-index) }),
+      )
+      const list = aSessionList(
+        2_000,
+        ...Array.from({ length: 20 }, (_, page) => rows.slice(page * 50, page * 50 + 50)),
+      )
+      const queryClient = client({}, list)
+
+      // From the last one up, but for the last page: the next page starts after it.
+      for (let index = 949; index >= 0; index -= 1)
+        dispatch(
+          queryClient,
+          update(aSession({ id: `s${index}`, last_activity_at: at(950 - index) })),
+        )
+
+      const after = queryClient.getQueryData<SessionPages>(qk.sessions.pages("local", {}))
+      const { pages = [], pageParams } = after ?? {}
+      expect(pages.flatMap(({ sessions }) => sessions.map(({ id }) => id))).toEqual(
+        rows.map(({ id }) => id),
+      )
+      expect(Math.max(...pages.map(({ sessions }) => sessions.length))).toBeLessThanOrEqual(100)
+      expect(pages.length).toBeLessThan(30)
+      expect(pages.at(-1)).toMatchObject({ next_cursor: "after-19", total: 2_000 })
+      expect(pages.at(-1)?.end).toEqual(list.pages.at(-1)?.end)
+      expect(pageParams).toEqual(list.pageParams)
+    })
+
     const RUNNING = { status: "running" } as const
     const created: DomainEvent = { event: "session_created", data: row("new", 24) }
     const active = update(row("b", 22))
@@ -1184,13 +1215,9 @@ describe("session events", () => {
       answers[1]?.({ ...second, next_cursor: null, end: null, total: 5 })
       await next
 
-      expect(shown(queryClient)).toEqual({
-        pages: [
-          ["new", "b", "a"],
-          ["c", "d"],
-        ],
-        total: 5,
-      })
+      const { pages, total } = shown(queryClient)
+      expect(pages?.flat()).toEqual(["new", "b", "a", "c", "d"])
+      expect(total).toBe(5)
       expect(queryFn).toHaveBeenCalledTimes(2)
       expect(observer.getCurrentResult().isFetching).toBe(false)
       stop()

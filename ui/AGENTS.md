@@ -620,6 +620,8 @@ cached sessions lists" and the requirements after it):
 - A list in a read takes the events after the read ends (`afterSessionRead`).
   Never start a read for an event: with agents at work it would not end.
   `totalAfterRead` says which total holds then.
+- A patch splits a page of more than 100 rows and joins a short one to the next.
+  `pages` is not what was read: count `pageParams` for that.
 - `heldRow` finds a row of a cached list by an index, and the order finds its place.
   Do not go through a list for each event.
 - An action on a session writes its answer with `cacheSession`, not `cacheRow`: a

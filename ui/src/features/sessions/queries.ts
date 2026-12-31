@@ -216,10 +216,12 @@ export function useSessionPages(
   /** Which sessions to show of those that the daemons list. Keep it one function. */
   shows: (session: SessionRowDto) => boolean = everySession,
 ) {
-  const { names, results, pages } = useHostPages(hosts, JSON.stringify(filters), (host) =>
+  const { names, results } = useHostPages(hosts, JSON.stringify(filters), (host) =>
     sessionPagesQueryOptions(host, filters),
   )
   const { attention } = filters
+  // The pages that were read: a patch can split one or join two.
+  const pages = results.reduce((sum, { data }) => sum + (data?.pageParams.length ?? 0), 0)
   // One host alone has no row past its own end.
   const ends = JSON.stringify(
     results.length < 2

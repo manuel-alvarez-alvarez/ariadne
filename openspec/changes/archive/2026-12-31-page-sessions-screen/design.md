@@ -51,6 +51,12 @@ the number of sessions.
   event, cost 15 ms more at 5,000 loaded sessions than at 50. Blocks of at most 100
   rows stay the same objects while their rows do, so an event costs the one or two
   blocks that it changes, in the merge of the hosts and in the heights of the window.
+  A focused row that left can only have been in a block that changed, so the search
+  for it skips the others.
+- **Cached pages that split and join.** Events move rows to the first page, which
+  would come to hold every loaded session. A page of more than 100 rows is cut in
+  two, and a short one joins the next. `pageParams` stays as it was read, so it says
+  how many pages the app read.
 - **A kill is written as an event.** To change only the status in the caches, and the
   lists later, lost what the session was before. Then no list could tell whether its
   total had the session.

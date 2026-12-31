@@ -28358,6 +28358,16 @@ of loaded sessions.
 - **THEN** the app looks at about as many sessions for the second table as for the
   first one
 
+#### Scenario: Sessions that moved to the top before
+- **GIVEN** the two tables, after events moved nearly every session to the top
+- **WHEN** one more `session_updated` moves a session
+- **THEN** the work is about the same for both tables
+
+#### Scenario: A focused session that leaves the list
+- **GIVEN** the two tables under the status `running`, with the focus on a row
+- **WHEN** a `session_updated` ends the session of that row
+- **THEN** the work is about the same for both tables
+
 ### Requirement: Focused row outside the view
 The Sessions table SHALL keep the row that last had the focus mounted, wherever
 the reader scrolls.

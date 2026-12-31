@@ -11,7 +11,7 @@ import { MemoryRouter } from "react-router-dom"
 import { expect, it } from "vitest"
 import { userEvent as realInput } from "vitest/browser"
 
-import { createQueryClient, qk } from "@/api"
+import { createQueryClient, qk, type SessionRowDto } from "@/api"
 import { DetailPanels } from "@/components/detail-panels"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { dispatchDomainEvent } from "@/events/dispatch"
@@ -204,29 +204,35 @@ it("mounts the rows near the window alone, and keeps the row that has the focus"
 it("does the same work for an event with 1,000 and with 5,000 loaded sessions", async () => {
   daemonFetch.mockImplementation(async () => Response.json([]))
   const at = (minute: number) => new Date(Date.UTC(2026, 10, 10) + minute * 60_000).toISOString()
-  /** How often an event makes the app look at the id of a session. */
-  const work = async (loaded: number) => {
-    let reads = 0
-    const rows = Array.from({ length: loaded }, (_, index) => {
-      const id = `s${index}`
-      const row = { ...SESSION, title: `Session ${index}`, last_activity_at: at(-index) }
-      return Object.defineProperty(row, "id", {
-        enumerable: true,
-        get: () => {
-          reads += 1
-          return id
-        },
-      })
+  let reads = 0
+  const session = (index: number, minute: number): SessionRowDto => ({
+    ...SESSION,
+    id: `s${index}`,
+    title: `Session ${index}`,
+    last_activity_at: at(minute),
+  })
+  /** The same session, which counts how often the app looks at its id. */
+  const counted = ({ id, ...row }: SessionRowDto) =>
+    Object.defineProperty({ ...row, id }, "id", {
+      enumerable: true,
+      get: () => {
+        reads += 1
+        return id
+      },
     })
+  const firstRow = () => document.querySelector<HTMLElement>("tr[data-table-row]")
+  const work = async (loaded: number) => {
+    const rows = Array.from({ length: loaded }, (_, index) => counted(session(index, -index)))
     const pages = Array.from({ length: loaded / 50 }, (_, page) =>
       rows.slice(page * 50, page * 50 + 50),
     )
     const client = createQueryClient()
-    client.setQueryData(qk.sessions.pages("local", {}), aSessionList(10_000, ...pages))
+    const key = qk.sessions.pages("local", { status: "running" })
+    client.setQueryData(key, aSessionList(10_000, ...pages))
     const { unmount } = render(
       <QueryClientProvider client={client}>
         <TooltipProvider delay={0}>
-          <MemoryRouter initialEntries={["/sessions"]}>
+          <MemoryRouter initialEntries={["/sessions?status=running"]}>
             <main style={{ height: "500px", overflowY: "auto" }}>
               <SessionsPage />
             </main>
@@ -235,26 +241,35 @@ it("does the same work for an event with 1,000 and with 5,000 loaded sessions", 
       </QueryClientProvider>,
     )
     await screen.findByText(`${loaded} of 10000 sessions`)
-    const move = async (index: number, minute: number) => {
-      dispatchDomainEvent(client, "local", {
-        event: "session_updated",
-        data: { ...SESSION, id: `s${index}`, last_activity_at: at(minute) },
-      })
-      await expect
-        .poll(() => document.querySelector("tr[data-table-row]")?.getAttribute("aria-label"))
-        .toBe(`Session ${index}`)
+    const send = (row: SessionRowDto) =>
+      dispatchDomainEvent(client, "local", { event: "session_updated", data: row })
+    const topIs = (index: number) =>
+      expect.poll(() => firstRow()?.getAttribute("aria-label")).toBe(`Session ${index}`)
+    /** The reads of one event, until the table begins with the session `top`. */
+    const cost = async (row: SessionRowDto, top: number) => {
+      reads = 0
+      send(row)
+      await topIs(top)
       await frames()
+      return reads
     }
-    await move(700, 1)
-    reads = 0
-    await move(300, 2)
+
+    // The first event after a read goes through the list once.
+    await cost(session(200, loaded + 1), 200)
+
+    const move = await cost(session(300, loaded + 2), 300)
+    firstRow()?.focus()
+    const leave = await cost({ ...session(300, loaded + 2), status: "exited" }, 200)
     unmount()
-    return reads
+    return { move, leave }
   }
 
   const few = await work(1_000)
-  expect(few).toBeGreaterThan(0)
-  expect(await work(5_000)).toBeLessThan(few * 1.2)
+  const many = await work(5_000)
+  expect(few.move).toBeGreaterThan(0)
+  expect(few.leave).toBeGreaterThan(0)
+  expect(many.move).toBeLessThan(few.move * 1.2)
+  expect(many.leave).toBeLessThan(few.leave * 1.2)
 })
 
 /** The menu moves focus in an animation frame, which a busy WebKit can delay past the default second. */

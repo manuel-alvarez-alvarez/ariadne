@@ -43,7 +43,12 @@ export interface SessionRowPage {
   end: SessionOrder | null
 }
 
-/** The cached pages of one sessions list. */
+/**
+ * The cached pages of one sessions list. Events move rows to the first page, so
+ * a patch splits a page that grew and joins one that shrank to the next
+ * ({@link patchSessionPages}). `pageParams` has one entry for each page that was
+ * read, whatever became of its rows.
+ */
 export type SessionPages = InfiniteData<SessionRowPage, string | null>
 
 /** An RFC 3339 time, compared to the nanosecond: the daemon keeps that much. */
@@ -194,8 +199,9 @@ export function totalAfterRead(
  * out where `belongs` says that the filters no longer hold it. A session whose
  * place is past the loaded pages is left to the page that holds it.
  *
- * The order says which page has a row, so only the pages that change are copied.
- * Every row but the changed one stays the same object, and is not drawn again.
+ * The order says which page has a row, so only the pages that change are copied,
+ * and none gets longer than {@link MOST_ROWS}. Every row but the changed one stays
+ * the same object, and is not drawn again.
  */
 export function patchSessionPages(
   list: SessionPages,
@@ -218,14 +224,42 @@ export function patchSessionPages(
       ? guess
       : pages.findIndex((page) => page.sessions.includes(held))
     replace(at, ({ sessions }) => ({ sessions: exchangeRow(sessions, held, undefined) }))
+    joinNext(pages, at)
   }
   if (loaded) {
-    replace(pageOf(pages, session), ({ sessions }) => ({
-      sessions: exchangeRow(sessions, undefined, session),
-    }))
+    const at = pageOf(pages, session)
+    replace(at, ({ sessions }) => ({ sessions: exchangeRow(sessions, undefined, session) }))
+    split(pages, at)
   }
   replace(pages.length - 1, () => ({ total }))
   return keepIndex(list, { ...list, pages }, session.id, loaded ? session : undefined)
+}
+
+/** The most rows that a page keeps, and what a page has at most after a join. */
+const MOST_ROWS = 100
+const JOINED_ROWS = MOST_ROWS / 2
+
+/** Cut a page that grew too long in two. The last part starts the next page. */
+function split(pages: SessionRowPage[], at: number): void {
+  const page = pages[at]
+  if (!page || page.sessions.length <= MOST_ROWS) return
+  const { sessions } = page
+  pages.splice(
+    at,
+    1,
+    { ...page, sessions: sessions.slice(0, JOINED_ROWS) },
+    { ...page, sessions: sessions.slice(JOINED_ROWS) },
+  )
+}
+
+/** Put a page that got short in front of the next one, which says what follows. */
+function joinNext(pages: SessionRowPage[], at: number): void {
+  const page = pages[at]
+  const next = pages[at + 1]
+  if (!page || !next) return
+  const count = page.sessions.length
+  if (count > 0 && count + next.sessions.length > JOINED_ROWS) return
+  pages.splice(at, 2, { ...next, sessions: [...page.sessions, ...next.sessions] })
 }
 
 /** The page where the order puts a session: the first one that ends at it or after it. */
