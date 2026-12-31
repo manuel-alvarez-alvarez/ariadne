@@ -8,7 +8,7 @@ import { describe, expect, it } from "vitest"
 /**
  * Every panel kind (stat, gauge, pie, bar, table, time series) formats its
  * numbers through this one function, so this is the one seam that keeps a
- * NaN query result (036, an empty range over a 0/0 division or an
+ * NaN query result (dashboards: an empty range over a 0/0 division or an
  * empty-histogram quantile) from reaching the screen as the literal string
  * "NaN" rather than Perses's own empty state. `patches/` carries the fix,
  * since the function itself ships in `@perses-dev/components`.

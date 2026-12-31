@@ -1,6 +1,7 @@
 /**
- * One turn of the transcript, in the blocks of the terminal console (008,
- * rules 41, 42, 55, 56 and 59):
+ * One turn of the transcript, in the blocks of the terminal console (sessions-terminals-and-logs,
+ * "Start time on a turn divider", "Content of a run handle", "Notice rows of a
+ * turn", "Permission mark on a call row", "Tool step row"):
  *
  * - a divider with the start of the turn as `HH:MM`, its duration once it
  *   ended, and how it ended where it did not end well, a refusal or a limit
@@ -594,7 +595,8 @@ function RunView({
       segments,
     ),
   )
-  // An answered permission is a mark on the row of its call, and no row of its own (rule 56).
+  // An answered permission is a mark on the row of its call, and no row of its own
+  // (sessions-terminals-and-logs, "Permission mark on a call row").
   const calls = new Set(
     merged.flatMap((step) => (step.type === "tool_call" ? [step.tool_call_id] : [])),
   )

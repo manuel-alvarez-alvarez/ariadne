@@ -1,7 +1,8 @@
 /**
- * What a host's load reads as (spec 015, "Host load"): the one worst level, the
+ * What a host's load reads as (desktop-app, "Source of the load and the hold of a host"): the one
+ * worst level, the
  * percent each meter fills to, and the words of the summary line. The daemon
- * measures and judges (037); this only presents `HostDto.stats`, `pressure` and
+ * measures and judges (hosts); this only presents `HostDto.stats`, `pressure` and
  * `held`.
  */
 

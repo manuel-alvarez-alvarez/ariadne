@@ -1,7 +1,7 @@
 // @vitest-environment node
 
 /**
- * The totals of the shipped dashboard (036, rule 9), through the installed
+ * The totals of the shipped dashboard (dashboards, "Query of a range total"), through the installed
  * Prometheus query plugin. `daemon` stands for the daemon's two query routes:
  * it counts the events of the window that `[range] @ end()` names.
  */

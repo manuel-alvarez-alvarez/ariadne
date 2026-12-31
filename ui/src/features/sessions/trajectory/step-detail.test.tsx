@@ -94,7 +94,7 @@ beforeEach(() => {
     const given = subagent ? laneTurns[subagent] : undefined
     if (url.pathname.endsWith("/trajectory") && given) return Response.json(aSnapshot(given))
     if (url.pathname.endsWith("/trajectory") && subagent) {
-      // The route's envelope (040): the header of the main turn, its lane,
+      // The route's envelope (trajectory): the header of the main turn, its lane,
       // prompt, answer and attention, around the steps and segments of the lane.
       const steps = subagentSteps[subagent] ?? []
       const turn = aTurn({

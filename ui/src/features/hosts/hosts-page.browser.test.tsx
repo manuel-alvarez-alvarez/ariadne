@@ -1,5 +1,5 @@
 /**
- * The Hosts table in real layout, in Chromium and WebKit (spec 015, rule 52):
+ * The Hosts table in real layout, in Chromium and WebKit (desktop-app, "Hosts screen"):
  * what jsdom cannot lay out. The wide columns fit with the longest values. Below
  * 60rem each row stacks its cells, with a word before each pill, the meters and
  * the daemon facts, and nothing scrolled or cut. Every row action takes a click.
@@ -19,7 +19,9 @@ import { HostsPage } from "./hosts-page"
 
 /** The narrowest window (900px) less the open sidebar and the screen's padding. */
 const NARROWEST_WINDOW = 900 - 12 * 16 - 2 * 16
-/** The narrowest board (015 rule 2): the screen beside a pinned pane. */
+/**
+ * The narrowest board (desktop-app, "Narrowest board of the app"): the screen beside a pinned pane.
+ */
 const NARROWEST_BOARD = 33.9 * 16
 /** The widest table that still folds is under 60rem; from here the columns lie side by side. */
 const THRESHOLD = 60 * 16

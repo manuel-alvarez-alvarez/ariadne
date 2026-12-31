@@ -1,6 +1,7 @@
 /**
  * The tabs of the transcript region with real layout, in Chromium and WebKit
- * (spec 015, rule 89b): a place for each tab, the follow of a tab at its end,
+ * (desktop-app, "Tabs of the transcript region"): a place for each tab, the follow of a tab at its
+ * end,
  * `New output` in a held tab, and the input that sends to the session from a
  * tab (`@/test/browser-console`).
  */
@@ -38,7 +39,7 @@ function laneBox(): HTMLElement {
 }
 
 /**
- * The lane of a subagent as the route answers `?subagent=<id>` (040): each
+ * The lane of a subagent as the route answers `?subagent=<id>` (trajectory): each
  * turn is the header of the main turn around the steps of the lane, here one
  * message of the lane with the turn's answer.
  */

@@ -2,7 +2,8 @@
  * The one source of datasources this app needs: no project scoping, no
  * datasource CRUD of its own — just the daemon's own Prometheus and Loki
  * APIs, each a single global datasource with a `directUrl` of the daemon
- * origin it was opened with (rule 2: the daemon serves `/api/v1/*` and
+ * origin it was opened with (desktop-app, "Datasources of the dashboard page": the daemon serves
+ * `/api/v1/*` and
  * `/loki/api/v1/*` at its own root).
  */
 
@@ -27,7 +28,9 @@ function globalDatasource(name: string, kind: string, directUrl: string): Global
 /**
  * The app's one `DatasourceApi`: two global datasources, nothing
  * project-scoped. Both query `/v1/hosts/{host}/` of the daemon it was opened
- * with (037, rules 16 to 19): a host name, or `all` for every host at once.
+ * with (hosts, "Query routes under a host",
+ * "Forward of a query to a host", "Shape of an all answer", "Skip of a failed host"): a host name,
+ * or `all` for every host at once.
  */
 export function createDatasourceApi(daemonUrl: string, host = "local"): DatasourceApi {
   const directUrl = `${daemonUrl}/v1/hosts/${encodeURIComponent(host)}`

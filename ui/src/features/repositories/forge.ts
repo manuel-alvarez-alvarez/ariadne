@@ -1,5 +1,5 @@
 /**
- * The forge a repository's remote is on (spec 025), as the repositories screen
+ * The forge a repository's remote is on (forge-integration), as the repositories screen
  * reads it and as its form writes it back.
  *
  * The daemon detects the forge itself, off the checkout's `origin`; what the

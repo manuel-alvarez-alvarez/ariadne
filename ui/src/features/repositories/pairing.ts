@@ -3,7 +3,7 @@
  *
  * A repository's id is its daemon's own, so a pick made on one host names
  * nothing on the next. What the hosts share is the forge repository, and this
- * is the daemon's own rule over it (spec 037, rule 26): one on the same base
+ * is the daemon's own rule over it (hosts, "Forge repository match"): one on the same base
  * branch first, else the first one left, each checkout once. A repository with
  * no forge has no match on another host.
  */

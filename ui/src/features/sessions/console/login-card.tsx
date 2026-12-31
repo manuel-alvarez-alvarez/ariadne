@@ -1,6 +1,6 @@
 /**
- * The login card of a session whose agent waits for a login (spec 015 rule
- * 137): the methods the agent offers, a retry, and why the last try failed.
+ * The login card of a session whose agent waits for a login (desktop-app,
+ * "Login card of the console"): the methods the agent offers, a retry, and why the last try failed.
  *
  * An agent method is a request to the daemon. A terminal method is the user's
  * to run on the session's host, so the card shows its command and runs

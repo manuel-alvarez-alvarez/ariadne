@@ -1,6 +1,7 @@
 /**
  * The live request: the one pending permission or open question that takes
- * the answer keys (008, rules 38 and 48).
+ * the answer keys (sessions-terminals-and-logs,
+ * "One question for each form step", "Permission picker under its call").
  *
  * The oldest pending permission is live by default, and with none the oldest
  * open question. A click on an open question, or on the call or an option of
@@ -93,7 +94,10 @@ export interface Requests {
   drafts: Map<string, FormDraft>
   /** Make a request live. */
   select: (key: RequestKey) => void
-  /** A click on an option of a pending permission (rule 48). */
+  /**
+   * A click on an option of a pending permission (sessions-terminals-and-logs,
+   * "Permission picker under its call").
+   */
   choose: (step: PermissionStep, index: number) => void
   /** The reader sent an answer to a question: the view follows the end again. */
   answered: () => void

@@ -1,6 +1,6 @@
 /**
  * Every plugin kind the dashboard opens with: the two datasources, the nine
- * panel types, and the two variable kinds (rule 1). Each package ships its
+ * panel types, and the two variable kinds. Each package ships its
  * own `getPluginModule()`, read off its `package.json`'s `perses.plugins`
  * manifest; `dynamicImportPluginLoader` is what `PluginRegistry` expects in
  * return, and is the one the task names, over a loader of our own.
@@ -47,7 +47,8 @@ function plugin(module: PluginModule): DynamicImportPlugin {
   return { resource, importPlugin: () => Promise.resolve(keyed) }
 }
 
-// The Prometheus query, with a bar for each local period where a query asks (036, rule 17).
+// The Prometheus query, with a bar for each local period where a query asks (dashboards,
+// "Bar of each calendar period").
 const prometheus = {
   ...prometheusPlugin,
   PrometheusTimeSeriesQuery: withCalendarPeriods(prometheusPlugin.PrometheusTimeSeriesQuery),

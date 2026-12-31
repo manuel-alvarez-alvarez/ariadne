@@ -57,7 +57,10 @@ export function taskActivity(task: TaskRowDto, lastActivityAt?: string | null): 
     : task.updated_at
 }
 
-/** Whether a row names its host: where the screen shows hosts (rule 74), and for an unknown one. */
+/**
+ * Whether a row names its host: where the screen shows hosts (desktop-app,
+ * "Host on a row under All hosts"), and for an unknown one.
+ */
 export function rowNamesHost(task: TaskRowDto, showHost: boolean): boolean {
   return showHost || task.host === UNKNOWN_HOST
 }

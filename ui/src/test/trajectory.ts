@@ -1,6 +1,6 @@
 /**
  * Trajectory DTOs for the turn console's tests, as the daemon sends them
- * (040): a turn, its steps, a snapshot and an update.
+ * (trajectory): a turn, its steps, a snapshot and an update.
  */
 
 import type { StepDto, TrajectorySnapshotDto, TrajectoryUpdateDto, TurnDto } from "@/api"

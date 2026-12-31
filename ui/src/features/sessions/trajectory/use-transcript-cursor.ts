@@ -1,5 +1,6 @@
 /**
- * The cursor of the transcript zone (008, rules 45 and 52): which item the
+ * The cursor of the transcript zone (sessions-terminals-and-logs,
+ * "Cursor keys of the transcript", "Raw view of a call"): which item the
  * keys act on, and what they do to it. It is the key of one item, drawn as
  * `data-cursor` on that item, and it works on the items of the tab that shows.
  *
@@ -111,7 +112,8 @@ export function useTranscriptCursor({
 
   /**
    * Show an item in view, with the least move: an item in view stays. A
-   * cursor move stops the follow, as any reveal does (spec 015, rule 96b).
+   * cursor move stops the follow, as any reveal does (desktop-app,
+   * "Cursor move stops the follow").
    */
   const show = useCallback((key: string) => {
     latest.current.scroll().reveal(`data-item=${key}`, { near: true })

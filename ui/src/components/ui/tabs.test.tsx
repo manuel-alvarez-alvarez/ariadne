@@ -1,11 +1,11 @@
 // @vitest-environment jsdom
 
 /**
- * What a tab shows (spec 015, rule 110): its icon before its word, one icon per
+ * What a tab shows (desktop-app, "Icon of a tab"): its icon before its word, one icon per
  * concept across the app, the sidebar's own icon where the sidebar has the
  * concept, and the word as the accessible name and the tooltip. jsdom has no
  * layout, so the width at which the word leaves the layout is proved in a
- * browser probe (spec 015, rule 110).
+ * browser probe (desktop-app, "Tab in a narrow pane").
  */
 
 import { render, screen, waitFor, within } from "@testing-library/react"

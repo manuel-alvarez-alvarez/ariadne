@@ -1,7 +1,9 @@
 /**
- * The transcript cursor of the terminal console (008, rule 45) over the
+ * The transcript cursor of the terminal console (sessions-terminals-and-logs,
+ * "Cursor keys of the transcript") over the
  * items of the DOM. Each block that the cursor selects has one stable key,
- * its `data-item` (015, rule 89f), so the cursor is a key: it stays on its
+ * its `data-item` (desktop-app, "Key of each transcript item"), so the cursor is a key: it stays on
+ * its
  * item while the stream changes the items, and goes to the nearest drawn item
  * when its item is gone, first the item above it.
  */

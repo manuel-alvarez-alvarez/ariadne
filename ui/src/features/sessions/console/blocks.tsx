@@ -1,6 +1,7 @@
 /**
  * The message blocks of the transcript, in the design of the terminal console
- * (008, rule 41). Each message shows whole as Markdown, and its first column
+ * (sessions-terminals-and-logs,
+ * "Start time on a turn divider"). Each message shows whole as Markdown, and its first column
  * says who speaks:
  *
  * - a typed prompt (User) has a bar down its left edge in the accent colour,
@@ -11,7 +12,7 @@
  * - an open question has the head `◇ Question` in the warning colour.
  *
  * All bodies share one indent, and prose wraps at 100 characters at most
- * (rule 65). A prompt longer than 12 lines shows its first 8 and a row
+ * ("Width of message prose"). A prompt longer than 12 lines shows its first 8 and a row
  * `… N more lines`, which shows it whole.
  */
 

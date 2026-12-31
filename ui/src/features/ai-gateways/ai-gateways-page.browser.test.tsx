@@ -10,7 +10,10 @@ import { frames } from "@/test/browser-frames"
 import { daemonFetch } from "@/test/browser-setup"
 import { AiGatewaysPage } from "./ai-gateways-page"
 
-/** The overview beside a pinned pane at the narrowest window (015 rule 2). */
+/**
+ * The overview beside a pinned pane at the narrowest window (desktop-app,
+ * "Width limit of the pinned inspector").
+ */
 const NARROWEST = 33.9 * 16
 /**
  * The frame whose table is 60rem wide, inside the 1px border of its section:

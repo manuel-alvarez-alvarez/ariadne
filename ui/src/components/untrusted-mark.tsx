@@ -3,7 +3,10 @@ import type { ReactNode } from "react"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { cn } from "@/lib/format"
 
-/** Untrusted text: a highlight and a tooltip on hover and keyboard focus (spec 015 rule 114). */
+/**
+ * Untrusted text: a highlight and a tooltip on hover and keyboard focus (desktop-app,
+ * "Highlight of untrusted prose").
+ */
 export function UntrustedMark({ children, block }: { children: ReactNode; block?: boolean }) {
   return (
     <Tooltip>

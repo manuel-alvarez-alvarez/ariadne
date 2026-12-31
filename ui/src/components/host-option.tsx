@@ -1,5 +1,6 @@
 /**
- * A host as every dialog and popover offers it (spec 015, "Host load"): its
+ * A host as every dialog and popover offers it (desktop-app, "Summary line of a host in a list"):
+ * its
  * icon, its name, the pressure dot, the "Held" badge, the lines of its
  * load and the reason it cannot be reached. No line is cut: each one wraps to
  * the width of the list. `HostSelect` draws it, and so does the host column of

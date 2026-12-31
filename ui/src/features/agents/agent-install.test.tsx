@@ -2,7 +2,9 @@
 
 /**
  * The install, upgrade and uninstall of a registry agent on the agents screen
- * (spec 043, rules 50 to 52), against a stubbed daemon.
+ * (agent-install,
+ * "Tabs of the Agents page", "Add agent dialog", "Running operation on the page"), against a
+ * stubbed daemon.
  */
 
 import { act, screen, waitFor, within } from "@testing-library/react"

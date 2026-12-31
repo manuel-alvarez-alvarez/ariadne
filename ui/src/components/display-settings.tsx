@@ -1,6 +1,8 @@
 /**
  * What this window shows and how it looks: the theme, and the hosts that the
- * screens read (spec 015, rules 55 and 81). Both are written as they change.
+ * screens read (desktop-app,
+ * "Host picker in the settings", "One settings section at a time"). Both are written as they
+ * change.
  */
 
 import { useTheme } from "next-themes"

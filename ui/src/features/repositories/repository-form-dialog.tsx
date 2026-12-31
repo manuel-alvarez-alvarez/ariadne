@@ -9,7 +9,7 @@
  * starts from.
  *
  * A repository whose remote is on a forge Ariadne supports (GitHub today)
- * also shows one switch for the integration with that forge (spec 025).
+ * also shows one switch for the integration with that forge (forge-integration).
  * Editing sends it only when it moved, since an absent field is one the
  * daemon leaves alone. Registering
  * probes `POST /v1/forge/detect` itself, off the path field, and sends it
@@ -514,7 +514,7 @@ export function RepositoryFormDialog({
 }
 
 /**
- * The integration with the forge the daemon detected on the remote (spec 025),
+ * The integration with the forge the daemon detected on the remote (forge-integration),
  * as one switch. Enabling asks the forge's own CLI whether it is signed in to
  * the host, so a refusal comes back in the CLI's words and lands here.
  *
@@ -570,7 +570,7 @@ function ForgeSwitch({
 }
 
 /**
- * The webhook of an enabled integration (spec 027): a switch, and the minutes
+ * The webhook of an enabled integration (webhooks-and-tunnel): a switch, and the minutes
  * between timer fetches while the repository polls. Empty means the default.
  */
 function WebhookFields({

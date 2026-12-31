@@ -1,5 +1,5 @@
 /**
- * The repositories table in real layout, in Chromium and WebKit (015): what
+ * The repositories table in real layout, in Chromium and WebKit (desktop-app): what
  * jsdom cannot lay out. The wide columns fit with the longest values, and at the
  * narrowest window each row stacks its cells, with a word before each pill and
  * nothing scrolled or cut.
@@ -17,7 +17,10 @@ import { aForge, aRepository } from "@/test/fixtures"
 
 import { RepositoriesPage } from "./repositories-page"
 
-/** The overview beside a pinned pane at the narrowest window (015 rule 2). */
+/**
+ * The overview beside a pinned pane at the narrowest window (desktop-app,
+ * "Width limit of the pinned inspector").
+ */
 const NARROWEST = 33.9 * 16
 /** The widest table that still folds is under 60rem; from here the columns lie side by side. */
 const THRESHOLD = 60 * 16

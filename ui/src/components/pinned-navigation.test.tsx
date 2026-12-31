@@ -2,7 +2,7 @@
 
 /**
  * The pinned inspector across navigation, in the real shell: the sidebar, the
- * screen under it and the pane the URL names. Spec 015.
+ * screen under it and the pane the URL names. See desktop-app.
  */
 
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react"

@@ -1,6 +1,8 @@
 /**
- * Every key of the turn console, by zone, for the list that `?` opens (008,
- * rule 61, in the form of 015, rules 120 to 124). `ui/README.md` and
+ * Every key of the turn console, by zone, for the list that `?` opens (sessions-terminals-and-logs,
+ * "Keys overlay", in the form of desktop-app, "Two key zones of the console",
+ * "Cursor of the transcript", "Raw view key", "Up and Down in the input", "Key that
+ * opens the key overlay"). `ui/README.md` and
  * `SHORTCUT_HELP` (`hooks/use-global-shortcuts.ts`) say the same, so a key
  * that moves is changed in the three.
  *

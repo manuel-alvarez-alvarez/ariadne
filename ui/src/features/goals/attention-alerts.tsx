@@ -57,7 +57,7 @@ const QUIET_TITLE = "Ariadne Desktop"
  * query, or the recovery producer's own `complete: false` — with zero items
  * to show for it. Distinct from {@link QUIET_TITLE} on purpose: an empty
  * board under a read that did not finish is unknown, not "nothing needs
- * attention" (009).
+ * attention" (scheduler-attention-and-watchdogs).
  */
 const UNAVAILABLE_TITLE = "(!) Ariadne"
 
@@ -100,7 +100,8 @@ export function AttentionAlerts() {
 export function AttentionBadge() {
   const { items, error } = useAttention()
   // A failed read with nothing to show for it still gets a badge: an empty
-  // one here would read as "nothing needs attention" (009), which a read
+  // one here would read as "nothing needs attention"
+  // (scheduler-attention-and-watchdogs), which a read
   // that did not finish has no business saying.
   if (items.length === 0 && error === null) return null
   return (
@@ -174,7 +175,7 @@ function useAttentionToasts(
           // rather than stacking a second one under it.
           id: `attention-${key}`,
           // While a named host is listed every toast names its host, `local`
-          // included (rule 74); with `local` alone none does.
+          // included (desktop-app, "Host on an attention toast"); with `local` alone none does.
           description: showHost ? `${attentionSubject(item)} · ${host}` : attentionSubject(item),
           // `target.replace` when it is a task panel swapping in for an open
           // goal's, same reasoning as the strip's own row.

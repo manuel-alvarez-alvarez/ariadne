@@ -1,5 +1,6 @@
 /**
- * The queued messages of the user, over the composer (015, rule 22i). Each
+ * The queued messages of the user, over the composer (desktop-app, "List of the queued messages").
+ * Each
  * row takes the keys of the list, and has a button for each action.
  */
 
@@ -57,7 +58,7 @@ export function QueuedMessages({
     const { key, altKey, ctrlKey, metaKey, shiftKey } = event
     if (shiftKey) return
     if (ctrlKey || metaKey) {
-      // The chord that sends now from the composer (rule 22g).
+      // The chord that sends now from the composer (desktop-app, "Send-now chord during a turn").
       if (key !== "Enter" || altKey) return
       actions.send(id)
     } else if (altKey) {

@@ -31,7 +31,8 @@ export function isNotice(step: StepDto): step is NoteStep | CompactionStep {
 
 /**
  * A finished compaction with a summary to open: its line is a toggle that
- * opens the summary, and one with none keeps its plain line (spec 015 rule 135).
+ * opens the summary, and one with none keeps its plain line (desktop-app,
+ * "Summary of a finished compaction").
  */
 export function hasSummary(step: CompactionStep): boolean {
   if (step.status !== "completed" || step.error) return false

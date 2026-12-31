@@ -87,7 +87,7 @@ export function PanelSheet({
       onKeyDown={(event) => {
         if (event.key !== "Escape" || !event.currentTarget.contains(event.target as Node)) return
         // A focused console, or a dialog opened from this pane, already
-        // answered this Escape (spec rule 21) — a close here would be a
+        // answered this Escape (desktop-app, "Escape inside the console") — a close here would be a
         // second meaning for one keystroke.
         if (event.defaultPrevented) return
         event.stopPropagation()

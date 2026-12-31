@@ -1,6 +1,7 @@
 /**
- * Both sessions tables in real layout, in Chromium and WebKit (spec 015, rule
- * 138): in a narrow window the row menu stays at the right edge and opens.
+ * Both sessions tables in real layout, in Chromium and WebKit (desktop-app,
+ * "Shared look of the application tables"): in a narrow window the row menu stays at the right edge
+ * and opens.
  */
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"

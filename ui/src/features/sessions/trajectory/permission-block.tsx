@@ -1,5 +1,6 @@
 /**
- * A pending permission under its tool call row (008, rule 48): a top rule
+ * A pending permission under its tool call row (sessions-terminals-and-logs,
+ * "Permission picker under its call"): a top rule
  * `◇ permission`, the question, the exact call it allows, bold and whole,
  * the reason of the AI where it gave one, and the numbered options. An option
  * whose answer lasts after this call has a `remembered` tag.

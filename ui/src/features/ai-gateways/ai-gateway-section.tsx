@@ -1,5 +1,5 @@
 /**
- * One gateway on the AI Gateways screen (042, rule 23): a header with its
+ * One gateway on the AI Gateways screen (ai-gateways, "AI Gateways page"): a header with its
  * name, base URL and the pills of its key, its counts and the default decision
  * model it holds, and under it the models it lists now
  * (`ai-gateway-models.tsx`). The section starts open. Its header reads the same

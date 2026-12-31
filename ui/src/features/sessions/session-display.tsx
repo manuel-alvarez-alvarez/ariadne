@@ -82,7 +82,7 @@ export function SessionStatusBadge({
  * raised for it. Named rather than used bare because the attention strip
  * has task reasons of its own under the same word.
  *
- * A pull request session's own `waiting_user` is never read here (029):
+ * A pull request session's own `waiting_user` is never read here (reviewing-a-request):
  * the `pull_request` attention producer reads the forge's own evidence
  * against the request's claim instead of this flag, which the daemon no
  * longer raises for either a review posted or a ready report.
@@ -176,7 +176,7 @@ export function shownAttention(
  * screen's own filter raise a row for — see {@link SessionAttentionBadge},
  * which still draws it where a session's own panel shows the raw reason the
  * daemon reported. A pull request session's own `waiting_user` is no
- * exception any more (029): the daemon no longer raises it for either a
+ * exception any more (reviewing-a-request): the daemon no longer raises it for either a
  * review posted or a ready report, leaving that to the `pull_request`
  * attention producer's own items instead. A dead session raises no reason
  * of its own on purpose: the daemon flags the agent it still owes work to as

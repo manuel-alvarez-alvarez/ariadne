@@ -1,6 +1,7 @@
 /**
  * The whole app: one Perses dashboard, in `ViewDashboard`, over the daemon
- * named on this page's own query string (rule 2). `ViewDashboard` opens in
+ * named on this page's own query string (desktop-app,
+ * "Query parameters that the dashboard page reads"). `ViewDashboard` opens in
  * view mode — its own Edit button, not a prop here, is what switches it into
  * edit mode; Save and Cancel, which Perses shows once there, both land back
  * in view mode on their own.

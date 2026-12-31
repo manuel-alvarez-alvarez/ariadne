@@ -84,7 +84,7 @@ function pullRequestsQueryOptions(
 
 /**
  * `PUT /v1/repositories/{id}/pull-requests/{number}/ariadne-review` — ask
- * Ariadne to review any open request, or stop asking (029).
+ * Ariadne to review any open request, or stop asking (reviewing-a-request).
  * Asking starts Ariadne's work on it; the request comes back and lands in
  * the cache.
  */
@@ -123,7 +123,7 @@ export function useAskReview() {
 /**
  * `PUT /v1/repositories/{id}/pull-requests/{number}/ariadne-babysit` — ask
  * Ariadne to keep any open request by hand, or stop asking
- * (032). Asking starts a keeper session on it; the request comes back and
+ * (babysitting-a-request-by-hand). Asking starts a keeper session on it; the request comes back and
  * lands in the cache.
  */
 export function useAskBabysit() {

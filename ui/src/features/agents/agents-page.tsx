@@ -7,7 +7,7 @@
  * to the agent, not to the persona, so there is one tab per installed or
  * custom agent: the flag list to edit, and the switches deciding which of that
  * agent's models a plan may use. A registry agent is installed, upgraded and
- * uninstalled here too (043), always on `local`.
+ * uninstalled here too (agent-install), always on `local`.
  *
  * The models were a screen of their own, a flat list of every agent's catalog
  * at once with the agent repeated under each id. They are here instead
@@ -25,7 +25,7 @@
  * The tabs are the agents of the selected hosts, in the order the hosts
  * listed them, and each tab is every selected host at once: the flags, the
  * rank and the switch of an agent are `local`'s to set and are pushed to the
- * other hosts (037), so there is one set of controls per tab rather than one
+ * other hosts (hosts), so there is one set of controls per tab rather than one
  * per host. What each host's discovery made of the agent is the one thing a
  * tab's header says per host.
  */

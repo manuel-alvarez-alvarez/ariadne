@@ -14,7 +14,7 @@
  * with the tree beside the file. It is lifted rather than duplicated: one
  * instance, mounted in whichever of the two frames is showing.
  *
- * Explain asks an agent for a walkthrough of the change (044), and one control
+ * Explain asks an agent for a walkthrough of the change (explanations), and one control
  * of the toolbar moves over it (`explain-control.tsx`). Its steps and
  * the forge's review comments stand in the diff, at the lines they are about,
  * the same way for both subjects.
