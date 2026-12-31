@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# Generate the OpenSpec tool files of a checkout that lacks them, so a new
+# worktree has them with no other command. A checkout never fails for them.
+# Run by hand: scripts/openspec-tools.sh
+# git gives a hook its own repository variables: drop them.
+while IFS= read -r git_var; do
+    unset "$git_var"
+done <<VARS
+$(git rev-parse --local-env-vars)
+VARS
+
+# `git worktree add` runs the hook file of the checkout that it starts from, in
+# the new worktree: take the worktree from the working directory, not from $0.
+root="$(git rev-parse --show-toplevel)" || exit 0
+# A commit from before this hook has no tool files to generate.
+[ -x "$root/scripts/openspec-tools.sh" ] || exit 0
+
+if ! "$root/scripts/openspec-tools.sh" --if-stale > /dev/null 2>&1; then
+    printf 'OpenSpec tool files not generated. Run by hand: scripts/openspec-tools.sh\n' >&2
+fi
+exit 0

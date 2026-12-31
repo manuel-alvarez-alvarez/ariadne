@@ -76,6 +76,10 @@ Main pushes run the complete host-platform check set against the outgoing commit
 Other branch pushes retain scoped checks and omit the slow test suites.
 Run `.githooks/pre-push --full` to run full checks manually.
 
+The `post-checkout` hook writes the OpenSpec skills of Claude, Codex and
+Antigravity into each new worktree. Git ignores them. To generate them by hand,
+run `scripts/openspec-tools.sh`.
+
 The pre-push areas (Rust, UI, dashboard, Tauri, OpenSpec) run at once. The hook prints
 each area's output whole, in that order, when the area ends, fails when any
 area fails, and stops every area still running when it fails or is stopped.

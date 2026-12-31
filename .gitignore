@@ -6,3 +6,9 @@
 node_modules/
 __pycache__/
 bench/ai-permissions/out/
+# The OpenSpec skills that scripts/openspec-tools.sh writes.
+/.agents/skills/.openspec-target
+/.agents/skills/openspec
+/.agents/skills/openspec-*
+/.claude/skills/openspec
+/.claude/skills/openspec-*

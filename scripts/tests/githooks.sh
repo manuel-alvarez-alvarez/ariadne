@@ -68,6 +68,39 @@ setup_foreign_repo() {
     git -C "$TEST_ROOT/foreign" commit -q -m "chore: seed foreign repository"
 }
 
+# Add the post-checkout hook and its script to the synthetic repository, with
+# the real .gitignore, and point git at the hooks.
+setup_tools_repo() {
+    setup_repo
+    cp "$REPO_DIR/.githooks/post-checkout" "$TEST_ROOT/repo/.githooks/"
+    cp "$REPO_DIR/scripts/openspec-tools.sh" "$TEST_ROOT/repo/scripts/"
+    cp "$REPO_DIR/.gitignore" "$TEST_ROOT/repo/.gitignore"
+    chmod 755 "$TEST_ROOT/repo/.githooks/post-checkout" "$TEST_ROOT/repo/scripts/openspec-tools.sh"
+    git -C "$TEST_ROOT/repo" add -A
+    git -C "$TEST_ROOT/repo" commit -q -m "chore: add the tool hook"
+    git -C "$TEST_ROOT/repo" config core.hooksPath .githooks
+}
+
+add_worktree() {
+    rm -f "$TEST_ROOT/commands"
+    git -C "$TEST_ROOT/repo" worktree add -q "$TEST_ROOT/wt" -b wt-branch > "$TEST_ROOT/output" 2>&1
+}
+
+checkout_again() {
+    rm -f "$TEST_ROOT/commands"
+    git -C "$TEST_ROOT/wt" checkout -q -B again > "$TEST_ROOT/output" 2>&1
+}
+
+assert_clean_worktree() {
+    [ -z "$(git -C "$TEST_ROOT/wt" status --porcelain --untracked-files=all)" ]
+}
+
+generation_count() {
+    [ -f "$TEST_ROOT/commands" ] || { echo 0; return; }
+    grep -c "^npx --yes @fission-ai/openspec@.* init --tools claude,codex,antigravity " \
+        "$TEST_ROOT/commands" || true
+}
+
 # Stage one change and run pre-commit, with the command log reset first.
 run_pre_commit_on() {
     printf '\n// changed\n' >> "$TEST_ROOT/repo/$1"
@@ -700,6 +733,76 @@ PYTHON
         [ "$pre_commit_status" != 0 ]
         grep -Fx 'cargo fmt --all -- --check' "$TEST_ROOT/commands"
         grep -F 'FAILED: cargo fmt --all -- --check' "$TEST_ROOT/output"
+        ;;
+    tools-worktree)
+        setup_tools_repo
+        add_worktree
+        grep -F "npx --yes @fission-ai/openspec@$OPENSPEC_VERSION init " "$TEST_ROOT/commands"
+        [ "$(generation_count)" = 1 ]
+        [ "$(cat "$TEST_ROOT/telemetry")" = 0 ]
+        [ -f "$TEST_ROOT/wt/.agents/skills/openspec-explore/SKILL.md" ]
+        [ -f "$TEST_ROOT/wt/.claude/skills/openspec-explore/SKILL.md" ]
+        [ -f "$TEST_ROOT/wt/.agents/skills/.openspec-target" ]
+        assert_clean_worktree
+        # Ariadne gives no session a skill under a name that OpenSpec writes.
+        for skill in "$REPO_DIR"/crates/ariadne-store/skills/*; do
+            case "$(basename "$skill")" in openspec*) false ;; esac
+        done
+        # A commit from before the hook gets no file and no message.
+        rm -f "$TEST_ROOT/commands"
+        git -C "$TEST_ROOT/repo" worktree add -q --detach "$TEST_ROOT/old" HEAD~1 \
+            > "$TEST_ROOT/output" 2>&1
+        [ "$(generation_count)" = 0 ]
+        [ ! -s "$TEST_ROOT/output" ]
+        [ ! -e "$TEST_ROOT/old/.agents" ]
+        ;;
+    tools-current)
+        setup_tools_repo
+        add_worktree
+        checkout_again
+        [ "$(generation_count)" = 0 ]
+        rm "$TEST_ROOT/wt/.agents/skills/openspec-explore/SKILL.md"
+        checkout_again
+        [ "$(generation_count)" = 1 ]
+        [ -f "$TEST_ROOT/wt/.agents/skills/openspec-explore/SKILL.md" ]
+        # A new pin generates again and removes what the old one alone wrote.
+        sed 's/^OPENSPEC_VERSION=.*/OPENSPEC_VERSION="9.9.9"/' "$TEST_ROOT/wt/scripts/openspec.sh" \
+            > "$TEST_ROOT/pinned"
+        cat "$TEST_ROOT/pinned" > "$TEST_ROOT/wt/scripts/openspec.sh"
+        git -C "$TEST_ROOT/wt" commit -q -m "chore: pin another version" \
+            -- scripts/openspec.sh
+        TEST_SKILL=openspec-propose checkout_again
+        grep -F 'openspec@9.9.9 init ' "$TEST_ROOT/commands"
+        [ -f "$TEST_ROOT/wt/.claude/skills/openspec-propose/SKILL.md" ]
+        [ ! -e "$TEST_ROOT/wt/.agents/skills/openspec-explore" ]
+        [ ! -L "$TEST_ROOT/wt/.claude/skills/openspec-explore" ]
+        assert_clean_worktree
+        ;;
+    tools-fail)
+        setup_tools_repo
+        export TEST_INIT_FAIL=1
+        add_worktree
+        [ "$(cat "$TEST_ROOT/output")" = 'OpenSpec tool files not generated. Run by hand: scripts/openspec-tools.sh' ]
+        [ ! -e "$TEST_ROOT/wt/.agents" ]
+        assert_clean_worktree
+        # The named command shows the cause, and generates once that is gone.
+        if "$TEST_ROOT/wt/scripts/openspec-tools.sh" > "$TEST_ROOT/output" 2>&1; then false; fi
+        grep -F 'npx: stand-in failure' "$TEST_ROOT/output"
+        unset TEST_INIT_FAIL
+        "$TEST_ROOT/wt/scripts/openspec-tools.sh" > "$TEST_ROOT/output" 2>&1
+        [ -f "$TEST_ROOT/wt/.claude/skills/openspec-explore/SKILL.md" ]
+        ;;
+    tools-tracked)
+        setup_tools_repo
+        mkdir -p "$TEST_ROOT/repo/.agents/skills/openspec-explore" "$TEST_ROOT/repo/.claude/skills/mine"
+        printf 'committed\n' > "$TEST_ROOT/repo/.agents/skills/openspec-explore/SKILL.md"
+        printf 'mine\n' > "$TEST_ROOT/repo/.claude/skills/mine/SKILL.md"
+        git -C "$TEST_ROOT/repo" add -f .agents .claude
+        git -C "$TEST_ROOT/repo" commit -q -m "chore: track two skills"
+        add_worktree
+        [ "$(cat "$TEST_ROOT/wt/.agents/skills/openspec-explore/SKILL.md")" = committed ]
+        [ "$(cat "$TEST_ROOT/wt/.claude/skills/mine/SKILL.md")" = mine ]
+        assert_clean_worktree
         ;;
     *) exit 2 ;;
 esac

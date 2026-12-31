@@ -287,6 +287,15 @@ Out: what the daemon does once running (009, 012).
     The script pins the version of the OpenSpec CLI and runs it through `npx`, so a host needs Node and no global install.
     It turns the telemetry of the CLI off on each call.
 
+    The `post-checkout` hook writes the OpenSpec skills of Claude, Codex and Antigravity into the checkout, so a new
+    worktree has them with no other command. Codex and Antigravity read `.agents/skills`; Claude reads links in
+    `.claude/skills`. The pinned CLI writes no command files. Each name is `openspec` or starts with `openspec-`,
+    so none takes the name of a skill that Ariadne ships. Git ignores them, and no tracked path changes.
+    A checkout that has the files of the pinned version starts no generation.
+    A failed generation does not fail the checkout: the hook prints one line that names `scripts/openspec-tools.sh`,
+    which generates the files by hand. `git worktree add` runs the hook of the checkout that it starts from,
+    so that checkout must hold the hook.
+
 ### Verified release updates
 
 22. `ariadne update check` reports the selected installation, installed version,
@@ -424,6 +433,13 @@ Out: what the daemon does once running (009, 012).
   `openspec-outgoing`, `openspec-refs`, `openspec-attributes`,
   `openspec-mode`, `openspec-link`, `openspec-telemetry`). A main push and `--all` run the
   validator too (`main-push`, `all`).
+- `git worktree add` leaves the OpenSpec skills of the three agents in the new
+  worktree with a clean `git status`, and the CLI runs with the telemetry off.
+  A commit from before the hook gets no file and no message
+  (`scripts/tests/githooks.sh`: `tools-worktree`). A current checkout starts no
+  generation; a lost file or a new pin does (`tools-current`). A failure prints
+  one line and the checkout succeeds (`tools-fail`). A tracked skill and a
+  skill of another name stay as they are (`tools-tracked`).
 - `scripts/github-settings.sh verify` reports drift and writes nothing;
   `apply` writes only the managed fields and the `main` ruleset, and creates
   the ruleset when missing (`scripts/tests/github-settings.sh`).
