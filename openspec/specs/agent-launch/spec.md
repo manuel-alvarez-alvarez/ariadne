@@ -26,8 +26,8 @@ Out of scope:
 
 Known gaps:
 
-- Discovery also runs once when the daemon starts. No test starts the daemon
-  binary, so the suite proves that probe only through the refresh endpoint.
+- No test starts the daemon binary, so the suite proves the probe of a daemon
+  start only through the refresh endpoint.
 
 ## Requirements
 
@@ -771,8 +771,8 @@ folder linked onto the daemon's shared home copy
 - **THEN** the run directory's `skills` links to the home copy
 
 ### Requirement: No own skills copy
-The `skills` folder SHALL never be a copy of its own and never anything under
-the worktree, except the copy of "Skills folder on Windows".
+The `skills` folder SHALL never be a copy of its own, except the copy of "Skills
+folder on Windows", and never anything under the worktree.
 
 #### Scenario: A worktree
 - **WHEN** a session launches
@@ -902,3 +902,10 @@ does next SHALL move its session as any other work does.
 #### Scenario: After a compaction
 - **WHEN** a compacted agent works
 - **THEN** its session moves as usual
+
+### Requirement: Discovery at a daemon start
+Discovery SHALL also run once when the daemon starts.
+
+#### Scenario: A daemon start
+- **WHEN** the daemon starts
+- **THEN** discovery runs once

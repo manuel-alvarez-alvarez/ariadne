@@ -36,7 +36,7 @@ one.
 | 23 | One heading style<br>Quiet output of several tables<br>Columns in quiet output |
 | 24 | Human mutation output<br>Quiet mutation output<br>Inspect keys<br>Goal inspection of a workflow<br>Reading order of a request inspection<br>Missing session fields<br>Seat of a column agent<br>Subject column of a row<br>Words of a boolean column<br>Empty listings |
 | 25 | Agent flags commands<br>Versions in the agent listing<br>Listing of available agents<br>Install, upgrade and uninstall of agents<br>Flags of an agent update<br>Flag value that looks like a CLI flag<br>Agent refresh<br>JSON of an agent refresh |
-| 26 | Session listing page<br>Columns of the session list<br>Seat column of the session list<br>Task read for the seat column<br>Filters and pages of the session list<br>Date bounds of the session list<br>End of the session table<br>All pages of the session list<br>All with a cursor<br>JSON of the session list<br>Quiet session list<br>No session discover command |
+| 26 | Session listing page<br>Columns of the session list<br>Seat of a column agent<br>Task read for the seat column<br>Filters and pages of the session list<br>Date bounds of the session list<br>End of the session table<br>All pages of the session list<br>All with a cursor<br>JSON of the session list<br>Quiet session list<br>No session discover command |
 | 27 | Attach commands<br>Whole id of an attach<br>Far session id<br>Revive of a finished task<br>Full-screen console on a terminal<br>Line protocol when redirected<br>Number answers a permission<br>Session send<br>End of a session that attach revived<br>Revived session at work<br>Second console of a revived session<br>Sessions that attach does not end<br>Typed turns in the logs<br>Folded turn<br>Attention of a folded turn<br>Steps of a log<br>Kind filter of a log<br>Tail of a log<br>Since filter of a log<br>Filters on the attention of a log<br>JSON of a log<br>Follow of a log<br>Older turns at the start of a follow<br>Each item one time<br>JSON of a follow<br>Reconnect of a follow<br>Turns that passed while the stream was down<br>Stored steps after a reconnect<br>Only what was not printed<br>Step before the header of its turn<br>Close after its turn closed<br>Line of a late close<br>Late diagnosis<br>End of a follow<br>Permission number in a piped console<br>Other lines of a piped console |
 | 30 | Context window in session inspect<br>No context line with no report |
 | 30a | Replaced session in session inspect |
@@ -49,7 +49,7 @@ one.
 | 34a | Learned permissions command<br>Columns of the learned list<br>AI column of the learned list<br>Show of a learned permission<br>Scope command of a learned permission<br>Local refusal of a scope<br>Daemon refusal of a scope<br>No add or edit of learned permissions<br>Repository of a learned command<br>JSON of the learned verbs |
 | 35 | Query command<br>Query as a listing<br>No stats command |
 | 36 | Workflow catalog commands<br>Workflow list<br>Workflow show<br>JSON of a workflow show<br>Document of a workflow write<br>Reset and removal of a workflow<br>Workflow check<br>Columns of a checked workflow<br>Invalid workflow of a check<br>Other refusals of workflow commands |
-| 37 | Goal run through a named workflow<br>Default workflow of a repository<br>Completion of a workflow name<br>No landing flag<br>Repository removal |
+| 37 | Workflow of a new goal<br>Default workflow of a repository<br>Completion of a workflow name<br>No landing flag<br>Repository removal |
 | 38 | Agent slot of a task<br>Default skills of a slot<br>Staffing update of a task<br>No model flags on a task update<br>No author and reviewer flags<br>No author, reviewer or landing in help |
 | 39 | Step column of the task list<br>Step filter of the task list<br>Task inspection<br>Columns in the task history |
 | 39a | Task cancel<br>Task retry<br>Task diff<br>Display of a task diff |
@@ -73,7 +73,7 @@ one.
 | 53 | Host edit<br>Clear flags of a host edit<br>Host edit with no flag |
 | 54 | Colors of a host<br>Completion of a host color<br>Color of a host<br>Endpoint of a host<br>Global endpoint before the subcommand<br>Exclusive host flags<br>Icon names of a host |
 | 55 | Host removal<br>Completion of host edit and rm |
-| 56 | Daemon errors of host commands<br>Error envelope of host commands<br>JSON of host writes |
+| 56 | Daemon errors of host commands<br>Envelope in JSON<br>JSON of host writes |
 | 57 | Daemon of host writes<br>Host all of host writes |
 | 58 | Host column of the task list<br>Task list with no far task |
 | 59 | Unreachable host of a task<br>Task with no host yet |

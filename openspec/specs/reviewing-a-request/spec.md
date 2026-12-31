@@ -911,8 +911,8 @@ The desktop's request panel SHALL link the task, and `pr show` prints it.
 ### Requirement: Upgrade of operation goals
 The upgrade to this shape SHALL turn each review or babysit goal from before into
 its task: the task keeps its column, workflow name, sessions and history, loses its
-goal, and is the open one where the goal was still active; the goals and the
-`goals.pr_*` columns go.
+goal, and is the open one where the goal was still active; the goals and
+the pull request fields of a goal go.
 
 #### Scenario: An upgrade with operation goals
 - **WHEN** the database is upgraded
@@ -968,6 +968,10 @@ agent's escalation does ([[needs-attention#17]]).
 - **WHEN** a review session escalates a thread
 - **THEN** it raises the same item as a keeper's
 
+#### Scenario: An escalated thread
+- **WHEN** a thread is escalated
+- **THEN** it reaches Needs attention
+
 ### Requirement: Diff route of a request
 `GET /v1/pull-requests/{id}/diff?since=&stat=&path=` SHALL answer
 `git diff <base>...<head>` where "Source of the tree and the diff" reads the
@@ -977,6 +981,10 @@ head.
 #### Scenario: A diff with an ancestor since
 - **WHEN** `since` is an ancestor of the head
 - **THEN** the diff is `since` to the head
+
+#### Scenario: The diff of its own worktree
+- **WHEN** the review session reads the diff
+- **THEN** it reads the worktree against its base, and `since` narrows it
 
 ### Requirement: Base of a live session's diff
 For a live session, the base SHALL be `<remote>/<base_branch>`, fetched from the
@@ -1081,14 +1089,6 @@ that the range of a request is not known.
 #### Scenario: A range error
 - **WHEN** the diff cannot know the range
 - **THEN** the answer is 502 `range_unknown` with the reason
-
-### Requirement: Refusal with no commit held
-A 409 SHALL say that no commit of the request is held (see "Read with no commit
-held").
-
-#### Scenario: No commit
-- **WHEN** the repository holds no commit of the request
-- **THEN** the answer is 409
 
 ### Requirement: Base of a merged request
 The base of a merged request SHALL be the first parent of its merge commit, where
@@ -1367,13 +1367,16 @@ No change required.
 - **WHEN** the reviewer skill writes a body
 - **THEN** it has the reviewed sha, one prose paragraph and a closing sentence
 
+#### Scenario: No line per check or finding
+- **WHEN** the body is written
+- **THEN** it has no line per check or finding
+
 ### Requirement: Body written before the submit
-The reviewer skill SHALL write this body before calling `submit_review`, and
-submit every round with `event` `comment`.
+The reviewer skill SHALL write this body before calling `submit_review`.
 
 #### Scenario: A round of the skill
 - **WHEN** the skill submits a round
-- **THEN** the body is written first, with `event` `comment`
+- **THEN** the body is written first
 
 ### Requirement: Events of the route
 The review route SHALL still take both events, `comment` and `request_changes`.
@@ -1596,6 +1599,10 @@ since.
 - **WHEN** the forge head moved since the checkout
 - **THEN** the submit stores the checkout head
 
+#### Scenario: A push during a round
+- **WHEN** a push lands during a round
+- **THEN** `reviewed_sha` is the reviewed revision
+
 ### Requirement: Reviewed head of a quiet submit
 A quiet submit, an empty `body` with no `comments`, SHALL write `reviewed_sha` from
 that checkout head and make no forge call.
@@ -1691,10 +1698,6 @@ session alone. Another session, or a call with no session, gets 403.
 - **WHEN** a call with no session submits a review
 - **THEN** the answer is 403
 
-#### Scenario: The diff of its own worktree
-- **WHEN** the review session reads the diff
-- **THEN** it reads the worktree against its base, and `since` narrows it
-
 ### Requirement: Resolve of a review thread
 `POST /v1/pull-requests/{id}/comments/{comment_id}/resolve` SHALL resolve the
 thread of that comment on the forge, and fetch the repository again, which reads it
@@ -1761,6 +1764,10 @@ body says whether the author must change the code.
 - **THEN** it is within its caps, names the three priorities, names no approval,
   never gives a forge approval or lands a request, and reuses its evidence only
   for the reviewed revision
+
+#### Scenario: A round of the skill
+- **WHEN** the skill submits a round
+- **THEN** its `event` is `comment`
 
 ### Requirement: Priority levels of a finding
 The priorities SHALL be: P0, a critical risk to behavior, data or security; P1, a
@@ -1926,7 +1933,9 @@ Each finding SHALL be one inline comment on a shown new-side line.
 
 ### Requirement: Content of a finding
 The title, body and reproduction rules of a finding are those of "Title field of a
-finding" and "Form of a reproduction". A finding SHALL include the trigger, rule,
+finding", "No title in a finding body", "Description and reproduction of a
+finding", "Form of a reproduction", "No local file in a finding" and "Proof code
+of a reviewer". A finding SHALL include the trigger, rule,
 expected behavior, observed failure, evidence and needed change.
 
 #### Scenario: A finding body
@@ -1970,13 +1979,6 @@ remains open, else `No change required.`
 #### Scenario: No open must-fix
 - **WHEN** no must-fix finding remains open
 - **THEN** the body closes `No change required.`
-
-### Requirement: No check line or finding list
-The body SHALL have no check line or finding list.
-
-#### Scenario: A body
-- **WHEN** the body is written
-- **THEN** it has no line per check or finding
 
 ### Requirement: When a skill round is quiet
 A round with no new finding SHALL be quiet, and post no body, when the request's
@@ -2102,13 +2104,6 @@ The reviewer SHALL leave threads another login opened.
 - **WHEN** another login opened a thread
 - **THEN** the reviewer does not settle it
 
-### Requirement: Escalated threads in Needs attention
-Escalated threads SHALL reach Needs attention ([[needs-attention#17]]).
-
-#### Scenario: An escalated thread
-- **WHEN** a thread is escalated
-- **THEN** it reaches Needs attention
-
 ### Requirement: Round of a draft
 A draft SHALL get the same round.
 
@@ -2122,14 +2117,6 @@ An update of a head equal to the reviewed revision SHALL need no call.
 #### Scenario: A head already reviewed
 - **WHEN** the head equals the reviewed revision
 - **THEN** no submit call is needed
-
-### Requirement: Head that moves during a round
-Where the head moves during a round, the daemon SHALL record the revision the round
-reviewed.
-
-#### Scenario: A push during a round
-- **WHEN** a push lands during a round
-- **THEN** `reviewed_sha` is the reviewed revision
 
 ### Requirement: Result text of a round
 The round SHALL end on one result in the turn text, in a literal shape:

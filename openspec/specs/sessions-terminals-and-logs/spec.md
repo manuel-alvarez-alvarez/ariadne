@@ -673,14 +673,6 @@ The desktop console SHALL post to the input and cancel routes ([[desktop-app]]).
 - **WHEN** the user sends a prompt
 - **THEN** it posts to the input route
 
-### Requirement: One console for attach
-The inline attach pane is gone, and `attach` SHALL open only the full-screen
-console.
-
-#### Scenario: An attach
-- **WHEN** the user runs `ariadne attach` on a terminal
-- **THEN** it opens the full-screen console
-
 ### Requirement: Old session of a switch
 A session switch SHALL record the old session.
 
@@ -1249,7 +1241,8 @@ Followed logs SHALL draw the close of a question when it arrives.
 - **THEN** it shows its options as written
 
 ### Requirement: Attach on a terminal
-On a terminal, `ariadne attach` SHALL open the full-screen console with no flag.
+On a terminal, `ariadne attach` SHALL open only the full-screen console, with no
+flag.
 
 #### Scenario: A terminal
 - **WHEN** the user runs `ariadne attach` on a terminal
@@ -2328,10 +2321,11 @@ The screen SHALL still fit 60 columns by 24 rows.
 - **THEN** the screen fits
 
 ### Requirement: Same screen on ANSI
-The screen on an ANSI terminal SHALL be the screen that the test backend draws.
+The screen on an ANSI terminal SHALL be the screen that the console draws with
+no terminal.
 
-#### Scenario: Two backends
-- **WHEN** one view is drawn to ANSI and to the test backend
+#### Scenario: Two screens
+- **WHEN** one view is drawn to ANSI and to a screen with no terminal
 - **THEN** both read the same
 
 ### Requirement: Permission picker under its call
@@ -2341,6 +2335,10 @@ transcript.
 #### Scenario: A pending permission
 - **WHEN** a permission waits
 - **THEN** the picker is under its call, before later transcript text
+
+#### Scenario: The inline block
+- **WHEN** a permission waits
+- **THEN** its inline picker shows
 
 ### Requirement: Block of a permission
 The block of a permission SHALL keep the call text and numbered options in turn
@@ -2890,11 +2888,16 @@ A refused prompt SHALL leave the queue and go back to the input box.
 - **THEN** it is back in the box
 
 ### Requirement: Refusal of a prompt shown
-The console SHALL show the refusal of a prompt under the transcript.
+The console SHALL show the refusal of a prompt, with its reason, under the
+transcript.
 
 #### Scenario: A refusal
 - **WHEN** the daemon refuses a prompt
 - **THEN** the reason shows under the transcript
+
+#### Scenario: A refusal with attachments
+- **WHEN** a prompt with attachments is refused
+- **THEN** the reason shows
 
 ### Requirement: First Ctrl-C arms the leave
 One Ctrl-C SHALL arm the leave and row 1 says so (see "Notes that replace the
@@ -3029,6 +3032,11 @@ exists.
 #### Scenario: A failed read
 - **WHEN** the detail read fails
 - **THEN** the answer and deciders still show
+
+#### Scenario: A raw view
+- **GIVEN** a call that had a permission
+- **WHEN** `r` is pressed
+- **THEN** the answer and deciders show
 
 ### Requirement: Edit detail
 The open detail of an edit SHALL show each file as a coloured diff.
@@ -3236,15 +3244,6 @@ of the source text, also where a terminal `key` message sends it.
 #### Scenario: The terminal route
 - **WHEN** a `key` message of `r` arrives
 - **THEN** the raw input and output of the call at the cursor show
-
-### Requirement: Permission answer in the raw view
-The permission answer and its deciders SHALL show under the raw view as in the
-detail.
-
-#### Scenario: A raw view
-- **GIVEN** a call that had a permission
-- **WHEN** `r` is pressed
-- **THEN** the answer and deciders show
 
 ### Requirement: Read of the raw view
 The console SHALL read the raw view with `raw=true`.
@@ -3668,14 +3667,6 @@ shows.
 - **WHEN** the call row shows
 - **THEN** no permission row shows
 
-### Requirement: Pending permission before its mark
-Pending permissions SHALL use the inline block of the picker (see "Permission
-picker under its call").
-
-#### Scenario: A pending one
-- **WHEN** a permission waits
-- **THEN** its inline picker shows
-
 ### Requirement: Mark in place of the picker
 The answered mark SHALL replace the picker.
 
@@ -3998,13 +3989,6 @@ The title of the session SHALL show in no row.
 - **WHEN** the console draws
 - **THEN** no row has the title
 
-### Requirement: Title in the window title
-The title of the terminal window SHALL carry the title, the seat and the step.
-
-#### Scenario: The window
-- **WHEN** the console draws
-- **THEN** the window title has them
-
 ### Requirement: Same rows and strip on both routes
 The console of `ariadne attach` and the console of the daemon's terminal route
 SHALL show the same two rows and the same strip.
@@ -4020,6 +4004,10 @@ name of the session, `<title> · <seat> · <step>`.
 #### Scenario: An open
 - **WHEN** the console opens
 - **THEN** the window is titled with the session name
+
+#### Scenario: The window
+- **WHEN** the console draws
+- **THEN** the window title has them
 
 ### Requirement: Window title on leaving
 The console SHALL set the window title back when the user leaves.
@@ -4541,8 +4529,8 @@ metadata.
 
 ### Requirement: Colour beside a glyph or a word
 A colour SHALL always be next to a glyph or a word that says the same thing. The
-design, its research and its known gaps are in
-`crates/ariadne-console/DESIGN.md`.
+design, its research and its known gaps are in the design document of the
+console.
 
 #### Scenario: A failure
 - **WHEN** a failed state draws
@@ -4557,13 +4545,12 @@ command.
 - **WHEN** a link and a URL draw
 - **THEN** both are underlined
 
-### Requirement: Hyperlinks on both backends
-Each Markdown link and bare URL SHALL be an OSC 8 hyperlink on the crossterm
-backend of `ariadne attach` and on the ANSI backend of the daemon terminal
-route.
+### Requirement: Hyperlinks on both screens
+Each Markdown link and bare URL SHALL be an OSC 8 hyperlink on the screen of
+`ariadne attach` and on the ANSI screen of the daemon terminal route.
 
-#### Scenario: Both backends
-- **WHEN** a link and a URL draw on each backend
+#### Scenario: Both screens
+- **WHEN** a link and a URL draw on each screen
 - **THEN** both are OSC 8 links
 
 ### Requirement: Target of a Markdown link
@@ -4605,7 +4592,7 @@ first cell and closing after the last.
 
 #### Scenario: A long URL
 - **WHEN** a long URL draws on one row
-- **THEN** its target is written once on each backend
+- **THEN** its target is written once on each screen
 
 ### Requirement: Redraw of part of a link
 A cell of a link that a redraw touches alone SHALL be a whole link.
@@ -5155,7 +5142,7 @@ both zones.
 
 ### Requirement: Ctrl-S with an empty box
 With an empty input box, and no permission or question waiting, Ctrl-S SHALL
-send the first queued message now (see "Keys of the queue list").
+send the first queued message now (see "Send from the queue list").
 
 #### Scenario: A queued message
 - **GIVEN** an empty box and a queued message
@@ -5646,13 +5633,6 @@ A refused prompt SHALL go back to the input box with its attachments.
 #### Scenario: A refusal
 - **WHEN** a prompt with attachments is refused
 - **THEN** the text and attachments are back
-
-### Requirement: Reason of a refused prompt with attachments
-For a refused prompt with attachments the console SHALL show the reason.
-
-#### Scenario: A refusal
-- **WHEN** a prompt with attachments is refused
-- **THEN** the reason shows
 
 ### Requirement: Taken-back message without attachments
 A queued message that the user takes back SHALL bring no attachment.

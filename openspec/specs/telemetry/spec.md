@@ -790,13 +790,6 @@ feeds as it writes each batch.
 - **WHEN** a record has content that could break the framing
 - **THEN** it survives the SSE framing
 
-#### Scenario: Waits of the log tests
-- **GIVEN** a test that waits for stored records or the next stream message
-- **WHEN** the wait passes the patience for the telemetry pipeline
-- **THEN** the first failed wait is reported, with no retry of the test
-- **AND** seven of the waits that starve under full load are bounded to two
-  retries
-
 ### Requirement: No replay of the stream
 There SHALL still be no replay, so a follower that falls behind reconnects and
 starts over from a fresh snapshot.

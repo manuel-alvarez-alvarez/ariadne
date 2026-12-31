@@ -18,8 +18,8 @@ one.
 | 8 | Recording of attention<br>Flag raised before the daemon started |
 | 9 | Recording of a run end<br>One count for a launch<br>Ends from before the daemon started |
 | 10 | Step of a usage write |
-| 11 | Step of a usage write<br>No record for a falling delta |
 | Group 1: what the work did | Counter of ended tasks<br>Lead time of a task<br>Time of a task in a status<br>Counter of ended goals<br>Lead time of a goal<br>Counter of ended sessions<br>Lifetime of a session<br>Counter of tokens<br>Counter of cost<br>Counter of switches<br>Counter of permission answers<br>Wait for a permission<br>Counter of raised flags<br>Counter of cleared flags<br>Wait of a flag |
+| 11 | Step of a usage write<br>No record for a falling delta |
 | 11a | Cost of a usage write<br>No record for no added cost<br>Startup backfill not counted |
 | 12 | Landed attribute<br>Model of a task<br>Task with no column |
 | 13 | Answer attribute of a permission |

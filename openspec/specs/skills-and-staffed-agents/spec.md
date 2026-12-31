@@ -1406,7 +1406,7 @@ their own.
 `merge` and `pr-babysit` SHALL each locate the document as
 `../conflict-resolution/SKILL.md` beside its own, in the same words, since the
 index names a path only for a staffed skill and the run directory links every
-catalog skill beside them (see "Native skill links").
+catalog skill beside them (see "Shared copy of the skills").
 
 #### Scenario: The path words
 - **WHEN** a reader compares the two skills
@@ -1720,7 +1720,8 @@ not a blank one (see "No native link for an empty skill"), into
 ### Requirement: No native link for an empty skill
 A skill with no document, shipped or written, or one of blank space only, SHALL
 get no native link, and one already there is cleared like a link for a name that
-the store no longer has. A dropped skill keeps its shared folder for the run
+the store no longer has. A dropped skill that an old staffing still names (see
+"Dropped row that an open goal loads") keeps its shared folder for the run
 directory of its task, but a native tool would offer it as an empty skill.
 
 #### Scenario: A dropped skill

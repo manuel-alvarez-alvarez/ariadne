@@ -221,18 +221,18 @@ says so where none works, and never names an address that cannot receive.
 - **THEN** the refusal says so
 
 ### Requirement: Refusal as a bad request
-Each refusal of a wrong address SHALL be a bad request.
+Each refusal of a post SHALL be a bad request.
 
 #### Scenario: A refused post
-- **WHEN** the daemon refuses a wrong address
+- **WHEN** the daemon refuses a post
 - **THEN** the answer is a bad request
 
 ### Requirement: Refusal as bad parameters
-The tool SHALL return a refusal of a wrong address as bad parameters with the
-sentence of the daemon ([[mcp-tool-surface#7]]).
+The tool SHALL return a refusal of a post as bad parameters with the sentence of
+the daemon ([[mcp-tool-surface#7]]).
 
 #### Scenario: A refused post
-- **WHEN** the daemon refuses a wrong address
+- **WHEN** the daemon refuses a post
 - **THEN** the tool returns bad parameters with that sentence
 
 ### Requirement: Post to the sender itself
@@ -379,13 +379,6 @@ post notice" tells the sender.
 #### Scenario: No orchestrator
 - **WHEN** the source goal has no live orchestrator session
 - **THEN** the frame is dropped
-
-### Requirement: Post to a legacy mirror task
-The source SHALL refuse a post to a legacy mirror task.
-
-#### Scenario: To the mirror
-- **WHEN** a post goes to a legacy mirror task
-- **THEN** the source refuses it
 
 ### Requirement: Post from a legacy mirror task
 The host of a legacy mirror task SHALL refuse a post of its agent to
