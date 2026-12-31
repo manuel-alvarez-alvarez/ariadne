@@ -293,7 +293,8 @@ Out: the daemon endpoints themselves (012).
    `<cli> attach <id>`, with `--host <host>` when `host` is set (`null` is the
    local host). It refuses an empty `id` or `host`, or one with a character
    outside `A-Z`, `a-z`, `0-9`, `.`, `_` and `-`, and the error names the bad
-   argument. It passes each argument as one process argument and never builds a
+   argument. An `id` can also have `~`, because the session of a far task has
+   the id `far~TASK~SESSION` (037, rule 105). It passes each argument as one process argument and never builds a
    shell string; on macOS the arguments reach AppleScript as `argv`. The
    user picks the terminal in Settings (rule 7a). With the default,
    Automatic, the OS picks it: macOS runs, through `osascript`,
@@ -5773,7 +5774,9 @@ content blocks that are not text.
   (`ui/src-tauri/src/console.rs::tests::registers_open_console_with_id_and_host`);
   it refuses an `id` or `host` outside the allowed characters and names the
   argument
-  (`::refuses_an_id_or_host_outside_the_allowed_characters`); it builds
+  (`::refuses_an_id_or_host_outside_the_allowed_characters`); it accepts the
+  session id of a far task
+  (`::accepts_the_session_id_of_a_task_on_another_host`); it builds
   `<cli> attach <id>` with `--host <host>` only when set
   (`::builds_attach_with_the_host_only_when_set`); it keeps each argument whole
   on every OS (`::keeps_each_argument_whole_on_every_os`); it picks the

@@ -116,14 +116,23 @@ const LINUX_TERMINALS: [(&str, &str); 6] = [
     ("xterm", "-e"),
 ];
 
+/// Refuse a value that a terminal or a shell could read as more than one word.
+/// An id may also hold `~`: the session of a task on another host is
+/// `far~TASK~SESSION`.
 fn check_argument(label: &str, value: &str) -> Result<(), String> {
+    let id = label == "id";
     if value.is_empty()
-        || !value
-            .bytes()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'_' | b'-'))
+        || !value.bytes().all(|c| {
+            c.is_ascii_alphanumeric() || matches!(c, b'.' | b'_' | b'-') || (id && c == b'~')
+        })
     {
+        let allowed = if id {
+            "'.', '_', '-' and '~'"
+        } else {
+            "'.', '_' and '-'"
+        };
         return Err(format!(
-            "The {label} is not valid. Use only letters, digits, '.', '_' and '-'."
+            "The {label} is not valid. Use only letters, digits, {allowed}."
         ));
     }
     Ok(())
@@ -406,6 +415,14 @@ mod tests {
         for good in ["Abc-1.x_9", "01HZ"] {
             assert!(check_argument("id", good).is_ok());
         }
+        let error = check_argument("host", "far~box").unwrap_err();
+        assert!(error.contains("host") && !error.contains('~'), "{error}");
+    }
+
+    #[test]
+    fn accepts_the_session_id_of_a_task_on_another_host() {
+        let far = "far~01mb4q9zdmra71vqreqctmtwre~01mb4qbhhd7f79jgcv4cf4gc8k";
+        assert_eq!(check_argument("id", far), Ok(()));
     }
 
     #[test]
