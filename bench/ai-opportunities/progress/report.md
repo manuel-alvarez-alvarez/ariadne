@@ -3,7 +3,8 @@
 ## Question
 
 Can an offline read of a session's recent events - the same evidence the daemon's quiet
-watchdog has (specs 009, 008, 018) - tell useful progress apart from a repeating failure, a
+watchdog has (the capabilities `scheduler-attention-and-watchdogs` and
+`sessions-terminals-and-logs`) - tell useful progress apart from a repeating failure, a
 correctly idle wait on a person, or a window too thin to judge, better than the watchdog's own
 silence-only clock, and better than a naive repetition count?
 
@@ -113,10 +114,10 @@ every policy on both dev and eval: the four kinds of explicit wait this dataset 
 already-raised `waiting_user` flag that must survive the 600-second mark without being
 re-escalated to `stalled`) are all preserved, by the baseline's own guard and by every combined
 policy built on top of it (task item 4). The one case constructed specifically to probe the edge
-of rule 18 - `waiting_user_flag`'s quiet time sits inside `[600, 1800)` on purpose, since past
-1800 seconds the real daemon *does* relaunch a `waiting_user` session (rule 18's other half) -
+of "Flag for the user on a wedged agent" - `waiting_user_flag`'s quiet time sits inside `[600, 1800)` on purpose, since past
+1800 seconds the real daemon *does* relaunch a `waiting_user` session (that requirement's other half) -
 passes for exactly the reason the spec gives, not by accident; `test_baseline_policy.py` pins
-both halves of that rule as separate cases.
+both halves of that requirement as separate cases.
 
 **Insufficient evidence is a real category Kev reads well.** Prompt `v1` never once chose
 `insufficient_evidence` on dev (0/9); `v2` named it correctly on every one of the 9 dev cases and
@@ -124,7 +125,7 @@ both halves of that rule as separate cases.
 (`predictions/kev_v1_raw_dev.jsonl`, `kev_v2_raw_dev.jsonl`, `kev_raw_eval.jsonl`, scored by
 `bench_progress/score_kev_raw.py`). None of the three under-evidenced synthetic scenarios (a
 missing activity timestamp, a transcript truncated to one tool call's end with no start, and a
-nine-thousand-second gap standing in for a dropped console event, spec 008 rule 15) are things
+nine-thousand-second gap standing in for a dropped console event) are things
 any policy should escalate on, and none of them did
 (`insufficient_evidence_escalation_rate` is 0.0 for every policy, both splits).
 

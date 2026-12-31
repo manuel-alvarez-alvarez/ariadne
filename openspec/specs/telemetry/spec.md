@@ -351,7 +351,7 @@ hold.
 - **THEN** the series ends
 
 ### Requirement: End of a series of a failed gauge read
-A failed gauge read ([[metrics#15]]) SHALL end the series too.
+A failed gauge read (`metrics`, "Failed gauge read") SHALL end the series too.
 
 #### Scenario: A failed read
 - **WHEN** the read of a gauge fails
@@ -722,8 +722,8 @@ is taken), so no attribute value is lost.
 - **THEN** the resource's service takes the key, and the attribute moves aside
 
 ### Requirement: Service read from the reserved key
-The query routes SHALL read the service from this key
-([[telemetry-query-apis#8]]).
+The query routes SHALL read the service from this key (`telemetry-query-apis`,
+"Source of the service labels").
 
 #### Scenario: A query
 - **WHEN** a query route reads a point

@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Signed forge deliveries wake the repository fetch of [[pull-requests]].
+Signed forge deliveries wake the repository fetch of `pull-requests`.
 
 The listener is the first surface the daemon exposes beyond the machine. A port of
 its own keeps that surface narrow: one signed route and nothing of `/v1`. The
@@ -44,8 +44,9 @@ brought it.
 - **THEN** they record the same pull request rows
 
 ### Requirement: News routing reads the rows
-Later news routing SHALL read those rows and nothing else ([[pull-requests#7]]),
-so an agent is handed the same news either way.
+Later news routing SHALL read those rows and nothing else (`pull-requests`,
+"Count from the forge and the marks"), so an agent is handed the same news
+either way.
 
 #### Scenario: News after a delivery
 - **WHEN** news is routed after a fetch of either kind
@@ -193,10 +194,10 @@ payload. A missed delivery costs nothing more than the next one.
 - **THEN** one fetch reads all the changes
 
 ### Requirement: Burst of deliveries
-Concurrent wakes SHALL follow the coalescing rule of [[pull-requests#6]]; a burst
-of deliveries for one push — `check_run`, `check_suite` and `status` events alike
-— folds into its one fixed debounce window, so it costs one fetch, not one per
-delivery.
+Concurrent wakes SHALL follow the coalescing rule of "Wakes during a fetch" in
+`pull-requests`; a burst of deliveries for one push — `check_run`, `check_suite`
+and `status` events alike — folds into its one fixed debounce window, so it
+costs one fetch, not one per delivery.
 
 #### Scenario: A burst of wakes
 - **WHEN** a burst of wakes arrives
@@ -499,7 +500,7 @@ the new identity.
 
 ### Requirement: Event of a hook status change
 Each changed hook status or delivery timestamp SHALL emit `repository_updated`
-under [[http-api-event-stream-and-usage]].
+under `http-api-event-stream-and-usage`.
 
 #### Scenario: A delivery
 - **WHEN** the delivery timestamp changes
@@ -530,9 +531,9 @@ null once one works.
 - **THEN** `fetch_error` is null
 
 ### Requirement: Fetch error during a rate limit
-While a rate limit pauses the worker ([[pull-requests#6]]), `fetch_error` SHALL
-read `rate limited until <RFC 3339 time>` instead, whatever delivered the wake
-that found it.
+While a rate limit pauses the worker (`pull-requests`, "Fetch error of a paused
+worker"), `fetch_error` SHALL read `rate limited until <RFC 3339 time>` instead,
+whatever delivered the wake that found it.
 
 #### Scenario: A rate limit
 - **WHEN** a rate limit pauses the worker
@@ -1057,7 +1058,7 @@ Back up, the URL SHALL return; the reconcile updates a changed hook URL, enters
 
 #### Scenario: A fetch that runs when the hook goes live
 - **WHEN** a fetch runs as the hook goes live
-- **THEN** the catch-up wake coalesces into one more fetch ([[pull-requests]])
+- **THEN** the catch-up wake coalesces into one more fetch (`pull-requests`)
 
 ### Requirement: Switch route of the tunnel
 `PUT /v1/forge/tunnel { enabled }` SHALL write the switch and answer the
@@ -1130,7 +1131,7 @@ integration.
 
 ### Requirement: Event of the forge settings
 Each switch write and each state change SHALL publish `forge_settings_updated`
-with the same DTO ([[http-api-event-stream-and-usage]]).
+with the same DTO (`http-api-event-stream-and-usage`).
 
 #### Scenario: A switch off
 - **WHEN** the switch goes off
@@ -1183,7 +1184,7 @@ URL field's Save.
 
 ### Requirement: Tunnel switch pushed to hosts
 A daemon that holds hosts SHALL push its tunnel switch to each ready host
-([[hosts#123]]).
+(`hosts`, "Tunnel switch push").
 
 #### Scenario: A switch with a ready host
 - **WHEN** the local switch changes
@@ -1215,7 +1216,7 @@ HTTP drain comes after.
 
 ### Requirement: Event streams at shutdown
 Open event streams SHALL end with the shutdown, so they do not hold it
-([[install-service-and-release#21]]).
+(`install-service-and-release`, "Event streams on shutdown").
 
 #### Scenario: An open event stream
 - **WHEN** the daemon shuts down with an open event stream

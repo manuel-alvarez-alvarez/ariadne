@@ -132,7 +132,7 @@ reads the same names.
 ## The dashboard
 
 The desktop app shows the shipped `default` dashboard over these metrics
-([spec 036](../specs/036-dashboards.md)). It has four sections, all open:
+([`dashboards`](../openspec/specs/dashboards/spec.md)). It has four sections, all open:
 
 - **Now**: active tasks, what needs you now, live sessions, tasks finished,
   the success rate and the cost in USD.
@@ -148,4 +148,4 @@ six hours or a day. Its panels are queries like the ones above, and a
 dashboard you edit is kept as your own.
 
 The full catalog, with the place each metric is recorded, is in
-[spec 035](../specs/035-metrics.md).
+[`metrics`](../openspec/specs/metrics/spec.md).

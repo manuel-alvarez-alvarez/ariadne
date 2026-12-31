@@ -21,9 +21,9 @@ In scope:
 Out of scope:
 
 - the request a task opens and the agent of its `pr` column that keeps it
-  ([[workflows]])
-- the reviewer seat and the review it posts ([[reviewing-a-request]])
-- the rows Ariadne keeps and the forge reads behind them ([[pull-requests]])
+  (`workflows`)
+- the reviewer seat and the review it posts (`reviewing-a-request`)
+- the rows Ariadne keeps and the forge reads behind them (`pull-requests`)
 
 ## Requirements
 
@@ -58,7 +58,7 @@ Git push permissions SHALL still apply to the head repository.
 The session SHALL sit on the request alone, on a new seat, `keeper`. It is the
 session of the one agent of a babysit operation's task (see "Babysit task of an
 ask"), so it carries that task and agent and no goal, the same as a reviewer
-session does ([[reviewing-a-request#10b]]).
+session does (`reviewing-a-request`, "Session of a review task").
 
 #### Scenario: A new keeper
 - **WHEN** a keeper session starts
@@ -116,7 +116,8 @@ branch onto the request's own head branch, on the repository's remote.
 
 ### Requirement: Quoted push command
 The remote and the head branch SHALL each be quoted into one argument, since the
-keeper runs this line in its own shell ([[pull-requests#26]]).
+keeper runs this line in its own shell (`pull-requests`, "No shell over a branch
+name").
 
 ```
 git's own ref rules let a branch name hold `$`, `(`, `;`, `|`, `&` or a backtick,
@@ -139,18 +140,20 @@ login and the push command.
 
 ### Requirement: Fenced values of the keeper briefing
 The title, the URL and the base branch name SHALL be fenced, the same as a
-reviewer's own ([[pull-requests#26]]); the worktree path, the login and the local
-branch — Ariadne's own name, `ariadne/keep-<id>` — are not.
+reviewer's own (`pull-requests`, "Forge values fenced as data"); the worktree
+path, the login and the local branch — Ariadne's own name, `ariadne/keep-<id>` —
+are not.
 
 #### Scenario: The fenced values
 - **WHEN** the briefing has a title, a URL and a base branch name
 - **THEN** each of them is fenced
 
 ### Requirement: No plain title treatment for a keeper
-The task of a keeper session is the daemon's own and carries the request's title,
-so the plain-text treatment of a task's title
-([[prompts-and-simplified-technical-english#19]]) SHALL never apply here: the
-title, the URL and the base branch name stay the forge's own, fenced regardless.
+The task of a keeper session is the daemon's own and carries the request's
+title, so the plain-text treatment of a task's title
+(`prompts-and-simplified-technical-english`, "Plain task text") SHALL never
+apply here: the title, the URL and the base branch name stay the forge's own,
+fenced regardless.
 
 #### Scenario: A title with instructions
 - **WHEN** the request's title holds instructions
@@ -158,7 +161,8 @@ title, the URL and the base branch name stay the forge's own, fenced regardless.
 
 ### Requirement: Head branch refused for a keeper
 A keeper session SHALL refuse to start on a head branch git itself refuses as a
-ref, the same refusal a reviewer session's own spawn makes ([[pull-requests#26]]).
+ref, the same refusal a reviewer session's own spawn makes (`pull-requests`,
+"Head branch that git refuses").
 
 #### Scenario: A refused branch
 - **WHEN** git refuses the head branch as a ref
@@ -200,8 +204,8 @@ The briefing SHALL end "Keep this request. End your turn."
 ### Requirement: Skills of a keeper session
 The session SHALL load what its agent was staffed with: `pr-babysit` — the same
 skill the `pr` column of a task stages — through the fixed `babysit` column
-([[workflows#11]]), and the skills the user picked when asking, each one a task
-agent is staffed on.
+(`workflows`, "Column of a babysit operation"), and the skills the user picked
+when asking, each one a task agent is staffed on.
 
 #### Scenario: A keeper with picked skills
 - **WHEN** a keeper starts
@@ -221,8 +225,8 @@ on its request row.
 - **THEN** it loads `pr-babysit` and the stored skills
 
 ### Requirement: Comment and branch rules of a keeper
-The keeper's comment batching, branch-update and review-scope rules SHALL be those
-of [[workflows#10]].
+The keeper's comment batching, branch-update and review-scope rules SHALL be
+those of "One batch for each wake" and "Branch update" in `workflows`.
 
 #### Scenario: The skill of a keeper
 - **WHEN** the keeper's skill is read
@@ -231,7 +235,7 @@ of [[workflows#10]].
 ### Requirement: The babysit ask route
 `PUT /v1/repositories/{id}/pull-requests/{number}/ariadne-babysit` SHALL take
 `{asked, model, effort, skills}`, the shape of `AskReviewRequest`
-([[reviewing-a-request]]).
+(`reviewing-a-request`).
 
 #### Scenario: The ask and its answer
 - **WHEN** an ask is sent
@@ -246,9 +250,10 @@ a missing or unknown one answers 400.
 - **THEN** the answer is 400, and no work starts
 
 ### Requirement: Rank of the babysit model
-`model` MUST also have a rank the fixed `babysit` column allows ([[workflows#11]]):
-an unranked model, or one of another rank, answers 400 naming the band — the band
-of the open task's snapshot where one is open, else of the fixed column.
+`model` MUST also have a rank the fixed `babysit` column allows (`workflows`,
+"Ranks and gate of the operation columns"): an unranked model, or one of another
+rank, answers 400 naming the band — the band of the open task's snapshot where
+one is open, else of the fixed column.
 
 #### Scenario: A model outside the band
 - **WHEN** an ask names a model outside the `babysit` column's band
@@ -302,8 +307,9 @@ stop or an end finishes it.
 - **THEN** one task with no goal and no orchestrator is made
 
 ### Requirement: Lifecycle of the babysit task
-The babysit task SHALL have the lifecycle that [[reviewing-a-request#10b]] states
-for every PR operation, applied to the keeper.
+The babysit task SHALL have the lifecycle that "Shared lifecycle of PR
+operations" in `reviewing-a-request` states for every PR operation, applied to
+the keeper.
 
 #### Scenario: A merge
 - **WHEN** a babysat request merges
@@ -397,8 +403,9 @@ At most one babysit task SHALL be open per request; a repeat reuses it.
 
 ### Requirement: Lock of a request for a babysit
 The start, the stop and the part of a scheduler pass that acts on the task SHALL
-hold the one lock of the request ([[reviewing-a-request#10b]]), so two asks at once
-make one task, and the task and the ask always stand together.
+hold the one lock of the request (`reviewing-a-request`, "One lock per
+request"), so two asks at once make one task, and the task and the ask always
+stand together.
 
 #### Scenario: Two asks at once
 - **WHEN** two babysit asks run at once
@@ -414,17 +421,16 @@ names the request by value, and the pass finds it again.
 
 ### Requirement: Cancel of a babysit task
 Cancelling the task (`POST /v1/tasks/{id}/cancel`) SHALL be a stop
-([[reviewing-a-request#10b]]).
+(`reviewing-a-request`, "Cancel of a review task").
 
 #### Scenario: A cancelled task
 - **WHEN** the user cancels the babysit task
 - **THEN** the babysit stops and stays stopped
 
 ### Requirement: Babysit command of the CLI
-`ariadne pr babysit <repo> <number> --model AGENT:MODEL [--effort E]
-[--skill S]... [--attach]` and `ariadne pr babysit <repo> <number> --stop` SHALL
-call the ask route from the CLI, mirroring `pr review`
-([[command-line-interface]]).
+`ariadne pr babysit <repo> <number> --model AGENT:MODEL [--effort E] [--skill
+S]... [--attach]` and `ariadne pr babysit <repo> <number> --stop` SHALL call the
+ask route from the CLI, mirroring `pr review` (`command-line-interface`).
 
 #### Scenario: An ask and a stop
 - **WHEN** `pr babysit` runs with a pin, and later with `--stop`
@@ -468,8 +474,8 @@ of "Worktree and branch of a keeper".
 
 ### Requirement: Resume of a lost keeper
 A session that went away on its own SHALL be resumed on its own row and
-conversation, unless the pin moved since it started, the same as a reviewer session
-is ([[reviewing-a-request#5a]]).
+conversation, unless the pin moved since it started, the same as a reviewer
+session is (`reviewing-a-request`, "Resume of a lost review session").
 
 #### Scenario: A lost keeper
 - **WHEN** a keeper went away and the pin did not move
@@ -477,7 +483,7 @@ is ([[reviewing-a-request#5a]]).
 
 ### Requirement: News of a keeper
 The keeper SHALL receive the same immediate comment and new-head news as a task
-agent ([[pull-requests#12]]).
+agent (`pull-requests`, "Comments reach the agent at once").
 
 #### Scenario: A new head
 - **WHEN** another person pushes a new head
@@ -519,10 +525,10 @@ Asking again on a later open request SHALL start a fresh keeper session.
 - **THEN** a fresh keeper session starts
 
 ### Requirement: Ask during a stop of work
-An ask that lands while a pass is stopping work on a request nobody asked anything
-of SHALL NOT be lost: the row goes only as the pass read it
-([[pull-requests#19]]), so the ask stays and the pass it wakes starts the keeper
-session.
+An ask that lands while a pass is stopping work on a request nobody asked
+anything of SHALL NOT be lost: the row goes only as the pass read it
+(`pull-requests`, "Row deleted only as the pass read it"), so the ask stays and
+the pass it wakes starts the keeper session.
 
 #### Scenario: An ask during the removal
 - **WHEN** an ask lands during the removal of a row
@@ -545,25 +551,25 @@ The user SHALL reach the keeper session through its console, as a reviewer's.
 - **THEN** the user reaches the session
 
 ### Requirement: No thread resolution or review by a keeper
-No tool of the keeper SHALL resolve a thread and none submits a review: those stay
-the reviewer seat's alone ([[reviewing-a-request]]).
+No tool of the keeper SHALL resolve a thread and none submits a review: those
+stay the reviewer seat's alone (`reviewing-a-request`).
 
 #### Scenario: A keeper's tools
 - **WHEN** the tools of the keeper seat are listed
 - **THEN** none resolves a thread or submits a review
 
 ### Requirement: Escalation by a keeper
-`escalate_comment` SHALL hand a disputed thread to the user ([[pull-requests#15]]):
-the escalate route accepts the keeper of this row (the `keeper` seat) and posts
-nothing on the forge.
+`escalate_comment` SHALL hand a disputed thread to the user (`pull-requests`,
+"When the keeping agent escalates"): the escalate route accepts the keeper of
+this row (the `keeper` seat) and posts nothing on the forge.
 
 #### Scenario: An escalation
 - **WHEN** the keeper escalates a thread of the row it keeps
 - **THEN** it is accepted, and nothing is posted on the forge
 
 ### Requirement: Attention item of a keeper's escalation
-The `pull_request` producer SHALL raise one item for the escalated thread until a
-human settles it ([[needs-attention#17]]).
+The `pull_request` producer SHALL raise one item for the escalated thread until
+a human settles it (`needs-attention`, "Item for an escalated thread").
 
 #### Scenario: A thread's item
 - **WHEN** the keeper escalates a thread
@@ -571,8 +577,9 @@ human settles it ([[needs-attention#17]]).
 
 ### Requirement: Inline replies of a keeper
 `reply_comment` from the keeper SHALL follow the keeping agent's own rule
-([[pull-requests#16]]): it answers an inline review comment, the thread of the
-defect, and a comment of the other side in the conversation, once.
+(`pull-requests`, "Inline replies of the column agent"): it answers an inline
+review comment, the thread of the defect, and a comment of the other side in the
+conversation, once.
 
 #### Scenario: A keeper reply
 - **WHEN** the keeper replies to a comment of the other side
@@ -597,7 +604,7 @@ refused"), so no row ever carries both, and the seat alone tells the two apart.
 
 ### Requirement: No readiness report of a keeper
 No keeper SHALL report readiness. The daemon decides from forge evidence
-([[pull-requests#CLI and desktop: 27]]).
+(`pull-requests`, "Draft marked ready from evidence").
 
 #### Scenario: A ready request
 - **WHEN** a hand-kept request is ready
@@ -605,7 +612,7 @@ No keeper SHALL report readiness. The daemon decides from forge evidence
 
 ### Requirement: No attention item for a ready hand-kept request
 A hand-kept request that is ready to merge SHALL raise no attention item, as a
-task-kept one raises none ([[needs-attention#15]]).
+task-kept one raises none (`needs-attention`, "Request that is ready to merge").
 
 #### Scenario: A ready request
 - **WHEN** a hand-kept request is ready to merge
@@ -613,8 +620,8 @@ task-kept one raises none ([[needs-attention#15]]).
 
 ### Requirement: Babysit actions in the panel menu
 The Pull requests panel SHALL offer Start babysit and Stop babysit in its
-three-dot menu, More pull request actions ([[desktop-app#50]]), on any open request
-that no task keeps.
+three-dot menu, More pull request actions (`desktop-app`, "Babysit actions of
+the request menu"), on any open request that no task keeps.
 
 #### Scenario: Open requests
 - **WHEN** the panel shows an open request that no task keeps, of the user or
@@ -637,7 +644,7 @@ which is always loaded and cannot be turned off.
 ### Requirement: Keeper console after a start
 Starting SHALL close the dialog and, once the daemon has the keeper session up,
 open its console in the panel, the same way starting a review does
-([[reviewing-a-request]]).
+(`reviewing-a-request`).
 
 #### Scenario: A started babysit
 - **WHEN** the daemon has the keeper session up
@@ -653,7 +660,7 @@ beside "Ariadne reviewing".
 
 ### Requirement: Babysit link of the table row
 The table row SHALL link the keeper session with its Babysit link instead
-([[pull-requests]]).
+(`pull-requests`).
 
 #### Scenario: A babysat request
 - **WHEN** Ariadne babysits a request by hand
@@ -675,13 +682,15 @@ both carry the request's id.
 - **THEN** the Sessions tab lists both
 
 ### Requirement: Batch, reply and dispute rules of a keeper
-The keeper SHALL follow the batch, reply and dispute rules of [[workflows#10]].
+The keeper SHALL follow the batch, reply and dispute rules of "One batch for
+each wake" and "Replies after a batch" in `workflows`.
 
 #### Scenario: The keeper's supplement
 - **WHEN** the keeper seat's `pr-babysit` supplement is read
 - **THEN** it names the push command of the briefing and the end of turn on a
-  merge or a close, names no task tool, and the session rules name the user as the
-  requester ([[prompts-and-simplified-technical-english#21]])
+  merge or a close, names no task tool, and the session rules name the user as
+  the requester (`prompts-and-simplified-technical-english`, "Babysit supplement
+  of the keeper seat")
 
 ### Requirement: No draft mark by a keeper
 The keeper SHALL mark no draft.
@@ -720,8 +729,8 @@ The keeper SHALL end its turn on a merge or close.
 - **THEN** the keeper ends its turn
 
 ### Requirement: Draft promotion of a hand-kept request
-The daemon SHALL promote drafts kept by hand under
-[[pull-requests#CLI and desktop: 27]]. No seat has a draft-mark tool.
+The daemon SHALL promote drafts kept by hand under "Draft marked ready from
+evidence" in `pull-requests`. No seat has a draft-mark tool.
 
 #### Scenario: A hand-kept draft
 - **WHEN** a hand-kept draft is ready
@@ -772,9 +781,9 @@ task-kept requests.
 
 ### Requirement: Babysit actions by request state
 The menu of the panel SHALL hold the babysit actions of an open request
-([[desktop-app#50]]): **Start babysit** when no keeper runs, **Stop babysit** with
-**New babysit turn** while a babysitter runs, and only **New babysit turn** on a
-task-kept request.
+(`desktop-app`, "Babysit actions of the request menu"): **Start babysit** when
+no keeper runs, **Stop babysit** with **New babysit turn** while a babysitter
+runs, and only **New babysit turn** on a task-kept request.
 
 #### Scenario: A task-kept request
 - **WHEN** the menu of a task-kept request is open

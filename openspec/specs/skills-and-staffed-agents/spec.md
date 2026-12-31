@@ -5,8 +5,9 @@
 Ariadne defines one agent type, the orchestrator, and even its playbook is a
 skill, fixed by name rather than staffed. Every other agent is generic, and
 becomes what its task needs by loading skills. A task is staffed one agent per
-column of its goal's workflow ([[workflows]]). A column with `session:` takes no
-agent: the agent of the column that it names works it ([[workflows#15]]).
+column of its goal's workflow (`workflows`). A column with `session:` takes no
+agent: the agent of the column that it names works it (`workflows`, "Column with
+a session key").
 
 In scope:
 
@@ -18,11 +19,10 @@ In scope:
 
 Out of scope:
 
-- how a skill document reaches the agent ([[agent-launch]])
+- how a skill document reaches the agent (`agent-launch`)
 - how the index is written into the system prompt
-  ([[prompts-and-simplified-technical-english]])
-- the lifecycle that the seats sit in ([[goal-and-task-lifecycle]],
-  [[workflows]])
+  (`prompts-and-simplified-technical-english`)
+- the lifecycle that the seats sit in (`goal-and-task-lifecycle`, `workflows`)
 
 ## Requirements
 
@@ -110,7 +110,7 @@ brief and a set of skills.
 
 ### Requirement: Pin of an agent
 The pin of an agent SHALL be one string, `<agent>:<model>`, where `<agent>` is
-the id of an agent in the daemon's ACP registry ([[models-effort-and-pins]]).
+the id of an agent in the daemon's ACP registry (`models-effort-and-pins`).
 
 #### Scenario: A written agent
 - **WHEN** an agent is written on a pin
@@ -150,7 +150,7 @@ differ only in the column that they staff and the skills that they hold.
 
 ### Requirement: Last column of the develop agent
 In a shipped workflow, the develop agent SHALL also work the last column,
-`merge` or `pr`, in its own session ([[workflows#15]]).
+`merge` or `pr`, in its own session (`workflows`, "Column with a session key").
 
 #### Scenario: The merge column
 - **WHEN** a task of a shipped workflow enters its last column
@@ -162,11 +162,12 @@ There SHALL be five seats:
 ```
 orchestrator  belongs to a goal
 agent         belongs to one column of one task
-reviewer      belongs to a pull request (see [[reviewing-a-request#14]])
+reviewer      belongs to a pull request (see reviewing-a-request, "Session of a
+              review task")
 keeper        belongs to a request of the user's own that was asked for by
-              hand (see [[babysitting-a-request-by-hand]])
+              hand (see babysitting-a-request-by-hand)
 explainer     belongs to one explanation of a change and holds the skill
-              `explainer` (see [[explanations]])
+              `explainer` (see explanations)
 ```
 
 #### Scenario: The seat of a session
@@ -174,8 +175,8 @@ explainer     belongs to one explanation of a change and holds the skill
 - **THEN** its seat is one of the five
 
 ### Requirement: One agent for each column
-A task SHALL have one agent per column of its goal's workflow ([[workflows]]),
-and none for a column with `session:`.
+A task SHALL have one agent per column of its goal's workflow (`workflows`), and
+none for a column with `session:`.
 
 #### Scenario: A column with a session
 - **WHEN** a task of `develop-review-merge` is staffed
@@ -183,7 +184,7 @@ and none for a column with `session:`.
 
 ### Requirement: Skills of a named column's agent
 The agent of a named column SHALL also hold the skills of each column that names
-its column, after its own, each once ([[workflows#15]]).
+its column, after its own, each once (`workflows`, "Skills of a shared agent").
 
 #### Scenario: The develop agent
 - **WHEN** the workflow has `merge` with `session: develop`
@@ -199,7 +200,7 @@ the column's position in the task's staffing list.
 
 ### Requirement: Review and landing questions
 The orchestrator SHALL ask the user neither whether a task is reviewed nor how
-it lands, since the workflow says both ([[planning-a-goal]]).
+it lands, since the workflow says both (`planning-a-goal`).
 
 #### Scenario: A plan in the making
 - **WHEN** the orchestrator plans a task
@@ -214,7 +215,7 @@ orchestrate  orchestration, the orchestrator's own playbook
 produce      spec-writing, coding, documentation, research
 review       code-review, architecture-review, pr-reviewer
 explain      explainer, which the daemon loads for each explanation of a
-             change (see [[explanations]])
+             change (see explanations)
 operate      conflict-resolution, merge, pr-babysit
 ```
 
@@ -229,7 +230,7 @@ operate      conflict-resolution, merge, pr-babysit
 ### Requirement: No skill for opening a request
 The catalog SHALL hold no `pull-request` skill: opening a request is the
 daemon's own tool (`open_pull_request`), and the agent that works the `pr`
-column makes that one call ([[workflows]]).
+column makes that one call (`workflows`).
 
 #### Scenario: The catalog
 - **GIVEN** a fresh database
@@ -487,9 +488,10 @@ A skill SHALL have a seat, read from its name and stored in no column:
 ```
 orchestration  the orchestrator's
 pr-reviewer    the review operation's: its fixed `review` column stages it
-               ([[workflows#11]]) and the daemon loads it for a review session
+               (workflows, "Column of a review operation") and the daemon loads
+               it for a review session
 explainer      the explainer session's, onto which the daemon loads it
-               ([[explanations]])
+               (explanations)
 every other    a column agent's, `pr-babysit` included
 ```
 
@@ -509,9 +511,9 @@ every other    a column agent's, `pr-babysit` included
 
 ### Requirement: Stages of pr-babysit
 `pr-babysit` SHALL be staged by the `pr` column of `develop-review-pr`
-([[workflows]]), and the daemon also loads it for a keeper session on a request
+(`workflows`), and the daemon also loads it for a keeper session on a request
 asked for by hand, where the fixed `babysit` column stages it too
-([[babysitting-a-request-by-hand]]).
+(`babysitting-a-request-by-hand`).
 
 #### Scenario: The pr column
 - **WHEN** a task of `develop-review-pr` enters `pr`
@@ -520,7 +522,7 @@ asked for by hand, where the fixed `babysit` column stages it too
 ### Requirement: Refused skills of a task agent
 The store SHALL refuse a task agent staffed on `orchestration` or `explainer`,
 and on `pr-reviewer` unless the agent belongs to the task of a review operation
-([[reviewing-a-request]]).
+(`reviewing-a-request`).
 
 #### Scenario: A new staffing
 - **WHEN** a staffing names `orchestration` for a task agent
@@ -532,7 +534,7 @@ and on `pr-reviewer` unless the agent belongs to the task of a review operation
 
 ### Requirement: Skills that list_skills leaves out
 `list_skills` SHALL list none of `orchestration`, `pr-reviewer` and `explainer`
-([[mcp-tool-surface]]).
+(`mcp-tool-surface`).
 
 #### Scenario: The catalog of the orchestrator
 - **WHEN** the orchestrator calls `list_skills`
@@ -549,7 +551,7 @@ and `explainer`.
 ### Requirement: Skills with no document
 `list_skills` SHALL NOT list a skill with no document, shipped or written, or
 one of blank space only: a dropped skill keeps its row for an old staffing, but
-the catalog never offers that row as a fresh choice ([[mcp-tool-surface]]).
+the catalog never offers that row as a fresh choice (`mcp-tool-surface`).
 
 #### Scenario: A dropped skill
 - **GIVEN** a `pull-request` row kept for an old staffing
@@ -560,8 +562,8 @@ the catalog never offers that row as a fresh choice ([[mcp-tool-surface]]).
 ### Requirement: Load of the orchestrator skill
 The launcher SHALL load the orchestrator's skill from the store for every
 orchestrator session, indexed and reached through the run directory's link the
-way a task agent's skills are ([[prompts-and-simplified-technical-english]],
-[[agent-launch]]).
+way a task agent's skills are (`prompts-and-simplified-technical-english`,
+`agent-launch`).
 
 #### Scenario: An orchestrator session
 - **WHEN** an orchestrator session starts
@@ -578,9 +580,9 @@ changes what a running session reads when it opens the document again.
 
 ### Requirement: Text rules of a skill document
 A skill document SHALL obey the STE rules
-([[prompts-and-simplified-technical-english#11]]) and the size caps
-([[prompts-and-simplified-technical-english#13]]), the same as every other
-default text.
+(`prompts-and-simplified-technical-english`, "Simplified Technical English of
+shipped texts") and the size caps (`prompts-and-simplified-technical-english`,
+"Size caps of skill documents"), the same as every other default text.
 
 #### Scenario: The one skill cap
 - **WHEN** the tests of the shipped skills run
@@ -589,8 +591,9 @@ default text.
 ### Requirement: Seat rules that a skill does not repeat
 A skill document SHALL obey the rules that the seat texts state and repeat none
 of them, since the `agent` and `orchestrator` seat texts own those words alone
-([[prompts-and-simplified-technical-english#5]]). No column skill says to work
-in the task's worktree, and `orchestration` does not say to plan with the user.
+(`prompts-and-simplified-technical-english`, "Owner of the worktree rule"). No
+column skill says to work in the task's worktree, and `orchestration` does not
+say to plan with the user.
 
 #### Scenario: A column skill
 - **WHEN** a reader checks a column skill
@@ -599,7 +602,8 @@ in the task's worktree, and `orchestration` does not say to plan with the user.
 ### Requirement: No tool in the orchestration skill
 `orchestration` SHALL name no tool: the call of each of its steps, `write_plan`
 among them, and the model rules are the orchestrator seat's `orchestration`
-supplement alone ([[planning-a-goal#19]]).
+supplement alone (`planning-a-goal`, "Steps of the supplement", "Model rules of
+the supplement").
 
 #### Scenario: The playbook
 - **WHEN** a reader checks `orchestration`
@@ -629,7 +633,7 @@ On a return from review, `coding` SHALL add a new commit and never amend.
 
 ### Requirement: Refactoring path of coding
 The refactoring path of `coding` SHALL hold every move in one commit and fix no
-defect inside it ([[prompts-and-simplified-technical-english]]).
+defect inside it (`prompts-and-simplified-technical-english`).
 
 #### Scenario: A refactor with a defect found
 - **WHEN** an agent on the refactoring path finds a defect
@@ -645,7 +649,7 @@ A skill that runs checks SHALL say which: the checks of what it changed.
 ### Requirement: How a check runs
 No skill SHALL repeat how a check runs: in the foreground, never polled, its
 output in a log outside the worktree. The session rules own that
-([[prompts-and-simplified-technical-english]], [[mcp-tool-surface]]).
+(`prompts-and-simplified-technical-english`, `mcp-tool-surface`).
 
 #### Scenario: The shipped skills
 - **WHEN** a reader checks the shipped skills
@@ -951,7 +955,8 @@ code-review          a reported result for a check that it cannot run here, and
                      nothing else, since it runs the tests of the files that the
                      diff changes and the checks that the repository's rules name
                      for the changed scope itself
-                     ([[prompts-and-simplified-technical-english#6]])
+                     (prompts-and-simplified-technical-english, "Reuse of a
+                     reported result")
 ```
 
 #### Scenario: Stale evidence
@@ -1009,14 +1014,15 @@ The `agent` seat's `code-review` supplement SHALL map the whole change to
 `get_diff`, the return to `fail_step` and the pass to `complete_step`, and the
 `reviewer` seat's says that beside `pr-reviewer` each finding is posted as that
 skill says and that skill ends the round
-([[prompts-and-simplified-technical-english#21]]).
+(`prompts-and-simplified-technical-english`, "Code-review supplement of the
+reviewer seat").
 
 #### Scenario: The two supplements
 - **WHEN** a reader checks the supplements of `code-review`
 - **THEN** the agent's holds the step calls and the reviewer's names none
 
 ### Requirement: code-review in a review session
-A review session ([[reviewing-a-request]]) MAY load `code-review` beside
+A review session (`reviewing-a-request`) MAY load `code-review` beside
 `pr-reviewer`, and SHALL have neither step tool.
 
 ```
@@ -1041,7 +1047,7 @@ that it lacks.
 ### Requirement: No tool in pr-reviewer
 `pr-reviewer` SHALL name no tool: its supplement says how the session reads the
 request, reads the diff since a revision, answers a thread and submits a round
-([[prompts-and-simplified-technical-english#21]]).
+(`prompts-and-simplified-technical-english`, "Calls of a review session").
 
 #### Scenario: The skill document
 - **WHEN** a reader checks `pr-reviewer`
@@ -1292,7 +1298,8 @@ mark its proof `Unverified:`, rather than downgrade it to P2.
 - **THEN** it stays P1 with `Unverified:`
 
 ### Requirement: No named approval in pr-reviewer
-`pr-reviewer` SHALL name no approval ([[reviewing-a-request#17]]).
+`pr-reviewer` SHALL name no approval (`reviewing-a-request`, "No forge approval
+by the reviewer").
 
 #### Scenario: The skill
 - **WHEN** a reader checks `pr-reviewer`
@@ -1300,7 +1307,8 @@ mark its proof `Unverified:`, rather than downgrade it to P2.
 
 ### Requirement: Report of pr-babysit
 `pr-babysit` SHALL name no report of its own, and its supplement holds its ends
-([[prompts-and-simplified-technical-english#21]]).
+(`prompts-and-simplified-technical-english`, "Babysit supplement of the agent
+seat", "Babysit supplement of the keeper seat").
 
 #### Scenario: The skill
 - **WHEN** a reader checks `pr-babysit`
@@ -1422,7 +1430,7 @@ a comment holds.
 
 ### Requirement: Playbook of two seats
 `pr-babysit` SHALL be one playbook for two seats, the agent of a task's `pr`
-column and the keeper ([[babysitting-a-request-by-hand]]), and names neither: it
+column and the keeper (`babysitting-a-request-by-hand`), and names neither: it
 says the requester.
 
 #### Scenario: The playbook
@@ -1441,7 +1449,8 @@ says the requester.
 What differs between the two seats, the opening step, the push command, the
 ending and who hears a failure that the request did not cause, SHALL be in the
 `pr-babysit` supplement of each seat
-([[prompts-and-simplified-technical-english#21]]).
+(`prompts-and-simplified-technical-english`, "Babysit supplement of the agent
+seat", "Babysit supplement of the keeper seat").
 
 #### Scenario: The supplements
 - **WHEN** a reader compares the two supplements
@@ -1464,7 +1473,8 @@ The `pr-babysit` supplement of the keeper seat SHALL name no task tool.
 
 ### Requirement: Requester of a keeper
 The keeper's session rules SHALL name the user as the requester
-([[prompts-and-simplified-technical-english#21]]).
+(`prompts-and-simplified-technical-english`, "Babysit supplement of the keeper
+seat").
 
 #### Scenario: A keeper session
 - **WHEN** a keeper reads its session rules
@@ -1504,7 +1514,7 @@ copy for every session.
 ### Requirement: Staffing by the orchestrator
 The orchestrator SHALL staff each task: for every column it names the skills of
 the agent, the column's own where it names none, and the model that the agent
-runs on ([[models-effort-and-pins]]).
+runs on (`models-effort-and-pins`).
 
 #### Scenario: A column with no named skills
 - **WHEN** the orchestrator names no skills for a column
@@ -1526,7 +1536,7 @@ the task itself does not carry, and SHALL NOT be required to do either.
 ### Requirement: Switch of a struggling agent
 Once the task runs, the last step of the orchestrator's playbook SHALL switch an
 exhausted, stuck or unsuitable agent to another pin over `switch_session`
-([[mcp-tool-surface]]), rather than leave the task to fail.
+(`mcp-tool-surface`), rather than leave the task to fail.
 
 #### Scenario: A stuck agent
 - **WHEN** a running agent is stuck
@@ -1535,14 +1545,15 @@ exhausted, stuck or unsuitable agent to another pin over `switch_session`
 
 ### Requirement: Skill actions in both clients
 Every user-facing skill action SHALL exist in both the CLI (`ariadne skill`) and
-the desktop app, by the parity rule of [[desktop-app#1]].
+the desktop app, by the parity rule of "Same actions in the app and the CLI" in
+`desktop-app`.
 
 #### Scenario: A skill action
 - **WHEN** a user can do a skill action in the desktop app
 - **THEN** `ariadne skill` can do it too
 
 ### Requirement: Review session
-A review session ([[reviewing-a-request]]) SHALL be the session of the one agent
+A review session (`reviewing-a-request`) SHALL be the session of the one agent
 of the task of a review operation, which belongs to no goal.
 
 #### Scenario: A review of a request
@@ -1551,7 +1562,7 @@ of the task of a review operation, which belongs to no goal.
 
 ### Requirement: Staffing of a review session
 The daemon SHALL staff the agent of a review on the pin asked directly on the
-request, with no repository pin ([[forge-integration]]), and with the skills of
+request, with no repository pin (`forge-integration`), and with the skills of
 the `pr-review` column and the ones that the user picked. No orchestrator staffs
 it.
 
@@ -1575,9 +1586,9 @@ stored on its request row.
 - **THEN** it loads `pr-reviewer` and the row's skills
 
 ### Requirement: Keeper session
-A keeper session ([[babysitting-a-request-by-hand]]) SHALL likewise be the
-session of the one agent of the task of a babysit operation, staffed with the
-skills of the `pr-babysit` column and the picked ones.
+A keeper session (`babysitting-a-request-by-hand`) SHALL likewise be the session
+of the one agent of the task of a babysit operation, staffed with the skills of
+the `pr-babysit` column and the picked ones.
 
 #### Scenario: A babysit ask
 - **WHEN** the user asks the daemon to babysit a request
@@ -1922,8 +1933,8 @@ A rule that several skills share SHALL be stated in each one in the same words.
 - **THEN** both state it in the same words
 
 ### Requirement: Layers of a rule
-No skill SHALL move a rule between the layers of
-[[prompts-and-simplified-technical-english#5]].
+No skill SHALL move a rule between the layers of "One owner for each shared
+rule" in `prompts-and-simplified-technical-english`.
 
 #### Scenario: A seat rule
 - **WHEN** a rule belongs to the seat text
@@ -1931,8 +1942,8 @@ No skill SHALL move a rule between the layers of
 
 ### Requirement: No Ariadne word in a shipped skill
 A shipped skill SHALL name no Ariadne word: no `Ariadne`, no tool of the MCP
-server and no Ariadne word of the word list of
-[[prompts-and-simplified-technical-english#21]].
+server and no Ariadne word of the word list of "Plain words of a shipped skill"
+in `prompts-and-simplified-technical-english`.
 
 #### Scenario: Every shipped skill
 - **WHEN** the test checks every shipped skill, with no exception
@@ -1974,15 +1985,15 @@ owns the report call and the tie of the requester, the stage and the report.
 ### Requirement: Report contract of a review or keeper session
 For a review or keeper session, the request block of the session rules SHALL own
 the report call and the tie of the requester, the stage and the report
-([[prompts-and-simplified-technical-english#21]]).
+(`prompts-and-simplified-technical-english`, "Calls of a review session").
 
 #### Scenario: A keeper session
 - **WHEN** a keeper loads a produce skill
 - **THEN** the request block of its session rules says who hears the report
 
 ### Requirement: Body of a skill
-The body of a skill SHALL stay under 500 lines and within the caps of
-[[prompts-and-simplified-technical-english#13]].
+The body of a skill SHALL stay under 500 lines and within the caps of "Size caps
+of skill documents" in `prompts-and-simplified-technical-english`.
 
 #### Scenario: The shipped bodies
 - **WHEN** the size test reads each body

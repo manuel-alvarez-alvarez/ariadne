@@ -83,7 +83,8 @@ item, or make it private. An item that a derive, serde, utoipa or a public
 signature reaches goes in the script's `IGNORED`, with its reason.
 
 `scripts/check-migrations.sh` guards `ariadne-store`'s migration files. A
-migration already on `main` is immutable once shipped, with no exception (016, rule 9): its
+migration already on `main` is immutable once shipped, with no exception (`install-service-and-release`,
+"No edit of a shipped migration"): its
 checksum is what `_sqlx_migrations` recorded in every database that has
 already run it, and `ariadne-store` refuses to open a database whose
 recorded checksum disagrees. The script compares
@@ -110,11 +111,11 @@ to avoid rebuilding `common` and relinking the daemon for every file.
 A test starts an `ariadned` daemon through `tests/it/common/daemon.rs`:
 `Daemon::spawn`, or `daemon::command` for a command of its own. Both set
 `ARIADNE_PRICE_FETCH=off` and give the daemon a temporary `HOME`, so it
-touches no skill of the user who runs the tests ([spec
-017](../specs/017-skills-and-staffed-agents.md), rule 15). Only the test of
+touches no skill of the user who runs the tests ("Shared copy of the
+skills" in [`skills-and-staffed-agents`](../openspec/specs/skills-and-staffed-agents/spec.md)). Only the test of
 the price fetch uses
 `Daemon::spawn_fetching`, with a proxy of its own, so no request leaves the
-machine ([spec 045](../specs/045-model-prices.md), rule 15). A `relay` or
+machine ("Price fetch off in tests" in [`model-prices`](../openspec/specs/model-prices/spec.md)). A `relay` or
 `--help` run starts no daemon and needs neither.
 
 A daemon test does not wait on a clock. Wait for the thing itself:
@@ -278,12 +279,12 @@ Include audits, lint, unused checks, Rust builds, and Tauri formatting and compi
 Other branch pushes retain scoped checks. Only those pushes omit the slow test suites.
 Require GitHub CI on the current PR head before GitHub squash merges.
 
-For a shipped skill document change, follow the template in [spec 017, rule 16](../specs/017-skills-and-staffed-agents.md).
+For a shipped skill document change, follow "Template of a shipped skill" in [`skills-and-staffed-agents`](../openspec/specs/skills-and-staffed-agents/spec.md).
 A shipped skill holds craft only and names no Ariadne word; the test
 `skill_tests/template.rs::no_shipped_skill_names_an_ariadne_word` checks every
 skill in the catalog. Put an Ariadne tool, call or rule of a skill in its
-supplement, `crates/ariadne-store/supplements/<skill>/<seat>.md` ([spec 006,
-rule 21](../specs/006-prompts-and-simplified-technical-english.md)). Use the
+supplement, `crates/ariadne-store/supplements/<skill>/<seat>.md` ("Supplement of a
+skill and a seat" in [`prompts-and-simplified-technical-english`](../openspec/specs/prompts-and-simplified-technical-english/spec.md)). Use the
 plain word of its word list in the skill.
 
 Shipped migrations never change, and no squash is permitted. Every schema

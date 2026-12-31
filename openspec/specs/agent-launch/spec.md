@@ -2,10 +2,10 @@
 
 ## Purpose
 
-How Ariadne launches an agent: which agents there are, what discovery learns about
-each, and what one launch is made of — the command, the environment, the launch
-file, and the resume. Every agent is an ACP agent in the daemon's registry. What
-Ariadne installs, and how, is [[agent-install]].
+How Ariadne launches an agent: which agents there are, what discovery learns
+about each, and what one launch is made of — the command, the environment, the
+launch file, and the resume. Every agent is an ACP agent in the daemon's
+registry. What Ariadne installs, and how, is `agent-install`.
 
 In scope:
 
@@ -19,10 +19,10 @@ In scope:
 
 Out of scope:
 
-- the process and the protocol conversation ([[acp-runtime]])
-- the model catalog and where a pin is set ([[models-effort-and-pins]])
-- what the session is briefed with ([[prompts-and-simplified-technical-english]])
-- what a skill says ([[skills-and-staffed-agents]])
+- the process and the protocol conversation (`acp-runtime`)
+- the model catalog and where a pin is set (`models-effort-and-pins`)
+- what the session is briefed with (`prompts-and-simplified-technical-english`)
+- what a skill says (`skills-and-staffed-agents`)
 
 Known gaps:
 
@@ -39,7 +39,7 @@ A launched agent SHALL run as a child of the daemon.
 - **THEN** its agent runs as a child of the daemon
 
 ### Requirement: Launch file drives the runtime
-The ACP runtime ([[acp-runtime]]) SHALL drive the launched agent from the launch
+The ACP runtime (`acp-runtime`) SHALL drive the launched agent from the launch
 file (see "Launch file of a staffed launch").
 
 #### Scenario: A launched agent
@@ -48,9 +48,9 @@ file (see "Launch file of a staffed launch").
 
 ### Requirement: Agents of the registry
 The registry SHALL hold the agents of the ACP registry index that Ariadne
-installed ([[agent-install#1]], [[agent-install#2]], [[agent-install#3]],
-[[agent-install#4]], [[agent-install#5]]), and every `[[acp_agents]]` entry of
-the daemon config.
+installed (`agent-install`, "Registry agent by install only", "Custom entry as
+an agent", "Skipped entries of the index", "Refused program of an entry", "Agent
+that left the index"), and every `[[acp_agents]]` entry of the daemon config.
 
 #### Scenario: Both sources
 - **GIVEN** an installed index agent and a configured entry
@@ -74,8 +74,8 @@ A program on `PATH` SHALL never be a registry agent.
 
 ### Requirement: Listing order and source
 `GET /v1/acp-agents` SHALL list the installed agents first, then the configured
-ones, then each other entry of the index ([[agent-install#38]]), each with the
-`source` it came from — `registry` or `config`.
+ones, then each other entry of the index (`agent-install`, "Order of the agent
+list"), each with the `source` it came from — `registry` or `config`.
 
 #### Scenario: A listing
 - **WHEN** the agents are listed
@@ -186,7 +186,8 @@ A rejected configured entry SHALL never answer for its id.
 - **THEN** the rejected entry does not answer for it
 
 ### Requirement: Skipped index entry
-An entry of the index with an id outside [[agent-install#3]] SHALL be skipped.
+An entry of the index with an id outside "Skipped entries of the index" in
+`agent-install` SHALL be skipped.
 
 #### Scenario: An unsafe id
 - **WHEN** an index entry has an unsafe id or version
@@ -195,7 +196,7 @@ An entry of the index with an id outside [[agent-install#3]] SHALL be skipped.
 ### Requirement: Probe of every agent
 Discovery SHALL probe every installed and configured agent at once: it starts
 the command — for an installed agent, the program of its record
-([[agent-install#23]]) — and runs `initialize`.
+(`agent-install`, "Start of an installed program") — and runs `initialize`.
 
 #### Scenario: Refresh on demand
 - **WHEN** discovery is refreshed
@@ -256,7 +257,7 @@ An agent that reports no version SHALL be read on every start.
 
 ### Requirement: Unreadable kept catalog
 A kept catalog that no longer reads, such as one without the option names that
-[[model-prices]] needs, SHALL be read again on every start.
+`model-prices` needs, SHALL be read again on every start.
 
 #### Scenario: An old form
 - **GIVEN** a kept catalog without the option names
@@ -495,8 +496,8 @@ and an empty `default_flags`.
 ### Requirement: Command of a launch
 A launch SHALL run the command of the agent the pin names, with that agent's
 flags behind it: the program of the record of an installed agent
-([[agent-install#23]], [[agent-install#24]], [[agent-install#25]]), or the
-`command` of a configured entry.
+(`agent-install`, "Start of an installed program", "Environment of a process",
+"Launch of an agent with no record"), or the `command` of a configured entry.
 
 #### Scenario: An orchestrator
 - **GIVEN** a pin of a registry agent
@@ -523,8 +524,8 @@ The launch SHALL add no flag of its own.
 - **THEN** the configured flags pass once and nothing else is added
 
 ### Requirement: Model told to the agent
-The pin is `<agent>:<model>` ([[models-effort-and-pins]]). The agent SHALL be
-told only the model half.
+The pin is `<agent>:<model>` (`models-effort-and-pins`). The agent SHALL be told
+only the model half.
 
 #### Scenario: A bare model
 - **WHEN** a session launches
@@ -576,7 +577,7 @@ sub-agent.
 ### Requirement: Codex question feature
 Every `codex-acp` process SHALL also carry `CODEX_CONFIG` with the feature
 `default_mode_request_user_input` on, so Codex asks the user with its own tool
-in its default mode ([[acp-runtime#21]]).
+in its default mode (`acp-runtime`, "Codex question feature").
 
 #### Scenario: A question
 - **WHEN** a Codex session starts
@@ -673,7 +674,7 @@ the session it resumes, and one MCP server.
 
 ### Requirement: Model and effort that must land
 The launch file SHALL say that the model and the effort must both land for an
-explainer alone ([[explanations#5]]).
+explainer alone (`explanations`, "Pick that the agent does not take").
 
 #### Scenario: An explainer
 - **WHEN** an explainer launches
@@ -762,8 +763,8 @@ line.
 
 ### Requirement: Skills folder of a run directory
 Before the launch is planned, the agent's run directory SHALL get a `skills`
-folder linked onto the daemon's shared home copy
-([[skills-and-staffed-agents]]), except the copy of "Skills folder on Windows".
+folder linked onto the daemon's shared home copy (`skills-and-staffed-agents`),
+except the copy of "Skills folder on Windows".
 
 #### Scenario: A launch
 - **GIVEN** a platform that grants a symlink
@@ -795,7 +796,7 @@ or else a copy of the whole home folder.
 
 ### Requirement: Skill paths in the system prompt
 The index in the system prompt SHALL name each skill the agent was staffed with
-by its path under the link ([[prompts-and-simplified-technical-english]]).
+by its path under the link (`prompts-and-simplified-technical-english`).
 
 #### Scenario: An orchestrator
 - **WHEN** its session starts
@@ -868,7 +869,7 @@ A session of a cancelled goal SHALL NOT be revived.
 
 ### Requirement: Revive for a completed goal
 A completed goal SHALL permit revival without changing the goal
-([[sessions-terminals-and-logs]]).
+(`sessions-terminals-and-logs`).
 
 #### Scenario: A completed goal
 - **WHEN** its session is revived

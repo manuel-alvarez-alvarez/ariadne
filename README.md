@@ -194,8 +194,9 @@ bench/           reproducible experiments that select production defaults — se
 crates/          the Rust workspace: ariadned, the ariadne CLI and the libraries
                  they share — crate by crate in crates/AGENTS.md
 docs/            the manual: install, the CLI, events, configuration
+openspec/        what Ariadne does, one capability at a time, and the open changes
+                 to it — see The work loop in AGENTS.md
 scripts/         install.sh / uninstall.sh + lib.sh, their shared step output
-specs/           what each subsystem does, as it stands — see specs/README.md
 ui/              Ariadne Desktop (Tauri 2 + React): a REST/SSE client of the daemon's
                  TCP listener, outside the cargo workspace — see ui/AGENTS.md and
                  ui/README.md
@@ -230,10 +231,23 @@ ui/              Ariadne Desktop (Tauri 2 + React): a REST/SSE client of the dae
 the commit types included — they are written down there and nowhere else — and
 points at the file each area keeps: [`crates/AGENTS.md`](crates/AGENTS.md) for
 the Rust workspace and its cargo commands,
-[`ui/AGENTS.md`](ui/AGENTS.md) for the desktop app. [`specs/`](specs/README.md)
-describes what each subsystem does, as it stands. [`bench/`](bench/README.md)
+[`ui/AGENTS.md`](ui/AGENTS.md) for the desktop app. [`bench/`](bench/README.md)
 holds reproducible experiments that select production defaults. The release loop is in
 [`.github/RELEASING.md`](.github/RELEASING.md).
+
+[OpenSpec](https://github.com/Fission-AI/OpenSpec) is the source of what Ariadne
+does. Each capability has its requirements and scenarios in
+[`openspec/specs/`](openspec/specs). A behavior changes in this loop:
+
+1. **Propose.** Write a change in `openspec/changes/<name>/`: why, the
+   requirements that change, the design where it needs one, and the tasks.
+2. **Validate.** Run `scripts/openspec.sh validate <name> --strict`.
+3. **Apply.** Write the code and its tests, and check off the tasks.
+4. **Archive.** Run `scripts/openspec.sh archive <name> --yes`. It writes the
+   change into `openspec/specs/` and keeps its folder in the archive.
+
+`scripts/openspec.sh list --specs` lists every capability.
+[The work loop](AGENTS.md#the-work-loop) has each step and its commands.
 
 ## License
 

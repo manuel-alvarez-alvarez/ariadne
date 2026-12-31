@@ -8,7 +8,7 @@ orchestrator edit the same document, and the daemon checks each save. The user
 approves one revision, and the daemon creates its tasks and starts the goal.
 
 The plan document is not the plan of an agent. That plan is the checklist that
-an agent keeps for its own work ([[trajectory]]).
+an agent keeps for its own work (`trajectory`).
 
 In scope:
 
@@ -25,8 +25,8 @@ Out of scope:
 - a change of the document after the approval
 - a note with a send back
 - a review on each save
-- the prompts and the skill of the orchestrator ([[planning-a-goal]])
-- the shapes of its tools `read_plan` and `write_plan` ([[mcp-tool-surface]])
+- the prompts and the skill of the orchestrator (`planning-a-goal`)
+- the shapes of its tools `read_plan` and `write_plan` (`mcp-tool-surface`)
 
 ## Requirements
 
@@ -265,8 +265,7 @@ heading `#### <column>`.
 - **THEN** that line is a problem
 
 ### Requirement: Column of an agent
-The column of an agent entry SHALL be the id of a workflow column
-([[workflows]]).
+The column of an agent entry SHALL be the id of a workflow column (`workflows`).
 
 #### Scenario: A column that the workflow does not have
 - **WHEN** a save has an agent entry whose column is no column of the workflow
@@ -598,9 +597,9 @@ old revision again.
 - **THEN** the revision has no problem
 
 ### Requirement: Check against a task creation
-The check SHALL ask what a task creation asks ([[planning-a-goal]],
-[[models-effort-and-pins]], [[skills-and-staffed-agents]], [[workflows]],
-[[hosts]]). What `POST /v1/goals/{goal_id}/tasks` refuses is a problem.
+The check SHALL ask what a task creation asks (`planning-a-goal`,
+`models-effort-and-pins`, `skills-and-staffed-agents`, `workflows`, `hosts`).
+What `POST /v1/goals/{goal_id}/tasks` refuses is a problem.
 
 #### Scenario: A value that a task creation refuses
 - **GIVEN** an effort that `POST /v1/goals/{goal_id}/tasks` refuses for a model
@@ -686,7 +685,7 @@ Each column that takes an agent SHALL have one.
 
 ### Requirement: Column in the session of another column
 A column that runs in the session of another column SHALL take no agent
-([[workflows]]).
+(`workflows`).
 
 #### Scenario: An agent on a column with no session of its own
 - **GIVEN** a workflow column that runs in the session of another column
@@ -713,7 +712,7 @@ Each skill of an agent SHALL be in the skill catalog.
 
 ### Requirement: Skill that a task agent can load
 A task agent SHALL be able to load each skill of an agent
-([[skills-and-staffed-agents]]).
+(`skills-and-staffed-agents`).
 
 #### Scenario: A skill of a different seat
 - **GIVEN** a skill in the catalog that a task agent cannot load
@@ -819,7 +818,7 @@ The model catalog of the far host SHALL have the efforts of its task.
 
 ### Requirement: One host for all models of a task
 A task that names no host SHALL need one host that can run all its models, also
-a held one ([[hosts]]).
+a held one (`hosts`).
 
 #### Scenario: Models that a far host alone runs
 - **GIVEN** a far host that holds the repository and has each model of the task
@@ -981,7 +980,7 @@ A refused save SHALL publish no `plan_document_updated` event.
 
 ### Requirement: Plan tab of the orchestrator session
 The session view of the orchestrator of a goal SHALL have a Plan tab
-([[desktop-app#25]]).
+(`desktop-app`, "Plan tab of an orchestrator session").
 
 #### Scenario: The session of an orchestrator
 - **WHEN** the user opens the session of the orchestrator of a goal
@@ -1335,7 +1334,7 @@ the title, the agents, the dependencies, the repository and the host.
   repository and host
 
 ### Requirement: Task from a plan that names no host
-A task that names no host SHALL get one when it can start ([[hosts]]).
+A task that names no host SHALL get one when it can start (`hosts`).
 
 #### Scenario: A task that waits for a dependency
 - **GIVEN** a plan with a task that names no host and depends on another task
@@ -1364,8 +1363,9 @@ A ticket section with no text SHALL say `None` in the description.
 - **THEN** the description has `None` under `## Interfaces`
 
 ### Requirement: Draft on the worker of a far host
-A task that names a far host SHALL be a draft on its worker ([[hosts#102]],
-[[hosts#103]], [[hosts#104]], [[hosts#105]]).
+A task that names a far host SHALL be a draft on its worker (`hosts`, "Protocol
+of new remote tasks", "Conditions of an authorization", "Failure request for a
+failed dependency", "Referenced tasks in source views").
 
 #### Scenario: A plan with a far task
 - **GIVEN** a plan with a task that names a far host
@@ -1402,7 +1402,7 @@ A worker that refuses a draft SHALL refuse the approval.
 
 ### Requirement: Revoke of the drafts
 When the approval is refused, the daemon SHALL revoke the drafts of the
-approval, also after a stop ([[hosts#138]]).
+approval, also after a stop (`hosts`, "Revoke of an unfinished draft").
 
 #### Scenario: A draft that another worker accepted
 - **GIVEN** an approval with a draft that a worker accepted
@@ -1454,7 +1454,8 @@ After a lost answer, the follower of the host SHALL send the same draft again.
 - **AND** the worker has one task, and that task starts
 
 ### Requirement: Approval as the only start of a plan
-The approval SHALL be the only start of a plan ([[planning-a-goal#10]]).
+The approval SHALL be the only start of a plan (`planning-a-goal`, "Only start
+of a plan").
 
 #### Scenario: A plan with no approval
 - **GIVEN** a goal in planning with a document that has no problem
@@ -1471,7 +1472,7 @@ After an approval, the scheduler SHALL start each task.
 
 ### Requirement: End of plan mode
 At the approval, each live orchestrator session of the goal SHALL leave plan
-mode ([[acp-runtime#22]]).
+mode (`acp-runtime`, "Mode after the approval").
 
 #### Scenario: A live orchestrator
 - **GIVEN** a live orchestrator session in plan mode

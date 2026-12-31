@@ -132,7 +132,7 @@ Step 4 changes a public contract, so its risk is medium.
 4. Keep the direct read for agents until a freshness rule exists.
 
 **Risk:** medium. The user can see data that is some seconds old. Show its age.
-Specification 026 says that a session never gets an earlier read.
+The capability `pull-requests` says that a session never gets an earlier read.
 
 **Size:** M.
 

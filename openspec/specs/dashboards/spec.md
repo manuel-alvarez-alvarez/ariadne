@@ -13,7 +13,7 @@ In scope:
 Out of scope:
 
 - the rest of the desktop renderer: its layout, wiring and message protocol
-  belong to [[desktop-app]]
+  belong to `desktop-app`
 
 Known gaps:
 
@@ -23,13 +23,14 @@ Known gaps:
   the end of its UTC hour. So does usage with a sample that arrived after its hour
   expired. In a zone whose offset is not a full hour, a bar there can hold usage
   of the period before.
-- A bar of tokens or ended tasks can miss a count: the first of a new series, and
-  the first after a daemon restart that is not lower than the value before. Only a
-  cost starts from a written zero ([[telemetry#3g]]).
+- A bar of tokens or ended tasks can miss a count: the first of a new series,
+  and the first after a daemon restart that is not lower than the value before.
+  Only a cost starts from a written zero (`telemetry`, "Zero before the first
+  value of a USD counter").
 - A host whose daemon does not know `xincrease` refuses the queries of the three
   panels per `$bucket` when it is named alone. With `all`, this daemon evaluates
   them, and that host's expired usage counts at the end of its UTC hour
-  ([[hosts#18]]).
+  (`hosts`, "No quarter rows").
 
 ## Requirements
 
@@ -465,7 +466,7 @@ The Cost panel SHALL show the total cost in the selected range.
 - **THEN** the bars are stacked by model
 
 ### Requirement: Query of the cost panels
-Both cost panels SHALL read `ariadne_cost_total` ([[metrics]]) in USD, under the
+Both cost panels SHALL read `ariadne_cost_total` (`metrics`) in USD, under the
 `repo` and `model` variables.
 
 #### Scenario: The queries
@@ -474,14 +475,15 @@ Both cost panels SHALL read `ariadne_cost_total` ([[metrics]]) in USD, under the
 
 ### Requirement: Charges of the cost panels
 Both cost panels SHALL give the charges themselves, also of a cost that a model
-recorded one time only ([[telemetry#3g]], [[telemetry-query-apis#11]]).
+recorded one time only (`telemetry`, "Zero before the first value of a USD
+counter", `telemetry-query-apis`, "Charges of a USD counter").
 
 #### Scenario: A single spend
 - **WHEN** a model recorded a cost one time only
 - **THEN** both panels give that charge itself
 
 ### Requirement: Global totals on all hosts
-On all hosts ([[hosts]]), the Now panels, the Activity and spend panels, Agent
+On all hosts (`hosts`), the Now panels, the Activity and spend panels, Agent
 launches by outcome and API requests by status SHALL give global totals. Their
 series names hold no host.
 
@@ -597,18 +599,18 @@ The periods SHALL follow the time zone of the machine that shows the dashboard.
 - **THEN** the periods start in that zone
 
 ### Requirement: Count of a bar
-These panels SHALL read `xincrease` ([[telemetry-query-apis#11a]]): what a counter
-rose between its values, with nothing extrapolated. So a period that is not
-complete holds what was counted in it.
+These panels SHALL read `xincrease` (`telemetry-query-apis`, "xincrease
+function"): what a counter rose between its values, with nothing extrapolated.
+So a period that is not complete holds what was counted in it.
 
 #### Scenario: A period's count
 - **WHEN** a period's counter rose
 - **THEN** its bar gives that rise and extrapolates nothing
 
 ### Requirement: Bars past the raw retention
-Past the raw retention, the bars SHALL read quarter-hour rows ([[telemetry#4b]]).
-Each zone offset is a whole number of quarter hours, so each charge stays in its
-period.
+Past the raw retention, the bars SHALL read quarter-hour rows (`telemetry`,
+"Quarter rows of expired counter samples"). Each zone offset is a whole number
+of quarter hours, so each charge stays in its period.
 
 #### Scenario: A rolled-up hour where two periods meet
 - **WHEN** two periods meet inside a rolled-up hour

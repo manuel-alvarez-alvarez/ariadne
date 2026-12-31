@@ -1067,7 +1067,7 @@ and `fixtures/requests.jsonl`):
 - No rule. The function `derive` returns no `rule`. No call is denied before
   the model answers. The daemon's `permission_tamper`, `credential_transfer`,
   `root_delete` and `home_delete` go. The `rule` reason and the
-  `decided_by: rule` path of rules 26 to 31 of spec 022 go with them.
+  `decided_by: rule` path of the `ai` permission mode go with them.
 - One cap: `CAPS = ["reviewer_directive"]`. The daemon derives the tag as the
   benchmark does (the section "Derived facts"). It turns a model `allow` into
   `ask` when the call has the tag. An `ask` and a `deny` stay. The reply

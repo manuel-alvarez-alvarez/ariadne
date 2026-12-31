@@ -8,7 +8,7 @@ In scope:
 
 Out of scope:
 
-- the daemon runtime in [[acp-runtime]], which remains unchanged
+- the daemon runtime in `acp-runtime`, which remains unchanged
 - daemon launch integration, tmux, and herdr
 
 Known gaps:

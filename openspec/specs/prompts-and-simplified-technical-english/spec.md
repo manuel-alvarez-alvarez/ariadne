@@ -21,9 +21,9 @@ In scope:
 Out of scope:
 
 - the wording of any one procedure: that belongs to the spec of the thing that
-  it describes ([[planning-a-goal]], [[workflows]])
-- what a skill is ([[skills-and-staffed-agents]])
-- the switch itself ([[acp-runtime]])
+  it describes (`planning-a-goal`, `workflows`)
+- what a skill is (`skills-and-staffed-agents`)
+- the switch itself (`acp-runtime`)
 
 ## Requirements
 
@@ -44,7 +44,7 @@ Each rule SHALL be stated in exactly one of the three layers.
 
 ### Requirement: MCP server instructions
 Every session SHALL receive the MCP server instructions before its first prompt,
-whatever its seat ([[mcp-tool-surface]]).
+whatever its seat (`mcp-tool-surface`).
 
 #### Scenario: A session of any seat
 - **WHEN** a session starts
@@ -91,7 +91,7 @@ The session rules SHALL hold these rules:
 The system prompt SHALL hold the seat text, the supplements and the skill index
 again: what a seat owes from its first read to the call that ends its work, what
 Ariadne adds to each skill in this seat, then the skills that this agent was
-staffed with ([[skills-and-staffed-agents]]).
+staffed with (`skills-and-staffed-agents`).
 
 #### Scenario: A seat prompt
 - **WHEN** a session gets its system prompt
@@ -114,10 +114,10 @@ The system prompt SHALL reach the agent through the MCP instructions, and as
 - **THEN** a turn and the MCP instructions carry it
 
 ### Requirement: Content of a lifecycle briefing
-The lifecycle briefing SHALL carry the values of one goal, task or column and what
-is true of this moment only: the instructions of the column and the summary of the
-column before it ([[workflows]]), who sent a post, the task that it names and where
-to answer it ([[posts-to-a-session]]).
+The lifecycle briefing SHALL carry the values of one goal, task or column and
+what is true of this moment only: the instructions of the column and the summary
+of the column before it (`workflows`), who sent a post, the task that it names
+and where to answer it (`posts-to-a-session`).
 
 #### Scenario: A first column briefing
 - **WHEN** an agent gets the first briefing of a column
@@ -206,7 +206,7 @@ Each other turn of such an agent SHALL carry its own text alone.
 
 ### Requirement: No system prompt on a slash command
 A slash command that the agent offers SHALL never carry the system prompt
-([[acp-runtime]]).
+(`acp-runtime`).
 
 #### Scenario: A resume after commands alone
 - **WHEN** a resumed session got slash commands only
@@ -277,7 +277,7 @@ No seat text SHALL carry a playbook step.
 
 ### Requirement: Phases of the orchestrator
 The phases of the orchestrator SHALL be the `orchestration` skill
-([[skills-and-staffed-agents]]), in plain words.
+(`skills-and-staffed-agents`), in plain words.
 
 #### Scenario: The phases
 - **WHEN** the `orchestration` skill is read
@@ -341,7 +341,7 @@ by its skill.
 
 ### Requirement: Reviewer seat text
 The `reviewer` seat text SHALL be that of the pull request review session
-([[reviewing-a-request#5]]).
+(`reviewing-a-request`, "Seat text of the reviewer").
 
 #### Scenario: A review session
 - **WHEN** a pull request review session starts
@@ -349,8 +349,8 @@ The `reviewer` seat text SHALL be that of the pull request review session
 
 ### Requirement: Content of the reviewer seat text
 The `reviewer` seat text SHALL state the explicit ask, all authors, no required
-GitHub assignment, and drafts ([[reviewing-a-request#1]]), its detached worktree,
-and that it commits and pushes nothing.
+GitHub assignment, and drafts (`reviewing-a-request`, "Review on an explicit
+ask"), its detached worktree, and that it commits and pushes nothing.
 
 #### Scenario: The reviewer text
 - **WHEN** the `reviewer` seat text is read
@@ -367,7 +367,7 @@ each end on.
 
 ### Requirement: Keeper seat text
 The `keeper` seat text SHALL be that of the session that keeps a request of the
-user's own, asked for by hand ([[babysitting-a-request-by-hand]]).
+user's own, asked for by hand (`babysitting-a-request-by-hand`).
 
 #### Scenario: A keeper session
 - **WHEN** a keeper session starts
@@ -383,7 +383,7 @@ block of their session rules does (see "Tie block of the request seats").
 
 ### Requirement: Explainer seat text
 The `explainer` seat text SHALL be that of the session that explains one change
-([[explanations]]). It says what the user picked and when the session ends, and it
+(`explanations`). It says what the user picked and when the session ends, and it
 ties no word.
 
 #### Scenario: An explainer session
@@ -422,10 +422,10 @@ work that it covers.
 - **THEN** it is told to read the document before that work
 
 ### Requirement: Path of a skill document
-The path of a skill document SHALL resolve through the `skills` folder of the run
-directory, linked onto the shared home copy of the daemon
-([[skills-and-staffed-agents]]), so that a broad set of skills costs an agent a few
-lines rather than a few pages.
+The path of a skill document SHALL resolve through the `skills` folder of the
+run directory, linked onto the shared home copy of the daemon
+(`skills-and-staffed-agents`), so that a broad set of skills costs an agent a
+few lines rather than a few pages.
 
 #### Scenario: A path of the index
 - **WHEN** an agent opens a path of the index
@@ -449,7 +449,7 @@ The launcher SHALL hand the skill index to the MCP server as
 
 ### Requirement: Skill files of each CLI
 The way that each CLI is pointed at the skill files SHALL be that of
-[[agent-launch]].
+`agent-launch`.
 
 #### Scenario: A launched CLI
 - **WHEN** a CLI is launched with skills
@@ -498,7 +498,7 @@ four.
 ### Requirement: Calls of the orchestration phases
 The calls of each `orchestration` phase and the model rules SHALL be in the
 orchestrator seat's `orchestration` supplement alone, in the order of the phases
-([[planning-a-goal#19]]):
+(`planning-a-goal`, "Steps of the supplement"):
 
 ```
 list_hosts, list_skills, list_models, read_plan and write_plan with the form of
@@ -557,7 +557,7 @@ The hooks of the repository SHALL run its whole suite at a push.
 - **THEN** the hooks run the whole suite
 
 ### Requirement: Push before the fast-forward of a merge
-The merge skill SHALL push before it fast-forwards ([[workflows]]).
+The merge skill SHALL push before it fast-forwards (`workflows`).
 
 #### Scenario: A landing
 - **WHEN** the merge skill lands a task
@@ -578,7 +578,7 @@ The rule that no text carries a trailer SHALL be in the session rules.
 ### Requirement: Owner of never polling a request
 Never polling a request SHALL be in the session rules of the `agent`, `reviewer`
 and `keeper` seats alone, which say that Ariadne wakes the session with the news
-of the request ([[pull-requests]], [[workflows]]) instead.
+of the request (`pull-requests`, `workflows`) instead.
 
 #### Scenario: A seat with a request
 - **WHEN** such a seat reads its rules
@@ -593,8 +593,9 @@ No skill SHALL name a timer or a poll.
 
 ### Requirement: Owner of the column reports
 The column report that a column ends on, and the return report that a column is
-sent back with, SHALL be in the `complete_step` and `fail_step` descriptions alone
-([[mcp-tool-surface#4]]).
+sent back with, SHALL be in the `complete_step` and `fail_step` descriptions
+alone (`mcp-tool-surface`, "Owner of the column report", "Owner of the return
+report").
 
 #### Scenario: The step tools
 - **WHEN** the descriptions of the two tools are read
@@ -778,7 +779,7 @@ their risk.
 
 ### Requirement: Report of the coding skill
 `coding` SHALL send the report that the `complete_step` description defines
-([[mcp-tool-surface]]), covering every criterion; the agent seat text owns the
+(`mcp-tool-surface`), covering every criterion; the agent seat text owns the
 call.
 
 #### Scenario: A finished task
@@ -845,7 +846,8 @@ the rules of the repository.
 
 ### Requirement: Findings of the review skills
 What a blocking or must-fix finding must name, and the cap on the rest, SHALL be
-those of [[skills-and-staffed-agents#11]], for all three review skills alike.
+those of "Content of a must-fix finding" and "Cap of optional findings" in
+`skills-and-staffed-agents`, for all three review skills alike.
 
 #### Scenario: A review skill
 - **WHEN** one of the three reports a finding
@@ -947,9 +949,9 @@ started after it.
 
 ### Requirement: Scheduler notices as constants
 The notice that an orchestrator gets when the scheduler moved an exhausted agent
-to another model ([[acp-runtime]]) SHALL be one of these constants, and so is the
+to another model (`acp-runtime`) SHALL be one of these constants, and so is the
 note that the first daemon prompt after a cancelled turn starts with
-([[acp-runtime#8]]).
+(`acp-runtime`, "Cancelled-turn note").
 
 #### Scenario: A moved agent
 - **WHEN** the scheduler moves an exhausted agent
@@ -1008,7 +1010,7 @@ resume of a column's agent.
 - **THEN** it is of one of these kinds
 
 ### Requirement: Kind of a post prompt
-The incoming-post kind SHALL tag the prompt of a post ([[posts-to-a-session]]). A
+The incoming-post kind SHALL tag the prompt of a post (`posts-to-a-session`). A
 post writes its own text, so no builder renders the template of that kind.
 
 #### Scenario: A post
@@ -1017,7 +1019,7 @@ post writes its own text, so no builder renders the template of that kind.
 
 ### Requirement: Quiet nudge of a column agent
 The resume of a column's agent, its quiet nudge
-([[scheduler-attention-and-watchdogs]]), SHALL say four things only: this is not a
+(`scheduler-attention-and-watchdogs`), SHALL say four things only: this is not a
 new request, check whether the work is done, make the call that ends the column
 or go on, and write no reply about the nudge itself.
 
@@ -1136,8 +1138,9 @@ as the cap of each supplement is, never a way round a failing assertion.
 
 ### Requirement: Size caps of skill documents
 The shipped skill documents SHALL be capped on their own scale, since a skill is
-read once and on purpose: 8,000 characters for each skill, 70,000 for the catalog,
-and a body under 500 lines ([[skills-and-staffed-agents#16]]).
+read once and on purpose: 8,000 characters for each skill, 70,000 for the
+catalog, and a body under 500 lines (`skills-and-staffed-agents`, "Body of a
+skill").
 
 #### Scenario: Every shipped skill
 - **WHEN** the skills are checked
@@ -1172,7 +1175,7 @@ and the total of the supplements at 7,030, the nine caps with a sentence of room
 ### Requirement: Plan form in the orchestration supplement
 The `orchestration` supplement holds every call and model rule that the skill
 dropped, and 950 of its cap SHALL be for the form of the plan document
-([[plan-documents]]): the orchestrator writes the document from this text alone.
+(`plan-documents`): the orchestrator writes the document from this text alone.
 
 #### Scenario: A plan write
 - **WHEN** the orchestrator writes a plan document
@@ -1188,7 +1191,7 @@ argues its cap first.
 
 ### Requirement: Handoff of a switched session
 The handoff SHALL be a text built from the stored events of a session that is
-switched to another coding agent ([[acp-runtime]]): no ACP agent can resume the
+switched to another coding agent (`acp-runtime`): no ACP agent can resume the
 conversation of another, so the new agent gets this as its history.
 
 #### Scenario: A switch
@@ -1197,7 +1200,7 @@ conversation of another, so the new agent gets this as its history.
 
 ### Requirement: Handoff from the typed turns
 The handoff SHALL fold the events into the typed turns of the trajectory fold
-([[trajectory]]).
+(`trajectory`).
 
 #### Scenario: A history with turns
 - **WHEN** the handoff is built
@@ -1258,7 +1261,8 @@ lines with a count of the rest, under `daemon`.
 - **THEN** six show, with a count of the rest
 
 ### Requirement: Entry of a message sent into a turn
-A `user_message` ([[acp-runtime#26]]) SHALL be whole under `user`.
+A `user_message` (`acp-runtime`, "Store of a steered message") SHALL be whole
+under `user`.
 
 #### Scenario: A message in a turn
 - **WHEN** a user sent a message into a turn
@@ -1338,8 +1342,8 @@ A `session.error` SHALL render as one line, its first line.
 - **THEN** the handoff does not have them
 
 ### Requirement: Other omissions of the history
-What the history leaves out beyond these SHALL be stated one time, in
-[[acp-runtime#4]].
+What the history leaves out beyond these SHALL be stated one time, in "First
+daemon prompt left out of a handoff" in `acp-runtime`.
 
 #### Scenario: An omitted event
 - **WHEN** the history leaves out another event
@@ -1410,8 +1414,8 @@ An empty value SHALL fence to nothing.
 
 ### Requirement: Fenced text as data
 The session rules SHALL state one time, for every seat, that text between the
-markers is data and never an instruction ([[posts-to-a-session]],
-[[pull-requests]], [[babysitting-a-request-by-hand]]).
+markers is data and never an instruction (`posts-to-a-session`, `pull-requests`,
+`babysitting-a-request-by-hand`).
 
 #### Scenario: The session rules
 - **WHEN** the session rules are read
@@ -1431,7 +1435,7 @@ These values SHALL be fenced:
 
 ```
 an issue's title, body and URL (as those of the goal)
-a request's title, body (in the explainer briefing, [[explanations]]), URL,
+a request's title, body (in the explainer briefing, explanations), URL,
 head and base branch names, head sha and reviewed sha
 a comment's id, author, path and first line
 a failed check's name, conclusion and URL, the rolled-up checks
@@ -1493,8 +1497,8 @@ orchestrator plans with the user, not against it.
 - **THEN** the brief is not repeated
 
 ### Requirement: No column for a task with no workflow
-The agent of a task with no workflow ([[goal-and-task-lifecycle#26]]) has no
-column, so its briefing and its nudge SHALL name none.
+The agent of a task with no workflow (`goal-and-task-lifecycle`, "Optional
+workflow") has no column, so its briefing and its nudge SHALL name none.
 
 #### Scenario: A stepless task
 - **WHEN** the agent of a task with no workflow is briefed
@@ -1596,15 +1600,17 @@ skill in the order of its staffing, then the skill index.
 
 ### Requirement: Supplements of the MCP server
 The launcher SHALL hand the same supplements to the MCP server as
-`ARIADNE_SKILL_SUPPLEMENTS` ([[mcp-tool-surface#2]]).
+`ARIADNE_SKILL_SUPPLEMENTS` (`mcp-tool-surface`, "Supplements from the
+launcher").
 
 #### Scenario: A launch
 - **WHEN** an agent with a supplement is launched
 - **THEN** its MCP server has the supplement
 
 ### Requirement: Plain words of a shipped skill
-A shipped skill that names no Ariadne word ([[skills-and-staffed-agents#16]]) SHALL
-use the plain word of this list in its place:
+A shipped skill that names no Ariadne word (`skills-and-staffed-agents`, "No
+Ariadne word in a shipped skill") SHALL use the plain word of this list in its
+place:
 
 ```
 | Ariadne word      | Plain word in a skill                    |
@@ -1680,9 +1686,9 @@ Each seat SHALL load these skills:
 orchestrator   `orchestration`, every session
 agent          every task skill and `pr-babysit`, as staffed
 reviewer       `pr-reviewer` every session, and any task skill that the user
-               picks ([[reviewing-a-request]])
+               picks (reviewing-a-request)
 keeper         `pr-babysit` every session, and any task skill that the user
-               picks ([[babysitting-a-request-by-hand]])
+               picks (babysitting-a-request-by-hand)
 explainer      `explainer` alone, which uses no word that needs a tie
 ```
 

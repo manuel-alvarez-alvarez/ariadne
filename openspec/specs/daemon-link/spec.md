@@ -23,13 +23,13 @@ Out of scope:
 - the settings that a sync adds
 - the clone of a missing repository
 - HTTP/2 on the link: the user chose HTTP/1.1 with pooled connections
-- the own streams of the desktop app ([[desktop-app]])
+- the own streams of the desktop app (`desktop-app`)
 - the CLI
 - the transports, the envelope and the general stream, which belong to
-  [[http-api-event-stream-and-usage]]
+  `http-api-event-stream-and-usage`
 - hosts, their setup and the far task behavior that this spec does not replace,
-  which belong to [[hosts]]
-- posts across hosts, which belong to [[posts-to-a-session]]
+  which belong to `hosts`
+- posts across hosts, which belong to `posts-to-a-session`
 
 Known gaps:
 
@@ -93,14 +93,15 @@ In the sync, the value of the source SHALL win.
 - **THEN** the source value wins
 
 ### Requirement: No read back from a host
-Nothing SHALL be read back from a host into a source setting ([[hosts#29]]).
+Nothing SHALL be read back from a host into a source setting (`hosts`, "No read
+back from a host").
 
 #### Scenario: A changed value on a host
 - **WHEN** a host holds another value of a pushed setting
 - **THEN** the source setting stays
 
 ### Requirement: Carrier of the link
-SSH SHALL be the carrier of an `ssh` host ([[hosts#12]]).
+SSH SHALL be the carrier of an `ssh` host (`hosts`, "Traffic of a forward").
 
 #### Scenario: An ssh host
 - **WHEN** the host is `ssh`
@@ -130,7 +131,7 @@ as before.
 
 ### Requirement: Replaced rule toward other hosts
 Toward a host to which a replacement of this spec does not apply, the replaced
-rule of [[hosts]] SHALL hold.
+rule of `hosts` SHALL hold.
 
 #### Scenario: An older host
 - **WHEN** the host has neither part A nor the digest
@@ -147,7 +148,7 @@ an older one (see "No agreement for the source-side behavior").
 ### Requirement: Replacement of the health check
 Toward a host with part A, for a `ready` host with an open link stream, the
 behavior of "No health check with an open link stream" and "Silent link stream"
-SHALL replace the health check of [[hosts#30]].
+SHALL replace the health check of "Health check of a ready host" in `hosts`.
 
 #### Scenario: Open link stream
 - **GIVEN** a `ready` host with part A and an open link stream
@@ -157,8 +158,8 @@ SHALL replace the health check of [[hosts#30]].
 
 ### Requirement: Replacement of the load source
 Toward a host with part A, the link stream (see "Load from the link stream")
-SHALL replace the last good health answer of [[hosts#116]] as the source of the
-`stats` and `pressure` of another host.
+SHALL replace the last good health answer of "Load of a host in HostDto" in
+`hosts` as the source of the `stats` and `pressure` of another host.
 
 #### Scenario: A host with part A
 - **WHEN** the source shows the load of the host
@@ -167,7 +168,7 @@ SHALL replace the last good health answer of [[hosts#116]] as the source of the
 ### Requirement: Replacement of the followed stream
 Toward a host with part A, the filtered link stream (see "Open of the link
 stream", "Frames of a link stream") SHALL replace the follow of `GET
-/v1/events/stream` of [[hosts#98]].
+/v1/events/stream` of "Event stream of a ready host" in `hosts`.
 
 #### Scenario: A host with part A
 - **WHEN** the source follows the host
@@ -176,7 +177,7 @@ stream", "Frames of a link stream") SHALL replace the follow of `GET
 ### Requirement: Replacement of the reads after a reconnect
 Toward a host with part A, a replay, else one batched read (see "Replay after a
 resume", "Batched read when not resumed") SHALL replace the read again of each
-far task of [[hosts#100]].
+far task of "Read of far tasks on the next ready" in `hosts`.
 
 #### Scenario: A reconnect
 - **WHEN** the stream of a host with part A opens again
@@ -185,7 +186,8 @@ far task of [[hosts#100]].
 
 ### Requirement: Replacement of the worker read
 Toward a host with part A, the replay or the batched read SHALL be the read of
-the worker that [[hosts#107]] asks before `host_unreachable` clears.
+the worker that "Read before the flag clears" in `hosts` asks before
+`host_unreachable` clears.
 
 #### Scenario: A reconnect
 - **WHEN** the replay or the batched read is applied
@@ -193,7 +195,8 @@ the worker that [[hosts#107]] asks before `host_unreachable` clears.
 
 ### Requirement: Replacement of the full push
 Toward a host with the digest, "Digest read before the push" and "Push of the
-found items only" SHALL replace the full push on each `ready` of [[hosts#23]].
+found items only" SHALL replace the full push on each `ready` of "Push on ready"
+in `hosts`.
 
 #### Scenario: A ready host with the digest
 - **WHEN** it becomes `ready`
@@ -201,8 +204,8 @@ found items only" SHALL replace the full push on each `ready` of [[hosts#23]].
 
 ### Requirement: Replacement of the push after a recovery
 Toward a host with the digest, the digest read on the next `ready` (see "Digest
-read before the push") SHALL replace the push of [[hosts#23]] that [[hosts#25]]
-starts again.
+read before the push") SHALL replace the push of "Push on ready" in `hosts` that
+"Full push on the next ready" in `hosts` starts again.
 
 #### Scenario: A recovery
 - **WHEN** a host with a failed push is `ready` again
@@ -210,7 +213,8 @@ starts again.
 
 ### Requirement: Replacement of the push on a repository event
 Toward every host, "Push of an updated repository" and "Events that pair again"
-SHALL replace the push on any repository event of [[hosts#24]].
+SHALL replace the push on any repository event of "Push of a repository event"
+in `hosts`.
 
 #### Scenario: One updated repository
 - **WHEN** one repository is updated
@@ -219,7 +223,7 @@ SHALL replace the push on any repository event of [[hosts#24]].
 ### Requirement: Replacement of the supporting file check
 Toward every host, one scan from file stamps (see "One scan for each daemon",
 "Queue of a changed skill") SHALL replace the check of the supporting files of
-[[hosts#43]] at each host check.
+"Check of supporting files" in `hosts` at each host check.
 
 #### Scenario: Two hosts
 - **WHEN** a host check comes
@@ -228,7 +232,8 @@ Toward every host, one scan from file stamps (see "One scan for each daemon",
 ### Requirement: Replacement of the configuration detection
 Toward every host, a stamp check of `config.toml` and a push on each agent-flag
 write (see "Queue of a changed config file", "Queue of an agent flag write")
-SHALL replace the detection of [[hosts#69]] at host checks.
+SHALL replace the detection of "Detection of configuration changes" in `hosts`
+at host checks.
 
 #### Scenario: A changed flag
 - **WHEN** an agent flag is written
@@ -236,7 +241,7 @@ SHALL replace the detection of [[hosts#69]] at host checks.
 
 ### Requirement: Resync on a lagged link stream
 A link stream that lags SHALL get `resync`, as before
-([[http-api-event-stream-and-usage#Behavior: 5]]).
+(`http-api-event-stream-and-usage`, "Resync of a client that lags").
 
 #### Scenario: A lag
 - **WHEN** a link stream lags off the bus
@@ -275,7 +280,7 @@ The source SHALL read the protocol route once for each `ready`.
 
 ### Requirement: Host without part A
 A host that answers `404`, or that does not list `link-stream-v1`, SHALL get the
-stream, the health checks and the dispatch of [[hosts]] as they were.
+stream, the health checks and the dispatch of `hosts` as they were.
 
 #### Scenario: An old host
 - **WHEN** a host does not list the capability
@@ -295,8 +300,9 @@ The source SHALL open `GET /v1/events/stream?source=<daemon id>&link=v1`, with
 
 ### Requirement: Unknown parameters on an older host
 An older host SHALL ignore the unknown parameters of the link stream
-([[http-api-event-stream-and-usage#Behavior: 3]] refuses unknown fields only in
-request bodies). The agreement on part A keeps a source from a reliance on them.
+(`http-api-event-stream-and-usage`, "Unknown field in a request body" refuses
+unknown fields only in request bodies). The agreement on part A keeps a source
+from a reliance on them.
 
 #### Scenario: An older host
 - **WHEN** it gets `link=v1`
@@ -306,11 +312,12 @@ request bodies). The agreement on part A keeps a source from a reliance on them.
 A link stream SHALL send these frames, and no other:
 
 ```
-heartbeat, resync and source_post ([[http-api-event-stream-and-usage#Behavior: 5]],
-  [[posts-to-a-session#15]])
+heartbeat, resync and source_post (http-api-event-stream-and-usage, "Heartbeat
+  at the start of the stream", "Resync of a client that lags",
+  posts-to-a-session, "source_post frame")
 task_created, task_updated and task_branch_updated of a source task
 session_created and session_updated of a session of a source task
-explanation_updated of an explanation of a source task ([[explanations]])
+explanation_updated of an explanation of a source task (explanations)
 host_updated and host_deleted whose host is local, which is the host itself
 link (see "Replay after a resume")
 ```
@@ -432,8 +439,8 @@ A restart of the source SHALL lose the cursor.
 ### Requirement: Host ring
 The host SHALL keep the last 2048 entries in a ring: its bus events without
 `agent_event`, and the task entries after session events. 2048 is twice the bus
-capacity of 1024 ([[http-api-event-stream-and-usage]]), so a stream that lags
-off the bus can still resume.
+capacity of 1024 (`http-api-event-stream-and-usage`), so a stream that lags off
+the bus can still resume.
 
 #### Scenario: A burst past the bus capacity
 - **WHEN** a burst exceeds the bus capacity
@@ -443,7 +450,7 @@ off the bus can still resume.
 - **GIVEN** the rate measured on one busy daemon, 1.45 frames each second
 - **WHEN** a stream breaks
 - **THEN** the ring holds about 23 minutes, far over the 60-second cap of the
-  forward backoff ([[hosts#12]])
+  forward backoff (`hosts`, "Restart of an exited forward")
 
 ### Requirement: Follow before read of the ring
 The host SHALL follow the ring before it reads it.
@@ -522,7 +529,8 @@ The opening `heartbeat` SHALL carry no `cursor`.
 
 ### Requirement: No source_post in the ring
 The ring SHALL never hold a `source_post`. A post is sent one time at most
-([[posts-to-a-session#18]]), and a replay does not send it again.
+(`posts-to-a-session`, "Single delivery of a post"), and a replay does not send
+it again.
 
 #### Scenario: A reconnect after a post
 - **WHEN** the source reconnects after a post
@@ -538,7 +546,7 @@ On `{"resumed": false}`, the source SHALL make one batched read: `POST
 
 ### Requirement: Ids of the batched read
 The ids of the batched read SHALL be those of each far task and source reference
-of the host whose state is not final at the source ([[hosts#98]]).
+of the host whose state is not final at the source (`hosts`, "Final far task").
 
 #### Scenario: A final far task
 - **WHEN** a far task is final at the source
@@ -561,7 +569,8 @@ tasks of 4.3 KB (the measured size of one task) is about 2 MB.
 - **THEN** the source makes more requests
 
 ### Requirement: Missing id of the batched read
-A missing id SHALL be logged, as a `404` is today ([[hosts#100]]).
+A missing id SHALL be logged, as a `404` is today (`hosts`, "Read of far tasks
+on the next ready").
 
 #### Scenario: A lost task
 - **WHEN** the answer lists a missing id
@@ -590,8 +599,8 @@ order.
 - **THEN** the kept frames are applied after it, in order
 
 ### Requirement: Older snapshot after the batched read
-A snapshot older than the one the source holds SHALL write nothing
-([[hosts#107]]).
+A snapshot older than the one the source holds SHALL write nothing (`hosts`,
+"Older worker snapshots").
 
 #### Scenario: An older snapshot of a legacy task
 - **WHEN** an older snapshot arrives
@@ -739,8 +748,8 @@ far tasks of the host, in the same `ready`.
 - **THEN** the task is fresh
 
 ### Requirement: Answer of an earlier ready
-An answer of an earlier `ready` SHALL write nothing ([[hosts#99]],
-[[hosts#100]]).
+An answer of an earlier `ready` SHALL write nothing (`hosts`, "Calls under way
+and the flag", "Late answer").
 
 #### Scenario: A late answer
 - **WHEN** an answer of an earlier `ready` arrives
@@ -748,8 +757,9 @@ An answer of an earlier `ready` SHALL write nothing ([[hosts#99]],
 
 ### Requirement: Load from the link stream
 The source SHALL write the `stats` and `pressure` of each `host_updated` frame
-of the `local` host of the host into the own `HostDto` of the host
-([[hosts#112]], [[hosts#113]], [[hosts#114]], [[hosts#115]], [[hosts#116]]).
+of the `local` host of the host into the own `HostDto` of the host (`hosts`,
+"Load sample", "Load in the health answer", "Host limits section", "Levels of
+HostPressureDto", "Load of a host in HostDto").
 
 #### Scenario: A load frame
 - **WHEN** the host publishes its load
@@ -768,8 +778,8 @@ The source SHALL publish the host where that write changed its `stats` or
 - **THEN** the source publishes nothing
 
 ### Requirement: Publication of local load
-The host SHALL publish `local` at each sample where its load changed
-([[hosts#112]]).
+The host SHALL publish `local` at each sample where its load changed (`hosts`,
+"Load sample").
 
 #### Scenario: A changed load
 - **WHEN** a sample changes the load
@@ -816,15 +826,15 @@ stream is silent`.
 
 ### Requirement: Forward of a silent ssh host
 An `ssh` host that is `down` for a silent stream SHALL lose its forward, as for
-an unanswered health check ([[hosts#30]]).
+an unanswered health check (`hosts`, "Kill of an unanswered ssh forward").
 
 #### Scenario: A silent ssh host
 - **WHEN** its stream goes silent
 - **THEN** its forward is ended
 
 ### Requirement: Health checks after a closed link stream
-When the link stream closes for another reason, the health checks ([[hosts#30]])
-SHALL start again until a link stream is open.
+When the link stream closes for another reason, the health checks (`hosts`,
+"Health check of a ready host") SHALL start again until a link stream is open.
 
 #### Scenario: A closed stream
 - **WHEN** the link stream closes
@@ -874,8 +884,9 @@ no read of other far tasks or references.
 
 ### Requirement: Requests only for due actions
 A worker SHALL send a request to the host only when an action is due: a send of
-a free far task ([[hosts#97]]), a cancel, an authorization, a dependency
-failure, a dependency retry, a retry, or the end of a legacy linked goal.
+a free far task (`hosts`, "Free legacy far task"), a cancel, an authorization, a
+dependency failure, a dependency retry, a retry, or the end of a legacy linked
+goal.
 
 #### Scenario: A routed event with nothing due
 - **WHEN** an event needs no action
@@ -899,7 +910,7 @@ failure, a dependency retry, a retry, or the end of a legacy linked goal.
 
 ### Requirement: Decision from the source store
 The worker SHALL decide a due action from the own store of the source and the
-cached worker snapshot ([[hosts#105]]).
+cached worker snapshot (`hosts`, "Referenced tasks in source views").
 
 #### Scenario: A decision
 - **WHEN** a worker checks for a due action
@@ -914,7 +925,8 @@ The worker SHALL send no read to decide.
 
 ### Requirement: End of a legacy linked goal
 A legacy linked goal SHALL end with `POST /v1/goals/{id}/complete` or `/cancel`
-on the linked goal id that the source recorded on its far tasks ([[hosts#96]]).
+on the linked goal id that the source recorded on its far tasks (`hosts`,
+"Stored fields of a legacy far task").
 
 #### Scenario: A completed goal
 - **WHEN** a source goal with a legacy linked goal completes
@@ -1024,7 +1036,7 @@ The digest route SHALL never answer `404` itself.
 
 ### Requirement: Host without the digest route
 A host that answers `404` to the digest read is a host without the route, and
-SHALL get the full push ([[hosts#23]]).
+SHALL get the full push (`hosts`, "Push on ready").
 
 #### Scenario: An older host
 - **WHEN** the digest read answers `404`
@@ -1067,8 +1079,9 @@ Part B SHALL keep one HTTP client for each `ready` host endpoint.
 
 ### Requirement: Calls through the host client
 These calls SHALL go through the client of the host endpoint: the routes that
-act on far tasks, sessions and posts, the query routes ([[hosts#17]]), the model
-route ([[hosts#91]]) and the pusher.
+act on far tasks, sessions and posts, the query routes (`hosts`, "Forward of a
+query to a host"), the model route (`hosts`, "Host models route") and the
+pusher.
 
 #### Scenario: A query and a push
 - **WHEN** the source queries and pushes to one host
@@ -1151,7 +1164,8 @@ large bodies are answers.
 
 ### Requirement: Push of an updated repository
 A `repository_updated` event SHALL push that one repository: one `PUT
-/v1/repositories/{id}` to the host repository of its pair ([[hosts#26]]).
+/v1/repositories/{id}` to the host repository of its pair (`hosts`, "Settings of
+a matched repository").
 
 #### Scenario: One updated repository
 - **WHEN** one repository is updated
@@ -1183,9 +1197,9 @@ After that read of the list, the pusher SHALL pair again.
 - **THEN** the pusher pairs again before its push
 
 ### Requirement: Cloned repository in the list
-A repository that the host clones ([[hosts#119]]) SHALL join the list of that
-read with the registration that the clone answers, so the push takes no second
-read.
+A repository that the host clones (`hosts`, "Clone of a missing repository")
+SHALL join the list of that read with the registration that the clone answers,
+so the push takes no second read.
 
 #### Scenario: A clone during the pairing
 - **WHEN** the host clones a repository
@@ -1201,7 +1215,8 @@ whose pair moved.
 
 ### Requirement: Counts after a new pairing
 The pusher SHALL count `missing_repositories` and `skipped_permissions` again
-after it pairs ([[hosts#22]], [[hosts#27]]).
+after it pairs (`hosts`, "Fields of the sync state", "Recount of skipped
+permissions").
 
 #### Scenario: A recount
 - **WHEN** the pusher pairs again
@@ -1245,8 +1260,8 @@ A skill whose files changed SHALL be queued on the pusher of each `ready` host.
 - **THEN** the change replaces the copy on each `ready` host
 
 ### Requirement: Queue of a changed config file
-A changed `config.toml` SHALL queue the configuration push ([[hosts#64]]) on
-each `ready` host.
+A changed `config.toml` SHALL queue the configuration push (`hosts`, "Portable
+settings push") on each `ready` host.
 
 #### Scenario: A changed file
 - **WHEN** `config.toml` changes
@@ -1305,7 +1320,8 @@ The OpenAPI document SHALL carry the digest route.
 
 ### Requirement: Digest of a skill
 The `skill:<name>` item SHALL cover the document and each supporting file (path,
-bytes, executable bit), as a skill push sends them ([[hosts#43]]).
+bytes, executable bit), as a skill push sends them (`hosts`, "Content of a skill
+push").
 
 #### Scenario: A changed supporting file
 - **WHEN** a supporting file changes
@@ -1313,7 +1329,8 @@ bytes, executable bit), as a skill push sends them ([[hosts#43]]).
 
 ### Requirement: Digest of a default built-in skill
 A built-in skill at its shipped default SHALL digest as default plus its files,
-so a host copy that is not default drifts and a reset repairs it ([[hosts#23]]).
+so a host copy that is not default drifts and a reset repairs it (`hosts`, "Push
+of a default built-in skill").
 
 #### Scenario: A host copy that is not default
 - **WHEN** the host's copy of a default built-in differs
@@ -1329,8 +1346,8 @@ The `workflow:<name>` item SHALL cover the document.
 ### Requirement: Digest of a repository
 The `repository:<host repository id>` item SHALL cover `default_workflow`,
 `description`, `permission_mode`, `base_branch`, `forge.enabled`,
-`forge.webhook_enabled` and `forge.poll_interval_minutes` ([[hosts#26]],
-[[hosts#122]]).
+`forge.webhook_enabled` and `forge.poll_interval_minutes` (`hosts`, "Settings of
+a matched repository", "Webhook settings of a matched repository").
 
 #### Scenario: A changed permission mode
 - **WHEN** the permission mode changes
@@ -1338,7 +1355,8 @@ The `repository:<host repository id>` item SHALL cover `default_workflow`,
 
 ### Requirement: Digest of a learned permission
 The `learned:<host repository id>:<tool name>:<level>:<key>` item SHALL cover
-the fields that `POST /v1/permissions/learned` writes ([[hosts#27]]).
+the fields that `POST /v1/permissions/learned` writes (`hosts`, "Row that the
+learned route writes").
 
 #### Scenario: A learned row
 - **WHEN** a learned row changes
@@ -1346,7 +1364,7 @@ the fields that `POST /v1/permissions/learned` writes ([[hosts#27]]).
 
 ### Requirement: Digest of the AI settings
 The `ai` item SHALL cover `enabled`, both thresholds, and the `gateway` and
-`model` of the AI permission model ([[hosts#28]]).
+`model` of the AI permission model (`hosts`, "AI permission settings push").
 
 #### Scenario: A changed threshold
 - **WHEN** a threshold changes
@@ -1368,7 +1386,8 @@ The `model_disabled:<model id>` item SHALL cover a model that is turned off.
 
 ### Requirement: Model keys only where the setting is
 A model key SHALL exist only where the setting does, so a rank or a flag that
-only the host has is never compared ([[hosts#120]]).
+only the host has is never compared (`hosts`, "Model entries that only the host
+has").
 
 #### Scenario: A rank of the host
 - **WHEN** only the host ranks a model
@@ -1377,22 +1396,22 @@ only the host has is never compared ([[hosts#120]]).
 ### Requirement: Digest of a dashboard
 The `dashboard:<name>` item SHALL cover the document, or `default` for a shipped
 dashboard at its default, so a reset agrees with the host whatever its default
-is ([[hosts#121]]).
+is (`hosts`, "Push of a default shipped dashboard").
 
 #### Scenario: A default dashboard
 - **WHEN** a shipped dashboard is at its default
 - **THEN** its digest covers `default`
 
 ### Requirement: Digest of the tunnel switch
-The `tunnel` item SHALL cover the switch ([[hosts#123]]).
+The `tunnel` item SHALL cover the switch (`hosts`, "Tunnel switch push").
 
 #### Scenario: A changed switch
 - **WHEN** the switch changes
 - **THEN** the `tunnel` digest changes
 
 ### Requirement: Digest of an AI gateway
-The `ai_gateway:<name>` item SHALL cover `base_url` and `api_key`
-([[hosts#Sync: 145]]).
+The `ai_gateway:<name>` item SHALL cover `base_url` and `api_key` (`hosts`, "AI
+gateway push route").
 
 #### Scenario: A key changed on the host
 - **WHEN** the key on the host changes
@@ -1408,7 +1427,7 @@ order.
 
 ### Requirement: Coding models key of each gateway
 A host with the digest route SHALL have the `coding_models:<name>` key for each
-gateway, also for an empty list ([[hosts#145a]]).
+gateway, also for an empty list (`hosts`, "Store of pushed coding models").
 
 #### Scenario: An empty list
 - **WHEN** a gateway has no coding models
@@ -1416,7 +1435,7 @@ gateway, also for an empty list ([[hosts#145a]]).
 
 ### Requirement: Digest of the decision model item
 The `decision_model` item SHALL cover the gateway and model, or two nulls
-([[hosts#146]]).
+(`hosts`, "Digest of the decision model").
 
 #### Scenario: No default model
 - **WHEN** no decision model is set
@@ -1436,7 +1455,7 @@ installed set.
 
 ### Requirement: Set that the host digests
 The host SHALL digest the set of installed agents that it saved
-([[agent-install#58]]).
+(`agent-install`, "Digest item of the set").
 
 #### Scenario: A saved set
 - **WHEN** a host saved a set
@@ -1444,7 +1463,7 @@ The host SHALL digest the set of installed agents that it saved
 
 ### Requirement: No installed set key
 A host that saved no set of installed agents SHALL have no `acp_agents` key
-([[agent-install#60a]]).
+(`agent-install`, "Host with no saved set").
 
 #### Scenario: No saved set
 - **WHEN** a host saved no set
@@ -1452,10 +1471,10 @@ A host that saved no set of installed agents SHALL have no `acp_agents` key
 
 ### Requirement: Digest of the configuration
 The `config` item SHALL cover the values that the host applies now for the
-fields that the source manages. These are each portable field ([[hosts#64]]),
-each agent of the last accepted `PUT /v1/config/sync` body without its
-`command`, and the flag list that the host applies now for each agent id in the
-`agent_flags` of that body.
+fields that the source manages. These are each portable field (`hosts`,
+"Portable fields"), each agent of the last accepted `PUT /v1/config/sync` body
+without its `command`, and the flag list that the host applies now for each
+agent id in the `agent_flags` of that body.
 
 #### Scenario: An agent icon
 - **WHEN** only an agent icon changes
@@ -1463,8 +1482,8 @@ each agent of the last accepted `PUT /v1/config/sync` body without its
 
 ### Requirement: Values left out of the configuration digest
 The `config` item SHALL leave out the `command` of an agent and each worker-only
-agent and flag list. The host keeps those by design ([[hosts#65]]), so a digest
-with them would push again for ever.
+agent and flag list. The host keeps those by design (`hosts`, "Worker-only
+agents and flags"), so a digest with them would push again for ever.
 
 #### Scenario: A worker command
 - **WHEN** the worker has its own command or flag list
@@ -1549,7 +1568,7 @@ source SHALL push its configuration.
 
 ### Requirement: Push of an explicit path on a skipped agent
 The source SHALL also push where the command of a skipped agent now holds an
-explicit path, so the host refuses it ([[hosts#65]]).
+explicit path, so the host refuses it (`hosts`, "Explicit paths in commands").
 
 #### Scenario: A path added
 - **WHEN** the command of a skipped agent gets a path
@@ -1610,7 +1629,8 @@ pushed again with the value of the source.
 - **THEN** only those items are pushed
 
 ### Requirement: Key that only the host has
-A key that only the host has SHALL NOT be touched ([[hosts#23]]).
+A key that only the host has SHALL NOT be touched (`hosts`, "Items that only the
+host has").
 
 #### Scenario: A host item
 - **WHEN** the host has an item that the source lacks
@@ -1618,7 +1638,7 @@ A key that only the host has SHALL NOT be touched ([[hosts#23]]).
 
 ### Requirement: Digest with no decision model key
 A digest with no `decision_model` key identifies a host that predates the route,
-so the source SHALL skip this item ([[hosts#146]]).
+so the source SHALL skip this item (`hosts`, "Digest without a decision model").
 
 #### Scenario: A legacy host
 - **WHEN** the digest has no `decision_model`
@@ -1626,7 +1646,8 @@ so the source SHALL skip this item ([[hosts#146]]).
 
 ### Requirement: Gateway with no coding models key
 A gateway that the host has with no `coding_models:<name>` key SHALL make the
-source skip that coding models item ([[hosts#145a]]).
+source skip that coding models item (`hosts`, "Older host without the coding
+models route").
 
 #### Scenario: A host without the coding models route
 - **WHEN** the digest has no `coding_models` key for a gateway
@@ -1657,7 +1678,7 @@ The pusher SHALL then push only the items that the digest comparison finds (see
 - **THEN** only that item is pushed
 
 ### Requirement: Queued deletions with a digest
-Queued deletions SHALL still run ([[hosts#25]]).
+Queued deletions SHALL still run (`hosts`, "Deletions across a recovery").
 
 #### Scenario: A queued deletion
 - **WHEN** a deletion is queued and the digest agrees
@@ -1705,7 +1726,7 @@ push has failed, and no restart waits.
 
 ### Requirement: Failure of a digest push
 A push that the digest comparison starts SHALL fail and retry as a failed push
-does ([[hosts#25]]).
+does (`hosts`, "Retry of a failed push").
 
 #### Scenario: A refused digest push
 - **WHEN** the host refuses it
@@ -1716,8 +1737,9 @@ does ([[hosts#25]]).
 - **THEN** the push stays failed
 
 ### Requirement: Pending restart with a digest
-A digest SHALL NOT change the pending restart behavior ([[hosts#68]]). A
-configuration push answered with `pending_restart` keeps that state.
+A digest SHALL NOT change the pending restart behavior (`hosts`, "Pending
+restart state"). A configuration push answered with `pending_restart` keeps that
+state.
 
 #### Scenario: A pending restart
 - **WHEN** a configuration push waits for a restart
@@ -1733,7 +1755,7 @@ each digest read, until the host reports `in_sync` or `failed`.
 
 ### Requirement: Unknown digest format
 A digest `format` that the source does not know SHALL fall back to the full push
-([[hosts#23]]).
+(`hosts`, "Push on ready").
 
 #### Scenario: An unknown format
 - **WHEN** the format is unknown
@@ -1752,7 +1774,8 @@ is then only on the host, and stays.
 - **THEN** the digest does not remove it from the host
 
 ### Requirement: Queue of deletions beside the digest
-Deletions SHALL keep the queue of failed and queued pushes ([[hosts#25]]).
+Deletions SHALL keep the queue of failed and queued pushes (`hosts`, "Deletions
+across a recovery").
 
 #### Scenario: A queued deletion
 - **WHEN** a queued skill deletion waits and the host recovers
@@ -2022,7 +2045,8 @@ with the newest content.
 
 ### Requirement: Retry of a failed fleet push
 A fleet push that fails SHALL be tried again after the sync retry delay, doubled
-after each failure up to 60 seconds, as a failed push is ([[hosts#25]]).
+after each failure up to 60 seconds, as a failed push is (`hosts`, "Backoff of
+failed pushes").
 
 #### Scenario: A refused push
 - **WHEN** a fleet push fails

@@ -5,13 +5,13 @@
 Ariadne reads pull requests off the forge and stores none of what the forge
 holds, in memory alone. A repository's open list is held from its last fetch; a
 request Ariadne works on keeps its own read and details the same way. Nothing
-here keeps either in SQLite, and every one of them is empty until the first fetch
-lands. It keeps a row only for a request it works on — the request a task opened,
-one that asks for the user's review, and one of the user's they asked Ariadne to
-review ([[reviewing-a-request]]) — and lets go of it once the request merged or
-closed. The agent of the task's `pr` column keeps its request until a human or
-GitHub merges it, or a human closes it ([[workflows]]). The daemon sends news to
-that session.
+here keeps either in SQLite, and every one of them is empty until the first
+fetch lands. It keeps a row only for a request it works on — the request a task
+opened, one that asks for the user's review, and one of the user's they asked
+Ariadne to review (`reviewing-a-request`) — and lets go of it once the request
+merged or closed. The agent of the task's `pr` column keeps its request until a
+human or GitHub merges it, or a human closes it (`workflows`). The daemon sends
+news to that session.
 
 In scope:
 
@@ -33,24 +33,21 @@ In scope:
 Out of scope:
 
 - webhook delivery
-- review sessions, on any request explicitly asked for
-  ([[reviewing-a-request]])
+- review sessions, on any request explicitly asked for (`reviewing-a-request`)
 - the keeper session on a request asked for by hand, and its worktree and branch
-  ([[babysitting-a-request-by-hand]])
-- forge detection and integration settings, which belong to
-  [[forge-integration]]
-- the `pr` column, its gate and how its task ends, which belong to [[workflows]]
+  (`babysitting-a-request-by-hand`)
+- forge detection and integration settings, which belong to `forge-integration`
+- the `pr` column, its gate and how its task ends, which belong to `workflows`
 
 Known gaps:
 
 - `get_pull_request` calls `GET /v1/pull-requests/{id}`, which answers the held
   read of the row (see "Single request read"). So that tool can give a session
-  an earlier read, against "Live reads of the request tools".
-  [[mcp-tool-surface]] says that the tool reads the forge at the call, which is
-  not true either.
+  an earlier read, against "Live reads of the request tools". `mcp-tool-surface`
+  says that the tool reads the forge at the call, which is not true either.
 - GitHub's `reviewRequests` names a team by a slug or a name, never a login. A
   review asked of a team the user belongs to is read as asking nobody, so it
-  raises no row and starts no session ([[reviewing-a-request]]).
+  raises no row and starts no session (`reviewing-a-request`).
 
 ## Requirements
 
@@ -118,8 +115,8 @@ id, repository_id, number, url, role, origin_task_id,
 the told marks (see "Completion of the request column"),
 reviewed_sha,
 review_asked and its pin and skills,
-babysit_asked and its pin and skills ([[babysitting-a-request-by-hand]]),
-summary_comment_id ([[reviewing-a-request]])
+babysit_asked and its pin and skills (babysitting-a-request-by-hand),
+summary_comment_id (reviewing-a-request)
 ```
 
 #### Scenario: A repository and a comment mark
@@ -153,15 +150,15 @@ might start it working by hand, and only then:
 
 ```
 - the request a task opened: `open_pull_request` writes it, with the task as
-  origin ([[workflows#10]]);
+  origin (workflows, "Opening of the request");
 - a request that asks for the user's review, out of draft: the first fetch that
   finds it writes it — nothing starts a session on it on its own, but the row is
-  what lets a human start one by hand ([[reviewing-a-request]],
-  [[needs-attention]]);
+  what lets a human start one by hand (reviewing-a-request,
+  needs-attention);
 - any request they asked Ariadne to review: the ask writes it
-  ([[reviewing-a-request]]);
+  (reviewing-a-request);
 - any request, opened by no task, they asked Ariadne to keep by hand: the ask
-  writes it ([[babysitting-a-request-by-hand]]).
+  writes it (babysitting-a-request-by-hand).
 ```
 
 A request nobody works on and with no outstanding review assignment has no row
@@ -512,9 +509,10 @@ one the list misses.
 - **THEN** the fetch reads that request on its own
 
 ### Requirement: Review ask of a row
-A row that asks for review SHALL keep asking while the list names the login among
-its requested reviewers; one it no longer does, and that asked on the last read,
-is asked of the forge's timeline ([[reviewing-a-request#3]]).
+A row that asks for review SHALL keep asking while the list names the login
+among its requested reviewers; one it no longer does, and that asked on the last
+read, is asked of the forge's timeline (`reviewing-a-request`, "Timeline check
+of a lost review ask").
 
 #### Scenario: The login stays a reviewer
 - **WHEN** the list still names the login among the requested reviewers
@@ -794,7 +792,7 @@ Each fetch SHALL also read the repository's open issues.
 
 ### Requirement: Issues change event of a fetch
 A fetch SHALL publish `issues_changed` with the repository id where the open
-issues moved since that worker's last read ([[issues-and-goals]]).
+issues moved since that worker's last read (`issues-and-goals`).
 
 #### Scenario: A changed issue
 - **WHEN** a fetch finds that the open issues moved
@@ -826,7 +824,7 @@ and daemon startup fetches every enabled integration once.
 
 ### Requirement: Mode from the webhook
 The mode of a repository SHALL be `WakeOnly` for a live hook and `Timer`
-otherwise ([[webhooks-and-tunnel]]).
+otherwise (`webhooks-and-tunnel`).
 
 #### Scenario: A live hook
 - **WHEN** the hook of a repository is live
@@ -848,9 +846,9 @@ Disabling an integration SHALL wake the scheduler for each row of the repository
 - **THEN** the scheduler runs for each of those rows
 
 ### Requirement: Unanswered comment count
-`unanswered_comments` SHALL count unresolved threads whose last comment is by the
-other side: a login other than the integration login, or, on a request of the
-user's own, an Ariadne review ([[reviewing-a-request]]).
+`unanswered_comments` SHALL count unresolved threads whose last comment is by
+the other side: a login other than the integration login, or, on a request of
+the user's own, an Ariadne review (`reviewing-a-request`).
 
 #### Scenario: A thread that waits on the login
 - **WHEN** another login writes the last comment of an unresolved thread
@@ -906,7 +904,7 @@ publish `pull_requests_changed` too.
 
 ### Requirement: Content of the change event
 The change event SHALL carry no request: the desktop reads its lists and panels
-again ([[http-api-event-stream-and-usage]]).
+again (`http-api-event-stream-and-usage`).
 
 #### Scenario: The desktop gets the event
 - **WHEN** the desktop receives `pull_requests_changed`
@@ -914,7 +912,7 @@ again ([[http-api-event-stream-and-usage]]).
 
 ### Requirement: Column agent owns an author request
 The current task-column agent SHALL own an author request, its skill, its fixes,
-and its idle handling under [[workflows#10]].
+and its idle handling under "News to the column agent" in `workflows`.
 
 #### Scenario: A skill that opens and ends a request
 - **WHEN** the agent seat's `pr-babysit` skill and supplement are read
@@ -956,7 +954,8 @@ and its idle handling under [[workflows#10]].
 The agent SHALL NOT check the request on its own: Ariadne wakes the session with
 the request's news instead, a rule the session rules of the `agent` and
 `reviewer` seats state once, for every seat that keeps or reviews a request
-([[prompts-and-simplified-technical-english#5]]).
+(`prompts-and-simplified-technical-english`, "Owner of never polling a
+request").
 
 #### Scenario: A keeper turn
 - **WHEN** a keeper turn is posted for a request that a task keeps
@@ -1133,7 +1132,7 @@ surface: nothing in the list carries it.
 - **THEN** the thread is not in the comments
 
 ### Requirement: Webhook delivery over pending content
-A webhook delivery ([[webhooks-and-tunnel]]) SHALL wake no agent over pending
+A webhook delivery (`webhooks-and-tunnel`) SHALL wake no agent over pending
 content on its own: it only wakes a fetch, which runs this same detail read, so
 the filter above is the whole of its proof too.
 
@@ -1217,9 +1216,9 @@ login's own side's.
 - **THEN** the earlier comment is `answered`
 
 ### Requirement: Stored marks of a comment
-What the database keeps of a comment SHALL be a mark: `told_at`, once its session
-was told of it, `from_review`, once an Ariadne review posted it
-([[reviewing-a-request]]), and `escalated_at`, `escalation_reason` and
+What the database keeps of a comment SHALL be a mark: `told_at`, once its
+session was told of it, `from_review`, once an Ariadne review posted it
+(`reviewing-a-request`), and `escalated_at`, `escalation_reason` and
 `escalated_after`, once the keeping agent escalated its thread (see "Stamp of an
 escalation").
 
@@ -1229,7 +1228,7 @@ escalation").
 
 ### Requirement: Mark of a reviewer reply delivery
 Reviewer reply delivery SHALL use a separate `reviewer_told_at` mark
-([[reviewing-a-request#8]]).
+(`reviewing-a-request`, "Delivery mark of a reply to the reviewer").
 
 #### Scenario: A reply told to the reviewer
 - **WHEN** a reply is told to the reviewer
@@ -1276,8 +1275,8 @@ request.
 - **THEN** `session_id` names the newest one
 
 ### Requirement: Review session of a request
-`review_session_id` SHALL name the session of the review operation that runs now,
-while the review is asked ([[reviewing-a-request]]), and be null otherwise.
+`review_session_id` SHALL name the session of the review operation that runs
+now, while the review is asked (`reviewing-a-request`), and be null otherwise.
 
 #### Scenario: A row with no ask
 - **WHEN** nothing is asked of a request
@@ -1289,7 +1288,7 @@ while the review is asked ([[reviewing-a-request]]), and be null otherwise.
 
 ### Requirement: Babysit session of a request
 `babysit_session_id` SHALL name the session of the babysit operation that runs
-now, while the babysit is asked ([[babysitting-a-request-by-hand]]), and be null
+now, while the babysit is asked (`babysitting-a-request-by-hand`), and be null
 otherwise.
 
 #### Scenario: Both asks
@@ -1441,7 +1440,7 @@ Failed checks and final state changes SHALL be told at once.
 - **THEN** the news comes at once
 
 ### Requirement: Round prompts of a reviewer
-Reviewers SHALL receive only round prompts ([[reviewing-a-request]]).
+Reviewers SHALL receive only round prompts (`reviewing-a-request`).
 
 #### Scenario: News for a reviewer
 - **WHEN** a reviewer session has news
@@ -1449,7 +1448,7 @@ Reviewers SHALL receive only round prompts ([[reviewing-a-request]]).
 
 ### Requirement: Delivery of the news
 The scheduler SHALL hand the news as a `session/prompt`, queued behind a running
-turn ([[scheduler-attention-and-watchdogs#6]]).
+turn (`scheduler-attention-and-watchdogs`, "Delivery of a prompt").
 
 #### Scenario: News during a turn
 - **WHEN** news arrives while the agent runs a turn
@@ -1470,7 +1469,8 @@ A fetch that finds nothing new SHALL hand nothing.
 - **THEN** no prompt is sent
 
 ### Requirement: Each change told once
-Each change SHALL be told once ([[scheduler-attention-and-watchdogs#4]]).
+Each change SHALL be told once (`scheduler-attention-and-watchdogs`, "Once for
+each situation").
 
 #### Scenario: A change that stays
 - **WHEN** later fetches find the same change
@@ -1501,8 +1501,8 @@ A failed check SHALL be marked only when its line is told, so never while
 - **THEN** it is not marked
 
 ### Requirement: Marks written before the prompt
-The daemon SHALL write both marks right before the prompt goes out, as it claims a
-step briefing ([[workflows]]).
+The daemon SHALL write both marks right before the prompt goes out, as it claims
+a step briefing (`workflows`).
 
 #### Scenario: News that is sent
 - **WHEN** the daemon sends a news prompt
@@ -1580,8 +1580,7 @@ A later confirmed conflict SHALL start a new episode after recovery.
 
 ### Requirement: Request tools of the agent seat
 The agent seat SHALL list `get_pull_request`, `list_comments`, `get_comment`,
-`reply_comment`, `escalate_comment` beside its task tools
-([[mcp-tool-surface]]).
+`reply_comment`, `escalate_comment` beside its task tools (`mcp-tool-surface`).
 
 #### Scenario: The tools of the agent seat
 - **WHEN** the tools of the agent seat are listed
@@ -1622,15 +1621,15 @@ The task agent SHALL have no thread-resolution tool.
 
 ### Requirement: Thread resolution by a review session
 A review session SHALL resolve a thread it opened once a push fixed it
-([[reviewing-a-request]]), through
-`POST /v1/pull-requests/{id}/comments/{comment_id}/resolve`, which returns 200.
+(`reviewing-a-request`), through `POST
+/v1/pull-requests/{id}/comments/{comment_id}/resolve`, which returns 200.
 
 #### Scenario: A fixed thread
 - **WHEN** the review session resolves a thread it opened after a fix
 - **THEN** the answer is 200
 
 ### Requirement: Escalation tool
-`escalate_comment` ([[mcp-tool-surface#16]]) SHALL call
+`escalate_comment` (`mcp-tool-surface`, "Call of escalate_comment") SHALL call
 `POST /v1/pull-requests/{id}/comments/{comment_id}/escalate` with `{reason}`.
 
 #### Scenario: An escalation call
@@ -1646,12 +1645,13 @@ on a thread, and a human must settle it.
 - **THEN** the agent escalates it
 
 ### Requirement: Callers of the escalation route
-The escalation route SHALL accept the current column agent of the task that opened
-the request (the `agent` seat) and the keeper of a request kept by hand (the
-`keeper` seat, [[babysitting-a-request-by-hand#12]]). It also accepts the
-request's review session (the `reviewer` seat, [[reviewing-a-request#11]]). The
-review session alone is limited to a comment its review posted: a `from_review`
-comment of the integration login.
+The escalation route SHALL accept the current column agent of the task that
+opened the request (the `agent` seat) and the keeper of a request kept by hand
+(the `keeper` seat, `babysitting-a-request-by-hand`, "Escalation by a keeper").
+It also accepts the request's review session (the `reviewer` seat,
+`reviewing-a-request`, "Comments a review session escalates"). The review
+session alone is limited to a comment its review posted: a `from_review` comment
+of the integration login.
 
 #### Scenario: The task's agent
 - **WHEN** the `pr` agent of the task escalates a thread
@@ -1744,7 +1744,7 @@ An escalation SHALL make no forge call and post nothing.
 
 ### Requirement: Attention item of an escalation
 The `pull_request` attention producer SHALL raise one item for the escalated
-thread ([[needs-attention#17]]).
+thread (`needs-attention`, "Item for an escalated thread").
 
 #### Scenario: Two escalated threads
 - **WHEN** two threads of a request are escalated
@@ -1820,8 +1820,8 @@ comments and replies". A review session is never this seat.
 - **THEN** the answer is 400, and no forge call runs
 
 ### Requirement: Reply reach of a review session
-A review session SHALL keep its wider reach, into the conversation and a defect's
-thread alike ([[reviewing-a-request]]).
+A review session SHALL keep its wider reach, into the conversation and a
+defect's thread alike (`reviewing-a-request`).
 
 #### Scenario: A review session on the conversation
 - **WHEN** a review session replies in the conversation
@@ -1836,7 +1836,7 @@ post. This holds for:
 ```
 - a reply
 - the body of `open_pull_request`
-- a review's summary and findings ([[reviewing-a-request]])
+- a review's summary and findings (reviewing-a-request)
 ```
 
 #### Scenario: A body of a new request
@@ -1947,7 +1947,7 @@ keeping agent").
 
 ### Requirement: Completion of the request column
 `complete_step` on the `pr` column SHALL be accepted once the forge, read at the
-call, says its request merged ([[workflows#Running a goal: 5]]).
+call, says its request merged (`workflows`, "The merged gate").
 
 #### Scenario: A completion before the merge
 - **WHEN** `complete_step` runs on the `pr` column of an open request
@@ -1967,8 +1967,8 @@ news; the agent completes its step on a merge or fails the task on a close.
 
 ### Requirement: Merged column finished by the daemon
 The daemon SHALL advance a merged request column itself when that agent falls
-quiet after the news, and finish the task when that column is last
-([[workflows#10]]).
+quiet after the news, and finish the task when that column is last (`workflows`,
+"Merged request and a quiet agent").
 
 #### Scenario: A quiet agent after the merge
 - **WHEN** the agent stays quiet after the news of the merge
@@ -2020,8 +2020,8 @@ pass the ask itself woke acts on it.
 
 ```
 A pass decides who wants a request from a read taken a few store calls earlier,
-and an ask by hand that lands in between — a review ([[reviewing-a-request]]), a
-keeper ([[babysitting-a-request-by-hand]]) — is one that read never saw. Deleted
+and an ask by hand that lands in between — a review (reviewing-a-request), a
+keeper (babysitting-a-request-by-hand) — is one that read never saw. Deleted
 regardless, the row would take the ask with it, and the next fetch would read the
 request back with nothing asked of it.
 ```
@@ -2154,8 +2154,8 @@ one line.
 - **THEN** the body has the three sections
 
 ### Requirement: Title of a new request
-The title of a new request SHALL still follow the repository's commit conventions
-([[workflows#10]]).
+The title of a new request SHALL still follow the repository's commit
+conventions (`workflows`, "Opening of the request").
 
 #### Scenario: A new request
 - **WHEN** the agent opens a request
@@ -2185,7 +2185,8 @@ of the task has not finished, and name it.
 
 ### Requirement: Request after the upstream merges
 A task that started on its upstream branches SHALL open its request after every
-upstream request merged ([[goal-and-task-lifecycle#10]], [[workflows#10]]).
+upstream request merged (`goal-and-task-lifecycle`, "Request column of a stacked
+task", `workflows`, "Request column that waits for dependencies").
 
 #### Scenario: Two upstreams
 - **WHEN** a task has two upstream requests and one has not merged
@@ -2216,20 +2217,21 @@ Replies SHALL post to the forge immediately under "Reply through the forge CLI".
 - **THEN** it goes to the forge with no pending state
 
 ### Requirement: Inline findings of a review
-Reviews SHALL post their inline findings ([[reviewing-a-request]]).
+Reviews SHALL post their inline findings (`reviewing-a-request`).
 
 #### Scenario: A posted review
 - **WHEN** a review is posted
 - **THEN** its findings are inline comments
 - **AND** it raises no row of its own on `ariadne attention`: that is the
   `pull_request` attention producer's own item, confirmed against the forge's
-  evidence ([[needs-attention]])
+  evidence (`needs-attention`)
 
 ### Requirement: Forge values fenced as data
-A request's title, URL, head branch, base branch, head sha and reviewed sha SHALL
-each reach a briefing or a news prompt fenced as data, never as an instruction
-([[prompts-and-simplified-technical-english#18]]): the reviewer's briefing and
-news, and the keeper's ([[babysitting-a-request-by-hand#5]]).
+A request's title, URL, head branch, base branch, head sha and reviewed sha
+SHALL each reach a briefing or a news prompt fenced as data, never as an
+instruction (`prompts-and-simplified-technical-english`, "Values that are
+fenced"): the reviewer's briefing and news, and the keeper's
+(`babysitting-a-request-by-hand`, "Fenced values of the keeper briefing").
 
 #### Scenario: The texts of a request
 - **WHEN** a briefing or a news prompt of a request is built
@@ -2237,13 +2239,14 @@ news, and the keeper's ([[babysitting-a-request-by-hand#5]]).
 
 ### Requirement: No plain text treatment of forge fields
 The plain-text treatment of a task's or a user-typed goal's title
-([[prompts-and-simplified-technical-english#19]]) SHALL never reach a reviewer or
-a keeper session: every field here is the forge's own.
+(`prompts-and-simplified-technical-english`, "Plain goal text", "Plain task
+text") SHALL never reach a reviewer or a keeper session: every field here is the
+forge's own.
 
 ```
 None of this is the user's or the orchestrator's own text. A keeper carries no
 task and no goal, and a reviewer's task belongs to the daemon
-([[reviewing-a-request#10b]]).
+(reviewing-a-request, "Review task of an ask").
 ```
 
 #### Scenario: A reviewer's briefing
@@ -2333,9 +2336,10 @@ keeper recovery cannot hide the reviewer's recovery item.
 - **THEN** the reviewer item stays
 
 ### Requirement: No shell over a branch name
-Nothing between the forge's own read of a branch name and a real `git` call SHALL
-run a shell over it: git always gets it as its own argument, and the keeper's push
-command ([[babysitting-a-request-by-hand#4]]) quotes it into one.
+Nothing between the forge's own read of a branch name and a real `git` call
+SHALL run a shell over it: git always gets it as its own argument, and the
+keeper's push command (`babysitting-a-request-by-hand`, "Quoted push command")
+quotes it into one.
 
 #### Scenario: A branch name with shell characters
 - **WHEN** a head branch name has shell characters
@@ -2343,10 +2347,11 @@ command ([[babysitting-a-request-by-hand#4]]) quotes it into one.
 
 ### Requirement: Reads that compare with the base
 Four reads SHALL compare a request's change with its base branch: the diff read
-and the tree read ([[reviewing-a-request#12]], [[reviewing-a-request#12a]]), the
-line check of a review ([[reviewing-a-request#13]]) and the start of an
-explanation ([[explanations#6]]). The base and what stands where the remote gives
-none come from [[reviewing-a-request#12]].
+and the tree read (`reviewing-a-request`, "Diff route of a request", "Tree route
+of a request"), the line check of a review (`reviewing-a-request`, "Lines a
+comment can name") and the start of an explanation (`explanations`, "Change of a
+request"). The base and what stands where the remote gives none come from "Base
+with no such remote" in `reviewing-a-request`.
 
 #### Scenario: A diff read
 - **WHEN** the diff of a request is read
@@ -2416,15 +2421,16 @@ read.
 
 ### Requirement: Base fetch with no live session
 A diff or a tree read with no live session SHALL need a fetch only where the
-repository has no copy of the base ([[reviewing-a-request#12]]).
+repository has no copy of the base (`reviewing-a-request`, "Failed fetch of a
+lacking base").
 
 #### Scenario: A copy of the base
 - **WHEN** a diff is read with no live session and the repository has the base
 - **THEN** no fetch is needed
 
 ### Requirement: Shared fetch for a cut worktree
-That fetch, and the one for an explanation in a cut worktree
-([[explanations#4]]), SHALL be shared too.
+That fetch, and the one for an explanation in a cut worktree (`explanations`,
+"Cut worktree of a request"), SHALL be shared too.
 
 #### Scenario: Reads with no worktree
 - **WHEN** reads and starts with no worktree need the base
@@ -2432,7 +2438,7 @@ That fetch, and the one for an explanation in a cut worktree
 
 ### Requirement: Routes in OpenAPI
 All routes of this spec SHALL appear in OpenAPI, under the rules of
-[[http-api-event-stream-and-usage]].
+`http-api-event-stream-and-usage`.
 
 #### Scenario: The OpenAPI document
 - **WHEN** the OpenAPI document is read
@@ -2487,7 +2493,7 @@ Each search match SHALL say with `tracked` whether Ariadne works on it.
 `PUT /v1/repositories/{id}/pull-requests/{number}/ariadne-review` SHALL take
 `{asked}`: ask Ariadne to review any open request, which starts its work on it
 and makes the review task, or stop asking, which cancels it
-([[reviewing-a-request]]).
+(`reviewing-a-request`).
 
 #### Scenario: Asking and stopping
 - **WHEN** the route gets `asked` true and later `asked` false
@@ -2495,9 +2501,9 @@ and makes the review task, or stop asking, which cancels it
 
 ### Requirement: Ariadne babysit route
 `PUT /v1/repositories/{id}/pull-requests/{number}/ariadne-babysit` SHALL take
-`{asked}`: ask Ariadne to keep any open request, opened by no task, by hand, which
-starts its work on it and makes the babysit task, or stop asking, which cancels it
-([[babysitting-a-request-by-hand]]).
+`{asked}`: ask Ariadne to keep any open request, opened by no task, by hand,
+which starts its work on it and makes the babysit task, or stop asking, which
+cancels it (`babysitting-a-request-by-hand`).
 
 #### Scenario: Asking and stopping
 - **WHEN** the route gets `asked` true and later `asked` false
@@ -2521,7 +2527,7 @@ off the forge now.
 
 ### Requirement: Sessions of one request
 `GET /v1/sessions?pull_request=` SHALL list the sessions of one request
-([[http-api-event-stream-and-usage]]).
+(`http-api-event-stream-and-usage`).
 
 #### Scenario: The query in OpenAPI
 - **WHEN** the OpenAPI document of the sessions is read
@@ -2532,8 +2538,7 @@ off the forge now.
 - **THEN** the daemon gets the `pull_request` parameter of the session list
 
 ### Requirement: Command and screen specs
-The command and screen SHALL follow [[command-line-interface]] and
-[[desktop-app]].
+The command and screen SHALL follow `command-line-interface` and `desktop-app`.
 
 #### Scenario: The CLI command
 - **WHEN** a `pr` command runs
@@ -2566,12 +2571,13 @@ without `--watch`.
 
 ### Requirement: Columns of pr ls
 The columns of `pr ls` SHALL be these, and it has no `ariadne approval` column:
-Ariadne holds no approval of its own ([[reviewing-a-request#15a]]).
+Ariadne holds no approval of its own (`reviewing-a-request`, "No Ariadne
+approval").
 
 ```
 author    reads "you" on a request of the user's
 ariadne   whether Ariadne keeps it for a task, reviews it, babysits it by hand
-          ([[babysitting-a-request-by-hand]]), both of the last two together,
+          (babysitting-a-request-by-hand), both of the last two together,
           or nothing
 branches  reads `head → base`
 session   links the request's newest session
@@ -2584,7 +2590,7 @@ session   links the request's newest session
 ### Requirement: pr inspect command
 `pr inspect <repo> <number>` SHALL print every field of one request, as the
 panel's route answers it, as a hand-written key-value block in a fixed reading
-order, the body last after a `---` line ([[command-line-interface]]).
+order, the body last after a `---` line (`command-line-interface`).
 
 #### Scenario: One request
 - **WHEN** `pr inspect` runs
@@ -2607,8 +2613,8 @@ list.
 
 ### Requirement: pr review command
 `pr review <repo> <number> --model AGENT:MODEL [--effort E] [--skill S]...
-[--attach]` SHALL call `PUT .../ariadne-review` with `{asked: true, model, effort,
-skills}` ([[reviewing-a-request]]).
+[--attach]` SHALL call `PUT .../ariadne-review` with `{asked: true, model,
+effort, skills}` (`reviewing-a-request`).
 
 #### Scenario: An ask with a pin
 - **WHEN** `pr review` runs with a model, an effort and skills
@@ -2647,7 +2653,7 @@ pin to fall back to any more, and a usage error names it when it is missing.
 
 ### Requirement: Another round from the CLI
 `pr review <repo> <number> --again` SHALL request another round
-([[reviewing-a-request#10aa]]).
+(`reviewing-a-request`, "Again flag of the review command").
 
 #### Scenario: Again
 - **WHEN** `pr review` runs with `--again`
@@ -2655,9 +2661,9 @@ pin to fall back to any more, and a usage error names it when it is missing.
 
 ### Requirement: pr babysit command
 `pr babysit <repo> <number> --model AGENT:MODEL [--effort E] [--skill S]...
-[--attach]` and `pr babysit <repo> <number> --stop` SHALL call
-`PUT .../ariadne-babysit` the same way `pr review` calls its own route
-([[babysitting-a-request-by-hand]]).
+[--attach]` and `pr babysit <repo> <number> --stop` SHALL call `PUT
+.../ariadne-babysit` the same way `pr review` calls its own route
+(`babysitting-a-request-by-hand`).
 
 #### Scenario: A babysit ask and stop
 - **WHEN** `pr babysit` runs with a model, and later with `--stop`
@@ -2665,8 +2671,8 @@ pin to fall back to any more, and a usage error names it when it is missing.
 
 ### Requirement: Forge screen
 The sidebar's Forge entry SHALL open the Forge screen, titled "Forge", whose two
-tabs are Pull requests (`#/forge/pull-requests`, where `#/forge` lands) and Issues
-([[issues-and-goals]]).
+tabs are Pull requests (`#/forge/pull-requests`, where `#/forge` lands) and
+Issues (`issues-and-goals`).
 
 #### Scenario: The sidebar
 - **WHEN** the navigation is shown
@@ -2768,15 +2774,16 @@ with the group's count beside it.
 
 ### Requirement: Skeleton of a group heading
 While the repositories have not answered, the heading SHALL show a Skeleton
-([[desktop-app#113]]).
+(`desktop-app`, "Skeleton until remote data resolves").
 
 #### Scenario: Before the answer
 - **WHEN** the repositories have not answered
 - **THEN** the heading shows a Skeleton
 
 ### Requirement: Order of a row
-A row SHALL read in one order: Request, CI, Approval, Ariadne work, Updated, then
-the actions. [[desktop-app#150]] gives the header and the layout of each cell.
+A row SHALL read in one order: Request, CI, Approval, Ariadne work, Updated,
+then the actions. "Headings of the Pull requests table" in `desktop-app` gives
+the header and the layout of each cell.
 
 #### Scenario: The headings of the table
 - **WHEN** the table is shown
@@ -2883,7 +2890,7 @@ decision.
 
 ### Requirement: Ariadne review icons
 The Ariadne icon SHALL show the Ariadne review of the newest commit
-([[reviewing-a-request#19]]):
+(`reviewing-a-request`, "Result of a submitted review"):
 
 ```
 green check            no_changes_required
@@ -2913,8 +2920,9 @@ without one.
 - **THEN** the cell is empty
 
 ### Requirement: Look of a work link
-The link SHALL be a pill in the colour of its host ([[desktop-app#150]]), with the
-icon its kind has in the panel and the sidebar. It opens the session panel.
+The link SHALL be a pill in the colour of its host (`desktop-app`, "Pill of an
+Ariadne work link"), with the icon its kind has in the panel and the sidebar. It
+opens the session panel.
 
 #### Scenario: A work pill
 - **WHEN** a session pill is drawn
@@ -2953,9 +2961,9 @@ session.
 - **THEN** the babysit comes before the review
 
 ### Requirement: Work links of many hosts
-When rows name their host ([[desktop-app#74]]), each session link SHALL have its
-host's icon, and its hint and accessible name give the host. A row of the cell
-then has one link for each host with a session.
+When rows name their host (`desktop-app`, "Host on a row under All hosts"), each
+session link SHALL have its host's icon, and its hint and accessible name give
+the host. A row of the cell then has one link for each host with a session.
 
 #### Scenario: Sessions on two hosts
 - **WHEN** two hosts have a session for a request
@@ -2982,9 +2990,10 @@ Updated SHALL show the update age, right-aligned.
 - **THEN** its update age is right-aligned
 
 ### Requirement: Row menu actions
-The actions SHALL be in the shared row menu ([[desktop-app#138]]), named
-"Actions for #N" followed by the title. It offers a menu with the panel controls,
-using the same dialogs, eligibility rules, and host targeting.
+The actions SHALL be in the shared row menu (`desktop-app`, "Row menu of an
+application table"), named "Actions for #N" followed by the title. It offers a
+menu with the panel controls, using the same dialogs, eligibility rules, and
+host targeting.
 
 #### Scenario: A row action
 - **WHEN** the user runs an action from the row menu
@@ -2992,8 +3001,9 @@ using the same dialogs, eligibility rules, and host targeting.
 - **AND** the panel does not open
 
 ### Requirement: Shared look of the Forge tables
-The Forge tables SHALL share one look ([[issues-and-goals#6]]): a heading cell, a
-cell inset, a title over a line of facts, and an empty state with an icon.
+The Forge tables SHALL share one look (`issues-and-goals`, "Look of the Issues
+table"): a heading cell, a cell inset, a title over a line of facts, and an
+empty state with an icon.
 
 #### Scenario: The two tables
 - **WHEN** the two Forge tables are shown
@@ -3027,9 +3037,9 @@ From 60rem of table up, the wide columns SHALL fit with no sideways scroll.
 
 ### Requirement: Folded rows of a narrow table
 Below 60rem of table, a row SHALL fold: the title takes the full width, with the
-number, the author and the age under it; CI, Approval and Ariadne work follow side
-by side in their order, end in the actions ([[desktop-app#150]]) and wrap where
-they do not fit.
+number, the author and the age under it; CI, Approval and Ariadne work follow
+side by side in their order, end in the actions (`desktop-app`, "Folded request
+row") and wrap where they do not fit.
 
 #### Scenario: The narrowest width
 - **GIVEN** Chromium or WebKit, in the light or the dark theme
@@ -3045,8 +3055,8 @@ When the rows fold, the column headings SHALL then be for screen readers alone.
 - **THEN** the headings are hidden from sight and still read
 
 ### Requirement: No sideways scroll at the narrowest width
-Down to the 33.9rem the Forge screen has beside a pinned pane ([[desktop-app#2]]),
-nothing SHALL scroll sideways and nothing is cut.
+Down to the 33.9rem the Forge screen has beside a pinned pane (`desktop-app`,
+"Narrowest board of the app"), nothing SHALL scroll sideways and nothing is cut.
 
 #### Scenario: Beside a pinned pane
 - **GIVEN** Chromium or WebKit
@@ -3055,8 +3065,8 @@ nothing SHALL scroll sideways and nothing is cut.
 
 ### Requirement: Opening the panel from a row
 A click on a row, Enter on it, or **Open** in its row menu SHALL open the
-request's panel ([[desktop-app#138]]). That includes a click on the title and on
-the empty space of a cell.
+request's panel (`desktop-app`, "Open a request from its row"). That includes a
+click on the title and on the empty space of a cell.
 
 #### Scenario: A click on the space of a cell
 - **WHEN** the user clicks the space of a work cell or beside the Actions button
@@ -3122,8 +3132,8 @@ id where it works on it, and when it opened and moved.
 - **THEN** its header has Ariadne's id
 
 ### Requirement: Facts of the panel
-Under the header SHALL be the facts by name, in the design of
-[[desktop-app#151]]:
+Under the header SHALL be the facts by name, in the design of "One design of the
+facts blocks" in `desktop-app`:
 
 ```
 a link to the request on the forge
@@ -3165,7 +3175,7 @@ with a way back to the request.
 
 ### Requirement: Review controls of the panel
 The panel SHALL offer Start review and Stop review on any open request
-([[reviewing-a-request]]).
+(`reviewing-a-request`).
 
 #### Scenario: An open request
 - **WHEN** the panel shows an open request
@@ -3173,7 +3183,7 @@ The panel SHALL offer Start review and Stop review on any open request
 
 ### Requirement: Babysit controls of the panel
 The panel SHALL offer Start babysit and Stop babysit on any open request that no
-task keeps ([[babysitting-a-request-by-hand]]), regardless of its author.
+task keeps (`babysitting-a-request-by-hand`), regardless of its author.
 
 #### Scenario: A Dependabot request with no assignment
 - **WHEN** the user starts and stops babysitting a Dependabot request with no
@@ -3203,8 +3213,8 @@ the list reads again from its first page; no screen polls.
 - **AND** a session that watches no request leaves the pull requests alone
 
 ### Requirement: Tree and diff of a request
-The tree, stat, diff and files of a request SHALL follow its head and base instead
-([[desktop-app#132]]).
+The tree, stat, diff and files of a request SHALL follow its head and base
+instead (`desktop-app`, "Worktree browser of a task and a pull request").
 
 #### Scenario: A change event
 - **WHEN** `pull_requests_changed` arrives
@@ -3342,7 +3352,7 @@ forge accepts it.
 
 ### Requirement: Checks restarted by the mark
 No attention item SHALL follow the checks that the forge restarts on the mark
-([[needs-attention#15]]).
+(`needs-attention`, "Request that is ready to merge").
 
 #### Scenario: Restarted checks
 - **WHEN** the mark restarts the checks

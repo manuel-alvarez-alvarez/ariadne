@@ -512,7 +512,7 @@ case "$test_case" in
         git -C "$TEST_ROOT/repo" add -A
         git -C "$TEST_ROOT/repo" commit -q -m "docs(specs): hide a spec from archives"
         if push_spec HEAD~1; then false; fi
-        grep -F 'specs/hidden/spec.md:INVALID' "$TEST_ROOT/output"
+        grep -F 'openspec/specs/hidden/spec.md:INVALID' "$TEST_ROOT/output"
         git -C "$TEST_ROOT/repo" revert --no-edit HEAD > /dev/null
         # A run by hand reads the working copy.
         printf 'INVALID\n' > "$spec"

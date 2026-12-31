@@ -294,7 +294,7 @@ next inspector opens pinned until you select **Unpin inspector**.
 
 A pinned inspector stays open when you select another screen in the sidebar.
 On Sessions, it does not filter the list.
-See [the desktop specification](../specs/015-desktop-app.md) for the layout rules.
+See [`desktop-app`](../openspec/specs/desktop-app/spec.md) for the layout rules.
 
 ## Find text in a console
 

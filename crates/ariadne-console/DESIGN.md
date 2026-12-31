@@ -5,8 +5,9 @@ and of the daemon terminal route. It holds the audit of the console before
 the redesign, the design direction, the catalogue of components, mockups
 drawn from the real console, the evaluation, and the known gaps.
 
-The rules that the code obeys, each with its test, are in
-[spec 008, rules 38 to 66](../../specs/008-sessions-terminals-and-logs.md).
+The rules that the code obeys are in
+[`sessions-terminals-and-logs`](../../openspec/specs/sessions-terminals-and-logs/spec.md).
+A quoted title in this page is the title of a requirement there.
 The research behind the decisions is in [RESEARCH.md](RESEARCH.md). In this
 page, **V** marks a fact that a source or a test shows, and **J** marks a
 design judgment.
@@ -54,37 +55,40 @@ and a running subagent, a plan, and a running command.
 ### What was already strong, and stays
 
 - One status row, ranked facts that drop from the lowest rank on a narrow
-  row, and a terminal title that carries the session name (rule 57).
+  row, and a terminal title that carries the session name
+  ("Two status rows").
 - A transcript that moves only when the reader moves it, a sign for new
   lines below a held view, and a view that keeps its top item on a resize
-  (rules 46 and 47).
-- Requests that keep the call and selected choice in sight on a short screen (rule 48).
+  ("Head row of an opened block", "Top item at a resize").
+- Requests that keep the call and selected choice in sight on a short screen
+  ("Picker that does not fit").
   Permissions now draw under their call in the transcript.
 - Folded runs that show only their handle, and read and search groups
-  (rules 42 and 59).
+  ("Content of a run handle", "Group of read and search steps").
 - One meaning for each glyph, held by a test (`theme.rs`).
-- The untrusted highlight (rule 62), copy as `ariadne session logs` prints
-  (rule 45), and the `?` overlay of every key (rule 61).
+- The untrusted highlight ("Highlight of untrusted text"), copy as `ariadne session logs` prints
+  ("Copy of the item at the cursor"), and the `?` overlay of every key
+  ("Keys overlay").
 
 ### Problems found
 
 | Problem | Where | Effect |
 | --- | --- | --- |
-| A head row `◆ System`, `❯ User`, `● Assistant` on every message | rule 41 | Three rows of labels for each exchange; the eye reads labels, not content |
-| The seat brief shows whole above every prompt | rule 41 | A long brief takes the first screen of a session |
-| A failed call is only a count, `1 failed`, inside a closed run | rule 42 | The reader opens the run to learn which command failed |
-| The handle says `Tools · 4 done · 4s` | rule 42 | No word of what the run did; the time is in the text, so handles do not align |
+| A head row `◆ System`, `❯ User`, `● Assistant` on every message | "Agent message with no head row" | Three rows of labels for each exchange; the eye reads labels, not content |
+| The seat brief shows whole above every prompt | "Row of the seat brief" | A long brief takes the first screen of a session |
+| A failed call is only a count, `1 failed`, inside a closed run | "Color of the failed count" | The reader opens the run to learn which command failed |
+| The handle says `Tools · 4 done · 4s` | "Content of a run handle" | No word of what the run did; the time is in the text, so handles do not align |
 | Assistant text is green, like a done step | `theme.rs` | Colour said "agent" in one place and "success" in another |
 | Yellow for a running tool, a code span and a warning | `theme.rs` | Colour did not say whether something needed a person |
 | Cyan headings, cyan user text | `theme.rs` | Colour on long prose, and an answer looked like a mix of widgets |
-| The permission picker put `❯` before the question, the picked mark | rule 48 | One glyph had two roles in one bar |
-| The default pick was option 1, often `Always allow` | rule 48 | Enter by reflex gave a lasting allow |
-| The bar's closing rule sat on the input's top rule | rule 48 | Two rules in two rows |
-| The input box looked the same with and without the keys | rule 43 | The reader could not tell which zone took the next key |
-| An answered question stayed whole, with every choice | rule 41 | Old decisions took as much room as open ones |
-| A wide terminal drew 160-column lines of prose | rule 41 | Lines too long to read |
-| A wide terminal had no place for the plan, the context and the agents | rules 53, 54, 57 | Facts competed for one status row |
-| `no turn yet: what you type below is the first prompt` | rule 41 | No word of how to send, or where the keys are |
+| The permission picker put `❯` before the question, the picked mark | "Content of a permission picker" | One glyph had two roles in one bar |
+| The default pick was option 1, often `Always allow` | "Start pick of a new permission" | Enter by reflex gave a lasting allow |
+| The bar's closing rule sat on the input's top rule | "Top rule of a permission" | Two rules in two rows |
+| The input box looked the same with and without the keys | "Two zones of the screen" | The reader could not tell which zone took the next key |
+| An answered question stayed whole, with every choice | "Folded row of a closed question" | Old decisions took as much room as open ones |
+| A wide terminal drew 160-column lines of prose | "Width of message prose" | Lines too long to read |
+| A wide terminal had no place for the plan, the context and the agents | "Strip of subagent links", "Plan line above the input", "Two status rows" | Facts competed for one status row |
+| `no turn yet: what you type below is the first prompt` | "Empty transcript" | No word of how to send, or where the keys are |
 
 ## 3. Design direction
 
@@ -191,10 +195,13 @@ built (section 7).
 ## 4. Component catalogue
 
 Each component lists only the states that it has. "Keys" names the keys
-that act on it. The rule numbers are of spec 008. A component that this
+that act on it. The titles under a component
+are its requirements. A component that this
 console does not have says so, and says what takes its place.
 
-### User message (rule 41)
+### User message
+
+Requirements: "Mark of a typed prompt", "Fold of a long prompt".
 
 | State | Appearance |
 | --- | --- |
@@ -203,11 +210,13 @@ console does not have says so, and says what takes its place.
 | Expanded | every row; Left folds it again |
 | Selected | the selection background across the whole block; the bar keeps its colour |
 | Pending | `○ queued` under it until a turn or the queue holds it |
-| Failed | the refusal under the transcript after `✗` (rule 49) |
+| Failed | the refusal under the transcript after `✗` ("Refusal of a prompt shown") |
 | Narrow | wraps at the width; the bar is on every row |
 | Keys | Enter, a click on the more-lines row, Left, `y` copies it |
 
-### Queued messages (rule 74)
+### Queued messages
+
+Requirement: "List of the queued messages".
 
 | State | Appearance |
 | --- | --- |
@@ -216,17 +225,21 @@ console does not have says so, and says what takes its place.
 | Focused | `❯` and the selection background on the picked row, then the keys of the list |
 | Empty | no rows |
 
-### Assistant message (rule 41)
+### Assistant message
+
+Requirement: "Agent message with no head row".
 
 | State | Appearance |
 | --- | --- |
 | Default | Markdown, two columns in, no head row |
 | Streaming | grows in place; the view follows only while it is at the end |
 | Selected | the selection background across the block |
-| Long | wraps at 100 columns at most (rule 65) |
+| Long | wraps at 100 columns at most ("Width of message prose") |
 | Keys | `y` copies the text |
 
-### System instructions (rule 41)
+### System instructions
+
+Requirements: "Row of the seat brief", "Open of the seat brief".
 
 | State | Appearance |
 | --- | --- |
@@ -234,7 +247,9 @@ console does not have says so, and says what takes its place.
 | Expanded | `▾ System instructions · N lines`, then the brief as Markdown |
 | Keys | Enter or a click opens it, Left closes it, `y` copies it |
 
-### Developer instructions (rule 41)
+### Developer instructions
+
+Requirement: "Mark of a daemon prompt".
 
 | State | Appearance |
 | --- | --- |
@@ -244,10 +259,12 @@ console does not have says so, and says what takes its place.
 ### Project instructions
 
 Not in this console. The daemon sends a seat brief and a prompt; the
-instruction files that an agent loads are not in the trajectory (040). The
+instruction files that an agent loads are not in the trajectory (`trajectory`). The
 brief row is the place they would take.
 
-### Reasoning summary (rules 42 and 59)
+### Reasoning summary
+
+Requirements: "Content of a run handle", "Tool step row".
 
 | State | Appearance |
 | --- | --- |
@@ -255,7 +272,9 @@ brief row is the place they would take.
 | Done | `▸ Thinking   4s` |
 | Expanded | the thought as a dim step row, its text under it |
 
-### Tool call (rule 59)
+### Tool call
+
+Requirement: "Tool step row".
 
 | State | Appearance |
 | --- | --- |
@@ -265,13 +284,15 @@ brief row is the place they would take.
 | Completed | `✓ $ cargo test   5s`, green mark |
 | Failed | `✗ $ cargo test   5s`, red mark, in the fold; the handle and the status row count it |
 | Cancelled or interrupted | `⊘ $ cargo test`, dim |
-| Denied | a red `✗` in the tail (rule 56) |
-| Expanded | the detail under the row (rule 51) |
+| Denied | a red `✗` in the tail ("Mark of a rejection") |
+| Expanded | the detail under the row ("Detail of an open call step") |
 | Selected | the selection background across the row and its open detail |
 | Narrow | the subject is cut with `…`; the tail keeps its column |
 | Keys | Enter opens, a second Enter shows the detail whole, `r` raw, `y` copies |
 
-### Tool group (rule 59)
+### Tool group
+
+Requirements: "Group of read and search steps", "State of a group".
 
 | State | Appearance |
 | --- | --- |
@@ -280,7 +301,9 @@ brief row is the place they would take.
 | Failed | `✗` where one of its steps failed |
 | Expanded | a row for each step |
 
-### Run (rule 42)
+### Run
+
+Requirement: "Content of a run handle".
 
 | State | Appearance |
 | --- | --- |
@@ -291,14 +314,18 @@ brief row is the place they would take.
 | Expanded | `▾ …`, every step |
 | Narrow | the text is cut with `…` before the tail drops |
 
-### File read, search result (rule 51)
+### File read, search result
+
+Requirements: "Read detail", "Search and fetch details".
 
 | State | Appearance |
 | --- | --- |
 | Row | `✓ ≡ src/verifier.rs`, `✓ ⌕ validate_stack` |
 | Expanded | the path and the line, then the file text coloured by its grammar, first 24 lines; the pattern and the matches, plain |
 
-### File modification and diff (rules 51 and 59)
+### File modification and diff
+
+Requirements: "Edit detail", "Diff counts of an edit row".
 
 | State | Appearance |
 | --- | --- |
@@ -306,7 +333,9 @@ brief row is the place they would take.
 | Expanded | the file name, the hunk header, removed lines red with `-`, added lines green with `+`; first 24 lines, then `… N more lines` |
 | Whole | a second Enter |
 
-### Shell command and terminal output (rule 51)
+### Shell command and terminal output
+
+Requirements: "Command detail rows", "Cut command output".
 
 | State | Appearance |
 | --- | --- |
@@ -320,7 +349,9 @@ Not parsed. A test run is a command; its detail shows the last 12 lines,
 where a runner prints its summary and its failures. A parser must not guess
 counts from output that does not say them (section 7).
 
-### Error and warning (rule 55)
+### Error and warning
+
+Requirement: "Notice rows of a turn".
 
 | State | Appearance |
 | --- | --- |
@@ -331,7 +362,10 @@ counts from output that does not say them (section 7).
 | Refused prompt | `✗` and the reason under the transcript |
 | Connection lost | `reconnecting` in place of the left side of the status row |
 
-### Interactive question (rules 38, 41 and 48)
+### Interactive question
+
+Requirements: "One question for each form step", "Head of an open question",
+"Live question in its transcript picker".
 
 | State | Appearance |
 | --- | --- |
@@ -349,7 +383,9 @@ counts from output that does not say them (section 7).
 | Narrow | the transcript scrolls through the whole picker |
 | Keys | Up, Down, 1 to 9, Space, Tab, Enter, Esc declines; a click on a choice acts as its number or Space |
 
-### Permission request (rule 48)
+### Permission request
+
+Requirements: "Permission picker under its call", "Block of a permission".
 
 | State | Appearance |
 | --- | --- |
@@ -369,10 +405,12 @@ counts from output that does not say them (section 7).
 The permission picker uses the question picker's shared live-item focus and waiting row.
 The first offscreen answer key only reveals the call. The next key changes or sends the answer.
 The strip and plan line stay above the input. They contain no permission text or options.
-A lasting tag follows the question picker's recommendation-tag rule (spec 008, rule 41).
+A lasting tag follows the question picker's recommendation-tag rule ("Place of the recommended tag").
 Only a tag wider than its own row wraps. An answered permission remains a mark on its call.
 
-### Plan (rule 54)
+### Plan
+
+Requirement: "Plan line above the input".
 
 | State | Appearance |
 | --- | --- |
@@ -383,7 +421,9 @@ Only a tag wider than its own row wraps. An answered permission remains a mark o
 Plan approval: ACP has no step that asks a person to approve a plan, so the
 console has none. A plan that waits for a person comes as a question.
 
-### Subagent and agent selector (rule 53)
+### Subagent and agent selector
+
+Requirements: "Strip of subagent links", "Summary row of a subagent".
 
 | State | Appearance |
 | --- | --- |
@@ -400,9 +440,11 @@ background work: the status row counts it (`2 agents running`). A pending
 decision is the attention indicator: `◇ waiting for you` in the status row,
 and the inline permission picker. The terminal title names the session. The
 console sends no desktop notification; the daemon's needs-attention list
-does that (031).
+does that (`needs-attention`).
 
-### Context usage and compaction (rules 55 and 57)
+### Context usage and compaction
+
+Requirements: "Notice rows of a turn", "Context meter".
 
 | State | Appearance |
 | --- | --- |
@@ -411,7 +453,9 @@ does that (031).
 | Unknown | not shown; never `0%` |
 | Compaction | a notice row of its turn, whatever the fold; Enter opens its summary |
 
-### Status line (rules 57 and 60)
+### Status line
+
+Requirements: "Two status rows", "Drop order of row 1".
 
 | State | Appearance |
 | --- | --- |
@@ -424,7 +468,10 @@ does that (031).
 | Leaving | `ctrl-c again to leave` |
 | Narrow | cuts the tool title, then drops the cost, the model, the context, `? keys`, the agents, the clock |
 
-### Composer (rules 43, 44 and 49)
+### Composer
+
+Requirements: "Two zones of the screen", "Enter in the input zone", "Content of
+the input zone".
 
 | State | Appearance |
 | --- | --- |
@@ -432,10 +479,12 @@ does that (031).
 | Not focused | the rules and `❯` dim, no text cursor |
 | Empty | `Tell the agent what to do`, or `Enter answers the question` |
 | Multiline | grows to four rows, then scrolls with the cursor |
-| Running turn | `ctrl-s steer` or `ctrl-s interrupt and send` at the right end of the bottom rule (008 rule 73) |
+| Running turn | `ctrl-s steer` or `ctrl-s interrupt and send` at the right end of the bottom rule ("Send now hint") |
 | Keys | Enter, Ctrl-S, Ctrl-Q for the queue, Shift-Enter or Alt-Enter or Ctrl-J, Up and Down for history, `/` |
 
-### Autocomplete (rule 49)
+### Autocomplete
+
+Requirement: "Slash commands of the input".
 
 | State | Appearance |
 | --- | --- |
@@ -444,7 +493,9 @@ does that (031).
 | No match | a dim line that says so |
 | Keys | Up, Down, Tab completes, Enter sends, Esc closes |
 
-### Attachments (rule 75)
+### Attachments
+
+Requirement: "Path list of an at word".
 
 The `@` list takes the place and the marks of the slash command list. Each
 attachment of the draft is one dim row above the input box, `image` or `file`
@@ -806,7 +857,8 @@ the status row (live):
 ```
 
 A session that ends while the console is open closes the console, which
-prints the turns it showed and how to revive the session (rule 50).
+prints the turns it showed and how to revive the session
+("Leave of an ended session").
 
 ## 6. Evaluation
 
@@ -817,7 +869,7 @@ Two kinds of run:
 1. **Live run.** A temporary integration test started the daemon, cast a
    task on the stub ACP agent of `tests/it/common/acp.rs`, put the
    repository in the `ask` permission mode, and opened the terminal
-   WebSocket of rule 15. A `vt100` terminal emulator read the bytes, as a
+   WebSocket of "Terminal WebSocket route". A `vt100` terminal emulator read the bytes, as a
    person's terminal would. The script of the stub sent a plan, reads, a
    search, an edit with a diff, a failed `cargo test`, a context report,
    then on later prompts a permission request, eight streamed paragraphs,
@@ -848,10 +900,10 @@ day, and the speed of a real model's stream, are not measured.
 
 | Found | Fix |
 | --- | --- |
-| A finished turn said `2 tools · 1 failed` and did not show which call failed: the console holds no steps of an ended turn | a run with a failure is read once it comes into view, so its failed call shows under its closed handle (rule 42) |
-| Esc cancelled a turn, and nothing on its divider said so | a turn that failed, was cancelled or was interrupted says so on its divider (rule 41) |
-| A run that held only a permission was labelled `Thinking` | a run with no call and no thought counts its steps: `1 step` (rule 42) |
-| The question bar put `recommended` on a row of its own after a short label | the tag follows the label where it fits, as in the transcript (rule 48) |
+| A finished turn said `2 tools · 1 failed` and did not show which call failed: the console holds no steps of an ended turn | a run with a failure is read once it comes into view, so its failed call shows under its closed handle ("Rows that show whatever the fold") |
+| Esc cancelled a turn, and nothing on its divider said so | a turn that failed, was cancelled or was interrupted says so on its divider ("Bad end on a turn divider") |
+| A run that held only a permission was labelled `Thinking` | a run with no call and no thought counts its steps: `1 step` ("Label of a run with no tool call") |
+| The question bar put `recommended` on a row of its own after a short label | the tag follows the label where it fits, as in the transcript ("Place of the recommended tag") |
 
 The reviews found five more, which are fixed too: a lasting tag that went
 past the width of a long option, a long prompt that Left did not fold after
@@ -885,15 +937,15 @@ it.
 The task asked for more than one change can hold. These were weighed and not
 built here; each needs its own task.
 
-- **A command palette.** Ctrl-P is the tab before (rule 53). A palette needs
+- **A command palette.** Ctrl-P is the tab before ("Links of the strip"). A palette needs
   a free chord and a list of console actions.
 - **A session list, an attention view across sessions, and nested agent
   breadcrumbs.** The console is attached to one session. A cross-session
   view belongs to `ariadne session ls` or the desktop app.
 - **Global density modes** (compact, standard, detailed). Each block has its
   own fold now.
-- **Esc as cancel.** Esc in the input zone cancels the running turn (rule
-  44), as in Claude Code. The divider now says so, but there is no undo.
+- **Esc as cancel.** Esc in the input zone cancels the running turn
+  ("Escape on a running turn"), as in Claude Code. The divider now says so, but there is no undo.
 - **Run summaries of older turns.** The console holds no steps of an ended
   turn, so an older run without a failure or a message says `4 tools` until
   it is opened.

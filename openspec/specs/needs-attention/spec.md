@@ -22,15 +22,15 @@ In scope:
 Out of scope:
 
 - the recovery semantics themselves: the auto-switch ladder, the spawn-retry
-  budget and the watchdog thresholds ([[scheduler-attention-and-watchdogs]])
+  budget and the watchdog thresholds (`scheduler-attention-and-watchdogs`)
 - the review and readiness semantics themselves: which row wants a session and
-  the verdict policy ([[reviewing-a-request]])
+  the verdict policy (`reviewing-a-request`)
 
 ## Requirements
 
 ### Requirement: No item for a posted review
-The `waiting_user` rule of [[reviewing-a-request#18]] SHALL raise no item for a
-posted review.
+The `waiting_user` rule of "No notification of a posted review" in
+`reviewing-a-request` SHALL raise no item for a posted review.
 
 #### Scenario: A submitted review
 - **WHEN** an agent submits a review
@@ -41,7 +41,7 @@ posted review.
 ### Requirement: No item for the viewer's pending review
 The viewer's own pending review or draft notes SHALL raise no item at all. They
 are the human's to find and finish directly on the forge, never Ariadne's to
-surface a count of ([[pull-requests#9]]).
+surface a count of (`pull-requests`, "Pending review of the viewer dropped").
 
 #### Scenario: A request with a pending review of the viewer
 - **GIVEN** a pull request with a pending review of the viewer
@@ -159,7 +159,8 @@ outside the scrolling main area of the shell.
 - **THEN** the header stays on screen, outside the scrolling main area
 
 ### Requirement: Attention blocks on the Goals board
-The Goals board SHALL draw the shared items as blocks ([[desktop-app#39]]).
+The Goals board SHALL draw the shared items as blocks (`desktop-app`, "Attention
+blocks of a goal line").
 
 #### Scenario: Items on the board
 - **GIVEN** a list with items on tasks and on goals
@@ -320,7 +321,7 @@ already keeps for its own retry loops, never from a guess.
 
 ### Requirement: Quota item
 The recovery producer SHALL raise a `quota` item for a session flagged
-`exhausted` ([[scheduler-attention-and-watchdogs]]), exited, whose work is still
+`exhausted` (`scheduler-attention-and-watchdogs`), exited, whose work is still
 active.
 
 #### Scenario: A session on a model that the catalog does not rank
@@ -431,7 +432,7 @@ open only one of several.
 Every `failed` task whose goal's orchestrator has already had its say SHALL
 raise an item. `failed` is terminal: nothing in the scheduler starts the agent
 of a failed task again. The orchestrator is told of the failure
-([[scheduler-attention-and-watchdogs#4]]).
+(`scheduler-attention-and-watchdogs`, "Orchestrator of decisions").
 
 #### Scenario: A failed task with an answered orchestrator
 - **GIVEN** a failed task whose failure the orchestrator has answered
@@ -1024,7 +1025,7 @@ Ran, no rejection:    a network failure, a server error of the forge
 
 ### Requirement: Guess of an access item
 Recovery SHALL NOT name an `access` item from the free-text error of a forge CLI
-alone, or from the advisory failure classifier ([[advisory-failure-diagnosis]]).
+alone, or from the advisory failure classifier (`advisory-failure-diagnosis`).
 That would be the speculative classification that this list does not raise.
 
 #### Scenario: An error text that mentions sign-in
@@ -1139,7 +1140,7 @@ Default CLI output SHALL print these facts in its `NEEDS ATTENTION` section.
 
 ### Requirement: Columns of the attention output
 An explicit `--columns` SHALL select shared-item fields, as
-[[command-line-interface]] specifies.
+`command-line-interface` specifies.
 
 #### Scenario: A column selection
 - **WHEN** the user runs `ariadne attention --columns` with fields of the shared
@@ -1235,7 +1236,8 @@ must not raise a false item.
 ```
 The sweeps of the scheduler collapse a failed read into a bool, and wait it out
 for the next tick, since nothing else is owed on a miss
-([[scheduler-attention-and-watchdogs#26]]). A producer that answers one HTTP read
+(scheduler-attention-and-watchdogs, "Task that could never start"). A producer
+  that answers one HTTP read
 is not owed a next tick, and must say so instead. The work-is-active read and the
 reads of the candidate models each return an error of their own.
 ```
@@ -1248,7 +1250,7 @@ reads of the candidate models each return an error of their own.
 
 ### Requirement: Pull request that is gone
 A pull request that is really gone, not found in the store, SHALL count as "not
-active" ([[reviewing-a-request]]). It is not a read that failed, and does not
+active" (`reviewing-a-request`). It is not a read that failed, and does not
 propagate.
 
 #### Scenario: A removed request
@@ -1343,7 +1345,7 @@ why.
 #### Scenario: An AI deny
 - **WHEN** the AI denies a permission
 - **THEN** the block stays, with the reason of the AI under the question
-  ([[the-ai-permission-mode]])
+  (`the-ai-permission-mode`)
 
 ### Requirement: Answer of a permission in place
 A client SHALL answer the pending permission of a waiting-permission item in
@@ -1421,7 +1423,7 @@ The client SHALL poll nothing for the pending permission.
 
 ### Requirement: Item of a session that waits for login
 The session producer SHALL raise a console item for a live session with active
-work whose agent waits for login ([[acp-runtime#26]]). It uses the
+work whose agent waits for login (`acp-runtime`, "Login attention"). It uses the
 `waiting_input` reason and names the login in the summary.
 
 #### Scenario: A login during setup
@@ -1447,12 +1449,13 @@ The daemon SHALL clear the login item when the blocked call can retry.
 
 ### Requirement: No request of the user
 Ariadne SHALL hold no `wait_for_user` request. An agent asks the user with its
-own question tool ([[acp-runtime#21]], see "Item for an open question").
+own question tool (`acp-runtime`, "Question of an agent", see "Item for an open
+question").
 
 #### Scenario: The MCP tools
 - **WHEN** a seat reads its MCP tools and session texts
-- **THEN** no tool raises a request ([[mcp-tool-surface#3]]) and no text names
-  one
+- **THEN** no tool raises a request (`mcp-tool-surface`, "No shipped text names
+  a removed tool") and no text names one
 - **AND** a call of a tool that left is refused
 - **AND** only the orchestrator is told to ask
 
@@ -1573,7 +1576,7 @@ withholds the item, as it withholds a recovery item.
 A `configuration` item SHALL be raised for every `reviewer` row that still asks
 for the user's review (`review_requested`) and has no asked review of its own.
 No session starts for such a request on its own any more
-([[reviewing-a-request]]), so a human has something to start by hand.
+(`reviewing-a-request`), so a human has something to start by hand.
 
 #### Scenario: A request with no asked review
 - **GIVEN** a review request with no asked review of its own
@@ -1592,9 +1595,9 @@ it", and a second item would only repeat the first item's fix.
 
 ### Requirement: Ask on the row
 A direct ask on the row, through `PUT .../pull-requests/{number}/ariadne-review`
-([[reviewing-a-request#10]]), SHALL clear the item the moment the row wants a
-session. The route is open to a review request as to a request of the user's
-own.
+(`reviewing-a-request`, "The ask route"), SHALL clear the item the moment the
+row wants a session. The route is open to a review request as to a request of
+the user's own.
 
 #### Scenario: The row is asked
 - **GIVEN** a review request with an item
@@ -1624,8 +1627,9 @@ to it again.
 
 ### Requirement: Since of a review request item
 The `since` of the item SHALL be the row's own `created_at`. A review request
-gets its row the moment the first fetch finds it ([[reviewing-a-request#1]]),
-which is also the moment that nobody was yet assigned to it.
+gets its row the moment the first fetch finds it (`reviewing-a-request`, "Review
+request alone starts nothing"), which is also the moment that nobody was yet
+assigned to it.
 
 #### Scenario: A new review request
 - **WHEN** a client reads the item of a review request
@@ -1643,7 +1647,7 @@ step on the forge.
 
 ### Requirement: Use of the readiness evidence
 The daemon SHALL read readiness evidence for draft promotion alone
-([[pull-requests#CLI and desktop: 27]]).
+(`pull-requests`, "Draft marked ready from evidence").
 
 #### Scenario: A ready request that is no draft
 - **WHEN** the daemon reads the readiness evidence of a request
@@ -1669,7 +1673,8 @@ HAS_HOOKS          clean   "mergeable with passing commit status and
                            pre-receive hooks"
 UNSTABLE           clean   "mergeable with non-passing commit status"
 UNKNOWN, no field  unknown
-BEHIND             behind  for the news of the keeper ([[pull-requests#12]])
+BEHIND             behind  for the news of the keeper (pull-requests, "Behind
+                   state on GitHub")
 BLOCKED, DIRTY     blocked
 
 `checks` is the daemon's own gate on a passing commit status, so to read
@@ -1686,7 +1691,7 @@ https://docs.github.com/en/graphql/reference/enums#mergestatestatus
 - **THEN** `mergeable` is `unknown`
 
 ### Requirement: Draft evidence
-Draft evidence SHALL follow [[pull-requests#CLI and desktop: 27]].
+Draft evidence SHALL follow "Clean evidence of a draft" in `pull-requests`.
 
 #### Scenario: A draft request
 - **WHEN** the daemon reads the evidence of a draft request
@@ -1703,8 +1708,9 @@ confirmed mergeability, not for one that is not evaluated.
 
 ### Requirement: Item for an escalated thread
 An `unknown` item SHALL be raised for each thread that the request's keeping
-agent or its review session escalated with `escalate_comment`
-([[pull-requests#15]], [[reviewing-a-request#11]]).
+agent or its review session escalated with `escalate_comment` (`pull-requests`,
+"Escalation tool", `reviewing-a-request`, "Comments a review session
+escalates").
 
 #### Scenario: Two escalated threads
 - **GIVEN** a request with two escalated threads
@@ -1794,7 +1800,7 @@ comment that the last read no longer holds.
 
 ### Requirement: Item for an open question
 The question producer SHALL raise one item for each question that an agent asks
-with its own tool ([[acp-runtime#21]]) and waits on.
+with its own tool (`acp-runtime`, "Question of an agent") and waits on.
 
 #### Scenario: An open question
 - **GIVEN** an agent that waits on a question
@@ -2171,7 +2177,7 @@ The start of the next turn SHALL clear the item, as does leaving planning.
 
 ### Requirement: Plan-ready item
 Where the last plan document that the orchestrator wrote has no problems
-([[plan-documents]]), the item SHALL be `plan_ready:<session>`. Its summary says
+(`plan-documents`), the item SHALL be `plan_ready:<session>`. Its summary says
 that the plan is ready for the user's review. Its action names the Plan tab and
 the approval.
 
@@ -2235,9 +2241,9 @@ The planning producer SHALL never inspect the text of a turn.
 - **THEN** the item does not depend on the text
 
 ### Requirement: Automatic prompt of planning
-The planning producer SHALL never send an automatic prompt.
-[[scheduler-attention-and-watchdogs#31]] holds the separate prohibition on a
-nudge of an idle planning orchestrator by the scheduler.
+The planning producer SHALL never send an automatic prompt. "Idle planning
+orchestrator" in `scheduler-attention-and-watchdogs` holds the separate
+prohibition on a nudge of an idle planning orchestrator by the scheduler.
 
 #### Scenario: An idle planning orchestrator
 - **WHEN** a planning orchestrator goes idle
@@ -2246,8 +2252,8 @@ nudge of an idle planning orchestrator by the scheduler.
 ### Requirement: Goal-done item
 The goal-done producer SHALL raise one item for an active goal whose tasks are
 all finished or cancelled, after the daemon sent "Every task is done" and its
-three repeats ([[scheduler-attention-and-watchdogs#30]]) and one more goal-done
-repeat interval passed.
+three repeats (`scheduler-attention-and-watchdogs`, "Repeat of the done
+message") and one more goal-done repeat interval passed.
 
 #### Scenario: A goal left open
 - **GIVEN** an active goal with every task done and the three repeats sent

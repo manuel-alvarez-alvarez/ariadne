@@ -17,17 +17,18 @@ In scope:
 
 Out of scope:
 
-- what a repository is ([[repositories-branches-and-worktrees]])
-- how a task ends and the forge it publishes to ([[workflows]])
-- how a pin is checked ([[models-effort-and-pins]])
-- the command tree as a whole ([[command-line-interface]])
-- the desktop app as a whole ([[desktop-app]])
+- what a repository is (`repositories-branches-and-worktrees`)
+- how a task ends and the forge it publishes to (`workflows`)
+- how a pin is checked (`models-effort-and-pins`)
+- the command tree as a whole (`command-line-interface`)
+- the desktop app as a whole (`desktop-app`)
 
 ## Requirements
 
 ### Requirement: Manual start of each review
-Each review of a request SHALL start manually, on a pin asked for directly on the
-pull request's own row ([[reviewing-a-request]]), never on a repository setting.
+Each review of a request SHALL start manually, on a pin asked for directly on
+the pull request's own row (`reviewing-a-request`), never on a repository
+setting.
 
 #### Scenario: A repository with the integration on
 - **GIVEN** a repository with the integration enabled
@@ -75,7 +76,7 @@ The forge row SHALL hold `kind` (`github`), `host`, `owner`, `name`, `remote`,
 
 ### Requirement: No pin on the forge row
 The forge row SHALL hold no pin of any kind: the current task-column agent keeps
-its request under the rule of [[workflows]].
+its request under the rule of `workflows`.
 
 #### Scenario: A repository with a row
 - **WHEN** the forge row is read
@@ -104,11 +105,11 @@ Deleting the repository SHALL delete its forge row.
 
 ### Requirement: Hook metadata of the row
 The hook metadata of the row and the nested block of the answer SHALL follow
-[[webhooks-and-tunnel]].
+`webhooks-and-tunnel`.
 
 #### Scenario: A row with a webhook
 - **WHEN** a repository with a webhook is read
-- **THEN** its hook metadata has the form of [[webhooks-and-tunnel]]
+- **THEN** its hook metadata has the form of `webhooks-and-tunnel`
 
 ### Requirement: Forge kind allowed by the database
 The database SHALL allow only `github` as the kind of a forge row: the one value
@@ -122,8 +123,8 @@ which also allowed a second forge kind.
 ### Requirement: Narrowing of the first migration
 The narrowing of that constraint in place, on the first migration itself, SHALL
 be the one named exception to the immutability of a shipped migration
-([[install-service-and-release#9]], which also says how a database of the
-earlier constraint fails at open).
+(`install-service-and-release`, "No edit of a shipped migration", which also
+says how a database of the earlier constraint fails at open).
 
 #### Scenario: A database of the earlier constraint
 - **WHEN** a database that has the checksum of the earlier, wider migration is
@@ -147,7 +148,8 @@ remote.
 ### Requirement: URL that the daemon reads
 The daemon SHALL read the URL Git fetches from, as the checkout configures it:
 the first of `git config --get-all remote.<remote>.url`, before any `insteadOf`
-rewrite of the machine. A rewrite to a mirror keeps the forge ([[hosts#119]]).
+rewrite of the machine. A rewrite to a mirror keeps the forge (`hosts`, "URL of
+a clone").
 
 #### Scenario: A rewrite to a mirror
 - **WHEN** Git rewrites a checkout's URL to a mirror
@@ -227,8 +229,8 @@ its login: the sign-in and the one-row check were checked against the old one
 
 ### Requirement: Event of a row write
 Every write of the forge row SHALL publish `repository_updated`, carrying the
-repository with its forge ([[http-api-event-stream-and-usage]]). There is no
-event kind of its own.
+repository with its forge (`http-api-event-stream-and-usage`). There is no event
+kind of its own.
 
 #### Scenario: A write of the row
 - **WHEN** the forge row is written
@@ -329,7 +331,7 @@ Disabling SHALL clear the login.
 ### Requirement: One row enabled for a forge repository
 One forge repository SHALL be enabled on one repository row at a time. The same
 checkout can be registered once per base branch
-([[repositories-branches-and-worktrees]]), so an enable on a second row that
+(`repositories-branches-and-worktrees`), so an enable on a second row that
 shares `host`, `owner` and `name` with an enabled row is refused with 409.
 
 #### Scenario: Two base branches
@@ -439,7 +441,7 @@ refused with 400.
 
 ### Requirement: Forge flag of the repo commands
 `ariadne repo add` and `ariadne repo update` SHALL take `--forge on|off`
-([[command-line-interface]]).
+(`command-line-interface`).
 
 #### Scenario: The forge flag
 - **WHEN** `repo add` or `repo update` runs with `--forge`
@@ -497,8 +499,8 @@ text with a branch icon and no copy control.
 
 ### Requirement: Forge column
 Forge SHALL be `owner/name` as text, over one pill for the kind, with `· off`
-where the integration is disabled, and the webhook pill
-([[webhooks-and-tunnel]]); a repository with no forge shows `none`.
+where the integration is disabled, and the webhook pill (`webhooks-and-tunnel`);
+a repository with no forge shows `none`.
 
 #### Scenario: A forge remote
 - **WHEN** a repository has a forge remote
@@ -522,12 +524,14 @@ mode.
 - **THEN** its workflow opens
 
 ### Requirement: Hosts column and pills
-The Hosts column SHALL follow [[desktop-app#67]], and the look of the pills and
-the fold follow [[desktop-app#67a]].
+The Hosts column SHALL follow "Hosts column of the repositories table" in
+`desktop-app`, and the look of the pills and the fold follow "Name of a fact
+pill of a repository" in `desktop-app`.
 
 #### Scenario: Named hosts
 - **WHEN** the table has named hosts
-- **THEN** the Hosts column shows them as [[desktop-app#67]] states
+- **THEN** the Hosts column shows them as "Hosts column of the repositories
+  table" in `desktop-app` states
 
 ### Requirement: Forge switch of a registered repository
 The repository dialog SHALL show one switch, "GitHub integration", while editing

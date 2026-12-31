@@ -2,7 +2,7 @@
 
 ## Purpose
 
-In `ai`, one decision model of an AI gateway ([[ai-gateways]]) answers ACP
+In `ai`, one decision model of an AI gateway (`ai-gateways`) answers ACP
 permission requests for the repositories that select the mode.
 
 In scope:
@@ -16,11 +16,11 @@ In scope:
 
 Out of scope:
 
-- how the four modes answer a request ([[acp-runtime#9]])
-- what a repository is ([[repositories-branches-and-worktrees]])
-- what a gateway is and how its models are read ([[ai-gateways]])
-- the wire shape every endpoint here keeps
-  ([[http-api-event-stream-and-usage]])
+- how the four modes answer a request (`acp-runtime`, "Permission mode of a
+  session")
+- what a repository is (`repositories-branches-and-worktrees`)
+- what a gateway is and how its models are read (`ai-gateways`)
+- the wire shape every endpoint here keeps (`http-api-event-stream-and-usage`)
 
 ## Requirements
 
@@ -91,7 +91,7 @@ The upgrade from the installed model SHALL select no gateway.
 - **THEN** no gateway is selected
 
 ### Requirement: Gateway of the own selection
-`gateway` SHALL be the name of an AI gateway ([[ai-gateways]]). `gateway` and
+`gateway` SHALL be the name of an AI gateway (`ai-gateways`). `gateway` and
 `model` are the own selection.
 
 #### Scenario: A selection
@@ -124,8 +124,9 @@ set.
 - **THEN** the own selection is in use
 
 ### Requirement: Default decision model in use
-The model in use SHALL be the default decision model ([[ai-gateways#27]]) where
-both `gateway` and `model` are null and a default exists.
+The model in use SHALL be the default decision model (`ai-gateways`, "Default
+decision model pair") where both `gateway` and `model` are null and a default
+exists.
 
 #### Scenario: No own selection
 - **GIVEN** no own selection and a default
@@ -443,8 +444,8 @@ one message that names the change.
 - **THEN** they hold no field of the model install, and no `python`
 
 ### Requirement: Settings pushed to every host
-The settings SHALL be written on `local` and pushed to every host
-([[hosts#28]]).
+The settings SHALL be written on `local` and pushed to every host (`hosts`, "AI
+permission settings push").
 
 #### Scenario: A push
 - **WHEN** the settings change on `local`
@@ -467,7 +468,7 @@ The push SHALL carry the own selection, not the model in use.
 
 ### Requirement: Default of each host
 Each host SHALL take the default from its own store, which the push of the
-default fills ([[hosts#146]]).
+default fills (`hosts`, "Decision model on the initial sync").
 
 #### Scenario: A default change
 - **GIVEN** a host that uses the default
@@ -476,7 +477,7 @@ default fills ([[hosts#146]]).
 
 ### Requirement: No enabled field to a host that is on
 A host that is on already SHALL get no `enabled: true`, so it takes the rest
-([[hosts#28]]).
+(`hosts`, "No enable for a host that is on").
 
 #### Scenario: A cleared selection
 - **GIVEN** a host that is on
@@ -489,7 +490,7 @@ A host that is on already SHALL get no `enabled: true`, so it takes the rest
 
 ### Requirement: Unavailable model on a host that is on
 A host that is on SHALL be `unavailable` where the model cannot answer there
-([[hosts#28]]).
+(`hosts`, "Unavailable model on a host that is on").
 
 #### Scenario: A default that cannot answer
 - **GIVEN** a host that is on
@@ -824,16 +825,16 @@ The benchmark SHALL measure model outputs without changing daemon decisions.
   criterion
 
 ### Requirement: CLI show of the settings
-`ariadne permissions ai` SHALL show the settings ([[command-line-interface#32]],
-[[command-line-interface#33]]).
+`ariadne permissions ai` SHALL show the settings (`command-line-interface`,
+"Show of the AI permission model", "AI permission test").
 
 #### Scenario: Show
 - **WHEN** the user runs `show`
 - **THEN** it prints the gateway, the model, the state and the reason
 
 ### Requirement: CLI change of the settings
-`ariadne permissions ai` SHALL change the settings
-([[command-line-interface#32]], [[command-line-interface#33]]).
+`ariadne permissions ai` SHALL change the settings (`command-line-interface`,
+"Enable and disable of the AI permission model", "AI permission test").
 
 #### Scenario: A change
 - **WHEN** the user sets both thresholds, a gateway and a model, or enables
@@ -849,7 +850,8 @@ The benchmark SHALL measure model outputs without changing daemon decisions.
 - **THEN** the CLI prints the whole refusal
 
 ### Requirement: Doctor report of the state
-`ariadne doctor` SHALL report the state ([[command-line-interface#34]]).
+`ariadne doctor` SHALL report the state (`command-line-interface`, "AI
+permission model in doctor").
 
 #### Scenario: A doctor run
 - **WHEN** the user runs `ariadne doctor`
@@ -858,7 +860,7 @@ The benchmark SHALL measure model outputs without changing daemon decisions.
 ### Requirement: Failure diagnosis with the model in use
 The failure diagnosis SHALL ask the model in use at the address and with the key
 of a decision post (see "Post of a decision" and "Key of a decision request",
-[[advisory-failure-diagnosis]]).
+`advisory-failure-diagnosis`).
 
 #### Scenario: A failed session
 - **GIVEN** the diagnosis feature and the model on, with a model in use, own or
@@ -875,7 +877,7 @@ of a decision post (see "Post of a decision" and "Key of a decision request",
 The Permissions screen SHALL have one card for the settings: a gateway select, a
 model select that offers only the decision models of that gateway, the switch,
 the thresholds, the test action and one line for the state with its reason
-([[desktop-app#34]]).
+(`desktop-app`, "One card on the AI tab").
 
 #### Scenario: A card
 - **WHEN** the screen shows
@@ -936,7 +938,7 @@ The card SHALL say when the model in use is the default.
 
 ### Requirement: Recorded learned row
 `POST /v1/permissions/learned` SHALL record one whole learned row, as a daemon
-that syncs to this one pushes it ([[hosts#27]]).
+that syncs to this one pushes it (`hosts`, "Row that the learned route writes").
 
 #### Scenario: A pushed row
 - **WHEN** a row is posted

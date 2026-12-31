@@ -23,9 +23,9 @@ In scope:
 Out of scope:
 
 - the rows Ariadne keeps, the fetch, the live reads and the PR session kind
-  ([[pull-requests]])
-- the skill catalog and staffing ([[skills-and-staffed-agents]])
-- the tool surface as a whole ([[mcp-tool-surface]])
+  (`pull-requests`)
+- the skill catalog and staffing (`skills-and-staffed-agents`)
+- the tool surface as a whole (`mcp-tool-surface`)
 
 ## Requirements
 
@@ -67,8 +67,8 @@ The review session SHALL run on `review_model` and `review_effort`, with seat
 
 ### Requirement: Review request alone starts nothing
 A GitHub review request SHALL still create a row on the first fetch so attention
-can offer a manual start ([[pull-requests]], [[needs-attention]]); it never starts
-a session by itself.
+can offer a manual start (`pull-requests`, `needs-attention`); it never starts a
+session by itself.
 
 #### Scenario: A new review request
 - **WHEN** a fetch first finds a request that asks for the user's review
@@ -98,8 +98,9 @@ Leaving draft or going back to it SHALL neither start nor end that session.
 - **THEN** the same session runs on
 
 ### Requirement: Review ask read on every fetch
-Whether the request still asks for the user's review SHALL be read on every fetch
-and held with the live read, never stored ([[pull-requests#4]]).
+Whether the request still asks for the user's review SHALL be read on every
+fetch and held with the live read, never stored (`pull-requests`, "Forge data
+held in memory").
 
 #### Scenario: A daemon that restarts
 - **WHEN** the daemon restarts
@@ -107,7 +108,7 @@ and held with the live read, never stored ([[pull-requests#4]]).
 
 ### Requirement: Review ask on the open list
 The fetch's open list SHALL say yes where it names the login among the request's
-own requested reviewers ([[pull-requests#5]]).
+own requested reviewers (`pull-requests`, "Review ask of a row").
 
 #### Scenario: A user and a team on the list
 - **WHEN** the open list names a user among a request's `reviewRequests`, or a
@@ -176,17 +177,17 @@ Where the forge cannot answer, the last read SHALL stand.
 - **THEN** the request keeps its last state
 
 ### Requirement: Team review request not found
-A review asked of a team the user belongs to SHALL never be found this way, since
-GitHub names a team by a slug or a name, never a login ([[pull-requests]], Known
-gaps).
+A review asked of a team the user belongs to SHALL never be found this way,
+since GitHub names a team by a slug or a name, never a login (`pull-requests`,
+Known gaps).
 
 #### Scenario: A team asked
 - **WHEN** a review is asked of the user's team
 - **THEN** it is not found
 
 ### Requirement: Worktree of a review
-The worktree of a review SHALL be `worktree_root/pr-<id>`, detached at `head_sha`,
-as a task reviewer's is at its branch tip ([[workflows]]).
+The worktree of a review SHALL be `worktree_root/pr-<id>`, detached at
+`head_sha`, as a task reviewer's is at its branch tip (`workflows`).
 
 #### Scenario: A new review session
 - **WHEN** a review session starts
@@ -574,7 +575,7 @@ a missing or unknown one answers 400.
 
 ### Requirement: Skills of an ask
 Each skill of an ask SHALL be one a task agent is staffed on
-([[skills-and-staffed-agents]]), else 400.
+(`skills-and-staffed-agents`), else 400.
 
 #### Scenario: A skill no task agent has
 - **WHEN** an ask names a skill that no task agent is staffed on
@@ -590,9 +591,9 @@ keeper's playbook, so it answers 400 too.
 
 ### Requirement: Rank of the review model
 The `model` of an ask MUST have a rank the fixed `review` column allows
-([[workflows#11]]): an unranked model, or one of another rank, answers 400 naming
-the band — the band of the open task's snapshot where one is open, else of the
-fixed column.
+(`workflows`, "Ranks and gate of the operation columns"): an unranked model, or
+one of another rank, answers 400 naming the band — the band of the open task's
+snapshot where one is open, else of the fixed column.
 
 #### Scenario: A model outside the band
 - **WHEN** an ask names a model outside the band of the `review` column
@@ -662,7 +663,7 @@ Asking on an ended request SHALL be refused with 409.
 ### Requirement: Review command of the CLI
 `pr review <repo> <number> --model AGENT:MODEL [--effort E] [--skill S]...
 [--attach]` and `pr review <repo> <number> --stop` SHALL call the ask route from
-the CLI ([[command-line-interface]]), on any request.
+the CLI (`command-line-interface`), on any request.
 
 #### Scenario: An ask and a stop
 - **WHEN** `pr review` runs with a pin, and later with `--stop`
@@ -701,8 +702,8 @@ ask".
 - **THEN** the command is refused
 
 ### Requirement: New review turn in the panel
-The request panel SHALL offer **New review turn** after **Stop review** in its menu
-while review is asked ([[desktop-app#50]]).
+The request panel SHALL offer **New review turn** after **Stop review** in its
+menu while review is asked (`desktop-app`, "Request of a new review turn").
 
 #### Scenario: An asked review
 - **WHEN** a review is asked and the user opens the menu
@@ -726,7 +727,8 @@ or an end finishes it.
 
 ### Requirement: Shared lifecycle of PR operations
 The lifecycle of an operation task SHALL be shared by every PR operation; the
-babysit operation applies the same one ([[babysitting-a-request-by-hand#7b]]).
+babysit operation applies the same one (`babysitting-a-request-by-hand`,
+"Lifecycle of the babysit task").
 
 #### Scenario: A babysit ask
 - **WHEN** a babysit is asked
@@ -751,9 +753,9 @@ stays it until a stop or the next ask.
 - **THEN** it stays the open one until the next start
 
 ### Requirement: Column of a review task
-The task SHALL belong to no goal, with the fixed `review` column
-([[workflows#11]]) as its one column, snapshotted as a goal-less task's columns
-are, and `pr-review` as its workflow name.
+The task SHALL belong to no goal, with the fixed `review` column (`workflows`,
+"Column of a review operation") as its one column, snapshotted as a goal-less
+task's columns are, and `pr-review` as its workflow name.
 
 #### Scenario: The task of a review
 - **WHEN** a review task is read
@@ -922,7 +924,7 @@ goal, and is the open one where the goal was still active; the goals and the
 ### Requirement: Tools of the reviewer seat
 The reviewer PR seat SHALL list `get_pull_request`, `get_diff`, `list_comments`,
 `get_comment`, `reply_comment`, `escalate_comment`, `resolve_thread` and
-`submit_review`, and no task tool and no message tool ([[mcp-tool-surface]]).
+`submit_review`, and no task tool and no message tool (`mcp-tool-surface`).
 
 #### Scenario: The tools of the reviewer seat
 - **WHEN** the tools of the reviewer seat are listed
@@ -936,7 +938,7 @@ The reviewer PR seat SHALL list `get_pull_request`, `get_diff`, `list_comments`,
 
 ### Requirement: User reaches the reviewer through the console
 The user SHALL reach the session through its console
-([[sessions-terminals-and-logs]]).
+(`sessions-terminals-and-logs`).
 
 #### Scenario: A running review
 - **WHEN** the user opens the console of a review session
@@ -954,7 +956,7 @@ a `from_review` comment of the integration login.
 
 ### Requirement: Other comments refused to a review session
 The escalate route SHALL refuse any other comment of a review session with 403
-([[pull-requests#15]]).
+(`pull-requests`, "Escalation of another comment by a reviewer").
 
 #### Scenario: A comment of another
 - **WHEN** a review session escalates another comment
@@ -962,7 +964,7 @@ The escalate route SHALL refuse any other comment of a review session with 403
 
 ### Requirement: Escalated thread of a review in Needs attention
 The thread a review session escalates SHALL reach Needs attention as the keeping
-agent's escalation does ([[needs-attention#17]]).
+agent's escalation does (`needs-attention`, "Item for an escalated thread").
 
 #### Scenario: A review session's escalation
 - **WHEN** a review session escalates a thread
@@ -981,7 +983,8 @@ head.
 ### Requirement: Base of a live session's diff
 For a live session, the base SHALL be `<remote>/<base_branch>`, fetched from the
 remote first (see "Fetch of the base branch"), so the diff matches the forge's
-base. A recent fetch stands for a new one ([[pull-requests#The fetch of the base branch: 27]]).
+base. A recent fetch stands for a new one (`pull-requests`, "Reuse time of a
+base fetch").
 
 #### Scenario: A remote that moved
 - **WHEN** a live session reads the diff after the base moved on the remote
@@ -1052,8 +1055,9 @@ request that a task opened SHALL have the base branch of its repository.
   repository
 
 ### Requirement: Unknown base of other requests
-The base of any other request SHALL then be not known, because it is held in memory
-alone ([[pull-requests#4]]). The diff and the tree answer the range error.
+The base of any other request SHALL then be not known, because it is held in
+memory alone (`pull-requests`, "Forge data held in memory"). The diff and the
+tree answer the range error.
 
 #### Scenario: Another request with no read
 - **WHEN** the forge does not answer for another request with no held read
@@ -1131,15 +1135,15 @@ A `path` that is blank, absolute or has a `..` part SHALL answer 400.
 
 ### Requirement: Tree route of a request
 `GET /v1/pull-requests/{id}/tree` SHALL answer `WorktreeTreeDto`, with the
-limits of the task reads ([[http-api-event-stream-and-usage]]).
+limits of the task reads (`http-api-event-stream-and-usage`).
 
 #### Scenario: A tree of a request
 - **WHEN** the tree of a request is read
 - **THEN** the answer is the tree at its head
 
 ### Requirement: File route of a request
-`GET /v1/pull-requests/{id}/files?path=` SHALL answer `FileContentsDto`, with the
-limits of the task reads ([[http-api-event-stream-and-usage]]).
+`GET /v1/pull-requests/{id}/files?path=` SHALL answer `FileContentsDto`, with
+the limits of the task reads (`http-api-event-stream-and-usage`).
 
 #### Scenario: A file of a request
 - **WHEN** a file of a request is read
@@ -1151,7 +1155,7 @@ The tree, the file and the diff routes SHALL read the first of these that exists
 ```
 - The worktree of the request's live reviewer session, else of its live keeper:
   a keeper session of the request, or the current agent of the task that opened
-  it ([[workflows]]).
+  it (workflows).
 - The worktree that an ended session of the same kind left on disk, the
   reviewer's first.
 - The first of these commits that the repository holds:
@@ -1260,7 +1264,7 @@ A session of another request SHALL get 403 from these reads.
 - **THEN** the answer is 403, and it reads none of the change
 
 ### Requirement: No explainer worktree for the reads
-An explainer ([[explanations]]) SHALL lend no worktree to these reads.
+An explainer (`explanations`) SHALL lend no worktree to these reads.
 
 #### Scenario: An explainer on the request
 - **WHEN** an explainer has a worktree of the request
@@ -1302,7 +1306,7 @@ wrong and how to fix it.
 
 ### Requirement: Trailer stripped from a finding
 A trailer an agent's skill appends to a finding body SHALL be stripped first
-([[pull-requests#16]]).
+(`pull-requests`, "No trailer in a posted body").
 
 #### Scenario: A finding with a trailer
 - **WHEN** a finding body ends with an agent trailer
@@ -1412,7 +1416,8 @@ and the line, before anything reaches the forge.
 
 ### Requirement: Lines a comment can name
 The shown lines SHALL be those `get_diff` shows on its new side, read from the
-same diff against the same base ([[pull-requests#The fetch of the base branch: 27]]).
+same diff against the same base (`pull-requests`, "Reads that compare with the
+base").
 
 ```
 A forge takes an inline comment nowhere else — GitHub refuses one on a submitted
@@ -1515,9 +1520,10 @@ The daemon SHALL then read the review's comments back.
 - **THEN** the daemon reads its comments back
 
 ### Requirement: Comments of a review marked
-The daemon SHALL mark the posted comments `from_review` ([[pull-requests#10]]), as
-it marks a review session's replies, hold them beside the last read until the next
-fetch reads them back, and answer them with 201.
+The daemon SHALL mark the posted comments `from_review` (`pull-requests`,
+"Stored marks of a comment"), as it marks a review session's replies, hold them
+beside the last read until the next fetch reads them back, and answer them with
+201.
 
 #### Scenario: An accepted review
 - **WHEN** a review with comments is accepted
@@ -1527,8 +1533,8 @@ fetch reads them back, and answer them with 201.
 On a request of the user's own, or one with a keeper, a `from_review` comment
 SHALL count as another login's: it is told once to the task's author or keeper,
 as "by the Ariadne review", and waits on it until that agent replies
-([[pull-requests#12]], [[pull-requests#13]], [[pull-requests#14]],
-[[pull-requests#15]], [[pull-requests#16]]).
+(`pull-requests`, "Kinds of news", "Delivery of the news", "Each change told
+once", "Request tools of the agent seat", "Inline replies of the column agent").
 
 #### Scenario: A finding on a kept request
 - **WHEN** a review comments on a request with a keeper
@@ -1606,7 +1612,7 @@ that checkout head and make no forge call.
 
 ### Requirement: No readiness report of a review
 No session SHALL report readiness. The daemon decides from forge evidence
-([[pull-requests#CLI and desktop: 27]]).
+(`pull-requests`, "Draft marked ready from evidence").
 
 #### Scenario: A reviewed request
 - **WHEN** a review finds nothing
@@ -1779,10 +1785,11 @@ A finding SHALL keep the priority of its severity: a missing proof makes it no P
 - **THEN** it keeps its priority
 
 ### Requirement: Rules of a must-fix finding
-What a finding must name to stand at P0 or P1, the downgrade of a finding with no
-trigger and the cap on optional findings, the diff as scope, and the verdict
-written first SHALL be as [[skills-and-staffed-agents#11]] states them, for
-`pr-reviewer` as for the other review skills.
+What a finding must name to stand at P0 or P1, the downgrade of a finding with
+no trigger and the cap on optional findings, the diff as scope, and the verdict
+written first SHALL be as "Verdict first", "Finding with no trigger" and "Cap of
+optional findings" in `skills-and-staffed-agents` states them, for `pr-reviewer`
+as for the other review skills.
 
 #### Scenario: A finding with no trigger
 - **WHEN** a finding names no trigger
@@ -2103,7 +2110,8 @@ The reviewer SHALL leave threads another login opened.
 - **THEN** the reviewer does not settle it
 
 ### Requirement: Escalated threads in Needs attention
-Escalated threads SHALL reach Needs attention ([[needs-attention#17]]).
+Escalated threads SHALL reach Needs attention (`needs-attention`, "Item for an
+escalated thread").
 
 #### Scenario: An escalated thread
 - **WHEN** a thread is escalated
@@ -2146,7 +2154,8 @@ The round SHALL end on `submit_review` alone.
 
 ```
 The reviewer seat's `pr-reviewer` supplement
-([[prompts-and-simplified-technical-english#21]]) states that a step call
+(prompts-and-simplified-technical-english, "Calls of a review session") states
+  that a step call
 another skill names — `complete_step` or `fail_step` in a picked `code-review` or
 `documentation` — is the task seat's, and that this seat has none, since the seat
 lists neither tool (see "Tools of the reviewer seat").
@@ -2157,9 +2166,9 @@ lists neither tool (see "Tools of the reviewer seat").
 - **THEN** the reviewer does not call it
 
 ### Requirement: No notification of a posted review
-A review posted SHALL notify nobody by itself: the approval and the merge stay the
-user's to give in their own time, and nothing in Needs attention says that a
-request is ready to merge ([[needs-attention#15]]).
+A review posted SHALL notify nobody by itself: the approval and the merge stay
+the user's to give in their own time, and nothing in Needs attention says that a
+request is ready to merge (`needs-attention`, "Request that is ready to merge").
 
 #### Scenario: A posted review
 - **WHEN** a review is posted
@@ -2231,4 +2240,4 @@ after a push.
 #### Scenario: The table
 - **WHEN** the Pull requests table shows a result for the newest commit
 - **THEN** it is on the Ariadne row of the Approval cell, apart from the forge
-  approval on the Forge row ([[pull-requests]])
+  approval on the Forge row (`pull-requests`)

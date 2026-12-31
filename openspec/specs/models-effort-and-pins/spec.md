@@ -17,8 +17,8 @@ In scope:
 
 Out of scope:
 
-- how a launch hands the pin to the agent ([[agent-launch]], [[acp-runtime]])
-- how the orchestrator decides ([[planning-a-goal]])
+- how a launch hands the pin to the agent (`agent-launch`, `acp-runtime`)
+- how the orchestrator decides (`planning-a-goal`)
 
 ## Requirements
 
@@ -186,7 +186,7 @@ A goal SHALL carry the pin of the orchestrator.
 
 ### Requirement: Pins of the staffed agents
 Every other pin SHALL sit on the agent that the task staffs
-([[skills-and-staffed-agents]]), one per column.
+(`skills-and-staffed-agents`), one per column.
 
 #### Scenario: A task
 - **WHEN** a task staffs several agents
@@ -194,15 +194,15 @@ Every other pin SHALL sit on the agent that the task staffs
 
 ### Requirement: Column that shares a session
 A column with `session:` SHALL have no pin of its own: it runs on the pin of the
-agent of the column that it names ([[workflows#15]]).
+agent of the column that it names (`workflows`, "Column with a session key").
 
 #### Scenario: A shared column
 - **WHEN** a column with `session:` runs
 - **THEN** it runs on the pin of the named column
 
 ### Requirement: Switch of a shared session
-A switch of the session of a column with `session:` SHALL move the pin of the column
-that it names ([[workflows#15]]).
+A switch of the session of a column with `session:` SHALL move the pin of the
+column that it names (`workflows`, "Model switch of a shared session").
 
 #### Scenario: A switch
 - **WHEN** such a session is switched
@@ -217,9 +217,9 @@ never the conversation already running.
 - **THEN** it stays on the model that its session started on, for every seat
 
 ### Requirement: New session on an edited pin
-A column agent whose pin an edit moved SHALL get a session of its own at its next
-entry (the retry of a failed task) on the new pin, and the session that ran on the
-old pin stays as history ([[workflows]]).
+A column agent whose pin an edit moved SHALL get a session of its own at its
+next entry (the retry of a failed task) on the new pin, and the session that ran
+on the old pin stays as history (`workflows`).
 
 #### Scenario: A retry after an edit
 - **WHEN** a task is retried after a staffing edit
@@ -239,7 +239,7 @@ agent, the pin of the goal for an orchestrator.
 
 ### Requirement: Switch with a gateway model
 A switch to or from a gateway model SHALL be a cross-agent switch
-([[ai-gateways#42]]).
+(`ai-gateways`, "Switch of a gateway model").
 
 #### Scenario: A gateway model
 - **WHEN** a switch names a gateway model
@@ -259,24 +259,25 @@ conversation.
 
 ### Requirement: Resume after a same-agent switch
 A same-agent switch of a session with no turn running or owed SHALL give it the
-resume of its seat, so it goes on with its work ([[acp-runtime#4]]).
+resume of its seat, so it goes on with its work (`acp-runtime`, "Resume after a
+same-agent switch").
 
 #### Scenario: An idle agent
 - **WHEN** an idle agent is switched on the same agent
 - **THEN** it gets the resume of its column
 
 ### Requirement: Cross-agent switch
-A cross-agent switch SHALL start a new session
-([[sessions-terminals-and-logs]]).
+A cross-agent switch SHALL start a new session (`sessions-terminals-and-logs`).
 
 #### Scenario: Another agent
 - **WHEN** a session is switched to another agent
 - **THEN** a new session starts
 
 ### Requirement: Agents of the registry
-The registry SHALL hold the agents of the ACP registry index that Ariadne installed
-([[agent-install]]), `claude-acp`, `codex-acp` and `opencode` among those that it can
-install, plus every entry configured under `acp_agents` ([[agent-launch]]).
+The registry SHALL hold the agents of the ACP registry index that Ariadne
+installed (`agent-install`), `claude-acp`, `codex-acp` and `opencode` among
+those that it can install, plus every entry configured under `acp_agents`
+(`agent-launch`).
 
 #### Scenario: A listing
 - **WHEN** the registry has an installed index agent and a configured agent
@@ -373,7 +374,7 @@ for the version of the agent, or on a refresh, and close it again.
 
 ### Requirement: No prompt in a probe
 A probe SHALL send no prompt, which would be a billed model turn
-([[agent-launch]]).
+(`agent-launch`).
 
 #### Scenario: A probe
 - **WHEN** an agent is probed
@@ -444,7 +445,7 @@ does not.
 
 ### Requirement: Rows of gateway models
 The catalog SHALL also have a row for each coding model of an AI gateway
-([[ai-gateways#38]]).
+(`ai-gateways`, "Catalog row of a coding model").
 
 #### Scenario: A refresh
 - **WHEN** a gateway lists a selected coding model
@@ -588,7 +589,8 @@ local: runs on the user's own machine at no usage cost
 
 ### Requirement: Use of the rank sentence
 The sentence of a rank SHALL be what `list_models` gives with each model
-([[mcp-tool-surface]]) and what the ranking (see "Ranking after a refresh") asks by.
+(`mcp-tool-surface`) and what the ranking (see "Ranking after a refresh") asks
+by.
 
 #### Scenario: The catalog of an agent
 - **WHEN** `list_models` gives a ranked model
@@ -678,8 +680,8 @@ No agent SHALL be listed bare.
 - **THEN** no entry is a bare agent
 
 ### Requirement: Ranking after a refresh
-A `POST /v1/acp-agents/refresh` on `local` SHALL start a ranking after its probe,
-when a default decision model is set ([[ai-gateways]]).
+A `POST /v1/acp-agents/refresh` on `local` SHALL start a ranking after its
+probe, when a default decision model is set (`ai-gateways`).
 
 #### Scenario: A gained model
 - **WHEN** a refresh gains a model
@@ -724,10 +726,10 @@ A rank that the user sets on `local` while the ranking runs SHALL stay.
 - **THEN** the user rank stays
 
 ### Requirement: Push of a new rank
-The push of a new rank SHALL replace a rank of a host that `local` did not read, as
-the push of a user rank does ([[hosts#120]]): a host whose models were not read, a
-rank that the host got after the read, or a rank of a model that the host does not
-list.
+The push of a new rank SHALL replace a rank of a host that `local` did not read,
+as the push of a user rank does (`hosts`, "Model settings push route"): a host
+whose models were not read, a rank that the host got after the read, or a rank
+of a model that the host does not list.
 
 #### Scenario: An unread host rank
 - **WHEN** a host has a rank that `local` did not read
@@ -838,8 +840,8 @@ With no default decision model, a refresh SHALL rank nothing and call no gateway
 - **THEN** nothing is ranked
 
 ### Requirement: Managed host and start of the daemon
-A host that a source manages ([[agent-install#60]]) SHALL rank nothing, and so does a
-daemon start.
+A host that a source manages (`agent-install`, "Managed host") SHALL rank
+nothing, and so does a daemon start.
 
 #### Scenario: A managed host
 - **WHEN** a managed host refreshes
@@ -974,8 +976,8 @@ agents exist to the daemon.
 - **THEN** it is refused by showing where the other goes
 
 ### Requirement: Sync of model settings
-`PUT /v1/models/sync` SHALL take the ranks and disabled flags that another daemon
-pushes ([[hosts#120]]).
+`PUT /v1/models/sync` SHALL take the ranks and disabled flags that another
+daemon pushes (`hosts`, "Model settings push route").
 
 #### Scenario: A push
 - **WHEN** another daemon pushes its settings
@@ -1090,9 +1092,9 @@ Two writes that enable models, or that leave one on, SHALL both land.
 - **THEN** both land
 
 ### Requirement: Ids of the write routes
-`PUT /v1/models/enabled` and `PUT /v1/models/rank` SHALL take an id that the local
-catalog carries or that the `GET /v1/models` of any `ready` host carries
-([[hosts#127]]).
+`PUT /v1/models/enabled` and `PUT /v1/models/rank` SHALL take an id that the
+local catalog carries or that the `GET /v1/models` of any `ready` host carries
+(`hosts`, "Model id of a host").
 
 #### Scenario: A host-only model
 - **WHEN** only a ready host carries a model
@@ -1114,8 +1116,8 @@ only.
 - **THEN** they do not count for the rule
 
 ### Requirement: Push of model settings
-Each successful write of a rank, of an enabled flag and of a batch SHALL push the
-model settings to the hosts at once ([[hosts#120]]).
+Each successful write of a rank, of an enabled flag and of a batch SHALL push
+the model settings to the hosts at once (`hosts`, "Model push at once").
 
 #### Scenario: A write
 - **WHEN** a write succeeds

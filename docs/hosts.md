@@ -5,7 +5,7 @@ some of its tasks to a host. That host runs the agents of the task with its own
 repositories, its own agents and its own models.
 
 Add and set up a host first. See [Using the CLI](cli.md) for `ariadne host`.
-The rules are in [the host specification](../specs/037-hosts.md).
+The rules are in [`hosts`](../openspec/specs/hosts/spec.md).
 
 Choose an icon when you connect an existing daemon or edit a host on the
 desktop Hosts screen. Search the Lucide catalog by name. Select **Use default
@@ -206,7 +206,7 @@ with `409 agent_managed`. When no source has contacted the host for five
 minutes, it accepts them. The agents of this machine come back when the source
 connects again.
 
-The rules are in [Agent install](../specs/043-agent-install.md).
+The rules are in [`agent-install`](../openspec/specs/agent-install/spec.md).
 
 ## Why the models are those of the host
 
@@ -269,7 +269,7 @@ host keeps its copies when it restarts. Nothing on the host changes a copy:
 session. A changed copy publishes the `fleet_updated` event on
 `/v1/events/stream`.
 
-The rules are in [the daemon link specification](../specs/041-daemon-link.md).
+The rules are in [`daemon-link`](../openspec/specs/daemon-link/spec.md).
 
 ## What you do
 
@@ -286,4 +286,5 @@ The rules are in [the daemon link specification](../specs/041-daemon-link.md).
   `sync.last_in_sync_at` the last time the host was `in_sync`.
 - After you correct a reason, send `POST /v1/hosts/{name}/sync` to push
   everything to the host at once, with no wait for the next retry.
-  The rules are in [rules 143 and 144](../specs/037-hosts.md#sync-problems-and-the-sync-request).
+  The rules are in "List of sync problems" and "Sync request" in
+  [`hosts`](../openspec/specs/hosts/spec.md).

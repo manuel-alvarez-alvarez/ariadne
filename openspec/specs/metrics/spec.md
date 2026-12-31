@@ -13,15 +13,15 @@ In scope:
 
 Out of scope:
 
-- how a point is stored, rolled up and retired ([[telemetry]])
-- the Prometheus and Loki reads and `ariadne query` ([[telemetry-query-apis]])
-- the shipped dashboard ([[dashboards]])
+- how a point is stored, rolled up and retired (`telemetry`)
+- the Prometheus and Loki reads and `ariadne query` (`telemetry-query-apis`)
+- the shipped dashboard (`dashboards`)
 
 ## Requirements
 
 ### Requirement: Meter of the instruments
 The daemon SHALL record each instrument through the global OpenTelemetry meter
-that the telemetry pipeline sets ([[telemetry]]).
+that the telemetry pipeline sets (`telemetry`).
 
 #### Scenario: A recorded instrument
 - **WHEN** the daemon records an instrument
@@ -141,7 +141,8 @@ provider's View gives it:
 
 ### Requirement: Prometheus name of an instrument
 The Prometheus name of an instrument SHALL follow the name translation
-([[telemetry-query-apis#2]]): `.` becomes `_`, a
+(`telemetry-query-apis`, "Characters of a Prometheus name", "Unit suffix of a
+name", "Total suffix of a counter", "Names of a histogram"): `.` becomes `_`, a
 counter ends in `_total`, a unit of `s` adds `_seconds` and a unit of `By` adds
 `_bytes`, and a histogram is `_bucket` (with `le`), `_sum` and `_count`.
 
@@ -396,7 +397,7 @@ never goes down.
 
 ### Requirement: Cost of a usage write
 A usage write SHALL record in `ariadne.cost` the cost that the store says it
-added ([[http-api-event-stream-and-usage]]).
+added (`http-api-event-stream-and-usage`).
 
 #### Scenario: An added cost
 - **WHEN** a usage write adds cost
@@ -411,7 +412,7 @@ corrects a computed one down, the counter is above the stored cost.
 - **THEN** it counts nothing
 
 ### Requirement: Startup backfill not counted
-The startup backfill ([[http-api-event-stream-and-usage]]) is not a usage write,
+The startup backfill (`http-api-event-stream-and-usage`) is not a usage write,
 so its estimates SHALL NOT be counted.
 
 #### Scenario: A backfill
@@ -427,7 +428,7 @@ so its estimates SHALL NOT be counted.
 
 ### Requirement: Model of a task
 The `model` of a task SHALL be the model of the agent of its first column with
-`gate: committed` ([[workflows]]), or, where the workflow names no such column,
+`gate: committed` (`workflows`), or, where the workflow names no such column,
 the model of the agent of its last column.
 
 #### Scenario: A later column on another model
@@ -527,7 +528,7 @@ successful read no longer holds it.
 
 ### Requirement: Series of a gauge that observes nothing
 A gauge that observes nothing SHALL NOT mean "no change": the store ends its
-series at that export ([[telemetry#3c]]).
+series at that export (`telemetry`, "End of a series").
 
 #### Scenario: A silent gauge
 - **WHEN** a gauge observes nothing at an export
@@ -611,7 +612,7 @@ and `telemetry.db`, read on collection.
 
 ### Requirement: Counter of retention deletes
 `ariadne.telemetry.deleted` SHALL be a counter with `table`, recorded at the
-retention sweep ([[telemetry]]), by the rows it deleted.
+retention sweep (`telemetry`), by the rows it deleted.
 
 #### Scenario: A retention pass
 - **WHEN** the retention pass deletes rows
@@ -677,7 +678,7 @@ each stored `pre_tool_use`, by its stable tool identity.
 ### Requirement: Counter of AI permission decisions
 `ariadne.ai_permissions.decisions` SHALL be a counter with `verdict` (`allow`,
 `deny`, `ask`, `unanswered`), recorded at each decision of the AI permission
-model ([[the-ai-permission-mode]]).
+model (`the-ai-permission-mode`).
 
 #### Scenario: A decision
 - **WHEN** the AI permission model decides

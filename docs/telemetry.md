@@ -25,8 +25,8 @@ Prometheus way, as three ordinary series sharing a name stem: `<name>_bucket`
 (one series per upper bound, labelled `le`), `<name>_sum` and `<name>_count`.
 
 The store writes a sample only when the value of a series changes. A query
-reads a missing sample as "no change" ([spec 033](../specs/033-telemetry.md),
-rule 3a).
+reads a missing sample as "no change" ("Sample written only on a
+change" in [`telemetry`](../openspec/specs/telemetry/spec.md)).
 
 Both flow through the [OpenTelemetry](https://opentelemetry.io) SDK rather
 than being written straight to the store: the daemon bridges `tracing` into
@@ -247,7 +247,7 @@ each host, and the answers are merged.
 
 `ariadne query --host NAME|all` uses these routes. With `all` the table gets
 a `HOST` column when the result has the `host` label, and each warning prints on stderr. See [CLI](cli.md#query-telemetry)
-and spec 037.
+and [`hosts`](../openspec/specs/hosts/spec.md).
 
 ### Point Grafana or Perses at the daemon
 

@@ -95,7 +95,9 @@ workflow with no automation at all.
 itself, carrying only a free-text `reason` ("fail_task needs a reason: it
 is all the user is told about the task", `tools.rs:610`). The daemon can
 also fail a task without agent input, per
-`specs/009-scheduler-attention-and-watchdogs.md` rules 14, 26, 29, 34-35:
+"Budget of relaunches", "Task that could never start", "Attempts given back"
+and "Descriptor limit in the failure reason" in the capability
+`scheduler-attention-and-watchdogs`:
 a wedged relaunch, an exhausted spawn-retry budget, an agent that "stopped
 as soon as it started," or an OS open-file-limit shortage. In every case
 the stored "reason" is a hand-written or synthesized string — there is no
@@ -155,7 +157,7 @@ string in the UI or CLI; there is no automated bucketing to beat.
 
 **Data/labels.** `stats::session_fact` records `session_ended` facts
 including an attention reason and turn/token counts
-(`specs/023-stats.md`, Scope section) — a plausible label source if reasons
+(the stats spec of that time) — a plausible label source if reasons
 were retroactively bucketed by a human once, but no existing labelled
 corpus of "why did this task actually fail" was found.
 
@@ -187,7 +189,9 @@ the scheduler. What exists is a pure liveness clock:
 `crates/ariadne-daemon/src/scheduler/quiet.rs:62-134` (`check_session_quiet`)
 computes `quiet_secs = now - last_heard_from` and acts at three fixed
 thresholds — `QUIET_NUDGE_SECS` (180s), `QUIET_FLAG_SECS` (600s),
-`QUIET_RELAUNCH_SECS` (1800s), per `specs/009…md` rule 9. Stall tracking
+`QUIET_RELAUNCH_SECS` (1800s), per "Nudge threshold", "User flag
+threshold" and "Relaunch threshold" in
+`scheduler-attention-and-watchdogs`. Stall tracking
 (`crates/ariadne-daemon/src/scheduler/tasks.rs:1108`, `check_stall`) is a
 store projection of this same session-level silence flag ("the flag on the
 session is the record of it," `tasks.rs:1105-1107`), not a measure of
@@ -241,7 +245,7 @@ today.
 **Baseline.** The three fixed quiet thresholds in `quiet.rs`. Any model
 here must beat false-nudge / false-relaunch rates against those constants,
 which are simple, well-understood, and already tuned against production
-use (spec 009 rule 9-14).
+use ("One quiet clock" in `scheduler-attention-and-watchdogs`).
 
 **Data/labels.** No existing labelled corpus of "was this agent actually
 stuck" distinct from "was it silent" — these are conflated today, so even
@@ -278,17 +282,17 @@ mode.
 **Existing behavior.** "Handoff" names two distinct things in the specs,
 neither of which is a learned/scored choice today:
 
-- *Outside-session resume* (`specs/020-session-adoption.md`): a human
+- *Outside-session resume* (the session adoption spec of that time): a human
   explicitly resumes an outside ACP conversation as an Ariadne session via
   `POST /v1/outside-sessions/resume` with `{agent_id,
-  internal_session_id}` (rule 8), discovered through `session/list` (rule
-  1). This is user-driven adoption, not Ariadne choosing a target.
-- *Automatic model/agent switch on exhaustion* (`specs/009…md` rules
-  36-40): "A pass switches an ended exhausted session when its work
-  remains active" (rule 36); "Candidate order is another agent at the same
+  internal_session_id}`, discovered through `session/list`. This is user-driven adoption, not Ariadne choosing a target.
+- *Automatic model/agent switch on exhaustion* 
+  (`scheduler-attention-and-watchdogs`): "A pass switches an ended exhausted session when its work
+  remains active" ("Switch of an exhausted session"); "Candidate order is another agent at the same
   rank, the same agent at that rank, then those steps one rank above, then
   one rank below… Catalog order breaks ties. The ladder is `fast`,
-  `balanced`, `frontier`; `local` is never selected" (rules 37-39). This is
+  `balanced`, `frontier`; `local` is never selected" ("Order of the
+  candidates"). This is
   a static, hand-ordered ladder triggered reactively by a provider
   exhaustion error, not a prediction of which agent/model is likeliest to
   finish the task.
@@ -299,7 +303,7 @@ using the task's recent state as input.
 
 **Fit for Kev's question shape.** Fits reasonably well as a scored
 question over a small fixed candidate set (the ladder already enumerates a
-bounded list per rule 37) — closer to the permission shape than progress
+bounded list per "Candidates of a switch") — closer to the permission shape than progress
 detection is, since the decision is still a one-shot classification over a
 small ordered/categorical set, not a sequence judgment.
 
@@ -309,7 +313,7 @@ small ordered/categorical set, not a sequence judgment.
   candidate list is exactly what `Scheduler::auto_switch_exhausted`
   (`crates/ariadne-daemon/src/scheduler/auto_switch.rs:40`, called from
   `mod.rs:482` and from within `auto_switch.rs:36`) already enumerates
-  before applying the static ladder order (rules 37-39); no new discovery
+  before applying the static ladder order ("Order of the candidates"); no new discovery
   logic, only a new scoring step over an existing list.
 - *Score output*: a `"score"` question ranking each candidate against
   criteria such as `["likely to finish", "likely to need another switch",
@@ -318,20 +322,20 @@ small ordered/categorical set, not a sequence judgment.
 - *Hook point*: inside `Scheduler::auto_switch_exhausted`
   (`auto_switch.rs:40`), which calls `self.switch_target(session, &used)`
   to pick the ladder's next model — a scoring step would reorder the
-  candidates `switch_target` chooses among, rather than replacing rule
-  37-39's eligibility filter (enabled, not exhausted, not `local`).
+  candidates `switch_target` chooses among, rather than replacing
+  the eligibility filter of "Candidates of a switch" (enabled, not exhausted, not `local`).
 - *Deterministic fallback*: on a missing/invalid score for any candidate,
   `auto_switch_exhausted` keeps the existing catalog-order ladder
-  unmodified (rules 37-39) — the function's existing tie-break, "catalog
-  order breaks ties" (rule 38), already defines the no-score-available
+  unmodified — the function's existing tie-break, "catalog
+  order breaks ties" ("Order of the candidates"), already defines the no-score-available
   path.
 
-**Baseline.** The static ladder (rules 37-39) — simple, deterministic, and
+**Baseline.** The static ladder ("Order of the candidates") — simple, deterministic, and
 already shipped; a learned ranking must demonstrably reduce failed
 hand-offs or wasted turns to be worth the added machinery and risk.
 
-**Data/labels.** `stats` records a `switch` fact kind (`specs/023…md`,
-Scope section) — the direct label source: did a given switch lead to a
+**Data/labels.** `stats` records a `switch` fact kind (the stats spec
+of that time) — the direct label source: did a given switch lead to a
 successful landing or another exhaustion/failure down the line.
 
 **Latency/memory/frequency.** Rare — triggered only on provider exhaustion,
@@ -340,7 +344,7 @@ larger Kev flavour (9b/27b) could be justified without touching the
 permission path's budget.
 
 **Error consequence.** A bad switch wastes a relaunch and possibly the
-task's spawn-retry budget (bounded at 3, rule 14) — moderate cost, bounded
+task's spawn-retry budget (bounded at 3, "Budget of relaunches") — moderate cost, bounded
 by the existing retry cap regardless of which agent picks.
 
 **What would change the recommendation.** The `handoff/` experiment
@@ -357,16 +361,17 @@ unverified here.
 
 ## 4. Model selection
 
-**Existing behavior.** Per `specs/011-models-effort-and-pins.md`, model
+**Existing behavior.** Per the capability `models-effort-and-pins`, model
 choice is a static pin, not a per-turn decision: "A goal carries the
 orchestrator's pin. Every other pin sits on the agent the task staffs
-(017), one per author and per reviewer" (rule 10); "A session freezes its
+…, one per author and per reviewer" ("Pins of the staffed agents"); "A session freezes its
 pin at its first launch: a re-pin steers the next spawn, never the
-conversation already running" (rule 11). Pins are stored in
+conversation already running" ("Frozen pin of a session"). Pins are stored in
 `crates/ariadne-store/src/task_agents.rs` and `models.rs`, exposed over
 HTTP in `crates/ariadne-daemon/src/http/pins.rs`. Rank, the one piece of
 metadata that *is* used automatically, only feeds the exhaustion ladder in
-§3: "Rank does not change how the orchestrator chooses models" (rule 17).
+§3: "Rank does not change how the orchestrator chooses models" ("Rank and the
+orchestrator").
 There is no dynamic, per-turn model selection anywhere; the only
 automated model movement is the reactive exhaustion switch (§3), not a
 predictive choice made before a turn starts.
@@ -392,20 +397,20 @@ permissions where `representations.build_normalized` already exists.
 - *Hook point*: the HTTP pin-setting path in
   `crates/ariadne-daemon/src/http/pins.rs`, surfaced as a suggestion
   alongside the existing pin UI, before the task's first launch freezes it
-  (spec 011 rule 11) — never after, since a re-pin only steers the next
+  ("Frozen pin of a session") — never after, since a re-pin only steers the next
   spawn.
 - *Deterministic fallback*: on a missing/invalid score, show no suggestion
   and leave the user's pin exactly as set — this candidate never
   auto-applies a choice, only annotates one, so a Kev outage is invisible.
 
-**Baseline.** The user's own static pin choice at planning time (spec 003,
-011) — the thing being second-guessed is a human decision already made
+**Baseline.** The user's own static pin choice at planning time
+(`planning-a-goal`, `models-effort-and-pins`) — the thing being second-guessed is a human decision already made
 deliberately, which raises the bar for benefit versus a wrong, intrusive
 suggestion.
 
 **Data/labels.** No existing corpus of "this task succeeded at this
 model/effort but would have succeeded cheaper" — would require correlating
-`task_ended` and `verdict` facts (`specs/023…md`) with pin history, not
+`task_ended` and `verdict` facts (the stats spec of that time) with pin history, not
 collected as a single label today.
 
 **Latency/memory/frequency.** Once per task at most (planning time), so
@@ -438,19 +443,19 @@ which raises the UX and trust bar considerably. Defer.
 
 ## 5. Review triage
 
-**Existing behavior.** Per `specs/004-authoring-and-review.md`, reviewers
-are statically staffed per task (rule 1; rule 6, "Each reviewer the task
-staffs (017) gets one session for the whole task"), not dynamically picked
+**Existing behavior.** Per the authoring and review spec of that time,
+reviewers are statically staffed per task ("Each reviewer the task
+staffs … gets one session for the whole task"), not dynamically picked
 or prioritized by risk. `request_review`
 (`crates/ariadne-cli/src/commands/mcp/tools.rs:590-598`) moves a task to
 `TaskStatus::UnderReview`. Settlement is unanimous-approval, not weighted:
 "any request for changes moves the task to `changes_requested`, whatever
 else the review holds. Otherwise the approvals are counted and the task is
-`approved` once every reviewer staffed on it has approved" (rule 9). The
+`approved` once every reviewer staffed on it has approved". The
 only ordering rule found is FIFO: "A reviewer works one review at a time,
-oldest first by author order" (rule 13) — not a severity or risk-based
-queue. The whole test suite runs once per verdict regardless of diff size
-(rule 7). The recent commit `fix(store): count requested changes in the
+oldest first by author order" — not a severity or risk-based
+queue. The whole test suite runs once per verdict regardless of diff size.
+The recent commit `fix(store): count requested changes in the
 reviewer stats` (see git log) added a *statistic* about this process, not
 a change to triage logic — reviewer-request-change counts are now tracked
 but not yet used to prioritize anything.
@@ -467,7 +472,7 @@ analogous to how `kev_v28`'s criteria already describe risky vs. routine
 high-risk) — a bounded, ordered set of levels, much like the existing
 allow/ask/deny levels. Poor fit for *performing* the review itself (finding
 the bug, writing the comment), which is generated-text work (see §8) that
-existing specs already delegate to full reviewer agents (rule 1), not to a
+existing specs already delegate to full reviewer agents, not to a
 scored classifier.
 
 **Proposed integration, concretely.**
@@ -481,20 +486,20 @@ scored classifier.
 - *Hook point*: `Scheduler::rouse_reviewer_for`
   (`crates/ariadne-daemon/src/scheduler/tasks.rs:817-891`), which wakes one
   reviewer for one open review request today in whatever order the
-  scheduler's task sweep reaches tasks (rule 13's FIFO-by-author-order); a
+  scheduler's task sweep reaches tasks (FIFO by author order); a
   score would reorder which open review this function is called for next,
   not change `review_request_to` (`tasks.rs:907`) or the unanimous-approval
-  count rule 9 already reads.
-- *Deterministic fallback*: on a missing/invalid score, keep rule 13's
+  count that the gate already reads.
+- *Deterministic fallback*: on a missing/invalid score, keep the
   FIFO-by-author-order queue unchanged — risk scoring only ever reorders
   within that queue, it never skips or auto-approves a review.
 
-**Baseline.** The current FIFO-by-author-order queue (rule 13) and the
-unanimous-approval gate (rule 9) — both of which treat every review
+**Baseline.** The current FIFO-by-author-order queue and the
+unanimous-approval gate — both of which treat every review
 identically regardless of estimated risk.
 
 **Data/labels.** The `verdict` stats fact kind and the reviewer
-requested-changes counts (`specs/023…md`; the recent store fix) are a
+requested-changes counts (the stats spec of that time; the recent store fix) are a
 direct, already-collected label source: whether a review of a given shape
 historically led to approval or changes-requested.
 
@@ -503,7 +508,7 @@ frequent than permission checks, and off any interactive hot path, so a
 larger/slower flavour would not visibly cost a user time.
 
 **Error consequence.** Misordering the queue delays attention, it does not
-change a verdict — low severity, since the unanimous-approval gate (rule 9)
+change a verdict — low severity, since the unanimous-approval gate
 still catches a bad change regardless of queue order.
 
 **What would change the recommendation.** No experiment in this hand-off
@@ -527,13 +532,14 @@ setting `AttentionReason::Stalled`. Whether attention is owed at all is a
 boolean gate: `work_is_active(store, session)` in
 `crates/ariadne-daemon/src/attention.rs:19-55`, keyed off the session's
 seat (`Orchestrator`/`Author`/`Reviewer`) and the goal/task status it sits
-in — not a severity score. Per `specs/009…md` rule 15, "Attention on a
+in — not a severity score. Per "Meaning of attention" in
+`scheduler-attention-and-watchdogs`, "Attention on a
 session means a human must act. It is raised only while the work that
-session was started for is still its own to do"; rule 24 says it clears
+session was started for is still its own to do"; "Answer that clears attention" says it clears
 "by the thing that answers it." No numeric priority field exists on
 `AttentionReason`, and the list's effective order comes from the shared
-session list ordering — "by last activity, newest first" (spec 020 rule
-7, reused generally) — i.e. recency, not urgency or likely impact.
+session list ordering — "by last activity, newest first" (reused
+generally) — i.e. recency, not urgency or likely impact.
 
 **Candidate.** Score each attention-flagged session for how urgent a
 human's response actually is (e.g., "waiting on an irreversible permission
@@ -560,18 +566,18 @@ danger score as a proxy for urgency rather than invent a new question.
 - *Hook point*: the attention list assembly behind `ariadne attention`,
   which reads `work_is_active`
   (`crates/ariadne-daemon/src/attention.rs:19-55`) and the session list's
-  recency order (spec 020 rule 7) — a score would sort that list's output,
+  recency order — a score would sort that list's output,
   not change which sessions `work_is_active` includes.
 - *Deterministic fallback*: on a missing/invalid score, sort by the
-  existing "last activity, newest first" rule (spec 020 rule 7) unchanged.
+  existing "last activity, newest first" rule unchanged.
 
-**Baseline.** Plain recency ordering (spec 020 rule 7) — the bar to beat is
+**Baseline.** Plain recency ordering — the bar to beat is
 low, since recency carries no information about why a session is waiting.
 
 **Data/labels.** No existing corpus of "how long did a human actually take
 to resolve attention reason X" to validate that a proposed ordering
 improves real response time; `session_ended` facts record attention
-reason and duration (`specs/023…md` rule 9) but have not been analyzed for
+reason and duration (the stats spec of that time) but have not been analyzed for
 this purpose here.
 
 **Latency/memory/frequency.** Attention list reads are infrequent (human
@@ -625,7 +631,7 @@ small, enumerable set of outcomes from a *compact* state:
 | Failure cause bucketing (§1), *given* a normalized reason | Writing the human-readable diagnosis itself |
 | Handoff/switch target ranking (§3), over the existing bounded ladder | Deciding *how* to brief the new agent on resume |
 | Attention urgency bucketing (§6), reusing existing permission-style state | Explaining to the human *why* something is urgent |
-| Review-diff risk bucketing (§5), as a queue-ordering signal | Actually reviewing the diff and writing review comments (already an agent's job, spec 004 rule 1) |
+| Review-diff risk bucketing (§5), as a queue-ordering signal | Actually reviewing the diff and writing review comments (already an agent's job) |
 | — | Progress/stuck detection (§2): the input is a *sequence*, which strains Kev's single-state question shape even before reasoning depth is considered |
 | — | Model selection as competence prediction (§4): judging whether a model will succeed at an open-ended task description is closer to reasoning than classification |
 

@@ -1,7 +1,9 @@
 # scripts/AGENTS.md
 
 Conventions for changing the installer. Commit-message and history rules live
-in the root [`AGENTS.md`](../AGENTS.md).
+in the root [`AGENTS.md`](../AGENTS.md). The required behavior is in the
+[`install-service-and-release`](../openspec/specs/install-service-and-release/spec.md)
+capability.
 
 ## What is here
 

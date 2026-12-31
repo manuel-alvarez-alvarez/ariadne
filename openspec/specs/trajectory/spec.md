@@ -12,23 +12,25 @@ In scope:
 - the fold and the bounded read
 - the routes and the hub
 
-The routes are listed in [[http-api-event-stream-and-usage#Behavior: 8]].
+The routes are listed in "Trajectory routes of a session" in
+`http-api-event-stream-and-usage`.
 
 Out of scope:
 
 - the events themselves and their payloads, which are the ACP runtime's
-  ([[acp-runtime]])
+  (`acp-runtime`)
 - the console input, cancel and terminal routes, and the consoles that read the
-  trajectory ([[sessions-terminals-and-logs]])
+  trajectory (`sessions-terminals-and-logs`)
 - how a console draws the detail of a call
 - how a console draws the rows of the steps: their state and kind icons, the
   group rows of consecutive `read` and `search` calls, and the `+N -N` of an
-  edit from its `diff_stat`. The terminal console draws them by
-  [[sessions-terminals-and-logs#59]], and the desktop console by
-  [[desktop-app#112]]. Both read the steps and the `diff_stat` that this spec
-  gives.
+  edit from its `diff_stat`. The terminal console draws them by "Tool step row"
+  in `sessions-terminals-and-logs`, and the desktop console by "Row design of
+  the turn console" in `desktop-app`. Both read the steps and the `diff_stat`
+  that this spec gives.
 - the stored kinds of the session state an agent reports, and the display state
-  the session row keeps, which are the ACP runtime's ([[acp-runtime#24]])
+  the session row keeps, which are the ACP runtime's (`acp-runtime`, "Session
+  state of an agent")
 
 Known gaps:
 
@@ -295,7 +297,7 @@ The id of the turn SHALL be the id of its `user_prompt_submit`.
 The prompt of a turn SHALL carry the content the agent read and `text`, the text
 as it was submitted: the first turn of a launch carries the seat brief in its
 content, ahead of that text, where the agent takes no system prompt
-([[prompts-and-simplified-technical-english#2]]).
+(`prompts-and-simplified-technical-english`, "Turns without the system prompt").
 
 #### Scenario: A first turn with a brief
 - **GIVEN** an agent that takes no system prompt
@@ -578,8 +580,8 @@ in the turn.
 - **THEN** they hold the answer ids
 
 ### Requirement: Step of a user message
-A `user_message` ([[acp-runtime#28]]) SHALL be a `message` step of its turn with
-the `source` `console`.
+A `user_message` (`acp-runtime`, "Store of a steered message") SHALL be a
+`message` step of its turn with the `source` `console`.
 
 #### Scenario: A steered message
 - **GIVEN** an agent that takes a message into its turn
@@ -887,7 +889,8 @@ nothing, since the whole holds its text.
 ### Requirement: Id of a streamed run
 A run that streams SHALL have its `item_id` as its id on every open, and after
 it ends: its chunks and its stored whole carry the same `item_id`
-([[acp-runtime#6]]). The user decided this, through the orchestrator.
+(`acp-runtime`, "Item id of a run on a relay"). The user decided this, through
+the orchestrator.
 
 #### Scenario: A run across opens
 - **GIVEN** a streamed run
@@ -1029,7 +1032,8 @@ A call with no `locations` SHALL take the paths of its diffs.
 
 ### Requirement: Diff counts on a row
 A console SHALL show the counts of `diff_stat` on the row of an edit
-([[sessions-terminals-and-logs#59]], [[desktop-app#112]]).
+(`sessions-terminals-and-logs`, "Diff counts of an edit row", `desktop-app`,
+"Line counts of an edit step").
 
 #### Scenario: An edit row
 - **WHEN** a console draws an edit
@@ -1106,7 +1110,7 @@ The open call that a permission asks about SHALL name it in `permission`.
 
 ### Requirement: Removal of an allowed Ariadne tool step
 A daemon allow of one of Ariadne's own tools SHALL remove its `permission` step
-with an `item_remove`, as in [[sessions-terminals-and-logs]].
+with an `item_remove`, as in `sessions-terminals-and-logs`.
 
 #### Scenario: An Ariadne tool
 - **WHEN** the daemon allows one of its own tools
@@ -1149,7 +1153,8 @@ with its answer.
 - **THEN** the request is printed with its answer
 
 ### Requirement: Step of a question
-A native `question` ([[acp-runtime#21]]) SHALL open a `question` step.
+A native `question` (`acp-runtime`, "Question event") SHALL open a `question`
+step.
 
 #### Scenario: A question
 - **WHEN** a `question` event arrives
@@ -1196,9 +1201,9 @@ field of the content as `field: value` in `answer`; `decline` is `declined`; and
 - **THEN** the step is `declined`
 
 ### Requirement: Other field of a choice
-A `<choice key>_other` field ([[sessions-terminals-and-logs#38]]) SHALL have no
-line of its own in `answer`: its text follows the picks in the line of its
-choice.
+A `<choice key>_other` field (`sessions-terminals-and-logs`, "Companion field of
+a choice") SHALL have no line of its own in `answer`: its text follows the picks
+in the line of its choice.
 
 #### Scenario: A custom answer
 - **GIVEN** a choice with picks and an `_other` text
@@ -1258,7 +1263,7 @@ A legacy `agent_request` with no question SHALL be a `note`.
 
 ### Requirement: Diagnosis of an error
 `session.diagnosis` SHALL set the `diagnosis` of the error it names
-([[advisory-failure-diagnosis]]), both from their payloads.
+(`advisory-failure-diagnosis`), both from their payloads.
 
 #### Scenario: A diagnosis
 - **GIVEN** an error step
@@ -1307,8 +1312,9 @@ subagent event").
 - **THEN** it is a note of the subagent's lane
 
 ### Requirement: Step of a notice
-A `notice` ([[acp-runtime#24]]) SHALL be a `note` step with the origin `notice`.
-Its text is the title, then ` · ` and the description where it has one.
+A `notice` (`acp-runtime`, "Notice event") SHALL be a `note` step with the
+origin `notice`. Its text is the title, then ` · ` and the description where it
+has one.
 
 #### Scenario: A notice with a description
 - **WHEN** a notice has a title and a description
@@ -1440,7 +1446,8 @@ A content block with bytes SHALL carry a `blob` URL under
 
 ### Requirement: Adjacent text blocks
 Adjacent text blocks SHALL read as one: a stored whole keeps a block per chunk
-([[acp-runtime#6]]), and the stream appends its chunks to one block.
+(`acp-runtime`, "Content blocks of a run"), and the stream appends its chunks to
+one block.
 
 #### Scenario: A stored whole of chunks
 - **GIVEN** a stored whole with a block per chunk
@@ -1631,8 +1638,8 @@ A `markdown` plan SHALL be removed by a `plan_removed` of its lane and
 - **THEN** it is removed
 
 ### Requirement: Open markdown plan in the consoles
-The consoles SHALL show an open `markdown` plan
-([[sessions-terminals-and-logs#54]], [[desktop-app#99a]]).
+The consoles SHALL show an open `markdown` plan (`sessions-terminals-and-logs`,
+"Open of the plan view", `desktop-app`, "Text of an open markdown plan").
 
 #### Scenario: An open plan
 - **GIVEN** an open `markdown` plan
@@ -1681,7 +1688,7 @@ trajectory.
 
 ### Requirement: Row unchanged by the idle reading
 The `idle` reading SHALL NOT change the session row or the scheduler rules of
-[[scheduler-attention-and-watchdogs]].
+`scheduler-attention-and-watchdogs`.
 
 #### Scenario: The row of a quiet session
 - **GIVEN** a quiet session that reads `idle`
@@ -1690,7 +1697,8 @@ The `idle` reading SHALL NOT change the session row or the scheduler rules of
 
 ### Requirement: Display state in the session
 `mode`, `config_options`, `title`, `cost` and `commands` SHALL start from the
-display state that the current launch reported ([[acp-runtime#24]]).
+display state that the current launch reported (`acp-runtime`, "Display state of
+a session").
 
 #### Scenario: A reported state
 - **GIVEN** a launch that reported a mode, options, a title, a cost and commands
@@ -1708,7 +1716,8 @@ after that read reaches it live.
 
 ### Requirement: Send now of the session
 `send_now` SHALL be `steer` where the `steering` of the display state is true,
-and `interrupt` everywhere else ([[acp-runtime#28]]).
+and `interrupt` everywhere else (`acp-runtime`, "Steering in the display
+state").
 
 #### Scenario: An agent without steering
 - **GIVEN** an agent that does not know steering
@@ -1717,7 +1726,8 @@ and `interrupt` everywhere else ([[acp-runtime#28]]).
 
 ### Requirement: Prompt capabilities of the session
 `prompt_capabilities` SHALL be that of the display state, and both of its fields
-are false until the launch reports them ([[acp-runtime#29]]).
+are false until the launch reports them (`acp-runtime`, "Prompt capabilities in
+the display state").
 
 #### Scenario: Before a report
 - **GIVEN** a launch that reported nothing
@@ -2336,7 +2346,7 @@ once either changes.
 
 ### Requirement: Routes of a remote session
 A session on a remote host SHALL serve the trajectory routes through the
-forwarder, with the session named by its alias ([[hosts]]).
+forwarder, with the session named by its alias (`hosts`).
 
 #### Scenario: A worker session
 - **GIVEN** a session on a worker
@@ -2382,7 +2392,7 @@ of its turn.
 ### Requirement: Payloads of a call detail
 The detail route SHALL load at most 500 of the payloads of the call's events,
 the opener and the newest. The ACP runtime stores each update with the whole
-call so far ([[acp-runtime]]), so the newest holds it.
+call so far (`acp-runtime`), so the newest holds it.
 
 #### Scenario: A long call
 - **GIVEN** a call of over 500 events
@@ -2479,7 +2489,7 @@ the result and the errors are.
 
 ### Requirement: Output cut by the runtime
 `truncated` SHALL also be true where the output is the terminal's and the
-runtime cut it ([[acp-runtime#7]]).
+runtime cut it (`acp-runtime`, "Cut mark of a terminal output").
 
 #### Scenario: A cut terminal output
 - **GIVEN** terminal output that the runtime cut
@@ -2758,7 +2768,7 @@ it.
 
 ### Requirement: Unstored progress of a call
 Progress that the ACP runtime has not stored yet SHALL be in the stream alone
-([[acp-runtime]]).
+(`acp-runtime`).
 
 #### Scenario: Live progress
 - **GIVEN** an update that is not stored yet
@@ -2969,8 +2979,8 @@ holds it.
 ### Requirement: Run with no cursor
 `before` SHALL be null for the last run of the turn, and for a run before a
 message that still streams: that message is the newest step of its lane
-([[acp-runtime#6]]), so the store holds no step after the run, and the route
-pages the run with no cursor.
+(`acp-runtime`, "End of a run"), so the store holds no step after the run, and
+the route pages the run with no cursor.
 
 #### Scenario: A streaming message
 - **GIVEN** a run before a message that streams

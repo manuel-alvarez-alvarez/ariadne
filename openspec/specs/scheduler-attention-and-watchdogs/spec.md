@@ -4,8 +4,8 @@
 
 The loop that keeps the world matching the plan, and the one clock that decides
 an agent has stopped working. A task runs through the columns of its goal's
-workflow ([[workflows]]): what the scheduler wants for a task is the agent of
-its current column.
+workflow (`workflows`): what the scheduler wants for a task is the agent of its
+current column.
 
 In scope:
 
@@ -19,9 +19,9 @@ In scope:
 
 Out of scope:
 
-- what a resumed agent is told ([[prompts-and-simplified-technical-english]])
-- how a post is carried ([[posts-to-a-session]])
-- the ACP runtime that takes a prompt ([[acp-runtime]])
+- what a resumed agent is told (`prompts-and-simplified-technical-english`)
+- how a post is carried (`posts-to-a-session`)
+- the ACP runtime that takes a prompt (`acp-runtime`)
 
 Known gaps:
 
@@ -180,7 +180,7 @@ for each reason and situation and not one line on each pass.
 ### Requirement: Agent of the current column
 A task SHALL want the agent of its current column from `ready` to `finished`,
 briefed on entry to the column and resumed where it went away, and the cleanup
-that its ending owes ([[goal-and-task-lifecycle]], [[workflows]]).
+that its ending owes (`goal-and-task-lifecycle`, `workflows`).
 
 #### Scenario: A task under way
 - **GIVEN** a host that is not held
@@ -206,7 +206,7 @@ Every agent of a task SHALL stay up until the task is over.
 
 ### Requirement: Agent of a column that the task left
 The agent of a column that the task has left SHALL sit idle and not be killed,
-since the current column's agent may still post to it ([[posts-to-a-session]]).
+since the current column's agent may still post to it (`posts-to-a-session`).
 
 #### Scenario: A post to the left column
 - **WHEN** the current column's agent posts to the column that the task left
@@ -215,7 +215,7 @@ since the current column's agent may still post to it ([[posts-to-a-session]]).
 ### Requirement: Delivery of a prompt
 Everything that the scheduler says to an agent, a nudge, a step briefing or a
 goal's attention, SHALL be handed to the session's ACP agent as a
-`session/prompt` ([[acp-runtime]]).
+`session/prompt` (`acp-runtime`).
 
 #### Scenario: A nudge
 - **WHEN** the scheduler nudges an idle agent
@@ -232,7 +232,7 @@ behind a running turn.
 ### Requirement: Delivery mark of a step entry
 A step entry SHALL be handed the same way: the transition that moved the task
 owns its delivery mark, and the runtime claims it right before the prompt is
-written ([[workflows]]).
+written (`workflows`).
 
 #### Scenario: A step entry
 - **WHEN** a task enters a column
@@ -240,8 +240,9 @@ written ([[workflows]]).
 
 ### Requirement: Wording of a nudge
 The wording of a nudge SHALL be that of the template of a nudge alone
-([[prompts-and-simplified-technical-english#10]]): a turn that a nudge buys for
-narration is a turn the task did not need.
+(`prompts-and-simplified-technical-english`, "Quiet nudge of a column agent",
+"Nudge of the orchestrator"): a turn that a nudge buys for narration is a turn
+the task did not need.
 
 #### Scenario: The nudge text
 - **WHEN** a reader checks the quiet nudge
@@ -372,7 +373,7 @@ the entry.
 ### Requirement: Relaunched agent of a row
 The agent that comes back from a relaunch SHALL be the one that the row belongs
 to from then on: the exit that the killed one still has to report changes
-nothing ([[sessions-terminals-and-logs]], [[http-api-event-stream-and-usage]]).
+nothing (`sessions-terminals-and-logs`, `http-api-event-stream-and-usage`).
 
 #### Scenario: A late exit report
 - **WHEN** the killed agent reports its exit after the relaunch
@@ -445,7 +446,7 @@ waits on one: a wedged agent that carries it is still relaunched.
 - **WHEN** it is restarted
 - **THEN** no `waiting_user` is raised of its own
 - **AND** the pull-request attention producer makes that call, read fresh from
-  the forge ([[needs-attention]])
+  the forge (`needs-attention`)
 
 ### Requirement: Flag kept through a relaunch
 A wedged agent that carries `waiting_user` SHALL keep the flag.
@@ -470,8 +471,8 @@ relay session.
 - **THEN** it reconnects them before the first liveness sweep
 
 ### Requirement: Place of a reconnect
-A reconnect SHALL use the stored place ([[acp-runtime#17]]), without running the
-selection again.
+A reconnect SHALL use the stored place (`acp-runtime`, "Stored place on a
+reconnect"), without running the selection again.
 
 #### Scenario: A changed forced setting
 - **WHEN** the forced setting changed while the daemon was down
@@ -494,7 +495,7 @@ A reconnected session SHALL stay live with its existing launch and conversation.
 
 ### Requirement: Status of a reconnected session
 A reconnected session SHALL keep its status: a replayed effect moves no session
-status ([[acp-runtime#19]]).
+status (`acp-runtime`, "Replayed effect on the session").
 
 ```
 An orchestrator that was idle before the restart is idle after it, and it hears
@@ -542,8 +543,8 @@ A session whose agent is gone SHALL be retired.
 - **THEN** the agent is reaped and its session is retired
 
 ### Requirement: Failed reconnect
-One failed reconnect SHALL NOT stop the reconnects and the sweep
-([[acp-runtime#19]]).
+One failed reconnect SHALL NOT stop the reconnects and the sweep (`acp-runtime`,
+"Other sessions after a failed reconnect").
 
 #### Scenario: A stale relay socket
 - **WHEN** one relay socket is stale
@@ -586,7 +587,7 @@ A vanished agent that nobody is waiting on SHALL be retired and not raised.
 ### Requirement: Resume of a column agent
 The current column's agent of an active task with no live session SHALL be
 resumed. For a column with `session:`, that is the agent of the column that it
-names ([[workflows#15]]).
+names (`workflows`, "Dead shared session").
 
 #### Scenario: No live session
 - **GIVEN** an active task whose current agent has no live session, after a
@@ -615,7 +616,7 @@ When even a fresh column agent cannot start, its session SHALL be flagged
 
 ### Requirement: Answer that clears attention
 Attention SHALL be cleared by the thing that answers it: a resume of the
-session, input on its console ([[sessions-terminals-and-logs]]), or the work
+session, input on its console (`sessions-terminals-and-logs`), or the work
 moving on.
 
 #### Scenario: A resumed session
@@ -705,8 +706,9 @@ a death on arrival would read as an agent that spoke.
 
 ### Requirement: Stored progress and stored end
 The stored progress of a running call, and the end that the daemon stores for a
-call that a turn left open ([[acp-runtime#7]]), SHALL NOT stamp the activity
-either, so a call that reports only progress stalls as soon as before.
+call that a turn left open (`acp-runtime`, "No activity stamp from progress or
+abandonment"), SHALL NOT stamp the activity either, so a call that reports only
+progress stalls as soon as before.
 
 #### Scenario: Progress alone
 - **WHEN** a call reports only progress
@@ -833,8 +835,8 @@ interrupt a turn.
 
 ### Requirement: Item after the third repeat
 One more interval after the third repeat, the goal SHALL have the
-needs-attention item of [[needs-attention#20]], whatever the orchestrator is
-doing then.
+needs-attention item of "Goal-done item" in `needs-attention`, whatever the
+orchestrator is doing then.
 
 #### Scenario: One interval after the third repeat
 - **WHEN** that interval passes while the orchestrator runs
@@ -864,7 +866,8 @@ An idle planning orchestrator SHALL never be nudged or flagged stalled.
 ### Requirement: Items of a planning turn
 A normal turn after the planning orchestrator wrote a plan document with no
 problems SHALL raise the plan-ready item, and any other normal turn without an
-opened question raises the console-input item ([[needs-attention#19]]).
+opened question raises the console-input item (`needs-attention`, "Plan-ready
+item", "Planning-input item").
 
 #### Scenario: A turn without a question
 - **WHEN** a planning turn ends normally with no question and no good plan
@@ -1091,7 +1094,7 @@ models.
   budget
 
 ### Requirement: Idle review session
-A review session ([[reviewing-a-request]]) idle between turns is waiting on the
+A review session (`reviewing-a-request`) idle between turns is waiting on the
 forge, as an idle planning orchestrator waits on the user (see "Idle planning
 orchestrator"): it SHALL never be nudged, never flagged stalled and never
 relaunched for sitting idle.
@@ -1111,7 +1114,7 @@ relaunched, and the relaunch briefs it on its request again.
 ### Requirement: Idle agent of an open request
 The idle agent of a `pr` column whose request is open SHALL never be nudged,
 never flagged stalled and never relaunched for sitting idle: it keeps that
-request until a human merges it ([[workflows]]).
+request until a human merges it (`workflows`).
 
 #### Scenario: An idle keeping agent
 - **WHEN** the `pr` agent is idle with its request open
@@ -1166,8 +1169,9 @@ did that itself.
 
 ### Requirement: No shelter from a request
 No pending `wait_for_user` request SHALL shelter an agent from the quiet clock:
-Ariadne holds none ([[needs-attention#12]]). The rule of "Agent that waits on a
-question" answers for an agent that waits on its own open question.
+Ariadne holds none (`needs-attention`, "No request of the user"). The rule of
+"Agent that waits on a question" answers for an agent that waits on its own open
+question.
 
 #### Scenario: No request shelter
 - **WHEN** an agent with no open question stays silent
@@ -1175,17 +1179,17 @@ question" answers for an agent that waits on its own open question.
 
 ### Requirement: No shelter from a message
 No message to the orchestrator SHALL shelter an agent from the quiet clock:
-Ariadne stores none ([[posts-to-a-session]]). An agent that waits for an answer
-is measured by the quiet clock alone.
+Ariadne stores none (`posts-to-a-session`). An agent that waits for an answer is
+measured by the quiet clock alone.
 
 #### Scenario: An agent that posted
 - **WHEN** an agent posted to the orchestrator and waits
 - **THEN** the quiet clock measures it
 
 ### Requirement: Agent that waits on a question
-An agent that waits on its own open question ([[acp-runtime#21]]) waits on a
-person, inside its turn or not. It SHALL never be nudged, never flagged stalled
-and never relaunched.
+An agent that waits on its own open question (`acp-runtime`, "Held question")
+waits on a person, inside its turn or not. It SHALL never be nudged, never
+flagged stalled and never relaunched.
 
 #### Scenario: A long silence on a question
 - **WHEN** an agent with an open question is silent for long
@@ -1207,9 +1211,9 @@ Once the question closes, the quiet clock SHALL apply again.
 - **THEN** the quiet clock measures it again
 
 ### Requirement: No new task on a held host
-While the host's `pressure.level` is `hold` ([[hosts#114]], [[hosts#115]],
-[[hosts#116]]), the scheduler SHALL start no new task on the host: a `ready`
-task stays `ready`.
+While the host's `pressure.level` is `hold` (`hosts`, "Host limits section",
+"Levels of HostPressureDto", "Held flag of a host"), the scheduler SHALL start
+no new task on the host: a `ready` task stays `ready`.
 
 #### Scenario: A held host
 - **WHEN** the host is at `hold`
@@ -1225,9 +1229,9 @@ briefing, waits.
 - **THEN** the next column waits
 
 ### Requirement: No operation session on a held host
-While the host is held, a review or babysit operation ([[reviewing-a-request]],
-[[babysitting-a-request-by-hand]]) SHALL start no session, and restart none for
-a new pin, skills or task.
+While the host is held, a review or babysit operation (`reviewing-a-request`,
+`babysitting-a-request-by-hand`) SHALL start no session, and restart none for a
+new pin, skills or task.
 
 #### Scenario: An operation on a held host
 - **WHEN** a review or babysit operation is due during a hold
@@ -1243,7 +1247,8 @@ task as before.
 
 ### Requirement: Ready task with no host
 A `ready` task with no host yet SHALL NOT be held by this host: the daemon
-places it on a free one, or it waits with the reason of [[hosts#132]].
+places it on a free one, or it waits with the reason of "Wait for an eligible
+host" in `hosts`.
 
 #### Scenario: A task with no host
 - **WHEN** this host is held
@@ -1378,7 +1383,7 @@ so one notice goes out at most once.
 
 ### Requirement: Move of a retry
 The retry SHALL put the task back on its first column as the daemon's own
-`failed → ready` move ([[goal-and-task-lifecycle#5]]).
+`failed → ready` move (`goal-and-task-lifecycle`, "Retry of a failed task").
 
 #### Scenario: A due retry
 - **WHEN** the time of the retry comes
@@ -1402,7 +1407,7 @@ count.
 
 ### Requirement: Dependents during a retry
 While a retry is scheduled, a task that depends on the failed one SHALL wait and
-not fail ([[goal-and-task-lifecycle#10]]).
+not fail (`goal-and-task-lifecycle`, "Dependency that waits for a retry").
 
 #### Scenario: A dependent
 - **WHEN** an upstream task has a scheduled retry
@@ -1446,7 +1451,7 @@ The exhausted flag of the failed session SHALL be cleared with the failure.
 - **THEN** the session has no `exhausted` flag
 
 ### Requirement: Start of a moved task
-A task that moved here ([[hosts#135]]) SHALL start once, at its next
+A task that moved here (`hosts`, "Move route") SHALL start once, at its next
 `ready → in_progress` move, on its start column: the column that it was in on
 its old host, or the start column that it still waited on there.
 
@@ -1487,7 +1492,7 @@ A later start or retry of a moved task SHALL keep the usual rules.
 - **THEN** it follows the usual rules
 
 ### Requirement: No watchdog for an explainer
-No watchdog SHALL act on an `explainer` session ([[explanations]]): no relaunch,
+No watchdog SHALL act on an `explainer` session (`explanations`): no relaunch,
 no automatic switch and no quiet clock. The scheduler acts on its end alone.
 
 #### Scenario: A silent explainer
@@ -1584,11 +1589,11 @@ A host with no load sample SHALL pace nothing.
 - **THEN** starts are not paced
 
 ### Requirement: Agents at work
-A host has a limit on its agents at work ([[hosts#147]]). An agent SHALL be at
-work while its session starts or owes a turn. An agent with an open question
-owes its turn, so it counts. An idle agent does not count, and neither does a
-revived agent that has no turn yet. Only the agent of a column, a reviewer and a
-keeper count.
+A host has a limit on its agents at work (`hosts`, "Agent limit of a host"). An
+agent SHALL be at work while its session starts or owes a turn. An agent with an
+open question owes its turn, so it counts. An idle agent does not count, and
+neither does a revived agent that has no turn yet. Only the agent of a column, a
+reviewer and a keeper count.
 
 #### Scenario: An agent with a question
 - **WHEN** an agent waits on its open question
@@ -1717,7 +1722,7 @@ periodic tick.
 
 ### Requirement: Queue of an ended task
 A full pass SHALL queue an ended task without a local goal only while it has
-work left: a live session, or a cleanup ([[workflows]]) that the daemon has not
+work left: a live session, or a cleanup (`workflows`) that the daemon has not
 recorded as complete. So a pass after that cleanup starts no `git` process and
 reads no task list for the task.
 
@@ -1828,8 +1833,8 @@ removal.
 
 ### Requirement: Removal of a cleanup record
 A new status, a new worktree or a new or revived session SHALL remove the record
-of the cleanup. An explainer session ([[explanations]]) does not, since it
-leaves nothing to clean.
+of the cleanup. An explainer session (`explanations`) does not, since it leaves
+nothing to clean.
 
 #### Scenario: A revived session
 - **WHEN** a session of a cleaned task is revived
