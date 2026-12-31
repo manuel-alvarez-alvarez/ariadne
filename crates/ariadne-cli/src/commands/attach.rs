@@ -4,12 +4,15 @@
 //! session of the wanted seat (the current column's agent for tasks, the
 //! orchestrator for goals). With no live session for it, attach revives the most recent
 //! matching session (`POST /v1/sessions/{id}/resume`) and attaches to the
-//! fresh agent that resumes the same conversation.
+//! fresh agent that resumes the same conversation. An agent that attach
+//! itself revived goes with its console: when the console closes with no
+//! turn running, attach ends the session again ([`end_revived`]).
 
 use anyhow::{Result, bail};
 
 use ariadne_api::sessions::{SessionDto, SessionEntryDto, SessionPageDto, SessionPageQuery};
 use ariadne_api::tasks::TaskDto;
+use ariadne_api::trajectory::TrajectoryQuery;
 use ariadne_client::{Client, ClientError};
 use ariadne_core::Seat;
 use ariadne_core::models::agent_of;
@@ -156,9 +159,10 @@ async fn revive(client: &Client, id: &str, seat: Option<Seat>) -> Result<Session
 /// Attach to one specific session: its console when it is live, else revive
 /// it first.
 async fn attach_session(client: &Client, session: SessionDto) -> Result<()> {
-    let session = if session.status.is_live() {
-        session
-    } else {
+    if session.status.is_live() {
+        return attach_to(client, &session).await;
+    }
+    let session: SessionDto = {
         eprintln!(
             "{}",
             hint(&format!(
@@ -171,7 +175,7 @@ async fn attach_session(client: &Client, session: SessionDto) -> Result<()> {
             .post_empty(&format!("/v1/sessions/{}/resume", session.id))
             .await?
     };
-    attach_to(client, &session).await
+    attach_to_revived(client, &session).await
 }
 
 /// The columns of the task's workflow: those it ran with, else its goal's,
@@ -242,11 +246,13 @@ pub(crate) async fn attach(client: &Client, id: &str, seat: Option<Seat>) -> Res
 }
 
 async fn attach_seat(client: &Client, id: &str, seat: Option<Seat>) -> Result<()> {
-    let session = match resolve_live(client, id, seat).await {
-        Ok(session) => session,
-        Err(_) => revive(client, id, seat).await?,
-    };
-    attach_to(client, &session).await
+    match resolve_live(client, id, seat).await {
+        Ok(session) => attach_to(client, &session).await,
+        Err(_) => {
+            let session = revive(client, id, seat).await?;
+            attach_to_revived(client, &session).await
+        }
+    }
 }
 
 /// `ariadne attach <id>`: session, task or goal id.
@@ -278,6 +284,65 @@ async fn attach_to(client: &Client, session: &SessionDto) -> Result<()> {
         ))
     );
     crate::commands::console::attach(client, &session.id).await
+}
+
+/// Attach to a session this command revived, and end it again when the
+/// console closes. The console's own outcome is what the command answers
+/// with: a session that could not be ended is a hint, never the error.
+async fn attach_to_revived(client: &Client, session: &SessionDto) -> Result<()> {
+    let outcome = attach_to(client, session).await;
+    let said = match end_revived(client, &session.id).await {
+        Ok(Some(Left::Ended)) => format!(
+            "session {} was revived for this console, so it has ended with it — \
+             attach again to revive it",
+            session.id
+        ),
+        Ok(Some(Left::AtWork)) => format!(
+            "session {} was revived for this console and still runs a turn — it keeps running \
+             (end it with: ariadne session kill {})",
+            session.id, session.id
+        ),
+        Ok(None) => return outcome,
+        Err(e) => format!(
+            "session {} was revived for this console and could not be ended: {e} \
+             (end it with: ariadne session kill {})",
+            session.id, session.id
+        ),
+    };
+    eprintln!("{}", hint(&said));
+    outcome
+}
+
+/// How [`end_revived`] left a session that was still live.
+#[derive(Debug, PartialEq, Eq)]
+enum Left {
+    /// Nothing was running in it, so its agent was killed.
+    Ended,
+    /// A turn runs, or a message waits behind one: the work was asked for
+    /// through the console, and closing the console does not cancel it.
+    AtWork,
+}
+
+/// End a session that attach revived, once its console has closed: the agent
+/// was started for the console alone, so nothing else ends it, and it would
+/// stay listed as running for as long as its process lives. `None` when the
+/// session has already ended by itself.
+async fn end_revived(client: &Client, session_id: &str) -> Result<Option<Left>> {
+    let query = TrajectoryQuery {
+        limit: Some(1),
+        ..Default::default()
+    };
+    let state = client.trajectory(session_id, &query).await?.session;
+    if !state.status.is_live() {
+        return Ok(None);
+    }
+    if state.running_turn_id.is_some() || !state.queued.is_empty() {
+        return Ok(Some(Left::AtWork));
+    }
+    let _: SessionDto = client
+        .post_empty(&format!("/v1/sessions/{session_id}/kill"))
+        .await?;
+    Ok(Some(Left::Ended))
 }
 
 #[cfg(test)]
@@ -542,5 +607,72 @@ mod tests {
 
         assert_eq!(resumed.id, "newest");
         assert_eq!(resumed_id.lock().unwrap().as_deref(), Some("newest"));
+    }
+
+    /// A session that attach revived ends with its console: killed when no
+    /// turn runs, left alone while a turn runs or a message waits behind
+    /// one, and not touched when it has already ended by itself.
+    #[tokio::test]
+    async fn a_revived_session_ends_with_its_console_unless_it_is_at_work() {
+        use std::sync::{Arc, Mutex};
+
+        use axum::extract::{Path, State};
+        use axum::routing::{get, post};
+        use axum::{Json, Router};
+        use serde_json::{Value, json};
+
+        #[derive(Clone)]
+        struct Api {
+            killed: Arc<Mutex<Vec<String>>>,
+        }
+
+        /// The session id is the state the daemon answers with.
+        async fn trajectory(Path(id): Path<String>) -> Json<Value> {
+            let (status, turn, queued) = match id.as_str() {
+                "idle" => ("running", Value::Null, json!([])),
+                "turn" => ("running", json!("t1"), json!([])),
+                "queued" => ("idle", Value::Null, json!([{"id": "q1", "text": "next"}])),
+                _ => ("exited", Value::Null, json!([])),
+            };
+            Json(json!({
+                "rev": 1,
+                "session": {
+                    "status": status, "attention_reason": null, "running_turn_id": turn,
+                    "title": null, "mode": null, "config_options": [], "queued": queued,
+                    "context": null,
+                    "usage": {"input_tokens": 0, "cached_input_tokens": 0, "output_tokens": 0},
+                    "cost": null, "commands": []
+                },
+                "turns": [], "has_older": false, "subagents": [], "plans": []
+            }))
+        }
+
+        async fn kill(State(api): State<Api>, Path(id): Path<String>) -> Json<SessionDto> {
+            api.killed.lock().unwrap().push(id.clone());
+            Json(session(&id, "01GOAL", None))
+        }
+
+        let api = Api {
+            killed: Arc::new(Mutex::new(Vec::new())),
+        };
+        let app = Router::new()
+            .route("/v1/sessions/{id}/trajectory", get(trajectory))
+            .route("/v1/sessions/{id}/kill", post(kill))
+            .with_state(api.clone());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let client = Client::tcp(format!("http://{address}"));
+
+        for (id, left) in [
+            ("idle", Some(Left::Ended)),
+            ("turn", Some(Left::AtWork)),
+            ("queued", Some(Left::AtWork)),
+            ("exited", None),
+        ] {
+            assert_eq!(end_revived(&client, id).await.unwrap(), left, "{id}");
+        }
+        assert_eq!(*api.killed.lock().unwrap(), ["idle"]);
+        server.abort();
     }
 }

@@ -111,6 +111,11 @@ task id or a goal id from the table above. A session that has ended is
 revived first, and then its console opens. Leave the console with Ctrl-C
 twice or Ctrl-D.
 
+A session that `ariadne attach` revived ends again when you leave its
+console, unless a turn is still running or a message waits behind one. To
+keep an ended session alive with no console, revive it with
+`ariadne session resume <session-id>`.
+
 ```sh
 ariadne attach <goal-id>                 # the orchestrator
 ariadne attach <task-id>                 # the agent of the task's current column
@@ -408,7 +413,7 @@ cursor.
 | Tab | Gives the keys to the transcript; while the slash-command list is open, completes the pick; in a form, goes to the next question |
 | Escape | Cancels the running turn; in a form, declines the question; in a subagent tab, goes back to `main` |
 | Ctrl-X | In a subagent tab, cancels that subagent while it runs and permits cancel; the turn of the session keeps running |
-| Ctrl-C twice, Ctrl-D | Leaves the console; the session keeps running, and the console says how to attach again |
+| Ctrl-C twice, Ctrl-D | Leaves the console; the session keeps running, and the console says how to attach again. A session that the attach revived ends, unless a turn is running |
 
 Pasting puts the text into the input box where the cursor is, line breaks
 and all; nothing is sent until you press Enter. Wide characters and emoji
