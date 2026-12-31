@@ -804,6 +804,62 @@ PYTHON
         [ "$(cat "$TEST_ROOT/wt/.claude/skills/mine/SKILL.md")" = mine ]
         assert_clean_worktree
         ;;
+    tools-linked)
+        # A tracked link in the way: nothing is written through it.
+        for link in .agents .claude; do
+            setup_tools_repo
+            mkdir -p "$TEST_ROOT/repo/shared/skills/openspec-explore"
+            printf 'committed\n' > "$TEST_ROOT/repo/shared/skills/openspec-explore/SKILL.md"
+            ln -s shared "$TEST_ROOT/repo/$link"
+            git -C "$TEST_ROOT/repo" add shared "$link"
+            git -C "$TEST_ROOT/repo" commit -q -m "chore: track a link"
+            add_worktree
+            grep -Fx 'OpenSpec tool files not generated. Run by hand: scripts/openspec-tools.sh' \
+                "$TEST_ROOT/output"
+            [ "$(cat "$TEST_ROOT/wt/shared/skills/openspec-explore/SKILL.md")" = committed ]
+            assert_clean_worktree
+            if "$TEST_ROOT/wt/scripts/openspec-tools.sh" > "$TEST_ROOT/output" 2>&1; then false; fi
+            grep -F "$link is a link" "$TEST_ROOT/output"
+            rm -rf "$TEST_ROOT/repo" "$TEST_ROOT/wt"
+        done
+        ;;
+    tools-foreign)
+        # A skill that no generation wrote stays, such as a link of Ariadne.
+        setup_tools_repo
+        export TEST_INIT_FAIL=1
+        add_worktree
+        unset TEST_INIT_FAIL
+        mkdir -p "$TEST_ROOT/ariadne/openspec-explore" "$TEST_ROOT/wt/.agents/skills"
+        printf 'ariadne\n' > "$TEST_ROOT/ariadne/openspec-explore/SKILL.md"
+        ln -s "$TEST_ROOT/ariadne/openspec-explore" "$TEST_ROOT/wt/.agents/skills/openspec-explore"
+        "$TEST_ROOT/wt/scripts/openspec-tools.sh" > "$TEST_ROOT/output" 2>&1
+        grep -F 'kept .agents/skills/openspec-explore' "$TEST_ROOT/output"
+        "$TEST_ROOT/wt/scripts/openspec-tools.sh" > "$TEST_ROOT/output" 2>&1
+        [ -L "$TEST_ROOT/wt/.agents/skills/openspec-explore" ]
+        [ "$(cat "$TEST_ROOT/wt/.agents/skills/openspec-explore/SKILL.md")" = ariadne ]
+        [ -L "$TEST_ROOT/wt/.claude/skills/openspec-explore" ]
+        checkout_again
+        [ "$(generation_count)" = 0 ]
+        ;;
+    tools-deadline)
+        # A generation that hangs is stopped, with every process under it.
+        setup_tools_repo
+        export TEST_INIT_HOLD=1 OPENSPEC_TOOLS_TIMEOUT=2
+        SECONDS=0
+        add_worktree
+        [ "$SECONDS" -lt 15 ]
+        [ "$(cat "$TEST_ROOT/output")" = 'OpenSpec tool files not generated. Run by hand: scripts/openspec-tools.sh' ]
+        held="$(cat "$TEST_ROOT/held")"
+        for _ in $(seq 50); do
+            kill -0 "$held" 2>/dev/null || break
+            sleep 0.1
+        done
+        if kill -0 "$held" 2>/dev/null; then
+            kill "$held"
+            false
+        fi
+        assert_clean_worktree
+        ;;
     *) exit 2 ;;
 esac
 printf 'PASS: %s\n' "$test_case"

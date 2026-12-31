@@ -43,7 +43,8 @@ in the root [`AGENTS.md`](../AGENTS.md).
   validates the working copy.
 - `openspec-tools.sh` — writes the OpenSpec skills of Claude, Codex and
   Antigravity into the checkout through `openspec.sh`. `.githooks/post-checkout`
-  runs it with `--if-stale`; run it by hand with no argument. It generates into
+  runs it with `--if-stale` under a 30 s deadline; run it by hand with no
+  argument. It replaces only what it wrote before, and writes through no link. It generates into
   a temporary project and moves only the skills, so the CLI changes no tracked
   file and writes nothing to the home folder. The version and the paths of the
   last generation are in the file `openspec-tools` of the git directory of the
@@ -162,7 +163,9 @@ in the root [`AGENTS.md`](../AGENTS.md).
   hook gets nothing), `tools-current` (current files start no generation; a
   lost file or a new pin does), `tools-fail` (a failed generation prints one
   line and the checkout succeeds), `tools-tracked` (a tracked skill and a skill
-  of another name stay as they are).
+  of another name stay as they are), `tools-linked` (a tracked `.agents` or
+  `.claude` link gets no write), `tools-foreign` (a skill that no generation
+  wrote stays), `tools-deadline` (a hung generation and its children stop).
 - `tests/githooks-command.sh` — the stand-in for `cargo`, `npm`, `npx` and
   `shellcheck` the githooks boundary tests put on `PATH`, and for
   `scripts/check-unused-rust` in their repository copy: it logs its own
@@ -170,7 +173,8 @@ in the root [`AGENTS.md`](../AGENTS.md).
   `TEST_GIT_PROBE=1`, its cargo clippy and nextest calls use Git in a
   separate repository to prove the hooks clear Git routing variables.
   An `npx … init … PROJECT` call writes the skill layout of the OpenSpec CLI
-  into `PROJECT`: `TEST_SKILL` names the skill, and `TEST_INIT_FAIL=1` fails it.
+  into `PROJECT`: `TEST_SKILL` names the skill, and `TEST_INIT_FAIL=1` fails it, and
+  `TEST_INIT_HOLD=1` makes it hang on a child.
   `TEST_SIGNAL=LINE=FILE` makes the command `LINE` create `FILE`,
   `TEST_AWAIT=LINE=FILE` makes it wait up to 20 s for `FILE` and fail
   without it, and `TEST_HOLD=LINE` makes it write its pid to

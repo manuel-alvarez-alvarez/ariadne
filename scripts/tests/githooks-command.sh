@@ -17,6 +17,13 @@ fi
 # PROJECT. TEST_SKILL names the one skill, and TEST_INIT_FAIL fails the call.
 if [ "$tool" = npx ] && [ "${3:-}" = init ]; then
     printf '%s\n' "${OPENSPEC_TELEMETRY:-unset}" >> "$TEST_ROOT/telemetry"
+    # TEST_INIT_HOLD=1: the call starts a child and waits on it, as npm does on
+    # a registry that does not answer. The child's pid goes to $TEST_ROOT/held.
+    if [ "${TEST_INIT_HOLD:-}" = 1 ]; then
+        sleep 30 &
+        printf '%s\n' "$!" > "$TEST_ROOT/held"
+        wait
+    fi
     if [ "${TEST_INIT_FAIL:-}" = 1 ]; then
         printf 'npx: stand-in failure\nsecond line\n' >&2
         exit 1
