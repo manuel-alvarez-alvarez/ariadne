@@ -2,6 +2,7 @@
 # Generate the OpenSpec tool files of a checkout that lacks them, so a new
 # worktree has them with no other command. A checkout never fails for them.
 # Run by hand: scripts/openspec-tools.sh
+[ "${3:-1}" = 1 ] || exit 0
 # git gives a hook its own repository variables: drop them.
 while IFS= read -r git_var; do
     unset "$git_var"

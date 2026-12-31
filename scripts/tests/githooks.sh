@@ -921,6 +921,17 @@ PYTHON
         fi
         assert_clean_worktree
         ;;
+    tools-file-checkout)
+        # A checkout of one file is no new checkout: nothing runs.
+        setup_tools_repo
+        export TEST_INIT_FAIL=1
+        add_worktree
+        printf 'change\n' >> "$TEST_ROOT/wt/docs/seeded.md"
+        rm -f "$TEST_ROOT/commands"
+        git -C "$TEST_ROOT/wt" checkout -- docs/seeded.md > "$TEST_ROOT/output" 2>&1
+        [ "$(generation_count)" = 0 ]
+        [ ! -s "$TEST_ROOT/output" ]
+        ;;
     tools-deadline)
         # A generation that hangs is stopped, with every process under it.
         setup_tools_repo
