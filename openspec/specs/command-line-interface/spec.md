@@ -1069,6 +1069,50 @@ In the line protocol, a number SHALL answer the permission that waits.
 - **WHEN** a user runs `session send` with an id and a text
 - **THEN** the text goes to the console input of the session
 
+### Requirement: End of a session that attach revived
+A session that `attach` itself revived SHALL end with its console: when the console
+closes, by leaving it or by SIGHUP or SIGTERM on Unix (console close on Windows),
+`attach` reads the state of the session and kills it (`POST /v1/sessions/{id}/kill`)
+when no turn runs and no message waits behind one.
+
+#### Scenario: A closed console
+- **WHEN** the console of a revived session closes with no turn running, on a
+  terminal or on a piped stdin
+- **THEN** the session is killed
+
+#### Scenario: A signal
+- **WHEN** the console gets SIGHUP or SIGTERM, or its terminal closes
+- **THEN** the revived session with no turn running is killed
+
+### Requirement: Revived session at work
+With a turn running or a message waiting, `attach` SHALL leave the revived session
+alone, and say how to kill it.
+
+#### Scenario: A running turn
+- **WHEN** the console closes while a turn runs or a message waits
+- **THEN** the session stays
+
+#### Scenario: A session that ended by itself
+- **WHEN** the revived session has already ended
+- **THEN** `attach` leaves it alone
+
+### Requirement: Second console of a revived session
+`attach` SHALL NOT check whether another console is open on the revived session, so
+the reviving console ends it between turns even if a second console later attached.
+
+#### Scenario: Two consoles
+- **GIVEN** a second console attached to a revived session
+- **WHEN** the reviving console closes between turns
+- **THEN** the session ends
+
+### Requirement: Sessions that attach does not end
+A session that was live before the attach, and one revived by `session resume`, SHALL
+never be ended this way.
+
+#### Scenario: A live session
+- **WHEN** the console of a session that was already live closes
+- **THEN** the session stays
+
 ### Requirement: Typed turns in the logs
 `session logs` and `task logs` SHALL print the typed turns of the trajectory
 routes ([[trajectory#41]], [[trajectory#42]], [[trajectory#43]],
