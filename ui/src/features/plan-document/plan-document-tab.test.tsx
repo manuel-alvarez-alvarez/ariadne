@@ -341,3 +341,38 @@ it("shows the approved record in place of an open draft with no edit", async () 
   expect(screen.getByRole("heading", { name: "Plan: Ship it" })).toBeTruthy()
   expect(screen.queryByRole("textbox", { name: "Plan document" })).toBeNull()
 })
+
+it.each([
+  [
+    "a refused",
+    () => Promise.resolve(errorResponse(409, "conflict", "the model is off")),
+    "Approve",
+  ],
+  ["a pending", () => new Promise<Response>(() => {}), "Approving…"],
+] as const)("keeps %s approval of one goal out of the tab of another", async (_, answer, shown) => {
+  const other = "goal-2"
+  const document = aPlanDocument({ text: TEXT })
+  daemonFetch.mockImplementation((input) => {
+    const request = input as Request
+    if (request.method === "POST") return answer()
+    const plan = new URL(request.url).pathname.endsWith("/plan")
+    return Promise.resolve(jsonResponse(plan ? document : aGoal({ status: "planning" })))
+  })
+  const { queryClient, rerender } = show(document)
+  press("Approve")
+  await waitFor(() => expect(button(shown)).toBeTruthy())
+  if (shown === "Approve") await screen.findByRole("alert")
+
+  queryClient.setQueryData(
+    qk.goals.detail("local", other),
+    aGoal({ id: other, status: "planning" }),
+  )
+  queryClient.setQueryData(
+    qk.goals.plan("local", other),
+    aPlanDocument({ goal_id: other, text: TEXT }),
+  )
+  rerender(<PlanDocumentTab host="local" goalId={other} />)
+
+  expect(screen.queryByRole("alert")).toBeNull()
+  expect(button("Approve").disabled).toBe(false)
+})

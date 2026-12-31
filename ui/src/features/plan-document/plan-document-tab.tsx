@@ -47,6 +47,11 @@ const LANGUAGE = [markdown(), EditorView.lineWrapping]
 const AUTHORS = { user: "You", orchestrator: "Orchestrator" } as const
 
 export function PlanDocumentTab({ host, goalId }: { host: Host; goalId: string }) {
+  // The tab of another goal is another tab: it takes no approval state over.
+  return <GoalPlan key={draftKey(host, goalId)} host={host} goalId={goalId} />
+}
+
+function GoalPlan({ host, goalId }: { host: Host; goalId: string }) {
   const read = useQuery(planDocumentQueryOptions(host, goalId))
   const goal = useQuery(goalQueryOptions(host, goalId))
   const approval = useApprovePlanDocument(host, goalId)
@@ -76,9 +81,7 @@ export function PlanDocumentTab({ host, goalId }: { host: Host; goalId: string }
   const editable = goal.data?.status === "planning" && document.approved_revision == null
   if (draft && !spent) {
     return (
-      // A draft of another goal is another editor.
       <PlanDocumentEditor
-        key={key}
         host={host}
         document={document}
         draft={draft}

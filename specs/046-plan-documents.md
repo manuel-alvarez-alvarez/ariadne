@@ -207,7 +207,8 @@ Brief: <text>
     each task beside its key. With no live orchestrator, the news waits for the next one.
 55. The Plan tab has an Approve button while the goal is in planning, also in edit mode.
     It approves the revision on screen. It is off while the tab holds an unsaved draft,
-    and while the revision has problems. A refusal shows its reason.
+    and while the revision has problems. A refusal shows its reason. The tab of one goal
+    shows nothing of the approval of another.
 56. After the approval the tab shows the approved revision, marked Approved, with no
     Edit and no Approve. An open draft with no edit closes. One with edits stays
     readable until the user discards it (rule 43).
@@ -328,7 +329,8 @@ Brief: <text>
   `ui/src/features/plan-document/plan-document-tab.test.tsx::approves the revision on screen, and then shows it as a record`,
   `ui/src/features/plan-document/plan-document-tab.test.tsx::takes no approval of a revision with problems`,
   `ui/src/features/plan-document/plan-document-tab.test.tsx::takes no approval while the tab holds an unsaved draft`,
-  `ui/src/features/plan-document/plan-document-tab.test.tsx::says why the daemon refused an approval, until a new revision comes`.
+  `ui/src/features/plan-document/plan-document-tab.test.tsx::says why the daemon refused an approval, until a new revision comes`,
+  `ui/src/features/plan-document/plan-document-tab.test.tsx::keeps %s approval of one goal out of the tab of another`.
 - The approved revision is a record, and a draft with edits stays readable (rule 56):
   `ui/src/features/plan-document/plan-document-tab.test.tsx::takes no edit once the goal has left planning, and keeps a draft readable`,
   `ui/src/features/plan-document/plan-document-tab.test.tsx::approves the revision on screen, and then shows it as a record`,
