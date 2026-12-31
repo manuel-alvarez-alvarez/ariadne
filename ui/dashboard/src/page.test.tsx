@@ -2,7 +2,7 @@
 
 /**
  * `Page`'s own lifecycle, with Perses's heavy pieces stubbed out: real
- * `ViewDashboard` is too heavy for jsdom (rule 5), so this mocks it with a
+ * `ViewDashboard` is too heavy for jsdom, so this mocks it with a
  * component that only records how many times it mounted and what document it
  * was given — enough to prove the two claims below without ever drawing a
  * real chart.

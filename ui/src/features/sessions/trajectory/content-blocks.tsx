@@ -2,7 +2,7 @@
  * The content blocks of a message or of a call that are not text. An image
  * shows inline. An audio block, a resource and a resource link show as a
  * labelled row with a link. A block with bytes carries a `blob` path of the
- * daemon (040), which the host's address makes whole. The packaged app's
+ * daemon (trajectory), which the host's address makes whole. The packaged app's
  * policy loads no image from there, so it reads the bytes into a `blob:` URL.
  */
 

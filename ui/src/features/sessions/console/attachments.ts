@@ -1,5 +1,5 @@
 /**
- * What the composer attaches to a message (015, rule 22j): the images the
+ * What the composer attaches to a message (desktop-app, "Attachments of a message"): the images the
  * user pasted, dropped or chose, and the paths an `@` completion picked.
  */
 

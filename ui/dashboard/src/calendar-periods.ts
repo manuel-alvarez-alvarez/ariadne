@@ -1,5 +1,6 @@
 /**
- * The bars over time (036, rule 17): one for each local calendar period, the
+ * The bars over time (dashboards, "Bar of each calendar period"): one for each local calendar
+ * period, the
  * one that is not complete included.
  *
  * The Prometheus query plugin asks one range query, with one window and one

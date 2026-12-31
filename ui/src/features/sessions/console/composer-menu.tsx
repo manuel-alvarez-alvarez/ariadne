@@ -1,6 +1,7 @@
 /**
  * The plus menu beside the composer: Attach image, the mode and the config
- * options of the session (015, rule 136), its actions (Switch agent/model,
+ * options of the session (desktop-app, "Mode and options in the plus menu"), its actions (Switch
+ * agent/model,
  * Resume once it has ended, and Copy loaded transcript), and the agent's slash
  * commands, all searchable. An option opens its values in place of the list.
  *

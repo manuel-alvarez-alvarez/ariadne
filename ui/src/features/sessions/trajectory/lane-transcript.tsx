@@ -1,5 +1,6 @@
 /**
- * The tab of a subagent in the transcript region (008, rule 53): its task,
+ * The tab of a subagent in the transcript region (sessions-terminals-and-logs,
+ * "Strip of subagent links"): its task,
  * then its turns with the blocks of the main transcript. The tab keeps its
  * own place under a transcript key of its own (`transcript-box.tsx`). A turn
  * of the lane with no segments reads its steps when the reader opens it, and
@@ -241,7 +242,7 @@ function LaneTranscript({
  * A turn of a subagent's lane, as the tab draws it. The route answers
  * `?subagent=<id>` with the header of the main turn, its lane, prompt, answer,
  * attention, notices and activity, around the steps, the segments and the
- * shown steps of the lane (040). The tab draws the lane: the header takes the
+ * shown steps of the lane (trajectory). The tab draws the lane: the header takes the
  * lane, and keeps nothing of main but the time and the state of the turn.
  */
 function laneTurn(turn: TurnDto, lane: string, live: StepDto[]): TurnDto {

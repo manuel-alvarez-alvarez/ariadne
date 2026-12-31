@@ -3,7 +3,7 @@
  * on the row opens under it. The same action closes it.
  *
  * The detail draws by the kind of the step. A tool call reads its typed
- * detail from `GET /v1/sessions/{id}/trajectory/items/{item_id}` (040), again
+ * detail from `GET /v1/sessions/{id}/trajectory/items/{item_id}` (trajectory), again
  * at each new `detail_rev`, so an open step of a running call shows new
  * progress:
  *
@@ -14,8 +14,8 @@
  * - a search and a fetch show the query or the URL, and the result;
  * - any other call shows its content blocks.
  *
- * A subagent step is one summary row that opens the subagent's tab (008,
- * rule 53). Its row has a cancel control where the agent permits it.
+ * A subagent step is one summary row that opens the subagent's tab (sessions-terminals-and-logs,
+ * "Strip of subagent links"). Its row has a cancel control where the agent permits it.
  *
  * The controls come first and the content second, so they are in reach with
  * no scroll through a long text. Each code section has one frame and its own
@@ -345,7 +345,10 @@ function Section({
   code: string
   language?: string
   firstLine?: number
-  /** Hide untrusted markers and highlight what they enclose (rule 114). */
+  /**
+   * Hide untrusted markers and highlight what they enclose (desktop-app,
+   * "Highlight of untrusted prose").
+   */
   marked?: boolean
   /** Show a part of a long text and a control for the rest. */
   fold: boolean
@@ -369,7 +372,11 @@ function Section({
   )
 }
 
-/** The lines a folded text keeps: an output keeps its last 12, the rest their first 24 (008, rule 51). */
+/**
+ * The lines a folded text keeps: an output keeps its last 12, the rest their first 24
+ * (sessions-terminals-and-logs, "Kept lines of a folded output",
+ * "Kept lines of a folded diff, file or JSON").
+ */
 const KEEP_END_LINES = 12
 const KEEP_START_LINES = 24
 
@@ -454,7 +461,8 @@ function DiffFileView({ file, fold }: { file: DiffFileDetail; fold: boolean }) {
         </Button>
       </div>
       <div className="@container">
-        {/* A narrow pane shows the current diff; a wide one shows both sides (015, rule 127). */}
+        {/* A narrow pane shows the current diff; a wide one shows both sides (desktop-app,
+            "Edit in two columns on a wide pane"). */}
         <div className="@3xl:hidden">
           <DiffEditor file={parsed} wrap />
         </div>
@@ -567,7 +575,8 @@ function PlainBody({
 
 /**
  * The body of a compaction: its error, else its summary as Markdown with its
- * other blocks (spec 015 rule 135). Nothing when it has neither, as before.
+ * other blocks (desktop-app, "Summary of a finished compaction"). Nothing when it has neither, as
+ * before.
  */
 function CompactionBody({ host, step, fold }: { host: Host; step: CompactionStep; fold: boolean }) {
   if (step.error) return <MarkdownSection name="error" text={step.error} fold={fold} />
@@ -584,7 +593,8 @@ function CompactionBody({ host, step, fold }: { host: Host; step: CompactionStep
 
 /**
  * The line of a finished compaction with a summary. The line keeps its text,
- * and `aria-expanded` opens the summary under it (spec 015 rule 135).
+ * and `aria-expanded` opens the summary under it (desktop-app,
+ * "Line of a compaction with a summary").
  */
 export function SummaryLine({ host, step }: { host: Host; step: CompactionStep }) {
   const [open, toggle] = useRowFold(detailFoldId(step.id))

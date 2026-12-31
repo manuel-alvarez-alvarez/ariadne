@@ -1,5 +1,8 @@
 /**
- * The follow of the transcript (spec 015, rules 96a to 96d and 96f): what
+ * The follow of the transcript (desktop-app, "One writer
+ * of the transcript scroll offset", "Scroll up that stops the follow", "Causes that
+ * stop the follow", "Causes that resume the follow", "Send of a prompt moves the view
+ * to the end"): what
  * keeps it, what stops it, and what starts it again. Proven with real layout
  * in Chromium and WebKit, with real wheel, key and mouse input
  * (`@/test/browser-console`).

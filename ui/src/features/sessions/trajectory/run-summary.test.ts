@@ -1,4 +1,7 @@
-/** What a run did, in the words of the terminal console's run handle (008, rule 42). */
+/**
+ * What a run did, in the words of the terminal console's run handle (sessions-terminals-and-logs,
+ * "Content of a run handle").
+ */
 
 import { expect, it } from "vitest"
 

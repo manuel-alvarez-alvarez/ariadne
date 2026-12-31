@@ -1,7 +1,7 @@
 /**
  * The Forge screen: what the forge integration (GitHub today) of an enabled
  * repository reads, in two tabs — the pull requests that ask for the user's
- * review (029) and the open issues a goal can start from (028).
+ * review (reviewing-a-request) and the open issues a goal can start from (issues-and-goals).
  *
  * One sidebar entry at the level of Goals or Repositories, rather than two:
  * neither list is Ariadne's own work, and both come from the same forge. Each

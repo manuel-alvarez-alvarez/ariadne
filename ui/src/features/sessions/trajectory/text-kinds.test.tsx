@@ -1,6 +1,9 @@
 // @vitest-environment jsdom
 
-/** The text of the steps that carry it whole, drawn by its kind (spec 015 rule 118). */
+/**
+ * The text of the steps that carry it whole, drawn by its kind (desktop-app,
+ * "JSON text in the console").
+ */
 
 import { fireEvent, screen, waitFor } from "@testing-library/react"
 import { expect, it } from "vitest"

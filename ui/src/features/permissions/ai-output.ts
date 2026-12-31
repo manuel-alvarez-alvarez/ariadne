@@ -1,7 +1,8 @@
 /**
  * Facts the AI permission model's decision carries, in the one shape the test
- * endpoint's response and a learned row's `output` both use (022, rules 27
- * and 28): a label, a danger, both thresholds, the allow and deny
+ * endpoint's response and a learned row's `output` both use (the-ai-permission-mode,
+ * "Test route of the model", "Facts of an AI decision"): a label, a danger, both thresholds, the
+ * allow and deny
  * probabilities, the cap that held, and the risk tags. Shared so the test
  * dialog, the Learned tab's row and its detail panel read the same fields the
  * same way.
@@ -20,8 +21,9 @@ export const AI_LABEL_TONE: Record<AiLabel, string> = {
 const LABELS: readonly AiLabel[] = ["allow", "ask", "deny"]
 
 /**
- * The allow and deny probabilities out of the model's `probabilities` object (022,
- * rule 27): key `"0"` is the allow probability, and the highest key is the
+ * The allow and deny probabilities out of the model's `probabilities` object
+ * (the-ai-permission-mode,
+ * "Facts of an AI decision"): key `"0"` is the allow probability, and the highest key is the
  * deny probability — the same pair `ai_permission_metrics` formats on the
  * daemon (`crates/ariadne-api/src/permissions.rs`).
  */

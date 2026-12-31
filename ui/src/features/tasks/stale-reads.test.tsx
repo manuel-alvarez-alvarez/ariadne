@@ -2,7 +2,7 @@
 
 /**
  * A refresh that fails with content cached keeps that content, empty lists
- * included, under one retryable "Could not refresh" warning (spec 015).
+ * included, under one retryable "Could not refresh" warning (desktop-app).
  */
 
 import { screen, waitFor } from "@testing-library/react"

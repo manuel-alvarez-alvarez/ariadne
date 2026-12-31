@@ -129,7 +129,8 @@ const STATE_LOOKS: Record<StateWord, { icon: LucideIcon; tone: string; spin?: bo
 }
 
 /**
- * Row 1 of the status rows under the input (008, rule 57): the state icon,
+ * Row 1 of the status rows under the input (sessions-terminals-and-logs,
+ * "Two status rows"): the state icon,
  * the state word, the title of the running tool and the clock of the running
  * turn, then the facts in the order the caller gives. The row is one line. A
  * row too narrow for it cuts the tool with an ellipsis first, and then drops
@@ -328,7 +329,8 @@ const SIDE_GAP_PX = 16
 const USAGE_GAP_PX = 8
 
 /**
- * Row 2 of the status rows (008, rule 57): `left` on the left side, between
+ * Row 2 of the status rows (sessions-terminals-and-logs, "Two status rows"): `left` on the left
+ * side, between
  * ` · `, and `right` against the right edge. A row too narrow for its facts
  * drops them whole, the highest `drop` rank first, until the rest fit. A fact
  * with `without` says its other text once that fact has dropped.

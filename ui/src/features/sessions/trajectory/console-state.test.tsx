@@ -135,9 +135,9 @@ function sizeLog(log: HTMLElement, state: { height: () => number; top: number })
 
 /**
  * The reader scrolls `log` to `top` with the wheel: only the reader's input
- * leaves the follow (spec 015, rule 96b), and a wheel turn makes a move in
- * its own direction the reader's (rule 96c). jsdom moves no box and pins no
- * end, so the reader first turns up to leave the follow, as from the end,
+ * leaves the follow (desktop-app, "Scroll up that stops the follow"), and a wheel turn makes a move
+ * in its own direction the reader's ("Direction of a wheel turn or a scroll key"). jsdom moves no
+ * box and pins no end, so the reader first turns up to leave the follow, as from the end,
  * then turns in the direction of the move, and the test sets the offset.
  */
 function readerScroll(log: HTMLElement, top: number) {
@@ -149,7 +149,7 @@ function readerScroll(log: HTMLElement, top: number) {
 }
 
 /**
- * A turn of a subagent's lane as the route answers `?subagent=<id>` (040):
+ * A turn of a subagent's lane as the route answers `?subagent=<id>` (trajectory):
  * the header of the main turn around one message of the lane, `said`.
  */
 function aLaneTurn(subagentId: string, said: string): TurnDto {
@@ -1211,7 +1211,8 @@ it("shows the warnings and the compaction of a closed turn from its notices, and
   const turn = aTurn()
   const warning = aNote(turn.id, "warning", "Rate limited · retrying")
   const compaction = aCompaction(turn.id)
-  // A closed turn of a snapshot carries no steps (040, rule 13), only its notices.
+  // A closed turn of a snapshot carries no steps (trajectory, "Content of a closed turn"), only its
+  // notices.
   renderConsole(aSnapshot([{ ...turn, steps: [], notices: [warning, compaction] }]))
 
   const drawn = article(turn)

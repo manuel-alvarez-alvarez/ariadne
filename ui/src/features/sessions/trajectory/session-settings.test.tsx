@@ -1,6 +1,9 @@
 // @vitest-environment jsdom
 
-/** The mode and the options in the plus menu of the console (015, rule 136). */
+/**
+ * The mode and the options in the plus menu of the console (desktop-app,
+ * "Mode and options in the plus menu").
+ */
 
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"

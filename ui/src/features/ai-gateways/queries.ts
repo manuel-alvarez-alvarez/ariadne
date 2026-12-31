@@ -1,5 +1,5 @@
 /**
- * The AI gateways (042): the settings daemon's rows, which it pushes to every
+ * The AI gateways (ai-gateways): the settings daemon's rows, which it pushes to every
  * host, and the models each gateway lists now.
  */
 

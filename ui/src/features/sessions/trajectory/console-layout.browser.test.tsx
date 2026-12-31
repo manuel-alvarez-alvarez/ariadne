@@ -1,6 +1,7 @@
 /**
- * The layout of the console with real layout, in Chromium and WebKit (spec
- * 015, rules 89, 89a and 99a): the regions in their order at every width
+ * The layout of the console with real layout, in Chromium and WebKit (desktop-app,
+ * "Console of every session", "One scroll box of the turn console", "Plan line
+ * above the input"): the regions in their order at every width
  * and in a short console, one scroll box with the plan checklist open, and
  * every entry of a long checklist in reach within half of the free height,
  * and an open markdown plan cut at that height with the prose font.

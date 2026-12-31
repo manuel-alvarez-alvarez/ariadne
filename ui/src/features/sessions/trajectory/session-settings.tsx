@@ -1,5 +1,6 @@
 /**
- * The mode and the config options of a session (015, rule 136): what the plus
+ * The mode and the config options of a session (desktop-app, "Mode and options in the plus menu"):
+ * what the plus
  * menu lists to change them (`console/composer-menu.tsx`), and one line under
  * the status rows for each choice the agent has not confirmed. The session state holds the current values and the choices,
  * so a choice from another console shows here too.
@@ -27,7 +28,8 @@ export interface Setting {
 /**
  * The mode of the session first, then each config option that has values. The
  * mode is the option of category `mode` where the agent has one, else its ACP
- * session modes (008, rule 71).
+ * session modes (sessions-terminals-and-logs,
+ * "Picker of modes and options").
  */
 export function settingsOf(session: SessionState): Setting[] {
   const settingOf = (option: ConfigOption): Setting => ({

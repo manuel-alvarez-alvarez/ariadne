@@ -1,5 +1,5 @@
 /**
- * The walkthrough of a change in the worktree browser (044): the card of each
+ * The walkthrough of a change in the worktree browser (explanations): the card of each
  * step, which stands in the diff at the lines the step is about, and why there
  * is none of the head on show. The control of the toolbar, which starts an
  * explanation and moves over its steps, is `explain-control.tsx`.

@@ -1,7 +1,7 @@
 /**
  * What a row of the transcript asks of the console around it: the tabs of the
- * transcript region, where a subagent opens as a tab of its own (008, rule
- * 53).
+ * transcript region, where a subagent opens as a tab of its own (sessions-terminals-and-logs,
+ * "Strip of subagent links").
  */
 
 import { createContext, useContext } from "react"

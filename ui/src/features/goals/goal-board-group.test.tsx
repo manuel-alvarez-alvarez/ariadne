@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 
 /**
- * The `Group` control of the goals board (spec 015, rule 143): the same tasks
+ * The `Group` control of the goals board (desktop-app, "Place of the Group control"): the same
+ * tasks
  * under their goals, in sections by state, or as one flat list.
  */
 

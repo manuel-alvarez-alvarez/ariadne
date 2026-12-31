@@ -2,8 +2,8 @@
 
 /**
  * A pending permission on the Needs attention list: the block shows the oldest
- * one its session waits for and answers it in place (spec 015 rule 59, spec
- * 031 rule 11).
+ * one its session waits for and answers it in place (desktop-app,
+ * "Permission in an attention row"; needs-attention, "Item of a live session").
  */
 
 import { fireEvent, screen, waitFor, within } from "@testing-library/react"

@@ -1,5 +1,5 @@
 /**
- * The pull request a session watches (026), as its title and a link to the
+ * The pull request a session watches (pull-requests), as its title and a link to the
  * forge: what the sessions table and the session panel show where another
  * session shows its goal and its task.
  *

@@ -1,8 +1,8 @@
 /**
- * The plans of the agent in the turn console (040, rule 32).
+ * The plans of the agent in the turn console (trajectory, "Plan of a lane").
  *
- * While a plan has an open entry, one plan line shows above the input (008,
- * rule 54): the count of the done entries, and the current entry. The line
+ * While a plan has an open entry, one plan line shows above the input (sessions-terminals-and-logs,
+ * "Plan line above the input"): the count of the done entries, and the current entry. The line
  * is a disclosure that opens to the checklist: `☑` done, `◐` in progress,
  * `☐` to do. A checklist taller than its room scrolls inside it. A plan with
  * every entry done shows in the turn that last changed it, as the same line,
@@ -10,7 +10,8 @@
  *
  * A `markdown` plan with text shows as the same line, and opens to its text
  * as a Markdown block, rendered as a message is. The block has no scroll box
- * of its own: it is cut at the height the plan line may take (rule 89a). It never closes, so it stays
+ * of its own: it is cut at the height the plan line may take (desktop-app,
+ * "Height of the open plan checklist"). It never closes, so it stays
  * above the input until it is removed or replaced. A removed plan shows
  * nowhere, and nor does a plan with no entries and no text.
  */
@@ -218,7 +219,8 @@ const WHEEL_ROWS = 3
  * fits, the counts sit in the row of the entry, and where none fits under the
  * plan line, that row is the plan line's own. A click on a count or the
  * wheel moves the window, so each entry can show with no scroll box of its
- * own (008, rule 54). In a turn, with no `rows`, each entry shows whole.
+ * own (sessions-terminals-and-logs, "Plan line above the input"). In a turn, with no `rows`, each
+ * entry shows whole.
  */
 function Checklist({
   entries,

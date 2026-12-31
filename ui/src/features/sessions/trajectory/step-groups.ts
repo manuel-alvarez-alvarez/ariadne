@@ -1,6 +1,8 @@
 /**
- * The group rule of the turn console, as the terminal console holds it (008,
- * rule 59): consecutive tool calls of kind `read` or `search` in one turn
+ * The group rule of the turn console, as the terminal console holds it
+ * (sessions-terminals-and-logs,
+ * "Tool step row", "Group of read and search steps"): consecutive tool calls of kind `read` or
+ * `search` in one turn
  * fold into one group. A step of another kind ends the group, and a group of
  * one step is a step.
  */

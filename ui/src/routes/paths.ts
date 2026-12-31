@@ -77,7 +77,7 @@ const SESSIONS_PANEL_PARAMS = { goal: "panel_goal", task: "panel_task" } as cons
 export const paths = {
   /** The Forge screen, which opens on its pull requests tab. */
   forge: () => "/forge",
-  /** The requests that ask for the user's review, Forge's first tab (029). */
+  /** The requests that ask for the user's review, Forge's first tab (reviewing-a-request). */
   pullRequests: () => "/forge/pull-requests",
   pullRequest: (id: string, current = new URLSearchParams(), host: Host = LOCAL_HOST) => {
     const next = withHost(new URLSearchParams(current), host)
@@ -87,7 +87,7 @@ export const paths = {
     next.set("pr", id)
     return `/forge/pull-requests?${next.toString()}`
   },
-  /** The open issues of the enabled repositories, Forge's second tab (028). */
+  /** The open issues of the enabled repositories, Forge's second tab (issues-and-goals). */
   issues: () => "/forge/issues",
   goals: () => "/goals",
   /** The goals board with this goal's panel open, on the goal's host. */

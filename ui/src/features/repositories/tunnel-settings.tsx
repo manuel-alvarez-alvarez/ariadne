@@ -1,5 +1,5 @@
 /**
- * The webhook tunnel, as the settings dialog shows it (027): what it is for,
+ * The webhook tunnel, as the settings dialog shows it (webhooks-and-tunnel): what it is for,
  * the switch that turns it on or off, and the state it is in.
  *
  * Off means every enabled repository fetches from its forge on a timer; the

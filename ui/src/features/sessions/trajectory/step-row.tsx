@@ -191,7 +191,8 @@ export function StepRow({
       </div>
     )
   // In a transcript, a subagent is one summary row that opens its tab, and
-  // does not open in place (008, rule 53).
+  // does not open in place (sessions-terminals-and-logs,
+  // "Summary row that does not open in place").
   if (step.type === "subagent" && lanes)
     return (
       <button

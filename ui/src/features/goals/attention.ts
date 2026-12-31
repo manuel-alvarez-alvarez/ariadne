@@ -60,8 +60,9 @@ export type AttentionReason = "failed" | "stalled"
  * This does not create an attention row. `stalled` is never reported here:
  * it is a flag raised while automatic recovery (a nudge, then a relaunch)
  * is still working the agent, and reporting it immediately would be
- * exactly the "automatic recovery still trying" row 009's attention
- * contract asks never to raise. If the relaunch also fails, the task
+ * exactly the "automatic recovery still trying" row the attention
+ * contract of scheduler-attention-and-watchdogs
+ * asks never to raise. If the relaunch also fails, the task
  * fails, and `failed` covers it the same as any other failure.
  */
 export function taskAttentionReason(task: Pick<TaskDto, "status">): AttentionReason | null {
@@ -152,8 +153,8 @@ interface Attention {
  * recovery producer answered 200 but said `complete: false`. Folded into
  * the same `error`/`partial` path every other failure already takes, so an
  * empty board under an incomplete read is never read as "nothing needs
- * attention" (009) without a second code path to keep in step with the
- * first.
+ * attention" (scheduler-attention-and-watchdogs) without a second code path to keep in step with
+ * the first.
  */
 const INCOMPLETE_RECOVERY_READ = new Error(
   "the recovery producer could not read all of its evidence",

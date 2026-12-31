@@ -1,6 +1,8 @@
 /**
- * The answer guards of 008, rule 48 that need the transcript's real
- * geometry, in Chromium and WebKit (spec 015, rules 89d and 89e): a call out
+ * The answer guards of sessions-terminals-and-logs,
+ * "Permission picker under its call", that need the transcript's real
+ * geometry, in Chromium and WebKit (desktop-app,
+ * "Lane of a request", "Guards of a permission answer"): a call out
  * of view, the waiting row, and a call taller than the transcript box
  * (`@/test/browser-console`).
  */
@@ -158,7 +160,7 @@ it("opens the tab of a subagent's permission from the waiting row, and shows its
   const messages = Array.from({ length: 8 }, (_, at) =>
     aMessageStep(turn.id, { lane, streaming: false, content: text(lines(4, `after ${at}`)) }),
   )
-  // The route's envelope (040): the main turn's header around the steps of the lane.
+  // The route's envelope (trajectory): the main turn's header around the steps of the lane.
   replies.lanes[lane] = aSnapshot([
     {
       ...turn,

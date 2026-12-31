@@ -1,5 +1,5 @@
 /**
- * `EventSource` wrapper for `GET /v1/sessions/{id}/trajectory/stream` (040):
+ * `EventSource` wrapper for `GET /v1/sessions/{id}/trajectory/stream` (trajectory):
  * one session's turns, for as long as its console is on screen.
  *
  * The daemon opens with a `snapshot` and sends an `update` per revision. A

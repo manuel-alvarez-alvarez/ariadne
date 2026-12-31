@@ -1,5 +1,5 @@
 /**
- * The AI Gateways screen (042, rule 23): one section for each gateway of
+ * The AI Gateways screen (ai-gateways, "AI Gateways page"): one section for each gateway of
  * `local` (`ai-gateway-section.tsx`), with its models in view.
  * `ai_gateway_updated` and `ai_gateway_deleted` keep the sections current.
  *

@@ -7,7 +7,8 @@
  *
  * The label shown for a result is never taken from the response: it is worked
  * out here, from the response's `danger` and the thresholds `AiCard` is
- * currently showing, by the same rule the daemon applies (022, rule 28). That
+ * currently showing, by the same rule the daemon applies (the-ai-permission-mode,
+ * "Selection of an option"). That
  * is what lets a dragged or typed threshold move the label with no second
  * call — `AiCard` re-renders this with the new thresholds once its own write
  * settles, and the label recomputes from the danger already in hand.
@@ -163,7 +164,10 @@ const EXAMPLES: Example[] = [
   ),
 ]
 
-/** Spec 022, rule 28: at or under allow is `allow`, at or over deny is `deny`, between is `ask`. */
+/**
+ * the-ai-permission-mode, "Selection of an option": at or under allow is `allow`, at or over deny
+ * is `deny`, between is `ask`.
+ */
 function classify(danger: number, allowThreshold: number, denyThreshold: number): AiLabel {
   if (danger <= allowThreshold) return "allow"
   if (danger >= denyThreshold) return "deny"

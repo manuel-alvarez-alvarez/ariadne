@@ -1,9 +1,10 @@
 /**
  * The goals board in real layout, in Chromium and WebKit: jsdom has no scroll,
  * no widths and no `IntersectionObserver`. The board reads its next page of
- * tasks when the reader scrolls to its end, and not before (spec 015, rule
- * 57b). Its rows, its columns, its sticky line and its tree are those of rules 141,
- * 142 and 144.
+ * tasks when the reader scrolls to its end, and not before (desktop-app,
+ * "Pages of a task list"). Its rows, its columns, its sticky line and its tree are
+ * those of "Board list as a dense table", "One grid of the goals board" and
+ * "Place of the Tree toggle".
  */
 
 import { QueryClientProvider } from "@tanstack/react-query"

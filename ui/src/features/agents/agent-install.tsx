@@ -1,6 +1,7 @@
 /**
- * The install, upgrade and uninstall of a registry agent (043, rules 50 to
- * 52). Every control acts on `local`, so each reads `local`'s own agent.
+ * The install, upgrade and uninstall of a registry agent (agent-install,
+ * "Tabs of the Agents page", "Add agent dialog", "Running operation on the page"). Every control
+ * acts on `local`, so each reads `local`'s own agent.
  */
 
 import { CircleArrowUpIcon, Trash2Icon } from "lucide-react"

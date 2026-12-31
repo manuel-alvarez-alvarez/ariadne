@@ -2,7 +2,8 @@
 
 /**
  * The attention blocks of the Goals board: each item of `GET /v1/attention`
- * drawn below the task row or the goal line it names (spec 015 rule 39a).
+ * drawn below the task row or the goal line it names (desktop-app,
+ * "Attention blocks of a task row", "Attention blocks of a goal line").
  */
 
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"

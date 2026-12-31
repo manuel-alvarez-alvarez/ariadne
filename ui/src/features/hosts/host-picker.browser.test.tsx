@@ -1,6 +1,6 @@
 /**
- * The host picker's drop down in real layout, in Chromium and WebKit (spec
- * 015, rule 55): what jsdom cannot lay out. In a window as narrow as the
+ * The host picker's drop down in real layout, in Chromium and WebKit (desktop-app,
+ * "Width of the host picker"): what jsdom cannot lay out. In a window as narrow as the
  * narrowest board, in the light and the dark theme, the drop down stays in
  * the window, a long message wraps inside its entry and does not widen the
  * drop down, a long list scrolls inside the drop down with the footer in
@@ -18,7 +18,7 @@ import { HostPicker } from "@/components/host-picker"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { daemonFetch } from "@/test/browser-setup"
 
-/** The narrowest board (015 rule 2), in CSS pixels. */
+/** The narrowest board (desktop-app, "Narrowest board of the app"), in CSS pixels. */
 const NARROWEST = Math.round(33.9 * 16)
 /** The widest the drop down is drawn: 26rem. */
 const WIDEST = 26 * 16

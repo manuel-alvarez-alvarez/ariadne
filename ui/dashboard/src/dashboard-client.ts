@@ -1,6 +1,8 @@
 /**
  * The two daemon calls this app makes on its own: load a dashboard's
- * document, and save one over it (rule 2). Everything else a dashboard reads
+ * document, and save one over it (desktop-app,
+ * "Load of a dashboard in the iframe", "Save of a dashboard in the iframe"). Everything else a
+ * dashboard reads
  * — its metrics, its logs — goes straight from Perses to the daemon's own
  * Prometheus and Loki APIs, through `datasource-api.ts`.
  *

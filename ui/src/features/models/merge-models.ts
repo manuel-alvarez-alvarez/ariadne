@@ -2,7 +2,7 @@
  * One agent's catalog over several hosts, as one row per model.
  *
  * Every host discovers its own catalog, but the rank and the switch of a model
- * are `local`'s to set and are pushed to the others (037). So a row takes
+ * are `local`'s to set and are pushed to the others (hosts). So a row takes
  * `local`'s `rank` and `enabled` where `local` lists the model, else the first
  * host's that does, and says which hosts offer the model and which of them
  * still differ from `local`.

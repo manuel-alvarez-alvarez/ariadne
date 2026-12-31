@@ -1,6 +1,7 @@
 /**
- * The scroll of the transcript around a question and a permission (spec
- * 015, rules 89d, 96c to 96e and 96h): keys and focus inside a question
+ * The scroll of the transcript around a question and a permission (desktop-app,
+ * "Lane of a request", "Causes that stop the follow", "Causes that resume the
+ * follow", "Held block at the top edge", "Jump to latest"): keys and focus inside a question
  * form, an answer, a card that changes on its answer, when a question is in
  * view, and the overlay buttons over the end. Proven with real layout in Chromium and WebKit
  * (`@/test/browser-console`).

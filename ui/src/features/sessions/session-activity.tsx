@@ -254,7 +254,7 @@ function errorEventIdOf(payload: unknown): string | undefined {
 /**
  * Every `session.diagnosis` event's note, by the id of the `session.error`
  * it is about — read off `data` whole, so a late diagnosis still attaches
- * to its error whatever else has happened since (024): the session ending,
+ * to its error whatever else has happened since (advisory-failure-diagnosis): the session ending,
  * a resume, a later launch's own failure.
  */
 function diagnosisNotes(events: AgentEventDto[]): Map<string, string> {
@@ -334,7 +334,7 @@ export function SessionActivity({ host, sessionId }: { host: Host; sessionId: st
     )
   }
 
-  // A diagnosis (024) carries no row of its own: it reads as a note on the
+  // A diagnosis (advisory-failure-diagnosis) carries no row of its own: it reads as a note on the
   // `session.error` it names, by id, so it never drifts apart from that
   // error — not into its own row, and not behind a later event.
   const events = data as StoredAgentEvent[]
