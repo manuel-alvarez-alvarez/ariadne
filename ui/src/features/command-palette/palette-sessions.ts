@@ -59,7 +59,7 @@ export function usePaletteSessions(query: string): {
         const rows = new Map<string, SessionRowDto>()
         // The matches of an earlier text are not matches of this one.
         const match = isCurrent ? matches[asked.indexOf(host)] : undefined
-        for (const answer of [match, newest[names.indexOf(host)]]) {
+        for (const answer of [newest[names.indexOf(host)], match]) {
           // The Sessions screen shares these lists, and may have read further.
           const page = answer?.data?.pages[0]?.sessions.slice(0, SESSION_PAGE) ?? []
           for (const session of page) rows.set(session.id, session)

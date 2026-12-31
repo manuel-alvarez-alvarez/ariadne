@@ -6,8 +6,7 @@
  */
 
 import type { QueryClient } from "@tanstack/react-query"
-import { screen, waitFor } from "@testing-library/react"
-import userEvent from "@testing-library/user-event"
+import { act, fireEvent, screen, waitFor } from "@testing-library/react"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 
 import { qk, rememberHosts, type SessionRowDto } from "@/api"
@@ -80,7 +79,6 @@ function read(host: string, q: string | null) {
 }
 
 function open(seed?: (client: QueryClient) => void) {
-  const user = userEvent.setup({ delay: null })
   renderScreen(<CommandPalette open {...handlers} />, {
     route: "/goals",
     // The shell reads the hosts long before the palette opens.
@@ -90,7 +88,33 @@ function open(seed?: (client: QueryClient) => void) {
       seed?.(client)
     },
   })
-  return user
+}
+
+/** Puts the text in the input. */
+function write(text: string) {
+  fireEvent.change(screen.getByRole("combobox"), { target: { value: text } })
+}
+
+/** Lets this much of the fake clock pass. */
+function pass(milliseconds: number) {
+  return act(() => vi.advanceTimersByTimeAsync(milliseconds))
+}
+
+/**
+ * Back to the real clock, after the reads that the pause started are done: a
+ * timer that they set on the fake clock would never fire on the real one.
+ */
+async function resume() {
+  await pass(10)
+  vi.useRealTimers()
+}
+
+/** Writes the text, and passes the pause after it on a fake clock. */
+async function search(text: string) {
+  vi.useFakeTimers()
+  write(text)
+  await pass(250)
+  await resume()
 }
 
 it("reads one page of the newest sessions from each host before any text", async () => {
@@ -100,10 +124,19 @@ it("reads one page of the newest sessions from each host before any text", async
 })
 
 it("searches each host once for the text, after a pause in the typing", async () => {
-  const user = open()
+  open()
   await waitFor(() => expect(sessionReads()).toHaveLength(2))
 
-  await user.type(screen.getByRole("combobox"), "zebra")
+  vi.useFakeTimers()
+  for (const text of ["z", "ze", "zeb", "zebr"]) {
+    write(text)
+    await pass(100)
+  }
+  write("zebra")
+  await pass(249)
+  expect(sessionReads()).toHaveLength(2)
+  await pass(1)
+  await resume()
 
   expect(await screen.findByRole("option", { name: /Zebra migration/ })).toBeTruthy()
   expect(await screen.findByRole("option", { name: /Zebra crossing/ })).toBeTruthy()
@@ -118,9 +151,9 @@ it("searches each host once for the text, after a pause in the typing", async ()
 
 it("shows a session one time when both reads return it", async () => {
   seen = stubHosts({ local: daemon([OLD_LOCAL], [OLD_LOCAL]), box: daemon([], [OLD_BOX]) })
-  const user = open()
+  open()
 
-  await user.type(screen.getByRole("combobox"), "zebra")
+  await search("zebra")
 
   // The row of box is there once the searches have answered.
   await screen.findByRole("option", { name: /Zebra crossing/ })
@@ -142,51 +175,76 @@ it("lists a match of the daemon whose row names its task or its goal", async () 
     local: { ...daemon([], [ofTask, ofGoal]), "/v1/tasks": aTaskPage([task]), "/v1/goals": [goal] },
     box: daemon([], []),
   })
-  const user = open()
+  open()
 
-  await user.type(screen.getByRole("combobox"), "zebra")
+  await search("zebra")
 
   expect(await screen.findByRole("option", { name: /· Parser/ })).toBeTruthy()
   expect(await screen.findByRole("option", { name: /· Ship it/ })).toBeTruthy()
 })
 
 it("drops the matches of an earlier text while the new one waits", async () => {
-  const user = open()
-  await user.type(screen.getByRole("combobox"), "zebra")
+  open()
+  await search("zebra")
   await screen.findByRole("option", { name: /Zebra migration/ })
 
   // The row matches "agent" by its seat, which the daemon was not asked for.
-  await user.type(screen.getByRole("combobox"), " agent")
+  vi.useFakeTimers()
+  write("zebra agent")
 
   expect(screen.queryByRole("option", { name: /Zebra migration/ })).toBeNull()
 })
 
 it("matches by the other fields the first page alone of a list that holds more", async () => {
   const later = { ...OLD_LOCAL, seat: "orchestrator" as const }
-  const user = open((client) =>
+  open((client) =>
     // As the Sessions screen leaves it, two pages in.
     client.setQueryData(qk.sessions.pages("local", {}), aSessionList(2, [NEWEST], [later])),
   )
 
-  await user.type(screen.getByRole("combobox"), "orchestrator")
+  await search("orchestrator")
 
   await screen.findByText("No matches.")
   expect(screen.queryByRole("option", { name: /Zebra migration/ })).toBeNull()
 })
 
 it("says that it searches until the hosts answer the text", async () => {
-  const user = open()
+  let answer = () => {}
+  const held = new Promise<Response>((resolve) => {
+    answer = () => resolve(jsonResponse(aSessionPage([])))
+  })
+  seen = stubHosts({
+    local: {
+      ...daemon([], []),
+      "/v1/sessions": (url: URL) =>
+        (url.searchParams.has("q") ? held : jsonResponse(aSessionPage([]))) as Response,
+    },
+    box: daemon([], []),
+  })
+  open()
 
-  await user.type(screen.getByRole("combobox"), "qqqq")
+  await search("qqqq")
 
+  await waitFor(() => expect(sessionReads()).toContainEqual(read("local", "qqqq")))
   expect(screen.getByText("Searching…")).toBeTruthy()
+  await act(async () => answer())
   expect(await screen.findByText("No matches.")).toBeTruthy()
 })
 
-it("matches a newest session by its other fields too, in any order of words", async () => {
-  const user = open()
+it("keeps the title of a match that the newest page holds without one", async () => {
+  // As an event leaves it: the row of a new session has no title.
+  const untitled = { ...OLD_LOCAL, title: undefined }
+  open((client) => client.setQueryData(qk.sessions.pages("local", {}), aSessionList(1, [untitled])))
 
-  await user.type(screen.getByRole("combobox"), "work reviewer")
+  await search("zebra")
+
+  expect(await screen.findByRole("option", { name: /Zebra migration/ })).toBeTruthy()
+})
+
+it("matches a newest session by its other fields too, in any order of words", async () => {
+  open()
+
+  await search("work reviewer")
 
   expect(await screen.findByRole("option", { name: /Fresh work/ })).toBeTruthy()
 })
