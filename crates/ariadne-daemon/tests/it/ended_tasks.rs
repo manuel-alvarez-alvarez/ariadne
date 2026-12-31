@@ -308,6 +308,37 @@ async fn a_branch_checked_out_in_another_worktree_goes_only_with_a_clean_one_of_
     );
 }
 
+/// The main checkout on the branch refuses `git branch -D`, and so does a
+/// locked worktree whose directory is gone, which `git worktree prune` keeps.
+/// The branch stays, and the cleanup is complete all the same.
+#[tokio::test]
+async fn a_branch_held_by_the_main_checkout_or_a_locked_missing_worktree_stays() {
+    let (h, repo, path) = idle_daemon().await;
+    let (main, _) = ended_task(&h, &repo, &path, "main", TaskStatus::Finished).await;
+    let (missing, _) = ended_task(&h, &repo, &path, "missing", TaskStatus::Finished).await;
+    let tree = h.at("second-missing");
+    sh(
+        &path,
+        &format!(
+            "git worktree add -q --force '{0}' '{1}' && git worktree lock '{0}'",
+            tree.display(),
+            missing.branch
+        ),
+    );
+    std::fs::remove_dir_all(&tree).unwrap();
+    sh(
+        &path,
+        &format!("git checkout -q --ignore-other-worktrees '{}'", main.branch),
+    );
+
+    full_pass(&h).await;
+
+    for task in [&main, &missing] {
+        assert!(branch_exists(&path, &task.branch), "{}", task.title);
+        assert!(!queued(&h, EVERYTHING, task).await, "{}", task.title);
+    }
+}
+
 /// Its branch went with its repository; a worktree outside it that is still
 /// there cannot be removed.
 #[tokio::test]

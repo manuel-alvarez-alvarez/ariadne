@@ -680,9 +680,9 @@ impl GitManager {
         Ok(())
     }
 
-    /// The linked worktrees of `repo` that have `branch` checked out: what
-    /// makes Git refuse to delete the branch. The main checkout is not one
-    /// of them, as it is nobody's to remove.
+    /// The worktrees of `repo` that have `branch` checked out, the main
+    /// checkout included: what makes Git refuse to delete the branch. One
+    /// that is gone from disk but not pruned is among them.
     pub(crate) async fn worktrees_on_branch(
         &self,
         repo: &Path,
@@ -1171,14 +1171,13 @@ pub(crate) fn plain_branch_name(branch: &str) -> bool {
             .all(|part| !part.is_empty() && !part.starts_with(['-', '.']))
 }
 
-/// The linked worktrees with `branch` checked out, of the output of
+/// The worktrees with `branch` checked out, of the output of
 /// `git worktree list --porcelain`: one block for each worktree, the main
 /// checkout first.
 fn worktrees_on_branch(listed: &str, branch: &str) -> Vec<PathBuf> {
     let wanted = format!("branch refs/heads/{branch}");
     listed
         .split("\n\n")
-        .skip(1)
         .filter(|block| block.lines().any(|line| line == wanted))
         .filter_map(|block| {
             block
@@ -1193,18 +1192,17 @@ fn worktrees_on_branch(listed: &str, branch: &str) -> Vec<PathBuf> {
 mod tests {
     use super::*;
 
-    /// Only a linked worktree on the branch is named: not the main checkout,
-    /// not a detached one, and not one on a branch whose name only starts
-    /// the same.
+    /// The main checkout and a linked worktree on the branch are named: not a
+    /// detached one, and not one on a branch whose name only starts the same.
     #[test]
-    fn the_worktrees_on_a_branch_are_the_linked_ones_that_have_it_checked_out() {
+    fn the_worktrees_on_a_branch_are_the_ones_that_have_it_checked_out() {
         let listed = "worktree /repo\nHEAD 1\nbranch refs/heads/task\n\n\
                       worktree /trees/a\nHEAD 2\nbranch refs/heads/task\n\n\
                       worktree /trees/b\nHEAD 3\ndetached\n\n\
                       worktree /trees/c\nHEAD 4\nbranch refs/heads/task-2\n";
         assert_eq!(
             worktrees_on_branch(listed, "task"),
-            [PathBuf::from("/trees/a")]
+            [PathBuf::from("/repo"), PathBuf::from("/trees/a")]
         );
     }
 

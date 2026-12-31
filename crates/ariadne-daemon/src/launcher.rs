@@ -1658,7 +1658,7 @@ impl Launcher {
     /// worktrees that stay.
     ///
     /// The task's own worktrees are gone by now, so each one left is a
-    /// worktree something else made on the branch: an agent, or the user. The
+    /// worktree something else made on the branch, or the main checkout. The
     /// daemon removes one only under its own worktree root, only where no
     /// live session works in it, and only where Git finds nothing in it to
     /// lose. Any other stays as it is.
@@ -1682,8 +1682,6 @@ impl Launcher {
             .filter_map(|session| session.worktree_path)
             .filter_map(|wt| std::fs::canonicalize(wt).ok())
             .collect();
-        let mut held = Vec::new();
-        let mut removed = false;
         for holder in holders {
             let ours = std::fs::canonicalize(&holder).ok().is_some_and(|real| {
                 root.as_deref().is_some_and(|root| real.starts_with(root))
@@ -1697,16 +1695,11 @@ impl Launcher {
                     .await
                     .ok();
             }
-            if holder.exists() {
-                held.push(holder);
-            } else {
-                removed = true;
-            }
         }
-        if removed {
-            self.git.prune_worktrees(repo_path).await.ok();
-        }
-        Ok(held)
+        // Git says what still holds the branch, not the disk: a locked
+        // worktree whose directory is gone survives the prune and holds it.
+        self.git.prune_worktrees(repo_path).await?;
+        self.git.worktrees_on_branch(repo_path, &task.branch).await
     }
 }
 
