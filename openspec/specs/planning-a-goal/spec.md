@@ -980,10 +980,11 @@ to the briefing.
 
 ### Requirement: Steps of the supplement
 The supplement SHALL hold the call of each step, in the order of the steps: the
-hosts, the skills, the models, `read_plan` and `write_plan`, the end of the turn
-after a write with no problems, the form of the document, `get_task` before a
-post, the posts, the relay of each question an agent asks of the user and of the
-answer, the failed tasks and `complete_goal`.
+hosts (`list_hosts`), the skills (`list_skills`), the models (`list_models`),
+`read_plan` and `write_plan`, the end of the turn after a write with no
+problems, the form of the document, `get_task` before a post, the posts, the
+relay of each question an agent asks of the user and of the answer, the failed
+tasks and `complete_goal`.
 
 #### Scenario: The order
 - **WHEN** the supplement is read
