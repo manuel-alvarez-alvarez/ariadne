@@ -36,6 +36,7 @@ mod pull_requests;
 mod query;
 mod remote_tasks;
 mod repositories;
+mod session_page;
 mod sessions;
 mod skills;
 mod source_tasks;
@@ -75,6 +76,9 @@ pub use pull_request_comments::NewPullRequestComment;
 pub use pull_requests::{NewPullRequest, PullRequestFilter, PullRequestTold};
 pub use remote_tasks::{NewRemoteTask, RemoteMove, RemoteTaskContext, RevokeOutcome};
 pub use repositories::{NewRepository, RepositoryUpdate};
+pub use session_page::{
+    SessionKey, SessionPage, SessionPageFilter, SessionPageParts, SessionTitleFilter,
+};
 pub use sessions::{NewSession, RelayInput, RelayOutput, SessionFilter};
 pub use skills::{NewSkill, skill_name_rejection};
 pub use source_tasks::SourceTaskReference;

@@ -447,15 +447,39 @@ pub(crate) async fn session_dto_of(
     Ok(dto)
 }
 
+/// Rows of the session listing, in the order given. `parts` holds what the
+/// store read for all of them at once ([`Store::session_page`]), and
+/// `pull_title` gives the title of a request by its id.
+pub(crate) fn session_entries(
+    sessions: Vec<store::AgentSession>,
+    parts: &store::SessionPageParts,
+    daemon_id: &str,
+    pull_title: impl Fn(&str) -> Option<String>,
+) -> Vec<SessionEntryDto> {
+    let of = |titles: &HashMap<String, String>, id: &Option<String>| {
+        id.as_ref().and_then(|id| titles.get(id)).cloned()
+    };
+    sessions
+        .into_iter()
+        .map(|session| {
+            // The task's own title, the goal's for an orchestrator, or the
+            // title of the request.
+            let title = of(&parts.task_titles, &session.task_id)
+                .or_else(|| of(&parts.goal_titles, &session.goal_id))
+                .or_else(|| pull_title(session.pull_request_id.as_ref()?));
+            let usage = parts.usage.get(&session.id).copied().unwrap_or_default();
+            let step = of(&parts.steps, &session.task_agent_id);
+            let mut dto = session_dto(session, usage.into(), step);
+            dto.host_daemon_id = daemon_id.to_string();
+            session_entry(dto, title)
+        })
+        .collect()
+}
+
 /// One row of the session listing: the session as its own endpoint answers
 /// it, under the title of the work behind it, which the row does not hold.
-pub(crate) async fn session_entry_of(
-    store: &Store,
-    session: store::AgentSession,
-    title: Option<String>,
-) -> Result<SessionEntryDto, StoreError> {
-    let session = session_dto_of(store, session).await?;
-    Ok(SessionEntryDto {
+fn session_entry(session: SessionDto, title: Option<String>) -> SessionEntryDto {
+    SessionEntryDto {
         agent_id: agent_of(&session.model).to_string(),
         title,
         working_directory: session.worktree_path,
@@ -480,7 +504,7 @@ pub(crate) async fn session_entry_of(
         pull_request_id: session.pull_request_id,
         host: ariadne_api::tasks::LOCAL_HOST.into(),
         host_daemon_id: session.host_daemon_id,
-    })
+    }
 }
 
 /// [`goal_dto`] with everything it needs loaded: the repositories the goal
