@@ -127,8 +127,9 @@ pub(crate) enum TaskCommand {
     /// Create a task, in a goal or on its own
     ///
     /// What the orchestrator does through its MCP tools, from the terminal: the
-    /// task starts out `pending` and is picked up once the goal is active and
-    /// the tasks it depends on have finished. Prints the new task id.
+    /// task starts out `pending` and is picked up once the tasks it depends on
+    /// have finished. A goal in planning refuses it: its tasks come from its
+    /// plan document. Prints the new task id.
     ///
     /// With no goal, the task is its own: `--repo` is required, `--workflow`
     /// is optional, `--host` names the ready host it runs on (this machine

@@ -18,8 +18,8 @@ use crate::common::{
     Harness, QUIET, TIMEOUT, eventually, eventually_some, patch_json, post, post_json,
 };
 use crate::far_tasks::{
-    Pair, activate, forge_repository, goal_on, host, pair, pair_limited, pair_on, pair_timed,
-    pair_timeouts, task, task_body,
+    Pair, activate, forge_repository, goal_on, held_body, host, pair, pair_limited, pair_on,
+    pair_timed, pair_timeouts, task, task_body,
 };
 use ariadne_api::goals::GoalDto;
 use ariadne_api::repositories::RepositoryDto;
@@ -49,6 +49,7 @@ async fn running() -> (Pair, RepositoryDto, GoalDto) {
 
 /// Create a task in `goal` on the model of the pair, with `extra` fields.
 async fn create(p: &Pair, goal: &GoalDto, title: &str, extra: Value) -> TaskDto {
+    let extra = held_body(&p.local, goal, extra).await;
     p.local
         .json(
             post_json(
@@ -58,6 +59,30 @@ async fn create(p: &Pair, goal: &GoalDto, title: &str, extra: Value) -> TaskDto 
             StatusCode::CREATED,
         )
         .await
+}
+
+/// A task with no host of a goal in planning, as the approval of its plan
+/// writes one just before the goal is active.
+async fn planned(p: &Pair, goal: &GoalDto, title: &str) -> TaskDto {
+    let columns = goal.steps.iter().filter(|step| step.session.is_none());
+    let new = ariadne_store::NewTask {
+        goal_id: goal.id.clone(),
+        repo_id: goal.repos[0].id.clone(),
+        title: title.into(),
+        description: String::new(),
+        agents: columns
+            .map(|step| {
+                let pin = ariadne_store::AgentPin {
+                    model: p.model.clone(),
+                    effort: None,
+                };
+                ariadne_store::NewTaskAgent::new(step.id.clone(), Vec::<String>::new(), pin)
+            })
+            .collect(),
+        depends_on: vec![],
+    };
+    let new = p.local.store.create_unplaced_task(new).await.unwrap();
+    task(&p.local, &new.id).await
 }
 
 /// Create a task with no goal and no host.
@@ -130,7 +155,7 @@ async fn a_batch_made_while_a_host_settles_spreads_once_both_are_free() {
 
     let mut batch = Vec::new();
     for n in 0..6 {
-        batch.push(create(&p, &goal, &format!("Batch {n}"), json!({})).await);
+        batch.push(planned(&p, &goal, &format!("Batch {n}")).await);
     }
     assert!(batch.iter().all(|task| task.host_pending));
     assert!(host(&p.local, "far").await.held, "far still settles");
@@ -455,7 +480,7 @@ async fn an_edit_of_a_task_that_waits_for_a_host_looks_at_the_hosts_again() {
     };
     let p = pair_timed(true, None, timeouts).await;
     let (_, goal) = both(&p).await;
-    let task = create(&p, &goal, "Waits", json!({})).await;
+    let task = planned(&p, &goal, "Waits").await;
     // The news of a held host wakes no placement, so only the edit does.
     sample(&p.far, 95.0, Instant::now());
     far_held(&p, true).await;
@@ -587,6 +612,7 @@ async fn a_task_that_no_host_can_run_is_refused_with_each_reason() {
         .set_model_enabled(&p.model, false)
         .await
         .unwrap();
+    p.local.takes_tasks(&goal.id).await;
     let refused = p
         .local
         .error(
@@ -677,6 +703,7 @@ async fn a_host_without_the_remote_task_protocol_gets_no_task() {
         .set_model_enabled(&p.model, false)
         .await
         .unwrap();
+    p.local.takes_tasks(&goal.id).await;
     let refused = p
         .local
         .error(
@@ -706,6 +733,7 @@ async fn a_refusal_names_the_host_whose_own_error_does_not() {
         .set_model_enabled(&p.model, false)
         .await
         .unwrap();
+    p.local.takes_tasks(&goal.id).await;
     let refused = p
         .local
         .error(

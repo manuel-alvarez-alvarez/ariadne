@@ -24,9 +24,9 @@ history rules live in the root [`AGENTS.md`](../AGENTS.md).
   per IP address or per account; the second — the answer a person types into
   the console, forwarded as the next `session/prompt` — accepts it. Neither
   recording's two tasks come from this agent; a real orchestrator would
-  propose them over the same turn this plays short, but `seed-demo-goal.py`
-  (below) still adds them and finalizes the plan over the REST API instead,
-  exactly as it already did before this agent existed. Each recording
+  write them as the plan document over the same turn this plays short, but
+  `seed-demo-goal.py` (below) saves and approves that document over the REST
+  API instead. Each recording
   registers it as a custom `[[acp_agents]]` entry of its own throwaway
   `config.toml`, under the id `demo-orchestrator`; the daemon probes every
   configured agent before it starts serving requests, so by the time a
@@ -37,17 +37,16 @@ history rules live in the root [`AGENTS.md`](../AGENTS.md).
   two GIFs show the same codebase: `bash assets/seed-demo-repo.sh <repo>`.
   The caller has already run `git init` there; this script writes the files
   and commits them.
-- `seed-demo-goal.py` — adds the same two tasks to the goal each recording
+- `seed-demo-goal.py` — plans the same two tasks for the goal each recording
   creates through its own user-facing path (the CLI types `ariadne goal
-  create`; the UI fills the New goal form), then finalizes the plan the way
-  a real orchestrator would once the user agreed to it, over the daemon's
-  REST API: `python3 assets/seed-demo-goal.py <base-url> <model>`. It finds
-  the goal by its title and adds the tasks and finalizes the moment it does,
+  create`; the UI fills the New goal form), then approves that plan document the
+  way the user would in the Plan tab, over the daemon's REST API: `python3 assets/seed-demo-goal.py <base-url> <model>`. It finds
+  the goal by its title and saves and approves the plan the moment it does,
   with no wait of its own for the orchestrator's console exchange — each
   recording is what holds it back until the stub has accepted the typed
   answer (see `demo.tape` and `record-demo-ui.mjs` below), since starting it
-  any earlier would let the tasks and the finalized plan show up before the
-  answer did. `<model>` is only ever the model the two added tasks' columns
+  any earlier would let the tasks of the approved plan show up before the
+  answer did. `<model>` is only ever the model the two planned tasks' columns
   run on, never the orchestrator's own — that one is
   `demo-orchestrator-agent.py` in both recordings, pinned through `goal
   create`'s own `--model` or the New goal form's model picker, not through
@@ -89,8 +88,8 @@ history rules live in the root [`AGENTS.md`](../AGENTS.md).
   from the goal panel's Sessions tab and types the same answer `demo.tape`
   types into the console's input box (see
   `ui/src/features/sessions/console/session-console.tsx`),
-  then runs `seed-demo-goal.py` the same way to add the same tasks and
-  finalize, closes the console pane to show the board as one list of task
+  then runs `seed-demo-goal.py` the same way to plan the same tasks and
+  approve them, closes the console pane to show the board as one list of task
   rows, and opens one task from that board. It drives the UI dev server with
   Playwright, at twice the device pixel density so the GIF's downscaled text
   stays sharp, and removes the daemon, the dev server and the scratch

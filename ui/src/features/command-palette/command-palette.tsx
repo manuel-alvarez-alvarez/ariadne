@@ -64,7 +64,6 @@ import {
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { useAttention, useFollowAttention } from "@/features/goals/attention"
 import { goalQueryOptions, goalsQueryOptions } from "@/features/goals/queries"
-import { isTerminalGoalStatus } from "@/features/goals/status"
 import type { NewKind } from "@/features/new/choices"
 import { useOpenNew } from "@/features/new/open-new-context"
 import { repositoriesQueryOptions } from "@/features/repositories/queries"
@@ -218,9 +217,9 @@ export function CommandPalette({
               ))}
               {/* Only where there is a goal to create it in — its panel, or
                   on the sessions screen the goal that screen is narrowed to —
-                  and only while that goal can still do anything with a task,
-                  which is the rule its own panel puts on the button. */}
-              {openGoal && !isTerminalGoalStatus(openGoal.status) ? (
+                  and only while that goal takes a task, which is the rule its
+                  own panel puts on the button. */}
+              {openGoal?.status === "active" ? (
                 <CommandItem
                   value="New task in this goal"
                   keywords={["create", "add", openGoal.title]}

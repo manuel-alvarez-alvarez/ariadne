@@ -559,10 +559,9 @@ fn orchestration_supplement() -> String {
 /// The playbook is the `orchestration` skill, so the document read here
 /// is the shipped skill rather than the seat text, which carries no step
 /// of it. A phase out of order is an orchestrator that staffs a task
-/// before it knows the stages, or that starts a plan the user has not
-/// seen.
+/// before it knows the stages, or that writes the plan over an open point.
 #[test]
-fn the_orchestrator_playbook_asks_before_it_plans_and_plans_before_it_starts() {
+fn the_orchestrator_playbook_asks_before_it_plans_and_the_approval_starts_the_plan() {
     let prompt = default_skill_document(ORCHESTRATION_SKILL).unwrap();
     let mut at = 0;
     for phase in PLAYBOOK_PHASES {
@@ -572,12 +571,14 @@ fn the_orchestrator_playbook_asks_before_it_plans_and_plans_before_it_starts() {
         at += found + phase.len();
     }
 
-    // And the yes gates the start, in as many words, in the skill and at
-    // the call that starts the plan.
-    assert!(prompt.contains("Start the plan after the yes, and no earlier."));
+    // And the approval of the user is the only start.
     assert!(
-        orchestration_supplement().contains("Call it only after the user writes an explicit yes.")
+        unwrapped(prompt).contains("Only the approval of the user starts the plan."),
+        "{prompt}"
     );
+    assert!(orchestration_supplement().contains(
+        "Create no task in planning: the approval of the user creates each task of the document."
+    ));
 }
 
 /// `orchestration` reads the same in any harness: it names no Ariadne, no
@@ -628,8 +629,9 @@ fn the_orchestration_skill_asks_one_question_at_a_time_with_its_parts() {
             "the orchestration skill and \"{phrase}\": {prompt}"
         );
     }
+    let asks = &prompt[..prompt.find("3. Split the goal").expect("step 3")];
     for gone in ["then stop", "wait for the answer", "end the turn"] {
-        assert!(!prompt.contains(gone), "{gone}: {prompt}");
+        assert!(!asks.contains(gone), "{gone}: {asks}");
     }
     assert!(
         !prompt.contains("numbered list"),
@@ -643,36 +645,50 @@ fn the_orchestration_skill_asks_one_question_at_a_time_with_its_parts() {
     );
 }
 
-/// Step 2 (the goal) and step 7 (the plan) each tell the orchestrator to ask
-/// with the question tool and not in turn text, so the rule is proved for
-/// each step alone (003 rules 3 and 7).
+/// Only step 2 asks, and it asks about the goal alone: the orchestrator
+/// decides the tasks, the models, the tracer size and the dependencies, and
+/// the user judges them in the document (003 rules 3 and 7).
 #[test]
-fn each_orchestration_step_that_asks_names_the_question_tool_and_not_turn_text() {
+fn the_orchestration_skill_asks_about_the_goal_alone() {
     let prompt = unwrapped(default_skill_document(ORCHESTRATION_SKILL).unwrap());
-    let step = |from: &str, to: &str| {
-        let start = prompt
-            .find(from)
-            .unwrap_or_else(|| panic!("{from}: {prompt}"));
-        let end = start
-            + prompt[start..]
-                .find(to)
-                .unwrap_or_else(|| panic!("{to}: {prompt}"));
-        prompt[start..end].to_string()
-    };
-    for (name, text) in [
-        (
-            "step 2",
-            step("2. Ask the user every open point", "3. Split the goal"),
-        ),
-        (
-            "step 7",
-            step("7. Show the user the tasks", "8. Start the plan"),
-        ),
+    let (before, after) = prompt
+        .split_once("3. Split the goal")
+        .unwrap_or_else(|| panic!("{prompt}"));
+    for rule in [
+        "Ask no question about the tasks, the models, the tracer size or the dependencies.",
+        "Ask no approval question.",
     ] {
+        assert!(before.contains(rule), "step 2 and \"{rule}\": {before}");
+    }
+    let steps = &after[..after.find("## Rules").expect("the rules")];
+    for gone in ["Ask ", "question", "explicit yes", "Show the user"] {
         assert!(
-            text.contains("Ask each question with the question tool, not in turn text."),
-            "the orchestration skill {name}: {text}"
+            !steps.contains(gone),
+            "a later step says \"{gone}\": {steps}"
         );
+    }
+    assert!(!prompt.contains("explicit yes"), "{prompt}");
+}
+
+/// The plan is one document, written whole after the last answer and
+/// written again until its check finds nothing, and the turn ends on it.
+#[test]
+fn the_orchestration_skill_writes_the_whole_plan_and_ends_the_turn() {
+    let prompt = unwrapped(default_skill_document(ORCHESTRATION_SKILL).unwrap());
+    let mut at = 0;
+    for step in [
+        "After the last answer, write the complete plan document.",
+        "Write the summary.",
+        "Write each decision with its reason.",
+        "Write each task with its ticket, its agents, its models and its dependencies.",
+        "Correct each problem that a write returns.",
+        "Write the document again until no problem is left.",
+        "Then end the turn.",
+    ] {
+        let found = prompt[at..]
+            .find(step)
+            .unwrap_or_else(|| panic!("no \"{step}\" after {at}: {prompt}"));
+        at += found + step.len();
     }
 }
 
@@ -723,7 +739,7 @@ fn the_orchestration_skill_staffs_one_agent_per_column_and_asks_no_reviewer_ques
     for phrase in [
         "Call `list_skills` once for the goal. Give an agent only skills it lists.",
         "Call `list_models` once for each ready host.",
-        "Staff one agent on every column that takes one with `create_task`.",
+        "Staff one agent on every column that takes one.",
         "Write each brief as `brief`.",
     ] {
         assert!(
@@ -742,7 +758,7 @@ fn the_orchestration_skill_names_the_contract_rule_and_the_no_checks_rule() {
     let prompt = unwrapped(default_skill_document(ORCHESTRATION_SKILL).unwrap());
     for phrase in [
         "Give each one cohesive outcome, one repository, and a complete path through every layer it touches.",
-        "`## Interfaces` names each contract with another task, as a route, a response shape, a function or a file.",
+        "Interfaces names each contract with another task, as a route, a response shape, a function or a file.",
         "Add a dependency only for a genuine compilation, execution, or acceptance prerequisite.",
         "Do not add one only because two tasks touch nearby files.",
         "Keep tasks that run together off the same code.",
@@ -760,19 +776,20 @@ fn the_orchestration_skill_names_the_contract_rule_and_the_no_checks_rule() {
     );
 }
 
-/// A worker brief is four sections, in order: `## Objective`, one
-/// outcome; `## Criteria`, a numbered list of outcomes; `## Interfaces`,
-/// each contract with another task; and `## Out of scope`, the task's
-/// boundaries. It carries no pasted history: a plan longer than the
+/// A worker brief is four sections, in order: Objective, one
+/// outcome; Criteria, a numbered list of outcomes; Interfaces,
+/// each contract with another task; and Out of scope, the task's
+/// boundaries. The level of their headings is the supplement's: a section
+/// of a plan document and one of a later task have different ones. It carries no pasted history: a plan longer than the
 /// code it describes has written the code.
 #[test]
 fn the_orchestration_skill_names_what_a_ticket_carries() {
     let prompt = unwrapped(default_skill_document(ORCHESTRATION_SKILL).unwrap());
     for phrase in [
         "Write each ticket in STE, with four sections in order.",
-        "`## Objective` states one outcome.",
-        "`## Criteria` is numbered. Each item is one outcome.",
-        "`## Out of scope` states the task's boundaries.",
+        "Objective states one outcome.",
+        "Criteria is numbered. Each item is one outcome.",
+        "Out of scope states the task's boundaries.",
         "Carry no pasted history.",
         "A task is the smallest unit that one review accepts or rejects alone.",
         "\"A plan this long is thorough.\" -> A plan longer than the code it describes has written the code.",
@@ -793,10 +810,10 @@ fn the_orchestration_skill_names_what_a_ticket_carries() {
 fn the_three_skills_name_the_ticket_format() {
     let orchestration = unwrapped(default_skill_document(ORCHESTRATION_SKILL).unwrap());
     for phrase in [
-        "`## Objective` states one outcome.",
-        "`## Criteria` is numbered. Each item is one outcome.",
-        "`## Interfaces` names each contract with another task, as a route, a response shape, a function or a file.",
-        "`## Out of scope` states the task's boundaries.",
+        "Objective states one outcome.",
+        "Criteria is numbered. Each item is one outcome.",
+        "Interfaces names each contract with another task, as a route, a response shape, a function or a file.",
+        "Out of scope states the task's boundaries.",
     ] {
         assert!(
             orchestration.contains(phrase),
@@ -828,22 +845,14 @@ fn the_three_skills_name_the_ticket_format() {
 }
 
 /// Acceptance criteria state outcomes, not test cases: the coding agent
-/// picks its own tests. And plan review asks one question at a time, the
-/// same as step 2's open points: tracer size once, then every
-/// `depends_on` edge as one list with its reason. A question per edge
-/// cost a turn per edge, and a 16-task plan skipped them all; one list
-/// shows every edge and lets the user reject one in one answer. Without
-/// this, a planner could prescribe tests or collect every plan decision
-/// into one turn while this suite stays green.
+/// picks its own tests. Without this, a planner could prescribe tests while
+/// this suite stays green.
 #[test]
-fn the_orchestration_skill_writes_outcomes_and_reviews_the_plan_one_question_at_a_time() {
+fn the_orchestration_skill_writes_outcomes_and_leaves_the_tests() {
     let prompt = unwrapped(default_skill_document(ORCHESTRATION_SKILL).unwrap());
     for phrase in [
-        "`## Criteria` is numbered. Each item is one outcome.",
+        "Criteria is numbered. Each item is one outcome.",
         "Leave test cases and verification to the coding agent.",
-        "Ask about the plan one question at a time, with its five parts.",
-        "Ask about tracer size once.",
-        "Then ask about every dependency as one list, each with its reason.",
     ] {
         assert!(
             prompt.contains(phrase),
@@ -863,7 +872,7 @@ fn the_orchestration_skill_leaves_the_host_of_a_task_to_the_daemon() {
         "Call `list_hosts` once for the goal.",
         "Call `list_models` once for each ready host.",
         "Staff models that at least one ready host lists.",
-        "Omit `host` unless the task must run on one host.",
+        "Omit the host unless the task must run on one host.",
     ] {
         assert!(
             prompt.contains(sentence),
@@ -896,7 +905,7 @@ fn the_orchestrator_staffs_each_column_on_its_rank() {
         "Assess each task's scope and complexity case by case.",
         "Keep every choice within the column's permitted ranks.",
         "For routine or uncertain work, choose the smallest capable model and effort.",
-        "Choose a more powerful eligible model only where the task demands justify it, and state why.",
+        "Choose a more powerful eligible model only where the task demands justify it, and state why in the decisions.",
         "Where a column names no ranks, take the lowest rank and effort that finish the work.",
         "Staff `local` only where the user names it.",
     ] {
@@ -911,8 +920,8 @@ fn the_orchestrator_staffs_each_column_on_its_rank() {
 /// what that agent is blind to, so the playbook pairs a task's coding
 /// and review columns on different ACP agents where one is eligible at
 /// the review column's rank, and otherwise falls back to the review
-/// column's normal rank-based choice, telling the user independent
-/// review was unavailable. ACP agents are Ariadne's, so the rule is the
+/// column's normal rank-based choice, and says so in the decisions of the
+/// plan. ACP agents are Ariadne's, so the rule is the
 /// orchestrator seat's `orchestration` supplement (006 rule 21).
 #[test]
 fn the_orchestration_skill_requires_independent_providers_for_coding_and_review() {
@@ -920,7 +929,7 @@ fn the_orchestration_skill_requires_independent_providers_for_coding_and_review(
     for sentence in [
         "Give a task's coding and review columns models of different ACP agents, where one is eligible.",
         "With none, take the review column's normal rank-based choice, even from the coding column's agent.",
-        "Tell the user independent review was unavailable.",
+        "Write in the decisions that independent review was unavailable.",
     ] {
         assert!(
             prompt.contains(sentence),

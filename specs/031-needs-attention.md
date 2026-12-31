@@ -1,7 +1,7 @@
 ---
 id: needs-attention
 status: current
-updated: 2026-12-29
+updated: 2026-12-31
 areas: [api, daemon, cli, store, ui]
 commits: []
 tests:
@@ -659,17 +659,28 @@ Proof: `crates/ariadne-cli/src/main.rs::tests::dismisses_a_quota_item_whose_mode
 (cross-client attention invalidation).
 
 
-## The planning input producer
+## The planning producer
 
-19. A planning orchestrator's normal completed turn raises one console-input item
-when that turn opened no question and did not call `finalize_plan`.
-Cancelled and failed turns raise no item. Other seats and orchestrators
+19. A planning orchestrator's normal completed turn can raise one item for its
+console. Cancelled and failed turns raise no item. Other seats and orchestrators
 outside planning raise no item. The next turn's start clears the item.
-Leaving planning also clears it. The summary says the orchestrator may have
-asked in text. The action tells the user to answer in its console.
-The producer reads recorded prompt, question and stop events.
-It never inspects turn text and never sends an automatic prompt.
+Leaving planning also clears it.
+- Where the last plan document that the orchestrator wrote has no problems
+  (046), the item is `plan_ready:<session>`. Its summary says that the plan is
+  ready for the user's review. Its action names the Plan tab and the approval.
+  A question in the turn does not suppress it. A later save of the user does
+  not change it.
+- Otherwise the item is `planning_input:<session>`, where the turn opened no
+  question. The summary says the orchestrator may have asked in text. The
+  action tells the user to answer in its console.
 
+The producer reads recorded prompt, question and stop events, and the plan
+document. It never inspects turn text and never sends an automatic prompt.
+
+`attention.rs::a_planning_turn_that_wrote_a_plan_with_no_problems_asks_for_the_review`
+proves the plan-ready item, its cancellation and its end with planning.
+`attention.rs::a_planning_turn_that_left_a_problem_in_the_plan_asks_for_no_review`
+proves that the last document of the orchestrator decides.
 `attention.rs::a_planning_turn_without_a_question_needs_console_input`
 proves normal turns, question suppression, cancellation, and clearing at turn start.
 `attention.rs::planning_input_clears_when_planning_ends_and_excludes_failed_turns_and_other_seats`

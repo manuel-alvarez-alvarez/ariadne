@@ -97,8 +97,8 @@ pub(crate) enum GoalCommand {
     ///
     /// Names what is to be achieved and the registered repositories it is to
     /// be achieved in, and spawns the orchestrator that breaks it into tasks.
-    /// Nothing runs until the orchestrator finalizes the plan. Prints the new
-    /// goal id.
+    /// Nothing runs until you approve the plan document in the app. Prints the
+    /// new goal id.
     #[command(after_help = CREATE_EXAMPLES)]
     Create {
         /// Short goal title. Omit it to use the issue title or start with a title from the description.

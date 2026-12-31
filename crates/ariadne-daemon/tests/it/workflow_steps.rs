@@ -1934,8 +1934,8 @@ pub(crate) async fn shared_task(h: &Harness) -> Task {
 /// A column with `session:` takes no agent: the create and update routes
 /// refuse one and name the column. The agent of the named column holds its
 /// own skills, then the shared column's, once each; explicit skills replace
-/// its own column's alone. The column counts as staffed, so the plan
-/// finalizes.
+/// its own column's alone. The column counts as staffed, so the active
+/// goal takes the task.
 #[tokio::test]
 async fn a_column_with_a_session_takes_no_agent_and_its_skills_join_the_named_columns_agent() {
     let h = harness().await;
@@ -1953,6 +1953,7 @@ async fn a_column_with_a_session_takes_no_agent_and_its_skills_join_the_named_co
         )
         .await;
     let goal_id = goal["id"].as_str().unwrap();
+    h.activate(&h.store.get_goal(goal_id).await.unwrap()).await;
     let tasks = format!("/v1/goals/{goal_id}/tasks");
     let staffing = |check: bool| {
         let mut agents = vec![
@@ -2022,20 +2023,6 @@ async fn a_column_with_a_session_takes_no_agent_and_its_skills_join_the_named_co
         edited["agents"][0]["skills"],
         json!(["research", "coding", "code-review"])
     );
-
-    let stored = h.store.get_goal(goal_id).await.unwrap();
-    let orchestrator = h.orchestrator_session(&stored).await;
-    let finalized: Value = h
-        .json(
-            as_session(
-                &format!("/v1/goals/{goal_id}/finalize"),
-                &orchestrator.id,
-                json!({}),
-            ),
-            StatusCode::OK,
-        )
-        .await;
-    assert_eq!(finalized["status"], "active");
 }
 
 /// The task enters the shared column in the session of the named column's

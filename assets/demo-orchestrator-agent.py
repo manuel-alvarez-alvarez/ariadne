@@ -12,10 +12,9 @@ the console, forwarded as the next session/prompt) accepts it. Both README
 recordings (assets/demo.tape and assets/record-demo-ui.mjs) register this
 same script as the orchestrator's agent, so the conversation they show is
 identical. Neither recording's two tasks come from this agent — a real
-orchestrator would propose them over the same ACP turn this plays short, but
-assets/seed-demo-goal.py adds them and finalizes the plan over the daemon's
-REST API instead, the way both recordings already shared that step before
-this agent existed.
+orchestrator would write them as the plan document over the same ACP turn
+this plays short, but assets/seed-demo-goal.py saves and approves that
+document over the daemon's REST API instead.
 
 The daemon starts this process directly as the registered command (`python3
 demo-orchestrator-agent.py`, no arguments) and holds the child with

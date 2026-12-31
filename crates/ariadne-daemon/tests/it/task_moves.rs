@@ -14,8 +14,8 @@ use crate::common::{
     Harness, TIMEOUT, eventually, eventually_some, harness, patch_json, post, post_json,
 };
 use crate::far_tasks::{
-    Front, Pair, activate, back, forge_repository, go_away, goal_on, host, pair, pair_limited,
-    pair_on, task, task_body,
+    Front, Pair, activate, back, forge_repository, go_away, goal_on, held_body, host, pair,
+    pair_limited, pair_on, task, task_body,
 };
 use crate::host_load::FULL;
 
@@ -34,6 +34,7 @@ async fn on(p: Pair) -> (Pair, GoalDto) {
 }
 
 async fn create(p: &Pair, goal: &GoalDto, title: &str, extra: Value) -> TaskDto {
+    let extra = held_body(&p.local, goal, extra).await;
     p.local
         .json(
             post_json(
@@ -1270,7 +1271,8 @@ async fn a_refused_create_that_arrives_after_a_move_keeps_the_moved_task() {
     let moving = async {
         let id = eventually_some(TIMEOUT, "the reservation is listed", async || {
             let listed = p.local.tasks(&format!("/v1/tasks?goal={}", goal.id)).await;
-            listed.into_iter().next().map(|task| task.id)
+            let slow = listed.into_iter().find(|task| task.title == "Slow create");
+            slow.map(|task| task.id)
         })
         .await;
         eventually(TIMEOUT, "the create waits", async || p.front.waiting() >= 1).await;

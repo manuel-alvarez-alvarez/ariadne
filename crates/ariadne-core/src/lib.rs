@@ -393,11 +393,11 @@ fn is_identifier(name: &str) -> bool {
 )]
 #[serde(rename_all = "snake_case")]
 pub enum GoalStatus {
-    /// Orchestrator session active; tasks being defined, and nothing running
-    /// yet.
+    /// Orchestrator session active; the plan document being written, and no
+    /// task yet.
     Planning,
-    /// Plan finalized by the orchestrator, once the user validated it in the
-    /// goal thread; tasks executing.
+    /// Plan document approved by the user, or a linked goal; tasks
+    /// executing.
     Active,
     /// All tasks finished (or goal-level completion recorded).
     Completed,

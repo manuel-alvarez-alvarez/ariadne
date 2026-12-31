@@ -143,6 +143,24 @@ impl Store {
         .transpose()
     }
 
+    /// The last revision of a goal's plan document that `author` saved, or
+    /// None where that author saved none.
+    pub async fn plan_document_by(
+        &self,
+        goal_id: &str,
+        author: PlanDocumentAuthor,
+    ) -> Result<Option<PlanDocument>> {
+        sqlx::query_as::<_, Row>(sqlx::AssertSqlSafe(format!(
+            "{SELECT} WHERE r.goal_id = ? AND r.author = ? ORDER BY r.revision DESC LIMIT 1"
+        )))
+        .bind(goal_id)
+        .bind(author.as_str())
+        .fetch_optional(self.r())
+        .await?
+        .map(Row::document)
+        .transpose()
+    }
+
     /// One revision of a goal's plan document.
     pub async fn plan_document_revision(
         &self,

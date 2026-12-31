@@ -600,7 +600,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Create a task in a goal (orchestrator via MCP, or the user). */
+        /**
+         * Create a task in a goal that left planning (orchestrator via MCP, or the
+         *     user). The tasks of a goal in planning come from its plan document.
+         */
         post: operations["goals_tasks_post"];
         delete?: never;
         options?: never;
@@ -665,29 +668,6 @@ export interface paths {
          *     going is not one anybody may declare finished, however sure they are.
          */
         post: operations["goals_complete"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/goals/{id}/finalize": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Finalize the plan: goal moves planning -> active and its tasks start. The
-         *     orchestrator's call alone, and there is nothing left for the user to
-         *     approve. A task with a column nobody staffs is refused by the column's
-         *     name: every task runs through every column, and one with nobody on it
-         *     would stop there.
-         */
-        post: operations["goals_finalize"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4883,7 +4863,7 @@ export interface components {
         CreateTaskRequest: {
             /**
              * @description The agents to staff: one per column of the goal's workflow, each with
-             *     its own model. A column left out is named when the plan is finalized.
+             *     its own model. A column left out is refused by its name.
              */
             agents: components["schemas"]["AgentAssignment"][];
             /** @description Task ids this task depends on. */
@@ -4894,7 +4874,7 @@ export interface components {
              *     host of `GET /v1/hosts`. Omitted = the daemon places the task on the
              *     best eligible host when the task can start; a task with an `origin_task_id` stays on this
              *     daemon. New remote tasks become worker drafts during planning. The
-             *     source authorizes execution after finalization and dependencies.
+             *     source authorizes execution after the approval and the dependencies.
              * @example worker
              */
             host?: string | null;
@@ -5012,7 +4992,7 @@ export interface components {
             /** @enum {string} */
             event: "goal_created";
         } | {
-            /** @description Covers status changes: finalize, cancel, completion. */
+            /** @description Covers status changes: approval of the plan, cancel, completion. */
             data: components["schemas"]["GoalDto"];
             /** @enum {string} */
             event: "goal_updated";
@@ -5365,12 +5345,6 @@ export interface components {
             /** @description The text read, without the agent's line-number prefixes. */
             text?: string | null;
         };
-        /**
-         * @description Body of `POST /v1/goals/{id}/finalize`: the orchestrator ends planning and
-         *     execution starts. The orchestrator's call, not the user's, and it carries
-         *     nothing — the plan is the tasks it wrote.
-         */
-        FinalizePlanRequest: Record<string, never>;
         /** @description One open goal of the source. */
         FleetGoalDto: {
             id: string;
@@ -9783,6 +9757,7 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description the goal is in planning, or no host can run the task */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -9906,44 +9881,6 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["CompleteGoalRequest"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["GoalDto"];
-                };
-            };
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    goals_finalize: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description goal id */
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["FinalizePlanRequest"];
             };
         };
         responses: {

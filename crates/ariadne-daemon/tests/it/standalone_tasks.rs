@@ -683,6 +683,7 @@ async fn a_no_workflow_task_refuses_any_staffing_but_one_agent_with_no_step() {
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert!(String::from_utf8_lossy(&bytes).contains("names no step"));
     let goal = h.goal_on(&repo, test_pin()).await;
+    h.takes_tasks(&goal.id).await;
     let (status, bytes) = h
         .send(post_json(
             &format!("/v1/goals/{}/tasks", goal.id),

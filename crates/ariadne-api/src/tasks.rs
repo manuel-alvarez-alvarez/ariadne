@@ -226,7 +226,7 @@ pub struct CreateTaskRequest {
     /// works in exactly one.
     pub repo_id: Option<String>,
     /// The agents to staff: one per column of the goal's workflow, each with
-    /// its own model. A column left out is named when the plan is finalized.
+    /// its own model. A column left out is refused by its name.
     pub agents: Vec<AgentAssignment>,
     /// Task ids this task depends on.
     #[serde(default)]
@@ -235,7 +235,7 @@ pub struct CreateTaskRequest {
     /// host of `GET /v1/hosts`. Omitted = the daemon places the task on the
     /// best eligible host when the task can start; a task with an `origin_task_id` stays on this
     /// daemon. New remote tasks become worker drafts during planning. The
-    /// source authorizes execution after finalization and dependencies.
+    /// source authorizes execution after the approval and the dependencies.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(example = "worker")]
     pub host: Option<String>,

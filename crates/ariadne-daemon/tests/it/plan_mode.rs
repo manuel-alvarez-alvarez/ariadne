@@ -3,8 +3,8 @@
 //! A launch of the orchestrator of a goal in planning sets the agent's `plan`
 //! mode before its first prompt, where the agent offers one: a configuration
 //! option of category `mode` with the value `plan`, else an ACP session mode
-//! with the id `plan`. `finalize_plan` puts the session back in the mode it
-//! ran in before. While the goal is in planning, the daemon refuses the
+//! with the id `plan`. The approval of the plan puts the session back
+//! in the mode it ran in before. While the goal is in planning, the daemon refuses the
 //! agent's own `ExitPlanMode` in every repository permission mode.
 //!
 //! The agent is the harness's stub, reprogrammed per test to offer a mode,
@@ -19,10 +19,11 @@ use ariadne_api::events::AgentEventDto;
 use ariadne_core::{AttentionReason, GoalStatus, PermissionMode, SessionStatus};
 use ariadne_store::AgentSession;
 
+use crate::plan_documents::approve_a_plan;
 use common::acp::{
     StubAcpAgent, discovery_accepted, option, registry_home_as, script, stub_acp_agent,
 };
-use common::{Cast, Harness, TIMEOUT, as_session, eventually, harness};
+use common::{Cast, Harness, TIMEOUT, eventually, harness};
 
 /// The modes claude-agent-acp offers, in its order.
 const CLAUDE_MODES: [&str; 4] = ["default", "acceptEdits", "plan", "auto"];
@@ -247,57 +248,15 @@ async fn a_planning_orchestrator_switched_to_another_agent_starts_in_plan_mode()
     assert_eq!(modes_set(&h), ["plan", "plan"]);
 }
 
-/// `finalize_plan` puts the live orchestrator back in the mode it ran in
-/// before the daemon set `plan`.
-#[tokio::test]
-async fn finalizing_the_plan_puts_the_orchestrator_back_in_its_own_mode() {
-    let h = harness().await;
-    let cast = planning(&h, claude_like()).await;
-    let session = orchestrator(&h, &cast).await;
-
-    h.json::<Value>(
-        as_session(
-            &format!("/v1/goals/{}/finalize", cast.goal.id),
-            &session.id,
-            json!({}),
-        ),
-        StatusCode::OK,
-    )
-    .await;
-
-    eventually(TIMEOUT, "the orchestrator out of plan mode", || async {
-        modes_set(&h) == ["plan", "auto"]
-    })
-    .await;
-}
-
-/// Save a plan of one task as the user, and approve it.
-async fn approve_a_plan(h: &Harness, cast: &Cast) {
-    use crate::plan_documents::{plan, save, saved};
-    let text =
-        plan("Effort: low\nSkills: coding\n", "").replace("stub:one", &common::test_pin().model);
-    let document = saved(h, save(&cast.goal.id, 0, &text)).await;
-    assert_eq!(document.problems, []);
-    let _: Value = h
-        .json(
-            common::post_json(
-                &format!("/v1/goals/{}/plan/approve", cast.goal.id),
-                json!({"revision": 1}),
-            ),
-            StatusCode::OK,
-        )
-        .await;
-}
-
-/// The approval of the plan document (046) ends plan mode as `finalize_plan`
-/// does, though the caller is the user.
+/// The approval of the plan document (046) puts the live orchestrator back in
+/// the mode it ran in before the daemon set `plan`.
 #[tokio::test]
 async fn approving_the_plan_puts_the_orchestrator_back_in_its_own_mode() {
     let h = harness().await;
     let cast = planning(&h, claude_like()).await;
     orchestrator(&h, &cast).await;
 
-    approve_a_plan(&h, &cast).await;
+    approve_a_plan(&h, &cast.goal.id).await;
 
     eventually(TIMEOUT, "the orchestrator out of plan mode", || async {
         modes_set(&h) == ["plan", "auto"]
@@ -321,7 +280,7 @@ async fn an_approval_during_a_launch_ends_plan_mode_too() {
     })
     .await;
 
-    approve_a_plan(&h, &cast).await;
+    approve_a_plan(&h, &cast.goal.id).await;
     std::fs::write(&release, "").unwrap();
 
     eventually(TIMEOUT, "the orchestrator out of plan mode", || async {
@@ -331,7 +290,7 @@ async fn an_approval_during_a_launch_ends_plan_mode_too() {
 }
 
 /// A session that already ran in `plan` goes back to `default` once the
-/// plan is finalized, and one with no `default` to its first other mode.
+/// plan is approved, and one with no `default` to its first other mode.
 #[tokio::test]
 async fn a_session_that_was_already_planning_goes_back_to_default() {
     for (offered, after) in [
@@ -340,17 +299,9 @@ async fn a_session_that_was_already_planning_goes_back_to_default() {
     ] {
         let h = harness().await;
         let cast = planning(&h, script_with_options(vec![mode_option("plan", offered)])).await;
-        let session = orchestrator(&h, &cast).await;
+        orchestrator(&h, &cast).await;
 
-        h.json::<Value>(
-            as_session(
-                &format!("/v1/goals/{}/finalize", cast.goal.id),
-                &session.id,
-                json!({}),
-            ),
-            StatusCode::OK,
-        )
-        .await;
+        approve_a_plan(&h, &cast.goal.id).await;
 
         eventually(TIMEOUT, "the orchestrator out of plan mode", || async {
             modes_set(&h) == ["plan", after]
@@ -359,7 +310,7 @@ async fn a_session_that_was_already_planning_goes_back_to_default() {
     }
 }
 
-/// An orchestrator launched once the plan is finalized starts in the
+/// An orchestrator launched once the plan is approved starts in the
 /// agent's normal mode.
 #[tokio::test]
 async fn an_orchestrator_of_an_active_goal_gets_no_mode_change() {
@@ -480,23 +431,15 @@ async fn claude_already_in_default_mode_gets_no_mode_change() {
 }
 
 /// A planning Claude orchestrator goes to `default` and then `plan`, and
-/// back to `default`, not to `auto`, once the plan is finalized.
+/// back to `default`, not to `auto`, once the plan is approved.
 #[tokio::test]
 async fn a_planning_claude_orchestrator_ends_in_default_mode() {
     let dir = tempfile::tempdir().unwrap();
     let (h, stub, cast) = claude(dir.path(), claude_like()).await;
-    let session = orchestrator(&h, &cast).await;
+    orchestrator(&h, &cast).await;
     assert_eq!(modes_of(&stub), ["default", "plan"]);
 
-    h.json::<Value>(
-        as_session(
-            &format!("/v1/goals/{}/finalize", cast.goal.id),
-            &session.id,
-            json!({}),
-        ),
-        StatusCode::OK,
-    )
-    .await;
+    approve_a_plan(&h, &cast.goal.id).await;
 
     eventually(TIMEOUT, "the orchestrator in default mode", || async {
         modes_of(&stub) == ["default", "plan", "default"]
@@ -770,10 +713,10 @@ async fn a_column_agents_ariadne_tool_keeps_the_permission_mode() {
     waits_for_the_console(&h, &session).await;
 }
 
-/// After `finalize_plan`, the orchestrator's Ariadne tool keeps the
+/// After the approval, the orchestrator's Ariadne tool keeps the
 /// repository mode: `ask` waits for the console.
 #[tokio::test]
-async fn an_ariadne_tool_after_finalize_plan_keeps_the_permission_mode() {
+async fn an_ariadne_tool_after_the_approval_keeps_the_permission_mode() {
     let h = harness().await;
     let mut scripted = claude_like();
     scripted["prompts"] = json!([
@@ -783,15 +726,7 @@ async fn an_ariadne_tool_after_finalize_plan_keeps_the_permission_mode() {
     let cast = planning(&h, scripted).await;
     h.set_permission_mode(&cast.repo, PermissionMode::Ask).await;
     let session = orchestrator(&h, &cast).await;
-    h.json::<Value>(
-        as_session(
-            &format!("/v1/goals/{}/finalize", cast.goal.id),
-            &session.id,
-            json!({}),
-        ),
-        StatusCode::OK,
-    )
-    .await;
+    approve_a_plan(&h, &cast.goal.id).await;
 
     let (status, _) = h
         .send(common::post_json(

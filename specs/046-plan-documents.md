@@ -31,9 +31,9 @@ an agent keeps for its own work (040).
 In: the format, the revisions, the check of a save, the approval, the three
 routes, the event, and the Plan tab of the orchestrator's session.
 
-Out: a change of the document after the approval. The tools, the prompts and the
-skill of the orchestrator. A difference view. `create_task`,
-`finalize_plan` and the task form keep their own rules (003, 013).
+Out: a change of the document after the approval. A difference view. The prompts
+and the skill of the orchestrator (003), and the shapes of its tools `read_plan` and
+`write_plan` (013).
 
 ## Behavior
 
@@ -196,7 +196,7 @@ Brief: <text>
     the draft does not name, the approval is refused, and that worker gets the revoke. A
     lost answer is no refusal: the plan starts, and the follower of the host sends the
     same draft again.
-52. The start is the one of `finalize_plan` (003, rule 10). The scheduler starts each
+52. The approval is the only start of a plan (003, rule 10). The scheduler starts each
     task, and each live orchestrator session of the goal leaves plan mode (021, rule 22).
     A task that was in the goal before starts too. Where it has a column with no agent, the
     approval gets 409.
@@ -313,7 +313,7 @@ Brief: <text>
   `crates/ariadne-daemon/tests/it/plan_approval.rs::a_save_during_an_approval_refuses_it`,
   `crates/ariadne-daemon/tests/it/plan_approval.rs::a_draft_that_another_worker_took_is_revoked_there`,
   `crates/ariadne-daemon/tests/it/plan_approval.rs::a_lost_answer_of_a_worker_starts_the_plan`.
-- The start is the one of `finalize_plan` (rule 52):
+- The approval starts the tasks and ends plan mode (rule 52):
   `crates/ariadne-daemon/tests/it/plan_approval.rs::an_approval_starts_the_tasks_and_tells_the_orchestrator`,
   `crates/ariadne-daemon/tests/it/plan_approval.rs::a_task_with_no_agent_on_a_column_refuses_the_approval`,
   `crates/ariadne-daemon/tests/it/plan_mode.rs::approving_the_plan_puts_the_orchestrator_back_in_its_own_mode`,

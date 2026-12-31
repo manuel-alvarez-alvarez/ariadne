@@ -1,17 +1,18 @@
 use super::*;
 
 #[tokio::test]
-async fn new_remote_tasks_are_worker_drafts_during_source_planning() {
+async fn a_new_remote_task_is_a_worker_draft_while_it_waits() {
     let p = pair().await;
     let source_repo = forge_repository(&p.local, "source", "owner/reference").await;
     let worker_repo = forge_repository(&p.far, "worker", "owner/reference").await;
     let goal = goal_on(&p.local, &source_repo).await;
+    let extra = held_body(&p.local, &goal, json!({"host":"far"})).await;
     let created: TaskDto = p
         .local
         .json(
             post_json(
                 &format!("/v1/goals/{}/tasks", goal.id),
-                task_body(&goal, "Worker draft", &p.model, json!({"host":"far"})),
+                task_body(&goal, "Worker draft", &p.model, extra),
             ),
             StatusCode::CREATED,
         )
@@ -33,8 +34,7 @@ async fn new_remote_tasks_are_worker_drafts_during_source_planning() {
             .is_empty()
     );
     let listed = p.local.tasks(&format!("/v1/tasks?goal={}", goal.id)).await;
-    assert_eq!(listed.len(), 1);
-    assert_eq!(listed[0].id, worker.id);
+    assert!(listed.iter().any(|task| task.id == worker.id));
 }
 
 async fn setup() -> (Pair, GoalDto) {
@@ -46,16 +46,13 @@ async fn setup() -> (Pair, GoalDto) {
 }
 
 async fn draft(p: &Pair, goal: &GoalDto, title: &str, dependencies: &[&str]) -> TaskDto {
+    let extra = json!({"host":"far", "depends_on": dependencies});
+    let extra = held_body(&p.local, goal, extra).await;
     p.local
         .json(
             post_json(
                 &format!("/v1/goals/{}/tasks", goal.id),
-                task_body(
-                    goal,
-                    title,
-                    &p.model,
-                    json!({"host":"far", "depends_on": dependencies}),
-                ),
+                task_body(goal, title, &p.model, extra),
             ),
             StatusCode::CREATED,
         )
@@ -443,9 +440,9 @@ async fn dependency_failure_and_retry_preserve_one_authoritative_worker_draft() 
     let repo = forge_repository(&p.local, "source", "owner/control").await;
     forge_repository(&p.far, "worker", "owner/control").await;
     let goal = goal_on(&p.local, &repo).await;
+    p.local.takes_tasks(&goal.id).await;
     let dependency = draft(&p, &goal, "Dependency", &[]).await;
     let blocked = draft(&p, &goal, "Blocked", &[&dependency.id]).await;
-    activate(&p.local, &goal).await;
     eventually(TIMEOUT, "dependency ready", async || {
         task(&p.far, &dependency.id).await.status == TaskStatus::Ready
     })
@@ -1673,6 +1670,7 @@ async fn a_far_task_row_names_the_worker_daemon_and_a_local_task_row_its_own() {
     );
     let on_worker = task(&l.p.far, &l.task.id).await;
     assert_eq!(on_worker.host_daemon_id, worker_id);
+    l.p.local.takes_tasks(&l.goal.id).await;
     let own: TaskDto =
         l.p.local
             .json(

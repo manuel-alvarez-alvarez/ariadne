@@ -1,7 +1,7 @@
 ---
 id: mcp-tool-surface
 status: current
-updated: 2026-12-30
+updated: 2026-12-31
 areas: [mcp, cli]
 commits: [b21bd69e, 20d998bc, 09955c22, 305ad2fb, a69b953f, 03f9c8b7, 29e6d84e, 1b09ac10]
 tests:
@@ -94,7 +94,9 @@ Out: what an agent is told to do with each tool — that is the seat's playbook
      `sync.missing_repositories`, `stats`, `pressure` (its worst level),
      `held` and `held_reason`, in the order of `GET /v1/hosts`, and no
      other field; a `null` and an empty `missing_repositories` stay, an
-     exception to rule 14), `list_skills`, `finalize_plan`, `list_tasks`, `retry_task`,
+     exception to rule 14), `list_skills`, `read_plan` and
+     `write_plan` (the plan document of the goal, 046: `write_plan` takes the whole
+     `text` and its `base_revision`), `list_tasks`, `retry_task`,
      `cancel_task`, `move_task` (a `task_id` and an optional `host`, sent to
      `POST /v1/tasks/{id}/move`; it answers the task's `id`, `host` and
      `status`: 037 rules 135 to 142), `switch_session` (which moves a session, named by the
@@ -216,7 +218,11 @@ Out: what an agent is told to do with each tool — that is the seat's playbook
     - `open_pull_request` answers the task's `id`, `status`, `step` and
       `pr_url`.
     - `submit_explanation` answers the `status` of the explanation.
-    - `finalize_plan` and `complete_goal` answer the goal's `id` and `status`.
+    - `complete_goal` answers the goal's `id` and `status`.
+    - `write_plan` answers the new `revision` and its `problems`, each with its
+      `line` and `message`. `read_plan` answers the `revision`, its `author`, the
+      `approved_revision`, the `problems` and the `text`. Both keep a `null` and an
+      empty `problems`, which says that the user can approve the document.
 
     A tool description that names an empty field says it is left out: a model
     with no rank has no `rank` field.
@@ -470,6 +476,12 @@ Out: what an agent is told to do with each tool — that is the seat's playbook
 - Rule 17: `create_task` offers `host`, sends the host it is given, and sends none
   where it is given none
   (`tools.rs::a_created_task_passes_its_host_to_the_daemon`).
+- Rules 4 and 14: `read_plan` reads the plan document of the goal and answers
+  its revision, author, approved revision, problems and text
+  (`tools.rs::the_plan_is_read_with_its_revision_and_its_problems`).
+  `write_plan` sends the text on its base revision, and answers the new
+  revision and each problem, an empty list too
+  (`tools.rs::the_plan_is_written_on_its_base_revision`).
 - Rule 14: `create_task` answers the host of the task
   (`tools.rs::a_created_task_answers_its_standing_and_its_staffing`).
 

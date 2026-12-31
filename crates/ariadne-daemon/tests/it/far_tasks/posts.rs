@@ -20,6 +20,7 @@ pub(crate) async fn posting(p: Pair) -> Posting {
     let repo = forge_repository(&p.local, "source", "owner/posts").await;
     forge_repository(&p.far, "worker", "owner/posts").await;
     let goal = goal_on(&p.local, &repo).await;
+    p.local.takes_tasks(&goal.id).await;
     let task: TaskDto = p
         .local
         .json(

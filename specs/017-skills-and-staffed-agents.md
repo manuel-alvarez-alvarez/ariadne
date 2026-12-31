@@ -1,7 +1,7 @@
 ---
 id: skills-and-staffed-agents
 status: current
-updated: 2026-12-30
+updated: 2026-12-31
 areas: [store, api, cli, ui, daemon, prompts]
 commits: [03f9c8b7, 29e6d84e]
 tests:
@@ -186,7 +186,7 @@ written into the system prompt (006), and the lifecycle the seats sit in
     task's worktree, and `orchestration` does not say to plan with the user,
     since the `agent` and `orchestrator` seat texts own those words alone
     (006 rule 5). `orchestration` names no tool either: the call of each of
-    its steps, `finalize_plan` among them, and the model rules are the
+    its steps, `write_plan` among them, and the model rules are the
     orchestrator seat's `orchestration` supplement alone (003 rule 19). No skill divides a task into slices or small commits.
     `coding` builds the whole task and commits it once, adds a new commit on
     a return from review and never amends, and its refactoring path holds every

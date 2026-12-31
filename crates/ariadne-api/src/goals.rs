@@ -69,13 +69,6 @@ pub struct GoalUsageDto {
     pub agents: Vec<crate::tasks::AgentUsageDto>,
 }
 
-/// Body of `POST /v1/goals/{id}/finalize`: the orchestrator ends planning and
-/// execution starts. The orchestrator's call, not the user's, and it carries
-/// nothing — the plan is the tasks it wrote.
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-#[serde(deny_unknown_fields)]
-pub struct FinalizePlanRequest {}
-
 /// Body of `POST /v1/goals/{id}/complete`: the orchestrator says the goal is
 /// done. Its call, not the user's, and it carries nothing — every task being
 /// finished or cancelled is the whole of the argument, and the daemon checks
