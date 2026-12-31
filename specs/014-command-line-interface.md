@@ -1,7 +1,7 @@
 ---
 id: command-line-interface
 status: current
-updated: 2026-12-30
+updated: 2026-12-31
 areas: [cli]
 commits: [3dcba5f1, e94647fd, 3cd70453, 9f7fa36b, 1a862dfe, 87fa62cf, 03f9c8b7, 29e6d84e, 1b09ac10, 2a65c9cb]
 tests:
@@ -14,6 +14,7 @@ tests:
   - crates/ariadne-cli/src/commands/models.rs
   - crates/ariadne-cli/src/commands/permissions.rs
   - crates/ariadne-client/src/lib.rs
+  - crates/ariadne-cli/src/commands/resolve.rs
   - crates/ariadne-cli/src/commands/session.rs
   - crates/ariadne-cli/src/commands/task.rs
   - crates/ariadne-cli/tests/task_hosts.rs
@@ -220,7 +221,9 @@ same binary also serves (013).
     cannot be combined with `--cursor`. JSON preserves the page object, while
     quiet output prints its session ids. `session discover` does not exist.
 27. `ariadne attach`, `goal attach` and `task attach` open the console of the
-    session an id names, revived first when it is gone. A finished
+    session an id names, revived first when it is gone. A whole ID goes
+    to the daemon with no list read. For a session, `far~TASK~SESSION` (037,
+    rule 105) is also a whole ID. A finished
     task whose worktree is gone revives its session. On a terminal it is the
     full-screen console (008, rules 39 to 58), with no flag. With stdin or stdout redirected it is the plain line
     protocol over the trajectory stream (040, rule 45): one `kind · summary`
@@ -852,6 +855,8 @@ lists all four values. Add a CLI parser test before relying on this coverage.
   `goal inspect` prints the lane task summary and aligns continuation lines
   under its value column (`commands/goal.rs::a_mixed_goals_task_counts_match_its_lane`,
   `::goal_inspect_continuations_align_under_the_longest_key`).
+- The session ID of a far task resolves with no list read
+  (`commands/resolve.rs::a_far_session_id_resolves_without_a_lookup`).
 - `task attach --step` resolves the named column's session whether or not it
   is the task's current one; without it, attach, logs and the revive pick
   the current column's session with the sessions of two columns live and
