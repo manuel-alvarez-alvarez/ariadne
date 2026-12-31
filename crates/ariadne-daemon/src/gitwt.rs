@@ -672,6 +672,26 @@ impl GitManager {
         Ok(())
     }
 
+    /// Remove a worktree only where Git agrees that nothing is lost: one
+    /// with a changed or an untracked file, or a locked one, is refused.
+    pub(crate) async fn remove_clean_worktree(&self, repo: &Path, worktree: &Path) -> Result<()> {
+        let wt = worktree.display().to_string();
+        self.git(repo, &["worktree", "remove", "--", &wt]).await?;
+        Ok(())
+    }
+
+    /// The worktrees of `repo` that have `branch` checked out, the main
+    /// checkout included: what makes Git refuse to delete the branch. One
+    /// that is gone from disk but not pruned is among them.
+    pub(crate) async fn worktrees_on_branch(
+        &self,
+        repo: &Path,
+        branch: &str,
+    ) -> Result<Vec<PathBuf>> {
+        let listed = self.git(repo, &["worktree", "list", "--porcelain"]).await?;
+        Ok(worktrees_on_branch(&listed, branch))
+    }
+
     pub(crate) async fn prune_worktrees(&self, repo: &Path) -> Result<()> {
         self.git(repo, &["worktree", "prune"]).await?;
         Ok(())
@@ -1151,9 +1171,40 @@ pub(crate) fn plain_branch_name(branch: &str) -> bool {
             .all(|part| !part.is_empty() && !part.starts_with(['-', '.']))
 }
 
+/// The worktrees with `branch` checked out, of the output of
+/// `git worktree list --porcelain`: one block for each worktree, the main
+/// checkout first.
+fn worktrees_on_branch(listed: &str, branch: &str) -> Vec<PathBuf> {
+    let wanted = format!("branch refs/heads/{branch}");
+    listed
+        .split("\n\n")
+        .filter(|block| block.lines().any(|line| line == wanted))
+        .filter_map(|block| {
+            block
+                .lines()
+                .find_map(|line| line.strip_prefix("worktree "))
+        })
+        .map(PathBuf::from)
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The main checkout and a linked worktree on the branch are named: not a
+    /// detached one, and not one on a branch whose name only starts the same.
+    #[test]
+    fn the_worktrees_on_a_branch_are_the_ones_that_have_it_checked_out() {
+        let listed = "worktree /repo\nHEAD 1\nbranch refs/heads/task\n\n\
+                      worktree /trees/a\nHEAD 2\nbranch refs/heads/task\n\n\
+                      worktree /trees/b\nHEAD 3\ndetached\n\n\
+                      worktree /trees/c\nHEAD 4\nbranch refs/heads/task-2\n";
+        assert_eq!(
+            worktrees_on_branch(listed, "task"),
+            [PathBuf::from("/repo"), PathBuf::from("/trees/a")]
+        );
+    }
 
     fn init_repo(dir: &Path) {
         for args in [

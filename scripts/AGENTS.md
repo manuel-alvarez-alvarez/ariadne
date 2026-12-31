@@ -147,7 +147,8 @@ in the root [`AGENTS.md`](../AGENTS.md).
   commit gets one validation), `openspec-attributes` (an attribute of the
   worktree does not change the text that the hook validates), `openspec-mode`
   (a commit that takes the executable bit off `openspec.sh` fails the hook),
-  `openspec-link` (a spec that is a link inside `openspec/` gives the linked
+  `openspec-delete` (a commit that removes `openspec/` and keeps `openspec.sh`
+  fails the hook), `openspec-link` (a spec that is a link inside `openspec/` gives the linked
   text),
   `openspec-telemetry` (`openspec.sh` calls `npx`
   with the pinned version and the telemetry off).
