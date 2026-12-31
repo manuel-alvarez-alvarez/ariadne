@@ -121,6 +121,7 @@ export type PullRequestCommentDto = Schemas["PullRequestCommentDto"]
 export type TreeEntryDto = Schemas["TreeEntryDto"]
 
 /** The walkthrough of a change an explainer session submits (044). */
+export type PlanDocumentDto = Schemas["PlanDocumentDto"]
 export type ExplanationDto = Schemas["ExplanationDto"]
 export type StartExplanationRequest = Schemas["StartExplanationRequest"]
 

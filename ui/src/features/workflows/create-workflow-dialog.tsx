@@ -3,6 +3,7 @@ import { useForm } from "react-hook-form"
 import { toast } from "sonner"
 
 import { ApiError, type WorkflowDto } from "@/api"
+import { DocumentEditor } from "@/components/document-editor"
 import {
   FormDialog,
   FormDialogBody,
@@ -15,7 +16,7 @@ import { describeError } from "@/lib/format"
 
 import { useCreateWorkflow } from "./queries"
 import { useWorkflowEditing } from "./use-workflow-editing"
-import { WorkflowCodeEditor } from "./workflow-code-editor"
+import { workflowLanguage } from "./workflow-language"
 import { WorkflowPreview } from "./workflow-preview"
 
 const TEMPLATE = `workflow develop-review-merge
@@ -68,7 +69,7 @@ export function CreateWorkflowDialog({
       setDocument(lastTemplate.current)
     }
   }, [open])
-  const { parsed, error, extensions } = useWorkflowEditing(document)
+  const { parsed, problems, extensions } = useWorkflowEditing(document)
 
   async function submit(values: typeof EMPTY) {
     const name = values.name.trim()
@@ -120,7 +121,7 @@ export function CreateWorkflowDialog({
                   Document
                 </FieldLabel>
                 <div className="flex h-72 flex-col">
-                  <WorkflowCodeEditor
+                  <DocumentEditor
                     id="new-workflow-document"
                     labelId="new-workflow-document-label"
                     value={document}
@@ -128,7 +129,8 @@ export function CreateWorkflowDialog({
                       setDocument(value)
                       if (value !== lastTemplate.current) setTouched(true)
                     }}
-                    error={error}
+                    language={workflowLanguage}
+                    problems={problems}
                     extensions={extensions}
                   />
                 </div>

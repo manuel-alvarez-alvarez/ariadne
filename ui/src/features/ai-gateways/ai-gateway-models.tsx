@@ -1,8 +1,10 @@
 /**
- * The models one gateway lists now, as a table with the decision models and
- * the coding models marked. The menu of a chat model selects it for
- * coding. A row opens the model in a side panel (`ai-gateway-model-panel.tsx`).
- * A gateway that does not answer shows the daemon's own reason.
+ * The models one gateway lists now, as a table with a pill for the type of
+ * each model and for what Ariadne uses it for. The menu of a model changes
+ * that use. A row opens the model in a side panel (`ai-gateway-model-panel.tsx`).
+ * A narrow window folds the table, as it folds the Forge tables
+ * (`forge-table.tsx`). A gateway that does not answer shows the daemon's own
+ * reason.
  */
 
 import { useQuery } from "@tanstack/react-query"
@@ -11,10 +13,13 @@ import { toast } from "sonner"
 
 import type { AiGatewayModelDto } from "@/api"
 import { DataTable, OpenTableRow, TableEmpty } from "@/components/data-table"
+import { FactPill } from "@/components/fact-pill"
 import { RowMenu, RowMenuItem } from "@/components/row-menu"
-import { Badge } from "@/components/ui/badge"
+import { Skeleton } from "@/components/ui/skeleton"
 import { TableCell } from "@/components/ui/table"
-import { describeError, formatTokens } from "@/lib/format"
+import { LINE, PillWord } from "@/features/forge/forge-table"
+import { cn, describeError, formatTokens } from "@/lib/format"
+import { codingMark, defaultMark, isChatModel, typeMark } from "./ai-gateway-marks"
 import { readModelDetails } from "./ai-gateway-model-details"
 import { AiGatewayModelPanel } from "./ai-gateway-model-panel"
 import {
@@ -30,13 +35,9 @@ const COLUMNS = [
   { header: "Type" },
   { header: "Context", alignRight: true },
   { header: "Owner", className: "min-w-28" },
+  { header: "Ariadne use" },
   {},
 ]
-
-/** A chat model: one that an agent can code on. */
-function isChatModel({ model_type }: AiGatewayModelDto): boolean {
-  return model_type == null || model_type === "llm" || model_type === "vlm"
-}
 
 export function AiGatewayModels({ name }: { name: string }) {
   const query = useAiGatewayModels(name)
@@ -68,7 +69,7 @@ export function AiGatewayModels({ name }: { name: string }) {
   return (
     <>
       <DataTable
-        pinnedEnd
+        fold
         label={`Models of ${name}`}
         query={query}
         columns={COLUMNS}
@@ -81,6 +82,7 @@ export function AiGatewayModels({ name }: { name: string }) {
             <ModelRow
               model={model}
               isDefault={isDefault}
+              defaultPending={selection.isPending}
               isCoding={coding?.includes(model.id) ?? false}
               codingBusy={setCoding.isPending && codingId === model.id}
               codingUpdating={setCoding.isPending}
@@ -128,6 +130,7 @@ export function AiGatewayModels({ name }: { name: string }) {
 function ModelRow({
   model,
   isDefault,
+  defaultPending,
   isCoding,
   codingBusy,
   codingUpdating,
@@ -139,6 +142,8 @@ function ModelRow({
 }: {
   model: AiGatewayModelDto
   isDefault: boolean
+  /** The default selection has not loaded yet. */
+  defaultPending: boolean
   isCoding: boolean
   /** The coding change in progress is this row's. */
   codingBusy: boolean
@@ -154,26 +159,69 @@ function ModelRow({
   const trigger = useRef<HTMLButtonElement>(null)
   return (
     <OpenTableRow onOpen={onOpen} aria-label={model.id}>
-      <TableCell className="font-mono break-all whitespace-normal">
+      <TableCell className={cn(LINE, "font-mono break-all whitespace-normal")}>
         {model.id}
-        {isDefault ? (
-          <Badge className="ml-2" variant="secondary">
-            default
-          </Badge>
-        ) : null}
-        {isCoding ? (
-          <Badge className="ml-2" variant="secondary">
-            coding
-          </Badge>
-        ) : null}
       </TableCell>
-      <TableCell className="text-muted-foreground">
-        {model.decision ? <Badge variant="secondary">decision</Badge> : (model.model_type ?? "—")}
+      {/* A raw type can be long: the pill cuts it, and its hint holds it whole.
+          The limit is on the content, because a cell takes its width from it.
+          The least width keeps WebKit from cutting a pill to its icon. */}
+      <TableCell className={cn(LINE, "min-w-0 @min-[60rem]/table:min-w-28")}>
+        <span className="flex min-w-0 items-center gap-1.5 text-xs @min-[60rem]/table:max-w-36">
+          <PillWord folded>Type</PillWord>
+          {/* The row is the tab stop: its panel says each fact in words. */}
+          <FactPill
+            fact="Type"
+            mark={typeMark(model)}
+            explanation={
+              isChatModel(model) && model.model_type ? (
+                <span>Gateway type: {model.model_type}</span>
+              ) : undefined
+            }
+            hintTabIndex={-1}
+          />
+        </span>
       </TableCell>
-      <TableCell className="text-right text-muted-foreground tabular-nums">
+      <TableCell
+        className={cn(LINE, "text-muted-foreground tabular-nums @min-[60rem]/table:text-right")}
+      >
+        <PillWord folded className="mr-1.5 text-xs">
+          Context
+        </PillWord>
         {context === null ? "—" : formatTokens(context)}
       </TableCell>
-      <TableCell className="text-muted-foreground">{owner ?? "—"}</TableCell>
+      <TableCell
+        className={cn(
+          LINE,
+          "whitespace-normal text-muted-foreground [overflow-wrap:anywhere] @min-[60rem]/table:min-w-28",
+        )}
+      >
+        <PillWord folded className="mr-1.5 text-xs">
+          Owner
+        </PillWord>
+        {owner ?? "—"}
+      </TableCell>
+      {/* The folded cell shares its line with the menu, which the keyboard meets last. */}
+      <TableCell className="whitespace-normal @max-[60rem]/table:col-span-2 @min-[60rem]/table:min-w-36">
+        <span className="flex items-start gap-1.5 text-xs">
+          <PillWord folded className="leading-5">
+            Ariadne
+          </PillWord>
+          {/* One pill for each selection that the menu offers. */}
+          <span className="flex min-w-0 flex-wrap items-center gap-1">
+            {onCoding ? (
+              <FactPill fact="Ariadne use" mark={codingMark(isCoding)} hintTabIndex={-1} />
+            ) : null}
+            {onDefault ? (
+              <FactPill fact="Ariadne use" mark={defaultMark(isDefault)} hintTabIndex={-1} />
+            ) : null}
+            {model.decision && defaultPending ? (
+              <Skeleton aria-label={`Loading the default of ${model.id}`} className="h-5 w-20" />
+            ) : onCoding || onDefault ? null : (
+              <span className="leading-5 text-muted-foreground">—</span>
+            )}
+          </span>
+        </span>
+      </TableCell>
       <TableCell className="text-right">
         <RowMenu name={model.id} triggerRef={trigger} busy={busy || codingBusy}>
           <RowMenuItem label="Open" onClick={() => onOpen(trigger.current)} />

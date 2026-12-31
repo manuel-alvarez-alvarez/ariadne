@@ -23,6 +23,7 @@ import type {
   GoalDto,
   LearnedPermissionDto,
   ModelDto,
+  PlanDocumentDto,
   RepositoryDto,
   SessionDto,
   SessionEntryDto,
@@ -105,6 +106,18 @@ export function aGoal(overrides: Partial<GoalDto> = {}): GoalDto {
     },
     created_at: STAMP,
     updated_at: STAMP,
+    ...overrides,
+  }
+}
+
+/** A saved revision of the plan document of {@link aGoal}. */
+export function aPlanDocument(overrides: Partial<PlanDocumentDto> = {}): PlanDocumentDto {
+  return {
+    goal_id: GOAL_ID,
+    revision: 1,
+    author: "orchestrator",
+    text: "# Plan: Ship it\n\n## Summary\nOne task.\n\n## Decisions\n",
+    problems: [],
     ...overrides,
   }
 }

@@ -26,8 +26,8 @@ use ariadne_api::stream::{DeletedDto, DomainEvent, TaskUpdatedDto};
 use ariadne_store::{AgentSession, Change, Goal, Result, Store, Task};
 
 use crate::http::convert::{
-    dashboard_dto, event_dto, goal_dto_of, repository_dto, session_dto_of, skill_dto, task_dto_of,
-    transition_dto, workflow_dto,
+    dashboard_dto, event_dto, goal_dto_of, plan_document_dto, repository_dto, session_dto_of,
+    skill_dto, task_dto_of, transition_dto, workflow_dto,
 };
 
 /// Events buffered per subscriber before it is considered too slow.
@@ -419,6 +419,12 @@ async fn fatten(store: &Store, change: Change) -> Result<BusEvent> {
             task_id: None,
             recorded: None,
             event: DomainEvent::GoalDeleted(DeletedDto { id }),
+        },
+        Change::PlanDocumentUpdated(document) => BusEvent {
+            goal_id: Some(document.goal_id.clone()),
+            task_id: None,
+            recorded: None,
+            event: DomainEvent::PlanDocumentUpdated(plan_document_dto(document)),
         },
         Change::TaskCreated(task) => {
             let (dto, keys) = task_event_of(store, task).await?;

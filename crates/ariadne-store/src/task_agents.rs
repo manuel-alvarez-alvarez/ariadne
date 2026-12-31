@@ -45,6 +45,32 @@ impl NewTaskAgent {
     }
 }
 
+/// Why the agent of a workflow column cannot load the skill `name`, or None
+/// where its seat lets it. The seat is a fact of the name, so the refusal
+/// reads it the same way the launcher does, and no schema has to know it.
+pub fn skill_seat_refusal(name: &str) -> Option<String> {
+    match SkillSeat::of(name) {
+        SkillSeat::Orchestrator => Some(format!(
+            "skill {name} is the orchestrator's; a task agent cannot load it"
+        )),
+        SkillSeat::PullRequest => Some(format!(
+            "skill {name} is loaded by Ariadne itself, where a request is reviewed; \
+             staff it on no task agent"
+        )),
+        SkillSeat::Explainer => Some(format!(
+            "skill {name} is loaded by Ariadne itself, where a change is explained; \
+             staff it on no task agent"
+        )),
+        SkillSeat::Task => None,
+    }
+}
+
+/// What a staffing on the skill `name` is refused with, where the catalog
+/// has none of that name.
+pub fn no_skill(name: &str) -> String {
+    format!("no skill is called {name}")
+}
+
 impl Store {
     /// Write a task's agents, in the order they were given, inside the
     /// transaction that creates or re-staffs the task.
@@ -218,33 +244,12 @@ impl Store {
         .await?
         .flatten();
         for (ordinal, name) in skills.iter().enumerate() {
-            // The orchestrator's skill is nobody's to staff: its seat is a
-            // fact of the name, so the refusal reads it the same way the
-            // launcher does, and no schema has to know it.
-            match SkillSeat::of(name) {
-                SkillSeat::Orchestrator => {
-                    return Err(StoreError::Conflict(format!(
-                        "skill {name} is the orchestrator's; a task agent cannot load it"
-                    )));
-                }
-                // `pr-reviewer` is the daemon's own, loaded onto a review
-                // session (029).
-                SkillSeat::PullRequest
-                    if name == crate::defaults::PR_REVIEWER_SKILL
-                        && operation.as_deref() == Some("review") => {}
-                SkillSeat::PullRequest => {
-                    return Err(StoreError::Conflict(format!(
-                        "skill {name} is loaded by Ariadne itself, where a request is reviewed; \
-                         staff it on no task agent"
-                    )));
-                }
-                SkillSeat::Explainer => {
-                    return Err(StoreError::Conflict(format!(
-                        "skill {name} is loaded by Ariadne itself, where a change is explained; \
-                         staff it on no task agent"
-                    )));
-                }
-                SkillSeat::Task => {}
+            // `pr-reviewer` is the daemon's own, loaded onto a review
+            // session (029).
+            let reviews = name == crate::defaults::PR_REVIEWER_SKILL
+                && operation.as_deref() == Some("review");
+            if !reviews && let Some(why) = skill_seat_refusal(name) {
+                return Err(StoreError::Conflict(why));
             }
             // `skill_name` carries no foreign key (a terminal goal's agent
             // may keep naming a skill already deleted), so a fresh staffing
@@ -256,7 +261,7 @@ impl Store {
                     .fetch_optional(&mut **tx)
                     .await?;
             if exists.is_none() {
-                return Err(StoreError::Conflict(format!("no skill is called {name}")));
+                return Err(StoreError::Conflict(no_skill(name)));
             }
             sqlx::query(
                 "INSERT INTO task_agent_skills (agent_id, skill_name, ordinal) VALUES (?, ?, ?)",

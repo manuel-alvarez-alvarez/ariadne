@@ -57,7 +57,7 @@ async function board(
   return seen
 }
 
-const toggle = () => screen.getByRole("switch", { name: "Tree" })
+const toggle = () => screen.getByRole("button", { name: "Tree" })
 const click = (node: Element) => userEvent.setup({ delay: null }).click(node)
 const titles = () =>
   [...document.querySelectorAll("[data-row-title]")].map((title) => title.textContent)
@@ -77,10 +77,11 @@ async function markTooltip(title: string): Promise<HTMLElement> {
   })
 }
 
-it("draws no tree until the switch is on, and counts every dependency of a task", async () => {
+it("draws no tree until the toggle is on, and counts every dependency of a task", async () => {
   await board()
 
-  expect(toggle().getAttribute("aria-checked")).toBe("false")
+  expect(toggle().textContent).toBe("Tree")
+  expect(toggle().getAttribute("aria-pressed")).toBe("false")
   expect(titles()).toEqual(["Ship", "Paint", "Wire", "Design"])
   expect(document.querySelector("[data-tree-lines]")).toBeNull()
   expect([mark("Ship"), mark("Paint"), mark("Wire")]).toEqual(["2", "1", null])
@@ -168,12 +169,12 @@ it("counts the dependency of a task that no line can join to it at the deepest l
   expect(within(await markTooltip("Older")).getByText("Deep e")).toBeTruthy()
 })
 
-it("keeps the switch on after a restart", async () => {
+it("keeps the toggle on after a restart", async () => {
   await board()
   await click(toggle())
   cleanup()
 
   await board()
-  expect(toggle().getAttribute("aria-checked")).toBe("true")
+  expect(toggle().getAttribute("aria-pressed")).toBe("true")
   expect(titles()).toEqual(["Wire", "Design", "Paint", "Ship"])
 })

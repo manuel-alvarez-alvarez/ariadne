@@ -16,6 +16,8 @@ its own git worktree.
    about anything the goal leaves open, then writes the tasks and staffs
    each one's columns. Your answers are console input, not commands for an
    underlying agent CLI.
+   The **Plan** tab of the orchestrator's session holds the
+   [plan document](#the-plan-document) of the goal.
 3. Once you agree the plan, the daemon starts every task's first column. It
    sends prompts, receives events, and keeps each conversation alive between
    turns.
@@ -104,6 +106,51 @@ first free name of `explainer-custom`, `explainer-custom-2` and so on. Your
 tasks and workflows then use that name, and `ariadne skill ls` lists it.
 [Spec 044](../specs/044-explanations.md) has the rules.
 
+## The plan document
+
+A goal in planning can hold one plan document: a Markdown text with a summary,
+the decisions, and one section for each task. You and the orchestrator edit the
+same document. The daemon does not make tasks from it.
+
+1. Open the orchestrator's session in Ariadne Desktop and click **Plan**.
+2. Click **Edit**. The editor marks each problem at its line.
+3. Click **Save**. Each save is a new revision with its author.
+
+A text that has problems is saved too, so you can stop and go on later. A
+problem is, for example, a model that no host has or a dependency on a task that is
+not there. If the document changes while you edit, your draft stays. Click **Load new
+version** to drop it, or **Keep my draft** to put it on the new revision.
+
+This is a document with one task:
+
+```markdown
+# Plan: Ship the widget
+
+## Summary
+One task stores the widget.
+
+## Decisions
+- Keep the old route.
+
+## Task store: Store the widget
+
+### Objective
+A widget is stored.
+### Criteria
+1. The store keeps a widget after a restart.
+### Interfaces
+### Out of scope
+### Agents
+#### develop
+Model: claude-acp:opus
+Effort: high
+Brief: Read the store first.
+#### review
+Model: codex-acp:gpt-5.5
+```
+
+[Spec 046](../specs/046-plan-documents.md) has the format and the rules.
+
 ## Sessions and attention
 
 A session is the conversation an ACP agent holds for the orchestrator, for
@@ -190,26 +237,26 @@ Other repositories retain their explicit landing policies.
 
 The desktop Goals board is a table with one short line for each task. One line
 at the top names the columns: Task, Workflow, Tokens, Cost, Updated and PR.
-Each task opens its panel. The **Group** control at the top right says how the
-tasks stand, and each choice shows the same tasks:
+Each task opens its panel. The grouping control at the top right says how
+the tasks stand, and each choice shows the same tasks:
 
-- **Goal** puts the tasks of one goal together under the goal's line. A task
-  with no goal is a row of its own, but for a review or babysit (below).
-- **State** has the sections Needs you, Working, Waiting and Done. Done starts
-  folded.
-- **None** is one flat list, with what needs you first.
+- **Group by goal** puts the tasks of one goal together under the goal's line.
+  A task with no goal is a row of its own, but for a review or babysit (below).
+- **Group by status** has the sections Needs you, Working, Waiting and Done.
+  Done starts folded.
+- **No group** is one flat list, with what needs you first.
 
-State and None name the goal of each task in a Goal column.
+Group by status and No group name the goal of each task in a Goal column.
 
-The **Tree** switch beside it puts a task under a task that it depends on, in
+The **Tree** toggle beside it puts a task under a task that it depends on, in
 the same group, and joins the two with lines. The link mark beside a title
 counts the dependencies that no line shows. Point at the mark to see their
 titles.
 
 A review or babysit of a pull request stands under the task that opened the
-request. A line joins the two, with **Tree** on or off. Under **State**, the two
-can be in different sections. The row then has a mark that links to that task
-([rule 145](../specs/015-desktop-app.md)).
+request. A line joins the two, with **Tree** on or off. Under
+**Group by status**, the two can be in different sections. The row then has a
+mark that links to that task ([rule 145](../specs/015-desktop-app.md)).
 
 - The Workflow column shows one mark for each step. A check is a step that is
   done, a filled mark is the current step, and a ring is a step still ahead.

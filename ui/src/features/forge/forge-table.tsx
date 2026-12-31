@@ -1,6 +1,7 @@
 /**
  * What the rows of the two Forge tables share: the title of an item, its link
- * to the forge, its line of facts and the dot of a host.
+ * to the forge, its line of facts and the dot of a host. The other folding
+ * tables share the classes of the narrow layout and the word before a pill.
  */
 
 import type { ReactNode } from "react"
@@ -17,6 +18,28 @@ export const NO_LINE = "@max-[60rem]/table:hidden"
 
 /** A part only the narrow layout draws. */
 export const FOLDED_ONLY = "@min-[60rem]/table:hidden"
+
+/** The word before a pill. The pill's own name says the fact, so a screen reader skips the word. */
+export function PillWord({
+  folded = false,
+  className,
+  children,
+}: {
+  /** Only the narrow layout, which has no headings, draws it. */
+  folded?: boolean
+  className?: string
+  children: ReactNode
+}) {
+  return (
+    <span
+      aria-hidden="true"
+      data-pill-word
+      className={cn("text-muted-foreground", folded && FOLDED_ONLY, className)}
+    >
+      {children}
+    </span>
+  )
+}
 
 /** The item cell: the widest, and the one that wraps. */
 export const ITEM_CELL = cn(LINE, "w-full min-w-56 whitespace-normal")

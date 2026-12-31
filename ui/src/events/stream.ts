@@ -31,6 +31,7 @@ const DOMAIN_EVENT_KINDS_PRESENT: Record<DomainEventKind, true> = {
   goal_created: true,
   goal_updated: true,
   goal_deleted: true,
+  plan_document_updated: true,
   task_created: true,
   task_updated: true,
   task_branch_updated: true,
