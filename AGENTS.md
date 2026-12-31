@@ -55,6 +55,9 @@ writes it.
 Each behavior change goes through this loop. A refactor, a page edit, or a fix
 that makes the code do what its capability already says changes no requirement,
 and needs no change folder.
+CI refuses a `feat` pull request that adds or edits no file under
+`openspec/changes/`
+([`.github/AGENTS.md`](.github/AGENTS.md)).
 
 Three generated skills run the loop, and the steps below give the same work as
 commands. The pinned CLI writes no command files, so these are skills:

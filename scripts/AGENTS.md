@@ -26,6 +26,10 @@ capability.
   captured to a log and shown only on failure. Sourced, never executed.
 - `check-unused-rust` — lists every `pub` item of a library crate that no
   other file names; see [`crates/AGENTS.md`](../crates/AGENTS.md).
+- `check-feat-change.sh` — run as `scripts/check-feat-change.sh TITLE` by the
+  `OpenSpec change` workflow, with one `status<TAB>path` line for each file of
+  the pull request on standard input. It refuses a `feat` title when no added,
+  renamed, copied or modified file is under `openspec/changes/`.
 - `check-migrations.sh` — guards `crates/ariadne-store/migrations/` and
   `crates/ariadne-store/telemetry-migrations/` against an edit, a deletion
   or a type change (such as a symlink swap) of a migration already on
@@ -193,6 +197,13 @@ capability.
   `TEST_AWAIT=LINE=FILE` makes it wait up to 20 s for `FILE` and fail
   without it, and `TEST_HOLD=LINE` makes it write its pid to
   `$TEST_ROOT/held` and hold for at most 30 s.
+- `tests/check-feat-change.sh` — run as `bash
+  scripts/tests/check-feat-change.sh CASE` for one of its cases: `refuse` (each
+  form of the `feat` type with no change), `refuse-other-files` (a removed
+  change file, or a file outside `openspec/changes/`), `accept-change`,
+  `accept-edit` (a ticked `tasks.md`),
+  `accept-archive`, `accept-other-types` (the release and Dependabot titles
+  included) and `message` (the failure names the fix).
 - `tests/check-migrations.sh` — run as `bash scripts/tests/check-migrations.sh
   CASE` for one of its cases: `reject-edit`, `reject-delete` (a migration
   already on `main` is modified or deleted), `accept-add` (a new, correctly
@@ -240,8 +251,8 @@ shellcheck .githooks/*
 case above, since it exercises the systemd and GNOME paths `ci.yml` does not
 cover. `tests/install-sign-macos.sh`, `tests/install-service-macos.sh` and
 `tests/make-signing-cert-scenarios.sh` are the same, on macOS, for each of
-their cases. `tests/githooks.sh`, `tests/release-notes.sh` and
-`tests/check-migrations.sh` are the same, for each of their cases, on any OS.
+their cases. `tests/githooks.sh`, `tests/release-notes.sh`,
+`tests/check-feat-change.sh` and `tests/check-migrations.sh` are the same, for each of their cases, on any OS.
 `tests/install-command.sh`, `tests/make-signing-cert-command.sh` and
 `tests/githooks-command.sh` need no direct invocation; the scenario scripts
 put them on `PATH` for the tools they stand in for.

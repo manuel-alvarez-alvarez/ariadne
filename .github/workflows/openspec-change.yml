@@ -1,0 +1,33 @@
+# Refuse a feat pull request that adds, renames, copies or edits no file under
+# openspec/changes/. The check reads the title, so it runs again when the title is edited. It is not a
+# required status check: landing policy is in .github/AGENTS.md.
+name: OpenSpec change
+
+on:
+  pull_request_target:
+    types: [opened, edited, reopened, synchronize]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  change:
+    name: OpenSpec change of a feat
+    runs-on: ubuntu-latest
+    steps:
+      # Check out the base branch only: no code of the pull request runs. The
+      # files of the pull request come from the API, as names.
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          persist-credentials: false
+
+      - name: Require a change for a feat
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TITLE: ${{ github.event.pull_request.title }}
+          FILES: repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/files
+        run: |
+          gh api --paginate "$FILES" --jq '.[] | [.status, .filename] | @tsv' > "$RUNNER_TEMP/files"
+          scripts/check-feat-change.sh "$TITLE" < "$RUNNER_TEMP/files"
