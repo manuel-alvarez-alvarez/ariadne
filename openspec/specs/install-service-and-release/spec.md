@@ -726,7 +726,7 @@ The schema SHALL be one squashed init migration, `0001`.
 - **THEN** it is listed and launched with none ([[agent-launch]])
 
 ### Requirement: Refusal of an unknown database
-A database whose `_sqlx_migrations` records a version or a checksum that this
+A database whose migration history records a version or a checksum that this
 release does not ship SHALL be refused at open, with a sentence that names the file
 to delete: shipped migrations never change, so such a database is recreated rather
 than edited.
@@ -973,8 +973,8 @@ the same as the `build` job that it depends on.
 - **THEN** the job runs after `build`
 
 ### Requirement: Wait for the old daemon
-`ui_stop_daemon` SHALL wait for launchd to drop a label that it just told to
-bootout, and for a pid-file daemon that it just killed to exit, each up to about 30
+The stop of the daemon in the install scripts SHALL wait for launchd to drop a
+label that it just told to bootout, and for a pid-file daemon that it just killed to exit, each up to about 30
 seconds: `launchctl bootout` and a plain `kill` both return before the old process
 is gone.
 
@@ -983,7 +983,7 @@ is gone.
 - **THEN** the stop waits for it
 
 ### Requirement: Timeout of the wait
-A wait of `ui_stop_daemon` that times out SHALL go on regardless, so that it never
+A wait of that stop that times out SHALL go on regardless, so that it never
 fails the install.
 
 #### Scenario: A timed-out wait
@@ -992,7 +992,7 @@ fails the install.
 
 ### Requirement: Retry of the launchd bootstrap
 `install.sh` SHALL retry a `launchctl bootstrap` that loses that race, up to 5
-times, and call `ui_die` only once the last try has also failed.
+times, and fail the install only once the last try has also failed.
 
 #### Scenario: A first bootstrap that loses the race
 - **WHEN** the first `bootstrap` fails
@@ -1000,7 +1000,7 @@ times, and call `ui_die` only once the last try has also failed.
 
 ### Requirement: Accepted pidfile value
 A pidfile SHALL be accepted only when it holds decimal digits for a value above
-one, in both `scripts/lib.sh` and `ariadne daemon stop`.
+one, both in the install scripts and in `ariadne daemon stop`.
 
 #### Scenario: The value one
 - **WHEN** a pidfile holds 1, `-1` or text
@@ -1374,11 +1374,11 @@ For a push, the hook SHALL validate the tree of the outgoing commit.
 - **THEN** the hook reads the commit
 
 ### Requirement: Tree of a manual validation
-A validation by hand SHALL validate the working copy.
+Run by hand, the pre-push hook SHALL validate the working copy.
 
 #### Scenario: A hand run
-- **WHEN** a user runs the script
-- **THEN** it reads the working copy
+- **WHEN** a user runs the pre-push hook by hand
+- **THEN** it validates the working copy
 
 ### Requirement: OpenSpec validation in CI
 CI SHALL run the validator on each pull request and on each push to `main`.
