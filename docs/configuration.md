@@ -34,6 +34,9 @@ delete_merged_branches = true      # only applies to a merged task's branch, whe
                                    # worktrees are deleted too: a kept task worktree
                                    # pins its branch, and cancelling or completing a
                                    # goal never deletes a branch
+                                   # another worktree on the branch goes too when it
+                                   # is under ~/.ariadne/worktrees and has nothing to
+                                   # lose; any other keeps the branch
 # session_place = "tmux"           # force none, tmux, or herdr; omit for automatic selection
                                    # automatic order: herdr, tmux, then a direct child
                                    # a missing forced place fails launch
