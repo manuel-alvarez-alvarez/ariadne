@@ -512,6 +512,7 @@ pub(crate) enum PlanReviewStartError {
 struct PlanReviewGuard {
     inner: Arc<Inner>,
     goal_id: String,
+    revision: i64,
     token: String,
     /// False if the prompt was never queued (rolled back before publishing).
     announce: bool,
@@ -627,6 +628,12 @@ where
 }
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
+struct PersistedPlanReview {
+    goal_id: String,
+    revision: i64,
+}
+
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 struct PersistedTurn {
     version: u32,
     launch_id: String,
@@ -634,6 +641,8 @@ struct PersistedTurn {
     prompt: Prompt,
     full: String,
     brief_after: Option<String>,
+    #[serde(default)]
+    plan_review: Option<PersistedPlanReview>,
 }
 
 /// What a daemon prompt hands over that the store records as handed, claimed
@@ -1201,6 +1210,8 @@ struct DriverIo {
     pending: Arc<AtomicUsize>,
     /// [`Rpc::recovered`], as [`AcpRuntime::recover_queue`] read it.
     recovered: Vec<(String, Vec<v1::ContentBlock>, Option<String>)>,
+    /// The live plan review restored for an in-flight relay turn (046).
+    active_review: Option<PlanReviewGuard>,
 }
 
 impl AcpRuntime {
@@ -1994,6 +2005,7 @@ impl AcpRuntime {
         let guard = PlanReviewGuard {
             inner: self.inner.clone(),
             goal_id: goal_id.to_string(),
+            revision,
             token,
             announce: true,
         };
@@ -2773,6 +2785,34 @@ impl AcpRuntime {
             Some(history) => self.recover_queue(&launch, task_id.clone(), history).await,
             None => Vec::new(),
         };
+        // Restore any in-flight plan review from a reconnected relay turn
+        // before `reconnect_relays` returns so reads, saves, approvals, and
+        // event subscribers observe it right away (046, rule 60).
+        let active_review = match relay
+            .as_ref()
+            .and_then(|relay| relay.active_turn.as_ref())
+            .and_then(|turn| turn.plan_review.as_ref())
+        {
+            Some(persisted) => {
+                if let Some((token, _)) = self.inner.plan_reviews.try_start(
+                    persisted.goal_id.clone(),
+                    persisted.revision,
+                    launch.session_id.clone(),
+                ) {
+                    publish_plan_document(&self.inner, &persisted.goal_id).await;
+                    Some(PlanReviewGuard {
+                        inner: self.inner.clone(),
+                        goal_id: persisted.goal_id.clone(),
+                        revision: persisted.revision,
+                        token,
+                        announce: true,
+                    })
+                } else {
+                    None
+                }
+            }
+            None => None,
+        };
         self.inner
             .running
             .lock()
@@ -2822,6 +2862,7 @@ impl AcpRuntime {
                         now: sent_now,
                         pending,
                         recovered,
+                        active_review,
                     },
                     stopped,
                     queued,
@@ -3366,6 +3407,7 @@ impl AcpRuntime {
                     rpc.on_gateway = launch.gateway.is_some();
                     rpc.permission_mode = launch.permission_mode;
                     rpc.active_turn = active_turn.clone();
+                    rpc.active_review = io.active_review;
                     rpc.in_flight = in_flight.clone();
                     rpc.seat_brief = seat_brief_of(&launch.config.system_prompt);
                     rpc.brief = rpc.seat_brief.clone();
@@ -4284,6 +4326,7 @@ struct Rpc {
     /// environment pins (042).
     on_gateway: bool,
     active_turn: Option<PersistedTurn>,
+    active_review: Option<PlanReviewGuard>,
     effects: Option<Arc<crate::acp_recovery::RelayEffects>>,
     /// The live connection to the agent, for everything this launch sends.
     connection: ConnectionTo<Agent>,
@@ -4397,6 +4440,7 @@ impl Rpc {
     ) -> Self {
         Self {
             active_turn: None,
+            active_review: None,
             effects: None,
             connection,
             outbound,
@@ -6066,8 +6110,11 @@ async fn run_protocol(
         if let Some(delivery) = &prompt.delivery {
             rpc.in_flight.claim(delivery.clone());
         }
-        prompt_once(rpc, &session_id, &prompt, None).await?;
+        let review = rpc.active_review.take();
+        prompt_once(rpc, &session_id, &prompt, review).await?;
         rpc.in_flight.settle();
+    } else {
+        rpc.active_review.take();
     }
     serve_with_input(rpc, &session_id, prompts, switches, options).await
 }
@@ -7262,6 +7309,10 @@ async fn prompt_once(
                 prompt: prompt.clone(),
                 full: full.clone(),
                 brief_after: rpc.brief.clone(),
+                plan_review: review.as_ref().map(|guard| PersistedPlanReview {
+                    goal_id: guard.goal_id.clone(),
+                    revision: guard.revision,
+                }),
             },
         )?;
         rpc.sink.effect = Some(crate::acp_recovery::Effect {

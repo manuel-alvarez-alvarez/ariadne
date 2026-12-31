@@ -683,6 +683,7 @@ impl HarnessBuilder {
             agent_registry,
             ai_permissions,
             reply_locks: Default::default(),
+            plan_locks: Default::default(),
             base_fetches: ariadne_daemon::base_fetch::BaseFetches::new(
                 self.timeouts.base_fetch_reuse,
             ),

@@ -125,6 +125,12 @@ problem is, for example, a model that no host has or a dependency on a task that
 not there. If the document changes while you edit, your draft stays. Click **Load new
 version** to drop it, or **Keep my draft** to put it on the new revision.
 
+Click **Changes** to compare the last revision with the other author's last revision.
+Click **Send back** to hand your edited revision back to the orchestrator for review.
+The orchestrator keeps your edits, repairs what they broke, and asks a question where
+an edit opens a decision. While the review turn runs, saving and approving wait until
+it ends.
+
 When the plan is right, click **Approve**. Ariadne checks the document again, creates
 each of its tasks and starts the goal. If it refuses, it creates no task and shows
 the reason. The button is off while you have unsaved edits or the revision has

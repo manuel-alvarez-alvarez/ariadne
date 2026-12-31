@@ -9,6 +9,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path as FilePath;
+use std::sync::Arc;
 
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
@@ -41,6 +42,19 @@ use super::tasks::{FarHost, PreparedTask, far_error, far_host, prepare};
 use super::{goals, moves, pins, placement, source_tasks};
 use crate::acp::PlanReviewStartError;
 use crate::agents::prompts;
+use crate::keyed_lock::KeyedLocks;
+
+/// One async lock per goal, held around the review-state check and write of
+/// `save`, `approve`, and `review` so a review cannot start between a check
+/// and its commit (046, rule 60).
+#[derive(Clone, Default)]
+pub struct PlanLocks(Arc<KeyedLocks<String>>);
+
+impl PlanLocks {
+    async fn lock(&self, goal_id: &str) -> tokio::sync::OwnedMutexGuard<()> {
+        self.0.lock(goal_id.to_string()).await
+    }
+}
 
 /// Read the plan document of a goal: its last revision, or the one the query
 /// names.
@@ -115,6 +129,12 @@ pub(super) async fn save(
     // One line break, so a line has one number for the check and an editor.
     let text = req.text.replace("\r\n", "\n").replace('\r', "\n");
     let problems = check(&state, &goal.id, &text, author).await?;
+    let _plan_lock = state.plan_locks.lock(&goal.id).await;
+    if author == PlanDocumentAuthor::User && state.launcher.acp.plan_review(&goal.id).is_some() {
+        return Err(ApiError::conflict(
+            "the orchestrator is reviewing the plan document; wait for its review to end before saving",
+        ));
+    }
     let document = state
         .store
         .save_plan_document(NewPlanRevision {
@@ -126,6 +146,7 @@ pub(super) async fn save(
         })
         .await?;
     let review = state.launcher.acp.plan_review(&goal.id);
+    drop(_plan_lock);
     Ok(Json(plan_document_dto(document, review)))
 }
 
@@ -154,6 +175,7 @@ pub(super) async fn review(
             "only the user may send the plan document back for review",
         ));
     }
+    let _plan_lock = state.plan_locks.lock(&id).await;
     let goal = state.store.get_goal(&id).await?;
     if goal.status() != GoalStatus::Planning {
         return Err(ApiError::conflict(format!(
@@ -203,6 +225,7 @@ pub(super) async fn review(
                 ApiError::conflict("the goal has no live orchestrator session")
             }
         })?;
+    drop(_plan_lock);
     state
         .store
         .clear_session_attention(&orchestrator.id)
@@ -267,22 +290,30 @@ async fn run_approval(
 
     let mut plan = prepared(&state, &goal, &document, author).await?;
     let answers = send_drafts(&state, &plan).await?;
-    if state.launcher.acp.plan_review(&goal.id).is_some() {
-        give_up_drafts(&state, &plan).await;
-        return Err(ApiError::conflict(
-            "the orchestrator is reviewing the plan document; wait for its review to end before approving",
-        ));
-    }
-    let approval = PlanApproval {
-        goal_id: goal.id,
-        revision,
-        tasks: plan.iter().map(PlannedTask::row).collect(),
+    let approved = {
+        let _plan_lock = state.plan_locks.lock(&goal.id).await;
+        if state.launcher.acp.plan_review(&goal.id).is_some() {
+            Err(ApiError::conflict(
+                "the orchestrator is reviewing the plan document; wait for its review to end before approving",
+            ))
+        } else {
+            let approval = PlanApproval {
+                goal_id: goal.id,
+                revision,
+                tasks: plan.iter().map(PlannedTask::row).collect(),
+            };
+            state
+                .store
+                .approve_plan_document(approval)
+                .await
+                .map_err(Into::into)
+        }
     };
-    let goal = match state.store.approve_plan_document(approval).await {
+    let goal = match approved {
         Ok(goal) => goal,
         Err(error) => {
             give_up_drafts(&state, &plan).await;
-            return Err(error.into());
+            return Err(error);
         }
     };
     for (task, answer) in plan.iter_mut().zip(answers) {

@@ -117,6 +117,9 @@ pub struct AppState {
     /// the once check through the forge call, so two replies racing for the
     /// same comment cannot both read it unanswered before either is stored.
     pub reply_locks: pull_requests::ReplyLocks,
+    /// One lock per goal, serializing plan document review starts against user
+    /// saves and approval commits (046, rule 60).
+    pub plan_locks: plan_documents::PlanLocks,
     /// The recent fetches of base branches that the reads of pull requests
     /// share (026).
     pub base_fetches: crate::base_fetch::BaseFetches,

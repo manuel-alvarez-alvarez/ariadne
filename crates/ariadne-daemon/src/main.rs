@@ -335,6 +335,7 @@ async fn main() -> Result<()> {
         tunnel: tunnel.clone(),
         hosts: hosts.clone(),
         reply_locks: Default::default(),
+        plan_locks: Default::default(),
         base_fetches: Default::default(),
         placement: Default::default(),
         source_posts: Default::default(),

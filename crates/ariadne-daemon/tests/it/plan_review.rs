@@ -2,11 +2,15 @@
 //! `POST /v1/goals/{id}/plan/review`.
 
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use serde_json::{Value, json};
+use tokio::sync::Notify;
+use tower::ServiceExt;
 
+use ariadne_api::goals::GoalDto;
 use ariadne_api::plan_documents::{PlanDocumentDto, PlanReviewDto};
 use ariadne_api::stream::DomainEvent;
 use ariadne_core::SessionStatus;
@@ -14,8 +18,10 @@ use ariadne_store::AgentSession;
 
 use crate::common::acp::{StubAcpAgent, discovery_settled, registry_home, script, stub_acp_agent};
 use crate::common::{
-    Harness, TIMEOUT, eventually, eventually_some, harness, next_event, post, post_json, test_pin,
+    Harness, RelayCleanup, TIMEOUT, eventually, eventually_some, get, harness, next_event, post,
+    post_json, test_pin,
 };
+use crate::far_tasks::forge_repository;
 use crate::plan_documents::{PLAN, by, plan, save, saved, uri};
 
 fn review(goal: &str, revision: i64) -> Request<Body> {
@@ -386,4 +392,277 @@ async fn a_send_back_is_refused_outside_planning_without_a_live_orchestrator_or_
     h.activate(goal).await;
     let active = h.error(review(&goal.id, 1), StatusCode::CONFLICT).await;
     assert_eq!(active.error.message, "goal is active, expected planning");
+}
+
+/// Send `request` through `router` and return its status and body.
+async fn send_to(router: &axum::Router, request: Request<Body>) -> (StatusCode, Vec<u8>) {
+    let response = router.clone().oneshot(request).await.unwrap();
+    let status = response.status();
+    let body = http_body_util::BodyExt::collect(response.into_body())
+        .await
+        .unwrap()
+        .to_bytes()
+        .to_vec();
+    (status, body)
+}
+
+/// When the daemon restarts while a plan review turn runs in a relay, the
+/// reconnected daemon restores the live review state, announces it on the
+/// event stream, keeps refusing user saves and approvals until the turn ends,
+/// and clears the state when the turn finishes.
+#[tokio::test]
+async fn a_review_survives_a_daemon_restart_on_a_relay() {
+    use ariadne_daemon::acp::AcpRuntime;
+    use ariadne_daemon::http::{self, AppState};
+    use ariadne_daemon::launcher::Launcher;
+
+    let gate_dir = tempfile::tempdir().unwrap();
+    let release = gate_dir.path().join("release");
+    let reached = PathBuf::from(format!("{}.reached", release.display()));
+    let agent_dir = tempfile::tempdir().unwrap();
+    let mut cfg = script();
+    cfg["relay_parent"] = json!(true);
+    cfg["prompts"] = json!([{}, {"wait_for": release.to_string_lossy()}]);
+    let stub = stub_acp_agent(agent_dir.path(), cfg);
+    let h = harness()
+        .home(registry_home(&stub))
+        .discover_agents()
+        .session_place("tmux")
+        .scheduler()
+        .await;
+    let _cleanup = RelayCleanup(h.launcher.cfg.root.clone());
+    discovery_settled(&h, &stub).await;
+    h.git_repo("repo");
+    let goal = h.planning_goal().await;
+    h.notify_goal(&goal.id);
+    let orchestrator = eventually_some(TIMEOUT, "the orchestrator to be idle", || async {
+        let session = h.sessions_of_goal(&goal.id).await.pop()?;
+        (session.status() == SessionStatus::Idle).then_some(session)
+    })
+    .await;
+
+    let base = clean(&test_pin().model);
+    saved(&h, by(&orchestrator, save(&goal.id, 0, &base))).await;
+    let edited = base.replace("A widget is stored.", "Two widgets are stored.");
+    saved(&h, save(&goal.id, 1, &edited)).await;
+
+    let started: PlanReviewDto = h.json(review(&goal.id, 2), StatusCode::OK).await;
+    eventually(TIMEOUT, "the relay review turn to start", || async {
+        reached.exists()
+    })
+    .await;
+
+    // Detach the old daemon while the relay pane keeps running the review turn.
+    h.launcher.acp.detach_relays().await;
+
+    // Start a fresh store, bus, ACP runtime, and HTTP router against the same
+    // database and relay home, simulating a daemon restart.
+    let store2 = ariadne_store::Store::open_prepared(&h.dir.path().join("test.db"))
+        .await
+        .unwrap();
+    let bus2 = ariadne_daemon::bus::start(store2.clone());
+    let mut events2 = bus2.subscribe();
+    let acp2 = AcpRuntime::new(store2.clone())
+        .with_events(bus2.clone())
+        .with_places(
+            h.launcher.cfg.root.clone(),
+            env!("CARGO_BIN_EXE_ariadned").into(),
+            Some("tmux".into()),
+        );
+    let launcher2 = Arc::new(Launcher {
+        forge_poll: Default::default(),
+        cfg: h.launcher.cfg.clone(),
+        store: store2.clone(),
+        git: ariadne_daemon::gitwt::GitManager,
+        acp: acp2,
+        registry: h.launcher.registry.clone(),
+        branches: ariadne_daemon::branch::BranchWatchers::new(bus2.clone()),
+        live: ariadne_daemon::forge::live::LivePulls::default(),
+        placements: Default::default(),
+    });
+    let state2 = AppState {
+        store: store2,
+        launcher: launcher2.clone(),
+        events: bus2,
+        plan_locks: Default::default(),
+        ..h.state.clone()
+    };
+    let router2 = http::router(state2);
+
+    assert_eq!(launcher2.acp.reconnect_relays().await.unwrap(), 1);
+
+    // The reconnected daemon immediately announces and enforces the review.
+    next_event(&mut events2, |event| {
+        matches!(&event.event, DomainEvent::PlanDocumentUpdated(doc)
+            if doc.goal_id == goal.id && doc.review.as_ref() == Some(&started))
+    })
+    .await;
+
+    let (status, body) = send_to(&router2, get(&uri(&goal.id))).await;
+    assert_eq!(status, StatusCode::OK);
+    let during: PlanDocumentDto = serde_json::from_slice(&body).unwrap();
+    assert_eq!(during.review.as_ref(), Some(&started));
+
+    let (status, body) = send_to(&router2, save(&goal.id, 2, &edited)).await;
+    assert_eq!(
+        status,
+        StatusCode::CONFLICT,
+        "{}",
+        String::from_utf8_lossy(&body)
+    );
+    let (status, body) = send_to(&router2, approve(&goal.id, 2)).await;
+    assert_eq!(
+        status,
+        StatusCode::CONFLICT,
+        "{}",
+        String::from_utf8_lossy(&body)
+    );
+
+    // The orchestrator still saves while the reconnected review runs.
+    let repaired = base.replace("A widget is stored.", "Two widgets are stored safely.");
+    let (status, body) = send_to(&router2, by(&orchestrator, save(&goal.id, 2, &repaired))).await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    let rev3: PlanDocumentDto = serde_json::from_slice(&body).unwrap();
+    assert_eq!(rev3.revision, 3);
+    assert_eq!(rev3.review.as_ref(), Some(&started));
+
+    // Releasing the review turn clears the restored state.
+    std::fs::write(&release, "go").unwrap();
+    next_event(&mut events2, |event| {
+        matches!(&event.event, DomainEvent::PlanDocumentUpdated(doc)
+            if doc.goal_id == goal.id && doc.revision == 3 && doc.review.is_none())
+    })
+    .await;
+
+    let (status, body) = send_to(&router2, get(&uri(&goal.id))).await;
+    assert_eq!(status, StatusCode::OK);
+    let after: PlanDocumentDto = serde_json::from_slice(&body).unwrap();
+    assert_eq!(after.review, None);
+
+    let (status, body) = send_to(&router2, save(&goal.id, 3, &repaired)).await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+
+    let (status, _) = send_to(
+        &router2,
+        post(&format!("/v1/sessions/{}/kill", orchestrator.id)),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+}
+
+/// A user save that started before a review and paused inside `check()` on a
+/// far host is refused with 409 once a review starts in the meantime.
+#[tokio::test]
+async fn a_save_waiting_in_check_is_refused_when_a_review_starts_meanwhile() {
+    let far = harness().await;
+    forge_repository(&far, "theirs", "acme/widgets").await;
+    let far_router = far.router.clone();
+    let skills_arrived = Arc::new(Notify::new());
+    let skills_release = Arc::new(Notify::new());
+    let proxy = axum::Router::new().fallback({
+        let arrived = skills_arrived.clone();
+        let release = skills_release.clone();
+        move |req: Request<Body>| {
+            let far_router = far_router.clone();
+            let arrived = arrived.clone();
+            let release = release.clone();
+            async move {
+                if req.method() == axum::http::Method::GET && req.uri().path() == "/v1/skills" {
+                    arrived.notify_one();
+                    release.notified().await;
+                }
+                far_router.oneshot(req).await.unwrap()
+            }
+        }
+    });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        let _ = axum::serve(listener, proxy).await;
+    });
+
+    let gate_dir = tempfile::tempdir().unwrap();
+    let release_turn = gate_dir.path().join("release");
+    let reached_turn = PathBuf::from(format!("{}.reached", release_turn.display()));
+    let agent_dir = tempfile::tempdir().unwrap();
+    let mut cfg = script();
+    cfg["prompts"] = json!([{}, {"wait_for": release_turn.to_string_lossy()}]);
+    let stub = stub_acp_agent(agent_dir.path(), cfg);
+    let home = registry_home(&stub);
+    std::fs::write(
+        home.join("host-fixture.toml"),
+        format!("[hosts.far]\nendpoint = \"http://{addr}\"\n"),
+    )
+    .unwrap();
+    let local = harness().home(home).discover_agents().scheduler().await;
+    discovery_settled(&local, &stub).await;
+    local.state.hosts.start();
+    eventually(TIMEOUT, "host far to be ready", || async {
+        let hosts: Vec<Value> = local.get("/v1/hosts").await;
+        hosts
+            .iter()
+            .any(|host| host["name"] == "far" && host["status"] == "ready")
+    })
+    .await;
+
+    let repo = forge_repository(&local, "ours", "acme/widgets").await;
+    let goal: GoalDto = local
+        .json(
+            post_json(
+                "/v1/goals",
+                json!({
+                    "title": "Race",
+                    "description": "",
+                    "repository_ids": [repo.id],
+                    "model": test_pin().model,
+                }),
+            ),
+            StatusCode::CREATED,
+        )
+        .await;
+    local.notify_goal(&goal.id);
+    let orchestrator = eventually_some(TIMEOUT, "the orchestrator to be idle", || async {
+        let session = local.sessions_of_goal(&goal.id).await.pop()?;
+        (session.status() == SessionStatus::Idle).then_some(session)
+    })
+    .await;
+
+    let base = clean(&test_pin().model);
+    saved(&local, by(&orchestrator, save(&goal.id, 0, &base))).await;
+    let rev2_text = base.replace("A widget is stored.", "Two widgets are stored.");
+    saved(&local, save(&goal.id, 1, &rev2_text)).await;
+
+    // Start a user save that checks a far task; the proxy holds `check()` on `/v1/skills`.
+    let far_text = rev2_text.replace("Host: local", "Host: far");
+    let save_in_flight = local.send(save(&goal.id, 2, &far_text));
+    let review_during_check = async {
+        skills_arrived.notified().await;
+        let started: PlanReviewDto = local.json(review(&goal.id, 2), StatusCode::OK).await;
+        assert_eq!(started.revision, 2);
+        eventually(TIMEOUT, "the review turn to start", || async {
+            reached_turn.exists()
+        })
+        .await;
+        skills_release.notify_one();
+    };
+    let ((status, body), ()) = tokio::join!(save_in_flight, review_during_check);
+    assert_eq!(
+        status,
+        StatusCode::CONFLICT,
+        "{}",
+        String::from_utf8_lossy(&body)
+    );
+    assert!(
+        String::from_utf8_lossy(&body).contains("reviewing"),
+        "{}",
+        String::from_utf8_lossy(&body)
+    );
+
+    // No revision 3 was written while the review ran.
+    let current: PlanDocumentDto = local.get(&uri(&goal.id)).await;
+    assert_eq!(current.revision, 2);
+    assert!(current.review.is_some());
+
+    std::fs::write(&release_turn, "go").unwrap();
+    server.abort();
 }

@@ -229,9 +229,12 @@ Brief: <text>
 59. On a send back the daemon gives the live orchestrator the last revision, any
     problems on it, and its unified difference from the orchestrator's own last
     revision (or from an empty document where the orchestrator saved none).
-60. While the review turn runs, each read of the plan document and each
-    `plan_document_updated` event carries the live review state, and the daemon
-    refuses a save and an approval by the user with 409. The orchestrator still
+60. Starting a review publishes one `plan_document_updated` event with the live
+    review state. While the review turn runs — including after a daemon restart
+    that reconnects to a relay running the turn — each read of the plan document
+    and each `plan_document_updated` event carries the live review state, and
+    the daemon refuses a save and an approval by the user with 409, including a
+    save whose check started before the review began. The orchestrator still
     saves new revisions during its review turn.
 61. The review state ends when the review turn ends, when the turn fails, or when
     the orchestrator session stops. The daemon publishes one
@@ -378,9 +381,12 @@ Brief: <text>
 - Each revision names the last earlier revision of the other author (rule 33):
   `crates/ariadne-daemon/tests/it/plan_review.rs::each_revision_names_the_last_revision_of_the_other_author`.
 - While a review runs, user saves and approvals are refused while orchestrator saves
-  still land, and the review state ends when the turn ends, fails, or the session
-  stops (rules 60, 61):
+  still land, the state survives a relay reconnect across a daemon restart, a save
+  waiting in check is refused if a review starts meanwhile, and the review state
+  ends when the turn ends, fails, or the session stops (rules 60, 61):
   `crates/ariadne-daemon/tests/it/plan_review.rs::while_a_review_runs_user_saves_and_approvals_are_refused_and_it_ends_with_the_turn`,
+  `crates/ariadne-daemon/tests/it/plan_review.rs::a_review_survives_a_daemon_restart_on_a_relay`,
+  `crates/ariadne-daemon/tests/it/plan_review.rs::a_save_waiting_in_check_is_refused_when_a_review_starts_meanwhile`,
   `crates/ariadne-daemon/tests/it/plan_review.rs::a_review_ends_when_its_turn_fails`,
   `crates/ariadne-daemon/tests/it/plan_review.rs::a_review_ends_when_the_orchestrator_session_stops`,
   `ui/src/events/dispatch.test.ts::updates the live review state on the same revision when a review starts or ends`.
