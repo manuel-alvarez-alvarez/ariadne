@@ -352,7 +352,9 @@ fn whole_id(typed: &str) -> Option<String> {
 fn far_session_id(typed: &str) -> Option<String> {
     let id = typed.trim().to_lowercase();
     let (task, session) = id.strip_prefix("far~")?.split_once('~')?;
-    (whole_id(task).is_some() && whole_id(session).is_some()).then_some(id)
+    // `whole_id` trims, so a part with a space beside the `~` differs from it.
+    let whole = |part: &str| whole_id(part).as_deref() == Some(part);
+    (whole(task) && whole(session)).then_some(id)
 }
 
 /// One string field of a listed row, empty where the daemon did not send one.
@@ -668,6 +670,9 @@ mod tests {
         for part in [
             "far~01mb4q9zdmra71vqreqctmtwre",
             "far~01mb4q9zdmra71vqreqctmtwre~01mb4qbh",
+            "far~ 01mb4q9zdmra71vqreqctmtwre~01mb4qbhhd7f79jgcv4cf4gc8k",
+            "far~01mb4q9zdmra71vqreqctmtwre ~01mb4qbhhd7f79jgcv4cf4gc8k",
+            "far~01mb4q9zdmra71vqreqctmtwre~ 01mb4qbhhd7f79jgcv4cf4gc8k",
         ] {
             assert!(attachable(&client, part).await.is_err(), "{part}");
         }
