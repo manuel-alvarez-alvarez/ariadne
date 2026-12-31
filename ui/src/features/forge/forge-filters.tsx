@@ -1,6 +1,6 @@
 /**
  * The filter bar both Forge tabs share: the enabled repository a list is
- * narrowed to, and a control of the tab's own beside it — a switch, or the
+ * narrowed to, and a control of the tab's own beside it — a toggle, or the
  * choice between a few views. Each filter lives in the
  * tab's search params, so a narrowed list survives a reload, and picking the
  * other tab — another route — starts that one unfiltered.
@@ -12,9 +12,9 @@ import type { ReactNode } from "react"
 import { useSearchParams } from "react-router-dom"
 
 import type { RepositoryDto } from "@/api"
+import { HeaderToggle } from "@/components/header-toggle"
 import { type PageHeaderFilter, PageHeaderFilters } from "@/components/page-header-filters"
 import { Input } from "@/components/ui/input"
-import { Label } from "@/components/ui/label"
 import {
   Select,
   SelectContent,
@@ -22,7 +22,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
-import { Switch } from "@/components/ui/switch"
 import { tunnelQueryOptions } from "@/features/repositories/queries"
 import { pushesLive } from "@/features/repositories/webhook-pill"
 
@@ -156,17 +155,11 @@ export function ForgeFilters({
                 id: toggle.id,
                 active: !toggle.checked,
                 control: (
-                  <div className="flex h-8 items-center gap-2 rounded-lg border border-input px-2.5 dark:bg-input/30">
-                    <Switch
-                      id={toggle.id}
-                      size="sm"
-                      checked={toggle.checked}
-                      onCheckedChange={toggle.onChange}
-                    />
-                    <Label htmlFor={toggle.id} className="text-sm font-normal">
-                      {toggle.label}
-                    </Label>
-                  </div>
+                  <HeaderToggle
+                    label={toggle.label}
+                    pressed={toggle.checked}
+                    onChange={toggle.onChange}
+                  />
                 ),
               },
             ]

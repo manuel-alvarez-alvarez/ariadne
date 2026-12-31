@@ -30,7 +30,7 @@
  * jumps when it is toggled is a row they then have to find again.
  */
 
-import { type ReactNode, useRef, useState } from "react"
+import { useRef, useState } from "react"
 import { toast } from "sonner"
 import { type Host, type HostRow, LOCAL_HOST, type ModelDto, type ModelRank, useHosts } from "@/api"
 import { DataTable, TableEmpty } from "@/components/data-table"
@@ -98,17 +98,18 @@ const RANK_ITEMS = [
   ...RANKS.map(({ value, label }) => ({ value, label })),
 ]
 
-/** What the filter bar's rank control offers, and what each sends. */
+/** What the filter bar's rank control offers, and what each sends. The filters
+ * have no label beside them, so each choice says what it filters. */
 const RANK_FILTER_ITEMS = [
-  { value: "all", label: "All" },
-  ...RANKS.map(({ value, label }) => ({ value, label })),
+  { value: "all", label: "All ranks" },
+  ...RANKS.map(({ value, label }) => ({ value, label: `${label} rank` })),
   { value: "unranked", label: "Unranked" },
 ]
 
 const AVAILABLE_FILTER_ITEMS = [
-  { value: "all", label: "All" },
+  { value: "all", label: "Any availability" },
   { value: "available", label: "Available" },
-  { value: "off", label: "Off" },
+  { value: "off", label: "Turned off" },
 ]
 
 /** The label a rank word is shown with. */
@@ -462,19 +463,16 @@ function FilterBar({
                 id: "host",
                 active: filters.host !== NO_FILTERS.host,
                 control: (
-                  <LabelledFilter label="Host">
-                    <HostSelect
-                      hosts={hosts.map((name) => rows.find((row) => row.name === name) ?? { name })}
-                      first={[{ value: "all", label: "All" }]}
-                      value={filters.host}
-                      onChange={(host) => onChange({ ...filters, host })}
-                      // The filter reads the rows on screen, whatever the host does now.
-                      isDisabled={() => false}
-                      ariaLabel="Filter by host"
-                      size="sm"
-                      className="w-fit min-w-24"
-                    />
-                  </LabelledFilter>
+                  <HostSelect
+                    hosts={hosts.map((name) => rows.find((row) => row.name === name) ?? { name })}
+                    first={[{ value: "all", label: "All hosts" }]}
+                    value={filters.host}
+                    onChange={(host) => onChange({ ...filters, host })}
+                    // The filter reads the rows on screen, whatever the host does now.
+                    isDisabled={() => false}
+                    ariaLabel="Filter by host"
+                    className="w-fit min-w-24"
+                  />
                 ),
               },
             ]
@@ -496,16 +494,6 @@ function FilterBar({
   )
 }
 
-/** One filter of the bar: its label before its control. */
-function LabelledFilter({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <div className="flex items-center gap-1.5">
-      <span className="text-muted-foreground text-xs">{label}</span>
-      {children}
-    </div>
-  )
-}
-
 function FilterSelect({
   label,
   value,
@@ -520,29 +508,23 @@ function FilterSelect({
   onChange: (value: string) => void
 }) {
   return (
-    <LabelledFilter label={label}>
-      <Select
-        value={value}
-        onValueChange={(next) => next !== null && onChange(next)}
-        items={items}
-        disabled={disabled}
-      >
-        <SelectTrigger
-          size="sm"
-          className="min-w-24"
-          aria-label={`Filter by ${label.toLowerCase()}`}
-        >
-          <SelectValue />
-        </SelectTrigger>
-        <SelectContent alignItemWithTrigger={false} align="start">
-          {items.map((item) => (
-            <SelectItem key={item.value} value={item.value}>
-              {item.label}
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
-    </LabelledFilter>
+    <Select
+      value={value}
+      onValueChange={(next) => next !== null && onChange(next)}
+      items={items}
+      disabled={disabled}
+    >
+      <SelectTrigger className="min-w-24" aria-label={`Filter by ${label.toLowerCase()}`}>
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent alignItemWithTrigger={false} align="start">
+        {items.map((item) => (
+          <SelectItem key={item.value} value={item.value}>
+            {item.label}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
   )
 }
 
