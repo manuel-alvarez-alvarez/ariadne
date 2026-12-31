@@ -778,7 +778,7 @@ Out: the daemon endpoints themselves (012).
     default, and the agent activity feed. The tab is in the URL (`?tab=`);
     the console's tab is `terminal` on the wire, so an older link still
     opens it. The session of a goal's orchestrator has a third tab, Plan, with
-    the plan document of the goal (046 rules 37 to 44). A tab value that the
+    the plan document of the goal (046 rules 37 to 44, 55 and 56). A tab value that the
     session does not have opens the console.
     Leaving the console's tab closes its stream, and coming back opens a
     new one

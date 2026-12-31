@@ -93,10 +93,7 @@ impl Store {
                 return Err(StoreError::Conflict("the goal takes no new tasks".into()));
             }
         }
-        sqlx::query("INSERT INTO source_task_references (id, goal_id, repo_id, host, worker_id, request, cache, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
-            .bind(&reference.id).bind(&reference.goal_id).bind(&reference.repo_id).bind(&reference.host)
-            .bind(&reference.worker_id).bind(&reference.request).bind(&reference.cache)
-            .bind(&reference.created_at).bind(&reference.updated_at).execute(&mut *tx).await?;
+        Self::insert_source_reference_in_tx(&mut tx, &reference).await?;
         if !reference.goal_id.is_empty() {
             Self::insert_dependencies(&mut tx, &reference.goal_id, &reference.id, dependencies)
                 .await?;
@@ -113,6 +110,17 @@ impl Store {
         } else {
             self.publish_goal_update(&reference.goal_id).await?;
         }
+        Ok(())
+    }
+
+    pub(crate) async fn insert_source_reference_in_tx(
+        tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+        reference: &SourceTaskReference,
+    ) -> Result<()> {
+        sqlx::query("INSERT INTO source_task_references (id, goal_id, repo_id, host, worker_id, request, cache, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
+            .bind(&reference.id).bind(&reference.goal_id).bind(&reference.repo_id).bind(&reference.host)
+            .bind(&reference.worker_id).bind(&reference.request).bind(&reference.cache)
+            .bind(&reference.created_at).bind(&reference.updated_at).execute(&mut **tx).await?;
         Ok(())
     }
 

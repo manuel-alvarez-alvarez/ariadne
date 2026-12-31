@@ -1030,11 +1030,12 @@ fn new_reference(task: &Task, draft: &Draft, start: &Start) -> SourceTaskReferen
     }
 }
 
-/// Give up the draft of a move that did not finish: its record makes the
-/// host's follower cancel it, and the cancel is tried at once as well.
-async fn abandon(state: &AppState, copy: &RevokedTaskCopy) {
+/// Give up the draft of a move or of an approval of a plan (046) that did not
+/// finish: its record makes the host's follower cancel it, and the cancel is
+/// tried at once as well.
+pub(super) async fn abandon(state: &AppState, copy: &RevokedTaskCopy) {
     if let Err(error) = state.store.abandon_move_draft(copy).await {
-        tracing::warn!(task = %copy.task_id, %error, "cannot give up the draft of a move");
+        tracing::warn!(task = %copy.task_id, %error, "cannot give up the draft of a task");
     }
     spawn_revoke(state, copy.clone());
 }

@@ -1227,4 +1227,17 @@ describe("plan_document_updated", () => {
 
     expect(queryClient.getQueryData(key)).toEqual(newer)
   })
+
+  it("keeps the approval of a revision when the event of its save comes late", () => {
+    const queryClient = new QueryClient()
+    const approved = aPlanDocument({ goal_id: GOAL.id, approved_revision: 1 })
+    queryClient.setQueryData(key, approved)
+
+    dispatch(queryClient, {
+      event: "plan_document_updated",
+      data: aPlanDocument({ goal_id: GOAL.id }),
+    })
+
+    expect(queryClient.getQueryData(key)).toEqual(approved)
+  })
 })

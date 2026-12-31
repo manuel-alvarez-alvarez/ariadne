@@ -1792,6 +1792,56 @@
         }
       }
     },
+    "/v1/goals/{id}/plan/approve": {
+      "post": {
+        "tags": [
+          "goals"
+        ],
+        "summary": "Approve the last revision of the plan document of a goal in planning. The\ndaemon creates every task of the document, or none, and the goal becomes\nactive. The call is the user's alone.",
+        "operationId": "approve",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "goal id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApprovePlanDocumentRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlanApprovalDto"
+                }
+              }
+            }
+          },
+          "400": {},
+          "403": {},
+          "404": {},
+          "409": {
+            "description": "the goal is not in planning, or the revision is not the last one, has a problem or has no task"
+          },
+          "502": {
+            "description": "the host of a far task did not answer"
+          }
+        }
+      }
+    },
     "/v1/goals/{id}/title": {
       "put": {
         "tags": [
@@ -8897,6 +8947,39 @@
         },
         "additionalProperties": false
       },
+      "ApprovePlanDocumentRequest": {
+        "type": "object",
+        "description": "Body of `POST /v1/goals/{id}/plan/approve`.",
+        "required": [
+          "revision"
+        ],
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The revision to approve. It is the last one, and it has no problem."
+          }
+        },
+        "additionalProperties": false
+      },
+      "ApprovedPlanTask": {
+        "type": "object",
+        "description": "A task that the approval of a plan document created.",
+        "required": [
+          "key",
+          "id"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "The id of the task."
+          },
+          "key": {
+            "type": "string",
+            "description": "The key of the task in the document."
+          }
+        }
+      },
       "AskBabysitRequest": {
         "type": "object",
         "description": "Body of\n`PUT /v1/repositories/{id}/pull-requests/{number}/ariadne-babysit`:\nwhether Ariadne keeps a request by hand (032), the\nsame shape as [`AskReviewRequest`].",
@@ -14052,6 +14135,27 @@
           }
         }
       },
+      "PlanApprovalDto": {
+        "type": "object",
+        "description": "What an approval of a plan document did.",
+        "required": [
+          "status",
+          "tasks"
+        ],
+        "properties": {
+          "status": {
+            "$ref": "#/components/schemas/GoalStatus",
+            "description": "The status of the goal now."
+          },
+          "tasks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ApprovedPlanTask"
+            },
+            "description": "The tasks that the approval created, in the order of the document."
+          }
+        }
+      },
       "PlanDocumentAuthor": {
         "type": "string",
         "description": "Who saved a revision of a plan document.",
@@ -14070,6 +14174,14 @@
           "problems"
         ],
         "properties": {
+          "approved_revision": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The revision that the user approved, or null before the approval. The\ndocument takes no save after it."
+          },
           "author": {
             "oneOf": [
               {
