@@ -280,7 +280,7 @@ function detailFacts(session: SessionState): { left: StatusFact[]; right: Status
 }
 
 /** The name of the mode of a session: its mode state, else the config option of category `mode`. */
-export function modeName(session: SessionState): string | null {
+function modeName(session: SessionState): string | null {
   return session.mode?.current_id
     ? (session.mode.available.find((one) => one.id === session.mode?.current_id)?.name ??
         session.mode.current_id)

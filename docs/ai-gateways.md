@@ -133,7 +133,7 @@ the table, with a word before each value.
   coding models. The model then reads **Coding**. Select **Remove from coding**
   to remove it.
 - Select a model to open its details in a side panel. The panel shows every
-  field that the gateway gives for the model, and whether it is a coding model.
+  field that has a value for the model, and whether it is a coding model.
 
 The **Agents** screen shows the rank of a gateway model as **Local**. You cannot
 change it, and a bulk rank edit skips the model.

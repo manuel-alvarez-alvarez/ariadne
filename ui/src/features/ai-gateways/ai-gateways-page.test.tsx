@@ -561,7 +561,12 @@ const MODELS: AiGatewayModelDto[] = [
     },
   },
   { id: "qwen", model_type: "llm", decision: false, details: { context_length: 8_192 } },
-  { id: "plain", model_type: null, decision: false, details: {} },
+  {
+    id: "plain",
+    model_type: null,
+    decision: false,
+    details: { note: "", parent: null, downloads: 0 },
+  },
 ]
 
 /** One model of each type the coding selection tells apart. */
@@ -869,7 +874,7 @@ it("shows the details of a model in a side panel", async () => {
   await waitFor(() => expect(document.activeElement).toBe(opener))
 })
 
-it("opens the panel from any cell of a model, and marks what the gateway does not say", async () => {
+it("opens the panel from any cell of a model, and leaves out what the gateway does not say", async () => {
   const user = userEvent.setup({ delay: null })
   stubDaemon([OMLX], () => jsonResponse({ items: MODELS }))
   mount()
@@ -882,12 +887,10 @@ it("opens the panel from any cell of a model, and marks what the gateway does no
   expect(facts(panel)).toEqual({
     "Model ID": "plain",
     Gateway: "omlx",
-    Type: "—",
     "Decision model": "No",
     "Coding model": "No",
-    "Context window": "—",
-    Owner: "—",
-    Created: "—",
+    // A count of zero is a value; the empty fields beside it are not.
+    downloads: "0",
   })
 
   await user.keyboard("{Escape}")

@@ -3,7 +3,6 @@ import { screen } from "@testing-library/react"
 import { expect, it } from "vitest"
 import { qk, taskRow } from "@/api"
 import { SessionDetailView } from "@/features/sessions/session-detail-view"
-import { useSettingsStore } from "@/stores/settings"
 import { aSession, aTask } from "@/test/fixtures"
 import { renderScreen } from "@/test/harness"
 import { stubHosts } from "@/test/hosts"
@@ -39,7 +38,6 @@ it("shows a skeleton while the task goal loads", () => {
 
 it.each(["panel", "session"])("shows a skeleton while the source loads in the %s", (view) => {
   stubHosts({})
-  useSettingsStore.setState({ sessionFactsOpen: true })
   const task = aTask({
     execution_context: {
       execution_owner: "worker",

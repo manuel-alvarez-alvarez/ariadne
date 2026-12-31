@@ -165,9 +165,10 @@ pushes, which is spec 037's (rules 23, 145 and 146).
       value.
 26. Click the model row or use the keyboard at its ID to open the side
     panel. The default action works independently (015, rule 134). The panel shows the ID, the gateway, the type, whether
-    it is a decision model, the context window, the owner and `created`. Every
-    other field follows under the gateway's own name, with a list or an object
-    as JSON. Escape closes the panel and gives the focus back to the model.
+    it is a decision model, whether it is a coding model, the context window,
+    the owner and `created`, in the design of 015 rule 151. Every other field
+    follows under **Other fields**, by the gateway's own name, with a list or
+    an object as JSON. A field with no value does not show. Escape closes the panel and gives the focus back to the model.
 
 25a. A chat model is one whose `model_type` is `llm`, `vlm` or none. The menu
      of each chat model row has **Use for coding** or **Remove from coding**,
@@ -411,7 +412,7 @@ not replaced in those chunks. The stored message has `[key]`.
   and `reaches each control in order with the keyboard, in the %s theme`.
 - Rule 26, in `ai-gateways-page.test.tsx`:
   `shows the details of a model in a side panel`
-  and `opens the panel from any cell of a model, and marks what the gateway does not say`.
+  and `opens the panel from any cell of a model, and leaves out what the gateway does not say`.
 
 ## Sources
 

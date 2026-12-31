@@ -1,12 +1,14 @@
 // @vitest-environment jsdom
 
-/** The fold of the session facts: in the menu of the panel, and remembered. */
+/** The facts of a session, its host in the heading, and what the view says of a wait. */
 
-import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react"
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import { beforeEach, expect, it } from "vitest"
+import { qk } from "@/api"
 import { useSettingsStore } from "@/stores/settings"
 import { latestSource, stubEventSource } from "@/test/event-source"
-import { aSession, aTokenUsage } from "@/test/fixtures"
+import { factLabels, factsOf, isWide } from "@/test/facts"
+import { aGoal, aSession, aTask, aTokenUsage } from "@/test/fixtures"
 import { daemonFetch, jsonResponse, renderScreen } from "@/test/harness"
 import { headerMenuItem } from "@/test/header-menu"
 import { stubHosts } from "@/test/hosts"
@@ -18,7 +20,6 @@ const session = aSession({ id: "01JSESS0000000000000000001", status: "idle" })
 
 beforeEach(() => {
   localStorage.clear()
-  useSettingsStore.setState({ sessionFactsOpen: true })
   stubEventSource()
   daemonFetch.mockImplementation(async () => jsonResponse([]))
 })
@@ -32,41 +33,75 @@ function renderPanel(host = "local", shown = session) {
   )
 }
 
-const factsItem = (name: string) => headerMenuItem("More session actions", name)
+it("lists every fact of a session that has them, in one order", () => {
+  const task = aTask()
+  const goal = aGoal()
+  const shown = {
+    ...session,
+    pull_request_id: "pull-42",
+    step: "build",
+    switched_from: "01JSESS0000000000000000009",
+    worktree_path: "/home/me/.ariadne/worktrees/fix-the-board",
+    internal_session_id: "agent-session-1",
+    attention_reason: "waiting_input" as const,
+    attention_since: "2026-10-01T00:00:00Z",
+  }
+  renderScreen(<SessionDetailView host="local" session={shown} />, {
+    seed: (client) => {
+      client.setQueryData(qk.tasks.detail("local", task.id), task)
+      client.setQueryData(qk.goals.detail("local", goal.id), goal)
+    },
+  })
 
-it("folds and opens the session facts from the menu of the panel", async () => {
-  renderPanel()
-  expect(screen.getByText("Agent session id")).toBeTruthy()
-  expect(screen.queryByRole("button", { name: "Collapse session facts" })).toBeNull()
-
-  fireEvent.click(await factsItem("Collapse session facts"))
-  expect(screen.queryByText("Agent session id")).toBeNull()
-
-  await waitFor(() => expect(screen.queryByRole("menu")).toBeNull())
-  fireEvent.click(await factsItem("Expand session facts"))
-  expect(screen.getByText("Agent session id")).toBeTruthy()
+  expect(factLabels()).toEqual([
+    "Goal",
+    "Task",
+    "Pull request",
+    "Step",
+    "Model",
+    "Continues",
+    "Directory",
+    "Agent session id",
+    "Tokens",
+    "Needs attention since",
+  ])
+  const facts = factsOf()
+  expect(isWide(facts.get("Directory"))).toBe(true)
+  for (const [label, copy] of [
+    ["Continues", "Copy continued session id"],
+    ["Directory", "Copy working directory"],
+    ["Agent session id", "Copy agent session id"],
+  ] as const) {
+    const value = facts.get(label) as HTMLElement
+    expect(value.querySelector(".font-mono")).toBeTruthy()
+    expect(within(value).getByRole("button", { name: copy })).toBeTruthy()
+  }
+  expect(facts.get("Pull request")?.querySelector(".lucide-git-pull-request")).toBeTruthy()
+  for (const label of ["Goal", "Task", "Continues"]) {
+    const link = within(factsOf().get(label) as HTMLElement).getByRole("link")
+    expect(link.className).toContain("hover:underline")
+  }
 })
 
-it("keeps the fold across a restart of the app", async () => {
-  renderPanel()
-  fireEvent.click(await factsItem("Collapse session facts"))
-  cleanup()
-
-  // A restart: the store starts from its default and reads what was saved.
-  const saved = localStorage.getItem("ariadne.settings") ?? ""
-  useSettingsStore.setState({ sessionFactsOpen: true })
-  localStorage.setItem("ariadne.settings", saved)
+it("always shows the facts, whatever an earlier release saved", async () => {
+  // What a release with the fold saved.
+  localStorage.setItem(
+    "ariadne.settings",
+    JSON.stringify({ state: { sessionFactsOpen: false }, version: 1 }),
+  )
   await useSettingsStore.persist.rehydrate()
-
   renderPanel()
-  expect(screen.queryByText("Agent session id")).toBeNull()
-  expect(await factsItem("Expand session facts")).toBeTruthy()
+
+  expect(screen.getByText("Tokens")).toBeTruthy()
+  await headerMenuItem("More session actions", "Open console")
+  expect(screen.queryByRole("menuitem", { name: /session facts/ })).toBeNull()
 })
 
-it("opens the facts when the user has not folded them", async () => {
-  renderPanel()
-  expect(screen.getByText("Agent session id")).toBeTruthy()
-  expect(await factsItem("Collapse session facts")).toBeTruthy()
+it("shows no fact that has no value", () => {
+  renderPanel("local", { ...session, goal_id: null, task_id: null })
+
+  expect(factLabels()).toEqual(["Model", "Tokens"])
+  expect(factsOf().get("Tokens")?.textContent).toContain("0 in")
 })
 
 function readFacts() {
@@ -91,44 +126,39 @@ function readFacts() {
   return { source, snapshot }
 }
 
-it("holds the seat, the step, the agent, the effort, the mode and the tokens in the open facts, and no host with only local listed", () => {
+it("shows the agent, the model and the effort of the trajectory as one fact", () => {
   renderPanel()
+  expect(factsOf().get("Model")?.textContent).toBe("claude-agent-acp:claude-sonnet-5")
   readFacts()
 
-  const labels = within(document.body)
-    .getAllByText(/^(Seat|Step|Host|Agent|Effort|Mode|Tokens|Model|Context)$/)
-    .map((one) => one.textContent)
-  expect(labels).toEqual(["Seat", "Step", "Agent", "Effort", "Mode", "Tokens"])
-  const value = (label: string) => screen.getByText(label).nextElementSibling?.textContent
-  expect(value("Seat")).toBe("Reviewer")
-  expect(value("Step")).toBe("review")
-  expect(value("Agent")).toBe("codex-acp")
-  expect(value("Effort")).toBe("high")
-  expect(value("Mode")).toBe("Code")
+  const facts = factsOf()
+  expect(facts.get("Model")?.textContent).toBe("codex-acp:opus @ high")
+  expect(facts.get("Step")?.textContent).toBe("review")
+  for (const label of ["Seat", "Host", "Mode", "Agent", "Effort"])
+    expect(facts.has(label)).toBe(false)
 })
 
-it("names the host of the panel in the open facts, whatever the snapshot says", async () => {
+it("names the host of the panel in the heading, whatever the snapshot says", async () => {
   stubHosts({})
   renderPanel("box")
   await waitFor(() => expect(latestSource()).toBeTruthy())
-  const { snapshot } = readFacts()
-  act(() =>
-    latestSource().emit(
-      "update",
-      anUpdate(2, [{ op: "session_patch", session: { ...snapshot.session, host: "local" } }]),
-    ),
-  )
+  readFacts()
 
-  const label = await screen.findByText("Host")
-  expect(label.nextElementSibling?.querySelector("[aria-label]")?.getAttribute("aria-label")).toBe(
-    "box",
-  )
+  const icon = await screen.findByRole("img", { name: "box" })
+  expect(icon.closest('[data-slot="pane-header"]')).toBeTruthy()
+  expect(factsOf().has("Host")).toBe(false)
+})
+
+it("names no host in the heading with only local listed", () => {
+  renderPanel()
+
+  expect(document.querySelector('[data-slot="host-icon"]')).toBeNull()
 })
 
 it("shows no live fact of the session the panel left", () => {
   const view = renderPanel()
   readFacts()
-  expect(screen.getByText("Mode")).toBeTruthy()
+  expect(factsOf().get("Step")?.textContent).toBe("review")
 
   const other = aSession({ id: "01JSESS0000000000000000002", status: "idle" })
   view.rerender(
@@ -138,10 +168,11 @@ it("shows no live fact of the session the panel left", () => {
     </>,
   )
 
-  expect(screen.queryByText("Mode")).toBeNull()
+  expect(factsOf().has("Step")).toBe(false)
+  expect(factsOf().get("Model")?.textContent).toBe("claude-agent-acp:claude-sonnet-5")
 })
 
-it("follows the tokens of the trajectory in the open facts", () => {
+it("follows the tokens of the trajectory in the facts", () => {
   renderPanel()
   const { source, snapshot } = readFacts()
   const tokens = () => screen.getByText("Tokens").nextElementSibling?.textContent ?? ""
@@ -175,19 +206,13 @@ it("shows the cost beside the tokens of the session panel", () => {
   expect(screen.getByText("Tokens").nextElementSibling?.textContent).toContain("out, cost $1.42")
 })
 
-it("shows no fact two times: the model, the context and the cost stay in the console row", async () => {
+it("keeps the context and the cost of the turn in the console row alone", () => {
   renderPanel()
   readFacts()
 
-  // The row of the console holds them, once.
-  expect(screen.getAllByLabelText("Model: opus")).toHaveLength(1)
   expect(screen.getAllByLabelText("Context used: 25%")).toHaveLength(1)
-
-  fireEvent.click(await factsItem("Collapse session facts"))
-  // Folded, the panel shows no model or tokens of its own.
-  expect(screen.getAllByLabelText("Model: opus")).toHaveLength(1)
-  expect(screen.queryByText("Tokens")).toBeNull()
-  expect(screen.queryByText("build-1")).toBeNull()
+  expect(factsOf().has("Context")).toBe(false)
+  expect(factsOf().has("Cost")).toBe(false)
 })
 
 it("says a session that waits for a login needs a login", () => {
@@ -245,4 +270,36 @@ it("has a Plan tab for the orchestrator of a goal alone", () => {
   )
   expect(screen.queryByRole("tab", { name: "Plan" })).toBeNull()
   expect(screen.getByRole("tab", { name: "Console" }).getAttribute("aria-selected")).toBe("true")
+})
+
+it.each([
+  [
+    "long",
+    "Draw every facts block in one design and remove the collapse option",
+    "-with-a-long-name",
+  ],
+  ["short", "Draw the facts", ""],
+])("gives a %s title and model pin the width of its length", (length, title, suffix) => {
+  const task = aTask({ title })
+  const goal = aGoal({ title })
+  renderScreen(
+    <SessionDetailView
+      host="local"
+      session={{ ...session, model: `claude-agent-acp:sonnet${suffix}`, effort: "high" }}
+    />,
+    {
+      seed: (client) => {
+        client.setQueryData(qk.tasks.detail("local", task.id), task)
+        client.setQueryData(qk.goals.detail("local", goal.id), goal)
+      },
+    },
+  )
+
+  const facts = factsOf()
+  for (const label of ["Goal", "Task", "Model"])
+    expect(isWide(facts.get(label))).toBe(length === "long")
+  // A title is never cut: it wraps.
+  expect(within(facts.get("Task") as HTMLElement).getByText(title).className).not.toContain(
+    "truncate",
+  )
 })
