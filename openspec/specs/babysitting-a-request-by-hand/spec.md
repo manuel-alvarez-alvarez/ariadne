@@ -310,14 +310,20 @@ for every PR operation, applied to the keeper.
 - **THEN** its task is finished
 
 ### Requirement: Column and agent of a babysit task
-The task SHALL belong to no goal, run on the fixed `babysit` column with
-`pr-babysit` as its workflow name, and be `in_progress` on it at once, with one
-agent: the pin of the ask and the column's skills with the picked ones.
+The task SHALL belong to no goal, run on the fixed `babysit` column, snapshotted
+as a goal-less task's columns are, with `pr-babysit` as its workflow name, and be
+`in_progress` on it at once, with one agent: the pin of the ask and the column's
+skills with the picked ones.
 
 #### Scenario: A new babysit task
 - **WHEN** the task is made
 - **THEN** it is in the `babysit` column with one agent, whose session is the
   keeper
+
+#### Scenario: A changed column definition
+- **GIVEN** a babysit task
+- **WHEN** the definition of the column changes
+- **THEN** the task keeps the column that it took
 
 ### Requirement: Session of a babysit task
 The request's own pass SHALL start, resume and watch the keeper session (see "One
@@ -433,11 +439,11 @@ call the ask route from the CLI, mirroring `pr review`
 - **THEN** it prints the ask
 
 ### Requirement: Model flag of pr babysit
-`--model` SHALL be required with no `--stop`, and a usage error names the flag when
-it is missing.
+The ask form of `pr babysit`, with no `--stop`, SHALL require `--model`, and a
+usage error names the flag when it is missing.
 
 #### Scenario: No model and no stop
-- **WHEN** `pr babysit` has no `--model` and no `--stop`
+- **WHEN** `pr babysit` has no `--model`, no `--stop` and no `--again`
 - **THEN** it is refused, naming `--model`
 
 #### Scenario: Stop with an asking flag
@@ -677,13 +683,26 @@ The keeper SHALL follow the batch, reply and dispute rules of [[workflows#10]].
   merge or a close, names no task tool, and the session rules name the user as the
   requester ([[prompts-and-simplified-technical-english#21]])
 
-### Requirement: Things a keeper does not do
-The keeper SHALL report no readiness, mark no draft, post no status comment and
-leave every thread open.
+### Requirement: No draft mark by a keeper
+The keeper SHALL mark no draft.
+
+#### Scenario: A draft
+- **WHEN** the keeper works on a draft request
+- **THEN** it does not mark it ready
+
+### Requirement: No status comment of a keeper
+The keeper SHALL post no status comment.
 
 #### Scenario: A round of the keeper
 - **WHEN** the keeper finishes a turn
-- **THEN** no thread is resolved and no status comment is posted
+- **THEN** no status comment is posted
+
+### Requirement: Threads a keeper leaves open
+The keeper SHALL leave every thread open.
+
+#### Scenario: An answered thread
+- **WHEN** the keeper answers a thread
+- **THEN** the thread stays open
 
 ### Requirement: Failures the request did not cause
 The keeper SHALL ask the user once about failures the request did not cause and

@@ -137,14 +137,16 @@ time.
 - **WHEN** the daemon writes a log record
 - **THEN** its service is `ariadned`
 
-### Requirement: Batch writes of the write API
-The write API SHALL accept a batch of log records and a batch of metric points —
-name, kind, unit, description, labels, timestamp, value — each in one
-transaction.
+### Requirement: Batch write of log records
+The write API SHALL accept a batch of log records, in one transaction.
 
 #### Scenario: A batch of records
 - **WHEN** a batch of log records is written
 - **THEN** they read back oldest first
+
+### Requirement: Batch write of metric points
+The write API SHALL accept a batch of metric points — name, kind, unit,
+description, labels, timestamp, value — in one transaction.
 
 #### Scenario: An invalid timestamp
 - **WHEN** a metric point has an invalid timestamp

@@ -9,9 +9,9 @@ one.
 | --- | --- |
 | 1 | Shipped default dashboard<br>Store of overrides |
 | 2 | Form of a dashboard document |
-| 3 | Dashboard REST catalog |
+| 3 | Create a dashboard<br>List the dashboards<br>Read a dashboard<br>Replace a dashboard<br>Delete a dashboard<br>Reset a dashboard |
 | 4 | Dashboard events |
-| 5 | Dashboard commands |
+| 5 | Dashboard list command<br>Dashboard get command<br>Dashboard set command<br>Dashboard reset command<br>Dashboard remove command |
 | 6 | Layouts of the shipped document<br>Plugins of the shipped document |
 | 7 | Sections and panels of the shipped dashboard<br>One layout for each panel<br>No other panel |
 | 8 | Values of the repo and model variables<br>Filter of the repo and model variables<br>Escaping of the variables<br>Bucket variable |

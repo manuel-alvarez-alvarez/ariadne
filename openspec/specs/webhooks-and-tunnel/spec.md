@@ -174,22 +174,19 @@ An authenticated delivery SHALL record `webhook_last_delivery_at` and receive 20
 
 ### Requirement: Fetch of a delivery
 An authenticated delivery SHALL wake the repository's fetch unless `X-Github-Event`
-says `ping`.
+says `ping`: an authenticated ping records its timestamp but causes no fetch.
 
 #### Scenario: A push delivery
 - **WHEN** a signed delivery of another event arrives
 - **THEN** one fetch is woken
-
-### Requirement: Ping delivery
-An authenticated ping SHALL record its timestamp but cause no fetch.
 
 #### Scenario: A ping
 - **WHEN** a signed ping arrives
 - **THEN** its time is recorded, and no fetch runs
 
 ### Requirement: Fetch instead of the payload
-The delivery SHALL trigger one fetch instead of applying its payload. A missed
-delivery costs nothing more than the next one.
+A delivery that wakes the fetch SHALL trigger one fetch instead of applying its
+payload. A missed delivery costs nothing more than the next one.
 
 #### Scenario: A missed delivery
 - **WHEN** a delivery is missed and the next one arrives
@@ -1143,13 +1140,15 @@ with the same DTO ([[http-api-event-stream-and-usage]]).
 - **WHEN** the desktop receives `forge_settings_updated`
 - **THEN** it replaces the cached tunnel whole
 
-### Requirement: Tunnel commands of the CLI
-`ariadne forge tunnel` SHALL print the tunnel, and `ariadne forge tunnel on` and
-`off` set the switch.
+### Requirement: Tunnel print command
+`ariadne forge tunnel` SHALL print the tunnel.
 
 #### Scenario: The command
 - **WHEN** `ariadne forge tunnel` runs
 - **THEN** it prints the state, the URL and the bound address
+
+### Requirement: Tunnel switch commands
+`ariadne forge tunnel on` and `off` SHALL set the switch.
 
 #### Scenario: On and off
 - **WHEN** `ariadne forge tunnel on` or `off` runs

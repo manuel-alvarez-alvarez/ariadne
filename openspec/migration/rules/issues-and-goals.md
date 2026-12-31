@@ -14,5 +14,5 @@ one.
 | 5 | Issue list command<br>Goal from an issue on the command line<br>Issue URL of an inspect |
 | 6 | Issues tab of the Forge screen<br>Repository filter of the Issues tab<br>Assigned to me toggle<br>Form of the toggle<br>Order of an issue row<br>Issue cell<br>Host of a dot<br>Labels cell<br>Assignees cell<br>Updated cell<br>Empty labels and assignees<br>Look of the Issues table<br>No pill in the Issues table<br>Folded issue row<br>Folded row with no label<br>Narrowest Forge width |
 | 7 | Issues read by a repository fetch<br>Event of moved issues<br>Webhook of an issue event<br>Refetch on the issues event |
-| 8 | Refetch on the issues event<br>Text filter of the Issues tab<br>When Refresh shows<br>Refresh of the issues |
+| 8 | Text filter of the Issues tab<br>When Refresh shows<br>Refresh of the issues<br>Refetch on the issues event |
 | 9 | Create goal from an issue<br>Issue line of the description<br>No title field for an issue goal<br>Title and URL of the create<br>Model of an issue goal<br>Link of the goal panel |

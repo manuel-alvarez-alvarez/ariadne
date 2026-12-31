@@ -55,13 +55,43 @@ name and an object spec.
 - **WHEN** a document that is not valid is written
 - **THEN** it is refused
 
-### Requirement: Dashboard REST catalog
-The REST catalog SHALL create, list, read, replace, delete and reset dashboard
-documents.
+### Requirement: Create a dashboard
+The REST catalog SHALL create dashboard documents.
 
-#### Scenario: A round trip
-- **WHEN** a dashboard is created, read, replaced and deleted
-- **THEN** each call succeeds
+#### Scenario: A create
+- **WHEN** a client creates a dashboard
+- **THEN** the catalog stores it
+
+### Requirement: List the dashboards
+The REST catalog SHALL list dashboard documents.
+
+#### Scenario: A list
+- **WHEN** a client lists the dashboards
+- **THEN** the catalog answers them
+
+### Requirement: Read a dashboard
+The REST catalog SHALL read dashboard documents.
+
+#### Scenario: A read
+- **WHEN** a client reads a dashboard
+- **THEN** the catalog answers its document
+
+### Requirement: Replace a dashboard
+The REST catalog SHALL replace dashboard documents.
+
+#### Scenario: A replace
+- **WHEN** a client replaces a dashboard
+- **THEN** the catalog stores the new document
+
+### Requirement: Delete a dashboard
+The REST catalog SHALL delete dashboard documents.
+
+#### Scenario: A delete
+- **WHEN** a client deletes a dashboard
+- **THEN** the catalog removes it
+
+### Requirement: Reset a dashboard
+The REST catalog SHALL reset dashboard documents.
 
 #### Scenario: A reset
 - **WHEN** a built-in dashboard is reset
@@ -74,12 +104,40 @@ Dashboard changes SHALL publish fat `created`, `updated` and `deleted` events.
 - **WHEN** a dashboard is created, updated or deleted
 - **THEN** its fat event is published
 
-### Requirement: Dashboard commands
-The CLI SHALL expose `dashboard ls`, `get`, `set`, `reset` and `rm`.
+### Requirement: Dashboard list command
+The CLI SHALL expose `dashboard ls`.
 
-#### Scenario: The command tree
-- **WHEN** the `dashboard` commands are listed
-- **THEN** they are `ls`, `get`, `set`, `reset` and `rm`
+#### Scenario: A run
+- **WHEN** `ariadne dashboard ls` runs
+- **THEN** it lists the dashboards
+
+### Requirement: Dashboard get command
+The CLI SHALL expose `dashboard get`.
+
+#### Scenario: A run
+- **WHEN** `ariadne dashboard get` runs
+- **THEN** it prints the document
+
+### Requirement: Dashboard set command
+The CLI SHALL expose `dashboard set`.
+
+#### Scenario: A run
+- **WHEN** `ariadne dashboard set` runs
+- **THEN** it writes the document
+
+### Requirement: Dashboard reset command
+The CLI SHALL expose `dashboard reset`.
+
+#### Scenario: A run
+- **WHEN** `ariadne dashboard reset` runs
+- **THEN** it resets the dashboard
+
+### Requirement: Dashboard remove command
+The CLI SHALL expose `dashboard rm`.
+
+#### Scenario: A run
+- **WHEN** `ariadne dashboard rm` runs
+- **THEN** it removes the dashboard
 
 ### Requirement: Layouts of the shipped document
 The shipped `default` document SHALL use Perses layouts that refer to named
@@ -158,7 +216,7 @@ calendar period").
 
 #### Scenario: A day bucket
 - **WHEN** `bucket` is a day
-- **THEN** each bar over time is a day wide
+- **THEN** a day is both the window and the minimum step of the query
 
 ### Requirement: Query of a range total
 A total over the selected range SHALL be an `instant` query that reads
@@ -172,7 +230,8 @@ grows with the range.
 
 #### Scenario: A short and a long range
 - **WHEN** a short and a long range end at the same time
-- **THEN** both totals count up to now
+- **THEN** both totals end at that time, and the long range shows no less than the
+  short one
 
 ### Requirement: Series with nothing in the range
 A series with nothing in the range SHALL drop out.
@@ -359,8 +418,8 @@ primary colour and radius.
 - **THEN** they are styled from the tokens
 
 #### Scenario: Perses's own parts
-- **WHEN** Perses's theme is extended
-- **THEN** its alert override and small fields survive
+- **WHEN** the theme is built
+- **THEN** it is Perses's own theme, extended with these tokens
 
 ### Requirement: Theme of the charts
 The renderer SHALL extend Perses's own charts theme with them, so the charts'
@@ -375,8 +434,7 @@ The font SHALL be Geist, from the package's own bundle.
 
 #### Scenario: The font
 - **WHEN** the renderer loads
-- **THEN** Geist comes from its own bundle, on the root and on each variant that
-  carries a family
+- **THEN** Geist comes from the package's own bundle
 
 ### Requirement: Colours of the chart series
 The chart series colours SHALL stay the default Perses palette.
@@ -419,17 +477,8 @@ Both cost panels SHALL give the charges themselves, also of a cost that a model
 recorded one time only ([[telemetry#3g]], [[telemetry-query-apis#11]]).
 
 #### Scenario: A single spend
-- **WHEN** a model spent one time
-- **THEN** the panels give it as it is, just after its export and at the last
-  instant of the window
-
-#### Scenario: An hour past the raw retention
-- **WHEN** an hour is past the raw retention, also across a restart
-- **THEN** both panels keep its charges
-
-#### Scenario: Consecutive hours
-- **WHEN** consecutive hours each have charges, from raw samples and rollups
-- **THEN** each hour keeps its own
+- **WHEN** a model recorded a cost one time only
+- **THEN** both panels give that charge itself
 
 ### Requirement: Global totals on all hosts
 On all hosts ([[hosts]]), the Now panels, the Activity and spend panels, Agent
@@ -469,21 +518,14 @@ local calendar period: a day from local midnight, six hours from 00:00, 06:00,
 - **WHEN** `bucket` is six hours or one hour
 - **THEN** the bars start at 00:00, 06:00, 12:00 and 18:00, or at each local hour
 
-#### Scenario: Other panels
-- **WHEN** a panel is not one of the three
-- **THEN** it has no calendar bars
-
 ### Requirement: Window of each calendar period
 Their queries SHALL carry `calendarPeriods`, and the renderer asks the daemon one
 window `(start, end]` for each period, evaluated at its end.
 
 #### Scenario: A marked query
-- **WHEN** a Prometheus query is marked for calendar periods
-- **THEN** it runs over local days
-
-#### Scenario: An unmarked query
-- **WHEN** a query has no calendar mark
-- **THEN** it is the plain query
+- **GIVEN** a `bucket` of a day, six hours or one hour
+- **WHEN** a query marked for calendar periods runs
+- **THEN** the daemon is asked one window for each period of that width
 
 ### Requirement: Width shorter than a quarter hour
 A width shorter than a quarter hour SHALL get the plain range query, with no
@@ -523,18 +565,14 @@ period.
 
 #### Scenario: A day of other length
 - **WHEN** a calendar bar is around a day of 23 or 25 hours
-- **THEN** it keeps its own time
-
-#### Scenario: Other charts
-- **WHEN** a chart asks for no calendar periods
-- **THEN** it is as Perses draws it
+- **THEN** its time is the start of its period
 
 ### Requirement: Tooltip of a stacked bar
 The tooltip of a stacked bar SHALL give that date and time.
 
 #### Scenario: A tooltip
-- **WHEN** a bar is under the pointer
-- **THEN** the tooltip gives its date and time, its series and its value
+- **WHEN** a stacked calendar bar is under the pointer
+- **THEN** the tooltip gives the date and time of the start of its period
 
 ### Requirement: Bars across a clock change
 When the clock changes, a day or six hours SHALL be one bar of its real length,

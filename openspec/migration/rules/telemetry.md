@@ -9,7 +9,7 @@ one.
 | --- | --- |
 | 1 | Second database for telemetry<br>Independent checkpoint of the telemetry file<br>Own migrations of the telemetry store<br>Guard of both migration directories |
 | 2 | Row of a time series<br>Sample of a change<br>Index of the samples not rolled up<br>Series of a histogram<br>Row of an hourly rollup<br>Row of a quarter<br>Row of a log record<br>Service of a log record |
-| 3 | Batch writes of the write API<br>Read API for PromQL and Loki queries<br>Read of log records by filter<br>Read of series by label matchers<br>Read of samples and rollups<br>Read of label names and values<br>Read of metric metadata<br>Read of many series |
+| 3 | Batch write of log records<br>Batch write of metric points<br>Read API for PromQL and Loki queries<br>Read of log records by filter<br>Read of series by label matchers<br>Read of samples and rollups<br>Read of label names and values<br>Read of metric metadata<br>Read of many series |
 | 3a | Sample written only on a change<br>Export of one writer<br>Writer of an export<br>Series held by an export<br>Comparison with the newest export<br>No change of a counter<br>No change of a gauge<br>No change of a histogram<br>No delta values<br>Two values at one time<br>Export behind the last hourly pass |
 | 3b | Export times of each writer |
 | 3c | End of a series<br>End of series at a restart<br>End of a series of a failed gauge read |

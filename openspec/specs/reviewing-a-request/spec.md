@@ -530,18 +530,6 @@ its reviewer session killed and its detached worktree removed.
 - **WHEN** a reviewed request merges
 - **THEN** its session ends and its worktree goes
 
-### Requirement: Review task of an ended request
-A merge SHALL finish the review's task, a close fail it, and a stop cancel it
-(see "Review task of an ask").
-
-#### Scenario: A merge
-- **WHEN** a reviewed request merges
-- **THEN** the review task is finished
-
-#### Scenario: A close
-- **WHEN** a reviewed request closes
-- **THEN** the review task fails
-
 ### Requirement: Stop of one operation
 Stopping review SHALL preserve an active keeper or task; stopping a keeper
 preserves an asked review.
@@ -815,6 +803,14 @@ or an integration turned off cancels it.
 #### Scenario: An integration turned off
 - **WHEN** the integration is turned off
 - **THEN** the review task is cancelled
+
+#### Scenario: A merge
+- **WHEN** a reviewed request merges
+- **THEN** the review task is finished
+
+#### Scenario: A close
+- **WHEN** a reviewed request closes
+- **THEN** the review task fails
 
 ### Requirement: New task after a stop or close
 The next ask after a stop or a close SHALL make a new task and a new session.
@@ -1133,10 +1129,17 @@ A `path` that is blank, absolute or has a `..` part SHALL answer 400.
 - **WHEN** the diff has a blank, absolute or `..` path
 - **THEN** the answer is 400
 
-### Requirement: Tree and file routes of a request
-`GET /v1/pull-requests/{id}/tree` SHALL answer `WorktreeTreeDto` and
-`GET /v1/pull-requests/{id}/files?path=` answers `FileContentsDto`, with the limits
-of the task reads ([[http-api-event-stream-and-usage]]).
+### Requirement: Tree route of a request
+`GET /v1/pull-requests/{id}/tree` SHALL answer `WorktreeTreeDto`, with the
+limits of the task reads ([[http-api-event-stream-and-usage]]).
+
+#### Scenario: A tree of a request
+- **WHEN** the tree of a request is read
+- **THEN** the answer is the tree at its head
+
+### Requirement: File route of a request
+`GET /v1/pull-requests/{id}/files?path=` SHALL answer `FileContentsDto`, with the
+limits of the task reads ([[http-api-event-stream-and-usage]]).
 
 #### Scenario: A file of a request
 - **WHEN** a file of a request is read
@@ -1313,38 +1316,47 @@ marker. The marker preserves its identity when the forge returns it.
 - **WHEN** a round with a body is posted
 - **THEN** the body carries the review marker
 
-### Requirement: Rounds that write a body
-Each round with a new finding SHALL write its own body. A round with no new
-finding writes a body on the first round of the request, and when it resolved the
-last open must-fix thread and the request is not approved.
+### Requirement: Body of a round with a new finding
+Each round with a new finding SHALL write its own body and post it with the
+finding, also after an approval.
+
+#### Scenario: A finding after approval
+- **WHEN** an approved request gets a new finding
+- **THEN** the finding and its body are posted
+
+### Requirement: Body of the first round
+A round with no new finding SHALL write a body on the first round of the
+request, which is never quiet.
 
 #### Scenario: A first round with no finding
 - **WHEN** the first round finds nothing new
 - **THEN** it posts its own body
 
+### Requirement: Body after the last must-fix resolves
+A round with no new finding SHALL write a body when it resolved the last open
+must-fix thread and the request is not approved: `No change required.`
+
 #### Scenario: The last must-fix resolved
 - **WHEN** a round resolves the last must-fix thread of an unapproved request
-- **THEN** it posts a body
+- **THEN** it posts `No change required.`
 
 ### Requirement: Quiet round
 Any other round with no new finding SHALL be quiet: it submits an empty `body` and
-no `comments`, and the daemon makes no forge call, writes `reviewed_sha` (see
-"Reviewed head written by a submission") and answers 201 with no comment.
+no `comments`, and the daemon answers 201 with no comment.
 
 #### Scenario: A quiet submit
 - **WHEN** a submit has an empty body and no comments
-- **THEN** `reviewed_sha` is the checkout head, no forge call runs and the answer
-  is 201
+- **THEN** the answer is 201 with no comment
 
 #### Scenario: The tool description
 - **WHEN** the description of `submit_review` is read
 - **THEN** it names the quiet submit
 
 ### Requirement: Parts of a round body
-The body SHALL have three parts, in order. Its first line is `Reviewed <sha>.`
-Then one short prose paragraph describes the defects, with no bullet, no table, no
-line per finding and no line per check. One closing sentence states whether the
-author must change the code.
+The body SHALL have three parts, in order. Its first line is `Reviewed <sha>.`,
+with the short sha. Then one short prose paragraph describes the defects, with no
+bullet, no table, no line per finding and no line per check. One closing sentence
+states whether the author must change the code.
 
 ```
 Changes required: fix the P1 before this lands.
@@ -1664,8 +1676,8 @@ No tool SHALL approve or merge.
 - **THEN** none approves or merges
 
 ### Requirement: Reads open to the user
-The reads of "Diff route of a request" and "Tree and file routes of a request"
-SHALL be open to a call with no session, as the user's.
+The reads of "Diff route of a request", "Tree route of a request" and "File route
+of a request" SHALL be open to a call with no session, as the user's.
 
 #### Scenario: A read with no session
 - **WHEN** a call with no session reads the diff
@@ -1793,8 +1805,7 @@ current head.
 - **THEN** it records the revision it reviewed
 
 ### Requirement: No forge approval by the reviewer
-The reviewer SHALL never give a forge approval, and Ariadne gives no forge
-approval of its own (see "No Ariadne approval").
+The reviewer SHALL never give a forge approval.
 
 #### Scenario: A clean round
 - **WHEN** a round finds nothing
@@ -1944,13 +1955,6 @@ The finding of a one-line fix SHALL use a suggestion block.
 - **WHEN** a fix is one line
 - **THEN** the finding carries a `suggestion` block
 
-### Requirement: Opening of the round body
-The body of a round of the skill SHALL open `Reviewed <short sha>.`.
-
-#### Scenario: A body
-- **WHEN** the skill writes a body
-- **THEN** it opens with the reviewed short sha
-
 ### Requirement: Sentences of the round body
 The body SHALL add at most two sentences on the change and main risk, then one
 sentence per new finding.
@@ -1993,29 +1997,6 @@ open and unfixed.
 - **THEN** it posts no body
 - **AND** the supplement names `submit_review`, the empty body and
   `review_decision`
-
-### Requirement: First round not quiet
-The first round of a request SHALL never be quiet.
-
-#### Scenario: A first round
-- **WHEN** the first round finds nothing
-- **THEN** it posts its body
-
-### Requirement: Body after the last must-fix resolves
-A round that resolved the last open must-fix thread of an unapproved request SHALL
-post `No change required.`.
-
-#### Scenario: The last thread resolved
-- **WHEN** a round resolves the last must-fix thread
-- **THEN** it posts `No change required.`
-
-### Requirement: Body with a new finding after approval
-A round with a new finding SHALL post the finding and its body, also after an
-approval.
-
-#### Scenario: A finding after approval
-- **WHEN** an approved request gets a new finding
-- **THEN** the finding and its body are posted
 
 ### Requirement: No Ariadne word in the skill
 The skill SHALL name no Ariadne word for this; the reviewer supplement names

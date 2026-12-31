@@ -141,7 +141,7 @@ provider's View gives it:
 
 ### Requirement: Prometheus name of an instrument
 The Prometheus name of an instrument SHALL follow the name translation
-([[telemetry-query-apis#6]], [[telemetry-query-apis#7]]): `.` becomes `_`, a
+([[telemetry-query-apis#2]]): `.` becomes `_`, a
 counter ends in `_total`, a unit of `s` adds `_seconds` and a unit of `By` adds
 `_bytes`, and a histogram is `_bucket` (with `le`), `_sum` and `_count`.
 

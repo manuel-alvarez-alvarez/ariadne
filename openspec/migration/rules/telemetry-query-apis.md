@@ -7,10 +7,10 @@ one.
 
 | Old rule | Requirements |
 | --- | --- |
-| 1 | Prometheus routes<br>Form body of a POST<br>Repeated match parameter<br>Time bounds of the discovery routes |
+| 1 | Prometheus instant query route<br>Prometheus parse query route<br>Prometheus range query route<br>Prometheus labels route<br>Prometheus label values route<br>Prometheus series route<br>Prometheus metadata route<br>Prometheus health route<br>Form body of a POST<br>Repeated match parameter<br>Time bounds of the discovery routes |
 | 2 | Prometheus envelope<br>Text of a query error |
 | 3 | Forms of a time and a step<br>Default step of a range query<br>Refused ranges<br>Times the store can hold<br>Query with no selector |
-| 4 | Loki routes<br>Empty index routes<br>Loki time bounds<br>Defaults of a log query |
+| 4 | Loki range query route<br>Loki instant query route<br>Loki labels route<br>Loki label values route<br>Loki series route<br>Empty index stats route<br>Empty index volume route<br>Loki time bounds<br>Defaults of a log query |
 | 5 | Routes under a host<br>Routes on both routers<br>CORS of the TCP router |
 | 6 | Characters of a Prometheus name<br>Unit suffix of a name<br>Total suffix of a counter |
 | 7 | Names of a histogram<br>Component only beside buckets<br>Histogram family in metadata |

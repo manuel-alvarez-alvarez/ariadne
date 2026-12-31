@@ -23,29 +23,66 @@ Out of scope:
 
 ## Requirements
 
-### Requirement: Prometheus routes
-The Prometheus routes SHALL be these:
+### Requirement: Prometheus instant query route
+`GET, POST /api/v1/query` SHALL be a Prometheus route with `query` and `time`.
 
-```
-GET, POST  /api/v1/query                 query, time
-GET, POST  /api/v1/parse_query           query
-GET, POST  /api/v1/query_range           query, start, end, step
-GET, POST  /api/v1/labels                match[], start, end
-GET        /api/v1/label/{name}/values   match[], start, end
-GET, POST  /api/v1/series                match[], start, end
-GET        /api/v1/metadata              metric, limit
-GET        /-/healthy
-```
+#### Scenario: A call
+- **WHEN** the route is called
+- **THEN** it answers an instant query
 
-#### Scenario: Discovery
-- **WHEN** labels, label values, series and metadata are asked for
-- **THEN** each answers, the histogram under its family name, and `/-/healthy`
-  answers
+### Requirement: Prometheus parse query route
+`GET, POST /api/v1/parse_query` SHALL be a Prometheus route with `query`.
 
 #### Scenario: A parse query
 - **WHEN** `parse_query` is called with either request form
 - **THEN** it answers the Prometheus AST, and malformed PromQL answers 400
   `bad_data`
+
+### Requirement: Prometheus range query route
+`GET, POST /api/v1/query_range` SHALL be a Prometheus route with `query`,
+`start`, `end` and `step`.
+
+#### Scenario: A range query
+- **WHEN** a range query is called
+- **THEN** it answers a matrix with one point per step
+
+### Requirement: Prometheus labels route
+`GET, POST /api/v1/labels` SHALL be a Prometheus route with `match[]`, `start`
+and `end`.
+
+#### Scenario: A call
+- **WHEN** the route is called
+- **THEN** it answers the labels
+
+### Requirement: Prometheus label values route
+`GET /api/v1/label/{name}/values` SHALL be a Prometheus route with `match[]`,
+`start` and `end`.
+
+#### Scenario: A call
+- **WHEN** the route is called
+- **THEN** it answers the values of the label
+
+### Requirement: Prometheus series route
+`GET, POST /api/v1/series` SHALL be a Prometheus route with `match[]`, `start`
+and `end`.
+
+#### Scenario: A call
+- **WHEN** the route is called
+- **THEN** it answers the series
+
+### Requirement: Prometheus metadata route
+`GET /api/v1/metadata` SHALL be a Prometheus route with `metric` and `limit`.
+
+#### Scenario: A call
+- **WHEN** the route is called
+- **THEN** it answers the metadata, the histogram under its family name
+
+### Requirement: Prometheus health route
+`GET /-/healthy` SHALL be a Prometheus route.
+
+#### Scenario: A call
+- **WHEN** the route is called
+- **THEN** it answers
 
 ### Requirement: Form body of a POST
 A `POST` body SHALL be form-encoded, and its parameters join those of the query
@@ -136,30 +173,58 @@ A query with no selector reads no sample, and SHALL answer at any time.
 - **WHEN** a query with no selector has a time the store cannot hold
 - **THEN** it answers
 
-### Requirement: Loki routes
-The Loki routes SHALL be these, the label and series routes each with `start` and
-`end`:
+### Requirement: Loki range query route
+`GET /loki/api/v1/query_range` SHALL be a Loki route with `query`, `start`,
+`end`, `limit`, `direction` and `step`.
 
-```
-GET /loki/api/v1/query_range            query, start, end, limit, direction, step
-GET /loki/api/v1/query                  query, time, limit, direction
-GET /loki/api/v1/labels
-GET /loki/api/v1/label/{name}/values
-GET /loki/api/v1/series                 match[]
-```
+#### Scenario: A call
+- **WHEN** the route is called
+- **THEN** it answers a range query
 
-#### Scenario: Labels and series
-- **WHEN** the label, values and series routes are called
-- **THEN** each answers
+### Requirement: Loki instant query route
+`GET /loki/api/v1/query` SHALL be a Loki route with `query`, `time`, `limit` and
+`direction`.
 
-### Requirement: Empty index routes
+#### Scenario: A call
+- **WHEN** the route is called
+- **THEN** it answers an instant query
+
+### Requirement: Loki labels route
+`GET /loki/api/v1/labels` SHALL be a Loki route with `start` and `end`.
+
+#### Scenario: A call
+- **WHEN** the route is called
+- **THEN** it answers the labels
+
+### Requirement: Loki label values route
+`GET /loki/api/v1/label/{name}/values` SHALL be a Loki route with `start` and
+`end`.
+
+#### Scenario: A call
+- **WHEN** the route is called
+- **THEN** it answers the values of the label
+
+### Requirement: Loki series route
+`GET /loki/api/v1/series` SHALL be a Loki route with `match[]`, `start` and `end`.
+
+#### Scenario: A call
+- **WHEN** the route is called
+- **THEN** it answers the series
+
+### Requirement: Empty index stats route
 `GET /loki/api/v1/index/stats` SHALL answer
-`{"streams": 0, "chunks": 0, "entries": 0, "bytes": 0}` and
-`GET /loki/api/v1/index/volume` an empty vector.
+`{"streams": 0, "chunks": 0, "entries": 0, "bytes": 0}`.
 
-#### Scenario: The index routes
-- **WHEN** the two index routes are called
-- **THEN** they answer these empty values
+#### Scenario: The index stats
+- **WHEN** the route is called
+- **THEN** it answers zero streams, chunks, entries and bytes
+
+### Requirement: Empty index volume route
+`GET /loki/api/v1/index/volume` SHALL answer an empty vector.
+
+#### Scenario: The index volume
+- **WHEN** the route is called
+- **THEN** it answers an empty vector
 
 ### Requirement: Loki time bounds
 A Loki time SHALL be nanoseconds, Unix seconds or RFC 3339, kept to the

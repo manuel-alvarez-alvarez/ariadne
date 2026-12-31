@@ -115,7 +115,7 @@ with these fields and no other, and there is no table of comments:
 
 ```
 id, repository_id, number, url, role, origin_task_id,
-the told marks (see "Told marks of the row"),
+the told marks (see "Completion of the request column"),
 reviewed_sha,
 review_asked and its pin and skills,
 babysit_asked and its pin and skills ([[babysitting-a-request-by-hand]]),
@@ -1647,10 +1647,11 @@ on a thread, and a human must settle it.
 
 ### Requirement: Callers of the escalation route
 The escalation route SHALL accept the current column agent of the task that opened
-the request (the `agent` seat), the keeper of a request kept by hand (the `keeper`
-seat, [[babysitting-a-request-by-hand#12]]), and the request's review session (the
-`reviewer` seat, [[reviewing-a-request#11]]), on a comment its review posted
-alone: a `from_review` comment of the integration login.
+the request (the `agent` seat) and the keeper of a request kept by hand (the
+`keeper` seat, [[babysitting-a-request-by-hand#12]]). It also accepts the
+request's review session (the `reviewer` seat, [[reviewing-a-request#11]]). The
+review session alone is limited to a comment its review posted: a `from_review`
+comment of the integration login.
 
 #### Scenario: The task's agent
 - **WHEN** the `pr` agent of the task escalates a thread
@@ -2614,11 +2615,12 @@ skills}` ([[reviewing-a-request]]).
 - **THEN** it sends the pin whole in the ask body
 
 ### Requirement: Required model of pr review
-`--model` SHALL be required for `pr review`, since there is no repository pin to
-fall back to any more, and a usage error names it when it is missing.
+The ask form of `pr review`, with no `--stop` and no `--again`, SHALL require
+`--model`, since there is no repository
+pin to fall back to any more, and a usage error names it when it is missing.
 
 #### Scenario: No model
-- **WHEN** `pr review` has no `--model` and no `--stop`
+- **WHEN** `pr review` has no `--model`, no `--stop` and no `--again`
 - **THEN** it is refused with a message that names `--model`
 
 ### Requirement: Attach of pr review

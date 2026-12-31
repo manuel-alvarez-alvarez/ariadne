@@ -11,7 +11,7 @@ one.
 | 1 | Listener of every daemon<br>Address of the listener<br>Bound address for the tunnel<br>Logged address of the listener<br>Address for a reverse proxy |
 | 2 | Initial public URL<br>Handle of the public URL<br>Set and withdraw of the public URL<br>Reconciliation on a URL change |
 | 3 | One route of the listener<br>Cap on a delivery body<br>Integration of a delivery<br>GitHub signature check<br>Refused credentials |
-| 4 | Accepted delivery<br>Fetch of a delivery<br>Ping delivery<br>Fetch instead of the payload<br>Burst of deliveries |
+| 4 | Accepted delivery<br>Fetch of a delivery<br>Fetch instead of the payload<br>Burst of deliveries |
 | 5 | Webhook fields of an integration<br>Defaults of the webhook fields<br>Secret of an integration<br>Secret stored before the hook<br>Secret kept private |
 | 6 | Hook of an integration<br>Hook URL through the tunnel<br>Reconciliation of a hook<br>Events of a GitHub hook<br>Secret kept by a URL update<br>Hook body on standard input |
 | 7 | Live hook<br>Fetch of a live hook<br>No duplicate registration fetch<br>Events that do not recreate the hook |
@@ -32,7 +32,7 @@ one.
 | 17 | Reconnect with backoff<br>Tunnel back up |
 | 18 | Switch route of the tunnel<br>Switch off<br>Switch makes no forge change<br>Switch on<br>Switch off during a connection<br>Late success after a switch off<br>Switch survives a restart |
 | 19 | Read of the tunnel<br>Off state of the tunnel<br>Event of the forge settings |
-| 20 | Tunnel commands of the CLI<br>Tunnel line of repo inspect<br>Tunnel in the settings dialog<br>Switch written when flipped |
+| 20 | Tunnel print command<br>Tunnel switch commands<br>Tunnel line of repo inspect<br>Tunnel in the settings dialog<br>Switch written when flipped |
 | 26 | Tunnel switch pushed to hosts<br>Host channel of its own<br>Values that stay with the daemon |
 | 21 | Shutdown of the tunnel and listener<br>Event streams at shutdown |
 | The tunnel | Modes of each tunnel state |
