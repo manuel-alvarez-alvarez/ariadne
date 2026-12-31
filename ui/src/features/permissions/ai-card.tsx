@@ -128,7 +128,11 @@ export function AiCard({
           <StateLine status={status} />
           {used.gateway || used.model ? (
             <FactList>
-              {used.gateway ? <Fact label="Gateway">{used.gateway}</Fact> : null}
+              {used.gateway ? (
+                <Fact label="Gateway" text={used.gateway}>
+                  {used.gateway}
+                </Fact>
+              ) : null}
               {used.model ? (
                 <Fact label="Model" wide>
                   <span className="flex min-w-0 items-start gap-1">

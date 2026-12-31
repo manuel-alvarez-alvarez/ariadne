@@ -82,6 +82,26 @@ it.each(
   },
 )
 
+it("gives a text of over 40 characters the full width, and a text of 40 one column", () => {
+  render(
+    <div style={{ width: 544 }}>
+      <FactList>
+        <Fact label="Short" text={"a".repeat(40)}>
+          short
+        </Fact>
+        <Fact label="Long" text={"a".repeat(41)}>
+          long
+        </Fact>
+      </FactList>
+    </div>,
+  )
+  const width = (text: string) =>
+    (screen.getByText(text).parentElement as HTMLElement).getBoundingClientRect().width
+
+  expect(width("Short")).toBeLessThan(200)
+  expect(width("Long")).toBeCloseTo(544, 0)
+})
+
 it.each([
   [384, 2],
   [576, 3],

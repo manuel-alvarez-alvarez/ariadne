@@ -38,6 +38,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { Tabs, TabsContent, TabsTrigger } from "@/components/ui/tabs"
 import { When } from "@/components/when"
 import { ModelPin } from "@/features/models/model-pin"
+import { pinLabel } from "@/features/models/model-ref"
 import { sessionsQueryOptions } from "@/features/sessions/queries"
 import { useWebConsole } from "@/features/sessions/web-console"
 import { taskListQueryOptions } from "@/features/tasks/queries"
@@ -307,7 +308,7 @@ function GoalMetadata({ goal }: { goal: GoalDto }) {
       {/* The goal's pin: what its orchestrator runs on, frozen when the goal
           was created. */}
       {goal.orchestrated ? (
-        <Fact label="Orchestrator">
+        <Fact label="Orchestrator" text={pinLabel(goal.model, goal.effort)}>
           <ModelPin model={goal.model} effort={goal.effort} mode="line" />
         </Fact>
       ) : null}

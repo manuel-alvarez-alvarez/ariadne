@@ -271,3 +271,35 @@ it("has a Plan tab for the orchestrator of a goal alone", () => {
   expect(screen.queryByRole("tab", { name: "Plan" })).toBeNull()
   expect(screen.getByRole("tab", { name: "Console" }).getAttribute("aria-selected")).toBe("true")
 })
+
+it.each([
+  [
+    "long",
+    "Draw every facts block in one design and remove the collapse option",
+    "-with-a-long-name",
+  ],
+  ["short", "Draw the facts", ""],
+])("gives a %s title and model pin the width of its length", (length, title, suffix) => {
+  const task = aTask({ title })
+  const goal = aGoal({ title })
+  renderScreen(
+    <SessionDetailView
+      host="local"
+      session={{ ...session, model: `claude-agent-acp:sonnet${suffix}`, effort: "high" }}
+    />,
+    {
+      seed: (client) => {
+        client.setQueryData(qk.tasks.detail("local", task.id), task)
+        client.setQueryData(qk.goals.detail("local", goal.id), goal)
+      },
+    },
+  )
+
+  const facts = factsOf()
+  for (const label of ["Goal", "Task", "Model"])
+    expect(isWide(facts.get(label))).toBe(length === "long")
+  // A title is never cut: it wraps.
+  expect(within(facts.get("Task") as HTMLElement).getByText(title).className).not.toContain(
+    "truncate",
+  )
+})

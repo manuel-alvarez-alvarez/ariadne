@@ -59,3 +59,13 @@ it("shows no goal fact that has no value", async () => {
   expect(factLabels()).toEqual(["Tokens"])
   expect(screen.queryByText("No orchestrator")).toBeNull()
 })
+
+it.each([
+  ["stub:model", false],
+  ["claude-agent-acp:claude-sonnet-5-with-a-long-name", true],
+])("shows the orchestrator pin %s on the full width: %s", async (model, wide) => {
+  openGoal({ model })
+  await screen.findByText("Orchestrator")
+
+  expect(isWide(factsOf().get("Orchestrator"))).toBe(wide)
+})

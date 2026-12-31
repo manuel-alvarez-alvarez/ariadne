@@ -717,6 +717,8 @@ function PullRequestFacts({
   const showHost = usePanelShowsHost()
   const repositories = useQuery(repositoriesQueryOptions(host))
   const repository = repositories.data?.find((each) => each.id === pull.repository_id)
+  const repositoryName = forgeName(repository) || pull.repository_id
+  const author = pull.role === "author" ? "You" : pull.author_login
   const failed = pull.failed_checks ?? []
   const taskKeeper = copies.find((copy) => copy.origin_task_id != null)
   return (
@@ -729,10 +731,12 @@ function PullRequestFacts({
           context={pull.title}
         />
       </Fact>
-      <Fact label="Repository">
-        <CopyableId value={forgeName(repository) || pull.repository_id} label="repository" />
+      <Fact label="Repository" text={repositoryName}>
+        <CopyableId value={repositoryName} label="repository" />
       </Fact>
-      <Fact label="Author">{pull.role === "author" ? "You" : pull.author_login}</Fact>
+      <Fact label="Author" text={author}>
+        {author}
+      </Fact>
       <Fact label="Branches" wide>
         <span className="flex min-w-0 flex-wrap items-center gap-x-1.5">
           <BranchValue branch={pull.head_branch} label="head branch" />

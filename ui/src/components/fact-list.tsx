@@ -12,7 +12,8 @@
  * - An identifier and a path are a `CopyableId`, a branch is a `BranchValue`,
  *   a commit is a `CommitValue` and a pull request is a `PrLink`.
  * - A link takes {@link FACT_LINK}, which the parts above also draw.
- * - One long value or a list takes the full width ({@link Fact.wide}).
+ * - One long value or a list takes the full width: {@link Fact.wide} where it
+ *   always is one, {@link Fact.text} where its length decides.
  * - A fact with no value is not rendered: no dash and no placeholder words. A
  *   count of zero is a value.
  */
@@ -23,6 +24,9 @@ import { cn } from "@/lib/format"
 
 /** The one style of a link in a facts block. */
 export const FACT_LINK = "underline-offset-3 hover:underline"
+
+/** A text with more characters than this takes the full width. */
+const LONG_TEXT = 40
 
 export function FactList({ children }: { children: ReactNode }) {
   return (
@@ -37,15 +41,19 @@ export function FactList({ children }: { children: ReactNode }) {
 export function Fact({
   label,
   wide = false,
+  text,
   children,
 }: {
   label: string
   /** One long value or a list: the fact takes the full width. */
   wide?: boolean
+  /** The free text the value shows, which takes the full width where it is long. */
+  text?: string | null
   children: ReactNode
 }) {
+  const full = wide || (text?.length ?? 0) > LONG_TEXT
   return (
-    <div className={cn("min-w-0 space-y-0.5", wide && "col-span-full")}>
+    <div className={cn("min-w-0 space-y-0.5", full && "col-span-full")}>
       <dt className="text-muted-foreground">{label}</dt>
       <dd className="min-w-0 break-words">{children}</dd>
     </div>

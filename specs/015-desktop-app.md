@@ -4240,7 +4240,9 @@ content blocks that are not text.
     - A branch, a commit and a pull request show their icon in each place.
     - A link has one style: an underline on hover.
     - One long value (a path, a branch, a key, a text over 40 characters) or
-      a list takes the full width.
+      a list takes the full width. The limit holds for each free text, such as
+      a title, a model pin with its effort or an owner. A title wraps and is
+      not cut.
     - A fact with no value does not show. No block shows a dash or placeholder
       words. A count of zero is a value and shows.
     - A facts block always shows.
@@ -4267,6 +4269,11 @@ content blocks that are not text.
   (rule 151;
   `ui/src/components/fact-list.browser.test.tsx::draws $count columns in a box of $width px in a window of $viewport px`,
   `::draws the facts of a pane of %s px in %s columns, with no fact cut or past the pane`).
+- A free text takes the full width when it has more than 40 characters, and one
+  column when it does not (rule 151;
+  `ui/src/components/fact-list.browser.test.tsx::gives a text of over 40 characters the full width, and a text of 40 one column`,
+  `ui/src/features/sessions/session-detail-view.test.tsx::gives a %s title and model pin the width of its length`,
+  `ui/src/features/goals/goal-panel.test.tsx::shows the orchestrator pin %s on the full width: %s`).
 - Each place shows its own facts by the value rules, and no fact with no value
   (rule 151;
   `ui/src/features/goals/goal-panel.test.tsx::lists the facts of the goal, with a short issue link and each repository on the full width`,

@@ -61,6 +61,7 @@ import { When } from "@/components/when"
 // leads back here, and the round trip is an import cycle.
 import { goalQueryOptions } from "@/features/goals/queries"
 import { ModelPin } from "@/features/models/model-pin"
+import { pinLabel } from "@/features/models/model-ref"
 import { PlanDocumentTab } from "@/features/plan-document/plan-document-tab"
 import { PullRequestLink } from "@/features/pull-requests/pull-request-link"
 import { taskQueryOptions } from "@/features/tasks/queries"
@@ -240,6 +241,16 @@ export function SessionDetailView({
   const model = live?.model ? withAgent(live.agent, live.model) : session.model
   const effort = live?.effort ?? session.effort
 
+  const source = task.data?.execution_context?.source_goal
+  const goalPending =
+    (session.task_id && task.isPending) ||
+    sourcePending ||
+    (!task.data?.execution_context && goal.isPending)
+  const goalText =
+    source && !sourceHost
+      ? `${source.title} (source ${source.daemon_id} unavailable)`
+      : (source?.title ?? goal.data?.title)
+
   // Replaces rather than pushes: which half of a session is on screen is not a
   // step of its own, and Back should leave the session, not walk its tabs.
   function setTab(next: Tab) {
@@ -260,19 +271,14 @@ export function SessionDetailView({
 
       <FactList>
         {context === "goal" || !session.goal_id ? null : (
-          <Fact label="Goal">
-            {(session.task_id && task.isPending) ||
-            sourcePending ||
-            (!task.data?.execution_context && goal.isPending) ? (
+          <Fact label="Goal" text={goalPending ? null : goalText}>
+            {goalPending ? (
               <Skeleton aria-label="Loading source" className="h-3 w-24" />
-            ) : task.data?.execution_context?.source_goal && !sourceHost ? (
-              <span>
-                {task.data.execution_context.source_goal?.title} (source{" "}
-                {task.data.execution_context.source_goal?.daemon_id} unavailable)
-              </span>
+            ) : source && !sourceHost ? (
+              goalText
             ) : (
               <TitleOrId
-                title={task.data?.execution_context?.source_goal?.title ?? goal.data?.title}
+                title={goalText}
                 id={session.goal_id}
                 label="goal id"
                 to={paths.goal(session.goal_id, sourceHost ?? host)}
@@ -281,7 +287,7 @@ export function SessionDetailView({
           </Fact>
         )}
         {context === "task" || !session.task_id ? null : (
-          <Fact label="Task">
+          <Fact label="Task" text={task.data?.title}>
             {/* Replaces rather than pushes exactly when this session is a
                     goal's own drill-down (`taskTo.replace`): the task panel
                     takes the goal's place in the pane rather than stacking on
@@ -302,8 +308,12 @@ export function SessionDetailView({
             <PullRequestLink id={session.pull_request_id} host={host} />
           </Fact>
         ) : null}
-        {step ? <Fact label="Step">{step}</Fact> : null}
-        <Fact label="Model">
+        {step ? (
+          <Fact label="Step" text={step}>
+            {step}
+          </Fact>
+        ) : null}
+        <Fact label="Model" text={pinLabel(model, effort)}>
           <ModelPin model={model} effort={effort} mode="line" />
         </Fact>
         {session.switched_from ? (
@@ -322,7 +332,7 @@ export function SessionDetailView({
           </Fact>
         ) : null}
         {session.internal_session_id ? (
-          <Fact label="Agent session id">
+          <Fact label="Agent session id" text={session.internal_session_id}>
             <CopyableId value={session.internal_session_id} label="agent session id" />
           </Fact>
         ) : null}
@@ -399,7 +409,7 @@ function TitleOrId({
 }) {
   if (!title) return <CopyableId value={id} label={label} to={to} replace={replace} />
   return (
-    <Link to={to} replace={replace} className={cn("block truncate", FACT_LINK)}>
+    <Link to={to} replace={replace} className={FACT_LINK}>
       {title}
     </Link>
   )

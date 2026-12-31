@@ -59,14 +59,24 @@ export function AiGatewayModelPanel({
           <Fact label="Model ID" wide>
             <CopyableId value={model.id} label="model id" wrap />
           </Fact>
-          <Fact label="Gateway">{gateway}</Fact>
-          {model.model_type ? <Fact label="Type">{model.model_type}</Fact> : null}
+          <Fact label="Gateway" text={gateway}>
+            {gateway}
+          </Fact>
+          {model.model_type ? (
+            <Fact label="Type" text={model.model_type}>
+              {model.model_type}
+            </Fact>
+          ) : null}
           <Fact label="Decision model">{model.decision ? "Yes" : "No"}</Fact>
           <Fact label="Coding model">{coding ? "Yes" : "No"}</Fact>
           {context === null ? null : (
             <Fact label="Context window">{`${context.toLocaleString("en-US")} tokens`}</Fact>
           )}
-          {owner ? <Fact label="Owner">{owner}</Fact> : null}
+          {owner ? (
+            <Fact label="Owner" text={owner}>
+              {owner}
+            </Fact>
+          ) : null}
           {created ? (
             <Fact label="Created">
               <When at={created} label="created" />
@@ -102,7 +112,7 @@ function OtherField({ name, value }: { name: string; value: unknown }) {
   const text = String(value)
   return (
     // A long text, such as a description, takes the row.
-    <Fact label={name} wide={text.length > 40}>
+    <Fact label={name} text={text}>
       <span className="whitespace-pre-wrap">{text}</span>
     </Fact>
   )

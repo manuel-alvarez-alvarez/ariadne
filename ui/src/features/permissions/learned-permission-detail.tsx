@@ -110,7 +110,7 @@ function LearnedPermissionDetailView({ learned }: { learned: LearnedPermissionDt
         <Fact label="Level">
           <span className="capitalize">{learned.level}</span>
         </Fact>
-        <Fact label="Family">
+        <Fact label="Family" text={learned.family}>
           <CopyableId value={learned.family} label="family" />
         </Fact>
         <Fact label="Key" wide>
@@ -147,7 +147,7 @@ function LearnedPermissionDetailView({ learned }: { learned: LearnedPermissionDt
           </Select>
         </Fact>
         <Fact label="Target">{permissionModeLabel(learned.target)}</Fact>
-        <Fact label="Selected option">
+        <Fact label="Selected option" text={option.label}>
           {option.outcome ? (
             <StatusBadge size="sm" label={option.label} tone={OUTCOME_TONE[option.outcome]} />
           ) : (
@@ -198,7 +198,11 @@ function LearnedPermissionDetailView({ learned }: { learned: LearnedPermissionDt
               <span className="tabular-nums">{ai.denyThreshold.toFixed(4)}</span>
             </Fact>
           ) : null}
-          {ai.cap ? <Fact label="Cap">{ai.cap}</Fact> : null}
+          {ai.cap ? (
+            <Fact label="Cap" text={ai.cap}>
+              {ai.cap}
+            </Fact>
+          ) : null}
           {ai.riskTags && ai.riskTags.length > 0 ? (
             <Fact label="Risk tags" wide>
               <RiskTags tags={ai.riskTags} />
