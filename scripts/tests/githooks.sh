@@ -481,6 +481,37 @@ case "$test_case" in
             false
         fi
         ;;
+    openspec-refs)
+        # Two refs on one commit give one validation. A ref on another commit
+        # gives one more.
+        setup_repo
+        base="$(git -C "$TEST_ROOT/repo" rev-parse HEAD)"
+        printf '# one\n' > "$TEST_ROOT/repo/openspec/specs/seeded/spec.md"
+        git -C "$TEST_ROOT/repo" commit -q -am "docs(specs): change one"
+        one="$(git -C "$TEST_ROOT/repo" rev-parse HEAD)"
+        printf '# two\n' > "$TEST_ROOT/repo/openspec/specs/seeded/spec.md"
+        git -C "$TEST_ROOT/repo" commit -q -am "docs(specs): change two"
+        two="$(git -C "$TEST_ROOT/repo" rev-parse HEAD)"
+        rm -f "$TEST_ROOT/commands"
+        printf 'refs/heads/%s %s refs/heads/%s %s\n' a "$one" a "$base" b "$one" b "$base" \
+            c "$two" c "$base" \
+            | "$TEST_ROOT/repo/.githooks/pre-push" origin > "$TEST_ROOT/output" 2>&1
+        assert_push_commands "$OPENSPEC_CHECK" "$OPENSPEC_CHECK"
+        ;;
+    openspec-attributes)
+        # The stand-in validator needs the committed text. An attribute of the
+        # worktree does not change what the hook reads from the commit.
+        setup_repo
+        base="$(git -C "$TEST_ROOT/repo" rev-parse HEAD)"
+        printf 'committed text\n' > "$TEST_ROOT/repo/openspec/specs/seeded/spec.md"
+        git -C "$TEST_ROOT/repo" commit -q -am "docs(specs): change"
+        head="$(git -C "$TEST_ROOT/repo" rev-parse HEAD)"
+        printf 'openspec/** working-tree-encoding=UTF-16LE\n' > "$TEST_ROOT/repo/.gitattributes"
+        printf '#!/bin/sh\ngrep -x "committed text" openspec/specs/seeded/spec.md\n' \
+            > "$TEST_ROOT/bin/npx"
+        printf 'refs/heads/topic %s refs/heads/topic %s\n' "$head" "$base" \
+            | "$TEST_ROOT/repo/.githooks/pre-push" origin > "$TEST_ROOT/output" 2>&1
+        ;;
     openspec-telemetry)
         # The wrapper turns the telemetry off, also where the caller has it on.
         # It needs npx alone: no openspec is on PATH.

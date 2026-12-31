@@ -421,7 +421,8 @@ Out: what the daemon does once running (009, 012).
   commit and not the working copy. The script calls `npx` with the pinned
   version and the telemetry off (`scripts/tests/githooks.sh`: `openspec-push`,
   `openspec-pin-push`, `openspec-move-push`, `openspec-fail`,
-  `openspec-outgoing`, `openspec-telemetry`). A main push and `--all` run the
+  `openspec-outgoing`, `openspec-refs`, `openspec-attributes`,
+  `openspec-telemetry`). A main push and `--all` run the
   validator too (`main-push`, `all`).
 - `scripts/github-settings.sh verify` reports drift and writes nothing;
   `apply` writes only the managed fields and the `main` ruleset, and creates

@@ -143,7 +143,9 @@ in the root [`AGENTS.md`](../AGENTS.md).
   `openspec/` to `docs/` runs the OpenSpec validator and no other check),
   `openspec-fail` (a failed validation fails the hook), `openspec-outgoing` (the
   hook validates the outgoing commit and not the working copy, also a spec with
-  the `export-ignore` attribute),
+  the `export-ignore` attribute), `openspec-refs` (each distinct outgoing
+  commit gets one validation), `openspec-attributes` (an attribute of the
+  worktree does not change the text that the hook validates),
   `openspec-telemetry` (`openspec.sh` calls `npx`
   with the pinned version and the telemetry off).
 - `tests/githooks-command.sh` — the stand-in for `cargo`, `npm`, `npx` and
