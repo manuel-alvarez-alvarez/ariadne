@@ -104,7 +104,7 @@ pub struct ResyncDto {
 pub enum DomainEvent {
     AttentionChanged(serde_json::Value),
     GoalCreated(GoalDto),
-    /// Covers status changes: finalize, cancel, completion.
+    /// Covers status changes: approval of the plan, cancel, completion.
     GoalUpdated(GoalDto),
     /// A terminal goal was deleted, its tasks with it.
     GoalDeleted(DeletedDto),

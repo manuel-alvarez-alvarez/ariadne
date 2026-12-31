@@ -303,14 +303,19 @@ export function sessionPanelFrom(
 /**
  * Link target that shows a session inside the panel that is already open:
  * everything else is kept, `tab` and `session` point the panel at it. `null`
- * is the way back out of the session, onto the list it came from.
+ * is the way back out of the session, onto the list it came from. The session
+ * reads the same `tab` for its own, so `"plan"` opens it on its plan document.
  *
  * This is how a session id mentioned somewhere in a panel — a review's session
  * — becomes a way to watch that agent.
  */
-function panelSessionTo(current: URLSearchParams, sessionId: string | null): { search: string } {
+function panelSessionTo(
+  current: URLSearchParams,
+  sessionId: string | null,
+  tab: "sessions" | "plan" = "sessions",
+): { search: string } {
   const next = withoutArrival(current)
-  next.set("tab", "sessions")
+  next.set("tab", tab)
   if (sessionId === null) next.delete("session")
   else next.set("session", sessionId)
   return { search: `?${next.toString()}` }
@@ -330,9 +335,13 @@ export function usePanelSessionTo(sessionId: string): { search: string } {
  * Replaces rather than pushes — where the user is *inside* a panel is not a
  * step of its own, and Back should leave the panel, not walk its tabs.
  */
-export function usePanelSessionNavigation(): (sessionId: string | null) => void {
+export function usePanelSessionNavigation(): (
+  sessionId: string | null,
+  tab?: "sessions" | "plan",
+) => void {
   const [search, setSearch] = useSearchParams()
-  return (sessionId) => setSearch(panelSessionTo(search, sessionId).search, { replace: true })
+  return (sessionId, tab) =>
+    setSearch(panelSessionTo(search, sessionId, tab).search, { replace: true })
 }
 
 /**

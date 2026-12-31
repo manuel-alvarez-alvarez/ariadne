@@ -5,11 +5,9 @@ use axum::http::{HeaderMap, StatusCode};
 use serde::Deserialize;
 use utoipa::IntoParams;
 
-use ariadne_api::goals::{
-    CompleteGoalRequest, CreateGoalRequest, FinalizePlanRequest, GoalDto, SetTitleRequest,
-};
+use ariadne_api::goals::{CompleteGoalRequest, CreateGoalRequest, GoalDto, SetTitleRequest};
 use ariadne_core::GoalStatus;
-use ariadne_store::{Goal, NewGoal, SessionFilter, Task, TaskFilter};
+use ariadne_store::{Goal, NewGoal, SessionFilter, Task};
 
 use super::AppState;
 use super::caller::call_ctx;
@@ -259,7 +257,7 @@ pub(super) async fn check_staffed(state: &AppState, tasks: &[Task]) -> ApiResult
         let unstaffed = state.store.unstaffed_columns(task).await?;
         if !unstaffed.is_empty() {
             return Err(ApiError::conflict(format!(
-                "cannot finalize the plan: task {} \"{}\" has no agent on column {}; staff it \
+                "cannot start the plan: task {} \"{}\" has no agent on column {}; staff it \
                  with update_task",
                 task.id,
                 task.title,
@@ -268,58 +266,6 @@ pub(super) async fn check_staffed(state: &AppState, tasks: &[Task]) -> ApiResult
         }
     }
     Ok(())
-}
-
-/// Finalize the plan: goal moves planning -> active and its tasks start. The
-/// orchestrator's call alone, and there is nothing left for the user to
-/// approve. A task with a column nobody staffs is refused by the column's
-/// name: every task runs through every column, and one with nobody on it
-/// would stop there.
-#[utoipa::path(post, path = "/v1/goals/{id}/finalize", tag = "goals",
-    request_body = FinalizePlanRequest,
-    params(("id" = String, Path, description = "goal id")),
-    responses((status = 200, body = GoalDto), (status = 403), (status = 409)))]
-pub(super) async fn finalize(
-    State(state): State<AppState>,
-    Path(id): Path<String>,
-    headers: HeaderMap,
-    Json(_req): Json<FinalizePlanRequest>,
-) -> ApiResult<Json<GoalDto>> {
-    let ctx = call_ctx(&state.store, &headers).await?;
-    if ctx.actor != ariadne_core::Actor::Orchestrator {
-        return Err(ApiError::forbidden(
-            "only the orchestrator may finalize the plan",
-        ));
-    }
-    let goal = state.store.get_goal(&id).await?;
-    if goal.status() != GoalStatus::Planning {
-        return Err(ApiError::conflict(format!(
-            "goal is {}, expected planning",
-            goal.status
-        )));
-    }
-    let tasks = state
-        .store
-        .list_tasks(TaskFilter {
-            goal_id: Some(id.clone()),
-            status: None,
-        })
-        .await?;
-    if tasks.is_empty() {
-        return Err(ApiError::conflict("cannot finalize a plan with no tasks"));
-    }
-    check_staffed(&state, &tasks).await?;
-    let goal = state.store.set_goal_status(&id, GoalStatus::Active).await?;
-    // Planning is over, and so is the plan mode the orchestrator planned in
-    // (021 rule 22).
-    if let Some(session) = &ctx.session {
-        state.launcher.acp.end_plan_mode(&session.id);
-    }
-    // Wake the scheduler: pending tasks with no deps become ready now.
-    for task in tasks {
-        state.notify_scheduler(&task.id);
-    }
-    to_dto(&state, goal).await
 }
 
 /// Complete the goal: it moves active -> completed and every session of it

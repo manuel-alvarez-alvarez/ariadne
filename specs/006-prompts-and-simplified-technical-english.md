@@ -1,7 +1,7 @@
 ---
 id: prompts-and-simplified-technical-english
 status: current
-updated: 2026-12-30
+updated: 2026-12-31
 areas: [prompts, store, core, mcp, daemon]
 commits: [6b566fe6, 45c5e131, 20d998bc, 95083a17, 09b07d4b, a69b953f, 03f9c8b7, a4d7da95]
 tests:
@@ -139,18 +139,18 @@ they describe (003, 030) — what a skill is (017), and the switch itself
    How each CLI is pointed at those files is 007.
 5. A rule every seat shares has one owner, and no other text repeats it:
    - asking the user: the session rules, picked by seat, with no tool
-     description repeats it. The one exception is steps 2 and 7 of the
-     `orchestration` skill: each says to ask with the question tool, not in
-     turn text, where it asks, and neither says "of your own client";
+     description repeats it. The one exception is step 2 of the
+     `orchestration` skill: it says to ask with the question tool, not in
+     turn text, and does not say "of your own client";
    - working in the task's worktree and on the current column: the `agent`
      seat text alone; no column's skill repeats it;
    - planning the goal with the user, writing no code, deciding no
      open point alone, and asking the user before it agrees to a spec: the `orchestrator` seat text alone; the
      `orchestration` skill states its phases, never these four;
    - the call of each `orchestration` phase — `list_hosts`, `list_skills`,
-     `list_models`, `create_task` with `depends_on` and `brief`,
-     `finalize_plan`, that it is called no earlier and that the turn ends
-     after it, `get_task` before a post,
+     `list_models`, `read_plan` and `write_plan` with the form of the plan
+     document, that the turn ends after a write with no problems, `create_task`
+     with `depends_on` and `brief` after the approval, `get_task` before a post,
      `post_to_session`, each question an agent sends for the user asked of
      the user and the user's answer posted back to that agent, `retry_task`, `update_task`, `cancel_task`, `switch_session` and
      `complete_goal` — and the model rules — the column ranks, `local`, and
@@ -158,7 +158,7 @@ they describe (003, 030) — what a skill is (017), and the switch itself
      orchestrator seat's `orchestration` supplement alone (003 rule 19);
    - ending the turn after a call: the `complete_step`, `fail_step`,
      `fail_task` and `post_to_session` descriptions, and for
-     `finalize_plan` the orchestrator seat's `orchestration` supplement;
+     `write_plan` the orchestrator seat's `orchestration` supplement;
    - how a check runs — in the foreground, split by crate, logged outside
      the worktree, its failures alone printed, never polled: the session
      rules. A skill says only which checks it runs: the checks of what it
@@ -462,7 +462,7 @@ they describe (003, 030) — what a skill is (017), and the switch itself
         step call.
       - The `orchestration` supplement of the `orchestrator` seat holds the
         call of each playbook step in order, and the model rules (003 rule
-        19). It also ends the turn after `finalize_plan`, reads a task with
+        19). It also ends the turn after a write with no problems, reads a task with
         `get_task` before a post, asks the user each question an agent asks
         of the user, and posts the answer to the agent. The orchestrator seat
         text ties a stage to a column.
@@ -538,7 +538,7 @@ they describe (003, 030) — what a skill is (017), and the switch itself
   `pr-babysit` supplement names only placeholders the agent reads a
   meaning of
   (`skill_tests/template.rs::the_agent_babysit_supplement_names_only_placeholders_the_agent_text_defines`).
-  The orchestrator ends the turn after `finalize_plan`, reads a task with
+  The orchestrator ends the turn after a write with no problems, reads a task with
   `get_task`, relays an agent's question and the user's answer, and asks
   the user before it agrees to an agent's spec
   (`defaults.rs::the_orchestrator_relays_an_agents_question_and_asks_before_it_agrees_to_a_spec`).
@@ -719,7 +719,7 @@ they describe (003, 030) — what a skill is (017), and the switch itself
   (`defaults.rs::the_quiet_nudge_says_four_things_and_the_stop_rule_has_one_owner`).
   The orchestrator nudge does not say to ask an open question again. It
   fits the conversation and the goal under way
-  (`defaults.rs::the_orchestrator_nudge_fits_the_conversation_and_the_goal_under_way`).
+  (`defaults.rs::the_orchestrator_nudge_fits_the_planning_and_the_goal_under_way`).
 - `coding` adds a new commit on a return and amends nothing, and no skill
   divides a task
   (`skill_tests/produce.rs::a_task_is_one_commit_and_nothing_amends_a_pushed_one`).
@@ -740,7 +740,7 @@ they describe (003, 030) — what a skill is (017), and the switch itself
   calls the supplement's
   (`defaults.rs::the_orchestrator_seat_text_holds_no_playbook_step`,
   `::the_orchestration_supplement_holds_each_steps_call_in_order`,
-  `skill_tests/operate.rs::the_orchestrator_playbook_asks_before_it_plans_and_plans_before_it_starts`),
+  `skill_tests/operate.rs::the_orchestrator_playbook_asks_before_it_plans_and_the_approval_starts_the_plan`),
   and an orchestrator session indexes that skill
   (`skill_documents.rs::an_orchestrator_session_indexes_the_orchestration_skill`).
 - The index adds one line per skill, and the path it names holds the document

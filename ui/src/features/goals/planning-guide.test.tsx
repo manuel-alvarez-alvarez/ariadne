@@ -15,11 +15,12 @@ function mount(sessions: SessionDto[] | "error") {
       : jsonResponse(aSessionPage(sessions)),
   )
   const open = vi.fn()
+  const openPlan = vi.fn()
   const goal = aGoal({ status: "planning" })
   renderScreen(
-    <PlanningGuide host="local" goal={goal} onOpenConversation={open} onNewTask={vi.fn()} />,
+    <PlanningGuide host="local" goal={goal} onOpenConversation={open} onOpenPlan={openPlan} />,
   )
-  return open
+  return { open, openPlan }
 }
 
 const orchestrator = (overrides: Partial<SessionDto>) =>
@@ -36,20 +37,20 @@ it.each<[Partial<SessionDto>, string]>([
   [{ status: "idle" }, "The orchestrator is idle"],
   [{ status: "exited" }, "The planning conversation has ended"],
 ])("words a recorded %j session as %s", async (overrides, headline) => {
-  const open = mount([orchestrator(overrides)])
+  const { open, openPlan } = mount([orchestrator(overrides)])
   expect(await screen.findByText(headline)).toBeTruthy()
-  await userEvent
-    .setup({ delay: null })
-    .click(screen.getByRole("button", { name: "Open orchestrator conversation" }))
+  const user = userEvent.setup({ delay: null })
+  await user.click(screen.getByRole("button", { name: "Open orchestrator conversation" }))
   expect(open).toHaveBeenCalledWith("orch")
+  expect(openPlan).not.toHaveBeenCalled()
+  await user.click(screen.getByRole("button", { name: "Open plan" }))
+  expect(openPlan).toHaveBeenCalledWith("orch")
 })
 
-it("claims no progress when no session is recorded, and keeps manual task creation", async () => {
-  const open = mount([])
+it("claims no progress when no session is recorded, and offers no button", async () => {
+  mount([])
   expect(await screen.findByText("No planning conversation recorded yet")).toBeTruthy()
-  expect(screen.queryByRole("button", { name: "Open orchestrator conversation" })).toBeNull()
-  expect(screen.getByRole("button", { name: "Create task manually" })).toBeTruthy()
-  expect(open).not.toHaveBeenCalled()
+  expect(screen.queryByRole("button")).toBeNull()
 })
 
 it("says the state is unavailable when the sessions cannot be read", async () => {
@@ -67,7 +68,7 @@ it("says the state is unavailable when a refetch fails over cached sessions", as
       host="local"
       goal={aGoal({ status: "planning" })}
       onOpenConversation={vi.fn()}
-      onNewTask={vi.fn()}
+      onOpenPlan={vi.fn()}
     />,
   )
   expect(await screen.findByText("The orchestrator is working on the plan")).toBeTruthy()

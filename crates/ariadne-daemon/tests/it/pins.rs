@@ -53,6 +53,7 @@ async fn task_on(
     develop: serde_json::Value,
     review: serde_json::Value,
 ) -> TaskDto {
+    h.takes_tasks(&goal.id).await;
     h.json(
         post_json(
             &format!("/v1/goals/{}/tasks", goal.id),
@@ -173,6 +174,7 @@ async fn a_request_with_no_model_is_refused_because_a_model_is_required() {
     // An agent assignment is held to the same rule: the field is required on
     // the wire, and the words that used to clear it are refused by the rule.
     let goal = goal_on(&h, serde_json::json!({ "model": "stub:model-one" })).await;
+    h.takes_tasks(&goal.id).await;
     for (develop, status) in [
         (
             serde_json::json!({ "step": "develop", "skills": ["coding"] }),
@@ -524,7 +526,10 @@ async fn a_model_that_is_turned_off_is_manual_only() {
 
     // Either manually staffed column may use it.
     for agents in [
-        serde_json::json!([{ "step": "develop", "skills": ["coding"], "model": off }]),
+        staffing(
+            serde_json::json!({ "model": off }),
+            serde_json::json!({ "model": on }),
+        ),
         staffing(
             serde_json::json!({ "model": on }),
             serde_json::json!({ "model": off }),

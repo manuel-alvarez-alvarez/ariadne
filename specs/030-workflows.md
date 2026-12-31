@@ -1,7 +1,7 @@
 ---
 id: workflows
 status: current
-updated: 2026-12-30
+updated: 2026-12-31
 areas: [core, store, api, daemon, prompts, cli]
 commits: []
 tests:
@@ -24,7 +24,7 @@ tests:
   - crates/ariadne-daemon/tests/it/workflow_pull_request.rs
   - crates/ariadne-daemon/tests/it/stacked_dependencies.rs
   - crates/ariadne-daemon/tests/it/prompts.rs
-  - crates/ariadne-daemon/tests/it/plan_finalize.rs
+  - crates/ariadne-daemon/tests/it/goal_planning.rs
   - crates/ariadne-daemon/tests/it/repositories.rs
   - crates/ariadne-cli/src/commands/mcp/tools.rs
   - crates/ariadne-cli/src/commands/doctor/checks.rs
@@ -243,11 +243,11 @@ every other kebab-case word in it; the wire spells the same gate
    twice, or a column with `session:`, is refused by name. Empty skills
    inherit the column's. A step agent
    can load `pr-babysit`; `orchestration`, `pr-reviewer` and `explainer` are refused
-   (017 rule 10). While the goal is in `planning` a task may leave columns
-   unstaffed, so the orchestrator can staff in several calls; `finalize_plan`
-   refuses a plan with a task that has a column nobody staffs, naming the
-   task and the column (003 rule 10). Once the goal is active a task is
-   runnable the moment it is written, so a create or an edit that leaves a
+   (017 rule 10). A goal in `planning` takes no task (003 rule 11): a column
+   that nobody staffs is a problem of its plan document (046). A task that such
+   a goal holds from an earlier release may leave columns unstaffed, and the
+   approval is refused then, naming the task and the column. Once the goal is
+   active a task is runnable the moment it is written, so a create or an edit that leaves a
    column unstaffed is refused by name, and a retry of such a task is
    refused the same way (rule 7). A task the scheduler finds runnable with a
    column unstaffed all the same — one written while the goal was still
@@ -486,7 +486,7 @@ every other kebab-case word in it; the wire spells the same gate
 15. A column with `session: <column>` runs in the session of the agent of
     the named column. The task takes no agent for it: the create and update
     routes refuse one and name the column, and the task's agent list has no
-    entry for it. It does not count as unstaffed, so `finalize_plan`, a
+    entry for it. It does not count as unstaffed, so the approval of the plan, a
     retry and the scheduler accept the task without it.
     The agent of the named column holds the skills of its own column, then
     the skills of each column that names it, with no repeat. Explicit
@@ -620,7 +620,7 @@ every other kebab-case word in it; the wire spells the same gate
   (`store.rs::a_goal_created_with_no_workflow_takes_its_first_repositorys_default`,
   `workflow_steps.rs::a_goal_takes_the_repository_default_and_snapshots_its_workflow`,
   `repositories.rs::a_repository_defaults_new_goals_without_changing_existing_ones`,
-  `plan_finalize.rs::a_goal_created_without_a_workflow_runs_its_first_repositorys_default`).
+  `goal_planning.rs::a_goal_created_without_a_workflow_runs_its_first_repositorys_default`).
 - A staffing names the goal's columns once each, inherits skills, refuses an
   unknown or doubled column by name, may leave columns for later while the
   goal is planned, and is refused by name once the goal is active; an edit
@@ -633,7 +633,7 @@ every other kebab-case word in it; the wire spells the same gate
   name, and so is the retry of such a task; a runnable task the scheduler
   finds unstaffed fails before it starts, naming the column, and an active
   goal refuses the create or the edit that would leave one
-  (`plan_finalize.rs::finalize_refuses_a_task_with_an_unstaffed_column_by_name_until_it_is_staffed`,
+  (`plan_approval.rs::a_task_with_no_agent_on_a_column_refuses_the_approval`,
   `workflow_steps.rs::a_retry_refuses_a_task_with_an_unstaffed_column_by_name`,
   `::a_runnable_task_with_an_unstaffed_column_fails_before_it_starts`).
 - Repository defaults, immutable snapshots, deletion protection and
@@ -665,7 +665,7 @@ every other kebab-case word in it; the wire spells the same gate
 - Rule 15: a column with `session:` takes no agent, and the routes refuse
   one naming the column. The named column's agent holds both columns'
   skills once each, explicit skills replace its own column's alone, the
-  column counts as staffed and the plan finalizes
+  column counts as staffed and the task is created
   (`workflow_steps.rs::a_column_with_a_session_takes_no_agent_and_its_skills_join_the_named_columns_agent`,
   `tasks.rs::unstaffed_columns_are_named_in_column_order`).
 - Rule 15: the task enters the column in the named column's session and

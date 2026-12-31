@@ -15,7 +15,8 @@ use rmcp::model::{CallToolResult, ContentBlock};
 use rmcp::{ErrorData as McpError, schemars, tool, tool_router};
 
 use ariadne_api::explanations::{AnchorDto, AnchorSide, StepDto, SubmitExplanationRequest};
-use ariadne_api::goals::{CompleteGoalRequest, FinalizePlanRequest, SetTitleRequest};
+use ariadne_api::goals::{CompleteGoalRequest, SetTitleRequest};
+use ariadne_api::plan_documents::{PlanDocumentDto, SavePlanDocumentRequest};
 use ariadne_api::pull_requests::{
     EscalateCommentRequest, ReplyCommentRequest, ReviewCommentRequest, SubmitReviewRequest,
 };
@@ -96,6 +97,16 @@ pub(super) struct UpdateTaskReq {
     /// The ids of the tasks that must merge first. This list replaces the
     /// whole list.
     pub depends_on: Option<Vec<String>>,
+}
+
+#[derive(serde::Deserialize, schemars::JsonSchema)]
+#[schemars(crate = "rmcp::schemars")]
+pub(super) struct WritePlanReq {
+    /// The whole plan document, in Markdown. It replaces the last revision.
+    pub text: String,
+    /// The `revision` your text starts from: the last one you read or wrote.
+    /// Pass 0 for the first document.
+    pub base_revision: i64,
 }
 
 /// The one task a supervising tool acts on, by id.
@@ -483,6 +494,14 @@ fn pull_request_ack(task: &serde_json::Value) -> serde_json::Value {
     ack
 }
 
+/// A result about the plan document. Not `json_result`: it drops an empty
+/// array, and a document with no problems must still say so.
+fn plan_result(plan: serde_json::Value) -> Result<CallToolResult, McpError> {
+    Ok(CallToolResult::success(vec![ContentBlock::text(
+        plan.to_string(),
+    )]))
+}
+
 fn goal_ack(goal: &serde_json::Value) -> serde_json::Value {
     serde_json::json!({"id": goal["id"], "status": goal["status"]})
 }
@@ -561,7 +580,7 @@ impl AriadneMcp {
     // ---- orchestrator ----
 
     #[tool(
-        description = "Create one task in the goal, staffed with one agent per column. Staff no agent on a column with a session. Write `title` and `description` as the ticket your skill lays out. Returns the task's `id`, `status`, `step`, `host` and each agent's staffing. A null `host` is chosen when the task starts."
+        description = "Create one task in the active goal, with one agent per column. A goal in planning refuses it. Staff no agent on a column with a session. Write `title` and `description` as the ticket your skill lays out. Returns `id`, `status`, `step`, `host` and the staffing. A null `host` is chosen at the start."
     )]
     async fn create_task(
         &self,
@@ -698,15 +717,44 @@ impl AriadneMcp {
     }
 
     #[tool(
-        description = "Start every task of the plan and end planning. Call it once. Returns the goal's `id` and `status`."
+        description = "Read the goal's plan document. Returns the last `revision`, its `author`, `text` and `problems`, each with `line` and `message`. Revision 0 means that no document exists yet. `approved_revision` is the one that the user approved."
     )]
-    async fn finalize_plan(
+    async fn read_plan(
         &self,
         Parameters(_): Parameters<Empty>,
     ) -> Result<CallToolResult, McpError> {
-        let path = format!("/v1/goals/{}/finalize", self.goal()?);
-        let goal = self.post(&path, &FinalizePlanRequest {}).await?;
-        json_result(goal_ack(&goal))
+        let plan: PlanDocumentDto = self.get(&self.plan_path()?).await?;
+        plan_result(serde_json::json!({
+            "revision": plan.revision,
+            "author": plan.author,
+            "approved_revision": plan.approved_revision,
+            "problems": plan.problems,
+            "text": plan.text,
+        }))
+    }
+
+    #[tool(
+        description = "Save the whole plan document as a new revision. Returns the new `revision` and its `problems`, each with `line` and `message`. A document with problems is saved, but the user cannot approve it. An old `base_revision` is refused."
+    )]
+    async fn write_plan(
+        &self,
+        Parameters(req): Parameters<WritePlanReq>,
+    ) -> Result<CallToolResult, McpError> {
+        let plan: PlanDocumentDto = self
+            .client
+            .put_json(
+                &self.plan_path()?,
+                &SavePlanDocumentRequest {
+                    text: req.text,
+                    base_revision: req.base_revision,
+                },
+            )
+            .await
+            .map_err(to_mcp_err)?;
+        plan_result(serde_json::json!({
+            "revision": plan.revision,
+            "problems": plan.problems,
+        }))
     }
 
     #[tool(
@@ -1907,6 +1955,76 @@ mod tests {
         )
     }
 
+    /// What a plan tool answered, as JSON.
+    fn answered(result: Result<CallToolResult, McpError>) -> serde_json::Value {
+        let result = result.expect("the call");
+        let ContentBlock::Text(text) = &result.content[0] else {
+            panic!("the plan came back as something other than text");
+        };
+        serde_json::from_str(&text.text).expect("the plan is json")
+    }
+
+    /// The document of the goal, whole, with each problem at its line.
+    #[tokio::test]
+    async fn the_plan_is_read_with_its_revision_and_its_problems() {
+        let (endpoint, seen) = recording_daemon_answering(
+            r##"{"goal_id":"01GOAL","revision":2,"text":"# Plan","author":"user","created_at":"","approved_revision":null,"problems":[{"line":3,"message":"no tasks"}]}"##,
+        )
+        .await;
+
+        let mcp = orchestrator_at(&endpoint);
+        let plan = answered(mcp.read_plan(Parameters(Empty {})).await);
+
+        assert_eq!(
+            plan,
+            serde_json::json!({
+                "revision": 2, "author": "user", "approved_revision": null,
+                "problems": [{"line": 3, "message": "no tasks"}], "text": "# Plan",
+            })
+        );
+        let seen = seen.lock().expect("lock").clone();
+        assert_eq!(seen[0].method, "GET");
+        assert_eq!(seen[0].path, "/v1/goals/01GOAL/plan");
+    }
+
+    /// The save names the revision it is based on, and returns the new one
+    /// with its problems. An empty list is there: it says the plan is ready.
+    #[tokio::test]
+    async fn the_plan_is_written_on_its_base_revision() {
+        for problems in [
+            serde_json::json!([]),
+            serde_json::json!([{"line": 7, "message": "no `Repository:`"}]),
+        ] {
+            let document = serde_json::json!({
+                "goal_id": "01GOAL", "revision": 3, "text": "# Plan",
+                "author": "orchestrator", "created_at": "",
+                "approved_revision": null, "problems": problems,
+            });
+            let (endpoint, seen) =
+                recording_daemon_answering_in_turn(vec![document.to_string()]).await;
+
+            let mcp = orchestrator_at(&endpoint);
+            let req = WritePlanReq {
+                text: "# Plan".into(),
+                base_revision: 2,
+            };
+            let written = answered(mcp.write_plan(Parameters(req)).await);
+
+            assert_eq!(
+                written,
+                serde_json::json!({"revision": 3, "problems": problems})
+            );
+            let seen = seen.lock().expect("lock").clone();
+            assert_eq!(seen[0].method, "PUT");
+            assert_eq!(seen[0].path, "/v1/goals/01GOAL/plan");
+            let sent: serde_json::Value = serde_json::from_str(&seen[0].body).expect("a body");
+            assert_eq!(
+                sent,
+                serde_json::json!({"text": "# Plan", "base_revision": 2})
+            );
+        }
+    }
+
     /// The skill catalog staffs task agents, so the orchestrator's own
     /// playbook and the skills of the sessions the daemon starts itself stay
     /// out of this list even though the API lists them for edits.
@@ -3045,12 +3163,12 @@ mod tests {
 
         const GOAL: &str = r#"{"id":"01GOAL","status":"active","title":"G","steps":[]}"#;
         let (endpoint, _) = recording_daemon_answering(GOAL).await;
-        let finalized = orchestrator_at(&endpoint)
-            .finalize_plan(Parameters(Empty {}))
+        let completed = orchestrator_at(&endpoint)
+            .complete_goal(Parameters(Empty {}))
             .await
-            .expect("finalize");
+            .expect("complete");
         assert_eq!(
-            text_of(finalized).await,
+            text_of(completed).await,
             r#"{"id":"01GOAL","status":"active"}"#
         );
     }

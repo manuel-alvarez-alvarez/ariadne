@@ -212,7 +212,7 @@ impl AppState {
         permissions::update_learned, permissions::record_learned,
         permissions::test,
         goals::create, goals::set_title, goals::list, goals::get, goals::delete,
-        goals::cancel, goals::complete, goals::finalize,
+        goals::cancel, goals::complete,
         plan_documents::get, plan_documents::save, plan_documents::approve,
         tasks::create, tasks::create_standalone, tasks::set_title, tasks::list, tasks::get, tasks::update,
         remote_tasks::protocol, remote_tasks::read, remote_tasks::create, remote_tasks::revoke, remote_tasks::authorize, remote_tasks::dependency_failure, remote_tasks::retry_dependency,
@@ -533,7 +533,6 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/goals", post(goals::create).get(goals::list))
         .route("/v1/goals/{id}", get(goals::get).delete(goals::delete))
         .route("/v1/goals/{id}/cancel", post(goals::cancel))
-        .route("/v1/goals/{id}/finalize", post(goals::finalize))
         .route("/v1/goals/{id}/complete", post(goals::complete))
         .route(
             "/v1/goals/{id}/plan",

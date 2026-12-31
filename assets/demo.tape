@@ -17,10 +17,10 @@
 #     `demo-orchestrator` — a hidden step after the console exchange below
 #     runs to completion before `task ls` asks, seeding the goal's tasks
 #     over that REST API the same way assets/record-demo-ui.mjs does, only
-#     once the stub has accepted the typed answer: seed-demo-goal.py adds
-#     the tasks and finalizes the plan as soon as it finds the goal, so
+#     once the stub has accepted the typed answer: seed-demo-goal.py saves
+#     and approves the plan document as soon as it finds the goal, so
 #     starting it any earlier, or not waiting it out, would let the tasks
-#     and the finalized plan show up before the answer did, or not show up
+#     of the approved plan show up before the answer did, or not show up
 #     at all yet when `task ls` runs
 #   - /tmp/ariadne-demo-repo, a git repository seeded with
 #     assets/seed-demo-repo.sh
@@ -80,8 +80,8 @@ Sleep 500ms
 
 Hide
 # Only now, after the console showed the stub accept the typed answer, is
-# the task seeder run: assets/seed-demo-goal.py adds the goal's two tasks
-# and finalizes the plan as soon as it finds the goal, which already exists
+# the task seeder run: assets/seed-demo-goal.py plans the goal's two tasks
+# and approves the plan as soon as it finds the goal, which already exists
 # by this point, so it would race ahead of the answer if it ran any
 # earlier. Run in the foreground, never backgrounded, so the shell does not
 # return — and `clear` does not run — until it is done; its own waits are

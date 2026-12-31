@@ -1,7 +1,7 @@
 ---
 id: 037
 status: current
-updated: 2026-12-30
+updated: 2026-12-31
 areas: [api, daemon, client, cli, store, docs, ui]
 commits: []
 tests:
@@ -890,7 +890,7 @@ picker, the Hosts screen and one stream per host — is spec
 
 ### Source references for new tasks
 
-102. New remote creation uses the worker protocol from rule 101 during source planning.
+102. New remote creation uses the worker protocol from rule 101.
      The source requires the source-dependency-controls-v1 capability before reserving a stable task ID.
      Incompatible workers receive an explicit upgrade instruction. No legacy fallback creates duplicate records.
      The source reserves its reference and creation request before the first worker write.
@@ -1211,7 +1211,7 @@ picker, the Hosts screen and one stream per host — is spec
   No goal wake: `far_tasks::source_references::a_goal_less_far_task_wakes_no_goal_reconciliation`.
   No workflow: `remote_tasks::a_remote_task_without_a_workflow_finishes_or_fails_at_its_agent_call`.
 
-- Rules 102 and 105: `far_tasks::source_references::new_remote_tasks_are_worker_drafts_during_source_planning`.
+- Rules 102 and 105: `far_tasks::source_references::a_new_remote_task_is_a_worker_draft_while_it_waits`.
 - Rule 102 restart: `far_tasks::source_references::reopening_the_source_store_recovers_an_unacknowledged_creation_without_a_second_worker_task`.
 - Rule 102 recovery: `far_tasks::source_references::a_lost_worker_creation_response_replays_one_task_identity`.
 - Rule 102 capability negotiation: `far_tasks::source_references::a_worker_with_creation_only_v1_requires_a_dependency_control_upgrade`.

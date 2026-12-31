@@ -1,8 +1,10 @@
-//! A completed planning turn can leave its question in console text.
+//! A completed planning turn leaves a plan to review, or can leave its
+//! question in console text.
 use ariadne_api::attention::{
     AttentionCause, AttentionItemDto, AttentionProducer, AttentionSubjectDto, AttentionSubjectKind,
     AttentionTarget,
 };
+use ariadne_core::plan_document::PlanDocumentAuthor;
 use ariadne_core::{GoalStatus, Seat, SessionStatus};
 use ariadne_store::{Result, SessionFilter, Store};
 
@@ -32,12 +34,6 @@ pub(crate) async fn items(store: &Store) -> Result<Vec<AttentionItemDto>> {
             continue;
         };
         let turn = &events[start + 1..];
-        if turn
-            .iter()
-            .any(|event| event.kind == crate::acp_questions::QUESTION_EVENT)
-        {
-            continue;
-        }
         let Some(stop) = turn.iter().rev().find(|event| event.kind == "stop") else {
             continue;
         };
@@ -45,13 +41,37 @@ pub(crate) async fn items(store: &Store) -> Result<Vec<AttentionItemDto>> {
         if payload["stop_reason"] == "cancelled" {
             continue;
         }
+        // The last document of the orchestrator says whether its planning is
+        // done. An edit of the user after it does not take that back.
+        let plan_ready = store
+            .plan_document_by(goal_id, PlanDocumentAuthor::Orchestrator)
+            .await?
+            .is_some_and(|document| document.problems.is_empty());
+        let asked = turn
+            .iter()
+            .any(|event| event.kind == crate::acp_questions::QUESTION_EVENT);
+        let (id, summary, required_action) = if plan_ready {
+            (
+                "plan_ready",
+                "The plan is ready for your review.",
+                "Review the plan in the Plan tab of the orchestrator's session, then approve it.",
+            )
+        } else if asked {
+            continue;
+        } else {
+            (
+                "planning_input",
+                "The planning orchestrator may have asked in text.",
+                "Answer in the orchestrator's console.",
+            )
+        };
         items.push(AttentionItemDto {
-            id: format!("planning_input:{}", session.id),
+            id: format!("{id}:{}", session.id),
             occurrence: stop.id.clone(),
             producer: AttentionProducer::AgentRequest,
             reason: AttentionCause::Unknown,
-            summary: "The planning orchestrator may have asked in text.".into(),
-            required_action: "Answer in the orchestrator's console.".into(),
+            summary: summary.into(),
+            required_action: required_action.into(),
             since: stop.created_at.clone(),
             affected: vec![AttentionSubjectDto {
                 kind: AttentionSubjectKind::Session,

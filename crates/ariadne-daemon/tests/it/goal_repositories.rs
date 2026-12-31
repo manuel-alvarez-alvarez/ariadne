@@ -68,6 +68,7 @@ async fn task_in(h: &Harness, goal: &GoalDto) -> TaskDto {
         .filter(|step| step.session.is_none())
         .map(|step| serde_json::json!({"step": step.id, "model": pinned()}))
         .collect();
+    h.takes_tasks(&goal.id).await;
     h.json(
         post_json(
             &format!("/v1/goals/{}/tasks", goal.id),

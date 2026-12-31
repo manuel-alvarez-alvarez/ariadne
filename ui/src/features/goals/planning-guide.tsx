@@ -1,6 +1,6 @@
 /**
  * The next planning action of a goal, above its tabs: what its orchestrator
- * session has recorded, and the way into that conversation.
+ * session has recorded, and the ways into that conversation and its plan.
  *
  * Only what the daemon recorded is said. A session's own status and attention
  * reason decide the wording; no session, a failed read or a read still in
@@ -8,13 +8,14 @@
  */
 
 import { useQuery } from "@tanstack/react-query"
-import { MessagesSquareIcon, PlusIcon } from "lucide-react"
+import { MessagesSquareIcon } from "lucide-react"
 
 import type { GoalDto, Host, SessionDto } from "@/api"
 import { Button } from "@/components/ui/button"
 import { When } from "@/components/when"
 import { sessionsQueryOptions } from "@/features/sessions/queries"
 import { sessionAttention } from "@/features/sessions/session-display"
+import { TAB_ICONS } from "@/lib/tab-icons"
 
 /** What the recorded state of the planning conversation supports saying. */
 type PlanningState =
@@ -65,14 +66,14 @@ export function PlanningGuide({
   host,
   goal,
   onOpenConversation,
-  onNewTask,
+  onOpenPlan,
 }: {
   host: Host
   goal: GoalDto
   /** Opens the orchestrator's session over the panel. */
   onOpenConversation: (sessionId: string) => void
-  /** Opens the create-task dialog; absent where the goal takes no task from here. */
-  onNewTask?: () => void
+  /** Opens the same session on its Plan tab. */
+  onOpenPlan: (sessionId: string) => void
 }) {
   // The key the Sessions tab and its count read, so this costs no request.
   const sessions = useQuery(sessionsQueryOptions(host, { goal: goal.id, seat: "orchestrator" }))
@@ -93,16 +94,16 @@ export function PlanningGuide({
         ) : null}
       </div>
       {session ? (
-        <Button size="sm" onClick={() => onOpenConversation(session.id)}>
-          <MessagesSquareIcon />
-          Open orchestrator conversation
-        </Button>
-      ) : null}
-      {onNewTask ? (
-        <Button variant="outline" size="sm" onClick={onNewTask}>
-          <PlusIcon />
-          Create task manually
-        </Button>
+        <>
+          <Button size="sm" onClick={() => onOpenConversation(session.id)}>
+            <MessagesSquareIcon />
+            Open orchestrator conversation
+          </Button>
+          <Button variant="outline" size="sm" onClick={() => onOpenPlan(session.id)}>
+            <TAB_ICONS.plan />
+            Open plan
+          </Button>
+        </>
       ) : null}
     </section>
   )

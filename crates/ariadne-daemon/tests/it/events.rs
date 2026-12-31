@@ -1232,7 +1232,7 @@ async fn the_agent_of_a_column_the_task_has_left_raises_no_attention() {
 #[tokio::test]
 async fn an_orchestrator_of_a_finished_goal_raises_no_attention() {
     let h = harness().await;
-    // `active_cast` finalizes the plan: the goal is already active.
+    // `active_cast` ends planning: the goal is already active.
     let cast = h.active_cast().await;
     let session = h.orchestrator_session(&cast.goal).await;
 

@@ -48,7 +48,7 @@ pub(crate) use tasks::stacked_upstreams;
 pub enum SchedEvent {
     /// A task's status, reviews or deps changed.
     TaskChanged(String),
-    /// A goal was created, finalized or cancelled.
+    /// A goal was created, approved or cancelled.
     GoalChanged(String),
     /// An agent session reported activity.
     SessionEvent(String),

@@ -496,7 +496,8 @@ pub const EXPLAINER_PLACEHOLDERS: [&str; 5] =
 /// beside this text, written into the run directory. So the playbook is
 /// editable and resettable like any shipped skill, and this text is
 /// Ariadne's own like the agent's. The skill names no Ariadne word: the
-/// tool of each step, `finalize_plan` among them, and the model rules are
+/// tool of each step, `write_plan` among them, the form of the plan document
+/// and the model rules are
 /// the skill's orchestrator supplement (006 rule 21).
 ///
 /// What is owed is what no skill edit is allowed to take away: the plan is
@@ -634,22 +635,21 @@ Workflow: {workflow}
 ## Repositories
 {repositories}
 
-In planning, you run in plan mode if your agent has one. The Ariadne tools are permitted in plan mode. `finalize_plan` ends plan mode. Do not call `ExitPlanMode`."#;
+In planning, you run in plan mode if your agent has one. The Ariadne tools are permitted in plan mode. The user's approval of the plan ends plan mode. Do not call `ExitPlanMode`."#;
 
 /// What an orchestrator that has gone quiet is picked up with, in both
 /// situations there are.
 ///
-/// While the goal is in planning it stands somewhere in the conversation —
-/// a question waited on, a revision, a plan the user has not said yes to —
-/// and only the orchestrator knows where. So the nudge names the shape of
-/// the work rather than one step of it: a nudge that named `finalize_plan`
-/// alone would push it to start a plan nobody agreed to, and one that named
+/// While the goal is in planning it stands somewhere between the questions
+/// and a plan document with no problems, and the document says which. So the
+/// nudge starts with a read and names both halves of the work: one that named
+/// the document alone would push it past an open question, and one that named
 /// a question alone would push it to ask again over an answer it has.
 ///
 /// Once the goal is active the orchestrator is the one agent that outlives
 /// its own hand-off, and what it is woken for is on the tasks: one that
 /// failed, one that has gone quiet, or a goal with nothing left to do.
-const ORCHESTRATOR_RESUME: &str = r#"Continue "{goal_title}". Before an explicit yes, continue the plan conversation. After the yes, call `finalize_plan`. When the goal is under way, read `list_tasks`."#;
+const ORCHESTRATOR_RESUME: &str = r#"Continue "{goal_title}". In planning, read the document with `read_plan`. Finish the questions and the document. Then stop. When the goal is under way, read `list_tasks`."#;
 
 /// What the orchestrator of a goal under way is woken with.
 ///
@@ -1060,23 +1060,24 @@ pub(crate) mod tests {
     /// every other Ariadne word, the quiet submit, the `stat` and `path` of
     /// the diff, and the resubmit after a refused location. The orchestrator
     /// seat's `orchestration`
-    /// supplement is 1,850: the tool of each playbook step, from
-    /// `list_hosts` to `complete_goal`, and the model rules, which name the
-    /// column ranks, `local` and the ACP agents. The skill dropped all of it
+    /// supplement is 2,800: the tool of each playbook step, from
+    /// `list_hosts` to `complete_goal`, the model rules, which name the
+    /// column ranks, `local` and the ACP agents, and 950 for the form of the
+    /// plan document (046), which the orchestrator writes from this text alone. The skill dropped all of it
     /// to name no Ariadne word, and the orchestrator seat text is 200, so the
     /// seat still pays less than the 1,750 its text once carried with the
     /// playbook in it. The explainer seat's `explainer` supplement is 180: the
     /// call that reads the diff with its two filters, and the call that
-    /// submits. The total is 6,080, the nine caps with a sentence of
-    /// room: it rose from 3,750 by those 1,850, 50 for the reviewer's retry rule, 100 for
+    /// submits. The total is 7,030, the nine caps with a sentence of
+    /// room: it rose from 3,750 by 1,850 and 950 for the orchestrator, 50 for the reviewer's retry rule, 100 for
     /// the diff filters and 180 for the explainer.
     /// A new pair needs a cap of its own here, argued the same way, and the
     /// total holds them all.
     #[test]
     fn supplement_size_caps_hold() {
-        const TOTAL: usize = 6_080;
+        const TOTAL: usize = 7_030;
         let cap = |skill: &str, seat: Seat| match (skill, seat) {
-            (ORCHESTRATION_SKILL, Seat::Orchestrator) => 1_850,
+            (ORCHESTRATION_SKILL, Seat::Orchestrator) => 2_800,
             ("code-review", Seat::Agent) => 300,
             ("code-review", Seat::Reviewer) => 200,
             (PR_REVIEWER_SKILL, Seat::Reviewer) => 1_150,
@@ -1126,7 +1127,7 @@ pub(crate) mod tests {
             );
         }
         let orchestrator = skill_supplement(ORCHESTRATION_SKILL, Seat::Orchestrator).unwrap();
-        for call in ["`list_hosts`", "`finalize_plan`", "`complete_goal`"] {
+        for call in ["`list_hosts`", "`write_plan`", "`complete_goal`"] {
             assert!(
                 orchestrator.contains(call),
                 "the orchestrator supplement and {call}"
@@ -1462,44 +1463,42 @@ pub(crate) mod tests {
     /// phases is the playbook: the goal is read with its workflow, every
     /// unclear point is asked about one question at a time, the goal is
     /// split into tasks, each task is staffed one agent per column, each
-    /// agent is sized on its column's rank, and only an explicit yes starts
-    /// any of it.
+    /// agent is sized on its column's rank, and the whole of it is one
+    /// document that the user approves.
     ///
-    /// Staffing stands before the yes and the start stands after it, which is
-    /// the whole of the arrangement: the user agrees to tasks that already
-    /// exist — a task created while the goal is in `planning` runs nothing —
-    /// and agreeing is what starts them
-    /// (`plan_finalize.rs::the_tasks_of_a_plan_wait_for_the_yes_that_finalizes_it`).
+    /// The document stands after the last answer and the turn ends on it:
+    /// no question follows it, and only the user's approval starts it
+    /// (`plan_approval.rs::only_the_user_approves`).
     ///
     /// The phases of the playbook, in the order the conversation runs them,
     /// in the plain words of the skill. Named once, because two assertions
     /// read them: the skill document holds all of them in this order, and
     /// the seat text holds none.
-    pub(crate) const PLAYBOOK_PHASES: [&str; 11] = [
+    pub(crate) const PLAYBOOK_PHASES: [&str; 10] = [
         "Read the goal and its stages.",
         "Ask the user every open point",
         "Split the goal into tracer tasks.",
         "Write each ticket in STE",
         "Staff one agent on every stage that takes one.",
         "Give each agent one model and one effort that fit its work.",
-        "Show the user the tasks and the models.",
-        "Revise until the user writes an explicit yes.",
-        "Start the plan after the yes, and no earlier.",
+        "After the last answer, write the complete plan document.",
+        "Correct each problem that a write returns.",
         "Stay up until the goal ends.",
         "Close the goal when every task is done.",
     ];
 
     /// The call of each playbook step, in the order the steps run: the
-    /// hosts, the skills, the models, the staffing, the plan's start, the
-    /// posts, the failed tasks and the end of the goal. The skill names no
+    /// hosts, the skills, the models, the plan document, the tasks after its
+    /// approval, the posts, the failed tasks and the end of the goal. The skill names no
     /// tool, so the orchestrator seat's `orchestration` supplement holds
     /// these in this order, and the seat text holds none (006 rule 21).
-    pub(crate) const PLAYBOOK_CALLS: [&str; 9] = [
+    pub(crate) const PLAYBOOK_CALLS: [&str; 10] = [
         "Call `list_hosts` once for the goal.",
         "Call `list_skills` once for the goal.",
         "Call `list_models` once for each ready host.",
-        "Staff one agent on every column that takes one with `create_task`.",
-        "Call `finalize_plan` to start the plan. Call it only after the user writes an explicit yes.",
+        "Read the plan document with `read_plan`. Write it with `write_plan`",
+        "Correct each problem that `write_plan` returns. Then end the turn.",
+        "After the approval, add a task with `create_task`.",
         "Answer an agent with `post_to_session`.",
         "Retry a failed task with `retry_task`, rewrite it with `update_task`, or cancel it with `cancel_task`.",
         "Move a struggling agent with `switch_session`, to a model one rank up.",
@@ -1507,8 +1506,8 @@ pub(crate) mod tests {
     ];
 
     /// The supplement holds the call of each step in the order the skill
-    /// runs the steps. A call out of order is an orchestrator that staffs
-    /// before it knows the hosts, or starts a plan the user has not seen.
+    /// runs the steps. A call out of order is an orchestrator that writes
+    /// the plan before it knows the hosts.
     #[test]
     fn the_orchestration_supplement_holds_each_steps_call_in_order() {
         let supplement = skill_supplement(ORCHESTRATION_SKILL, Seat::Orchestrator).unwrap();
@@ -1540,7 +1539,7 @@ pub(crate) mod tests {
         );
     }
 
-    /// The orchestrator ends its turn after it starts the plan, reads a task
+    /// The orchestrator ends its turn after a plan with no problems, reads a task
     /// with `get_task` before it posts to its agent or moves it, takes each
     /// question an agent sends for the user to the user, posts the answer
     /// back, and asks the user before it agrees to an agent's spec (006
@@ -1555,7 +1554,7 @@ pub(crate) mod tests {
         );
         let supplement = skill_supplement(ORCHESTRATION_SKILL, Seat::Orchestrator).unwrap();
         for rule in [
-            "Call it only after the user writes an explicit yes. Then end the turn.",
+            "Correct each problem that `write_plan` returns. Then end the turn.",
             "Read a task with `get_task` before a post.",
             "Ask the user each question an agent asks of the user.",
             "Post the answer to the agent.",
@@ -1565,17 +1564,17 @@ pub(crate) mod tests {
     }
 
     /// An orchestrator is nudged in the situation its goal stands in, and
-    /// there are two: a plan being agreed, and a goal under way. A resume
-    /// that asked for `finalize_plan` alone would push an orchestrator past a
-    /// plan the user never saw; one that named the conversation alone would
-    /// leave a running goal unattended.
+    /// there are two: a plan being written, and a goal under way. A resume
+    /// that asked for the document alone would push an orchestrator past an
+    /// open question; one that named planning alone would leave a running
+    /// goal unattended.
     #[test]
-    fn the_orchestrator_nudge_fits_the_conversation_and_the_goal_under_way() {
+    fn the_orchestrator_nudge_fits_the_planning_and_the_goal_under_way() {
         let resume = default_prompt_text(PromptKind::OrchestratorResume);
         for phase in [
+            "In planning, read the document with `read_plan`",
+            "Finish the questions and the document. Then stop",
             "When the goal is under way, read `list_tasks`",
-            "Before an explicit yes, continue the plan conversation",
-            "After the yes, call `finalize_plan`",
         ] {
             assert!(
                 resume.contains(phase),
@@ -1599,21 +1598,22 @@ pub(crate) mod tests {
         }
     }
 
-    /// `finalize_plan` is what the orchestrator calls once the plan is
-    /// written, and it is the only call there is about a plan: the
-    /// playbook's supplement and the resume both name it, and a text naming
-    /// any other would be briefing an agent to make a call the daemon does
-    /// not answer. The skill names no tool, so it starts the plan in plain
-    /// words and the supplement names the call (006 rule 21).
+    /// The plan document is the one way to plan (046): the supplement names
+    /// the call that reads it and the one that writes it, and no text names
+    /// a call that starts a plan, since only the user's approval does. The
+    /// skill names no tool, so it writes the document in plain words (006
+    /// rule 21).
     #[test]
-    fn the_orchestrator_is_briefed_with_finalize_plan_and_no_other_plan_call() {
-        for text in [
-            skill_supplement(ORCHESTRATION_SKILL, Seat::Orchestrator).unwrap(),
-            default_prompt_text(PromptKind::OrchestratorResume),
-        ] {
-            assert!(text.contains("`finalize_plan`"), "{text}");
+    fn the_orchestrator_is_briefed_with_the_plan_document_and_no_other_plan_call() {
+        let supplement = skill_supplement(ORCHESTRATION_SKILL, Seat::Orchestrator).unwrap();
+        for call in ["`read_plan`", "`write_plan`"] {
+            assert!(supplement.contains(call), "{supplement}");
         }
-        for (name, text) in all_defaults().into_iter().chain(all_supplements()) {
+        for (name, text) in all_defaults()
+            .into_iter()
+            .chain(all_skills())
+            .chain(all_supplements())
+        {
             // The backticked names are every other span of a default: what
             // the odd ones hold is what an agent is told to call.
             for call in text
@@ -1622,9 +1622,53 @@ pub(crate) mod tests {
                 .step_by(2)
                 .filter(|call| call.ends_with("_plan"))
             {
-                assert_eq!(call, "finalize_plan", "the {name} names `{call}`");
+                assert!(
+                    ["read_plan", "write_plan"].contains(&call),
+                    "the {name} names `{call}`"
+                );
             }
         }
+    }
+
+    /// The form of the plan document in the supplement is the form that the
+    /// check of a save takes (046): the form with its placeholders filled in
+    /// parses with no problem, and each field of it reaches the task.
+    #[test]
+    fn the_form_of_the_plan_document_in_the_supplement_parses() {
+        let supplement = skill_supplement(ORCHESTRATION_SKILL, Seat::Orchestrator).unwrap();
+        let form = supplement.split("```\n").nth(1).expect("the form");
+        let filled = form
+            .replace("# Plan: <goal title>", "# Plan: Ship it")
+            .replace(
+                "## Task <key>: <title>",
+                "## Task base: First\n### Objective\nA base.\n### Criteria\n1. One.\n\
+                 ### Interfaces\n### Out of scope\n### Agents\n#### develop\nModel: a:m\n\n\
+                 ## Task top: Second",
+            )
+            .replace("Repository: <name>", "Repository: widgets")
+            .replace("Host: <name>", "Host: local")
+            .replace("<key>, <key>", "base")
+            .replace(
+                "### Objective\n### Criteria\n### Int",
+                "### Objective\nA top.\n### Criteria\n1. Two.\n### Int",
+            )
+            .replace("<column>", "develop")
+            .replace("<agent>:<model>", "a:m")
+            .replace("<effort>", "high")
+            .replace("<skill>, <skill>", "coding, review")
+            .replace("<text>", "Read the spec.");
+        assert!(!filled.contains('<'), "{filled}");
+        let (document, problems) = ariadne_core::plan_document::parse(&filled);
+        assert_eq!(problems, [], "{filled}");
+        let task = &document.tasks[1];
+        assert_eq!(task.depends_on, ["base"]);
+        assert_eq!(task.repository.as_ref().unwrap().value, "widgets");
+        assert_eq!(task.host.as_ref().unwrap().value, "local");
+        let agent = &task.agents[0];
+        assert_eq!(agent.model.as_ref().unwrap().value, "a:m");
+        assert_eq!(agent.effort.as_ref().unwrap().value, "high");
+        assert_eq!(agent.skills.as_ref().unwrap().value, ["coding", "review"]);
+        assert_eq!(agent.brief.as_deref(), Some("Read the spec."));
     }
 
     /// The orchestrator's own texts name no forge: which way a task lands is
@@ -1671,7 +1715,7 @@ pub(crate) mod tests {
     }
 
     /// The orchestrator is told that it plans in plan mode, that the
-    /// Ariadne tools are permitted there, that `finalize_plan` ends it, and
+    /// Ariadne tools are permitted there, that the user's approval ends it, and
     /// not to call `ExitPlanMode` (003 rule 18).
     #[test]
     fn the_orchestrator_briefing_explains_plan_mode() {
@@ -1679,7 +1723,7 @@ pub(crate) mod tests {
         for line in [
             "In planning, you run in plan mode if your agent has one.",
             "The Ariadne tools are permitted in plan mode.",
-            "`finalize_plan` ends plan mode.",
+            "The user's approval of the plan ends plan mode.",
             "Do not call `ExitPlanMode`.",
         ] {
             assert!(briefing.contains(line), "{line} is missing from {briefing}");

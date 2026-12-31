@@ -15,8 +15,8 @@ use ariadne_api::tasks::TaskDto;
 use ariadne_core::{GoalStatus, SessionStatus, TaskStatus};
 
 use crate::common::{
-    Harness, TIMEOUT, as_session, delete, eventually, eventually_some, harness, next_event,
-    post_json, put_json, test_pin,
+    Harness, TIMEOUT, delete, eventually, eventually_some, harness, next_event, post_json,
+    put_json, test_pin,
 };
 use crate::far_tasks::{Pair, forge_repository, pair, task};
 use crate::plan_documents::{PLAN, both_hold, by, plan, planner, save, saved, uri};
@@ -199,6 +199,7 @@ async fn a_task_is_what_a_task_creation_makes_of_it() {
     let document = saved(&h, save(&goal.id, 0, &text)).await;
     assert_eq!(document.problems, []);
 
+    let approval = approved(&h, &goal.id, 1).await;
     let created: TaskDto = h
         .json(
             post_json(
@@ -219,7 +220,6 @@ async fn a_task_is_what_a_task_creation_makes_of_it() {
             StatusCode::CREATED,
         )
         .await;
-    let approval = approved(&h, &goal.id, 1).await;
 
     let planned = task(&h, &approval.tasks[0].id).await;
     let created = task(&h, &created.id).await;
@@ -616,21 +616,4 @@ async fn a_task_with_no_agent_on_a_column_refuses_the_approval() {
     let why = refusal.error.message;
     assert!(why.contains("has no agent on column review"), "{why}");
     assert_eq!(tasks(&h, &cast.goal.id).await.len(), 1);
-}
-
-/// `finalize_plan` refuses a goal that an approval started.
-#[tokio::test]
-async fn an_approved_goal_is_not_finalized_again() {
-    let (_dir, h) = planner().await;
-    let goal = h.planning_goal().await;
-    let orchestrator = h.orchestrator_session(&goal).await;
-    saved(&h, save(&goal.id, 0, PLAN)).await;
-    approved(&h, &goal.id, 1).await;
-
-    let finalize = as_session(
-        &format!("/v1/goals/{}/finalize", goal.id),
-        &orchestrator.id,
-        json!({}),
-    );
-    h.error(finalize, StatusCode::CONFLICT).await;
 }

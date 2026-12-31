@@ -27,7 +27,8 @@ ariadne goal attach <goal-id>
 ```
 
 The final command opens the orchestrator console. Answer its questions there;
-it writes the plan and starts the agreed tasks.
+then it writes the [plan document](how-it-works.md#the-plan-document). Approve the
+plan in Ariadne Desktop to start its tasks.
 
 ## Install and refresh ACP agents
 
@@ -1088,8 +1089,10 @@ ariadne goal create --title "Add rate limiting" --repo ~/projects/api \
 ariadne repo update <repo-id> --workflow develop-review-merge
 ```
 
-A task is staffed one agent per column with `--agent
-STEP[:SKILLS]=MODEL[@EFFORT]`, repeatable:
+The tasks of a goal come from its [plan document](how-it-works.md#the-plan-document).
+`task create <goal-id>` adds a task after you approve the plan, or to a linked
+goal. A goal in planning refuses it. A task is staffed one agent per column with
+`--agent STEP[:SKILLS]=MODEL[@EFFORT]`, repeatable:
 
 ```sh
 ariadne task create <goal-id> --title "Add the rate limiter" \
@@ -1121,9 +1124,9 @@ ariadne task ls --no-goal
 When you omit `--title` for a standalone task, its first agent can refine
 the title taken from the description. The task keeps its original branch.
 
-New tasks assigned to a remote host become blocked worker drafts during planning.
+New tasks assigned to a remote host start as blocked worker drafts.
 The source goal keeps their references and cached progress. The worker owns their execution and staffing.
-Execution starts after plan finalization and dependency completion across hosts.
+Execution starts after the approval of the plan and dependency completion across hosts.
 Both daemons use the same task ID. The worker needs no corresponding goal.
 Older remote mirrors and linked goals keep their existing lifecycle.
 

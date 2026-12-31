@@ -1052,7 +1052,7 @@ struct ConfigSwitch {
 struct Outbound {
     connection: Arc<tokio::sync::OnceCell<ConnectionTo<Agent>>>,
     sending: Arc<tokio::sync::Mutex<()>>,
-    /// The `plan` mode this launch set, which `finalize_plan` ends
+    /// The `plan` mode this launch set, which an approval of the plan ends
     /// ([`AcpRuntime::end_plan_mode`]). None where the launch set none.
     plan_mode: Arc<Mutex<Option<ModeOffer>>>,
     login: Arc<Mutex<Option<LoginWait>>>,
@@ -1716,13 +1716,12 @@ impl AcpRuntime {
         Ok(())
     }
 
-    /// End the `plan` mode the session's launch set: `finalize_plan` or an
-    /// approval of the plan succeeded (021 rule 22). The session goes back to the mode it ran in
-    /// before ([`ModeOffer::mode_after`]).
+    /// End the `plan` mode the session's launch set: the user approved the
+    /// plan (021 rule 22). The session goes back to the mode it ran in before ([`ModeOffer::mode_after`]).
     ///
     /// The call goes out on its own task, and nothing waits on it: the
-    /// orchestrator calls `finalize_plan` from inside a turn, and an agent
-    /// may hold a mode change until that tool call is answered. A session
+    /// approval can come inside a turn, and an agent may hold a mode change
+    /// until its turn ends. A session
     /// whose launch set no plan mode, or whose agent is gone, changes nothing.
     pub(crate) fn end_plan_mode(&self, session_id: &str) {
         let outbound = {
@@ -1771,7 +1770,7 @@ impl AcpRuntime {
             if let Err(error) = sent {
                 let key = runtime.gateway_key(&session_id);
                 let error = without_key(key.as_deref(), format!("{error:#}"));
-                tracing::warn!(session = %session_id, mode, %error, "the session stayed in plan mode after the plan was finalized");
+                tracing::warn!(session = %session_id, mode, %error, "the session stayed in plan mode after the plan was approved");
             }
         });
     }
@@ -5585,7 +5584,7 @@ impl RuntimeIncoming {
 
     /// Answer a planning orchestrator's permission request with `selected`,
     /// in every repository permission mode (021 rule 9): the rejecting
-    /// option for `ExitPlanMode`, because `finalize_plan` is what ends plan
+    /// option for `ExitPlanMode`, because the user's approval is what ends plan
     /// mode, and the allowing option for an Ariadne tool. The request and
     /// the reply are recorded as every daemon answer is, decided by `plan`.
     async fn answer_in_planning(
@@ -6162,7 +6161,7 @@ async fn apply_choice(
         None => Err(anyhow!("the agent no longer offers this mode")),
     };
     if result.is_ok() {
-        // The user's mode stands after the plan is finalized too.
+        // The user's mode stands after the plan is approved too.
         if is_mode {
             rpc.outbound
                 .plan_mode
@@ -6810,7 +6809,7 @@ const DEFAULT_MODE: &str = "default";
 const PLAN_MODE: &str = "plan";
 
 /// The tool an agent calls to leave its plan mode. A planning orchestrator
-/// leaves it through `finalize_plan` instead (021 rule 22).
+/// leaves it when the user approves the plan instead (021 rule 22).
 const EXIT_PLAN_MODE: &str = "ExitPlanMode";
 
 /// How an agent offers a mode, and so how the daemon sets it.

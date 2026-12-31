@@ -7,11 +7,12 @@ use ariadne_api::attention::{
     AttentionCause, AttentionListDto, AttentionProducer, AttentionSubjectKind, AttentionTarget,
 };
 use ariadne_core::{Actor, AttentionReason, Seat, SessionStatus, TaskStatus};
-use ariadne_store::{AgentPin, NewSession};
+use ariadne_store::{AgentPin, AgentSession, NewSession};
 
 use crate::common::forge::stub_forge_cli;
 use crate::common::test_pin;
 use crate::common::{Harness, RUNS_OUT, TIMEOUT, as_session, eventually, harness, with_forge};
+use crate::plan_documents::{by, clean_plan, save, saved};
 
 #[tokio::test]
 async fn an_idle_turn_raises_no_attention_item() {
@@ -2648,7 +2649,7 @@ async fn planning_input_clears_when_planning_ends_and_excludes_failed_turns_and_
     .await;
     let list: AttentionListDto = h.get("/v1/attention").await;
     assert_eq!(list.items.len(), 1);
-    // finalize_plan moves the goal out of planning before the turn stops.
+    // The approval of the plan moves the goal out of planning.
     h.store
         .set_goal_status(&goal.id, ariadne_core::GoalStatus::Active)
         .await
@@ -2689,4 +2690,67 @@ async fn planning_input_clears_when_planning_ends_and_excludes_failed_turns_and_
     .await;
     let list: AttentionListDto = h.get("/v1/attention").await;
     assert!(list.items.is_empty());
+}
+
+/// One planning turn that asks `questions` with the question tool and ends on
+/// `stop_reason`; the attention list after it.
+async fn planning_turn(
+    h: &Harness,
+    session: &AgentSession,
+    questions: usize,
+    stop_reason: &str,
+) -> AttentionListDto {
+    h.ingest(session, "user_prompt_submit", serde_json::json!({}))
+        .await;
+    for _ in 0..questions {
+        h.ingest(session, "question", serde_json::json!({})).await;
+        h.ingest(session, "question.resolved", serde_json::json!({}))
+            .await;
+    }
+    let stop = serde_json::json!({ "stop_reason": stop_reason });
+    h.ingest(session, "stop", stop).await;
+    h.get("/v1/attention").await
+}
+
+/// The turn that writes a plan with no problems asks for the review, whether
+/// it also asked a question or not, and never for an answer in the console.
+#[tokio::test]
+async fn a_planning_turn_that_wrote_a_plan_with_no_problems_asks_for_the_review() {
+    let h = harness().await;
+    let goal = h.planning_goal().await;
+    let session = h.orchestrator_session(&goal).await;
+    let text = clean_plan(&h, &goal.id).await;
+    saved(&h, by(&session, save(&goal.id, 0, &text))).await;
+
+    for questions in [0, 1] {
+        let list = planning_turn(&h, &session, questions, "end_turn").await;
+        assert_eq!(list.items.len(), 1, "{:?}", list.items);
+        let item = &list.items[0];
+        assert_eq!(item.id, format!("plan_ready:{}", session.id));
+        assert_eq!(item.summary, "The plan is ready for your review.");
+        assert!(item.required_action.contains("Plan tab"));
+    }
+    let list = planning_turn(&h, &session, 0, "cancelled").await;
+    assert!(list.items.is_empty(), "{:?}", list.items);
+
+    planning_turn(&h, &session, 0, "end_turn").await;
+    h.activate(&goal).await;
+    let list: AttentionListDto = h.get("/v1/attention").await;
+    assert!(list.items.is_empty(), "{:?}", list.items);
+}
+
+/// The last document of the orchestrator decides: one with a problem is no
+/// plan to review.
+#[tokio::test]
+async fn a_planning_turn_that_left_a_problem_in_the_plan_asks_for_no_review() {
+    let h = harness().await;
+    let goal = h.planning_goal().await;
+    let session = h.orchestrator_session(&goal).await;
+    let text = clean_plan(&h, &goal.id).await;
+    saved(&h, by(&session, save(&goal.id, 0, &text))).await;
+    saved(&h, by(&session, save(&goal.id, 1, "# Plan"))).await;
+
+    let list = planning_turn(&h, &session, 0, "end_turn").await;
+    assert_eq!(list.items.len(), 1, "{:?}", list.items);
+    assert!(list.items[0].summary.contains("asked in text"));
 }

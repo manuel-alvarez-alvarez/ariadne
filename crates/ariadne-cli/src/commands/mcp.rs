@@ -58,7 +58,8 @@ impl McpSeat {
                 "list_models",
                 "list_hosts",
                 "list_skills",
-                "finalize_plan",
+                "read_plan",
+                "write_plan",
                 "set_title",
                 "list_tasks",
                 "retry_task",
@@ -184,6 +185,11 @@ impl AriadneMcp {
         self.goal_id
             .as_deref()
             .ok_or_else(|| McpError::invalid_params("this session works for no goal", None))
+    }
+
+    /// The plan document of this session's goal (046).
+    fn plan_path(&self) -> Result<String, McpError> {
+        Ok(format!("/v1/goals/{}/plan", self.goal()?))
     }
 
     /// An endpoint under the request this session answers for: the one a
@@ -629,7 +635,7 @@ pub(crate) mod tests {
     /// No tool carries a read-only hint, for any seat (003 rule 18). To skip
     /// plan mode's permission request, the hint would have to mark tools that
     /// change Ariadne's state, such as `create_task`. An agent reads its tool
-    /// list once, so the hint would stay after `finalize_plan`.
+    /// list once, so the hint would stay after the plan is approved.
     #[test]
     fn no_tool_is_listed_read_only() {
         for seat in SEATS {
@@ -663,7 +669,8 @@ pub(crate) mod tests {
                     "list_models",
                     "list_hosts",
                     "list_skills",
-                    "finalize_plan",
+                    "read_plan",
+                    "write_plan",
                     "set_title",
                     "list_tasks",
                     "retry_task",
@@ -731,7 +738,6 @@ pub(crate) mod tests {
             "escalate_comment",
             "fail_step",
             "fail_task",
-            "finalize_plan",
             "get_comment",
             "get_diff",
             "get_pull_request",
@@ -744,6 +750,7 @@ pub(crate) mod tests {
             "move_task",
             "open_pull_request",
             "post_to_session",
+            "read_plan",
             "reply_comment",
             "resolve_thread",
             "retry_task",
@@ -752,6 +759,7 @@ pub(crate) mod tests {
             "submit_review",
             "switch_session",
             "update_task",
+            "write_plan",
         ];
         assert_eq!(distinct_tools(), EVERY_TOOL);
         for gone in [

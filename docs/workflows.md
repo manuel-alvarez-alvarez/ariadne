@@ -244,11 +244,10 @@ ariadne task create <goal-id> --title "Add the rate limiter" \
     --agent review:code-review=claude-acp:<model-id>@high
 ```
 
-Leaving `:SKILLS` out stages the column's own skills. While a goal is still
-`planning`, a task may leave a column unstaffed, so the orchestrator can
-staff it in a later call; finalizing the plan refuses a task with a column
-nobody staffs, naming the task and the column. Once the goal is active,
-every create or edit has to staff every column, or it is refused by the
+Leaving `:SKILLS` out stages the column's own skills. A goal in planning takes no
+task: its [plan document](how-it-works.md#the-plan-document) staffs each column
+under `### Agents`, and marks a column that nobody staffs as a problem. Once the
+goal is active, every create or edit has to staff every column, or it is refused by the
 column's name. `task update --agent` replaces the whole staffing: an agent
 already on its column keeps its row, its sessions and its usage; a column
 staffed for the first time gets a new row; a column the edit leaves out

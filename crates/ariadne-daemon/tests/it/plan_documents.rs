@@ -18,7 +18,9 @@ use ariadne_core::plan_document::PlanDocumentAuthor;
 use ariadne_store::{AgentSession, Goal};
 
 use crate::common::acp::{discovery_settled, option, registry_home, script, stub_acp_agent};
-use crate::common::{Harness, QUIET, as_session, get, harness, next_event, post_json, put_json};
+use crate::common::{
+    Harness, QUIET, as_session, get, harness, next_event, post_json, put_json, test_pin,
+};
 use crate::far_tasks::{forge_repository, goal_on, pair};
 
 /// A plan of one task that has no problem on the harness of [`planner`].
@@ -80,6 +82,33 @@ pub(crate) fn by(session: &AgentSession, mut request: Request<Body>) -> Request<
 
 pub(crate) async fn saved(h: &Harness, request: Request<Body>) -> PlanDocumentDto {
     h.json(request, StatusCode::OK).await
+}
+
+/// A plan of one task with no problems, on the model that the goal runs on.
+pub(crate) async fn clean_plan(h: &Harness, goal: &str) -> String {
+    let model = h.store.get_goal(goal).await.unwrap().model;
+    plan("Effort: low\nSkills: coding\n", "").replace("stub:one", &model)
+}
+
+/// Save the [`clean_plan`] of a goal as the user, and approve it.
+pub(crate) async fn approve_a_plan(h: &Harness, goal: &str) {
+    let text = clean_plan(h, goal).await;
+    let document = saved(h, save(goal, 0, &text)).await;
+    assert_eq!(document.problems, []);
+    let _: Value = h
+        .json(
+            post_json(&format!("{}/approve", uri(goal)), json!({"revision": 1})),
+            StatusCode::OK,
+        )
+        .await;
+}
+
+/// A goal on the repositories of `goal` that is active, and so takes the task
+/// creation that a problem of the document of `goal` is held to.
+async fn active_twin(h: &Harness, goal: &str) -> Goal {
+    let repositories = h.store.list_goal_repositories(goal).await.unwrap();
+    let twin = h.goal_on(&repositories[0], test_pin()).await;
+    h.activate(&twin).await
 }
 
 /// The problems of a save, as lines and messages.
@@ -436,7 +465,9 @@ async fn what_a_task_creation_refuses_is_a_problem_at_its_line() {
     let (_dir, h) = planner().await;
     let goal = h.planning_goal().await;
     let orchestrator = h.orchestrator_session(&goal).await;
-    let tasks = format!("/v1/goals/{}/tasks", goal.id);
+    let twin = active_twin(&h, &goal.id).await;
+    let creator = h.orchestrator_session(&twin).await;
+    let tasks = format!("/v1/goals/{}/tasks", twin.id);
     let _: TaskDto = h
         .json(post_json(&tasks, creation()), StatusCode::CREATED)
         .await;
@@ -454,7 +485,7 @@ async fn what_a_task_creation_refuses_is_a_problem_at_its_line() {
         for author in [Some(&orchestrator), None] {
             let (create, save) = match author {
                 Some(session) => (
-                    as_session(&tasks, &session.id, body.clone()),
+                    as_session(&tasks, &creator.id, body.clone()),
                     by(session, save(&goal.id, base, &text)),
                 ),
                 None => (post_json(&tasks, body.clone()), save(&goal.id, base, &text)),
@@ -482,8 +513,8 @@ async fn what_a_task_creation_refuses_is_a_problem_at_its_line() {
     }
 }
 
-/// Each column that takes an agent has one: what `finalize_plan` refuses of a
-/// task is a problem of its heading.
+/// Each column that takes an agent has one: what a task creation refuses
+/// is a problem of its heading.
 #[tokio::test]
 async fn a_column_with_no_agent_is_a_problem_of_the_task() {
     let (_dir, h) = planner().await;
@@ -574,7 +605,8 @@ async fn a_task_on_a_far_host_is_checked_against_that_host() {
             .replace("stub:one", model)
             .replace("Effort: low\nSkills: coding\n", extra)
     };
-    let tasks = format!("/v1/goals/{}/tasks", goal.id);
+    let twin = active_twin(&p.local, &goal.id).await;
+    let tasks = format!("/v1/goals/{}/tasks", twin.id);
     let refused = |host: &str, model: &str| {
         post_json(
             &tasks,
@@ -661,7 +693,8 @@ async fn a_task_with_no_host_needs_one_host_for_all_its_models() {
     p.local.state.agent_registry.discover().await;
     let split = text.replacen(&p.model, "stub:mine", 1);
     let document = saved(&p.local, save(&goal.id, 1, &split)).await;
-    let tasks = format!("/v1/goals/{}/tasks", goal.id);
+    let twin = active_twin(&p.local, &goal.id).await;
+    let tasks = format!("/v1/goals/{}/tasks", twin.id);
     let mut body = crate::far_tasks::task_body(&goal, "Split", &p.model, json!({}));
     body["agents"][0]["model"] = json!("stub:mine");
     let refusal = p

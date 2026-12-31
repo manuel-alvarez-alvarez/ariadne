@@ -337,7 +337,7 @@ fn every_skill_obeys_the_template() {
 #[test]
 fn each_rule_is_stated_in_exactly_one_briefing() {
     // The step calls, the hook rule and the stop rule belong to the
-    // agent seat text. `finalize_plan` belongs to the orchestrator
+    // agent seat text. The end of a plan belongs to the orchestrator
     // seat's orchestration supplement. The worktree scope and the plan-with-the-user rule belong
     // to the agent and orchestrator seat texts: a skill that repeated
     // either, as `merge` and `orchestration` once did, is the mistake
@@ -347,7 +347,7 @@ fn each_rule_is_stated_in_exactly_one_briefing() {
         "Call `fail_step` when",
         "Never pass `--no-verify` or `-n` to git",
         "After three failed attempts at one fix, stop.",
-        "Call it only after the user writes an explicit yes.",
+        "Correct each problem that `write_plan` returns.",
         "Work only in the task's worktree",
         "Plan the goal with the user",
         "return the work with `fail_step`",
@@ -405,7 +405,7 @@ pub(super) const WORD_LIST: [(&str, Option<&str>); 10] = [
 ];
 
 /// Every tool the Ariadne MCP server lists, for any seat (013).
-const MCP_TOOLS: [&str; 27] = [
+const MCP_TOOLS: [&str; 28] = [
     "get_task",
     "complete_step",
     "fail_step",
@@ -414,7 +414,8 @@ const MCP_TOOLS: [&str; 27] = [
     "list_models",
     "list_hosts",
     "list_skills",
-    "finalize_plan",
+    "read_plan",
+    "write_plan",
     "list_tasks",
     "retry_task",
     "cancel_task",

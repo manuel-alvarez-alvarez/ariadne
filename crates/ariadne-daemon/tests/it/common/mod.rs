@@ -1710,7 +1710,7 @@ impl Harness {
     }
 
     /// Wakes a harness built with [`HarnessBuilder::scheduler`] about every
-    /// task of the goal, the way `finalize`'s HTTP handler does: a goal's
+    /// task of the goal, the way the approval of a plan does: a goal's
     /// own reconciliation keeps its orchestrator, but starts none of its
     /// tasks, so the wake that matters here is per task, not per goal.
     pub(crate) async fn activate(&self, goal: &Goal) -> Goal {
@@ -1733,6 +1733,15 @@ impl Harness {
             }
         }
         goal
+    }
+
+    /// The goal takes a task from `POST /v1/goals/{id}/tasks`: it is active,
+    /// as the approval of its plan leaves it (046).
+    pub(crate) async fn takes_tasks(&self, goal: &str) {
+        let goal = self.store.get_goal(goal).await.unwrap();
+        if goal.status() == GoalStatus::Planning {
+            self.activate(&goal).await;
+        }
     }
 
     /// A session of `seat`, as the launcher would have created it — a row,
