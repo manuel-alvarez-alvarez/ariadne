@@ -28553,13 +28553,24 @@ search of the sessions.
 
 ### Requirement: Fields of a session in a palette search
 The command palette SHALL match the sessions of the newest page by their title,
-seat or column, id, status, model and host name. A session past that page SHALL
-match by its title only.
+seat or column, id, status, model and host name, also by fuzzy text and by words
+in any order. A session past that page SHALL match only where its title contains
+the typed text.
 
 #### Scenario: A seat of a newest session
 - **GIVEN** a reviewer session on the newest page of a host
 - **WHEN** the reader types `reviewer`
 - **THEN** the palette shows the session
+
+#### Scenario: A seat of an older session
+- **GIVEN** a reviewer session that is not on the newest page of its host
+- **WHEN** the reader types `reviewer`, which its title does not contain
+- **THEN** the palette does not show the session
+
+#### Scenario: A session in both reads
+- **GIVEN** a session on the newest page whose title contains `zebra`
+- **WHEN** the reader types `zebra`
+- **THEN** the palette shows the session one time
 
 ### Requirement: Closed palette and the sessions
 A closed command palette SHALL NOT read a session.

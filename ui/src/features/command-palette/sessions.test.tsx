@@ -114,6 +114,17 @@ it("searches each host once for the text, after a pause in the typing", async ()
   ])
 })
 
+it("shows a session one time when both reads return it", async () => {
+  seen = stubHosts({ local: daemon([OLD_LOCAL], [OLD_LOCAL]), box: daemon([], [OLD_BOX]) })
+  const user = open()
+
+  await user.type(screen.getByRole("combobox"), "zebra")
+
+  // The row of box is there once the searches have answered.
+  await screen.findByRole("option", { name: /Zebra crossing/ })
+  expect(screen.getAllByRole("option", { name: /Zebra migration/ })).toHaveLength(1)
+})
+
 it("says that it searches until the hosts answer the text", async () => {
   const user = open()
 
@@ -123,10 +134,10 @@ it("says that it searches until the hosts answer the text", async () => {
   expect(await screen.findByText("No matches.")).toBeTruthy()
 })
 
-it("matches a newest session by its other fields too", async () => {
+it("matches a newest session by its other fields too, in any order of words", async () => {
   const user = open()
 
-  await user.type(screen.getByRole("combobox"), "reviewer")
+  await user.type(screen.getByRole("combobox"), "work reviewer")
 
   expect(await screen.findByRole("option", { name: /Fresh work/ })).toBeTruthy()
 })
