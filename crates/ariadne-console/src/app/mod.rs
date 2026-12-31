@@ -8,8 +8,8 @@
 //! their own, under the bar of the tabs on the top row. The input zone is the
 //! box the next prompt is typed into, with the plan, a pending permission or
 //! an open question above it and two status rows under it. One zone at a time
-//! has the keys, and Tab moves them (sessions-terminals-and-logs, "Attach on a
-//! terminal" to "Screen after the overlay").
+//! has the keys, and Tab moves them (sessions-terminals-and-logs, "Terminal
+//! modes of the console" to "Screen after the overlay").
 //!
 //! The console draws from the client [`View`] of the trajectory and nothing
 //! else, so a frame never adds a line twice: a reconnect's snapshot replaces

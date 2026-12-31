@@ -13,6 +13,36 @@ if [ "${TEST_FAIL:-}" = "$line" ]; then
     exit 1
 fi
 
+# `npx ... init ... PROJECT` writes the skill layout of the OpenSpec CLI into
+# PROJECT. TEST_SKILL names the one skill, and TEST_INIT_FAIL fails the call.
+if [ "$tool" = npx ] && [ "${3:-}" = init ]; then
+    printf '%s\n' "${OPENSPEC_TELEMETRY:-unset}" >> "$TEST_ROOT/telemetry"
+    # TEST_INIT_HOLD=1: the call starts a child and waits on it, as npm does on
+    # a registry that does not answer. The child's pid goes to $TEST_ROOT/held.
+    if [ "${TEST_INIT_HOLD:-}" = 1 ]; then
+        sleep 30 &
+        printf '%s\n' "$!" > "$TEST_ROOT/held"
+        wait
+    fi
+    # TEST_INIT_STUBBORN=1: as TEST_INIT_HOLD, but the child ignores TERM.
+    if [ "${TEST_INIT_STUBBORN:-}" = 1 ]; then
+        (trap '' TERM; exec sleep 30) &
+        printf '%s\n' "$!" > "$TEST_ROOT/held"
+        wait
+    fi
+    if [ "${TEST_INIT_FAIL:-}" = 1 ]; then
+        printf 'npx: stand-in failure\nsecond line\n' >&2
+        exit 1
+    fi
+    for project in "$@"; do :; done
+    skill="${TEST_SKILL:-openspec-explore}"
+    mkdir -p "$project/.agents/skills/$skill" "$project/.claude/skills" "$project/openspec"
+    printf 'generated\n' > "$project/.agents/skills/$skill/SKILL.md"
+    printf 'claude\ncodex\nantigravity\n' > "$project/.agents/skills/.openspec-target"
+    ln -s "../../.agents/skills/$skill" "$project/.claude/skills/$skill"
+    printf 'skillsScope: project\n' >> "$project/openspec/config.yaml"
+fi
+
 if [ "${TEST_GIT_PROBE:-}" = 1 ] && [ "$tool" = cargo ]; then
     case "${1:-} ${2:-}" in
         'clippy '*|'nextest run') ;;

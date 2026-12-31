@@ -565,6 +565,10 @@ The plan document SHALL be the only way to plan a goal.
 - **WHEN** the orchestrator plans a goal
 - **THEN** it does so through the plan document
 
+#### Scenario: The briefing
+- **WHEN** the orchestrator is briefed
+- **THEN** it gets the plan document and no other plan call
+
 ### Requirement: Read before a change
 The orchestrator SHALL read the plan document again before it changes it, since
 the user edits the same text.
@@ -636,8 +640,6 @@ The orchestrator SHALL have no tool for the approval.
 #### Scenario: The tools of the seat
 - **WHEN** the orchestrator's tools are listed
 - **THEN** none starts a plan
-- **AND** the orchestrator is briefed with the plan document and no other plan
-  call
 
 ### Requirement: No task on a goal in planning
 A goal in `planning` SHALL take no task: `POST /v1/goals/{id}/tasks` answers 409
@@ -685,6 +687,11 @@ rest of the goal. It is what the user talks to about work already running.
 #### Scenario: An idle orchestrator
 - **WHEN** the orchestrator is idle for the whole goal
 - **THEN** it stays up
+
+#### Scenario: Work that waits
+- **GIVEN** a goal with its orchestrator
+- **WHEN** the goal is not yet over, also after the approval of its plan
+- **THEN** work waits on the orchestrator
 
 ### Requirement: No message at the hand-off
 Nothing SHALL be sent to the orchestrator for the hand-off itself.

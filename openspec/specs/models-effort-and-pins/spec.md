@@ -48,15 +48,24 @@ no agent default stands in for one.
 
 ### Requirement: Refused model strings
 A bare agent, a string with no `:`, an empty agent half, and an empty or
-whitespace-only model half SHALL each be refused.
+whitespace-only model half SHALL each be refused. A missing or blank model says a
+model is required.
 
 #### Scenario: A bare agent
 - **WHEN** a bare agent is written wherever a model is written
 - **THEN** it is refused
 
+#### Scenario: A string with no colon
+- **WHEN** a model string has no `:`
+- **THEN** it is refused with the form that was wanted
+
 #### Scenario: A missing half
 - **WHEN** a model has no agent before the colon or no model after it
-- **THEN** it is refused with the form that was wanted
+- **THEN** it is refused
+
+#### Scenario: A blank model half
+- **WHEN** a model has only white space after the colon
+- **THEN** the refusal says a model is required
 
 ### Requirement: Request without a model
 A request with no model, an empty or whitespace-only one, or the word `default` as a
@@ -255,7 +264,12 @@ conversation.
 
 #### Scenario: A set effort
 - **WHEN** a same-agent switch sets an effort
-- **THEN** the old pin is cleared
+- **THEN** the pin holds that effort
+
+#### Scenario: A later switch with no effort
+- **GIVEN** a switch that set an effort
+- **WHEN** a later switch gives no effort
+- **THEN** the old effort is cleared
 
 ### Requirement: Resume after a same-agent switch
 A same-agent switch of a session with no turn running or owed SHALL give it the
@@ -490,6 +504,10 @@ The rank of a gateway row SHALL always be `local`: a stored rank has no effect.
 - **WHEN** a rank is stored for a gateway row
 - **THEN** the row keeps the rank `local`
 
+#### Scenario: A batch for an unlisted row
+- **WHEN** a batch turns off a gateway model that the gateway does not list
+- **THEN** the answer gives it the rank `local`
+
 ### Requirement: Rank write for a gateway row
 A rank write for a gateway row SHALL be `409` with the code `model_rank_fixed`.
 
@@ -502,7 +520,7 @@ A batch (see "Batch of model settings") that ranks a gateway row SHALL be refuse
 whole.
 
 #### Scenario: A batch
-- **WHEN** a batch gives a gateway model a rank, one that is not listed included
+- **WHEN** a batch gives a gateway model a rank
 - **THEN** the batch is refused
 
 ### Requirement: Gateway row of a ready host only
@@ -837,13 +855,19 @@ With no default decision model, a refresh SHALL rank nothing and call no gateway
 - **WHEN** a refresh runs with none
 - **THEN** nothing is ranked
 
-### Requirement: Managed host and start of the daemon
-A host that a source manages ([[agent-install#60]]) SHALL rank nothing, and so does a
-daemon start.
+### Requirement: Ranking on a managed host
+A host that a source manages ([[agent-install#60]]) SHALL rank nothing.
 
 #### Scenario: A managed host
 - **WHEN** a managed host refreshes
 - **THEN** it ranks nothing
+
+### Requirement: Ranking at a daemon start
+A daemon start SHALL rank nothing.
+
+#### Scenario: A start
+- **WHEN** the daemon starts
+- **THEN** no model is ranked
 
 ### Requirement: Ranking and the ai permission mode
 The switch of the `ai` permission mode SHALL have no effect on the ranking.
@@ -876,8 +900,8 @@ A model turned off SHALL stay in the catalog, marked off.
 - **THEN** it stays in the catalog
 
 ### Requirement: Manual pin of a turned-off model
-A user MAY pin a turned-off model through the desktop app or CLI, and SHALL NOT be
-required to change its enabled state.
+A user MAY pin a turned-off model through the desktop app or CLI, and pinning it
+SHALL NOT change its enabled state.
 
 #### Scenario: A manual pin
 - **WHEN** a user pins a turned-off model

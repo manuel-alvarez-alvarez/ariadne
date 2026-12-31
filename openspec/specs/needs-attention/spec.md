@@ -12,9 +12,10 @@ In scope:
 - `GET /v1/attention`
 - the producer registry of the daemon
 - the first complete producer, recovery, which covers a model's quota, every
-  task the daemon will never retry on its own, a forge CLI missing from the
-  daemon's PATH, and a live session's own flag: a pending human permission
-  request, input, a wait or an error (see "Item of a live session")
+  task the daemon will never retry on its own and a forge CLI missing from the
+  daemon's PATH
+- a live session's own flag: a pending human permission request, input, a wait
+  or an error (see "Item of a live session")
 - the second complete producer, the pull-request producer, which covers a review
   request nobody is assigned to and an escalated review thread (see "Items of
   the pull-request producer")
@@ -1069,8 +1070,8 @@ mark has committed.
 - **THEN** it publishes the event of the entity before it returns
 
 ### Requirement: Source of the client items
-The CLI (`ariadne attention`) and Desktop SHALL show only items that
-`GET /v1/attention` supplies, also during incomplete reads.
+The lists and counts of the CLI (`ariadne attention`) and Desktop SHALL follow
+only the items that `GET /v1/attention` supplies, also during incomplete reads.
 
 #### Scenario: An incomplete read with no items
 - **GIVEN** an incomplete read with no items
@@ -1728,6 +1729,11 @@ Two escalated comments of one thread SHALL be one item.
 - **WHEN** a client reads the list
 - **THEN** the thread has one item
 
+#### Scenario: A dismissal of the item
+- **GIVEN** two escalated comments of one thread with the same time
+- **WHEN** the user dismisses the item
+- **THEN** the whole thread is hidden
+
 ### Requirement: Name of a thread item
 The latest escalation of the thread SHALL name the item.
 
@@ -2015,29 +2021,31 @@ A change to one cause SHALL NOT restore the dismissed reminder of another cause.
 - **THEN** the dismissed reminder stays hidden
 
 ### Requirement: Migration of the cause revisions
-The database migration that splits the pull-request causes SHALL start each
+The database upgrade that splits the pull-request causes SHALL start each
 revision at the previous shared value, so existing occurrences and dismissals
 are preserved. A reversal of the addition on a populated database removes the
-four new triggers and the `pull_request_cause` revision rows.
+four new rules that move a revision, and the revision rows of the pull-request
+causes.
 
 #### Scenario: A populated database
 - **GIVEN** a database with occurrences, dismissals and work
-- **WHEN** the migration runs
+- **WHEN** the upgrade runs
 - **THEN** the occurrences, dismissals and work are preserved
 
 #### Scenario: A reversal of the addition
 - **GIVEN** a populated database copy
 - **WHEN** the addition is reversed
-- **THEN** it removes the four new triggers and the revision rows of the
-  pull-request causes
+- **THEN** the four new rules and the revision rows of the pull-request causes
+  are gone
+- **AND** the existing work is preserved
 
 ### Requirement: Legacy revisions
-The database migration that splits the pull-request causes SHALL retain the
-legacy revisions and trigger for compatibility.
+The database upgrade that splits the pull-request causes SHALL retain the legacy
+revisions, and the rule that moves them, for compatibility.
 
-#### Scenario: The migrated database
-- **WHEN** the migration has run
-- **THEN** the legacy revisions and trigger are still there
+#### Scenario: The upgraded database
+- **WHEN** the upgrade has run
+- **THEN** the legacy revisions are still there and still move
 
 ### Requirement: Revision of an escalated comment
 The database migration of the escalated comments SHALL keep the revision

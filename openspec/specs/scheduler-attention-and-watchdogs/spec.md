@@ -684,6 +684,11 @@ task whose agent was never asked for.
 - **WHEN** a reconciliation fails on a timeout of the database
 - **THEN** it spends no attempt
 
+#### Scenario: A failed read in a shortage
+- **GIVEN** a shortage of open files
+- **WHEN** a read of the store fails
+- **THEN** the failed read spends no attempt, since no agent was asked for
+
 ### Requirement: Death on arrival
 A launch that works and an agent that runs are not the same thing. A launch that
 ends before its agent was ever heard from died on arrival, and it SHALL spend an
@@ -1276,7 +1281,8 @@ The waiting reason SHALL clear when the task starts its work.
 A pass that holds a task back SHALL spend nothing of its launch budget (see
 "Budget for the agent") and run no quiet watchdog for its column (see "One quiet
 clock"), so the watchdog fails no task that waits. This applies to the hold, to
-the pacing and to the agent limit.
+the pacing (see "One agent start at a time") and to the agent limit (see "Agents
+at work").
 
 #### Scenario: A long hold
 - **WHEN** a task waits longer than its relaunch time and more passes than its

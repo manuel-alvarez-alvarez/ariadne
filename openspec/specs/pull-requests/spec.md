@@ -1030,7 +1030,7 @@ detail read would also show; the held details stand in place of a fresh read.
 The skip needs all of these:
 
 ```
-- the held read has details and `evidence_ok`
+- the held read has details and its evidence has not failed
 - its `updated_at`, `head_sha`, `checks`, `review_decision`, `mergeable`,
   `draft`, `title` and `state` all equal the list's own read
 - the generation of the held data still equals the one of the read's snapshot
@@ -1063,8 +1063,7 @@ The skip needs all of these:
 - **THEN** the detail read runs
 
 ### Requirement: Base state after a skipped read
-A skipped read SHALL also leave `behind_base` as its held detail value, and the
-news of a change waits for the next detail read (see "Kinds of news").
+A skipped read SHALL also leave `behind_base` as its held detail value.
 
 #### Scenario: A skipped read
 - **WHEN** a fetch skips the detail read
@@ -3159,8 +3158,18 @@ agent.
 Picking a session SHALL drill into it in the panel, as `?session=` beside `?pr=`,
 with a way back to the request.
 
+#### Scenario: A picked session
+- **WHEN** the user picks a session in the Sessions tab
+- **THEN** it shows in the panel, with `?session=` beside `?pr=`, and a way back
+  returns to the request
+
+### Requirement: Task or session opened from the panel
+The panel of a task or a session that opens from the request panel SHALL replace
+it, and the list filters stay. A session picked in the Sessions tab drills in
+instead (see "Session inside the panel").
+
 #### Scenario: A task or session replaces the panel
-- **WHEN** a task or a session is opened from the request panel
+- **WHEN** the panel of a task or a session opens from the request panel
 - **THEN** it replaces the panel, and the list filters stay
 
 ### Requirement: Review controls of the panel

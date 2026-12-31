@@ -5,6 +5,9 @@ Each row maps a rule of `specs/006-prompts-and-simplified-technical-english.md` 
 the rule comes first. A requirement that two rules state is in the row of each
 one.
 
+Rule 15 cites rule 26 of spec 021 for `user_message`. Rule 28 of that spec holds
+it, so the mark names `acp-runtime#28`.
+
 | Old rule | Requirements |
 | --- | --- |
 | 1 | Three layers of agent text<br>One layer for each rule<br>MCP server instructions<br>Order of the MCP instructions<br>Content of the session rules<br>Content of the system prompt<br>Skill of the orchestrator<br>Ways of the system prompt<br>Content of a lifecycle briefing |
