@@ -29,7 +29,7 @@ capability.
 - `check-feat-change.sh` — run as `scripts/check-feat-change.sh TITLE` by the
   `OpenSpec change` workflow, with one `status<TAB>path` line for each file of
   the pull request on standard input. It refuses a `feat` title when no added,
-  renamed or copied file is under `openspec/changes/`.
+  renamed, copied or modified file is under `openspec/changes/`.
 - `check-migrations.sh` — guards `crates/ariadne-store/migrations/` and
   `crates/ariadne-store/telemetry-migrations/` against an edit, a deletion
   or a type change (such as a symlink swap) of a migration already on
@@ -199,8 +199,9 @@ capability.
   `$TEST_ROOT/held` and hold for at most 30 s.
 - `tests/check-feat-change.sh` — run as `bash
   scripts/tests/check-feat-change.sh CASE` for one of its cases: `refuse` (each
-  form of the `feat` type with no change), `refuse-other-files` (an edited or
-  removed change file, or a file outside `openspec/changes/`), `accept-change`,
+  form of the `feat` type with no change), `refuse-other-files` (a removed
+  change file, or a file outside `openspec/changes/`), `accept-change`,
+  `accept-edit` (a ticked `tasks.md`),
   `accept-archive`, `accept-other-types` (the release and Dependabot titles
   included) and `message` (the failure names the fix).
 - `tests/check-migrations.sh` — run as `bash scripts/tests/check-migrations.sh

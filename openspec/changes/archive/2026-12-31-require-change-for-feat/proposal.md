@@ -5,8 +5,8 @@ from landing with no change folder.
 
 ## What Changes
 
-- A new `OpenSpec change` workflow refuses a `feat` pull request that adds no
-  file under `openspec/changes/`.
+- A new `OpenSpec change` workflow refuses a `feat` pull request that adds,
+  renames, copies or edits no file under `openspec/changes/`.
 - In scope: pull requests with the `feat` type. Out of scope: direct pushes to
   `main`, the types `fix`, `perf` and `revert`, and the content of a change
   folder, which the validator checks.

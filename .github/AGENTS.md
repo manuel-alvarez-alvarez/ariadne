@@ -58,8 +58,9 @@ capability.
   same `pull_request_target` events, with a read-only token. It checks out the
   base branch only, reads the file names of the pull request from the API, and
   runs `scripts/check-feat-change.sh`: a `feat` title, with or without a scope
-  or `!`, needs a file that the pull request adds under `openspec/changes/`,
-  the archive included. Each other type passes. It is not a required status
+  or `!`, needs a file under `openspec/changes/` that the pull request adds,
+  renames, copies or edits, the archive included. A deletion alone does not
+  pass. Each other type passes. It is not a required status
   check.
 
 [`RELEASING.md`](RELEASING.md) is the human explanation of the loop these two

@@ -35,15 +35,17 @@ case "$test_case" in
         check 1 "feat: add host notes" ''
         ;;
     refuse-other-files)
-        # Only a file that the pull request adds under openspec/changes/ counts.
-        check 1 "feat: add host notes" 'modified\topenspec/changes/add-host-notes/tasks.md'
+        # A deletion, or a file outside openspec/changes/, does not count.
         check 1 "feat: add host notes" 'removed\topenspec/changes/add-host-notes/tasks.md'
-        check 1 "feat: add host notes" 'added\topenspec/specs/hosts/spec.md'
+        check 1 "feat: add host notes" 'modified\topenspec/specs/hosts/spec.md'
         check 1 "feat: add host notes" 'added\tdocs/openspec/changes/note.md'
         ;;
     accept-change)
         check 0 "feat: add host notes" "$code" "$change"
         check 0 "feat(ui)!: add host notes" "$change"
+        ;;
+    accept-edit)
+        check 0 "feat: add host notes" "$code" 'modified\topenspec/changes/add-host-notes/tasks.md'
         ;;
     accept-archive)
         archived='openspec/changes/archive/2026-12-31-add-host-notes/proposal.md'

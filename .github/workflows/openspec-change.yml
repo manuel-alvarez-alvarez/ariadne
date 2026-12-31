@@ -1,5 +1,5 @@
-# Refuse a feat pull request that adds no file under openspec/changes/. The
-# check reads the title, so it runs again when the title is edited. It is not a
+# Refuse a feat pull request that adds, renames, copies or edits no file under
+# openspec/changes/. The check reads the title, so it runs again when the title is edited. It is not a
 # required status check: landing policy is in .github/AGENTS.md.
 name: OpenSpec change
 
