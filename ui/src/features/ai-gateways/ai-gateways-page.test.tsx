@@ -91,10 +91,21 @@ async function section(name: string) {
   return await screen.findByRole("region", { name })
 }
 
-/** The badges in the header of gateway `name`. */
-async function headerBadges(name: string): Promise<(string | null)[]> {
-  const header = (await section(name)).querySelector("header") as HTMLElement
-  return [...header.querySelectorAll('[data-slot="badge"]')].map((badge) => badge.textContent)
+/** The accessible names of the pills in `element`, in order. */
+function pillNames(element: Element): (string | null)[] {
+  return [...element.querySelectorAll('[role="group"][aria-label]')].map((pill) =>
+    pill.getAttribute("aria-label"),
+  )
+}
+
+/** The header of gateway `name`. */
+async function headerOf(name: string): Promise<HTMLElement> {
+  return (await section(name)).querySelector("header") as HTMLElement
+}
+
+/** The pills in the header of gateway `name`. */
+async function headerPills(name: string): Promise<(string | null)[]> {
+  return pillNames(await headerOf(name))
 }
 
 /** The header's "Add gateway", which the empty state repeats below. */
@@ -127,11 +138,14 @@ it("shows one section for each gateway, with its base URL, key state and counts"
   mount()
 
   await waitFor(async () =>
-    expect(await headerBadges("office")).toEqual(["Key set", "3 models", "2 coding"]),
+    expect(await headerPills("office")).toEqual(["Key: Set", "Models: 3", "Coding models: 2"]),
   )
   await waitFor(async () =>
-    expect(await headerBadges("omlx")).toEqual(["No key", "1 model", "0 coding"]),
+    expect(await headerPills("omlx")).toEqual(["Key: None", "Models: 1", "Coding models: 0"]),
   )
+  // A header has no column headings, so a word stands before each pill.
+  const words = (await headerOf("office")).querySelectorAll("[data-pill-word]")
+  expect([...words].map((word) => word.textContent)).toEqual(["Key", "Models", "Coding"])
   expect(names()).toEqual(["office", "omlx"])
   expect(within(await section("office")).getByText("https://ai.example.com/v1")).toBeTruthy()
   expect(within(await section("omlx")).getByText("http://127.0.0.1:8000/v1")).toBeTruthy()
@@ -215,6 +229,11 @@ it("says once that the default decision model does not load", async () => {
   expect(alerts.map((alert) => alert.textContent)).toEqual([
     "Could not load the default decision model: the store is locked (internal)",
   ])
+  // Neither value is known, so the menu offers no default and the cell no pill.
+  const table = await screen.findByRole("table", { name: "Models of omlx" })
+  await within(table).findByRole("row", { name: "d3-ultra" })
+  await waitFor(() => expect(ariadneUse(table, "d3-ultra")).toBe("—"))
+  expect(await headerPills("omlx")).not.toContain("Default decision model: d3-ultra")
 })
 
 it("folds and opens a section, and reads its models again when it opens", async () => {
@@ -233,7 +252,7 @@ it("folds and opens a section, and reads its models again when it opens", async 
   expect(expand.getAttribute("aria-expanded")).toBe("false")
   expect(document.activeElement).toBe(expand)
   // A folded section still says what its gateway lists.
-  expect(await headerBadges("omlx")).toEqual(["No key", "3 models", "0 coding"])
+  expect(await headerPills("omlx")).toEqual(["Key: None", "Models: 3", "Coding models: 0"])
 
   await user.keyboard("{Enter}")
   await findModels()
@@ -258,7 +277,7 @@ it("follows ai_gateway_updated and ai_gateway_deleted", async () => {
     dispatchDomainEvent(queryClient, "local", { event: "ai_gateway_updated", data: moved })
   })
   await within(await section("omlx")).findByText("http://10.0.0.2:8000/v1")
-  expect(await headerBadges("omlx")).toContain("Key set")
+  expect(await headerPills("omlx")).toContain("Key: Set")
 
   gateways.shift()
   act(() => {
@@ -545,6 +564,15 @@ const MODELS: AiGatewayModelDto[] = [
   { id: "plain", model_type: null, decision: false, details: {} },
 ]
 
+/** One model of each type the coding selection tells apart. */
+const TYPED: AiGatewayModelDto[] = [
+  { id: "qwen", model_type: "llm", decision: false, details: {} },
+  { id: "llava", model_type: "vlm", decision: false, details: {} },
+  { id: "plain", model_type: null, decision: false, details: {} },
+  { id: "d3-ultra", model_type: "decision", decision: true, details: {} },
+  { id: "bge", model_type: "embedding", decision: false, details: {} },
+]
+
 /** The models table of omlx, once it holds the models. */
 async function findModels() {
   const table = await screen.findByRole("table", { name: "Models of omlx" })
@@ -552,30 +580,244 @@ async function findModels() {
   return table
 }
 
-it("marks the decision models of a gateway", async () => {
+/** What each cell of a row says: its pills by name, else its text without the folded words. */
+function cellsOf(row: Element): string[] {
+  return [...row.children].map((cell) => {
+    const pills = pillNames(cell)
+    if (pills.length) return pills.join(", ")
+    const copy = cell.cloneNode(true) as Element
+    for (const word of copy.querySelectorAll("[data-pill-word]")) word.remove()
+    return copy.textContent ?? ""
+  })
+}
+
+/** The row of model `id` in the open table. */
+function modelRow(table: HTMLElement, id: string): HTMLElement {
+  return within(table).getByRole("row", { name: id })
+}
+
+/** The pill `name` in the row of model `id`, or null. */
+function pillOf(table: HTMLElement, id: string, name: string): HTMLElement | null {
+  return within(modelRow(table, id)).queryByRole("group", { name })
+}
+
+/** The hint that `pill` shows under the pointer. */
+async function hintOf(user: ReturnType<typeof userEvent.setup>, pill: HTMLElement) {
+  await user.hover(pill)
+  const hint = await waitFor(() => {
+    const found = document.querySelector('[data-slot="tooltip-content"]')
+    if (!found) throw new Error("no hint")
+    return found
+  })
+  const text = hint.textContent
+  await user.unhover(pill)
+  await waitFor(() => expect(document.querySelector('[data-slot="tooltip-content"]')).toBeNull())
+  return text
+}
+
+it("shows the type, the use and the facts of each model in its row", async () => {
   stubDaemon([OMLX], () => jsonResponse({ items: MODELS }))
   mount()
   const table = await findModels()
 
-  await within(table).findByRole("row", { name: "d3-ultra" })
+  await waitFor(() => expect(pillOf(table, "d3-ultra", "Ariadne use: Not default")).toBeTruthy())
   const [head, ...body] = within(table).getAllByRole("row")
   expect([...(head?.children ?? [])].map((cell) => cell.textContent)).toEqual([
     "Model",
     "Type",
     "Context",
     "Owner",
+    "Ariadne use",
     "Actions",
   ])
-  expect(body.map((row) => [...row.children].map((cell) => cell.textContent))).toEqual([
-    ["d3-ultra", "decision", "262k", "omlx", ""],
-    ["qwen", "llm", "8.2k", "—", ""],
-    ["plain", "—", "—", "—", ""],
+  expect(body.map(cellsOf)).toEqual([
+    ["d3-ultra", "Type: Decision", "262k", "omlx", "Ariadne use: Not default", ""],
+    ["qwen", "Type: Chat", "8.2k", "—", "Ariadne use: Not used", ""],
+    ["plain", "Type: Chat", "—", "—", "Ariadne use: Not used", ""],
   ])
-  expect(body.map((row) => row.querySelector('[data-slot="badge"]')?.textContent ?? null)).toEqual([
-    "decision",
-    null,
-    null,
+})
+
+it("says in the hint of a Chat pill the type that the gateway gives", async () => {
+  const user = userEvent.setup({ delay: null })
+  stubDaemon([OMLX], () => jsonResponse({ items: TYPED }))
+  mount()
+  const table = await findModels()
+
+  const types = TYPED.map(({ id }) => pillNames(modelRow(table, id))[0])
+  expect(types).toEqual([
+    "Type: Chat",
+    "Type: Chat",
+    "Type: Chat",
+    "Type: Decision",
+    "Type: embedding",
   ])
+  const hints: (string | null)[] = []
+  for (const [index, { id }] of TYPED.entries())
+    hints.push(await hintOf(user, pillOf(table, id, types[index] as string) as HTMLElement))
+  expect(hints).toEqual([
+    "Type: ChatGateway type: llm",
+    "Type: ChatGateway type: vlm",
+    "Type: Chat",
+    "Type: Decision",
+    "Type: embedding",
+  ])
+})
+
+/** The Ariadne use cell of the row of model `id`. */
+function ariadneUse(table: HTMLElement, id: string): string | undefined {
+  return cellsOf(modelRow(table, id))[4]
+}
+
+/** The labels of the menu of model `id` that change what Ariadne uses it for. */
+async function selections(
+  user: ReturnType<typeof userEvent.setup>,
+  table: HTMLElement,
+  id: string,
+) {
+  const menu = await openRowMenu(id, table)
+  const items = menu.getAllByRole("menuitem").map((item) => item.textContent)
+  await user.keyboard("{Escape}")
+  await waitFor(() => expect(screen.queryByRole("menu")).toBeNull())
+  return items.slice(1)
+}
+
+it.each([
+  [
+    "a chat model that is the stored default",
+    "qwen",
+    [
+      [
+        "qwen",
+        "Ariadne use: Coding, Ariadne use: Default",
+        ["Clear default", "Remove from coding"],
+      ],
+      ["llava", "Ariadne use: Not used", ["Use for coding"]],
+      ["d3-ultra", "Ariadne use: Not default", ["Set as default"]],
+      ["bge", "—", []],
+    ],
+  ],
+  [
+    "a model of another kind that is the stored default",
+    "bge",
+    [
+      ["qwen", "Ariadne use: Coding", ["Remove from coding"]],
+      ["llava", "Ariadne use: Not used", ["Use for coding"]],
+      ["d3-ultra", "Ariadne use: Not default", ["Set as default"]],
+      ["bge", "Ariadne use: Default", ["Clear default"]],
+    ],
+  ],
+  [
+    "a decision model that is the stored default",
+    "d3-ultra",
+    [
+      ["qwen", "Ariadne use: Coding", ["Remove from coding"]],
+      ["llava", "Ariadne use: Not used", ["Use for coding"]],
+      ["d3-ultra", "Ariadne use: Default", ["Clear default"]],
+      ["bge", "—", []],
+    ],
+  ],
+] as const)(
+  "shows one Ariadne use pill for each selection of the row menu, with %s",
+  async (_what, model, expected) => {
+    const user = userEvent.setup({ delay: null })
+    stubDaemon(
+      [{ ...OMLX, coding_models: ["qwen"] }],
+      () => jsonResponse({ items: TYPED }),
+      () => jsonResponse({ gateway: "omlx", model }),
+    )
+    mount()
+    const table = await findModels()
+    await within(table).findByRole("group", { name: "Ariadne use: Default" })
+
+    for (const [id, cell, items] of expected) {
+      expect([id, ariadneUse(table, id)]).toEqual([id, cell])
+      expect([id, await selections(user, table, id)]).toEqual([id, items])
+    }
+  },
+)
+
+it("tints a selected value, mutes the others, and gives each value its own icon", async () => {
+  stubDaemon(
+    [{ ...OMLX, coding_models: ["qwen"] }],
+    () => jsonResponse({ items: TYPED }),
+    () => jsonResponse({ gateway: "omlx", model: "qwen" }),
+  )
+  mount()
+  const table = await findModels()
+  await within(table).findByRole("group", { name: "Ariadne use: Default" })
+
+  const pills = [
+    pillOf(table, "qwen", "Ariadne use: Coding"),
+    pillOf(table, "qwen", "Ariadne use: Default"),
+    pillOf(table, "llava", "Ariadne use: Not used"),
+    pillOf(table, "d3-ultra", "Ariadne use: Not default"),
+  ] as HTMLElement[]
+  expect(pills.map((pill) => pill.classList.contains("bg-muted"))).toEqual([
+    false,
+    false,
+    true,
+    true,
+  ])
+  expect(pills[0]?.classList.contains("bg-status-done-soft")).toBe(true)
+  expect(pills[1]?.classList.contains("bg-status-ready-soft")).toBe(true)
+  const icons = pills.map((pill) => pill.querySelector("svg")?.getAttribute("class"))
+  expect(new Set(icons).size).toBe(4)
+})
+
+it("states the fact and the value of each pill in its name and its hint", async () => {
+  const user = userEvent.setup({ delay: null })
+  stubDaemon(
+    [{ ...OFFICE, coding_models: ["qwen"] }],
+    () => jsonResponse({ items: TYPED }),
+    () => jsonResponse({ gateway: "office", model: "d3-ultra" }),
+  )
+  mount()
+  const table = await screen.findByRole("table", { name: "Models of office" })
+  await within(table).findByRole("group", { name: "Ariadne use: Default" })
+
+  const header = await headerOf("office")
+  const names = ["Key: Set", "Models: 5", "Coding models: 1", "Default decision model: d3-ultra"]
+  expect(pillNames(header)).toEqual(names)
+  const pills = [
+    ...names.map((name) => within(header).getByRole("group", { name })),
+    pillOf(table, "qwen", "Ariadne use: Coding") as HTMLElement,
+    pillOf(table, "llava", "Ariadne use: Not used") as HTMLElement,
+    pillOf(table, "d3-ultra", "Ariadne use: Default") as HTMLElement,
+  ]
+  for (const pill of pills) expect(await hintOf(user, pill)).toBe(pill.getAttribute("aria-label"))
+})
+
+it("shows the Default pill in the header of the gateway that holds the default, folded or not", async () => {
+  const user = userEvent.setup({ delay: null })
+  stubDaemon(
+    [OFFICE, OMLX],
+    () => jsonResponse({ items: MODELS }),
+    () => jsonResponse({ gateway: "office", model: "d3-ultra" }),
+  )
+  mount()
+  const pill = "Default decision model: d3-ultra"
+  await waitFor(async () => expect(await headerPills("office")).toContain(pill))
+  await waitFor(async () => expect(await headerPills("omlx")).toContain("Models: 3"))
+  expect(await headerPills("omlx")).not.toContain(pill)
+
+  await user.click(screen.getByRole("button", { name: "Collapse office" }))
+  expect(await headerPills("office")).toContain(pill)
+})
+
+it("holds the use of a decision model back until the default loads", async () => {
+  daemonFetch.mockImplementation(async (input: Request) => {
+    const { pathname } = new URL(input.url)
+    if (pathname === "/v1/hosts") return jsonResponse([LOCAL])
+    if (pathname === "/v1/ai-gateways") return jsonResponse([OMLX])
+    if (pathname === "/v1/decision-model") return await new Promise<Response>(() => {})
+    return jsonResponse({ items: MODELS })
+  })
+  mount()
+  const table = await findModels()
+
+  expect(within(table).getByLabelText("Loading the default of d3-ultra")).toBeTruthy()
+  expect(ariadneUse(table, "d3-ultra")).toBe("")
+  expect(ariadneUse(table, "qwen")).toBe("Ariadne use: Not used")
 })
 
 /** Each label of the open panel with its value. */
@@ -666,16 +908,14 @@ it("says why a gateway does not answer", async () => {
   const alert = await within(await section("omlx")).findByRole("alert")
   expect(alert.textContent).toContain("AI gateway omlx: connection refused")
   expect(screen.queryByRole("table", { name: "Models of omlx" })).toBeNull()
-  const header = (await section("omlx")).querySelector("header") as HTMLElement
-  expect(within(header).getByText("Not answering")).toBeTruthy()
+  const header = await headerOf("omlx")
   // The gateway listed no models, but its coding models are stored here.
-  expect(await headerBadges("omlx")).toEqual(["No key", "1 coding"])
+  expect(pillNames(header)).toEqual(["Key: None", "Models: Not answering", "Coding models: 1"])
 
   down = false
   await user.click(within(alert).getByRole("button", { name: "Retry" }))
   await findModels()
-  expect(within(header).queryByText("Not answering")).toBeNull()
-  expect(await headerBadges("omlx")).toEqual(["No key", "3 models", "1 coding"])
+  expect(pillNames(header)).toEqual(["Key: None", "Models: 3", "Coding models: 1"])
 })
 
 it("shows the count of the coding models while the models load", async () => {
@@ -688,7 +928,7 @@ it("shows the count of the coding models while the models load", async () => {
   })
   mount()
 
-  expect(await headerBadges("omlx")).toEqual(["No key", "2 coding"])
+  expect(await headerPills("omlx")).toEqual(["Key: None", "Coding models: 2"])
   expect(screen.getByLabelText("Loading models of omlx")).toBeTruthy()
 })
 
@@ -697,7 +937,7 @@ it("says that the models did not load when the daemon, not the gateway, fails", 
   mount()
 
   const omlx = within(await section("omlx"))
-  expect(await omlx.findByText("Models not loaded")).toBeTruthy()
+  expect(await omlx.findByRole("group", { name: "Models: Not loaded" })).toBeTruthy()
   expect(omlx.queryByText("Not answering")).toBeNull()
 })
 
@@ -724,18 +964,18 @@ it("sets and clears the default from the decision model row", async () => {
     "Set as default",
   ])
   await user.click(menu.getByRole("menuitem", { name: "Set as default" }))
-  await within(table).findByText("default", { exact: true })
+  await within(table).findByRole("group", { name: "Ariadne use: Default" })
   expect(screen.queryByRole("dialog")).toBeNull()
   const clearMenu = await openRowMenu("d3-ultra", table)
   await user.click(clearMenu.getByRole("menuitem", { name: "Clear default" }))
-  await waitFor(() => expect(within(table).queryByText("default", { exact: true })).toBeNull())
+  await within(table).findByRole("group", { name: "Ariadne use: Not default" })
   expect(writes(seen)).toEqual([
     { method: "PUT", path: "/v1/decision-model", body: { gateway: "omlx", model: "d3-ultra" } },
     { method: "PUT", path: "/v1/decision-model", body: empty },
   ])
 })
 
-it("updates the matching gateway row when decision_model_updated arrives", async () => {
+it("updates the matching row and header when decision_model_updated arrives", async () => {
   const seen = stubDaemon([OMLX, OFFICE], () => jsonResponse({ items: MODELS }))
   const { queryClient } = mount()
   const omlx = await findModels()
@@ -749,8 +989,11 @@ it("updates the matching gateway row when decision_model_updated arrives", async
       data: { gateway: "office", model: "d3-ultra" },
     })
   })
-  await within(office).findByText("default", { exact: true })
-  expect(within(omlx).queryByText("default", { exact: true })).toBeNull()
+  const pill = "Default decision model: d3-ultra"
+  await within(office).findByRole("group", { name: "Ariadne use: Default" })
+  expect(within(omlx).queryByRole("group", { name: "Ariadne use: Default" })).toBeNull()
+  expect(await headerPills("office")).toContain(pill)
+  expect(await headerPills("omlx")).not.toContain(pill)
 
   act(() => {
     dispatchDomainEvent(queryClient, "local", {
@@ -758,7 +1001,8 @@ it("updates the matching gateway row when decision_model_updated arrives", async
       data: { gateway: null, model: null },
     })
   })
-  await waitFor(() => expect(within(office).queryByText("default", { exact: true })).toBeNull())
+  await within(office).findByRole("group", { name: "Ariadne use: Not default" })
+  expect(await headerPills("office")).not.toContain(pill)
   expect(writes(seen)).toEqual([])
 })
 
@@ -782,25 +1026,18 @@ it("can clear a stored default when its model stops being a decision model", asy
 
   mount()
   const table = await findModels()
-  await within(table).findByText("default", { exact: true })
+  await within(table).findByRole("group", { name: "Ariadne use: Default" })
   await user.click(
     (await openRowMenu("d3-ultra", table)).getByRole("menuitem", { name: "Clear default" }),
   )
-  await waitFor(() => expect(within(table).queryByText("default", { exact: true })).toBeNull())
+  await waitFor(() =>
+    expect(within(table).queryByRole("group", { name: "Ariadne use: Default" })).toBeNull(),
+  )
   expect(
     (await openRowMenu("d3-ultra", table)).getAllByRole("menuitem").map((item) => item.textContent),
   ).toEqual(["Open", "Use for coding"])
   expect(writes(seen)).toEqual([{ method: "PUT", path: "/v1/decision-model", body: empty }])
 })
-
-/** One model of each type the coding selection tells apart. */
-const TYPED: AiGatewayModelDto[] = [
-  { id: "qwen", model_type: "llm", decision: false, details: {} },
-  { id: "llava", model_type: "vlm", decision: false, details: {} },
-  { id: "plain", model_type: null, decision: false, details: {} },
-  { id: "d3-ultra", model_type: "decision", decision: true, details: {} },
-  { id: "bge", model_type: "embedding", decision: false, details: {} },
-]
 
 /** The daemon over one gateway, which keeps the coding models written to it. */
 function stubCoding(coding_models: string[], refuse?: () => Response) {
@@ -815,16 +1052,9 @@ function stubCoding(coding_models: string[], refuse?: () => Response) {
   return seen
 }
 
-/** The row of model `id` in the open table. */
-function modelRow(table: HTMLElement, id: string): HTMLElement {
-  return within(table).getByRole("row", { name: id })
-}
-
-/** Whether the row of each model has the coding badge. */
-function badged(table: HTMLElement): string[] {
-  return TYPED.map((model) => model.id).filter((id) =>
-    within(modelRow(table, id)).queryByText("coding", { exact: true }),
-  )
+/** The models that the table shows as coding models. */
+function codingModels(table: HTMLElement): string[] {
+  return TYPED.map((model) => model.id).filter((id) => pillOf(table, id, "Ariadne use: Coding"))
 }
 
 /** Pick `name` in the row menu of model `id`. */
@@ -858,13 +1088,13 @@ it("adds a model to the coding models and removes it, writing the whole list", a
   const seen = stubCoding(["llava"])
   mount()
   const table = await findModels()
-  expect(badged(table)).toEqual(["llava"])
+  expect(codingModels(table)).toEqual(["llava"])
 
   await pickItem(user, table, "qwen", "Use for coding")
-  await waitFor(() => expect(badged(table)).toEqual(["qwen", "llava"]))
+  await waitFor(() => expect(codingModels(table)).toEqual(["qwen", "llava"]))
 
   await pickItem(user, table, "llava", "Remove from coding")
-  await waitFor(() => expect(badged(table)).toEqual(["qwen"]))
+  await waitFor(() => expect(codingModels(table)).toEqual(["qwen"]))
 
   const path = "/v1/ai-gateways/omlx/coding-models"
   expect(writes(seen)).toEqual([
@@ -896,7 +1126,7 @@ it("says why a write of the coding models is refused", async () => {
   await pickItem(user, table, "qwen", "Use for coding")
 
   expect(await screen.findByText("qwen is not a chat model of omlx (bad_request)")).toBeTruthy()
-  expect(badged(table)).toEqual([])
+  expect(codingModels(table)).toEqual([])
 })
 
 it("follows the coding models of ai_gateway_updated", async () => {
@@ -904,7 +1134,7 @@ it("follows the coding models of ai_gateway_updated", async () => {
   stubDaemon(gateways, () => jsonResponse({ items: TYPED }))
   const { queryClient } = mount()
   const table = await findModels()
-  expect(badged(table)).toEqual([])
+  expect(codingModels(table)).toEqual([])
 
   const updated = { ...OMLX, coding_models: ["plain"] }
   gateways[0] = updated
@@ -912,8 +1142,8 @@ it("follows the coding models of ai_gateway_updated", async () => {
     dispatchDomainEvent(queryClient, "local", { event: "ai_gateway_updated", data: updated })
   })
 
-  await waitFor(() => expect(badged(table)).toEqual(["plain"]))
-  expect(await headerBadges("omlx")).toContain("1 coding")
+  await waitFor(() => expect(codingModels(table)).toEqual(["plain"]))
+  expect(await headerPills("omlx")).toContain("Coding models: 1")
 })
 
 it("says in the side panel that a model is a coding model", async () => {

@@ -1,7 +1,7 @@
 /**
  * What the rows of the two Forge tables share: the title of an item, its link
- * to the forge, its line of facts and the dot of a host. The repositories and
- * hosts tables fold with the same classes and the same word before a pill.
+ * to the forge, its line of facts and the dot of a host. The other folding
+ * tables share the classes of the narrow layout and the word before a pill.
  */
 
 import type { ReactNode } from "react"

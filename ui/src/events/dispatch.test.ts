@@ -44,6 +44,7 @@ import {
   aGoal,
   aLearnedPermission,
   anAiPermissionsStatus,
+  aPlanDocument,
   aRepository,
   aSession,
   aTask,
@@ -1196,5 +1197,47 @@ describe("explanation_updated", () => {
 
     await vi.waitFor(() => expect(queryClient.getQueryData(key)).toEqual(data))
     unsubscribe()
+  })
+})
+
+describe("plan_document_updated", () => {
+  const key = qk.goals.plan("local", GOAL.id)
+
+  it("writes the new revision into the goal's plan document with no refetch", () => {
+    const queryClient = new QueryClient()
+    queryClient.setQueryData(key, aPlanDocument({ goal_id: GOAL.id }))
+    const data = aPlanDocument({ goal_id: GOAL.id, revision: 2, author: "user" })
+
+    dispatch(queryClient, { event: "plan_document_updated", data })
+
+    expect(queryClient.getQueryData(key)).toEqual(data)
+    expect(stale(queryClient, key)).toBe(false)
+    expect(queryClient.getQueryData(qk.goals.plan("box", GOAL.id))).toBeUndefined()
+  })
+
+  it("keeps a newer revision that is there already", () => {
+    const queryClient = new QueryClient()
+    const newer = aPlanDocument({ goal_id: GOAL.id, revision: 3 })
+    queryClient.setQueryData(key, newer)
+
+    dispatch(queryClient, {
+      event: "plan_document_updated",
+      data: aPlanDocument({ goal_id: GOAL.id, revision: 2 }),
+    })
+
+    expect(queryClient.getQueryData(key)).toEqual(newer)
+  })
+
+  it("keeps the approval of a revision when the event of its save comes late", () => {
+    const queryClient = new QueryClient()
+    const approved = aPlanDocument({ goal_id: GOAL.id, approved_revision: 1 })
+    queryClient.setQueryData(key, approved)
+
+    dispatch(queryClient, {
+      event: "plan_document_updated",
+      data: aPlanDocument({ goal_id: GOAL.id }),
+    })
+
+    expect(queryClient.getQueryData(key)).toEqual(approved)
   })
 })

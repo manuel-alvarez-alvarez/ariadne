@@ -12,14 +12,26 @@ use super::{
     error::{ApiError, ApiResult, Json},
 };
 
-pub(super) async fn create(
+/// The draft of a new task for its worker, before anything is written: the
+/// reference that this daemon keeps of it, with the request in it.
+pub(super) struct Draft {
+    pub(super) reference: SourceTaskReference,
+    depends_on: Vec<String>,
+    request: CreateRemoteTaskRequest,
+    client: ariadne_client::Client,
+    connection: Connection,
+}
+
+/// Make the draft of a task that `host` runs. Refused where the host cannot
+/// take one from this daemon.
+pub(super) async fn draft(
     state: &AppState,
     goal: Option<&Goal>,
     workflow: TaskWorkflowContext,
     repo_id: &str,
     host: &str,
     request: ariadne_api::tasks::CreateTaskRequest,
-) -> ApiResult<(StatusCode, Json<TaskDto>)> {
+) -> ApiResult<Draft> {
     let ariadne_api::tasks::CreateTaskRequest {
         title,
         description,
@@ -32,7 +44,7 @@ pub(super) async fn create(
     } else {
         (&*title, None)
     };
-    let mut connection = Connection::new(state, host);
+    let connection = Connection::new(state, host);
     let client = super::tasks::far_client(state, host)?;
     let protocol = worker_protocol(state, host, &client, goal.is_none()).await?;
     check_title_support(host, &protocol, title_source)?;
@@ -78,66 +90,118 @@ pub(super) async fn create(
         "worktree_path":null,"stalled":false,"merge_commit":null,"pr_url":null,"reason":null,
         "usage":ariadne_api::tasks::TaskUsageDto::default(),
         "created_at":timestamp,"updated_at":timestamp});
+    Ok(Draft {
+        reference: SourceTaskReference {
+            id: id.clone(),
+            goal_id: goal.map(|g| g.id.clone()).unwrap_or_default(),
+            repo_id: repo_id.into(),
+            host: host.into(),
+            worker_id: protocol.daemon_id.clone(),
+            request: Some(serde_json::to_string(&request).unwrap()),
+            cache: cache.to_string(),
+            stale: 1,
+            cancel_requested: 0,
+            retry_requested: 0,
+            dependency_failure: None,
+            failure_operation_id: None,
+            failure_revision: None,
+            authorization_revision: None,
+            progress_id: None,
+            progress_at: None,
+            created_at: timestamp.clone(),
+            updated_at: timestamp,
+            move_id: String::new(),
+            start_step: None,
+            moving: None,
+            move_plan: None,
+            move_waits: 0,
+        },
+        depends_on: dependencies,
+        request,
+        client,
+        connection,
+    })
+}
+
+impl Draft {
+    /// Send the draft to its worker. The same draft again makes no second
+    /// task there.
+    pub(super) async fn send(&self) -> Result<TaskDto, ariadne_client::ClientError> {
+        let path = format!("/v1/remote-tasks/{}", self.reference.id);
+        self.client.put_json(&path, &self.request).await
+    }
+
+    /// Record what the worker made of the draft, once the reference is
+    /// stored. An answer from before the host left is not recorded: the
+    /// host's follower asks again.
+    pub(super) async fn acknowledged(&mut self, state: &AppState, task: TaskDto) -> ApiResult<()> {
+        let id = &self.reference.id;
+        if self.connection.current(state)
+            && let Err(error) = state
+                .store
+                .cache_source_task(
+                    id,
+                    &self.reference.worker_id,
+                    &serde_json::to_value(task).unwrap(),
+                    true,
+                )
+                .await
+            // A task that moved to this daemon meanwhile has no reference.
+            && state.store.source_task_reference(id).await?.is_some()
+        {
+            return Err(error.into());
+        }
+        Ok(())
+    }
+}
+
+/// Whether the worker refused a draft, and so made no task of it. A lost
+/// answer is no refusal.
+pub(super) fn refused(error: &ariadne_client::ClientError) -> bool {
+    matches!(error, ariadne_client::ClientError::Api { status, .. } if status.is_client_error())
+}
+
+pub(super) async fn create(
+    state: &AppState,
+    goal: Option<&Goal>,
+    workflow: TaskWorkflowContext,
+    repo_id: &str,
+    host: &str,
+    request: ariadne_api::tasks::CreateTaskRequest,
+) -> ApiResult<(StatusCode, Json<TaskDto>)> {
+    let draft = draft(state, goal, workflow, repo_id, host, request).await?;
+    create_draft(state, draft).await
+}
+
+/// Create the task of `draft`: reserve it here, then send it to its worker.
+pub(super) async fn create_draft(
+    state: &AppState,
+    mut draft: Draft,
+) -> ApiResult<(StatusCode, Json<TaskDto>)> {
+    let SourceTaskReference {
+        id,
+        host,
+        worker_id,
+        ..
+    } = draft.reference.clone();
     state
         .store
-        .reserve_source_task(
-            SourceTaskReference {
-                id: id.clone(),
-                goal_id: goal.map(|g| g.id.clone()).unwrap_or_default(),
-                repo_id: repo_id.into(),
-                host: host.into(),
-                worker_id: protocol.daemon_id.clone(),
-                request: Some(serde_json::to_string(&request).unwrap()),
-                cache: cache.to_string(),
-                stale: 1,
-                cancel_requested: 0,
-                retry_requested: 0,
-                dependency_failure: None,
-                failure_operation_id: None,
-                failure_revision: None,
-                authorization_revision: None,
-                progress_id: None,
-                progress_at: None,
-                created_at: timestamp.clone(),
-                updated_at: timestamp,
-                move_id: String::new(),
-                start_step: None,
-                moving: None,
-                move_plan: None,
-                move_waits: 0,
-            },
-            &dependencies,
-        )
+        .reserve_source_task(draft.reference.clone(), &draft.depends_on)
         .await?;
     // A lost response leaves the reservation for the host follower to replay.
-    let response: Result<TaskDto, _> = client
-        .put_json(&format!("/v1/remote-tasks/{id}"), &request)
-        .await;
-    if let Err(ariadne_client::ClientError::Api { status, .. }) = &response
-        && status.is_client_error()
-        // A task that moved meanwhile stays: the refusal is of its old copy.
-        && state
-            .store
-            .remove_source_reservation(&id, host, &protocol.daemon_id)
-            .await?
-    {
-        return Err(super::tasks::far_error(host, response.unwrap_err()));
-    }
-    if let Ok(task) = response
-        && connection.current(state)
-        && let Err(error) = state
-            .store
-            .cache_source_task(
-                &id,
-                &protocol.daemon_id,
-                &serde_json::to_value(task).unwrap(),
-                true,
-            )
-            .await
-        // A task that moved to this daemon meanwhile has no reference.
-        && state.store.source_task_reference(&id).await?.is_some()
-    {
-        return Err(error.into());
+    match draft.send().await {
+        Ok(task) => draft.acknowledged(state, task).await?,
+        Err(error)
+            if refused(&error)
+                // A task that moved meanwhile stays: the refusal is of its old copy.
+                && state
+                    .store
+                    .remove_source_reservation(&id, &host, &worker_id)
+                    .await? =>
+        {
+            return Err(super::tasks::far_error(&host, error));
+        }
+        Err(_) => {}
     }
     state.notify_scheduler(&id);
     Ok((

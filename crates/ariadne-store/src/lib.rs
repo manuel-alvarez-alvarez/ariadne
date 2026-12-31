@@ -29,6 +29,7 @@ mod installed_agents;
 mod model_prices;
 mod models;
 mod permissions;
+mod plan_documents;
 mod pr_operations;
 mod pull_request_comments;
 mod pull_requests;
@@ -68,6 +69,7 @@ pub use goal_parts::GoalParts;
 pub use goals::NewGoal;
 pub use hosts::StoredHost;
 pub use permissions::NewLearnedPermission;
+pub use plan_documents::{NewPlanRevision, NewPlanTask, PlanApproval, PlanNotice, PlanTaskWork};
 pub use pr_operations::{PrOperationEnd, PrOperationOwner, StartPrOperation, TaskPullRequest};
 pub use pull_request_comments::NewPullRequestComment;
 pub use pull_requests::{NewPullRequest, PullRequestFilter, PullRequestTold};
@@ -76,12 +78,15 @@ pub use repositories::{NewRepository, RepositoryUpdate};
 pub use sessions::{NewSession, RelayInput, RelayOutput, SessionFilter};
 pub use skills::{NewSkill, skill_name_rejection};
 pub use source_tasks::SourceTaskReference;
-pub use task_agents::NewTaskAgent;
+pub use task_agents::{NewTaskAgent, no_skill, skill_seat_refusal};
 pub use task_cleanups::TaskCleanup;
 pub use task_moves::{MoveHere, MoveSnapshot, RevokedTaskCopy, TaskMove};
 pub use task_parts::{TaskListParts, TaskParts};
 pub use tasks::branch_name;
-pub use tasks::{NewTask, TaskFilter, TaskUpdate, agent_column, unstaffed_columns};
+pub use tasks::{
+    NewTask, TaskFilter, TaskUpdate, agent_column, staffable_column, staffed_skills,
+    unstaffed_columns,
+};
 pub use titles::creation_title;
 pub use usage::{AgentUsage, ModelUsage, ReportedCost, SeatUsage, UsageReport};
 pub use workflows::NewWorkflow;

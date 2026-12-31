@@ -10,7 +10,7 @@ use ariadne_core::{Actor, AttentionReason, GoalStatus, TaskStatus, check_transit
 use crate::query::Filtered;
 use crate::task_parts::{IDS, ids_json};
 use crate::{
-    Change, Goal, GoalStep, NewTaskAgent, Result, Store, StoreError, Task, TaskAgent,
+    Change, Goal, GoalStep, NewTaskAgent, Repository, Result, Store, StoreError, Task, TaskAgent,
     TaskTransition, not_found, now,
 };
 
@@ -127,6 +127,62 @@ pub fn unstaffed_columns<'a>(steps: &'a [GoalStep], staffed: &[String]) -> Vec<&
         .collect()
 }
 
+/// The column of `steps` that an agent on `column` works, or why no agent
+/// can be staffed on it.
+pub fn staffable_column<'a>(
+    steps: &'a [GoalStep],
+    column: &str,
+) -> std::result::Result<&'a GoalStep, String> {
+    let step = steps.iter().find(|s| s.id == column).ok_or_else(|| {
+        format!(
+            "the agent names an unknown column {column}; the columns are {}",
+            steps
+                .iter()
+                .map(|s| s.id.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        )
+    })?;
+    match &step.session {
+        Some(owner) => Err(format!(
+            "column {column} runs in the session of column {owner} and takes no agent; \
+             staff column {owner} only"
+        )),
+        None => Ok(step),
+    }
+}
+
+/// The skills that the agent of column `step` loads: the ones it is `named`,
+/// or else the ones of its column. The agent works each column that runs in
+/// its session, so it holds the skills of those columns too, after its own
+/// (030).
+pub fn staffed_skills(
+    steps: &[GoalStep],
+    step: &GoalStep,
+    named: Vec<String>,
+) -> Result<Vec<String>> {
+    let skills_of = |step: &GoalStep| -> Result<Vec<String>> {
+        serde_json::from_str(&step.skills).map_err(|_| {
+            StoreError::Invalid(format!("column {} has an invalid skills list", step.id))
+        })
+    };
+    let mut skills = match named.is_empty() {
+        true => skills_of(step)?,
+        false => named,
+    };
+    for shared in steps
+        .iter()
+        .filter(|s| s.session.as_deref() == Some(step.id.as_str()))
+    {
+        for skill in skills_of(shared)? {
+            if !skills.contains(&skill) {
+                skills.push(skill);
+            }
+        }
+    }
+    Ok(skills)
+}
+
 /// The column whose agent works `step` (030): the column its `session:` key
 /// names, else `step` itself. A step that is no column of `steps` is its own.
 pub fn agent_column<'a>(steps: &'a [GoalStep], step: &'a str) -> &'a str {
@@ -234,52 +290,16 @@ impl Store {
                 )),
             };
         }
-        let skills_of = |step: &GoalStep| -> Result<Vec<String>> {
-            serde_json::from_str(&step.skills).map_err(|_| {
-                StoreError::Invalid(format!("column {} has an invalid skills list", step.id))
-            })
-        };
         let mut staffed = HashSet::new();
         for agent in agents.iter_mut() {
-            let step = steps.iter().find(|s| s.id == agent.step).ok_or_else(|| {
-                StoreError::Invalid(format!(
-                    "the agent names an unknown column {}; the columns are {}",
-                    agent.step,
-                    steps
-                        .iter()
-                        .map(|s| s.id.as_str())
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                ))
-            })?;
-            if let Some(owner) = &step.session {
-                return Err(StoreError::Invalid(format!(
-                    "column {} runs in the session of column {owner} and takes no agent; \
-                     staff column {owner} only",
-                    step.id
-                )));
-            }
+            let step = staffable_column(steps, &agent.step).map_err(StoreError::Invalid)?;
             if !staffed.insert(step.id.clone()) {
                 return Err(StoreError::Invalid(format!(
                     "column {} is staffed twice",
                     step.id
                 )));
             }
-            if agent.skills.is_empty() {
-                agent.skills = skills_of(step)?;
-            }
-            // The agent works each column that runs in its session, so it
-            // holds the skills of those columns too, after its own (030).
-            for shared in steps
-                .iter()
-                .filter(|s| s.session.as_deref() == Some(step.id.as_str()))
-            {
-                for skill in skills_of(shared)? {
-                    if !agent.skills.contains(&skill) {
-                        agent.skills.push(skill);
-                    }
-                }
-            }
+            agent.skills = staffed_skills(steps, step, std::mem::take(&mut agent.skills))?;
         }
         if let Some(status) = status {
             let staffed: Vec<String> = staffed.into_iter().collect();
@@ -603,23 +623,11 @@ impl Store {
     ) -> Result<Task> {
         let goal = self.get_goal(&new.goal_id).await?;
         self.check_workflow_staffing(&goal, &mut new.agents).await?;
-        let repo = self.get_repository(&new.repo_id).await?;
-        if !self
-            .list_goal_repositories(&goal.id)
-            .await?
-            .iter()
-            .any(|r| r.id == repo.id)
-        {
-            return Err(StoreError::Invalid(format!(
-                "repo {} does not belong to goal {}",
-                repo.id, goal.id
-            )));
-        }
+        self.get_repository(&new.repo_id).await?;
+        let repositories = self.list_goal_repositories(&goal.id).await?;
+        Self::check_goal_repository(&goal.id, &repositories, &new.repo_id)?;
 
         let id = new_id();
-        let ts = now();
-        let branch = branch_name(&new.title, &id);
-
         let mut tx = self.w().begin().await?;
         // A linked goal that ended takes no new task: checked in the write
         // transaction, so a goal that ends at the same time cannot let one in.
@@ -636,28 +644,7 @@ impl Store {
                 )));
             }
         }
-        sqlx::query(
-            "INSERT INTO tasks (id, goal_id, repo_id, title, description, status, branch,
-                                created_at, updated_at, host, origin_task_id)
-             VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?)",
-        )
-        .bind(&id)
-        .bind(&goal.id)
-        .bind(&repo.id)
-        .bind(&new.title)
-        .bind(&new.description)
-        .bind(&branch)
-        .bind(&ts)
-        .bind(&ts)
-        .bind(host)
-        .bind(origin_task_id)
-        .execute(&mut *tx)
-        .await?;
-
-        if unplaced {
-            Self::mark_unplaced_in_tx(&mut tx, &id).await?;
-        }
-        Self::staff_agents_in_tx(&mut tx, &id, &new.agents).await?;
+        Self::insert_task_in_tx(&mut tx, &id, &new, host, origin_task_id, unplaced).await?;
 
         if !new.depends_on.is_empty() {
             Self::insert_dependencies(&mut tx, &goal.id, &id, &new.depends_on).await?;
@@ -667,6 +654,56 @@ impl Store {
         let task = self.get_task(&id).await?;
         self.publish(Change::TaskCreated(task.clone()));
         Ok(task)
+    }
+
+    /// Refuse a repository that is not one of the `repositories` of the goal.
+    pub(crate) fn check_goal_repository(
+        goal_id: &str,
+        repositories: &[Repository],
+        repo_id: &str,
+    ) -> Result<()> {
+        if !repositories.iter().any(|repo| repo.id == repo_id) {
+            return Err(StoreError::Invalid(format!(
+                "repo {repo_id} does not belong to goal {goal_id}"
+            )));
+        }
+        Ok(())
+    }
+
+    /// Write a new `pending` task of a goal with its agents. Its dependencies
+    /// are the caller's to write.
+    pub(crate) async fn insert_task_in_tx(
+        tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+        id: &str,
+        new: &NewTask,
+        host: Option<&str>,
+        origin_task_id: Option<&str>,
+        unplaced: bool,
+    ) -> Result<()> {
+        let ts = now();
+        sqlx::query(
+            "INSERT INTO tasks (id, goal_id, repo_id, title, description, status, branch,
+                                created_at, updated_at, host, origin_task_id)
+             VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?)",
+        )
+        .bind(id)
+        .bind(&new.goal_id)
+        .bind(&new.repo_id)
+        .bind(&new.title)
+        .bind(&new.description)
+        .bind(branch_name(&new.title, id))
+        .bind(&ts)
+        .bind(&ts)
+        .bind(host)
+        .bind(origin_task_id)
+        .execute(&mut **tx)
+        .await?;
+
+        if unplaced {
+            Self::mark_unplaced_in_tx(tx, id).await?;
+        }
+        Self::staff_agents_in_tx(tx, id, &new.agents).await?;
+        Ok(())
     }
 
     pub(crate) async fn mark_unplaced_in_tx(

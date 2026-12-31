@@ -4,6 +4,7 @@
 
 use std::str::FromStr;
 
+use ariadne_core::plan_document::{PlanDocumentAuthor, PlanProblem};
 use ariadne_core::{
     AttentionReason, ForgeKind, GoalStatus, PermissionMode, Seat, SessionStatus, TaskStatus,
 };
@@ -113,6 +114,20 @@ impl Skill {
     pub fn seat(&self) -> SkillSeat {
         SkillSeat::of(&self.name)
     }
+}
+
+/// One saved revision of the plan document of a goal (046).
+#[derive(Debug, Clone)]
+pub struct PlanDocument {
+    pub goal_id: String,
+    /// Counts from 1 for each goal.
+    pub revision: i64,
+    pub author: PlanDocumentAuthor,
+    pub text: String,
+    /// What the check of the save found, in the order of the lines.
+    pub problems: Vec<PlanProblem>,
+    /// The revision that the user approved, whichever one this is.
+    pub approved_revision: Option<i64>,
 }
 
 /// Where a skill's work sits: the orchestrator's seat, a task agent's, a

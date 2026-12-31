@@ -6,8 +6,8 @@
 //! change can reach the database unannounced.
 
 use crate::{
-    AgentEvent, AgentSession, Dashboard, Explanation, Goal, LearnedPermission, Repository, Skill,
-    Task, TaskTransition, Workflow,
+    AgentEvent, AgentSession, Dashboard, Explanation, Goal, LearnedPermission, PlanDocument,
+    Repository, Skill, Task, TaskTransition, Workflow,
 };
 
 /// A committed write, carrying the row as it now stands.
@@ -21,6 +21,8 @@ pub enum Change {
     GoalCreated(Goal),
     GoalUpdated(Goal),
     GoalDeleted(String),
+    /// A new revision of a goal's plan document (046).
+    PlanDocumentUpdated(PlanDocument),
     TaskCreated(Task),
     /// Any task write; `transition` is set when it was a status change.
     TaskUpdated {

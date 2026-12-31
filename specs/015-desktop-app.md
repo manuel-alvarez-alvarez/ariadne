@@ -65,6 +65,8 @@ Out: the daemon endpoints themselves (012).
    Rule 149 states the tabs, the count and the actions that a screen adds.
    Each control keeps its accessible name, behavior, URL state and loading
    Skeleton where it has one. Without the shell, screens render controls in place.
+   - A control has no label beside it. A select names what it holds in its own
+     text, such as All ranks, and a toggle is one button with its text inside.
    - Goals shows Group, Tree and the task count in the header.
    - Sessions shows search, Agent, Status, Seat, Directory, Activity, scope
      chips, Clear filters and the count in the header.
@@ -291,7 +293,8 @@ Out: the daemon endpoints themselves (012).
    `<cli> attach <id>`, with `--host <host>` when `host` is set (`null` is the
    local host). It refuses an empty `id` or `host`, or one with a character
    outside `A-Z`, `a-z`, `0-9`, `.`, `_` and `-`, and the error names the bad
-   argument. It passes each argument as one process argument and never builds a
+   argument. An `id` can also have `~`, because the session of a far task has
+   the id `far~TASK~SESSION` (037, rule 105). It passes each argument as one process argument and never builds a
    shell string; on macOS the arguments reach AppleScript as `argv`. The
    user picks the terminal in Settings (rule 7a). With the default,
    Automatic, the OS picks it: macOS runs, through `osascript`,
@@ -775,7 +778,9 @@ Out: the daemon endpoints themselves (012).
 25. A session's view has two tabs over one space: the console, open by
     default, and the agent activity feed. The tab is in the URL (`?tab=`);
     the console's tab is `terminal` on the wire, so an older link still
-    opens it. A tab value that is not one of the two opens the console.
+    opens it. The session of a goal's orchestrator has a third tab, Plan, with
+    the plan document of the goal (046 rules 37 to 44, 55 and 56). A tab value that the
+    session does not have opens the console.
     Leaving the console's tab closes its stream, and coming back opens a
     new one
     (`ui/src/features/sessions/console/composer.test.tsx::holds one open stream for the console shown, and none once it is hidden`).
@@ -1237,7 +1242,7 @@ Out: the daemon endpoints themselves (012).
     tasks are loaded (rule 57b). Rule 145 keeps its review and babysit rows out
     of these counts.
     Rule 141 states the rows and the columns of the board, rule 142 its
-    widths, rule 143 its `Group` control, rule 144 its `Tree` switch and rule
+    widths, rule 143 its `Group` control, rule 144 its `Tree` toggle and rule
     145 its review and babysit rows. The
     groups and the goal lines below are those of `Group` on `Goal`.
     The board shows a state as an icon, not a pill. A task row shows one
@@ -3288,7 +3293,8 @@ content blocks that are not text.
 107b. While the Console tab of a session shows, only the transcript scrolls:
      the pane body does not. The session view clips what it holds, and the
      transcript takes the height that is left. On the Agent activity tab the
-     pane body scrolls as before. A probe of the built app on 2026-11-29, with
+     pane body scrolls as before. The Plan tab fills the pane as the console
+     does (046 rule 44). A probe of the built app on 2026-11-29, with
      the blocked banner and the open facts, at a window 330 pixels high,
      measured the pane body at 170 pixels high with a content height of 220
      pixels before the change (it scrolled), and 170 and 170 after. At 260
@@ -3325,7 +3331,7 @@ content blocks that are not text.
 110. Every tab trigger shows an icon before its word. One tab concept has one
     icon in the whole app, kept in `ui/src/lib/tab-icons.tsx`: Description,
     History, Diff, Tasks, Sessions, Console, Agent activity, Pull requests,
-    Issues, Learned, AI, Write, Preview, and the goals board's Active, All and
+    Issues, Learned, AI, Plan, Write, Preview, and the goals board's Active, All and
     Finished, and the settings dialog's Connection, Display, Updates, Terminal, Webhook
     tunnel and Diagnostics. Sessions is the same icon in the task, goal and pull request
     panes. A tab the sidebar also names has the sidebar's icon: Sessions and
@@ -3862,11 +3868,12 @@ content blocks that are not text.
 134. The AI Gateways models table reads the default decision model from
      `local` when the screen opens (042, rule 28). Each row opens its detail
      by pointer, Enter, Space or its first menu item, **Open**. Once the
-     selection loads, a decision model offers **Set as default**. The row
-     matching both selection fields shows a `default` badge and **Clear
-     default**, even if its model type changes. The default actions
-     write the pair or two nulls to `local`. The desktop updates the selection
-     on `decision_model_updated` (042, rule 30).
+     selection loads, a decision model offers **Set as default** and reads
+     **Not default** (042, rule 25). The row matching both selection fields
+     reads **Default** and offers **Clear default**, even if its model type
+     changes. The header of its gateway has the **Default** pill (042, rule
+     23). The default actions write the pair or two nulls to `local`. The
+     desktop updates the selection on `decision_model_updated` (042, rule 30).
 134a. The same table, by its row menu, selects the coding models of a gateway (042, rules 25a
       and 25b).
 135. A finished compaction with a summary opens it from its line. The line
@@ -3928,9 +3935,6 @@ content blocks that are not text.
       menu offers **Create goal**, which opens the New dialog on the issue (rule 148). Rows already
       shown keep their open menu or dialog opener when another host's read
       completes.
-    - Gateway models scroll sideways with the menu pinned at the right edge.
-      The table of a gateway's models is in the section of the gateway
-      (042, rule 23), which draws the border.
     - The Hosts table folds (rule 52c). A Hosts menu offers Update, Reconnect, Sync
       now, View logs, Edit and Remove where applicable. Saved setups and
       updates offer their Continue action and, for a stopped setup, Discard
@@ -3941,7 +3945,9 @@ content blocks that are not text.
       When a later read fails, it shows the refresh warning of rule 20.
     - The Repositories table folds in the same way (rule 67a). Its menus offer
       Edit and Remove.
-    - Learned permissions and agent models also scroll sideways
+    - The models table of a gateway folds in the same way (042, rule 25c). It
+      is in the section of the gateway (042, rule 23), which draws the border.
+    - Learned permissions and agent models scroll sideways
       with their menus pinned. Learned
       permission menus offer Open and Remove. A pointer click, Enter or Space
       on a learned permission row still opens its detail. The model checkboxes
@@ -4060,9 +4066,11 @@ content blocks that are not text.
      - The narrowest board the app draws is 33.9rem: the window is at least
        900px wide, and a pinned inspector needs a 72rem window and leaves
        48rem beside it.
-143. The `Group` control stands in the goals screen header. It offers `Goal`, `State` and `None`, and starts on `Goal`. Each
-     form shows the same tasks: those that the status filter, the title search
-     and the host selection leave, the tasks of folded goals and sections
+143. The `Group` control stands in the goals screen header. It has no label
+     beside it: its choices say `Group by goal`, `Group by status` and
+     `No group`. This spec calls these forms `Goal`, `State` and `None`. It
+     starts on `Goal`. Each form shows the same tasks: those that the status
+     filter, the title search and the host selection leave, the tasks of folded goals and sections
      included in the count.
      - `Goal` is the list of rule 39: the goal lines, the folds and the order
        of the groups.
@@ -4091,9 +4099,10 @@ content blocks that are not text.
      - With no task to show, `State` and `None` have one muted line that says
        so.
      - The form and each fold are kept in `localStorage`, across a restart.
-144. The `Tree` switch stands after `Group` in the goals screen header. It is off at first, and is kept in `localStorage`, across a
-     restart.
-     - With the switch on, a task stands under a task that it depends on,
+144. The `Tree` toggle stands after `Group` in the goals screen header. It is
+     one button with its text inside, filled while on. It is off at first, and
+     is kept in `localStorage`, across a restart.
+     - With the toggle on, a task stands under a task that it depends on,
        where the two are in the same group of rule 143: one goal, one section,
        or the whole flat list. The other tasks keep the order of their group.
      - A task with more than one dependency in its group stands under the
@@ -4108,7 +4117,7 @@ content blocks that are not text.
        between them, no line is drawn, and the task's mark counts that
        dependency too.
      - A task has a dependency mark: a link icon and the number of its
-       dependencies that the tree does not draw as its parent. With the switch
+       dependencies that the tree does not draw as its parent. With the toggle
        off, that is each dependency. A task with none left has no mark. The
        mark also counts a dependency that is hidden, folded or not loaded.
      - The tooltip of the mark names each counted task by its title. The title
@@ -4380,14 +4389,14 @@ content blocks that are not text.
   `indents a review one level past the fourth, under an original task that stands there`.
 
 - Rule 144, in `ui/src/features/goals/goal-board-tree.test.tsx`:
-  `draws no tree until the switch is on, and counts every dependency of a task`,
+  `draws no tree until the toggle is on, and counts every dependency of a task`,
   `puts a task under the lowest of its dependencies, and counts only the others`,
   `names each counted task in the tooltip of the mark`,
   `reads the title of a dependency that is not loaded when the tooltip opens`,
   `counts a dependency that the board hides, and draws no line to it`,
   `joins only tasks of the same group`,
   `counts the dependency of a task that no line can join to it at the deepest level` and
-  `keeps the switch on after a restart`;
+  `keeps the toggle on after a restart`;
   the order, in `ui/src/features/goals/task-tree.test.ts`:
   `puts a task under its dependency, and keeps the order of the list among the rest`,
   `puts a task with two dependencies under the lower one of the list`,
@@ -4403,7 +4412,7 @@ content blocks that are not text.
   `indents four levels at most, and keeps each row whole on the narrowest board`.
 
 - Rule 143, in `ui/src/features/goals/goal-board-group.test.tsx`:
-  `groups by goal at first, and offers Goal, State and None`,
+  `groups by goal at first, and says each form in full with no label beside it`,
   `shows the same tasks as one flat list under None, in three bands, each by newest activity`,
   `sorts by the activity of a task's session where that is newer than the task`,
   `shows four sections under State, each with its name, its count and its tasks by newest activity`,
@@ -4486,7 +4495,7 @@ content blocks that are not text.
   `ui/src/features/permissions/learned-tab.test.tsx::opens a learned permission from the first item of its row menu`,
   `ui/src/features/repositories/repositories-page.test.tsx::opens the edit dialog on the repository of the row it was clicked in`,
   `ui/src/features/repositories/repositories-table.browser.test.tsx::folds each repository row at the narrowest window, in the light theme, with a word before each pill and nothing scrolled or cut`,
-  `ui/src/features/ai-gateways/ai-gateways-page.browser.test.tsx::pins the menu of a model while the models of its gateway scroll in their section`,
+  `ui/src/features/ai-gateways/ai-gateways-page.browser.test.tsx::folds each model row at %s pixels in the %s theme, with a word before each pill and nothing scrolled or cut`,
   `ui/src/features/forge/forge-tables.browser.test.tsx::draws both tables in one type scale, one inset and one title style`,
   `::folds each request row at the narrowest Forge width, in the light theme, with nothing scrolled or cut`,
   `::folds each issue row at the narrowest Forge width, in the light theme, with nothing scrolled or cut`,
@@ -4518,7 +4527,9 @@ content blocks that are not text.
 
 - Rule 134: `ai-gateways-page.test.tsx::sets and clears the default from the decision model row`,
   `::can clear a stored default when its model stops being a decision model`,
-  and `::updates the matching gateway row when decision_model_updated arrives`.
+  `::shows one Ariadne use pill for each selection of the row menu, with %s`,
+  `::shows the Default pill in the header of the gateway that holds the default, folded or not`
+  and `::updates the matching row and header when decision_model_updated arrives`.
 
 - Rule 133, the start and the running state:
   `ui/src/features/tasks/walkthrough.test.tsx::starts no explanation of a task until a model is picked, then shows it running`,
@@ -5601,6 +5612,8 @@ content blocks that are not text.
   header, and the Learned filter and its Skeleton show only on Learned
   (`ui/src/features/agents/agents-page.test.tsx::places Add agent, Refresh and the shown tab's model filters in the header`,
   `ui/src/features/permissions/permissions-page.test.tsx::places the loading repository filter and its select in the header only on Learned`).
+- The model filters say what they hold in the filter itself, with no label
+  (`ui/src/features/models/model-table.test.tsx::says what each filter holds in the filter itself, with no label beside it`).
 - Skills and Workflows place their named pickers and loading Skeletons in the
   header. A pick still selects the document in the URL and opens its editor
   (`ui/src/features/skills/skills-page.test.tsx::places the Skill picker and its loading skeleton in the header`,
@@ -5800,7 +5813,9 @@ content blocks that are not text.
   (`ui/src-tauri/src/console.rs::tests::registers_open_console_with_id_and_host`);
   it refuses an `id` or `host` outside the allowed characters and names the
   argument
-  (`::refuses_an_id_or_host_outside_the_allowed_characters`); it builds
+  (`::refuses_an_id_or_host_outside_the_allowed_characters`); it accepts the
+  session id of a far task
+  (`::accepts_the_session_id_of_a_task_on_another_host`); it builds
   `<cli> attach <id>` with `--host <host>` only when set
   (`::builds_attach_with_the_host_only_when_set`); it keeps each argument whole
   on every OS (`::keeps_each_argument_whole_on_every_os`); it picks the

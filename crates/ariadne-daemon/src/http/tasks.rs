@@ -39,18 +39,22 @@ pub(super) fn models_of(agents: &[AgentAssignment]) -> Vec<String> {
     agents.iter().map(|agent| agent.model.clone()).collect()
 }
 
-/// Refuse a far task that its host cannot run (037): a host that is unknown
-/// or not `ready`, a repository that the host lacks, or a model of `wanted`
-/// that the host's `GET /v1/models` does not list. Where `staffed`, a model
-/// that the host turned off is refused too: the orchestrator staffs the
-/// task, or the daemon places it.
-pub(super) async fn check_host(
+/// A far host that a task can run on (037): it is `ready` and it holds the
+/// repository of the task.
+pub(super) struct FarHost {
+    name: String,
+    pub(super) client: ariadne_client::Client,
+    /// The models the host lists.
+    models: Vec<ariadne_api::models::ModelDto>,
+}
+
+/// The host that a far task of `repo` names. Refused where it is unknown or
+/// not `ready`, or where it lacks the repository.
+pub(super) async fn far_host(
     state: &AppState,
     host: &str,
     repo: &ariadne_store::Repository,
-    wanted: &[String],
-    staffed: bool,
-) -> ApiResult<()> {
+) -> ApiResult<FarHost> {
     let Some(dto) = state.hosts.list().into_iter().find(|h| h.name == host) else {
         return Err(ApiError::bad_request(format!(
             "unknown host {host}; `GET /v1/hosts` lists the hosts"
@@ -86,26 +90,53 @@ pub(super) async fn check_host(
     if !paired.contains_key(&repo.id) {
         return Err(ApiError::conflict(crate::far::lacks_repository(host, repo)));
     }
-    let models: Vec<ariadne_api::models::ModelDto> =
-        client.get_json("/v1/models").await.map_err(unanswered)?;
-    for asked in wanted {
-        match models.iter().find(|model| &model.id == asked) {
-            None => {
-                return Err(ApiError::bad_request(format!(
-                    "host {host} does not list the model {asked}; staff the task on a model of \
-                     `GET /v1/models` on that host"
-                )));
-            }
+    let models = client.get_json("/v1/models").await.map_err(unanswered)?;
+    Ok(FarHost {
+        name: host.to_string(),
+        client,
+        models,
+    })
+}
+
+impl FarHost {
+    /// The entry of `asked` in the `GET /v1/models` of the host. Refused where
+    /// the host does not list it. Where `staffed`, a model that the host
+    /// turned off is refused too: the orchestrator staffs the task, or the
+    /// daemon places it.
+    pub(super) fn model(
+        &self,
+        asked: &str,
+        staffed: bool,
+    ) -> ApiResult<&ariadne_api::models::ModelDto> {
+        let host = &self.name;
+        match self.models.iter().find(|model| model.id == asked) {
+            None => Err(ApiError::bad_request(format!(
+                "host {host} does not list the model {asked}; staff the task on a model of \
+                 `GET /v1/models` on that host"
+            ))),
             // A model the host turned off is the user's choice alone (011
             // rule 19): automatic staffing applies the host's switch.
-            Some(model) if staffed && !model.enabled => {
-                return Err(ApiError::bad_request(format!(
-                    "host {host} has the model {asked} turned off; staff the task on a model that \
-                     is on there, or turn it back on first"
-                )));
-            }
-            Some(_) => {}
+            Some(model) if staffed && !model.enabled => Err(ApiError::bad_request(format!(
+                "host {host} has the model {asked} turned off; staff the task on a model that \
+                 is on there, or turn it back on first"
+            ))),
+            Some(model) => Ok(model),
         }
+    }
+}
+
+/// Refuse a far task that its host cannot run (037): what [`far_host`]
+/// refuses, or a model of `wanted` that [`FarHost::model`] refuses.
+pub(super) async fn check_host(
+    state: &AppState,
+    host: &str,
+    repo: &ariadne_store::Repository,
+    wanted: &[String],
+    staffed: bool,
+) -> ApiResult<()> {
+    let far = far_host(state, host, repo).await?;
+    for asked in wanted {
+        far.model(asked, staffed)?;
     }
     Ok(())
 }
@@ -264,13 +295,60 @@ pub(super) async fn create(
              linked goal runs on this daemon",
         ));
     }
+    let manual = ctx.actor == Actor::User;
+    let origin = req.origin_task_id.clone();
+    let (new, unplaced) = match prepare(&state, &goal, req, manual).await? {
+        PreparedTask::Worker(draft) => {
+            return super::source_tasks::create_draft(&state, *draft).await;
+        }
+        PreparedTask::Here { task, unplaced } => (task, unplaced),
+    };
+    let (task, created) = match &origin {
+        // The task the goal holds for the origin task answers a repeated
+        // create, so a lost answer makes no second task (037).
+        Some(origin) => state.store.create_linked_task(new, origin).await?,
+        None if unplaced => (state.store.create_unplaced_task(new).await?, true),
+        None => (state.store.create_task(new).await?, true),
+    };
+    // The answer is the task as it was made: the wake can give it a host.
+    let dto = task_dto_of(&state.store, task).await?;
+    if created && (unplaced || goal.origin_goal_id.is_some()) {
+        state.notify_scheduler(&dto.id);
+    }
+    let status = if created {
+        StatusCode::CREATED
+    } else {
+        StatusCode::OK
+    };
+    Ok((status, Json(dto)))
+}
+
+/// A task of a goal that passed every check of its creation, before it is
+/// written.
+pub(super) enum PreparedTask {
+    /// This daemon holds it. Where `unplaced`, the daemon chooses its host
+    /// when it can start.
+    Here { task: NewTask, unplaced: bool },
+    /// The worker of its host holds it.
+    Worker(Box<super::source_tasks::Draft>),
+}
+
+/// Check a task creation in `goal`, and make what it writes. `manual` where
+/// the user staffs the task, not the orchestrator.
+pub(super) async fn prepare(
+    state: &AppState,
+    goal: &Goal,
+    req: CreateTaskRequest,
+    manual: bool,
+) -> ApiResult<PreparedTask> {
     check_staffing_shape(&req.agents, true)?;
     let repos = state.store.list_goal_repositories(&goal.id).await?;
     let repo_id = match &req.repo_id {
         Some(id) => {
             if !repos.iter().any(|r| &r.id == id) {
                 return Err(ApiError::bad_request(format!(
-                    "repo {id} does not belong to goal {goal_id}"
+                    "repo {id} does not belong to goal {}",
+                    goal.id
                 )));
             }
             id.clone()
@@ -291,25 +369,17 @@ pub(super) async fn create(
         Some(ariadne_api::tasks::LOCAL_HOST) => None,
         Some(host) => {
             let repo = state.store.get_repository(&repo_id).await?;
-            check_host(
-                &state,
-                host,
-                &repo,
-                &models_of(&req.agents),
-                ctx.actor != Actor::User,
-            )
-            .await?;
+            check_host(state, host, &repo, &models_of(&req.agents), !manual).await?;
             Some(host.to_string())
         }
         None => None,
     };
-    let manual = ctx.actor == Actor::User;
     let agents = match &host {
         Some(_) => far_agents(&req.agents)?,
         None if unplaced => {
-            unplaced_agents(&state, &repo_id, &req.agents, false, None, manual).await?
+            unplaced_agents(state, &repo_id, &req.agents, false, None, manual).await?
         }
-        None => resolve_agents(&state, &req.agents, manual).await?,
+        None => resolve_agents(state, &req.agents, manual).await?,
     };
 
     if let Some(host) = &host {
@@ -323,36 +393,21 @@ pub(super) async fn create(
                 .map(super::convert::step_dto)
                 .collect::<Result<Vec<_>, _>>()?,
         };
-        return super::source_tasks::create(&state, Some(&goal), workflow, &repo_id, host, req)
-            .await;
+        let draft =
+            super::source_tasks::draft(state, Some(goal), workflow, &repo_id, host, req).await?;
+        return Ok(PreparedTask::Worker(Box::new(draft)));
     }
-    let new = NewTask {
-        goal_id: goal.id,
-        repo_id,
-        title: req.title,
-        description: req.description,
-        agents,
-        depends_on: req.depends_on,
-    };
-    let (task, created) = match (&host, &req.origin_task_id) {
-        (Some(host), _) => (state.store.create_far_task(new, host).await?, true),
-        // The task the goal holds for the origin task answers a repeated
-        // create, so a lost answer makes no second task (037).
-        (None, Some(origin)) => state.store.create_linked_task(new, origin).await?,
-        (None, None) if unplaced => (state.store.create_unplaced_task(new).await?, true),
-        (None, None) => (state.store.create_task(new).await?, true),
-    };
-    // The answer is the task as it was made: the wake can give it a host.
-    let dto = task_dto_of(&state.store, task).await?;
-    if created && (unplaced || goal.origin_goal_id.is_some()) {
-        state.notify_scheduler(&dto.id);
-    }
-    let status = if created {
-        StatusCode::CREATED
-    } else {
-        StatusCode::OK
-    };
-    Ok((status, Json(dto)))
+    Ok(PreparedTask::Here {
+        task: NewTask {
+            goal_id: goal.id.clone(),
+            repo_id,
+            title: req.title,
+            description: req.description,
+            agents,
+            depends_on: req.depends_on,
+        },
+        unplaced,
+    })
 }
 
 /// Set a provisional standalone task's title as its own agent.

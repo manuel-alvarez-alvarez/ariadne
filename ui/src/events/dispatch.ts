@@ -35,6 +35,7 @@ import type { Query, QueryClient } from "@tanstack/react-query"
 import {
   type AcpAgentDto,
   cacheExplanation,
+  cachePlanDocument,
   type DomainEvent,
   type GoalDto,
   type Host,
@@ -115,6 +116,10 @@ export function dispatchDomainEvent(
       void queryClient.invalidateQueries({ queryKey: qk.sessions.all(host) })
       // A deleted goal can take a recovery item's affected task with it.
       void queryClient.invalidateQueries({ queryKey: qk.attention.lists(host) })
+      break
+    }
+    case "plan_document_updated": {
+      cachePlanDocument(queryClient, host, event.data)
       break
     }
     case "task_created": {

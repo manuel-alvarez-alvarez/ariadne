@@ -60,6 +60,8 @@ mod metrics;
 mod model_ranking;
 mod models;
 mod pins;
+mod plan_approval;
+mod plan_documents;
 mod plan_finalize;
 mod plan_mode;
 mod portable_config;

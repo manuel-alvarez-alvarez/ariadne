@@ -17,6 +17,7 @@ use crate::events::AgentEventSummaryDto;
 use crate::goals::GoalDto;
 use crate::hosts::HostDto;
 use crate::permissions::{AiPermissionsStatusDto, LearnedPermissionDto};
+use crate::plan_documents::PlanDocumentDto;
 use crate::repositories::RepositoryDto;
 use crate::sessions::SessionDto;
 use crate::skills::SkillDto;
@@ -107,6 +108,8 @@ pub enum DomainEvent {
     GoalUpdated(GoalDto),
     /// A terminal goal was deleted, its tasks with it.
     GoalDeleted(DeletedDto),
+    /// A new revision of a goal's plan document was saved (046).
+    PlanDocumentUpdated(PlanDocumentDto),
     TaskCreated(TaskDto),
     /// Covers status transitions, edits, stall flags and worktree changes.
     TaskUpdated(TaskUpdatedDto),
@@ -184,6 +187,7 @@ impl DomainEvent {
             Self::GoalCreated(_) => "goal_created",
             Self::GoalUpdated(_) => "goal_updated",
             Self::GoalDeleted(_) => "goal_deleted",
+            Self::PlanDocumentUpdated(_) => "plan_document_updated",
             Self::TaskCreated(_) => "task_created",
             Self::TaskUpdated(_) => "task_updated",
             Self::TaskBranchUpdated(_) => "task_branch_updated",
@@ -235,6 +239,7 @@ impl DomainEvent {
             Self::AttentionChanged(p) => p.clone(),
             Self::GoalCreated(g) | Self::GoalUpdated(g) => json(g),
             Self::GoalDeleted(d) => json(d),
+            Self::PlanDocumentUpdated(p) => json(p),
             Self::TaskCreated(t) => json(t),
             Self::TaskUpdated(t) => json(t),
             Self::TaskBranchUpdated(b) => json(b),

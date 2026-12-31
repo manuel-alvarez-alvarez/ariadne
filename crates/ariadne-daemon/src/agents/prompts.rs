@@ -17,7 +17,7 @@ use std::path::Path;
 
 use ariadne_core::{PromptKind, Seat};
 use ariadne_store::defaults::{default_prompt_text, default_system_prompt, skill_supplement};
-use ariadne_store::{Goal, GoalStep, PullRequest, Repository, Skill, Task};
+use ariadne_store::{Goal, GoalStep, PlanNotice, PullRequest, Repository, Skill, Task};
 
 /// The template `kind` is rendered from: the built-in text of that kind,
 /// which every launch and every resume reads straight from the code.
@@ -319,6 +319,23 @@ pub(crate) fn dropped_post_notice(reason: &str, body: &str) -> String {
         "Your post to `orchestrator` did not reach it. {reason}\n\n{}\n\n\
          Do not answer this notice.",
         fence(body)
+    )
+}
+
+/// What the orchestrator is told when the user approved the plan document
+/// (046): each task that the approval created, by its key and its id.
+pub(crate) fn plan_started_notice(notice: &PlanNotice) -> String {
+    let tasks: Vec<String> = notice
+        .tasks
+        .iter()
+        .map(|task| format!("- `{}`: task `{}`", task.key, task.id))
+        .collect();
+    format!(
+        "The user approved revision {} of the plan document. The plan started. The goal is \
+         active, and Ariadne created these tasks:\n\n{}\n\nDo not create them again. The plan \
+         document takes no more saves.",
+        notice.revision,
+        tasks.join("\n")
     )
 }
 

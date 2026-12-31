@@ -1,7 +1,7 @@
 ---
 id: http-api-events-and-usage
 status: current
-updated: 2026-12-30
+updated: 2026-12-31
 areas: [api, daemon, store]
 commits: [d94042f4, 481a405d, 224370f4, a69b953f, 1b09ac10]
 tests:
@@ -604,6 +604,14 @@ They have no goal or task routing scope. See [042](042-ai-gateways.md) for the r
 
 The daemon publishes it on the start and on the end of an explanation, and where a start answers a kept one (044 rule 23). An event of a task has the scope of the task and its goal.
 An event of a pull request has no such scope. See [044](044-explanations.md) for the routes, the shapes and the tests.
+
+## Plan document events (046)
+
+| Event | Payload |
+| --- | --- |
+| `plan_document_updated` | The complete `PlanDocumentDto` of the revision that was saved or approved. |
+
+It has the scope of its goal. See [046](046-plan-documents.md) for the routes, the shape and the tests.
 
 ## Issue events (028)
 

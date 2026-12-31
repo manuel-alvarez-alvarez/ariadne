@@ -9,7 +9,7 @@ use ariadne_api::goals::{
     CompleteGoalRequest, CreateGoalRequest, FinalizePlanRequest, GoalDto, SetTitleRequest,
 };
 use ariadne_core::GoalStatus;
-use ariadne_store::{Goal, NewGoal, SessionFilter, TaskFilter};
+use ariadne_store::{Goal, NewGoal, SessionFilter, Task, TaskFilter};
 
 use super::AppState;
 use super::caller::call_ctx;
@@ -252,6 +252,24 @@ pub(super) async fn delete(
     Ok(StatusCode::NO_CONTENT)
 }
 
+/// Refuse the start of a goal where a column of one of its `tasks` has no
+/// agent.
+pub(super) async fn check_staffed(state: &AppState, tasks: &[Task]) -> ApiResult<()> {
+    for task in tasks {
+        let unstaffed = state.store.unstaffed_columns(task).await?;
+        if !unstaffed.is_empty() {
+            return Err(ApiError::conflict(format!(
+                "cannot finalize the plan: task {} \"{}\" has no agent on column {}; staff it \
+                 with update_task",
+                task.id,
+                task.title,
+                unstaffed.join(", ")
+            )));
+        }
+    }
+    Ok(())
+}
+
 /// Finalize the plan: goal moves planning -> active and its tasks start. The
 /// orchestrator's call alone, and there is nothing left for the user to
 /// approve. A task with a column nobody staffs is refused by the column's
@@ -290,18 +308,7 @@ pub(super) async fn finalize(
     if tasks.is_empty() {
         return Err(ApiError::conflict("cannot finalize a plan with no tasks"));
     }
-    for task in &tasks {
-        let unstaffed = state.store.unstaffed_columns(task).await?;
-        if !unstaffed.is_empty() {
-            return Err(ApiError::conflict(format!(
-                "cannot finalize the plan: task {} \"{}\" has no agent on column {}; staff it \
-                 with update_task",
-                task.id,
-                task.title,
-                unstaffed.join(", ")
-            )));
-        }
-    }
+    check_staffed(&state, &tasks).await?;
     let goal = state.store.set_goal_status(&id, GoalStatus::Active).await?;
     // Planning is over, and so is the plan mode the orchestrator planned in
     // (021 rule 22).

@@ -894,6 +894,7 @@ picker, the Hosts screen and one stream per host — is spec
      The source requires the source-dependency-controls-v1 capability before reserving a stable task ID.
      Incompatible workers receive an explicit upgrade instruction. No legacy fallback creates duplicate records.
      The source reserves its reference and creation request before the first worker write.
+     The approval of a plan document records the draft in that place (046, rule 51).
      A lost response replays the same ID and request. Acknowledgment removes the creation request.
      The worker owns the task and staffing. The source creates no task or staffing rows.
      The source retains a disposable worker snapshot and source dependency and control records.
