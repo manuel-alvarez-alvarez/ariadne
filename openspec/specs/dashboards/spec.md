@@ -147,6 +147,10 @@ panels.
 - **WHEN** the shipped document passes through the Perses layout converter
 - **THEN** its layouts refer to its named panels
 
+#### Scenario: Variables of the document
+- **WHEN** the shipped document is read
+- **THEN** it names only declared or built-in variables
+
 ### Requirement: Plugins of the shipped document
 The shipped `default` document SHALL use installed Prometheus, Loki and panel
 plugins.
@@ -436,6 +440,10 @@ The font SHALL be Geist, from the package's own bundle.
 - **WHEN** the renderer loads
 - **THEN** Geist comes from the package's own bundle
 
+#### Scenario: Variants with a family
+- **WHEN** the theme is built
+- **THEN** Geist is set on the root and on each variant that carries a family
+
 ### Requirement: Colours of the chart series
 The chart series colours SHALL stay the default Perses palette.
 
@@ -479,6 +487,21 @@ recorded one time only ([[telemetry#3g]], [[telemetry-query-apis#11]]).
 #### Scenario: A single spend
 - **WHEN** a model recorded a cost one time only
 - **THEN** both panels give that charge itself
+
+#### Scenario: A spend at the edges of the window
+- **GIVEN** a cost recorded one time
+- **WHEN** the panels read it just after its export, or at the last instant of the
+  window
+- **THEN** both panels give that charge itself
+
+#### Scenario: A rolled-up hour across a restart
+- **GIVEN** the charges of an hour past the raw retention
+- **WHEN** the daemon restarts
+- **THEN** both panels keep those charges
+
+#### Scenario: Consecutive hours
+- **WHEN** both panels read consecutive hours from raw samples and rollups
+- **THEN** each hour keeps its own charge
 
 ### Requirement: Global totals on all hosts
 On all hosts ([[hosts]]), the Now panels, the Activity and spend panels, Agent
@@ -527,6 +550,10 @@ window `(start, end]` for each period, evaluated at its end.
 - **WHEN** a query marked for calendar periods runs
 - **THEN** the daemon is asked one window for each period of that width
 
+#### Scenario: A query with no mark
+- **WHEN** a query has no calendar mark
+- **THEN** it runs as the plain query
+
 ### Requirement: Width shorter than a quarter hour
 A width shorter than a quarter hour SHALL get the plain range query, with no
 calendar bars.
@@ -567,12 +594,21 @@ period.
 - **WHEN** a calendar bar is around a day of 23 or 25 hours
 - **THEN** its time is the start of its period
 
+#### Scenario: A series with no calendar periods
+- **WHEN** a chart draws a series that asks for no calendar periods
+- **THEN** its samples stay on the grid of Perses
+
 ### Requirement: Tooltip of a stacked bar
 The tooltip of a stacked bar SHALL give that date and time.
 
 #### Scenario: A tooltip
 - **WHEN** a stacked calendar bar is under the pointer
 - **THEN** the tooltip gives the date and time of the start of its period
+- **AND** its series and its value
+
+#### Scenario: A bar chart with no calendar periods
+- **WHEN** a bar chart asks for no calendar periods
+- **THEN** its tooltip stays the one of Perses
 
 ### Requirement: Bars across a clock change
 When the clock changes, a day or six hours SHALL be one bar of its real length,
