@@ -55,7 +55,7 @@ import { GoalSessions, GoalSessionView } from "./goal-sessions"
 import { GoalTasks } from "./goal-tasks"
 import { PlanningGuide } from "./planning-guide"
 import { goalQueryOptions } from "./queries"
-import { GOAL_STATUS_META, isTerminalGoalStatus } from "./status"
+import { GOAL_STATUS_META } from "./status"
 
 // Description leads the strip — it is what the goal *is* — but the panel opens
 // on the tasks, which is what the goal comes down to, whatever its status.
@@ -111,7 +111,8 @@ export function GoalPanel({
           goal={goal.data}
           error={error}
           onRetry={() => void goal.refetch()}
-          onSelectSession={selectSession}
+          onSelectSession={(id) => selectSession(id)}
+          onOpenPlan={(id) => selectSession(id, "plan")}
           onDeleted={onClose}
         />
       ) : (
@@ -149,6 +150,7 @@ function GoalView({
   error,
   onRetry,
   onSelectSession,
+  onOpenPlan,
   onDeleted,
 }: {
   host: Host
@@ -158,6 +160,8 @@ function GoalView({
   onRetry: () => void
   /** Opens a session over the whole panel; owned by {@link GoalPanel}. */
   onSelectSession: (sessionId: string) => void
+  /** Opens the orchestrator's session the same way, on its plan document. */
+  onOpenPlan: (sessionId: string) => void
   /** Closes the panel once the goal it is showing has been deleted. */
   onDeleted: () => void
 }) {
@@ -179,11 +183,10 @@ function GoalView({
     setSearch(params, { replace: true })
   }
 
-  // The daemon takes a task in any goal state, but only a live goal does
-  // anything with one: while planning it joins the plan, while active the
-  // scheduler picks it up once its dependencies merge. On a terminal goal it
-  // would only ever sit in pending, so the button goes away with the goal.
-  const canCreateTask = !isTerminalGoalStatus(goal.status)
+  // Only an active goal takes a task. In planning the plan document holds the
+  // tasks, and the daemon refuses one from here. On a terminal goal a task
+  // would only ever sit in pending.
+  const canCreateTask = goal.status === "active"
   const showHost = usePanelShowsHost()
 
   return (
@@ -241,7 +244,7 @@ function GoalView({
             host={host}
             goal={goal}
             onOpenConversation={onSelectSession}
-            onNewTask={canCreateTask ? () => setNewTaskOpen(true) : undefined}
+            onOpenPlan={onOpenPlan}
           />
         ) : null}
 

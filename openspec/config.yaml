@@ -1,0 +1,54 @@
+schema: spec-driven
+
+# OpenSpec puts the context in the prompt of every artifact, and the rules in
+# the prompt of the artifact that they name. The text comes from the OpenSpec
+# docs: docs/concepts.md and docs/writing-specs.md, and the spec-driven schema.
+context: |
+  A spec in openspec/specs/<capability>/spec.md is a behavior contract. It says
+  what the system does now, in terms that anyone can check, and not how it is
+  built. It needs a `## Purpose` section and a `## Requirements` section.
+
+  Use the full vocabulary and syntax of OpenSpec. Simplified Technical English
+  does not apply to a spec or to an artifact of a change, also where your other
+  instructions ask for it in all text.
+
+  Run the CLI as `scripts/openspec.sh`, which holds the pinned version. Check
+  the tree with `scripts/openspec.sh validate --all --strict`.
+
+rules:
+  proposal:
+    - Give the change one intent that one sentence can say. Split a change that needs more.
+    - Say why the change is needed, and why now, in the Why section.
+    - List each change in the What Changes section, and mark a breaking change with **BREAKING**.
+    - Say what is in scope and what is out of scope.
+    - Read the existing specs first, and use the exact path of a capability that exists.
+    - Name a new capability in kebab case for a durable behavior of the system, not for the work of the change.
+    - Leave implementation details to design.md.
+    - Set `skip_specs` to true in .openspec.yaml only when no behavior changes.
+  specs:
+    - Give each requirement one behavior that a person outside the code can observe. Split a requirement with "and also" clauses.
+    - Write a requirement as `### Requirement:` and its name, then its text, then its scenarios.
+    - Put SHALL or MUST in the text of each requirement, for a hard requirement. Use SHOULD for a strong recommendation with room for a justified exception, and MAY for what is optional.
+    - Keep the text of a new requirement to 500 characters or fewer. Move examples and edge cases into scenarios.
+    - Under MODIFIED, keep the whole text of an existing requirement, also when it has more than 500 characters. Do not split, trim or rewrite it only for its length. Split it only when the user asks, in a change for that purpose.
+    - Leave out internal class and function names, library choices and implementation steps.
+    - Give each requirement one scenario or more, as `#### Scenario:` and a name that names the case.
+    - Write the steps of a scenario with GIVEN, WHEN, THEN and AND, in plain or bold text. Each scenario has a GIVEN or a WHEN, and a THEN.
+    - Make a scenario a specific situation with a specific outcome that a test can check. Do not say the requirement again in other words.
+    - Cover the edge cases and the errors that matter, and not only the normal case.
+    - Use `## ADDED Requirements` for new behavior, `## MODIFIED Requirements` for changed behavior, `## REMOVED Requirements` for behavior that goes away, and `## RENAMED Requirements` for a new name alone.
+    - Under MODIFIED, copy the whole requirement with all its scenarios, and then edit it. The archive replaces the whole block.
+    - Under REMOVED, give the reason and the migration.
+    - Start the delta of a new capability with a `## Purpose` of 50 characters or more. Leave it out of the delta of an existing capability.
+  design:
+    - Write a design only for a change that crosses modules, adds a dependency, changes the data model, has a security, performance or migration risk, or needs a technical decision before the code.
+    - Say how to build the change, and refer to the proposal and the specs for the why and the what.
+    - Give each decision its reason and the alternatives that you considered.
+    - Give each risk its mitigation.
+    - Resolve each open question that would change the specs, the approach or the tasks before you write the tasks.
+  tasks:
+    - Group the tasks under numbered headings, in the order of their dependencies.
+    - Write each task as a checkbox with a number, such as `- [ ] 1.1`.
+    - Make each task small enough for one session.
+    - Say in each task how to verify it, with a test, a command or an observable result.
+    - Put the tests and the documentation of a group in that group, and not in a last group.

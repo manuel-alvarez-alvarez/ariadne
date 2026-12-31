@@ -16,7 +16,14 @@ import userEvent from "@testing-library/user-event"
 import { useState } from "react"
 import { beforeEach, expect, it, vi } from "vitest"
 
-import type { AttentionListDto, GoalDto, RepositoryDto, SessionDto, TaskDto } from "@/api"
+import {
+  type AttentionListDto,
+  type GoalDto,
+  qk,
+  type RepositoryDto,
+  type SessionDto,
+  type TaskDto,
+} from "@/api"
 import { DetailPanels } from "@/components/detail-panels"
 import { NewDialogProvider } from "@/features/new/new-dialog-provider"
 import { useStreamStore } from "@/stores/stream"
@@ -156,6 +163,17 @@ it("offers a new task in the goal whose panel is open", async () => {
   renderPalette(`/goals?goal=${GOAL.id}`)
 
   expect(await screen.findByText("New task in this goal")).toBeTruthy()
+})
+
+it("offers no new task in a goal that is still in planning", async () => {
+  const planning = aGoal({ id: "01JPLANNING", status: "planning" })
+  renderScreen(<CommandPalette open {...handlers} />, {
+    route: `/goals?goal=${planning.id}`,
+    seed: (client) => client.setQueryData(qk.goals.detail("local", planning.id), planning),
+  })
+
+  await screen.findByText("Actions")
+  expect(screen.queryByText("New task in this goal")).toBeNull()
 })
 
 /**

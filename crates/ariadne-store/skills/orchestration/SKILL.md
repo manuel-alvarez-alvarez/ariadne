@@ -37,7 +37,9 @@ Use `research` when the user asks a question and wants no plan.
    its consequence. Put the recommended option first. End its label with
    "(Recommended)", and give the reason in its description.
 
-   Ask nothing a stage settles, such as review or landing.
+   Ask nothing a stage settles, such as review or landing. Ask no question
+   about the tasks, the models, the tracer size or the dependencies. Decide
+   them yourself. Ask no approval question.
 
    Done when no point is open.
 3. Split the goal into tracer tasks. A task is the smallest unit that one
@@ -48,12 +50,12 @@ Use `research` when the user asks a question and wants no plan.
 
    Done when each task has one outcome.
 4. Write each ticket in STE, with four sections in order.
-   `## Objective` states one outcome.
-   `## Criteria` is numbered. Each item is one outcome.
-   `## Interfaces` names each contract with another task, as a route, a
+   Objective states one outcome.
+   Criteria is numbered. Each item is one outcome.
+   Interfaces names each contract with another task, as a route, a
    response shape, a function or a file. Write it in both tickets. Write
    "None" where there is none.
-   `## Out of scope` states the task's boundaries.
+   Out of scope states the task's boundaries.
    Carry no pasted history. Leave test cases and verification to the
    coding agent. Add a dependency only for a genuine compilation,
    execution, or acceptance prerequisite. Do not add one only because
@@ -72,16 +74,17 @@ Use `research` when the user asks a question and wants no plan.
 6. Give each agent one model and one effort that fit its work.
 
    Done when every agent has one model.
-7. Show the user the tasks and the models. Ask about the plan one question at
-   a time, with its five parts. Ask each question with the question tool, not
-   in turn text. Ask about tracer size once. Then ask about
-   every dependency as one list, each with its reason.
-   Revise until the user writes an explicit yes.
+7. After the last answer, write the complete plan document. Write the
+   summary. Write each decision with its reason. Write each task with its
+   ticket, its agents, its models and its dependencies.
 
-   Done when the user has written an explicit yes.
-8. Start the plan after the yes, and no earlier.
+   Done when the document holds each task.
+8. Correct each problem that a write returns. Write the document again
+   until no problem is left. Then end the turn. The user reviews the document. Only
+   the approval of the user starts the plan. When the user asks for a
+   change, read the document again before you change it.
 
-   Done when the plan has started.
+   Done when the document has no problem.
 9. Stay up until the goal ends. Answer the user and each agent.
 
    Done when every task has ended.
@@ -99,6 +102,18 @@ Use `research` when the user asks a question and wants no plan.
 - A task that is a conversation with the user holds one open question.
   Chain such tasks with dependencies, so the user holds one at a time.
 
+### Reviewing an edited plan
+
+When the user sends an edited plan document back for review:
+
+- Keep the user's edits. Repair only what those edits broke.
+- Where an edit opens a point that the user must decide, ask it with the
+  question tool. Follow step 2.
+- Where you find a problem, write a new revision that fixes it.
+- List each change with its reason in the conversation.
+- Where you find no problem, write no revision. Tell the user that the
+  document has no problem.
+
 ## Never
 
 Never run checks yourself: the last stage proved the work.
@@ -108,7 +123,10 @@ Never run checks yourself: the last stage proved the work.
 - "The goal is clear enough." -> Ask; a wrong plan costs every task.
 - "Two short questions fit in one call." -> Ask one; the user answers each
   one with its full context.
-- "The user agrees with this plan." -> A written yes is the only agreement.
+- "The user agrees with this plan." -> Only the approval of the document
+  starts it.
+- "I must ask if the plan is good." -> Write the document and end the turn;
+  the user answers there.
 - "The frontend waits for the backend to land." -> Write the contract into
   both tickets. Both run now.
 - "This task needs no review." -> The workflow decides; staff its stage.

@@ -777,7 +777,7 @@ Out: the daemon endpoints themselves (012).
     default, and the agent activity feed. The tab is in the URL (`?tab=`);
     the console's tab is `terminal` on the wire, so an older link still
     opens it. The session of a goal's orchestrator has a third tab, Plan, with
-    the plan document of the goal (046 rules 37 to 44, 55 and 56). A tab value that the
+    the plan document of the goal (046 rules 37 to 44, 55, 56, and 62 to 64). A tab value that the
     session does not have opens the console.
     Leaving the console's tab closes its stream, and coming back opens a
     new one
@@ -1493,9 +1493,11 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
     over cached sessions. With no session recorded, or while the
     sessions are loading or unreadable, it states that and claims no progress.
     The Open orchestrator conversation button appears only with a session and
-    opens it over the panel as the Sessions tab does. Create task manually is
-    the guide's secondary action. The goal tabs and the header's New task
-    action stay as they were.
+    opens it over the panel as the Sessions tab does. The Open plan button is
+    beside it, and opens the same session on its Plan tab (046). The guide
+    creates no task. New task shows only on an active goal, in the header, in the
+    empty task list and in the command palette: a goal in planning takes its
+    tasks from the plan document (003, rule 11).
 
 49. Goal title search stays in the URL as `q` beside status.
 
@@ -4979,12 +4981,15 @@ content blocks that are not text.
   `::opens the web console of the open session on its host, focused`,
   `::opens the console of a local task with no host`).
 - The planning guide words the recorded orchestrator session, a recorded wait
-  before its status, and opens it
+  before its status, and opens it or its plan
   (`ui/src/features/goals/planning-guide.test.tsx::words a recorded %j session as %s`);
   it claims nothing without a session or after a failed read
-  (`ui/src/features/goals/planning-guide.test.tsx::claims no progress when no session is recorded, and keeps manual task creation`,
+  (`ui/src/features/goals/planning-guide.test.tsx::claims no progress when no session is recorded, and offers no button`,
   `ui/src/features/goals/planning-guide.test.tsx::says the state is unavailable when a refetch fails over cached sessions`,
   `ui/src/features/goals/planning-guide.test.tsx::says the state is unavailable when the sessions cannot be read`).
+- A goal in planning leads to its plan document and offers no new task
+  (`ui/src/features/goals/goal-panel.test.tsx::leads from planning to the plan document, and takes no task`,
+  `ui/src/features/command-palette/command-palette.test.tsx::offers no new task in a goal that is still in planning`).
 - Enabled desktop diagnostics export native shell events at their severity
   with a `tauri` target (`ui/src/telemetry/provider.test.tsx::forwards native shell logs at their level when diagnostics are enabled`,
   `ui/src/telemetry/telemetry.test.ts::exports operational info with its target and fields`).

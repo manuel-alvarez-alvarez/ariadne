@@ -1,7 +1,7 @@
 ---
 id: acp-runtime
 status: current
-updated: 2026-12-30
+updated: 2026-12-31
 areas: [daemon]
 commits: [8163676d, e078d730, c47870a8, b8cfd6bb, 21a4d426, 90f6a584, 354c0aaa, 04dd0fed, 47b8acdf, efb3e62a, 7b19d49a, b2c18f4f, 87db0081]
 tests:
@@ -662,12 +662,12 @@ it leaves nothing to delete.
       runs in the agent's own mode. A `session.pin_fallback` event names the
       option `mode`, the value `plan`, the mode the agent runs in, and the
       reason.
-    - When `finalize_plan` or the approval of the plan document (046, rule 52)
-      succeeds, the daemon sets the live session back
+    - When the user approves the plan document (046, rule 52), the daemon sets
+      the live session back
       to the mode it ran in before `plan`. Where that mode is unknown or is
       `plan`, it uses `default`, else the first offered mode that is not
-      `plan`. The call goes out on its own task, because the orchestrator
-      calls `finalize_plan` inside a turn. A failed call is logged. A launch
+      `plan`. The call goes out on its own task, because the session can be
+      inside a turn. A failed call is logged. A launch
       that is under way at that moment sets `plan` and then ends it itself.
     - While the goal is in `planning`, the daemon answers the orchestrator's
       permission request for `ExitPlanMode` with the agent's rejecting
@@ -744,8 +744,8 @@ it leaves nothing to delete.
     - After the pins of rule 3 and before the plan mode of rule 22, the
       runtime sets `default` on a spawn and on a resume, where the agent
       offers it and runs in another mode. It sets it as rule 22 sets `plan`.
-    - A planning orchestrator so goes back to `default` when `finalize_plan`
-      succeeds.
+    - A planning orchestrator so goes back to `default` when the user
+      approves the plan.
     - A `session.pin_fallback` event names a refused or failed call, as in
       rule 22. In a repository whose permission mode is `auto`, the launch
       goes on. In `ask`, `learn` and `ai`, the launch ends with a
@@ -809,7 +809,7 @@ it leaves nothing to delete.
       queue went with the old daemon.
     - A choice changes no pin and no staffing (011). The next launch runs on
       the pin.
-    - A mode the user chose stays after `finalize_plan` (rule 22). A new model
+    - A mode the user chose stays after the approval (rule 22). A new model
       reads the seat brief again, as after a switch.
 28. Console input with `delivery: "now"` (008 rule 12) reaches a turn that
     runs. The adapters take it through the extension `_session/steering`.
@@ -1055,10 +1055,8 @@ it leaves nothing to delete.
   `::an_orchestrator_of_an_active_goal_gets_no_mode_change`).
 - A refused plan mode runs the session in the agent's own mode and records
   why (`plan_mode.rs::a_refused_plan_mode_runs_the_session_in_the_agents_own_mode`).
-- `finalize_plan` puts the session back in its own mode
-  (`plan_mode.rs::finalizing_the_plan_puts_the_orchestrator_back_in_its_own_mode`),
-  and so does an approval, also one during a launch
-  (`::approving_the_plan_puts_the_orchestrator_back_in_its_own_mode`,
+- An approval puts the session back in its own mode, also one during a launch
+  (`plan_mode.rs::approving_the_plan_puts_the_orchestrator_back_in_its_own_mode`,
   `::an_approval_during_a_launch_ends_plan_mode_too`),
   in `default` or the first other mode where it was already in `plan`
   (`::a_session_that_was_already_planning_goes_back_to_default`), and where
@@ -1086,10 +1084,10 @@ it leaves nothing to delete.
   request in every permission mode
   (`plan_mode.rs::a_planning_orchestrator_is_allowed_an_ariadne_tool_in_every_permission_mode`).
   A tool of another server, a column's agent, and an orchestrator after
-  `finalize_plan` keep the permission mode
+  the approval keep the permission mode
   (`::another_servers_tool_keeps_the_permission_mode`,
   `::a_column_agents_ariadne_tool_keeps_the_permission_mode`,
-  `::an_ariadne_tool_after_finalize_plan_keeps_the_permission_mode`).
+  `::an_ariadne_tool_after_the_approval_keeps_the_permission_mode`).
   A tool name that only starts like Ariadne's is not Ariadne's
   (`acp.rs::an_ariadne_tool_is_named_by_the_server_the_daemon_passed`).
 - Selection order, direct fallback, and forced failures:

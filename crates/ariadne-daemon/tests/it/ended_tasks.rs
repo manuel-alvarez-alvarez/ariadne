@@ -235,8 +235,8 @@ async fn queued(h: &Harness, wanted: TaskCleanup, task: &Task) -> bool {
     tasks.iter().any(|queued| queued.id == task.id)
 }
 
-/// A locked worktree refuses `git worktree remove`, and a branch that a second
-/// worktree has checked out refuses `git branch -D`.
+/// A locked worktree refuses `git worktree remove`, and its branch stays with
+/// it.
 #[tokio::test]
 async fn a_failed_cleanup_stays_queued_until_it_succeeds() {
     let (h, repo, path) = idle_daemon().await;
@@ -245,40 +245,98 @@ async fn a_failed_cleanup_stays_queued_until_it_succeeds() {
         &path,
         &format!("git worktree lock '{}'", locked_tree.display()),
     );
-    let (held, held_tree) = ended_task(&h, &repo, &path, "held", TaskStatus::Finished).await;
-    let second = h.at("second");
-    sh(
-        &path,
-        &format!(
-            "git worktree add -q --force '{}' '{}'",
-            second.display(),
-            held.branch
-        ),
-    );
 
     full_pass(&h).await;
 
     assert!(locked_tree.exists());
+    assert!(branch_exists(&path, &locked.branch));
     assert!(queued(&h, EVERYTHING, &locked).await);
-    assert!(!held_tree.exists());
-    assert!(branch_exists(&path, &held.branch));
-    assert!(queued(&h, EVERYTHING, &held).await);
 
     sh(
         &path,
         &format!("git worktree unlock '{}'", locked_tree.display()),
     );
-    sh(
-        &path,
-        &format!("git worktree remove '{}'", second.display()),
-    );
     full_pass(&h).await;
 
-    for task in [&locked, &held] {
-        assert!(!branch_exists(&path, &task.branch), "{}", task.title);
+    assert!(!branch_exists(&path, &locked.branch));
+    assert!(!queued(&h, EVERYTHING, &locked).await);
+    assert!(!locked_tree.exists());
+}
+
+/// A second worktree with the branch of a finished task checked out refuses
+/// `git branch -D`. A clean one under the worktree root of the daemon goes,
+/// and the branch with it. One with a file to lose, and one outside that
+/// root, stay with the branch, and the cleanup is complete all the same.
+#[tokio::test]
+async fn a_branch_checked_out_in_another_worktree_goes_only_with_a_clean_one_of_the_daemon() {
+    let (h, repo, path) = idle_daemon().await;
+    let root = h.launcher.cfg.worktree_root.clone();
+    std::fs::create_dir_all(&root).unwrap();
+    let mut second = Vec::new();
+    for (title, tree) in [
+        ("clean", root.join("second-clean")),
+        ("changed", root.join("second-changed")),
+        ("outside", h.at("second-outside")),
+    ] {
+        let (task, _) = ended_task(&h, &repo, &path, title, TaskStatus::Finished).await;
+        sh(
+            &path,
+            &format!(
+                "git worktree add -q --force '{}' '{}'",
+                tree.display(),
+                task.branch
+            ),
+        );
+        second.push((task, tree));
+    }
+    std::fs::write(second[1].1.join("untracked"), "kept").unwrap();
+
+    // The second pass shows that the first one left nothing queued to redo.
+    for _ in 0..2 {
+        full_pass(&h).await;
+
+        for (task, tree) in &second {
+            let stays = task.title != "clean";
+            assert_eq!(tree.exists(), stays, "{}", task.title);
+            assert_eq!(branch_exists(&path, &task.branch), stays, "{}", task.title);
+            assert!(!queued(&h, EVERYTHING, task).await, "{}", task.title);
+        }
+    }
+    assert_eq!(
+        std::fs::read_to_string(second[1].1.join("untracked")).unwrap(),
+        "kept"
+    );
+}
+
+/// The main checkout on the branch refuses `git branch -D`, and so does a
+/// locked worktree whose directory is gone, which `git worktree prune` keeps.
+/// The branch stays, and the cleanup is complete all the same.
+#[tokio::test]
+async fn a_branch_held_by_the_main_checkout_or_a_locked_missing_worktree_stays() {
+    let (h, repo, path) = idle_daemon().await;
+    let (main, _) = ended_task(&h, &repo, &path, "main", TaskStatus::Finished).await;
+    let (missing, _) = ended_task(&h, &repo, &path, "missing", TaskStatus::Finished).await;
+    let tree = h.at("second-missing");
+    sh(
+        &path,
+        &format!(
+            "git worktree add -q --force '{0}' '{1}' && git worktree lock '{0}'",
+            tree.display(),
+            missing.branch
+        ),
+    );
+    std::fs::remove_dir_all(&tree).unwrap();
+    sh(
+        &path,
+        &format!("git checkout -q --ignore-other-worktrees '{}'", main.branch),
+    );
+
+    full_pass(&h).await;
+
+    for task in [&main, &missing] {
+        assert!(branch_exists(&path, &task.branch), "{}", task.title);
         assert!(!queued(&h, EVERYTHING, task).await, "{}", task.title);
     }
-    assert!(!locked_tree.exists());
 }
 
 /// Its branch went with its repository; a worktree outside it that is still

@@ -80,8 +80,13 @@ pub(super) async fn attach(client: &Client, id: &str) -> Result<()> {
     drop(held);
 
     // The alternate screen took its lines with it: the turns this attach
-    // showed go into the scrollback, folded, on the main screen.
-    print!("{}", app.farewell(&Printer::new(chrono::Local)));
+    // showed go into the scrollback, folded, on the main screen. Ignore write
+    // errors so a closed terminal never panics before a revived session ends.
+    let _ = write!(
+        std::io::stdout(),
+        "{}",
+        app.farewell(&Printer::new(chrono::Local))
+    );
     let _ = std::io::stdout().flush();
     note(&farewell(&app, id));
     outcome

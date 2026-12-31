@@ -210,7 +210,7 @@ pub struct Timeouts {
     /// woken about (`crate::scheduler`).
     ///
     /// Not how long a hand-off waits: everything a write can report — a task
-    /// moving on, a plan finalized, a verdict, an agent's own event — arrives
+    /// moving on, a plan approved, a verdict, an agent's own event — arrives
     /// as a `SchedEvent` and is acted on as it lands. What is left for the
     /// tick is the state nothing reports, and the one that costs an agent its
     /// turn is an agent that died before it could say so. This period is the

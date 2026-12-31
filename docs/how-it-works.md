@@ -13,12 +13,13 @@ its own git worktree.
    `ariadne models ls` provides the valid names. A goal with no workflow of
    its own takes the default workflow of its first repository.
 2. Connect to the orchestrator with `ariadne goal attach <goal-id>`. It asks
-   about anything the goal leaves open, then writes the tasks and staffs
-   each one's columns. Your answers are console input, not commands for an
-   underlying agent CLI.
-   The **Plan** tab of the orchestrator's session holds the
-   [plan document](#the-plan-document) of the goal.
-3. Once you agree the plan, the daemon starts every task's first column. It
+   about anything the goal leaves open. Your answers are console input, not
+   commands for an underlying agent CLI. After your last answer it writes the
+   [plan document](#the-plan-document): the summary, the decisions, and each
+   task with its agents and models.
+3. Read the plan in the **Plan** tab of the orchestrator's session, change what
+   you want, and click **Approve**. Nothing runs before that. The daemon then
+   creates the tasks and starts every task's first column. It
    sends prompts, receives events, and keeps each conversation alive between
    turns.
 4. A task walks its workflow's columns in order, one agent per column
@@ -108,11 +109,14 @@ tasks and workflows then use that name, and `ariadne skill ls` lists it.
 
 ## The plan document
 
-A goal in planning can hold one plan document: a Markdown text with a summary,
-the decisions, and one section for each task. You and the orchestrator edit the
-same document. The daemon does not make tasks from it.
+A goal in planning has one plan document: a Markdown text with a summary,
+the decisions, and one section for each task. The orchestrator writes it, and you
+can edit the same document. It is the only way to plan a goal: until you approve
+it, the goal takes no task from the orchestrator, the app or `ariadne task create`.
+When the document is complete, Needs attention says that the plan is ready for your
+review.
 
-1. Open the orchestrator's session in Ariadne Desktop and click **Plan**.
+1. Open the goal in Ariadne Desktop and click **Open plan**.
 2. Click **Edit**. The editor marks each problem at its line.
 3. Click **Save**. Each save is a new revision with its author.
 
@@ -120,6 +124,12 @@ A text that has problems is saved too, so you can stop and go on later. A
 problem is, for example, a model that no host has or a dependency on a task that is
 not there. If the document changes while you edit, your draft stays. Click **Load new
 version** to drop it, or **Keep my draft** to put it on the new revision.
+
+Click **Changes** to compare the last revision with the other author's last revision.
+Click **Send back** to hand your edited revision back to the orchestrator for review.
+The orchestrator keeps your edits, repairs what they broke, and asks a question where
+an edit opens a decision. While the review turn runs, saving and approving wait until
+it ends.
 
 When the plan is right, click **Approve**. Ariadne checks the document again, creates
 each of its tasks and starts the goal. If it refuses, it creates no task and shows
@@ -182,8 +192,8 @@ its own client: the question, the options to pick from, the option it
 recommends first, and why. Needs attention shows the question and the agent
 console.
 
-A planning orchestrator can end its turn without opening a question form.
-Needs attention then says it may have asked in text.
+A planning orchestrator can end its turn with no complete plan and no question
+form. Needs attention then says it may have asked in text.
 Open its console, read the message, and answer there.
 The item clears when its next turn starts or the goal leaves planning.
 

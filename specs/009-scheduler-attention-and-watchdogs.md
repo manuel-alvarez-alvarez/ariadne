@@ -1,7 +1,7 @@
 ---
 id: scheduler-attention-and-watchdogs
 status: current
-updated: 2026-12-29
+updated: 2026-12-31
 areas: [daemon, store]
 commits: [f68b8ec1, 506e9d76, 7add2a61, a69b953f, 29e6d84e]
 tests:
@@ -57,7 +57,7 @@ the ACP runtime that takes a prompt (021).
    act — so a pass that arrives late does what the state says now, never a
    replay of what it missed.
 3. A goal wants one live orchestrator for its whole life, `planning` and
-   `active` alike. Finalizing the plan is a hand-off, not an ending. An
+   `active` alike. The approval of the plan is a hand-off, not an ending. An
    orchestrator whose agent went away is resumed in its own row, on the conversation it left behind.
    A live relay reconnects under rule 20 instead of starting another process. A
    fresh one is spawned only where there is no conversation to resume, or
@@ -205,8 +205,9 @@ the ACP runtime that takes a prompt (021).
     has the needs-attention item of 031 rule 20, whatever the orchestrator is doing then. The daemon never completes
     the goal itself. Failed tasks and quiet tasks keep their rules.
 31. An idle planning orchestrator is never nudged or flagged stalled.
-    A normal turn without an opened question or `finalize_plan` raises
-    the console-input item defined in 031. Cancelled and failed turns raise
+    A normal turn after it wrote a plan document with no problems raises the
+    plan-ready item of 031. Any other normal turn without an opened question
+    raises the console-input item defined there. Cancelled and failed turns raise
     no such item. A turn that never ends remains subject to watchdogs.
 32. An agent reports far more often than its task changes — one tool call is
     a start and an end — so the wakes its events send are folded per session
@@ -409,6 +410,15 @@ the ACP runtime that takes a prompt (021).
       daemon starts no `git` for that branch, and the cleanup is complete
       once no worktree is left. A branch of a directory that comes back
       stays. A worktree that the daemon cannot remove stays queued.
+    - A branch that another worktree has checked out cannot be deleted.
+      With the worktrees of the task gone, the daemon removes such a
+      worktree when it is under the worktree root of the daemon, no live
+      session works in it, and `git worktree remove` without `--force`
+      accepts it: it has no changed file and no untracked file, and is not
+      locked. Then it deletes the branch. Any other such worktree stays with
+      the branch, the daemon logs that once, and the cleanup is complete. The
+      main checkout stays too, and so does a locked worktree whose directory
+      is gone.
     - The record says what was taken down. A finished task whose worktree
       and branch were kept is queued again when the settings ask for their
       removal.
@@ -426,6 +436,10 @@ the ACP runtime that takes a prompt (021).
 - Rule 57, no `git` and no task list after the cleanup:
   `ended_tasks::a_pass_after_the_cleanup_of_ended_tasks_starts_no_git_and_reads_no_task_list`.
   A failed removal: `ended_tasks::a_failed_cleanup_stays_queued_until_it_succeeds`.
+  A branch checked out in another worktree:
+  `ended_tasks::a_branch_checked_out_in_another_worktree_goes_only_with_a_clean_one_of_the_daemon`,
+  `ended_tasks::a_branch_held_by_the_main_checkout_or_a_locked_missing_worktree_stays`,
+  `crates/ariadne-daemon/src/gitwt.rs::the_worktrees_on_a_branch_are_the_ones_that_have_it_checked_out`.
   A missing repository: `ended_tasks::a_missing_repository_leaves_no_branch_to_delete`.
   What queues a cleaned task again:
   `ended_tasks::an_ended_task_is_queued_again_only_for_new_cleanup_work`.

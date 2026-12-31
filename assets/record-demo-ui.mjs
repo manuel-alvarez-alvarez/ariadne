@@ -281,8 +281,8 @@ async function main() {
   await page.waitForTimeout(3_000)
 
   // Only now, after the console showed the stub accept the typed answer, is
-  // the task seeder started: assets/seed-demo-goal.py adds the goal's two
-  // tasks and finalizes the plan as soon as it finds the goal, which already
+  // the task seeder started: assets/seed-demo-goal.py plans the goal's two
+  // tasks and approves the plan as soon as it finds the goal, which already
   // exists by this point, so it would race ahead of the answer if it ran
   // any earlier (as assets/demo.tape's own hidden step does, for the same
   // reason). Wait for seeding before showing the board rows.

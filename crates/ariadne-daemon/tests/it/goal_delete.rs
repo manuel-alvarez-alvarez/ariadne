@@ -43,6 +43,7 @@ async fn goal(h: &Harness, name: &str) -> GoalDto {
 }
 
 async fn task_in(h: &Harness, goal: &GoalDto) -> TaskDto {
+    h.takes_tasks(&goal.id).await;
     h.json(
         post_json(
             &format!("/v1/goals/{}/tasks", goal.id),
@@ -142,7 +143,7 @@ async fn an_unfinished_goal_is_refused_and_keeps_everything() {
         .await;
     assert_eq!(err.error.code, "conflict");
     assert!(
-        err.error.message.contains("planning") && err.error.message.contains("cancel"),
+        err.error.message.contains("active") && err.error.message.contains("cancel"),
         "the refusal says what the goal is and what to do about it: {}",
         err.error.message
     );

@@ -258,9 +258,8 @@ impl Store {
     /// Check a staffing against the goal's columns: every agent names a
     /// column of the workflow, no column is staffed twice, and an agent with
     /// no skills of its own inherits its column's. While the goal is still
-    /// being planned a column may be left unstaffed — the orchestrator staffs
-    /// a plan task by task, and `finalize_plan` is where a missing column is
-    /// named ([`unstaffed_columns`]). Once the goal runs, a task is runnable
+    /// being planned a column may be left unstaffed: the approval of the plan
+    /// is where a missing column is named ([`unstaffed_columns`]). Once the goal runs, a task is runnable
     /// the moment it is written or edited, so a column nobody staffs is
     /// refused here by name.
     async fn check_workflow_staffing(

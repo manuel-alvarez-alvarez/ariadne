@@ -1240,4 +1240,20 @@ describe("plan_document_updated", () => {
 
     expect(queryClient.getQueryData(key)).toEqual(approved)
   })
+
+  it("updates the live review state on the same revision when a review starts or ends", () => {
+    const queryClient = new QueryClient()
+    const base = aPlanDocument({ goal_id: GOAL.id, revision: 2, author: "user" })
+    queryClient.setQueryData(key, base)
+
+    const running = {
+      ...base,
+      review: { revision: 2, session_id: "session-1" },
+    }
+    dispatch(queryClient, { event: "plan_document_updated", data: running })
+    expect(queryClient.getQueryData(key)).toEqual(running)
+
+    dispatch(queryClient, { event: "plan_document_updated", data: base })
+    expect(queryClient.getQueryData(key)).toEqual(base)
+  })
 })

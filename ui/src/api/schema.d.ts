@@ -600,7 +600,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Create a task in a goal (orchestrator via MCP, or the user). */
+        /**
+         * Create a task in a goal that left planning (orchestrator via MCP, or the
+         *     user). The tasks of a goal in planning come from its plan document.
+         */
         post: operations["goals_tasks_post"];
         delete?: never;
         options?: never;
@@ -671,29 +674,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/v1/goals/{id}/finalize": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Finalize the plan: goal moves planning -> active and its tasks start. The
-         *     orchestrator's call alone, and there is nothing left for the user to
-         *     approve. A task with a column nobody staffs is refused by the column's
-         *     name: every task runs through every column, and one with nobody on it
-         *     would stop there.
-         */
-        post: operations["goals_finalize"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/v1/goals/{id}/plan": {
         parameters: {
             query?: never;
@@ -733,6 +713,30 @@ export interface paths {
          *     active. The call is the user's alone.
          */
         post: operations["goals_approve"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/goals/{id}/plan/review": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Send the last revision of a goal's plan document back to its live
+         *     orchestrator for review (046). The call is the user's alone.
+         * @description The daemon hands the orchestrator the last revision and its difference from
+         *     the orchestrator's own last revision. While the review turn runs, the user
+         *     cannot save or approve; the state ends when the turn ends, fails, or the
+         *     session stops.
+         */
+        post: operations["goals_review"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4883,7 +4887,7 @@ export interface components {
         CreateTaskRequest: {
             /**
              * @description The agents to staff: one per column of the goal's workflow, each with
-             *     its own model. A column left out is named when the plan is finalized.
+             *     its own model. A column left out is refused by its name.
              */
             agents: components["schemas"]["AgentAssignment"][];
             /** @description Task ids this task depends on. */
@@ -4894,7 +4898,7 @@ export interface components {
              *     host of `GET /v1/hosts`. Omitted = the daemon places the task on the
              *     best eligible host when the task can start; a task with an `origin_task_id` stays on this
              *     daemon. New remote tasks become worker drafts during planning. The
-             *     source authorizes execution after finalization and dependencies.
+             *     source authorizes execution after the approval and the dependencies.
              * @example worker
              */
             host?: string | null;
@@ -5012,7 +5016,7 @@ export interface components {
             /** @enum {string} */
             event: "goal_created";
         } | {
-            /** @description Covers status changes: finalize, cancel, completion. */
+            /** @description Covers status changes: approval of the plan, cancel, completion. */
             data: components["schemas"]["GoalDto"];
             /** @enum {string} */
             event: "goal_updated";
@@ -5365,12 +5369,6 @@ export interface components {
             /** @description The text read, without the agent's line-number prefixes. */
             text?: string | null;
         };
-        /**
-         * @description Body of `POST /v1/goals/{id}/finalize`: the orchestrator ends planning and
-         *     execution starts. The orchestrator's call, not the user's, and it carries
-         *     nothing — the plan is the tasks it wrote.
-         */
-        FinalizePlanRequest: Record<string, never>;
         /** @description One open goal of the source. */
         FleetGoalDto: {
             id: string;
@@ -6344,8 +6342,15 @@ export interface components {
             approved_revision?: number | null;
             author?: components["schemas"]["PlanDocumentAuthor"] | null;
             goal_id: string;
+            /**
+             * Format: int64
+             * @description The highest revision before this one saved by the other author, or null
+             *     where the other author saved none before it.
+             */
+            other_author_revision?: number | null;
             /** @description What the check of the save found, in the order of the lines. */
             problems: components["schemas"]["PlanProblem"][];
+            review?: components["schemas"]["PlanReviewDto"] | null;
             /**
              * Format: int64
              * @description Counts from 1. It is 0, with an empty text and no author, before the
@@ -6389,6 +6394,16 @@ export interface components {
             /** @description One-based line number. */
             line: number;
             message: string;
+        };
+        /** @description A review of the plan document that the orchestrator runs now (046). */
+        PlanReviewDto: {
+            /**
+             * Format: int64
+             * @description The revision that the user sent back for review.
+             */
+            revision: number;
+            /** @description The orchestrator session running the review. */
+            session_id: string;
         };
         /** @enum {string} */
         PlanVariant: "entries" | "markdown";
@@ -6893,6 +6908,14 @@ export interface components {
             priority: string;
             /** @description A short title of the defect; the comment opens on `[P0] Title`. */
             title?: string;
+        };
+        /** @description Body of `POST /v1/goals/{id}/plan/review`. */
+        ReviewPlanDocumentRequest: {
+            /**
+             * Format: int64
+             * @description The revision to send back for review. It is the last one.
+             */
+            revision: number;
         };
         /**
          * @description What a revoke did to the copy.
@@ -9783,6 +9806,7 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description the goal is in planning, or no host can run the task */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -9906,44 +9930,6 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["CompleteGoalRequest"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["GoalDto"];
-                };
-            };
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    goals_finalize: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description goal id */
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["FinalizePlanRequest"];
             };
         };
         responses: {
@@ -10102,6 +10088,57 @@ export interface operations {
             };
             /** @description the host of a far task did not answer */
             502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    goals_review: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description goal id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReviewPlanDocumentRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanReviewDto"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description the goal is not in planning, has no live orchestrator, a review already runs, or the revision is not the last one */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

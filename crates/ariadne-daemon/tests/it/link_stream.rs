@@ -22,8 +22,8 @@ use serde_json::{Value, json};
 use crate::common::{Harness, QUIET, RUNS_OUT, TIMEOUT, eventually, post, post_json};
 use crate::far_tasks::posts::{posting, worker_posts_to_orchestrator};
 use crate::far_tasks::{
-    Pair, activate, back, create_task, far_task, forge_repository, go_away, goal_on, host,
-    linked_goals, merge_on_far, pair, pair_037, pair_setup, pair_timed, pair_timeouts,
+    Pair, activate, back, create_task, far_task, forge_repository, go_away, goal_on, held_body,
+    host, linked_goals, merge_on_far, pair, pair_037, pair_setup, pair_timed, pair_timeouts,
     start_on_far, task, task_body, until_far_is, until_sent,
 };
 
@@ -50,16 +50,13 @@ async fn setup(p: Pair) -> (Pair, GoalDto) {
 
 /// A worker draft of the goal's daemon on `far`: a source reference.
 async fn draft(p: &Pair, goal: &GoalDto, title: &str, dependencies: &[&str]) -> TaskDto {
+    let extra = json!({"host":"far", "depends_on": dependencies});
+    let extra = held_body(&p.local, goal, extra).await;
     p.local
         .json(
             post_json(
                 &format!("/v1/goals/{}/tasks", goal.id),
-                task_body(
-                    goal,
-                    title,
-                    &p.model,
-                    json!({"host":"far", "depends_on": dependencies}),
-                ),
+                task_body(goal, title, &p.model, extra),
             ),
             StatusCode::CREATED,
         )

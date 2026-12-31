@@ -33,6 +33,26 @@ in the root [`AGENTS.md`](../AGENTS.md).
 - `github-settings.sh` — `apply` or `verify` the GitHub settings kept under
   `.github/settings/`, as `.github/AGENTS.md` describes. Tested by
   `bash scripts/tests/github-settings.sh`, which runs against a stand-in `gh`.
+- `openspec.sh` — runs the OpenSpec CLI through `npx`, at the one version that
+  its `OPENSPEC_VERSION` pins and with the telemetry off. A host needs Node and
+  no global install. Call the CLI only through it. The validator command is
+  `scripts/openspec.sh validate --all --strict`: the pre-push hook runs it for a
+  push that changes `openspec/` or this script, for each main push and with
+  `--all`, and CI runs it on each pull request and each push to `main`. For a
+  push, the hook validates the tree of the outgoing commit; by hand, it
+  validates the working copy.
+- `openspec-tools.sh` — writes the OpenSpec skills of Claude, Codex and
+  Antigravity into the checkout through `openspec.sh`. `.githooks/post-checkout`
+  runs it with `--if-stale` under a 30 s deadline; run it by hand with no
+  argument. It replaces a path only while it holds what the script wrote there, and writes
+  through no link. It generates into
+  a temporary project and moves only the skills, so the CLI changes no tracked
+  file and writes nothing to the home folder. The version of the last
+  generation, and what each of its paths holds, are in the file `openspec-tools` of the git directory of the
+  worktree. A new generated path needs a line in `.gitignore`.
+  `git worktree add` runs the hook of its source checkout. It generates only
+  from a source checkout that is not bare and holds the hook. In each other
+  case, run this script by hand in the new worktree.
 - `install-githooks.sh` — sets `core.hooksPath` to `.githooks` from the
   repository root, so the hooks under `.githooks/` run; a repeat run that
   finds the setting already there changes nothing. See the root
@@ -129,13 +149,44 @@ in the root [`AGENTS.md`](../AGENTS.md).
   `all` (`--all` runs every area), `parallel` (the areas run at once: the
   Rust area waits for the ui area to start), `interrupt` (a stopped hook
   stops the area still running), `fail` (a
-  stand-in that exits 1 fails the hook and prints the failed command).
+  stand-in that exits 1 fails the hook and prints the failed command),
+  `openspec-push`, `openspec-pin-push`, `openspec-move-push` (a push that only
+  changes a spec, only changes `openspec.sh`, or only moves a file from
+  `openspec/` to `docs/` runs the OpenSpec validator and no other check),
+  `openspec-fail` (a failed validation fails the hook), `openspec-outgoing` (the
+  hook validates the outgoing commit and not the working copy, also a spec with
+  the `export-ignore` attribute), `openspec-refs` (each distinct outgoing
+  commit gets one validation), `openspec-attributes` (an attribute of the
+  worktree does not change the text that the hook validates), `openspec-mode`
+  (a commit that takes the executable bit off `openspec.sh` fails the hook),
+  `openspec-delete` (a commit that removes `openspec/` and keeps `openspec.sh`
+  fails the hook), `openspec-link` (a spec that is a link inside `openspec/` gives the linked
+  text),
+  `openspec-telemetry` (`openspec.sh` calls `npx`
+  with the pinned version and the telemetry off), `tools-worktree` (a new
+  worktree gets the OpenSpec skills and stays clean; a commit from before the
+  hook gets nothing), `tools-current` (current files start no generation; a
+  lost file or a new pin does), `tools-fail` (a failed generation prints one
+  line and the checkout succeeds), `tools-tracked` (a tracked skill and a skill
+  of another name stay as they are), `tools-linked` (a tracked `.agents` or
+  `.claude` link gets no write), `tools-foreign` (a skill that no generation
+  wrote stays), `tools-replaced` (a link or an edit in the place of a generated
+  path stays), `tools-newly-tracked` (a branch that tracks a generated path, as
+  a link or in another case, keeps its text), `tools-case-variant` (a tracked
+  skill in another case leaves the checkout current and no broken link),
+  `tools-file-checkout` (a checkout of one file runs nothing), `tools-deadline` (a hung
+  generation and its children stop), `tools-stubborn` (a child that ignores TERM
+  is killed).
 - `tests/githooks-command.sh` — the stand-in for `cargo`, `npm`, `npx` and
   `shellcheck` the githooks boundary tests put on `PATH`, and for
   `scripts/check-unused-rust` in their repository copy: it logs its own
   invocation and exits 1 only when `TEST_FAIL` names it exactly. With
   `TEST_GIT_PROBE=1`, its cargo clippy and nextest calls use Git in a
   separate repository to prove the hooks clear Git routing variables.
+  An `npx … init … PROJECT` call writes the skill layout of the OpenSpec CLI
+  into `PROJECT`: `TEST_SKILL` names the skill, and `TEST_INIT_FAIL=1` fails it, and
+  `TEST_INIT_HOLD=1` makes it hang on a child, and `TEST_INIT_STUBBORN=1` on one
+  that ignores TERM.
   `TEST_SIGNAL=LINE=FILE` makes the command `LINE` create `FILE`,
   `TEST_AWAIT=LINE=FILE` makes it wait up to 20 s for `FILE` and fail
   without it, and `TEST_HOLD=LINE` makes it write its pid to
@@ -202,7 +253,7 @@ It refuses the push if HEAD or tracked files change during checks.
 This includes `cargo nextest run --workspace --profile ci`, doctests, both `npm test` suites, `npm run test:browser` in `ui/`, and `npm run build`.
 Run the frontend build from `ui/`; it also builds the dashboard, so the hook
 runs `npm ci` in `ui/dashboard` first when `ui/dashboard/node_modules` is missing.
-Include audits, lint, unused checks, Rust builds, and Tauri formatting and compilation.
+Include audits, lint, unused checks, Rust builds, Tauri formatting and compilation, and the OpenSpec validator.
 Other branch pushes retain scoped checks. Only those pushes omit the slow test suites.
 Require GitHub CI on the current PR head before GitHub squash merges.
 

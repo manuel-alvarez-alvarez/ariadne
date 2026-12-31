@@ -50,7 +50,9 @@ it("opens the new task form from the menu of the goal panel, and gives the focus
   const user = userEvent.setup({ delay: null })
 
   await user.click(await headerMenuItem("More goal actions", "New task"))
-  await screen.findByRole("dialog", { name: "New task" })
+  const dialog = await screen.findByRole("dialog", { name: "New task" })
+  // The closing menu still moves the focus, so an earlier Escape can miss the dialog.
+  await waitFor(() => expect(dialog.contains(document.activeElement)).toBe(true))
   await user.keyboard("{Escape}")
 
   await waitFor(() =>

@@ -239,7 +239,7 @@ impl super::Scheduler {
             // A task starts on its first column and walks every one of them,
             // so each needs its agent before the first is started. The store
             // refuses a staffing that leaves one out once the goal runs, and
-            // `finalize_plan` and a retry refuse by name; what reaches here
+            // the approval of a plan and a retry refuse by name; what reaches here
             // unstaffed is a task a database from before workflows carried
             // (0023). It fails naming the column rather than spending its
             // launch budget on an agent that is not there, and the retry is

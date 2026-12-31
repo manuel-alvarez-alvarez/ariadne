@@ -1,7 +1,7 @@
 ---
 id: goal-and-task-lifecycle
 status: current
-updated: 2026-12-30
+updated: 2026-12-31
 areas: [core, store, daemon]
 commits: [e4816cf6, c98b83da, ad268ee0, 7bcb30a0, 94486b02, a69b953f, 29e6d84e, 1b09ac10]
 tests:
@@ -49,8 +49,8 @@ Out: how each state is *worked* — planning (003), the columns of the workflow
 1. A goal is `planning`, `active`, `completed` or `cancelled`. `completed`
    and `cancelled` are terminal.
 2. A goal with a local orchestrator opens in `planning` with only that
-   orchestrator session running. `finalize_plan` moves it to `active` and
-   starts every task at once (003).
+   orchestrator session running. The user's approval of the plan document moves it to
+   `active` and starts every task at once (003, 046).
 3. A goal is `completed` when its orchestrator or the user says so
    (`complete_goal`, 003) — refused while any task is not terminal — and
    `cancelled` when the user cancels it. Cancelling records the reason on

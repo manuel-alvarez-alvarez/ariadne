@@ -700,6 +700,7 @@ pub(crate) async fn create_task(h: &Harness, goal: &GoalDto, body: Value) -> Tas
             .unwrap();
         return h.get(&format!("/v1/tasks/{}", task.id)).await;
     }
+    h.takes_tasks(&goal.id).await;
     h.json(
         post_json(&format!("/v1/goals/{}/tasks", goal.id), body),
         StatusCode::CREATED,
@@ -708,6 +709,7 @@ pub(crate) async fn create_task(h: &Harness, goal: &GoalDto, body: Value) -> Tas
 }
 
 async fn refusal(h: &Harness, goal: &GoalDto, body: Value, status: StatusCode) -> String {
+    h.takes_tasks(&goal.id).await;
     h.error(
         post_json(&format!("/v1/goals/{}/tasks", goal.id), body),
         status,
@@ -717,11 +719,73 @@ async fn refusal(h: &Harness, goal: &GoalDto, body: Value, status: StatusCode) -
     .message
 }
 
+/// The title of the task that [`held`] makes.
+const HOLD: &str = "Hold the others";
+
+async fn hold_of(h: &Harness, goal: &GoalDto) -> Option<ariadne_store::Task> {
+    let tasks = h.store.list_tasks(ariadne_store::TaskFilter {
+        goal_id: Some(goal.id.clone()),
+        status: None,
+    });
+    let mut tasks = tasks.await.unwrap().into_iter();
+    tasks.find(|task| task.title == HOLD)
+}
+
+/// What a new task of `goal` depends on so that nothing starts it before
+/// [`activate`]. A goal takes a task over HTTP only once it is active, so a
+/// goal in planning starts here, with one task that all the others wait on.
+/// Nothing in a goal that a test activated already.
+pub(crate) async fn held(h: &Harness, goal: &GoalDto) -> Vec<String> {
+    let stored = h.store.get_goal(&goal.id).await.unwrap();
+    if stored.status() == GoalStatus::Planning {
+        let hold = ariadne_store::NewTask {
+            goal_id: goal.id.clone(),
+            repo_id: goal.repos[0].id.clone(),
+            title: HOLD.into(),
+            description: String::new(),
+            agents: vec![],
+            depends_on: vec![],
+        };
+        h.store.create_task(hold).await.unwrap();
+        h.takes_tasks(&goal.id).await;
+    }
+    let hold = hold_of(h, goal).await;
+    let waits = hold.filter(|hold| hold.status() == TaskStatus::Pending);
+    waits.into_iter().map(|hold| hold.id).collect()
+}
+
+/// `extra` with what [`held`] says, unless it names its own dependencies.
+pub(crate) async fn held_body(h: &Harness, goal: &GoalDto, mut extra: Value) -> Value {
+    if extra["depends_on"].as_array().is_none_or(Vec::is_empty) {
+        extra["depends_on"] = json!(held(h, goal).await);
+    } else {
+        h.takes_tasks(&goal.id).await;
+    }
+    extra
+}
+
+/// The tasks of `goal` start: it is active, and the task of [`held`] is over.
 pub(crate) async fn activate(h: &Harness, goal: &GoalDto) {
     h.store
         .set_goal_status(&goal.id, GoalStatus::Active)
         .await
         .unwrap();
+    let Some(hold) = hold_of(h, goal).await else {
+        return;
+    };
+    if hold.status() == TaskStatus::Pending {
+        h.advance(&hold, TaskStatus::InProgress).await;
+        h.store
+            .transition_task(
+                &hold.id,
+                TaskStatus::Finished,
+                Actor::Agent,
+                None,
+                Some("abcdef123"),
+            )
+            .await
+            .unwrap();
+    }
 }
 
 /// The linked goals on the far daemon that `goal` feeds.
@@ -1534,6 +1598,7 @@ async fn a_model_its_host_turned_off_is_the_users_choice_alone() {
 
     let stored = p.local.store.get_goal(&goal.id).await.unwrap();
     let orchestrator = p.local.orchestrator_session(&stored).await;
+    p.local.takes_tasks(&goal.id).await;
     let staffed = p
         .local
         .error(

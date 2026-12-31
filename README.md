@@ -65,8 +65,8 @@ reasons.
 </td>
 <td width="50%" valign="top">
 <h4>📝 A plan you agree to</h4>
-The orchestrator asks until nothing about the goal is open, then writes the tasks. Nothing runs
-until the plan is finalized, and <code>ariadne task update</code> is yours until it does.
+The orchestrator asks until nothing about the goal is open, then writes one plan document with
+every task. Read it, edit it, and approve it in the app. Nothing runs until you do.
 </td>
 </tr>
 <tr>

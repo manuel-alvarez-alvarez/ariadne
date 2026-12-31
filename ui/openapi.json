@@ -1474,7 +1474,7 @@
         "tags": [
           "tasks"
         ],
-        "summary": "Create a task in a goal (orchestrator via MCP, or the user).",
+        "summary": "Create a task in a goal that left planning (orchestrator via MCP, or the\nuser). The tasks of a goal in planning come from its plan document.",
         "operationId": "create",
         "parameters": [
           {
@@ -1518,7 +1518,9 @@
             }
           },
           "400": {},
-          "409": {},
+          "409": {
+            "description": "the goal is in planning, or no host can run the task"
+          },
           "502": {
             "description": "the host of a far task did not answer"
           }
@@ -1639,49 +1641,6 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/CompleteGoalRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/GoalDto"
-                }
-              }
-            }
-          },
-          "403": {},
-          "409": {}
-        }
-      }
-    },
-    "/v1/goals/{id}/finalize": {
-      "post": {
-        "tags": [
-          "goals"
-        ],
-        "summary": "Finalize the plan: goal moves planning -> active and its tasks start. The\norchestrator's call alone, and there is nothing left for the user to\napprove. A task with a column nobody staffs is refused by the column's\nname: every task runs through every column, and one with nobody on it\nwould stop there.",
-        "operationId": "finalize",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "description": "goal id",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/FinalizePlanRequest"
               }
             }
           },
@@ -1838,6 +1797,54 @@
           },
           "502": {
             "description": "the host of a far task did not answer"
+          }
+        }
+      }
+    },
+    "/v1/goals/{id}/plan/review": {
+      "post": {
+        "tags": [
+          "goals"
+        ],
+        "summary": "Send the last revision of a goal's plan document back to its live\norchestrator for review (046). The call is the user's alone.",
+        "description": "The daemon hands the orchestrator the last revision and its difference from\nthe orchestrator's own last revision. While the review turn runs, the user\ncannot save or approve; the state ends when the turn ends, fails, or the\nsession stops.",
+        "operationId": "review",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "goal id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReviewPlanDocumentRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlanReviewDto"
+                }
+              }
+            }
+          },
+          "400": {},
+          "403": {},
+          "404": {},
+          "409": {
+            "description": "the goal is not in planning, has no live orchestrator, a review already runs, or the revision is not the last one"
           }
         }
       }
@@ -10384,7 +10391,7 @@
             "items": {
               "$ref": "#/components/schemas/AgentAssignment"
             },
-            "description": "The agents to staff: one per column of the goal's workflow, each with\nits own model. A column left out is named when the plan is finalized."
+            "description": "The agents to staff: one per column of the goal's workflow, each with\nits own model. A column left out is refused by its name."
           },
           "depends_on": {
             "type": "array",
@@ -10401,7 +10408,7 @@
               "string",
               "null"
             ],
-            "description": "The host to run the task on: `local` for this daemon, else a `ready`\nhost of `GET /v1/hosts`. Omitted = the daemon places the task on the\nbest eligible host when the task can start; a task with an `origin_task_id` stays on this\ndaemon. New remote tasks become worker drafts during planning. The\nsource authorizes execution after finalization and dependencies.",
+            "description": "The host to run the task on: `local` for this daemon, else a `ready`\nhost of `GET /v1/hosts`. Omitted = the daemon places the task on the\nbest eligible host when the task can start; a task with an `origin_task_id` stays on this\ndaemon. New remote tasks become worker drafts during planning. The\nsource authorizes execution after the approval and the dependencies.",
             "example": "worker"
           },
           "origin_task_id": {
@@ -10700,7 +10707,7 @@
           },
           {
             "type": "object",
-            "description": "Covers status changes: finalize, cancel, completion.",
+            "description": "Covers status changes: approval of the plan, cancel, completion.",
             "required": [
               "data",
               "event"
@@ -10708,7 +10715,7 @@
             "properties": {
               "data": {
                 "$ref": "#/components/schemas/GoalDto",
-                "description": "Covers status changes: finalize, cancel, completion."
+                "description": "Covers status changes: approval of the plan, cancel, completion."
               },
               "event": {
                 "type": "string",
@@ -11789,11 +11796,6 @@
             "description": "The text read, without the agent's line-number prefixes."
           }
         }
-      },
-      "FinalizePlanRequest": {
-        "type": "object",
-        "description": "Body of `POST /v1/goals/{id}/finalize`: the orchestrator ends planning and\nexecution starts. The orchestrator's call, not the user's, and it carries\nnothing — the plan is the tasks it wrote.",
-        "additionalProperties": false
       },
       "FleetGoalDto": {
         "type": "object",
@@ -14196,12 +14198,31 @@
           "goal_id": {
             "type": "string"
           },
+          "other_author_revision": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The highest revision before this one saved by the other author, or null\nwhere the other author saved none before it."
+          },
           "problems": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/PlanProblem"
             },
             "description": "What the check of the save found, in the order of the lines."
+          },
+          "review": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PlanReviewDto",
+                "description": "The review of the plan document running now, or null."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "revision": {
             "type": "integer",
@@ -14339,6 +14360,25 @@
           },
           "message": {
             "type": "string"
+          }
+        }
+      },
+      "PlanReviewDto": {
+        "type": "object",
+        "description": "A review of the plan document that the orchestrator runs now (046).",
+        "required": [
+          "revision",
+          "session_id"
+        ],
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The revision that the user sent back for review."
+          },
+          "session_id": {
+            "type": "string",
+            "description": "The orchestrator session running the review."
           }
         }
       },
@@ -15539,6 +15579,21 @@
           "title": {
             "type": "string",
             "description": "A short title of the defect; the comment opens on `[P0] Title`."
+          }
+        },
+        "additionalProperties": false
+      },
+      "ReviewPlanDocumentRequest": {
+        "type": "object",
+        "description": "Body of `POST /v1/goals/{id}/plan/review`.",
+        "required": [
+          "revision"
+        ],
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The revision to send back for review. It is the last one."
           }
         },
         "additionalProperties": false

@@ -27,7 +27,8 @@ ariadne goal attach <goal-id>
 ```
 
 The final command opens the orchestrator console. Answer its questions there;
-it writes the plan and starts the agreed tasks.
+then it writes the [plan document](how-it-works.md#the-plan-document). Approve the
+plan in Ariadne Desktop to start its tasks.
 
 ## Install and refresh ACP agents
 
@@ -109,6 +110,13 @@ prompt. The agent keeps working after you leave. It takes a session id, a
 task id or a goal id from the table above. A session that has ended is
 revived first, and then its console opens. Leave the console with Ctrl-C
 twice or Ctrl-D.
+
+A session that `ariadne attach` revived ends again when you leave its
+console or close its terminal window, unless a turn is still running or a
+message waits behind one. Closing that first console ends the session
+between turns even if a second console attached to it later. To keep an
+ended session alive with no console, revive it with
+`ariadne session resume <session-id>`.
 
 ```sh
 ariadne attach <goal-id>                 # the orchestrator
@@ -407,7 +415,7 @@ cursor.
 | Tab | Gives the keys to the transcript; while the slash-command list is open, completes the pick; in a form, goes to the next question |
 | Escape | Cancels the running turn; in a form, declines the question; in a subagent tab, goes back to `main` |
 | Ctrl-X | In a subagent tab, cancels that subagent while it runs and permits cancel; the turn of the session keeps running |
-| Ctrl-C twice, Ctrl-D | Leaves the console; the session keeps running, and the console says how to attach again |
+| Ctrl-C twice, Ctrl-D | Leaves the console; the session keeps running, and the console says how to attach again. A session that the attach revived ends, unless a turn is running |
 
 Pasting puts the text into the input box where the cursor is, line breaks
 and all; nothing is sent until you press Enter. Wide characters and emoji
@@ -1088,8 +1096,10 @@ ariadne goal create --title "Add rate limiting" --repo ~/projects/api \
 ariadne repo update <repo-id> --workflow develop-review-merge
 ```
 
-A task is staffed one agent per column with `--agent
-STEP[:SKILLS]=MODEL[@EFFORT]`, repeatable:
+The tasks of a goal come from its [plan document](how-it-works.md#the-plan-document).
+`task create <goal-id>` adds a task after you approve the plan, or to a linked
+goal. A goal in planning refuses it. A task is staffed one agent per column with
+`--agent STEP[:SKILLS]=MODEL[@EFFORT]`, repeatable:
 
 ```sh
 ariadne task create <goal-id> --title "Add the rate limiter" \
@@ -1121,9 +1131,9 @@ ariadne task ls --no-goal
 When you omit `--title` for a standalone task, its first agent can refine
 the title taken from the description. The task keeps its original branch.
 
-New tasks assigned to a remote host become blocked worker drafts during planning.
+New tasks assigned to a remote host start as blocked worker drafts.
 The source goal keeps their references and cached progress. The worker owns their execution and staffing.
-Execution starts after plan finalization and dependency completion across hosts.
+Execution starts after the approval of the plan and dependency completion across hosts.
 Both daemons use the same task ID. The worker needs no corresponding goal.
 Older remote mirrors and linked goals keep their existing lifecycle.
 

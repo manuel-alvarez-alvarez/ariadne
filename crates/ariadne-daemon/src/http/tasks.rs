@@ -249,14 +249,15 @@ pub(super) async fn resolve_agents(
     Ok(agents)
 }
 
-/// Create a task in a goal (orchestrator via MCP, or the user).
+/// Create a task in a goal that left planning (orchestrator via MCP, or the
+/// user). The tasks of a goal in planning come from its plan document.
 #[utoipa::path(post, path = "/v1/goals/{goal_id}/tasks", tag = "tasks",
     request_body = CreateTaskRequest,
     params(("goal_id" = String, Path, description = "goal id")),
     responses((status = 201, body = TaskDto),
         (status = 200, body = TaskDto,
             description = "the task the linked goal already holds for `origin_task_id`"),
-        (status = 400), (status = 409),
+        (status = 400), (status = 409, description = "the goal is in planning, or no host can run the task"),
         (status = 502, description = "the host of a far task did not answer")))]
 pub(super) async fn create(
     State(state): State<AppState>,
@@ -277,6 +278,13 @@ pub(super) async fn create(
     }
 
     let goal = state.store.get_goal(&goal_id).await?;
+    // The approval of the plan document creates the tasks of a plan (046).
+    if goal.status() == GoalStatus::Planning {
+        return Err(ApiError::conflict(
+            "the goal is in planning and takes no task; write the task in its plan document, \
+             and the user's approval of that creates it",
+        ));
+    }
     check_dependencies(&goal, &req.depends_on)?;
     if req.origin_task_id.is_some() && goal.origin_goal_id.is_none() {
         return Err(ApiError::bad_request(
