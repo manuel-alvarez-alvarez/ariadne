@@ -7,6 +7,7 @@ import { qk, rememberHosts } from "@/api"
 import { HostPicker } from "@/components/host-picker"
 import { forgeItemKey } from "@/features/forge/forge-hosts"
 import { useSettingsStore } from "@/stores/settings"
+import { factsOf } from "@/test/facts"
 import { aForge, aModel, aRepository, aSession, aSessionPage } from "@/test/fixtures"
 import { errorResponse, jsonResponse, renderScreen } from "@/test/harness"
 import { headerMenuItem } from "@/test/header-menu"
@@ -25,6 +26,12 @@ afterEach(() => {
   useSettingsStore.setState({ hostFilter: "" })
 })
 
+/** The link of the "Kept by" fact, once the panel shows it. */
+async function keeperLink() {
+  await screen.findByText("the author of task")
+  return within(factsOf().get("Kept by") as HTMLElement).getByRole("link")
+}
+
 it("links the task on the request host", async () => {
   rememberHosts([BOX])
   stubHosts({
@@ -37,7 +44,7 @@ it("links the task on the request host", async () => {
   renderScreen(<PullRequestPanel id="pull-42" onClose={() => {}} />, {
     route: "/forge/pull-requests?pr=pull-42&host=box",
   })
-  const link = await screen.findByRole("link", { name: /the author of task/ })
+  const link = await keeperLink()
   expect(link.getAttribute("href")).toContain("host=box")
   expect(link.getAttribute("href")).toContain("task=task-42")
 })
@@ -357,13 +364,10 @@ it("names the host that reviews and the task that keeps a request read on anothe
   })
   await screen.findByText("Ariadne reviewing")
   expect(hostOfWork("Ariadne reviewing")).toBe("box")
-  expect(hostOfWork("Keeps it for a task")).toBe("local")
-  expect(hostOfWork("Reviews it")).toBe("box")
-  const keptBy = screen.getByRole("link", { name: /the author of task/ })
-  expect(
-    within(keptBy.parentElement as HTMLElement).getByRole("img", { name: "local" }),
-  ).toBeTruthy()
-  const kept = keptBy.getAttribute("href")
+  expect(screen.queryByText("Ariadne")).toBeNull()
+  const keptBy = factsOf().get("Kept by") as HTMLElement
+  expect(within(keptBy).getByRole("img", { name: "local" })).toBeTruthy()
+  const kept = within(keptBy).getByRole("link").getAttribute("href")
   expect(kept).toContain("task=task-7")
   expect(kept).not.toContain("host=")
   const review = screen.getByRole("link", { name: "Review task" }).getAttribute("href")
@@ -376,7 +380,7 @@ it("links the task that keeps the request on the host of the task", async () => 
   renderScreen(<PullRequestPanel id="repo-local:42" onClose={() => {}} />, {
     route: "/forge/pull-requests?pr=repo-local%3A42",
   })
-  const link = await screen.findByRole("link", { name: /the author of task/ })
+  const link = await keeperLink()
   expect(link.getAttribute("href")).toContain("task=task-9")
   expect(link.getAttribute("href")).toContain("host=box")
   expect(await headerMenuItem("More pull request actions", "New babysit turn")).toBeTruthy()

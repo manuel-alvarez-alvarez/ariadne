@@ -30,14 +30,11 @@ import { Skeleton } from "@/components/ui/skeleton"
  * without a refetch. The console is the exception: it is a live transcript,
  * not cacheable state, and owns its own stream (see `trajectory/trajectory-console.tsx`).
  *
- * The facts are dense, like the goal and task panels' own, and a chevron
- * folds them away. They hold what the console's one status row leaves out
- * (the seat, the step, the host, the agent, the effort, the mode and the
- * tokens), so no fact shows two times. The chevron sits in the line of the panel
- * heading, and the fold is a setting: open until the user folds it, then
- * kept across sessions and restarts. The stamps that say when (`Started`, `Last activity`)
- * sit on their own meta line under the heading instead of taking a fact's
- * width, the way the goal panel's own stamps do.
+ * The facts always show, in the design of every facts block (`FactList`). The
+ * agent, the model and the effort are one fact, as on the goal panel. The host
+ * is no fact: the heading shows its icon, as the other panels do. The stamps
+ * that say when (`Started`, `Last activity`) sit on their own meta line under
+ * the heading, the way the goal panel's own stamps do.
  *
  * This view is a flex column of a height its parent gives it: the tabs block
  * grows to fill whatever is left under the facts, and the console tab's
@@ -47,12 +44,12 @@ import { Skeleton } from "@/components/ui/skeleton"
  */
 
 import { useQuery } from "@tanstack/react-query"
-import { type ReactNode, useCallback, useRef, useState } from "react"
-import { Link, useSearchParams } from "react-router-dom"
+import { useCallback, useRef, useState } from "react"
+import { Link, type To, useSearchParams } from "react-router-dom"
 
 import { api, type Host, qk, type SessionDto, type TrajectorySnapshotDto, unwrap } from "@/api"
 import { CopyableId } from "@/components/copyable-id"
-import { Fact, FactList } from "@/components/fact-list"
+import { FACT_LINK, Fact, FactList } from "@/components/fact-list"
 import { HostLabel } from "@/components/host-label"
 import { PaneTabsList } from "@/components/pane-tabs"
 import { PanelHeader } from "@/components/panel-header"
@@ -63,15 +60,15 @@ import { When } from "@/components/when"
 // barrel: `@/features/tasks` re-exports the task panel, whose sessions tab
 // leads back here, and the round trip is an import cycle.
 import { goalQueryOptions } from "@/features/goals/queries"
+import { ModelPin } from "@/features/models/model-pin"
 import { PlanDocumentTab } from "@/features/plan-document/plan-document-tab"
 import { PullRequestLink } from "@/features/pull-requests/pull-request-link"
 import { taskQueryOptions } from "@/features/tasks/queries"
 import { useSourceHost } from "@/features/tasks/source-host"
 import { usePanelShowsHost } from "@/hooks/use-host-label"
-import { cn, SEAT_LABELS } from "@/lib/format"
+import { cn } from "@/lib/format"
 import { TAB_ICONS } from "@/lib/tab-icons"
 import { paths, usePanelSessionTo, useTaskPanelTo, useTerminalFocusRequest } from "@/routes/paths"
-import { useSettingsStore } from "@/stores/settings"
 
 import { SessionActions, useSessionGoalCancelled } from "./session-actions"
 import { SessionActivity } from "./session-activity"
@@ -82,7 +79,6 @@ import {
   sessionHeading,
   shownAttention,
 } from "./session-display"
-import { modeName } from "./trajectory/status-slot"
 import { TrajectoryConsole } from "./trajectory/trajectory-console"
 
 /**
@@ -113,8 +109,6 @@ export function SessionPanelHeader({
   const { cancelled } = useSessionGoalCancelled(host, session)
   const attention = shownAttention(session)
   const showHost = usePanelShowsHost()
-  // The open facts name the host; the heading names it only while they are folded.
-  const factsOpen = useSettingsStore((state) => state.sessionFactsOpen)
   return (
     <PanelHeader
       breadcrumb={breadcrumb}
@@ -135,7 +129,7 @@ export function SessionPanelHeader({
               orthogonal — an agent blocked on a permission prompt is still
               running — and the pair is what says what to do about it. */}
           {attention ? <SessionAttentionBadge attention={attention} /> : null}
-          {showHost && !factsOpen ? <HostLabel host={host} /> : null}
+          {showHost ? <HostLabel host={host} /> : null}
         </>
       }
       id={<CopyableId value={session.id} label="session id" />}
@@ -210,11 +204,8 @@ export function SessionDetailView({
   // a prompt: what it is waiting for is an answer, so the console takes the
   // keyboard rather than waiting to be clicked. Read once, on arrival.
   const focusTerminal = useTerminalFocusRequest()
-  // Open until the user folds it, and remembered: the control is in the
-  // menu of the panel (`SessionActions`), which reads the same value.
-  const factsOpen = useSettingsStore((state) => state.sessionFactsOpen)
-  // The session state of the trajectory, once the console has read it: it says the host, the
-  // agent and the mode, which the session row does not.
+  // The session state of the trajectory, once the console has read it: it follows the
+  // step, the model, the effort and the tokens as they change.
   // Kept with the host and session it was read for: the panel can switch to another session
   // before that one's first snapshot, and the old facts are not the new session's.
   const [reading, setReading] = useState<{
@@ -245,12 +236,9 @@ export function SessionDetailView({
     enabled: tab !== "terminal" && session.attention_reason === "waiting_input",
   })
   const login = tab === "terminal" ? live?.login : loginRead.data?.session.login
-  const seat = live?.seat ?? session.seat
   const step = live?.step ?? session.step
-  const agent = live?.agent ?? session.model.split(":")[0]
+  const model = live?.model ? withAgent(live.agent, live.model) : session.model
   const effort = live?.effort ?? session.effort
-  const mode = live ? modeName(live) : null
-  const showHost = usePanelShowsHost()
 
   // Replaces rather than pushes: which half of a session is on screen is not a
   // step of its own, and Back should leave the session, not walk its tabs.
@@ -270,98 +258,87 @@ export function SessionDetailView({
           blocked agent is a sentence, and the console it is about is below. */}
       <SessionBlockedBanner session={session} login={!!login} />
 
-      <div className="flex flex-col gap-2">
-        {factsOpen ? (
-          <FactList dense>
-            {context === "goal" || !session.goal_id ? null : (
-              <Fact label="Goal">
-                {(session.task_id && task.isPending) ||
-                sourcePending ||
-                (!task.data?.execution_context && goal.isPending) ? (
-                  <Skeleton aria-label="Loading source" className="h-3 w-24" />
-                ) : task.data?.execution_context?.source_goal && !sourceHost ? (
-                  <span>
-                    {task.data.execution_context.source_goal?.title} (source{" "}
-                    {task.data.execution_context.source_goal?.daemon_id} unavailable)
-                  </span>
-                ) : (
-                  <Link
-                    to={paths.goal(session.goal_id, sourceHost ?? host)}
-                    className="block truncate hover:underline"
-                  >
-                    {task.data?.execution_context?.source_goal?.title ?? goal.data?.title ?? (
-                      <Mono>{session.goal_id}</Mono>
-                    )}
-                  </Link>
-                )}
-              </Fact>
+      <FactList>
+        {context === "goal" || !session.goal_id ? null : (
+          <Fact label="Goal">
+            {(session.task_id && task.isPending) ||
+            sourcePending ||
+            (!task.data?.execution_context && goal.isPending) ? (
+              <Skeleton aria-label="Loading source" className="h-3 w-24" />
+            ) : task.data?.execution_context?.source_goal && !sourceHost ? (
+              <span>
+                {task.data.execution_context.source_goal?.title} (source{" "}
+                {task.data.execution_context.source_goal?.daemon_id} unavailable)
+              </span>
+            ) : (
+              <TitleOrId
+                title={task.data?.execution_context?.source_goal?.title ?? goal.data?.title}
+                id={session.goal_id}
+                label="goal id"
+                to={paths.goal(session.goal_id, sourceHost ?? host)}
+              />
             )}
-            {context === "task" || !session.task_id ? null : (
-              <Fact label="Task">
-                {/* Replaces rather than pushes exactly when this session is a
+          </Fact>
+        )}
+        {context === "task" || !session.task_id ? null : (
+          <Fact label="Task">
+            {/* Replaces rather than pushes exactly when this session is a
                     goal's own drill-down (`taskTo.replace`): the task panel
                     takes the goal's place in the pane rather than stacking on
                     it, same as the task panel's own breadcrumb. */}
-                <Link
-                  to={taskTo}
-                  replace={taskTo.replace}
-                  className="block truncate hover:underline"
-                >
-                  {task.data?.title ?? <Mono>{session.task_id}</Mono>}
-                </Link>
-              </Fact>
-            )}
-            {/* A pull request session works for no goal and no task: the
+            <TitleOrId
+              title={task.data?.title}
+              id={session.task_id}
+              label="task id"
+              to={taskTo}
+              replace={taskTo.replace}
+            />
+          </Fact>
+        )}
+        {/* A pull request session works for no goal and no task: the
                 request it watches is what it is about, linked to the forge. */}
-            {session.pull_request_id ? (
-              <Fact label="Pull request">
-                <PullRequestLink id={session.pull_request_id} host={host} />
-              </Fact>
-            ) : null}
-            {seat ? <Fact label="Seat">{SEAT_LABELS[seat]}</Fact> : null}
-            {step ? <Fact label="Step">{step}</Fact> : null}
-            {showHost ? (
-              <Fact label="Host">
-                <HostLabel host={host} />
-              </Fact>
-            ) : null}
-            <Fact label="Agent">{agent}</Fact>
-            {effort ? <Fact label="Effort">{effort}</Fact> : null}
-            {mode ? <Fact label="Mode">{mode}</Fact> : null}
-            {session.switched_from ? (
-              <Fact label="Continues">
-                <Link to={switchedFromTo} replace className="block truncate hover:underline">
-                  <Mono>{session.switched_from}</Mono>
-                </Link>
-              </Fact>
-            ) : null}
-            {session.worktree_path ? (
-              <Fact label="Directory">
-                <CopyableId value={session.worktree_path} label="working directory" />
-              </Fact>
-            ) : null}
-            <Fact label="Agent session id">
-              {session.internal_session_id ? (
-                <CopyableId value={session.internal_session_id} label="agent session id" />
-              ) : (
-                <Dash />
-              )}
-            </Fact>
-            {/* Every transcript this agent reported under, summed — so a session
+        {session.pull_request_id ? (
+          <Fact label="Pull request">
+            <PullRequestLink id={session.pull_request_id} host={host} />
+          </Fact>
+        ) : null}
+        {step ? <Fact label="Step">{step}</Fact> : null}
+        <Fact label="Model">
+          <ModelPin model={model} effort={effort} mode="line" />
+        </Fact>
+        {session.switched_from ? (
+          <Fact label="Continues">
+            <CopyableId
+              value={session.switched_from}
+              label="continued session id"
+              to={switchedFromTo}
+              replace
+            />
+          </Fact>
+        ) : null}
+        {session.worktree_path ? (
+          <Fact label="Directory" wide>
+            <CopyableId value={session.worktree_path} label="working directory" wrap />
+          </Fact>
+        ) : null}
+        {session.internal_session_id ? (
+          <Fact label="Agent session id">
+            <CopyableId value={session.internal_session_id} label="agent session id" />
+          </Fact>
+        ) : null}
+        {/* Every transcript this agent reported under, summed — so a session
                 resumed into the same agent conversation reads as one figure. Zeros
                 until it reports anything, which is a number and not a blank: an
                 agent that has spent nothing is what a session just spawned is. */}
-            <Fact label="Tokens">
-              <TokenFigure usage={live?.usage ?? session.usage} />
-            </Fact>
-            {session.attention_reason ? (
-              <Fact label="Needs attention since">
-                <When at={session.attention_since} label="since" />
-              </Fact>
-            ) : null}
-          </FactList>
+        <Fact label="Tokens">
+          <TokenFigure usage={live?.usage ?? session.usage} />
+        </Fact>
+        {session.attention_reason && session.attention_since ? (
+          <Fact label="Needs attention since">
+            <When at={session.attention_since} label="since" />
+          </Fact>
         ) : null}
-      </div>
+      </FactList>
 
       {/* `min-h-0 flex-1` so this block, not the view's own height, is what
           grows to fill the panel — and the console tab's content below
@@ -406,15 +383,29 @@ export function SessionDetailView({
   )
 }
 
-/**
- * The plain mono face, for ids that stand in for a name inside a link: the
- * click there belongs to the link, so those ids are not copy targets — the
- * session's own id in the header above is.
- */
-function Mono({ children }: { children: ReactNode }) {
-  return <code className="font-mono text-xs">{children}</code>
+/** A goal or a task by its title. Until the title is read, by its id. */
+function TitleOrId({
+  title,
+  id,
+  label,
+  to,
+  replace,
+}: {
+  title: string | undefined
+  id: string
+  label: string
+  to: To
+  replace?: boolean
+}) {
+  if (!title) return <CopyableId value={id} label={label} to={to} replace={replace} />
+  return (
+    <Link to={to} replace={replace} className={cn("block truncate", FACT_LINK)}>
+      {title}
+    </Link>
+  )
 }
 
-function Dash() {
-  return <span className="text-muted-foreground">—</span>
+/** The model of the trajectory in the form of a pin: `<agent>:<model>`. */
+function withAgent(agent: string, model: string): string {
+  return model.startsWith(`${agent}:`) ? model : `${agent}:${model}`
 }

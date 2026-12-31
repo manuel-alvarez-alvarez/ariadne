@@ -36,7 +36,7 @@ const request = { ...pull, id: "p1", title: TITLE, body: LONG }
 beforeEach(() => {
   localStorage.clear()
   stubEventSource()
-  useSettingsStore.setState({ panelWidth: 384, sessionFactsOpen: true })
+  useSettingsStore.setState({ panelWidth: 384 })
   const events = Array.from({ length: 80 }, (_, index) =>
     // Two events of one kind in a row fold into one row.
     anAgentEvent({ id: `e${index}`, session_id: "s1", kind: index % 2 ? "stop" : "post_tool_use" }),

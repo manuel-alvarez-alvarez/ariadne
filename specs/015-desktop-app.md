@@ -469,10 +469,8 @@ Out: the daemon endpoints themselves (012).
     one `RefreshWarning` ("Could not refresh …", marked as possibly outdated,
     with a Retry for that read alone). A read that never succeeded shows the
     load error instead. The warning leaves with the next successful refresh;
-    actions, confirmations and their error feedback are untouched. The goal, task and session panels open on a dense fact list
-    above their tabs — `text-xs`, three columns at `sm` and four at `lg`, no
-    card frame — rather than the framed grid further down an entity's own
-    screen; a stepped task's own workflow section is rule 40's.
+    actions, confirmations and their error feedback are untouched. The goal, task, session and pull request panels open on a facts block
+    above their tabs (rule 151). A stepped task's own workflow section is rule 40's.
 21. Every session is shown in its console, which draws the turns of the
     daemon's trajectory (040): rules 89 to 109 say what a turn shows. The
     session view mounts it in the session panel, a task, a goal and a pull
@@ -986,8 +984,7 @@ Out: the daemon endpoints themselves (012).
     A switched session links to the session it continues
     (`ui/src/features/sessions/session-actions.test.tsx`).
     The menu More session actions of the session panel holds Open console, Switch,
-    Resume session on an ended session, the fold of the session facts (rule 99e1)
-    and Kill session on a live one (rule 149). While a resume is on its way, the
+    Resume session on an ended session and Kill session on a live one (rule 149). While a resume is on its way, the
     menu trigger has the mark "Resuming session". Open console does what "Open console" does in rule 64, on the host of the
     session. The panel heading copies the session id from one button, with no menu beside the id
     (`ui/src/features/sessions/session-actions.test.tsx::opens the console of a session that is %s, on its host, from the menu`,
@@ -1094,14 +1091,13 @@ Out: the daemon endpoints themselves (012).
     detail, and its Remove removes the row (`DELETE .../{id}`) after a confirm
     naming the repository's folder and the row's own request rather than only
     the tool name. A refusal is toasted with the daemon's own message rather
-    than held on the dialog. A row opens a detail panel with every field, the repository's
-    full path as a `title` on its cut fact, its level, family, normalized key,
-    risk tags and scope, the stored `tool_call` and
+    than held on the dialog. A row opens a detail sheet with the facts of rule 151: the
+    repository's full path, its level, family, normalized key, risk tags and scope, the stored `tool_call` and
     `options` pretty-printed for a console row (a manual row says none was
-    recorded), the selected option, links to the session and the task where
-    the row carries one, and, where the model scored the row, the AI label,
+    recorded), the selected option, and, where the model scored the row, the AI label,
     both probabilities, the danger, both thresholds, the cap and the risk
-    tags — the same facts the row's own AI score column carries, in full. Its
+    tags — the same facts the row's own AI score column carries, in full. A
+    fact the model did not give does not show. Its
     Scope control selects This repository or All repositories and sends only
     `scope` to `PUT /v1/permissions/learned/{id}`. A refusal toasts the
     daemon's message and restores the stored scope.
@@ -2128,8 +2124,7 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
       goes down removes no label from the rows that stay.
     - A saved pick that `GET /v1/hosts` no longer lists counts as All.
     - The goal, task and session panels name their host when a named host is
-      listed, under any pick. The session panel names it in its open facts
-      (rule 99e1), and in its heading while the facts are folded.
+      listed, under any pick. Each one names it by its icon in its heading.
     - With only `local` listed, no row and no panel shows a host.
     The goal panel's menu "Open console" passes the host NAME to `open_console`
     for a goal of a named host.
@@ -2176,8 +2171,8 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
 76. The pull request panel reads the request on its own host, and on each
     reachable host that has the same forge repository, by that host's
     repository id. It shows the work of every host:
-    - The header and the Ariadne fact name the host that reviews and the host
-      that keeps, and "Kept by" links the task panel on the host of the task.
+    - The header names the host that reviews and the host that babysits, and
+      "Kept by" names the host of the task and links its panel on that host.
       The Review task and Babysit task links open the task panel on the host
       of that task.
       `HostLabel` draws each host name, where rule 74 names the panel's host.
@@ -3252,7 +3247,7 @@ content blocks that are not text.
      transcript takes the height that is left. On the Agent activity tab the
      pane body scrolls as before. The Plan tab fills the pane as the console
      does (046 rule 44). A probe of the built app on 2026-11-29, with
-     the blocked banner and the open facts, at a window 330 pixels high,
+     the blocked banner and the facts, at a window 330 pixels high,
      measured the pane body at 170 pixels high with a content height of 220
      pixels before the change (it scrolled), and 170 and 170 after. At 260
      pixels high it measured 100 against 220 before, and 100 against 100
@@ -4232,8 +4227,61 @@ content blocks that are not text.
       Ariadne work takes no height. “CI” stands before the CI pill. The menu
       stands at the end of the last line.
     - A click on the space around a link opens the panel of the request.
+151. Each facts block has one design, `FactList`
+    (`components/fact-list.tsx`). The blocks are in the goal, task, session and
+    pull request panels, the learned permission sheet and the AI gateway model
+    sheet. The AI card of a named host takes the same design.
+    - The label is above the value, in `text-xs`, with no card frame. No
+      caller selects a size, a gap, a frame or a column count.
+    - The column count follows the width of the block, not of the window: one
+      column below 20rem, two from 20rem, three from 32rem and four from 48rem.
+    - An identifier, a path, a branch and a commit id are mono text with a
+      copy button. A commit shows its first ten characters and copies whole.
+    - A branch, a commit and a pull request show their icon in each place.
+    - A link has one style: an underline on hover.
+    - One long value (a path, a branch, a key, a text over 40 characters) or
+      a list takes the full width.
+    - A fact with no value does not show. No block shows a dash or placeholder
+      words. A count of zero is a value and shows.
+    - A facts block always shows.
+    The facts of each place, in order:
+
+    | Place | Facts |
+    | --- | --- |
+    | Goal panel | `Orchestrator`, `Tokens`, `Issue`, `Repositories` |
+    | Task panel | `Branch`, `Worktree`, `Tokens`, `Merge commit`, `Pull request` |
+    | Session panel | `Goal`, `Task`, `Pull request`, `Step`, `Model`, `Continues`, `Directory`, `Agent session id`, `Tokens`, `Needs attention since` |
+    | Pull request panel | `Request`, `Repository`, `Author`, `Branches`, `Head`, `Unanswered comments`, `Base`, `Kept by`, `Failed checks` |
+    | Learned permission sheet | `ID`, `Repository`, `Level`, `Family`, `Key`, `Risk tags`, `Scope`, `Target`, `Selected option`, `Learned`, `Updated` |
+    | Learned permission sheet, AI list | `AI label`, `Danger`, `Allow probability`, `Deny probability`, `Allow threshold`, `Deny threshold`, `Cap`, `Risk tags` |
+    | AI gateway model sheet | `Model ID`, `Gateway`, `Type`, `Decision model`, `Coding model`, `Context window`, `Owner`, `Created`, then the section `Other fields` (042 rule 26) |
+
+    The `Issue` link shows `#<number>`, or `Issue` where the URL has no
+    number. `Repositories` shows the folder of each repository and its base
+    branch. A session inside a goal's or a task's panel leaves out the facts
+    that point back at it.
 
 ## Acceptance criteria
+
+- A facts block has one design, and its columns follow its own width
+  (rule 151;
+  `ui/src/components/fact-list.browser.test.tsx::draws $count columns in a box of $width px in a window of $viewport px`,
+  `::draws the facts of a pane of %s px in %s columns, with no fact cut or past the pane`).
+- Each place shows its own facts by the value rules, and no fact with no value
+  (rule 151;
+  `ui/src/features/goals/goal-panel.test.tsx::lists the facts of the goal, with a short issue link and each repository on the full width`,
+  `::shows no goal fact that has no value`,
+  `ui/src/features/tasks/task-panel.test.tsx::lists the facts of the task, each branch, commit and pull request with its icon`,
+  `::shows no task fact that has no value`,
+  `ui/src/features/sessions/session-detail-view.test.tsx::lists every fact of a session that has them, in one order`,
+  `::shows no fact that has no value`,
+  `ui/src/features/pull-requests/pull-request-panel.test.tsx::reads its facts by name, renders its description, links the forge, and removes nothing`,
+  `::shows each branch and the head commit with its icon, in mono text with a copy button`,
+  `ui/src/features/permissions/learned-tab.test.tsx::shows every field, with the tool call, the options and a null output as JSON`,
+  `::shows no fact that has no value`,
+  `::shows the output's label, both probabilities, danger, both thresholds, the cap and the tags where the model was called`,
+  `ui/src/features/ai-gateways/ai-gateways-page.test.tsx::shows the details of a model in a side panel`,
+  `::opens the panel from any cell of a model, and leaves out what the gateway does not say`).
 
 - Rule 129, the task panel header:
   `ui/src/features/tasks/task-panel.test.tsx::copies the task id from one button of the panel heading, with no menu`,
@@ -6168,16 +6216,16 @@ Acceptance: `ui/src/features/sessions/console/transcript-find.test.tsx` proves r
 
 ### Session panel facts and console name
 
-99e1. The action that folds the session facts of the session panel is in the menu More session actions (rule 149): Collapse session facts, or Expand session facts while they are folded.
-The pane remembers the fold in the settings store (`sessionFactsOpen`), across sessions and across a restart of the app. The facts are open until the user folds them.
-The open facts hold each fact that left the console status row: the seat, the step, the host, the agent, the effort, the mode and the tokens. They come from the session state of the trajectory, else from the session row, and the tokens follow a `session_patch`. The mode is the name of the current mode. A session state read for another session is not used. The host is the panel's own host, shown as its icon (rule 82), and only where rule 74 says the panel names its host.
-The model, the context and the cost show in the status row of the console alone, and the panel shows them nowhere.
-With the facts folded, the panel shows no fact of its own beyond its heading, except the host that rule 74 asks for. No fact shows two times in the panel and its console.
+99e1. The session panel always shows its facts (rule 151). A saved setting that the app no longer has is dropped when the settings load.
+`Step`, `Model` and `Tokens` come from the session state of the trajectory, else from the session row, and the tokens follow a `session_patch`. A session state read for another session is not used.
+`Model` is one fact in the form of the goal's `Orchestrator`: `<agent>:<model> @ <effort>`, with no `@` where no effort is set.
+The heading shows the icon of the panel's own host by rule 74, and the console shows the mode.
+The model, the effort and the tokens show in the status rows of the console too (rule 99b): the facts say what the session is, and the rows what its console does now. The context and the cost of the agent show in the console alone.
 The subtitle of the console is the title the agent gives, and never the heading of the panel (rule 99e).
 
 Acceptance:
-`ui/src/features/sessions/session-detail-view.test.tsx::folds and opens the session facts from the menu of the panel` proves the place of the action.
-`::keeps the fold across a restart of the app` proves the remembered fold, and `::opens the facts when the user has not folded them` proves the default.
-`::holds the seat, the step, the agent, the effort, the mode and the tokens in the open facts, and no host with only local listed` proves the facts that left the row, `::names the host of the panel in the open facts, whatever the snapshot says` proves the host, `::shows no live fact of the session the panel left` proves the session scope, and `::follows the tokens of the trajectory in the open facts` proves the live tokens.
-`::shows no fact two times: the model, the context and the cost stay in the console row` proves that no fact shows two times, open or folded.
+`ui/src/features/sessions/session-detail-view.test.tsx::always shows the facts, whatever an earlier release saved` and `ui/src/stores/settings.test.ts::drops a saved setting the app no longer has, and keeps the settings beside it` prove that the facts always show and that an old saved value causes no error.
+`ui/src/features/sessions/session-detail-view.test.tsx::shows the agent, the model and the effort of the trajectory as one fact` proves the `Model` fact, `::shows no live fact of the session the panel left` proves the session scope, and `::follows the tokens of the trajectory in the facts` proves the live tokens.
+`::names the host of the panel in the heading, whatever the snapshot says` and `::names no host in the heading with only local listed` prove the host icon.
+`::keeps the context and the cost of the turn in the console row alone` proves what the console alone shows.
 `ui/src/features/sessions/trajectory/console-state.test.tsx::shows no subtitle when the agent gives no title, so the console never repeats the panel title` proves the subtitle.

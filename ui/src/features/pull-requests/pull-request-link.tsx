@@ -10,6 +10,7 @@
  */
 
 import { useQuery } from "@tanstack/react-query"
+import { GitPullRequestIcon } from "lucide-react"
 
 import { type Host, LOCAL_HOST } from "@/api"
 import { PrLink } from "@/components/pr-link"
@@ -38,7 +39,10 @@ export function PullRequestLink({
       {pull.data ? (
         <PrLink url={pull.data.url} number={pull.data.number} context={name} />
       ) : (
-        <span className="min-w-0 truncate">{name}</span>
+        <>
+          <GitPullRequestIcon aria-hidden className="size-3.5 shrink-0" />
+          <span className="min-w-0 truncate">{name}</span>
+        </>
       )}
     </span>
   )

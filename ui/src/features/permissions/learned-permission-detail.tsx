@@ -100,43 +100,27 @@ function LearnedPermissionDetailView({ learned }: { learned: LearnedPermissionDt
 
   return (
     <div className="flex flex-col gap-4">
-      <FactList columns={2}>
+      <FactList>
         <Fact label="ID">
           <CopyableId value={learned.id} label="row id" />
         </Fact>
-        <Fact label="Repository">
-          <span className="truncate font-mono text-xs" title={repositoryPath}>
-            {repositoryPath}
-          </span>
+        <Fact label="Repository" wide>
+          <CopyableId value={repositoryPath} label="repository path" wrap />
         </Fact>
-        <Fact label="Repository ID">
-          <CopyableId value={learned.repository_id} label="repository id" />
-        </Fact>
-        <Fact label="Tool">
-          <span className="font-mono text-xs">{learned.tool_name}</span>
-        </Fact>
-        <Fact label="Level" className="capitalize">
-          {learned.level}
+        <Fact label="Level">
+          <span className="capitalize">{learned.level}</span>
         </Fact>
         <Fact label="Family">
-          <span className="font-mono text-xs">{learned.family}</span>
+          <CopyableId value={learned.family} label="family" />
         </Fact>
-        <Fact label="Key" className="sm:col-span-2">
-          <span className="break-all font-mono text-xs">{learned.key}</span>
+        <Fact label="Key" wide>
+          <CopyableId value={learned.key} label="key" wrap />
         </Fact>
-        <Fact label="Risk tags" className="sm:col-span-2">
-          {learned.risk_tags.length > 0 ? (
-            <span className="flex flex-wrap gap-1">
-              {learned.risk_tags.map((tag) => (
-                <Badge key={tag} variant="outline">
-                  {tag}
-                </Badge>
-              ))}
-            </span>
-          ) : (
-            "—"
-          )}
-        </Fact>
+        {learned.risk_tags.length > 0 ? (
+          <Fact label="Risk tags" wide>
+            <RiskTags tags={learned.risk_tags} />
+          </Fact>
+        ) : null}
         <Fact label="Scope">
           <Select
             value={learned.scope}
@@ -179,55 +163,47 @@ function LearnedPermissionDetailView({ learned }: { learned: LearnedPermissionDt
       </FactList>
 
       {ai ? (
-        <FactList columns={2}>
-          <Fact label="AI label">
-            {ai.label ? (
+        <FactList>
+          {ai.label ? (
+            <Fact label="AI label">
               <StatusBadge
                 size="sm"
                 label={AI_LABEL_TEXT[ai.label]}
                 tone={AI_LABEL_TONE[ai.label]}
               />
-            ) : (
-              "—"
-            )}
-          </Fact>
-          <Fact label="Danger">
-            <span className="tabular-nums">{ai.danger !== null ? ai.danger.toFixed(4) : "—"}</span>
-          </Fact>
-          <Fact label="Allow probability">
-            <span className="tabular-nums">
-              {ai.allowProbability !== null ? ai.allowProbability.toFixed(2) : "—"}
-            </span>
-          </Fact>
-          <Fact label="Deny probability">
-            <span className="tabular-nums">
-              {ai.denyProbability !== null ? ai.denyProbability.toFixed(2) : "—"}
-            </span>
-          </Fact>
-          <Fact label="Allow threshold">
-            <span className="tabular-nums">
-              {ai.allowThreshold !== null ? ai.allowThreshold.toFixed(4) : "—"}
-            </span>
-          </Fact>
-          <Fact label="Deny threshold">
-            <span className="tabular-nums">
-              {ai.denyThreshold !== null ? ai.denyThreshold.toFixed(4) : "—"}
-            </span>
-          </Fact>
-          <Fact label="Cap">{ai.cap ?? "—"}</Fact>
-          <Fact label="Risk tags" className="sm:col-span-2">
-            {ai.riskTags && ai.riskTags.length > 0 ? (
-              <span className="flex flex-wrap gap-1">
-                {ai.riskTags.map((tag) => (
-                  <Badge key={tag} variant="outline">
-                    {tag}
-                  </Badge>
-                ))}
-              </span>
-            ) : (
-              "—"
-            )}
-          </Fact>
+            </Fact>
+          ) : null}
+          {ai.danger !== null ? (
+            <Fact label="Danger">
+              <span className="tabular-nums">{ai.danger.toFixed(4)}</span>
+            </Fact>
+          ) : null}
+          {ai.allowProbability !== null ? (
+            <Fact label="Allow probability">
+              <span className="tabular-nums">{ai.allowProbability.toFixed(2)}</span>
+            </Fact>
+          ) : null}
+          {ai.denyProbability !== null ? (
+            <Fact label="Deny probability">
+              <span className="tabular-nums">{ai.denyProbability.toFixed(2)}</span>
+            </Fact>
+          ) : null}
+          {ai.allowThreshold !== null ? (
+            <Fact label="Allow threshold">
+              <span className="tabular-nums">{ai.allowThreshold.toFixed(4)}</span>
+            </Fact>
+          ) : null}
+          {ai.denyThreshold !== null ? (
+            <Fact label="Deny threshold">
+              <span className="tabular-nums">{ai.denyThreshold.toFixed(4)}</span>
+            </Fact>
+          ) : null}
+          {ai.cap ? <Fact label="Cap">{ai.cap}</Fact> : null}
+          {ai.riskTags && ai.riskTags.length > 0 ? (
+            <Fact label="Risk tags" wide>
+              <RiskTags tags={ai.riskTags} />
+            </Fact>
+          ) : null}
         </FactList>
       ) : (
         <p className="text-sm text-muted-foreground">no model output</p>
@@ -238,6 +214,18 @@ function LearnedPermissionDetailView({ learned }: { learned: LearnedPermissionDt
         <JsonBlock label="Options" value={learned.options} />
       </div>
     </div>
+  )
+}
+
+function RiskTags({ tags }: { tags: string[] }) {
+  return (
+    <span className="flex flex-wrap gap-1">
+      {tags.map((tag) => (
+        <Badge key={tag} variant="outline">
+          {tag}
+        </Badge>
+      ))}
+    </span>
   )
 }
 

@@ -29,7 +29,9 @@ export function AiGatewayModelPanel({
   onClose: () => void
   finalFocus: RefObject<HTMLElement | null>
 }) {
-  const { context, owner, created, others } = readModelDetails(model)
+  const { context, owner, created, others: fields } = readModelDetails(model)
+  // A field the gateway names but gives no value is no fact.
+  const others = fields.filter(([, value]) => value != null && value !== "")
 
   // The panel opens on its copy button, which shows its tooltip on focus, and
   // an open tooltip takes the first Escape for itself. The tooltip is a hint,
@@ -53,28 +55,28 @@ export function AiGatewayModelPanel({
     >
       <SheetContent finalFocus={finalFocus} className="sm:max-w-lg" aria-describedby={undefined}>
         <OverlayHeader title={model.id} />
-        <FactList columns={2}>
-          <Fact label="Model ID" className="sm:col-span-2">
-            <CopyableId value={model.id} label="model id" wrap className="text-xs" />
+        <FactList>
+          <Fact label="Model ID" wide>
+            <CopyableId value={model.id} label="model id" wrap />
           </Fact>
           <Fact label="Gateway">{gateway}</Fact>
-          <Fact label="Type">{model.model_type ?? "—"}</Fact>
+          {model.model_type ? <Fact label="Type">{model.model_type}</Fact> : null}
           <Fact label="Decision model">{model.decision ? "Yes" : "No"}</Fact>
           <Fact label="Coding model">{coding ? "Yes" : "No"}</Fact>
-          <Fact label="Context window">
-            {context === null ? "—" : `${context.toLocaleString("en-US")} tokens`}
-          </Fact>
-          <Fact label="Owner">
-            <span className="break-words">{owner ?? "—"}</span>
-          </Fact>
-          <Fact label="Created">
-            <When at={created} label="created" />
-          </Fact>
+          {context === null ? null : (
+            <Fact label="Context window">{`${context.toLocaleString("en-US")} tokens`}</Fact>
+          )}
+          {owner ? <Fact label="Owner">{owner}</Fact> : null}
+          {created ? (
+            <Fact label="Created">
+              <When at={created} label="created" />
+            </Fact>
+          ) : null}
         </FactList>
         {others.length > 0 ? (
           <section aria-label="Other fields" className="flex flex-col gap-2">
             <SectionTitle>Other fields</SectionTitle>
-            <FactList columns={2}>
+            <FactList>
               {others.map(([name, value]) => (
                 <OtherField key={name} name={name} value={value} />
               ))}
@@ -90,18 +92,18 @@ export function AiGatewayModelPanel({
 function OtherField({ name, value }: { name: string; value: unknown }) {
   if (typeof value === "object" && value !== null) {
     return (
-      <Fact label={name} className="sm:col-span-2">
+      <Fact label={name} wide>
         <pre className="max-h-64 overflow-auto rounded-md bg-muted p-2 font-mono text-xs">
           {JSON.stringify(value, null, 2)}
         </pre>
       </Fact>
     )
   }
-  const text = value === null || value === "" ? "—" : String(value)
+  const text = String(value)
   return (
     // A long text, such as a description, takes the row.
-    <Fact label={name} className={text.length > 40 ? "sm:col-span-2" : undefined}>
-      <span className="break-words whitespace-pre-wrap">{text}</span>
+    <Fact label={name} wide={text.length > 40}>
+      <span className="whitespace-pre-wrap">{text}</span>
     </Fact>
   )
 }
