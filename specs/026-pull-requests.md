@@ -401,7 +401,7 @@ A click on a row, Enter on it, or **Open** in its row menu opens the request's p
 The header offers Refresh only while a repository in view is not pushed live: the tunnel is off, the tunnel or its hook is down, or the last fetch failed. With every webhook live the events bring each change and there is no Refresh.
 A row opens the floating pane through `?pr=<repository>:<number>` and `paths.pullRequest`. Attention links may supply an Ariadne PR id instead; the panel reads that id through the Ariadne PR endpoint (`pull-request-panel.test.tsx::opens the request named by an attention link`).
 The panel reads the request by its repository and number. It shows the held data at once and reads again on `pull_requests_changed` (rule 4b). It shows no age of the data. Its header carries the number and title, pills for the state, the checks, the review decision, an Ariadne review and Ariadne babysitting, Ariadne's id where it works on it, and when it opened and moved.
-Under it are the facts by name — a link to the request on the forge, the repository, the author, the branches, the head, the unanswered comments, the base, what Ariadne does with it, the task that keeps it and each failed check linked to its run — then two tabs: Description, the body rendered as Markdown, and Sessions, the request's review and keeper sessions and the task's keeping agent.
+Under it are the facts by name — a link to the request on the forge, the repository, the author, the branches, the head, the unanswered comments, the base, the task that keeps it and each failed check linked to its run, in the design of 015 rule 151 — then two tabs: Description, the body rendered as Markdown, and Sessions, the request's review and keeper sessions and the task's keeping agent.
 Picking a session drills into it in the panel, as `?session=` beside `?pr=`, with a way back to the request.
 The panel offers Start review and Stop review on any open request (029), and, on any open request that no task keeps, Start babysit and Stop babysit (032), regardless of its author. Nothing on the screen adds or removes a request.
 `pull_requests_changed` invalidates every pull request list and detail, and the list reads again from its first page; no screen polls. The tree, stat, diff and files of a request follow its head and base instead (015, rule 132).
@@ -627,6 +627,7 @@ A session with a `pull_request_id` shows the request's title and a link to its U
   Its tabs are routes of their own: `forge-page.test.tsx::shows the tab its URL names, and a tab click moves to the other`.
 - The panel reads the request by its repository and number, its facts by name, renders the description, links the forge and each failed check, lists the review sessions, and removes nothing:
   `pull-request-panel.test.tsx::reads its facts by name, renders its description, links the forge, and removes nothing`,
+  `::shows each branch and the head commit with its icon, in mono text with a copy button`,
   `::links each failed check to its run, and lists the request's review sessions`.
 - Start babysit and Stop babysit run a keeper session on the model and skills picked and open its console, on a request with no review assignment:
   `pull-request-panel.test.tsx::starts and stops babysitting a Dependabot request without a review assignment`.

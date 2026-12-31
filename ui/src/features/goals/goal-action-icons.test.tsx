@@ -75,8 +75,8 @@ it("draws More task actions as an icon-only button", () => {
 })
 
 it.each([
-  ["running", ["Open console", "Switch", "Collapse session facts", "Kill session"]],
-  ["exited", ["Open console", "Switch", "Resume session", "Collapse session facts"]],
+  ["running", ["Open console", "Switch", "Kill session"]],
+  ["exited", ["Open console", "Switch", "Resume session"]],
 ] as const)(
   "draws every action of a session that is %s in the menu, and none as an icon",
   async (status, items) => {

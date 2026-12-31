@@ -17,14 +17,7 @@
 
 import { zodResolver } from "@hookform/resolvers/zod"
 import { useQuery } from "@tanstack/react-query"
-import {
-  ArrowRightLeftIcon,
-  ListChevronsDownUpIcon,
-  ListChevronsUpDownIcon,
-  PlayIcon,
-  SkullIcon,
-  TerminalIcon,
-} from "lucide-react"
+import { ArrowRightLeftIcon, PlayIcon, SkullIcon, TerminalIcon } from "lucide-react"
 import { type ComponentProps, useRef, useState } from "react"
 import { Controller, useForm } from "react-hook-form"
 import { toast } from "sonner"
@@ -47,7 +40,6 @@ import { modelsQueryOptions } from "@/features/models/queries"
 import { taskQueryOptions } from "@/features/tasks/queries"
 import { openConsole } from "@/lib/clipboard"
 import { describeError, shortId } from "@/lib/format"
-import { useSettingsStore } from "@/stores/settings"
 
 import { useKillSession, useResumeSession, useSwitchSession } from "./queries"
 import { isLiveStatus } from "./session-display"
@@ -265,9 +257,6 @@ export function SessionActions({
   const [switchOpen, setSwitchOpen] = useState(false)
   const resume = useResumeAction(host, onResumed)
   const live = isLiveStatus(session.status)
-  // `SessionDetailView` reads the same value, and draws the facts.
-  const factsOpen = useSettingsStore((state) => state.sessionFactsOpen)
-  const setFactsOpen = useSettingsStore((state) => state.setSessionFactsOpen)
   const control = useRef<HTMLButtonElement>(null)
 
   const actions: HeaderAction[] = [
@@ -290,11 +279,6 @@ export function SessionActions({
       pending: resume.pending,
       onSelect: () => resume.resume(session.id),
     })
-  actions.push({
-    label: `${factsOpen ? "Collapse" : "Expand"} session facts`,
-    icon: factsOpen ? <ListChevronsDownUpIcon /> : <ListChevronsUpDownIcon />,
-    onSelect: () => setFactsOpen(!factsOpen),
-  })
   if (live)
     actions.push({
       // Only opens the confirm; the solid red — and the spinner, since the

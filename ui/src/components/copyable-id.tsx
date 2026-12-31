@@ -30,7 +30,7 @@
 
 import { CheckIcon, CopyIcon, EllipsisIcon } from "lucide-react"
 import { type ReactNode, useEffect, useRef, useState } from "react"
-import { Link } from "react-router-dom"
+import { Link, type To } from "react-router-dom"
 
 import { IconButton } from "@/components/icon-button"
 import { Button } from "@/components/ui/button"
@@ -75,7 +75,9 @@ type ValueProps = {
    * becomes the link: the copy button beside it stays a button, since one
    * click has to keep meaning "give me this for my terminal".
    */
-  to?: string
+  to?: To
+  /** Whether that link replaces the entry of the history, as a link inside a panel does. */
+  replace?: boolean
   /**
    * The copy button's tab stop. `-1` where the value sits on something that is
    * already *the* tab stop and is meant to stay one — a board card, which is
@@ -104,6 +106,7 @@ export function CopyableId({
   label = "id",
   wrap,
   to,
+  replace,
   tabIndex,
   className,
 }: ValueProps) {
@@ -115,6 +118,7 @@ export function CopyableId({
       face={face}
       wrap={wrap}
       to={to}
+      replace={replace}
       className={className}
     >
       <CopyButton value={value} label={label} tabIndex={tabIndex} />
@@ -165,6 +169,7 @@ function Value({
   face = "mono",
   wrap,
   to,
+  replace,
   className,
   children,
 }: Omit<ValueProps, "label" | "tabIndex"> & { children: ReactNode }) {
@@ -194,6 +199,7 @@ function Value({
       {to ? (
         <Link
           to={to}
+          replace={replace}
           className="flex min-w-0 rounded-xs underline-offset-3 outline-none hover:underline focus-visible:ring-3 focus-visible:ring-ring/50"
         >
           {text}

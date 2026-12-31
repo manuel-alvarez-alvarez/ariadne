@@ -23,7 +23,8 @@ import { ApiError, type GoalDto, type Host } from "@/api"
 import { CopyableId, CopyableIdMenu } from "@/components/copyable-id"
 import { EmptyState } from "@/components/empty-state"
 import { ErrorState, hostTitle, RefreshWarning } from "@/components/error-state"
-import { Fact, FactList } from "@/components/fact-list"
+import { FACT_LINK, Fact, FactList } from "@/components/fact-list"
+import { BranchValue } from "@/components/git-value"
 import { HostLabel } from "@/components/host-label"
 import { Markdown } from "@/components/markdown"
 import { PaneTabsList } from "@/components/pane-tabs"
@@ -37,6 +38,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { Tabs, TabsContent, TabsTrigger } from "@/components/ui/tabs"
 import { When } from "@/components/when"
 import { ModelPin } from "@/features/models/model-pin"
+import { pinLabel } from "@/features/models/model-ref"
 import { sessionsQueryOptions } from "@/features/sessions/queries"
 import { useWebConsole } from "@/features/sessions/web-console"
 import { taskListQueryOptions } from "@/features/tasks/queries"
@@ -299,22 +301,20 @@ function GoalView({
 }
 
 /**
- * What the goal is allowed to do and what it has cost, in the dense strip
- * every panel opens on — the stamps that say when are on the meta line above
- * this, beside the id, rather than a fact apiece down here.
+ * What the goal is allowed to do and what it has cost. The stamps that say when
+ * are on the meta line above this, beside the id, rather than a fact apiece
+ * down here.
  */
 function GoalMetadata({ goal }: { goal: GoalDto }) {
   return (
-    <FactList dense>
-      <Fact label="Orchestrator">
-        {/* The goal's pin: what its orchestrator runs on, frozen when the goal
-            was created. */}
-        {goal.orchestrated ? (
+    <FactList>
+      {/* The goal's pin: what its orchestrator runs on, frozen when the goal
+          was created. */}
+      {goal.orchestrated ? (
+        <Fact label="Orchestrator" text={pinLabel(goal.model, goal.effort)}>
           <ModelPin model={goal.model} effort={goal.effort} mode="line" />
-        ) : (
-          <span>No orchestrator</span>
-        )}
-      </Fact>
+        </Fact>
+      ) : null}
       <Fact label="Tokens">
         {/* Every session of the goal, its orchestrator's included, with the hint
             breaking the same total down by the seat that spent it. */}
@@ -323,32 +323,44 @@ function GoalMetadata({ goal }: { goal: GoalDto }) {
           rows={goalUsageRows(goal.usage, (step) => stepTitle(goal.steps, step))}
         />
       </Fact>
-      {goal.issue_url && (
+      {goal.issue_url ? (
         <Fact label="Issue">
-          <a href={goal.issue_url} target="_blank" rel="noreferrer">
-            {goal.issue_url}
+          <a
+            href={goal.issue_url}
+            target="_blank"
+            rel="noreferrer"
+            title={goal.issue_url}
+            className={FACT_LINK}
+          >
+            {issueText(goal.issue_url)}
           </a>
         </Fact>
-      )}
-      <Fact label="Repositories" className="sm:col-span-3 lg:col-span-4">
-        {/* Named by its folder rather than its full path — the path is only
-            worth the room a tooltip gives it — with the base branch beside it
-            in brackets, and a feature-branch goal's own branch after that once
-            the plan has cut one. No separator shows where there is nothing on
-            the other side of it. */}
-        <ul className="flex flex-col gap-1">
-          {goal.repos.map((repo) => (
-            <li key={repo.id} className="min-w-0">
-              <CopyableId
-                value={repo.path}
-                display={() => `${folderName(repo.path)} [${repo.base_branch}]`}
-                label="repository path"
-                to={paths.repositories()}
-              />
-            </li>
-          ))}
-        </ul>
-      </Fact>
+      ) : null}
+      {goal.repos.length > 0 ? (
+        <Fact label="Repositories" wide>
+          {/* Named by its folder: the copy button and the tooltip hold the full
+              path. The base branch is beside it. */}
+          <ul className="flex flex-col gap-1">
+            {goal.repos.map((repo) => (
+              <li key={repo.id} className="flex min-w-0 flex-wrap items-center gap-x-3">
+                <CopyableId
+                  value={repo.path}
+                  display={folderName}
+                  label="repository path"
+                  to={paths.repositories()}
+                />
+                <BranchValue branch={repo.base_branch} label="base branch" />
+              </li>
+            ))}
+          </ul>
+        </Fact>
+      ) : null}
     </FactList>
   )
+}
+
+/** The short text of a forge's issue link: `#12`, or `Issue` where the URL names no number. */
+function issueText(url: string): string {
+  const number = /\/issues\/(\d+)(?:[/?#]|$)/.exec(url)?.[1]
+  return number ? `#${number}` : "Issue"
 }

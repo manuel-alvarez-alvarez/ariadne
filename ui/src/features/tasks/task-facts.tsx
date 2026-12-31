@@ -1,61 +1,33 @@
-import { useQueries } from "@tanstack/react-query"
-import { GitBranchIcon, GitCommitHorizontalIcon } from "lucide-react"
-import type { ReactNode } from "react"
-import { Link } from "react-router-dom"
-
 import type { TaskDto, WorkflowStepDto } from "@/api"
 import { CopyableId } from "@/components/copyable-id"
 import { Fact, FactList } from "@/components/fact-list"
+import { BranchValue, CommitValue } from "@/components/git-value"
 import { PrLink } from "@/components/pr-link"
 import { stepUsageRows, TokenFigure } from "@/components/token-figure"
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
-import { cn, shortSha } from "@/lib/format"
-import { usePanelHost, useTaskPanelTo } from "@/routes/paths"
-import { taskQueryOptions } from "./queries"
-import { TASK_STATUS_META } from "./status"
 import { stepTitle } from "./steps"
 
 export function TaskFacts({ task, steps = [] }: { task: TaskDto; steps?: WorkflowStepDto[] }) {
   return (
-    <FactList dense>
-      <Fact label="Branch">
-        <span className="flex items-center gap-1.5">
-          <GitBranchIcon className="size-3.5 shrink-0 text-muted-foreground" />
-          <CopyableId value={task.branch} label="branch" truncate="middle" className="text-xs" />
-        </span>
+    <FactList>
+      <Fact label="Branch" wide>
+        <BranchValue branch={task.branch} />
       </Fact>
-      <Fact label="Worktree">
-        {task.worktree_path ? (
-          <CopyableId value={task.worktree_path} label="worktree path" className="text-xs" />
-        ) : (
-          <Muted>not created yet</Muted>
-        )}
-      </Fact>
+      {task.worktree_path ? (
+        <Fact label="Worktree" wide>
+          <CopyableId value={task.worktree_path} label="worktree path" wrap />
+        </Fact>
+      ) : null}
       <Fact label="Tokens">
         <TokenFigure
           usage={task.usage.total}
           rows={stepUsageRows(task.usage, (step) => stepTitle(steps, step))}
-          className="text-xs"
         />
       </Fact>
-      <Fact label="Depends on">
-        <Dependencies ids={task.depends_on} />
-      </Fact>
-      <Fact label="Merge commit">
-        {task.merge_commit ? (
-          <span className="flex items-center gap-1.5">
-            <GitCommitHorizontalIcon className="size-3.5 shrink-0 text-muted-foreground" />
-            <CopyableId
-              value={task.merge_commit}
-              display={shortSha}
-              label="merge commit"
-              className="text-xs"
-            />
-          </span>
-        ) : (
-          <Muted>not merged</Muted>
-        )}
-      </Fact>
+      {task.merge_commit ? (
+        <Fact label="Merge commit">
+          <CommitValue sha={task.merge_commit} label="merge commit" />
+        </Fact>
+      ) : null}
       {task.pr_url ? (
         <Fact label="Pull request">
           <PrLink url={task.pr_url} context={task.title} />
@@ -63,41 +35,4 @@ export function TaskFacts({ task, steps = [] }: { task: TaskDto; steps?: Workflo
       ) : null}
     </FactList>
   )
-}
-
-function Dependencies({ ids }: { ids: string[] }) {
-  const host = usePanelHost()
-  const results = useQueries({ queries: ids.map((id) => taskQueryOptions(host, id)) })
-  if (ids.length === 0) return <Muted>nothing</Muted>
-  return (
-    <ul className="flex flex-col gap-1">
-      {ids.map((id, index) => (
-        <Dependency key={id} id={id} task={results[index]?.data} />
-      ))}
-    </ul>
-  )
-}
-
-function Dependency({ id, task }: { id: string; task?: TaskDto }) {
-  const to = useTaskPanelTo(id, usePanelHost())
-  const status = task ? TASK_STATUS_META[task.status] : undefined
-  return (
-    <li className="flex items-center gap-1.5">
-      {status ? <span className={cn("size-1.5 rounded-full", status.dot)} /> : null}
-      <Tooltip>
-        <TooltipTrigger
-          render={
-            <Link to={to} replace className="truncate text-xs underline-offset-3 hover:underline" />
-          }
-        >
-          {task?.title ?? id}
-        </TooltipTrigger>
-        <TooltipContent>{id}</TooltipContent>
-      </Tooltip>
-    </li>
-  )
-}
-
-function Muted({ children }: { children: ReactNode }) {
-  return <span className="text-xs text-muted-foreground">{children}</span>
 }

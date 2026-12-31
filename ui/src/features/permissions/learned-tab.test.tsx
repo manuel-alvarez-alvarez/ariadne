@@ -21,6 +21,7 @@ import type { LearnedPermissionDto, RepositoryDto } from "@/api"
 import { Toaster } from "@/components/ui/sonner"
 import { dispatchDomainEvent } from "@/events/dispatch"
 import { shortId } from "@/lib/format"
+import { factLabels, factsOf, isWide } from "@/test/facts"
 import { aLearnedPermission, aRepository } from "@/test/fixtures"
 import { daemonFetch, errorResponse, jsonResponse, renderScreen } from "@/test/harness"
 import { openRowMenu } from "@/test/row-menu"
@@ -351,7 +352,6 @@ describe("the detail view", () => {
     expect(panel.getByText(/"optionId": "yes"/)).toBeDefined()
     expect(panel.getByText("no model output")).toBeDefined()
     expect(panel.getByText(ALLOWED_ROW.id)).toBeDefined()
-    expect(panel.getByText(REPO_A.id)).toBeDefined()
     expect(panel.getByText("command")).toBeDefined()
     expect(panel.getByText("git status")).toBeDefined()
     expect(panel.getByText(ALLOWED_ROW.key)).toBeDefined()
@@ -359,6 +359,41 @@ describe("the detail view", () => {
     expect(panel.getByText("force")).toBeDefined()
     expect(panel.getByRole("combobox", { name: "Scope" }).textContent).toContain("This repository")
     expect(panel.getByText("Learn")).toBeDefined()
+
+    const root = screen.getByRole("dialog")
+    expect(factLabels(root)).toEqual([
+      "ID",
+      "Repository",
+      "Level",
+      "Family",
+      "Key",
+      "Risk tags",
+      "Scope",
+      "Target",
+      "Selected option",
+      "Learned",
+      "Updated",
+    ])
+    const facts = factsOf(root)
+    expect(facts.get("Repository")?.textContent).toBe(REPO_A.path)
+    for (const label of ["Repository", "Key", "Risk tags"])
+      expect(isWide(facts.get(label))).toBe(true)
+    for (const name of ["Copy row id", "Copy repository path", "Copy key"])
+      expect(panel.getByRole("button", { name })).toBeDefined()
+  })
+
+  it("shows no fact that has no value", async () => {
+    rows = [{ ...ALLOWED_ROW, risk_tags: [], output: { label: "allow", danger: 0, risk_tags: [] } }]
+    renderScreen(<LearnedPermissionsTab />)
+    await userEvent.setup({ delay: null }).click(await screen.findByText("Bash"))
+
+    const root = await screen.findByRole("dialog")
+    await within(root).findByText("AI label")
+    const labels = [...factsOf(root).keys()]
+    expect(labels).not.toContain("Risk tags")
+    // A danger of zero is a value; a probability the model did not give is not.
+    expect(labels.slice(-2)).toEqual(["AI label", "Danger"])
+    expect(factsOf(root).get("Danger")?.textContent).toBe("0.0000")
   })
 
   it("sends only scope when widening a row to all repositories", async () => {
@@ -394,6 +429,17 @@ describe("the detail view", () => {
     expect(panel.getAllByText("remote")).toHaveLength(2)
     expect(panel.getAllByText("force")).toHaveLength(2)
     expect(screen.queryByText("no model output")).toBeNull()
+    const lists = screen.getByRole("dialog").querySelectorAll("dl")
+    expect([...(lists[1]?.querySelectorAll("dt") ?? [])].map((one) => one.textContent)).toEqual([
+      "AI label",
+      "Danger",
+      "Allow probability",
+      "Deny probability",
+      "Allow threshold",
+      "Deny threshold",
+      "Cap",
+      "Risk tags",
+    ])
   })
 
   it("refreshes the row on an `updated` event", async () => {

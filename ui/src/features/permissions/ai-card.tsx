@@ -23,6 +23,7 @@ import {
   type TestAiPermissionResponse,
   type UpdateAiPermissionsRequest,
 } from "@/api"
+import { CopyableId } from "@/components/copyable-id"
 import { Fact, FactList } from "@/components/fact-list"
 import { HeaderActions } from "@/components/header-actions"
 import { HostLabel } from "@/components/host-label"
@@ -125,15 +126,23 @@ export function AiCard({
             </CardTitle>
           </header>
           <StateLine status={status} />
-          <FactList framed={false}>
-            <Fact label="Gateway">{used.gateway ?? "—"}</Fact>
-            <Fact label="Model">
-              <span className="font-mono text-xs break-all">
-                {used.model ?? "—"}
-                {used.isDefault ? " (default)" : ""}
-              </span>
-            </Fact>
-          </FactList>
+          {used.gateway || used.model ? (
+            <FactList>
+              {used.gateway ? (
+                <Fact label="Gateway" text={used.gateway}>
+                  {used.gateway}
+                </Fact>
+              ) : null}
+              {used.model ? (
+                <Fact label="Model" wide>
+                  <span className="flex min-w-0 items-start gap-1">
+                    <CopyableId value={used.model} label="model id" wrap />
+                    {used.isDefault ? <span>(default)</span> : null}
+                  </span>
+                </Fact>
+              ) : null}
+            </FactList>
+          ) : null}
         </>
       )}
     </div>
