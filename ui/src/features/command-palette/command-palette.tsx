@@ -586,7 +586,7 @@ const NO_HOSTS: Host[] = []
 
 /**
  * The goal the screen has open, on the host of its `?host=`: the one "New task"
- * creates in. It is read on that host whichever host the header picked, from
+ * creates in. It is read on that host whichever host the host picked, from
  * the cache entry the goal's own panel reads.
  */
 function useOpenGoal(open: boolean, goalId: string | null, host: Host): HostRow<GoalDto> | null {
@@ -603,7 +603,7 @@ function usePaletteEntries(open: boolean): {
   tasks: ReturnType<typeof useTaskLists>
 } {
   // The goals, tasks and sessions of every reachable host, whatever the
-  // header's picker selected, read only while the palette is open. The skills, workflows and
+  // host picker selected, read only while the palette is open. The skills, workflows and
   // repositories are `local`'s.
   const reachable = useReachableHosts()
   const hosts = open ? reachable : NO_HOSTS

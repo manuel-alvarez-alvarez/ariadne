@@ -2,7 +2,7 @@
  * The state line of one host (spec 015, rule 55): one phrase in plain words,
  * such as `In sync · 2 min ago` or `Sync failed · 3 problems · next retry in
  * 40 s`, with one colour and one icon for each state, so no state depends on
- * its colour alone. The header's host drop down shows it under each host's
+ * its colour alone. The host picker's drop down shows it under each host's
  * name, and the Hosts screen beside each host.
  *
  * Healthy states are calm: a coloured icon beside muted words. A state that

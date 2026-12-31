@@ -110,7 +110,7 @@ interface SettingsState {
   /** Keep the choices of a create that succeeded. */
   saveNewChoices: (kind: NewKind, choices: SavedChoices) => void
   /**
-   * The host the header's host picker selected: a host's name from
+   * The host the host picker selected: a host's name from
    * `GET /v1/hosts`, or `""` for All. Read it through `useHostFilter`, which
    * resolves All to the hosts it means.
    */

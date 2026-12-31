@@ -203,7 +203,7 @@ it("carries a pinned goal panel to every entry of the sidebar", async () => {
 
 it("keeps a console draft and the focus-return target of a pinned session panel", async () => {
   const { router, user, url } = mount("/skills")
-  const opener = screen.getByRole("button", { name: "Search" })
+  const opener = screen.getByRole("button", { name: "Settings" })
   opener.focus()
   await act(() => router.navigate("/skills?session=s1"))
   const stream = await waitFor(() => {
@@ -472,7 +472,7 @@ it("returns focus to the opener of a pane opened in a narrow window with the pin
   close()
   await waitFor(() => expect(noPane()).toBe(true))
   vi.stubGlobal("innerWidth", 1000)
-  const opener = screen.getByRole("button", { name: "Search" })
+  const opener = screen.getByRole("button", { name: "Settings" })
   opener.focus()
 
   await act(() => router.navigate("/goals?goal=g1"))

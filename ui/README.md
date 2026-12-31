@@ -45,7 +45,8 @@ The daemon URL defaults to `http://127.0.0.1:7676` and is editable in the
 settings dialog (the gear in the header, or `⌘,`). The **Send app diagnostics
 to the daemon** switch is on by default and controls OTLP logs and metrics.
 Both settings are persisted to
-`localStorage` under `ariadne.settings`; the theme lives under `ariadne.theme`.
+`localStorage` under `ariadne.settings`. **Display** in the same dialog picks the
+theme, which lives under `ariadne.theme`, and the host that the screens show.
 Changing the URL clears the query cache and reconnects the event stream.
 Settings shows the configured address and live stream state together.
 Saving the address starts a connection attempt; it does not confirm a connection.
@@ -67,8 +68,8 @@ named host's row asks the daemon for a full sync; it is disabled, with the
 reason, while the host is not `ready`. "View logs" on a row opens the daemon
 logs drawer on that host. A named host is reached at its endpoint when that is
 `http://` or `https://` and the host is `ready`; the app opens one event
-stream per reachable host. The host picker in the header picks All, `local`
-or one named host, and is kept under `ariadne.settings`. Its drop down shows
+stream per reachable host. **Host**, under **Display** in Settings, picks All,
+`local` or one named host, and is kept under `ariadne.settings`. Its drop down shows
 one state line per host, such as `In sync · 2 min ago` or `Sync failed · 3
 problems · next retry in 40 s`, each with its own icon and colour. A failed
 host opens its sync problems in place: failures, warnings, missing
@@ -114,7 +115,7 @@ The dialog opens on the choices of your last session, task or goal, each on its
 own. The app saves them after each successful create and keeps them on this
 machine. With complete choices, a description and `⌘Enter` are enough. A choice
 that is no longer available is empty, or goes back to its default. A host picked
-in the header wins over the saved host. A change of kind keeps your description
+in Settings wins over the saved host. A change of kind keeps your description
 and the settings that you changed.
 
 ## Connection status
@@ -266,7 +267,7 @@ your place in the transcript.
 The two ⌘ chords answer to **either** modifier, on every platform: the app runs
 in a Tauri WebView and in a browser tab, and a chord that silently does nothing
 because the platform was sniffed wrong is worse than one that answers to both.
-Only the hint printed next to the header's search button picks a side
+Only a printed hint, such as a row of the keyboard shortcuts sheet, picks a side
 (`shortcutLabel` in `src/lib/shortcuts.ts`).
 
 See [`AGENTS.md`](AGENTS.md#keyboard) for how chords are bound and guarded, and

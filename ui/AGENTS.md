@@ -235,7 +235,7 @@ src/
   lib/             format, clipboard, keyboard chords, design tokens
   routes/          the route table, URL/panel helpers, the Dashboards page, panel
                    history, and the error and 404 pages
-  components/      app shell, sidebar, theme + settings + connection, and the
+  components/      app shell, sidebar, settings (theme and host pick included) + connection, and the
                    table / form dialog / delete dialog / panel pieces features reuse
     ui/            shadcn/ui primitives
   features/
@@ -502,7 +502,7 @@ that entity's sub-resources.
 knowable), each with the host it writes under, and `useHostLists` (one list
 query per host, its rows tagged with `host`, one error per host that failed).
 `useHostPages` is the same for a list the daemon pages: one infinite query per
-host. A screen that reads the header's pick runs `useHostLists` over
+host. A screen that reads the host pick runs `useHostLists` over
 `useHostFilter()` (`src/hooks/use-host-filter.ts`).
 
 Which host a screen reads follows who owns what it shows:
@@ -510,7 +510,7 @@ Which host a screen reads follows who owns what it shows:
 - The skills, workflows, learned permissions, AI settings and repositories are
   `local`'s and are pushed to every host (037). Their screens read and write
   `local`, and `components/local-note.tsx` says so on them. No screen shows a
-  host's `HostDto.sync` state or problems: the header's hosts drop down
+  host's `HostDto.sync` state or problems: the host picker's drop down
   (`components/host-picker.tsx`) is the one place for sync problems. The
   repositories table reads `sync.missing_repositories` for its checkout marks
   alone. The AI tab has a card per host: `local`'s holds the settings, and
@@ -566,7 +566,7 @@ dispatches under its own host's keys, `dispatchDomainEvent(queryClient,
 host, event)`. Only `local`'s stream writes `useStreamStore` and answers the
 connection banner's Retry: the connection banner and status stay about
 `local`. A named host's stream state and heartbeat go to `useHostStreamStore`,
-which its row in the header's host picker and the Hosts screen's table read.
+which its row in the host picker and the Hosts screen's table read.
 
 `src/events/dispatch.ts` is the only place events meet the cache. Events are fat
 — each carries the full updated DTO — so for every kind the rule is the same:
@@ -1090,12 +1090,13 @@ states. Choose folding or horizontal scrolling for the available space.
 Omit the last column's heading to give it the screen-reader label **Actions**.
 Put all row actions inside the menu, name the row in its trigger, and use the
 trigger ref as the final focus target for dialogs opened from the menu.
-Hosts, AI Gateways, expanded gateway models, Learned permissions, agent
-models and both sessions tables use horizontal scrolling with `pinnedEnd`.
-The two Forge tables and Repositories use `fold`. Draw a fact of a row there
-with `FactPill` (`src/components/fact-pill.tsx`), which names the fact and its
-value for a screen reader and in its hint.
-A gateway expands through **Show models** in its menu. An interactive detail
+Hosts, Learned permissions, agent models and both sessions tables use
+horizontal scrolling with `pinnedEnd`. The two Forge tables, Repositories and
+the models of an AI gateway use `fold`. Draw a fact of a row there with
+`FactPill` (`src/components/fact-pill.tsx`), which names the fact and its value
+for a screen reader and in its hint. Put `PillWord`
+(`features/forge/forge-table.tsx`) before a pill that no column heading names.
+A gateway section folds from the chevron in its header. An interactive detail
 row uses `OpenTableRow` for pointer, Enter and Space, and its first menu item
 is **Open**. A model's Rank and Available cells show values. Its menu changes
 availability or opens the Rank submenu, and the select-all checkbox, row

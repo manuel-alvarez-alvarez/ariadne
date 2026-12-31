@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 /**
- * The header's host drop down (spec 015, rule 55): the pick, the state line
+ * The host picker's drop down (spec 015, rule 55): the pick, the state line
  * of each host, the problem list of a host, the trigger's count and the
  * footer, over the settings daemon's `GET /v1/hosts`. The layout claims are
  * in `host-picker.browser.test.tsx`.

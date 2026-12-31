@@ -88,8 +88,9 @@ Brief: <text>
     name one time.
 12. A heading starts with one to four `#` characters and a space, after three
     spaces at most. A line in a fenced code block is never a heading.
-13. These headings are text, not structure: a `###` in Summary and Decisions, a
-    `####` in a task section other than Agents, and each heading of level five and six.
+13. These headings are text, not structure: a `###` or a `####` in Summary and
+    Decisions, a `####` in a task section other than Agents, and each heading of level
+    five and six.
     Each other heading that this format does not name is a problem.
 14. A code block has an end. Text that is in no section is a problem.
 15. The document can express each field that `create_task` accepts. The ticket
@@ -218,6 +219,8 @@ Brief: <text>
   `crates/ariadne-core/src/plan_document.rs::an_empty_document_names_each_part_it_lacks`.
 - The sections have one order and no other name (rules 2, 7, 13):
   `crates/ariadne-core/src/plan_document.rs::a_missing_a_repeated_and_a_misplaced_section_are_problems`.
+- A heading below the ones of the format is text (rule 13):
+  `crates/ariadne-core/src/plan_document.rs::a_heading_below_the_ones_of_the_format_is_text`.
 - Text in no section is a problem (rules 5, 8, 14):
   `crates/ariadne-core/src/plan_document.rs::text_outside_a_section_is_a_problem`.
 - The title and a task heading have one form (rules 1, 3):
@@ -264,7 +267,8 @@ Brief: <text>
 - Only the orchestrator's session has the tab (rule 37):
   `ui/src/features/sessions/session-detail-view.test.tsx::has a Plan tab for the orchestrator of a goal alone`.
 - The tab shows the document and its facts (rule 38):
-  `ui/src/features/plan-document/plan-document-tab.test.tsx::shows the rendered document with its revision, its author and its problems`.
+  `ui/src/features/plan-document/plan-document-tab.test.tsx::shows the rendered document with its revision, its author and its problems`,
+  `ui/src/features/plan-document/plan-document-tab.test.tsx::lists each of two problems that say the same of one line`.
 - The user starts the first revision (rules 34, 40):
   `ui/src/features/plan-document/plan-document-tab.test.tsx::says that there is no document yet, and starts one`.
 - Edit mode marks each problem (rule 39):
@@ -277,6 +281,8 @@ Brief: <text>
   `ui/src/features/plan-document/plan-document-tab.test.tsx::shows a save of another author without a reload, also in a draft with no edit`,
   `ui/src/events/dispatch.test.ts::writes the new revision into the goal's plan document with no refetch`,
   `ui/src/events/dispatch.test.ts::keeps a newer revision that is there already`.
+- The refusal of a save on an old revision goes away with the user's choice (rules 40, 42):
+  `ui/src/features/plan-document/plan-document-tab.test.tsx::drops the refusal of a save on an old revision after %s`.
 - A draft with edits stays (rule 42):
   `ui/src/features/plan-document/plan-document-tab.test.tsx::keeps an unsaved draft when the document changes elsewhere, and saves it on request`,
   `ui/src/features/plan-document/plan-document-tab.test.tsx::loads the new version over a draft on request`.

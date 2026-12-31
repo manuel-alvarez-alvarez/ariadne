@@ -204,6 +204,8 @@ struct TaskBuilder<'a> {
     depends_on: Option<Located<Vec<String>>>,
     seen: Vec<usize>,
     texts: [Vec<&'a str>; AGENTS],
+    /// The heading lines of the agents with a `Model:` that has no value.
+    empty_models: Vec<usize>,
     /// The brief lines of the agent that is read now.
     brief: Option<Vec<&'a str>>,
 }
@@ -479,9 +481,11 @@ impl<'a> Parser<'a> {
                 return;
             }
         };
-        // The agent that names no model is a problem of its own.
-        if name == "Model" && value.is_empty() && !repeats {
-            return;
+        // Reported on its own line, so not as an agent that names no model too.
+        if name == "Model" && value.is_empty() {
+            let heading = agent.line;
+            let builder = self.tasks.last_mut().expect("inside a task");
+            builder.empty_models.push(heading);
         }
         let Some(value) = self.value(line, name, value, repeats) else {
             return;
@@ -561,7 +565,7 @@ impl<'a> Parser<'a> {
             }
         }
         for agent in &task.agents {
-            if agent.model.is_none() {
+            if agent.model.is_none() && !builder.empty_models.contains(&agent.line) {
                 self.problem(
                     agent.line,
                     format!(
@@ -895,6 +899,18 @@ Model: codex-acp:o3
     }
 
     #[test]
+    fn a_heading_below_the_ones_of_the_format_is_text() {
+        for (from, to) in [
+            ("### Why now", "#### Why now"),
+            ("- Keep the old route.", "### Routes\n#### Old\n- Keep it."),
+            ("A widget is stored.", "#### Where\nIn the store."),
+            ("1. It shows.", "##### First\n1. It shows."),
+        ] {
+            assert_eq!(problems(from, to), [], "{to}");
+        }
+    }
+
+    #[test]
     fn text_outside_a_section_is_a_problem() {
         assert_eq!(problem("## Summary\n", "Hello.\n## Summary\n").0, 3);
         assert_eq!(problem("Host: build-1", "Hosts: build-1").0, 14);
@@ -958,10 +974,13 @@ Model: codex-acp:o3
             problem("Model: claude-acp:claude-opus-5\n", ""),
             (34, needs.into())
         );
-        assert_eq!(
-            problem("Model: claude-acp:claude-opus-5", "Model:"),
-            (34, needs.into())
-        );
+        // An empty `Model:` is its own problem, also before one with a value.
+        for to in ["Model:", "Model:\nModel: claude-acp:claude-opus-5"] {
+            assert_eq!(
+                problem("Model: claude-acp:claude-opus-5", to),
+                (35, "`Model` has no value".into())
+            );
+        }
         assert_eq!(
             problem("#### review", "#### develop"),
             (44, "column develop is staffed twice".into())

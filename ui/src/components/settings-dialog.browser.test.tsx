@@ -89,7 +89,7 @@ it.each([
   expect(size.bottom).toBeLessThanOrEqual(height)
 
   const tabs = screen.getAllByRole("tab")
-  expect(tabs).toHaveLength(5)
+  expect(tabs).toHaveLength(6)
   for (const tab of tabs) {
     fireEvent.click(tab)
     const name = tab.getAttribute("aria-label") as string

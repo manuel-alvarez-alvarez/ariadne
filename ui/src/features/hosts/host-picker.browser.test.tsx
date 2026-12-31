@@ -1,5 +1,5 @@
 /**
- * The header's host drop down in real layout, in Chromium and WebKit (spec
+ * The host picker's drop down in real layout, in Chromium and WebKit (spec
  * 015, rule 55): what jsdom cannot lay out. In a window as narrow as the
  * narrowest board, in the light and the dark theme, the drop down stays in
  * the window, a long message wraps inside its entry and does not widen the
