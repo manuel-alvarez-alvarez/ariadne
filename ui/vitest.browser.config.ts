@@ -28,6 +28,7 @@ export default defineConfig({
   optimizeDeps: {
     include: [
       "@codemirror/autocomplete",
+      "@codemirror/lang-markdown",
       "@codemirror/language",
       "@codemirror/lint",
       "@codemirror/state",

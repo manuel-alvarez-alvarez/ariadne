@@ -675,6 +675,19 @@ fn domain_line(event: &DomainEvent) -> Line {
             session: None,
             status: None,
         },
+        DomainEvent::PlanDocumentUpdated(p) => Line {
+            at: now(),
+            kind,
+            subject: p.goal_id.clone(),
+            detail: format!(
+                "plan document revision {}, {} problem{}",
+                p.revision,
+                p.problems.len(),
+                if p.problems.len() == 1 { "" } else { "s" }
+            ),
+            session: None,
+            status: None,
+        },
         DomainEvent::IssuesChanged(i) => Line {
             at: String::new(),
             kind,

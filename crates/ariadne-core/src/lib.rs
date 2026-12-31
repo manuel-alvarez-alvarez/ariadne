@@ -9,6 +9,7 @@ pub mod acp;
 pub mod event_facts;
 pub mod id;
 pub mod models;
+pub mod plan_document;
 pub mod probe;
 pub mod state_machine;
 pub mod workflow;

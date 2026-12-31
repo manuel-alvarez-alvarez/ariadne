@@ -16,6 +16,7 @@ use ariadne_api::goals::{GoalDto, GoalUsageDto, LinkedGoalDto};
 use ariadne_api::permissions::{
     LearnedPermissionDto, LearnedPermissionLevel, LearnedPermissionScope, LearnedPermissionTarget,
 };
+use ariadne_api::plan_documents::PlanDocumentDto;
 use ariadne_api::repositories::{ForgeDto, RepositoryDto};
 use ariadne_api::sessions::{SessionDto, SessionEntryDto};
 use ariadne_api::skills::{SkillDto, SkillSeat};
@@ -68,6 +69,12 @@ dto! {
         steps: serde_json::from_str(&e.steps).unwrap_or_default(),
         .. id, head_sha, session_id, model, effort, error, created_at, ended_at
     }
+
+    pub(crate) fn plan_document_dto(d: store::PlanDocument) -> PlanDocumentDto {
+        author: Some(d.author),
+        .. goal_id, revision, text, problems
+    }
+
     pub(crate) fn dashboard_dto(d: store::Dashboard) -> DashboardDto {
         builtin: d.is_builtin(),
         document_is_default: d.document_is_default(),

@@ -126,7 +126,7 @@ fn fail(line: usize, message: impl Into<String>) -> WorkflowParseError {
 
 /// Kebab-case: one or more lowercase letters and digits, separated by single
 /// hyphens. No leading, trailing or doubled hyphen.
-fn is_kebab_case(s: &str) -> bool {
+pub(crate) fn is_kebab_case(s: &str) -> bool {
     !s.is_empty()
         && s.split('-').all(|part| {
             !part.is_empty()

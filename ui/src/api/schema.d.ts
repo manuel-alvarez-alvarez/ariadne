@@ -694,6 +694,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/goals/{id}/plan": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read the plan document of a goal: its last revision, or the one the query
+         *     names.
+         */
+        get: operations["goals_plan_get"];
+        /**
+         * Save the next revision of the plan document of a goal in planning, with
+         *     the problems its check finds. A text that has problems is saved too.
+         */
+        put: operations["goals_save"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/goals/{id}/title": {
         parameters: {
             query?: never;
@@ -4962,6 +4986,11 @@ export interface components {
             /** @enum {string} */
             event: "goal_deleted";
         } | {
+            /** @description A new revision of a goal's plan document was saved (046). */
+            data: components["schemas"]["PlanDocumentDto"];
+            /** @enum {string} */
+            event: "plan_document_updated";
+        } | {
             data: components["schemas"]["TaskDto"];
             /** @enum {string} */
             event: "task_created";
@@ -6257,6 +6286,26 @@ export interface components {
             name: string;
             reason: string;
         };
+        /**
+         * @description Who saved a revision of a plan document.
+         * @enum {string}
+         */
+        PlanDocumentAuthor: "user" | "orchestrator";
+        /** @description One revision of the plan document of a goal. */
+        PlanDocumentDto: {
+            author?: components["schemas"]["PlanDocumentAuthor"] | null;
+            goal_id: string;
+            /** @description What the check of the save found, in the order of the lines. */
+            problems: components["schemas"]["PlanProblem"][];
+            /**
+             * Format: int64
+             * @description Counts from 1. It is 0, with an empty text and no author, before the
+             *     first save.
+             */
+            revision: number;
+            /** @description The whole document, in Markdown. */
+            text: string;
+        };
         /** @description A plan of the agent or of a subagent. */
         PlanDto: {
             entries: components["schemas"]["PlanEntryDto"][];
@@ -6285,6 +6334,12 @@ export interface components {
             id: string;
             manual?: components["schemas"]["ManualAction"] | null;
             title: string;
+        };
+        /** @description One thing that is wrong in a plan document, and where. */
+        PlanProblem: {
+            /** @description One-based line number. */
+            line: number;
+            message: string;
         };
         /** @enum {string} */
         PlanVariant: "entries" | "markdown";
@@ -6870,6 +6925,17 @@ export interface components {
             started_at: string;
             /** Format: int64 */
             steps: number;
+        };
+        /** @description Body of `PUT /v1/goals/{id}/plan`. */
+        SavePlanDocumentRequest: {
+            /**
+             * Format: int64
+             * @description The revision that the edit started from, 0 for the first save. A save
+             *     on a revision that is not the last one is refused.
+             */
+            base_revision: number;
+            /** @description The whole document. It replaces the text of the last revision. */
+            text: string;
         };
         SearchDetailDto: {
             query?: string | null;
@@ -9846,6 +9912,88 @@ export interface operations {
                 };
                 content?: never;
             };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    goals_plan_get: {
+        parameters: {
+            query?: {
+                /** @description Read this revision. Omitted = the last one. */
+                revision?: number | null;
+            };
+            header?: never;
+            path: {
+                /** @description goal id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanDocumentDto"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    goals_save: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description goal id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SavePlanDocumentRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanDocumentDto"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description the goal is not in planning, or the base is not the last revision */
             409: {
                 headers: {
                     [name: string]: unknown;

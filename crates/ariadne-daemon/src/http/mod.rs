@@ -29,6 +29,7 @@ mod permissions;
 mod pins;
 pub mod placement;
 pub mod placer;
+mod plan_documents;
 mod posts;
 mod prices;
 pub(crate) use posts::agent_sender;
@@ -212,6 +213,7 @@ impl AppState {
         permissions::test,
         goals::create, goals::set_title, goals::list, goals::get, goals::delete,
         goals::cancel, goals::complete, goals::finalize,
+        plan_documents::get, plan_documents::save,
         tasks::create, tasks::create_standalone, tasks::set_title, tasks::list, tasks::get, tasks::update,
         remote_tasks::protocol, remote_tasks::read, remote_tasks::create, remote_tasks::revoke, remote_tasks::authorize, remote_tasks::dependency_failure, remote_tasks::retry_dependency,
         tasks::transition, tasks::cancel, tasks::retry, moves::move_task, tasks::list_transitions,
@@ -533,6 +535,10 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/goals/{id}/cancel", post(goals::cancel))
         .route("/v1/goals/{id}/finalize", post(goals::finalize))
         .route("/v1/goals/{id}/complete", post(goals::complete))
+        .route(
+            "/v1/goals/{id}/plan",
+            get(plan_documents::get).put(plan_documents::save),
+        )
         .route("/v1/goals/{goal_id}/tasks", post(tasks::create))
         // tasks
         .route("/v1/tasks/{id}/title", put(tasks::set_title))
