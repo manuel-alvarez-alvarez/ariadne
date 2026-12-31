@@ -6,8 +6,8 @@ The daemon drives each agent over ACP version 1. The daemon owns a direct child
 or connects to a relay in a detached multiplexer pane. The relay command and the
 socket protocol follow [[agent-relay]].
 
-The wire uses the `agent-client-protocol` SDK and its typed v1 schema. An
-adapter makes direct pipes and relay streams usable by the SDK.
+The wire follows the typed v1 schema of the Agent Client Protocol. An adapter
+lets the protocol run over direct pipes and relay streams.
 
 The daemon asks for no compaction. An agent compacts its own conversation near
 the context limit and carries on ([[agent-launch#18]]).
@@ -93,8 +93,8 @@ The daemon SHALL wait on no compaction.
 
 ### Requirement: Agent messages read as sent
 Both messages an agent sends SHALL be read as the JSON the agent sent, and not
-as the typed enums of the SDK. `SessionUpdate` is a closed set, and this keeps a
-kind added to the protocol from failing a live session.
+as the typed values of the protocol schema. This keeps an update kind added to
+the protocol from failing a live session.
 
 #### Scenario: An update of a new kind
 - **GIVEN** a live session
@@ -939,9 +939,9 @@ carries.
 - **THEN** they are appends to the step that the first chunk opened
 
 ### Requirement: Item id of a run on a relay
-On a relay (see "Selection of the session place"), the `item_id` SHALL come from
-the launch and the output frame of the run's first chunk, so a reconnect that
-replays the frame stores the whole under the id its live chunks carried.
+On a relay (see "Retained frames"), the `item_id` SHALL come from the launch and
+the output frame of the run's first chunk, so a reconnect that replays the frame
+stores the whole under the id its live chunks carried.
 
 #### Scenario: A reconnect during a run
 - **GIVEN** a run that streams through a relay
@@ -2131,6 +2131,16 @@ mode"): only a person's input selects a console choice.
 - **WHEN** console input is posted
 - **THEN** it reaches the agent behind the running turn
 
+#### Scenario: Text that answers a permission
+- **GIVEN** a pending permission question
+- **WHEN** text is sent now
+- **THEN** it answers the question
+
+#### Scenario: Between turns
+- **GIVEN** no running turn
+- **WHEN** a message is sent now
+- **THEN** it is a normal prompt
+
 ### Requirement: Step briefing of a column with a session
 The step briefing of a column with `session:` SHALL go to the session of the
 agent of the column it names ([[workflows#15]]).
@@ -2234,6 +2244,11 @@ turn waits on a permission answer.
 - **WHEN** the session is killed
 - **THEN** the turn is cancelled first
 
+#### Scenario: A waiting turn
+- **GIVEN** a turn that waits on a permission answer
+- **WHEN** the session is killed
+- **THEN** no `session/cancel` is sent for it
+
 ### Requirement: No queued prompt on a kill
 A kill that finds a turn running SHALL start no queued prompt.
 
@@ -2256,14 +2271,6 @@ response, whose `stop` records what the turn spent.
 - **WHEN** the session is launched again
 - **THEN** the new agent starts once the old one is reaped, and the old launch's
   spend is kept
-
-### Requirement: Kill of a turn that waits on a permission
-A kill SHALL NOT cancel a turn that waits on a permission answer.
-
-#### Scenario: A waiting turn
-- **GIVEN** a turn that waits on a permission answer
-- **WHEN** the session is killed
-- **THEN** no `session/cancel` is sent for it
 
 ### Requirement: Agent that does not answer a kill
 An agent that does not answer the cancel of a kill SHALL be killed when the wait
@@ -2440,8 +2447,8 @@ no added line.
 
 ### Requirement: Subagent capability
 The runtime SHALL understand subagents: `initialize` advertises
-`clientCapabilities.subagents: {}`, read and written as raw JSON, since the SDK
-keeps the draft behind its `unstable_subagents` feature.
+`clientCapabilities.subagents: {}`, read and written as raw JSON, since the
+typed schema still marks the draft as unstable.
 
 #### Scenario: The handshake
 - **WHEN** the runtime sends `initialize`
@@ -3569,9 +3576,8 @@ update as raw JSON.
 
 ### Requirement: Session state capabilities
 `initialize` SHALL advertise `clientCapabilities.plan: {}`, `session.notices:
-{}` and `session.compaction: {}`. The SDK keeps `plan` behind its
-`unstable_plan_operations` feature, so the runtime adds it to the request's
-JSON.
+{}` and `session.compaction: {}`. The typed schema still marks `plan` as
+unstable, so the runtime adds it to the request's JSON.
 
 #### Scenario: The handshake
 - **WHEN** the runtime sends `initialize`
@@ -4539,16 +4545,6 @@ A step briefing, a post, news and a scheduler nudge SHALL never steer.
 - **WHEN** a daemon prompt or a queued input arrives
 - **THEN** it does not steer
 
-#### Scenario: Text that answers a permission
-- **GIVEN** a pending permission question
-- **WHEN** text is sent now
-- **THEN** it answers the question
-
-#### Scenario: Between turns
-- **GIVEN** no running turn
-- **WHEN** a message is sent now
-- **THEN** it is a normal prompt
-
 ### Requirement: Attachments of console input
 Console input MAY carry `attachments` ([[sessions-terminals-and-logs#12a]]).
 Each one SHALL go to the agent as an ACP content block that the agent supports.
@@ -4723,7 +4719,7 @@ the running turn takes it (see "Message that the turn takes").
 - **THEN** its entry leaves the list
 
 ### Requirement: Queued messages of an ended session
-A session that ends SHALL first store a `notice` of severity `warning` for each
+A session that ends first SHALL store a `notice` of severity `warning` for each
 entry, titled `A queued message was not sent`, with its text.
 
 #### Scenario: A session that ends

@@ -7,7 +7,7 @@ A requirement that two rules state is in the row of each one.
 
 | Old rule | Requirements |
 | --- | --- |
-| Introduction | No retry or model switch from a diagnosis |
+| Introduction | Diagnosis shown beside its error<br>No retry or model switch from a diagnosis<br>Diagnosis keeps the attention |
 | Scope | Only the model in use is read<br>No recovery policy informed |
 | 1 | Setting of the diagnosis<br>Feature off |
 | 2 | Failure considered after its error<br>Error never held back |

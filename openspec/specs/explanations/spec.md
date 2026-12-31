@@ -277,7 +277,7 @@ SHALL leave no worktree.
 - **THEN** no cut worktree is left
 
 ### Requirement: Pick of the model and the effort
-The user SHALL pick the model and the effort.
+The user SHALL pick the model and, optionally, the effort.
 
 #### Scenario: A pick
 - **WHEN** the user starts with a model and effort
@@ -296,8 +296,8 @@ The user SHALL pick the model and the effort.
 - **THEN** it is taken
 
 ### Requirement: Optional effort of a start
-The user MAY send no `effort`, and SHALL NOT be required to send one. An absent
-effort, `null` and `default` are the agent's own.
+The user MAY send no `effort`. An absent effort, `null` and `default` SHALL be
+the agent's own.
 
 #### Scenario: No effort
 - **WHEN** a start names no effort
@@ -817,7 +817,7 @@ An explanation that still runs at the removal of its worktree SHALL then be
 
 ### Requirement: Cleanup of a task with a cut worktree
 The cleanup of a task or of a request SHALL leave a cut worktree (see "Cut
-worktree of a task").
+worktree of a task" and "Cut worktree of a request").
 
 #### Scenario: A cleanup
 - **GIVEN** a cut worktree
@@ -943,7 +943,7 @@ with the `far~` id as `session_id`.
 
 ### Requirement: Body of a start request
 Each start route SHALL take the body `StartExplanationRequest`: `{model,
-effort}` (see "Required model of a start").
+effort}` (see "Required model of a start" and "Optional effort of a start").
 
 #### Scenario: A request body
 - **WHEN** a start is sent with a model and an effort
