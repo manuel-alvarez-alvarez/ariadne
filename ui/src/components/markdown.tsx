@@ -27,6 +27,7 @@ const PROSE = [
   "[&_h1]:font-heading [&_h1]:text-xl [&_h1]:leading-snug [&_h1]:font-semibold",
   "[&_h2]:font-heading [&_h2]:text-lg [&_h2]:leading-snug [&_h2]:font-semibold",
   "[&_h3]:font-heading [&_h3]:text-base [&_h3]:leading-snug [&_h3]:font-medium",
+  "[&_h4]:font-heading [&_h4]:text-sm [&_h4]:leading-snug [&_h4]:font-medium",
   // A nested list keeps its own indent; a task list drops its bullets, not its indent.
   "[&_ul]:list-disc [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:pl-5 [&_li]:my-0.5",
   "[&_ul.contains-task-list]:list-none [&_li.task-list-item_input]:mr-1.5 [&_li.task-list-item_input]:align-middle",

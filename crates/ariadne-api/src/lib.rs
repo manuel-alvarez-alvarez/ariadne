@@ -20,6 +20,7 @@ pub mod logs;
 pub mod messages;
 pub mod models;
 pub mod permissions;
+pub mod plan_documents;
 pub mod prices;
 pub mod pull_requests;
 pub mod repositories;

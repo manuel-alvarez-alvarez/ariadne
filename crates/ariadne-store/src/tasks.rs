@@ -127,6 +127,62 @@ pub fn unstaffed_columns<'a>(steps: &'a [GoalStep], staffed: &[String]) -> Vec<&
         .collect()
 }
 
+/// The column of `steps` that an agent on `column` works, or why no agent
+/// can be staffed on it.
+pub fn staffable_column<'a>(
+    steps: &'a [GoalStep],
+    column: &str,
+) -> std::result::Result<&'a GoalStep, String> {
+    let step = steps.iter().find(|s| s.id == column).ok_or_else(|| {
+        format!(
+            "the agent names an unknown column {column}; the columns are {}",
+            steps
+                .iter()
+                .map(|s| s.id.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        )
+    })?;
+    match &step.session {
+        Some(owner) => Err(format!(
+            "column {column} runs in the session of column {owner} and takes no agent; \
+             staff column {owner} only"
+        )),
+        None => Ok(step),
+    }
+}
+
+/// The skills that the agent of column `step` loads: the ones it is `named`,
+/// or else the ones of its column. The agent works each column that runs in
+/// its session, so it holds the skills of those columns too, after its own
+/// (030).
+pub fn staffed_skills(
+    steps: &[GoalStep],
+    step: &GoalStep,
+    named: Vec<String>,
+) -> Result<Vec<String>> {
+    let skills_of = |step: &GoalStep| -> Result<Vec<String>> {
+        serde_json::from_str(&step.skills).map_err(|_| {
+            StoreError::Invalid(format!("column {} has an invalid skills list", step.id))
+        })
+    };
+    let mut skills = match named.is_empty() {
+        true => skills_of(step)?,
+        false => named,
+    };
+    for shared in steps
+        .iter()
+        .filter(|s| s.session.as_deref() == Some(step.id.as_str()))
+    {
+        for skill in skills_of(shared)? {
+            if !skills.contains(&skill) {
+                skills.push(skill);
+            }
+        }
+    }
+    Ok(skills)
+}
+
 /// The column whose agent works `step` (030): the column its `session:` key
 /// names, else `step` itself. A step that is no column of `steps` is its own.
 pub fn agent_column<'a>(steps: &'a [GoalStep], step: &'a str) -> &'a str {
@@ -234,52 +290,16 @@ impl Store {
                 )),
             };
         }
-        let skills_of = |step: &GoalStep| -> Result<Vec<String>> {
-            serde_json::from_str(&step.skills).map_err(|_| {
-                StoreError::Invalid(format!("column {} has an invalid skills list", step.id))
-            })
-        };
         let mut staffed = HashSet::new();
         for agent in agents.iter_mut() {
-            let step = steps.iter().find(|s| s.id == agent.step).ok_or_else(|| {
-                StoreError::Invalid(format!(
-                    "the agent names an unknown column {}; the columns are {}",
-                    agent.step,
-                    steps
-                        .iter()
-                        .map(|s| s.id.as_str())
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                ))
-            })?;
-            if let Some(owner) = &step.session {
-                return Err(StoreError::Invalid(format!(
-                    "column {} runs in the session of column {owner} and takes no agent; \
-                     staff column {owner} only",
-                    step.id
-                )));
-            }
+            let step = staffable_column(steps, &agent.step).map_err(StoreError::Invalid)?;
             if !staffed.insert(step.id.clone()) {
                 return Err(StoreError::Invalid(format!(
                     "column {} is staffed twice",
                     step.id
                 )));
             }
-            if agent.skills.is_empty() {
-                agent.skills = skills_of(step)?;
-            }
-            // The agent works each column that runs in its session, so it
-            // holds the skills of those columns too, after its own (030).
-            for shared in steps
-                .iter()
-                .filter(|s| s.session.as_deref() == Some(step.id.as_str()))
-            {
-                for skill in skills_of(shared)? {
-                    if !agent.skills.contains(&skill) {
-                        agent.skills.push(skill);
-                    }
-                }
-            }
+            agent.skills = staffed_skills(steps, step, std::mem::take(&mut agent.skills))?;
         }
         if let Some(status) = status {
             let staffed: Vec<String> = staffed.into_iter().collect();

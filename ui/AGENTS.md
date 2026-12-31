@@ -274,6 +274,10 @@ src/
                    with `useOpenNew` (`open-new-context.ts`)
     sessions/      the sessions screen, the session panel and its console: the
                    turns of the daemon's trajectory
+    plan-document/ the Plan tab of the orchestrator's session: the plan document
+                   of a goal (spec 046), its editor, and the drafts that stay
+                   while the tab is closed (`drafts.ts`). It is not the agent's
+                   checklist, `sessions/trajectory/plan.tsx`
     models/        the pin picker, the model catalog and the agent summary
     skills/        skills screen: the catalog, and the document each one is
     workflows/     the Workflows screen: the catalog, the document editor, and
@@ -316,6 +320,9 @@ title tooltip, the screen's `filters` and its fixed `actions`. Put primary
 buttons such as New and Add machine in `actions`. Use `PageHeaderFilters`
 when a selected tab supplies the controls. Give each control a stable ID.
 Set `active` for a filter whose value differs from its default.
+Put no label beside a control. Name what a select filters in its choices
+("All ranks", "Group by goal") and in its `aria-label`, and draw an on/off
+control with `HeaderToggle` (`components/header-toggle.tsx`).
 Put the tabs or the count of a screen in `PageHeaderLead`, which follows the
 title. Give the tabs `HEADER_TABS`. A part of the screen, such as an editor,
 adds its actions with `PageHeaderActions`. A labelled action that folds to its
@@ -410,6 +417,7 @@ the host first; below, the host is left out of each key for brevity:
 
 ```
 ["goals",        "list", filters]   ["goals",    "detail", id]
+["goals",        "detail", id, "plan"]  (the last revision of the plan document)
 ["tasks",        "list", filters]   ["tasks",    "detail", id]
 ["tasks",        "detail", id, "transitions" | "diff" | "tree" | "file" | "explanation"]
 ["tasks",        "detail", id, "diff" | "file", { path }]
@@ -586,6 +594,7 @@ task of a page that is not loaded to that page. `patchSessionLists` keeps the
 | `goal_created` | patch `goals.detail`, invalidate `goals.lists` |
 | `goal_updated` | patch `goals.detail`, invalidate `goals.lists`; a completed or cancelled goal also invalidates the `live` entry of `tasks.lists`, which leaves out its tasks |
 | `goal_deleted` | remove `goals.detail`, invalidate `goals.lists`, every task and session key, and `attention.lists` |
+| `plan_document_updated` | write the document into `goals.plan`, unless a newer revision is there; a read under way is started again instead |
 | `task_created` | patch `tasks.detail`, invalidate `tasks.lists` |
 | `task_updated` | patch `tasks.detail`, patch the short row into the loaded pages of every cached `tasks.lists` entry it belongs in (the `live` entry takes no task whose cached `goals.detail` is completed or cancelled; refetch one in a read or marked stale), invalidate `attention.lists`; a transition on the event also invalidates `tasks.transitions`, `tasks.diff`, `tasks.tree` and `tasks.file` — a transition can be the task landing, and the diff answers for the merge commit once there is one |
 | `task_branch_updated` | invalidate `tasks.diff`, `tasks.tree` and `tasks.file` for the task — a commit in the author's worktree, with nothing about the task row itself changed |

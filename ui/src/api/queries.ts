@@ -36,14 +36,28 @@ import { useCallback, useMemo, useRef, useSyncExternalStore } from "react"
 import type { Host } from "./client"
 import { ApiError } from "./errors"
 import { qk } from "./query-keys"
-import type { ExplanationDto } from "./types"
+import type { ExplanationDto, PlanDocumentDto } from "./types"
 
 // ── The cache, per entity ─────────────────────────────────────────────────
 
 /**
+ * What the daemon pushed into the entry that a read fills. A read under way is
+ * started again instead: it would land after this write and put the older
+ * answer back.
+ */
+function cachePushed(queryClient: QueryClient, queryKey: QueryKey, data: unknown): void {
+  if (queryClient.getQueryState(queryKey)?.fetchStatus === "fetching") {
+    void queryClient
+      .cancelQueries({ queryKey, exact: true })
+      .then(() => queryClient.invalidateQueries({ queryKey, exact: true }))
+    return
+  }
+  queryClient.setQueryData(queryKey, data)
+}
+
+/**
  * An explanation into the one entry that holds its subject's newest, under the
- * subject's detail key. A read under way is started again instead: it would
- * land after this write and put the older answer back.
+ * subject's detail key.
  */
 export function cacheExplanation(
   queryClient: QueryClient,
@@ -55,13 +69,22 @@ export function cacheExplanation(
     subject_kind === "task"
       ? qk.tasks.explanation(host, subject_id)
       : qk.pullRequests.explanation(host, subject_id)
-  if (queryClient.getQueryState(queryKey)?.fetchStatus === "fetching") {
-    void queryClient
-      .cancelQueries({ queryKey, exact: true })
-      .then(() => queryClient.invalidateQueries({ queryKey, exact: true }))
-    return
-  }
-  queryClient.setQueryData(queryKey, explanation)
+  cachePushed(queryClient, queryKey, explanation)
+}
+
+/**
+ * A saved plan document into the entry of its goal. The answer of a save and
+ * its event arrive in any order, so an older revision never replaces a newer.
+ */
+export function cachePlanDocument(
+  queryClient: QueryClient,
+  host: Host,
+  document: PlanDocumentDto,
+): void {
+  const queryKey = qk.goals.plan(host, document.goal_id)
+  const held = queryClient.getQueryData<PlanDocumentDto>(queryKey)
+  if (held && held.revision > document.revision) return
+  cachePushed(queryClient, queryKey, document)
 }
 
 /** The `qk` entry of anything the daemon lists and identifies by id. */
