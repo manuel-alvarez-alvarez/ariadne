@@ -55,6 +55,8 @@ writes it.
 Each behavior change goes through this loop. A refactor, a page edit, or a fix
 that makes the code do what its capability already says changes no requirement,
 and needs no change folder.
+CI refuses a `feat` pull request that adds no file under `openspec/changes/`
+([`.github/AGENTS.md`](.github/AGENTS.md)).
 
 Call the CLI only as `scripts/openspec.sh`. Run each command from the root of
 the worktree. `<name>` is the change, in kebab case, such as `add-host-notes`.

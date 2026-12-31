@@ -54,6 +54,13 @@ capability.
   It disables credential persistence and checks out the base branch
   only and runs `scripts/check-commit-subject.sh` on the title, which has no
   merge-commit exemption. It is not a required status check.
+- [`workflows/openspec-change.yml`](workflows/openspec-change.yml) — runs on the
+  same `pull_request_target` events, with a read-only token. It checks out the
+  base branch only, reads the file names of the pull request from the API, and
+  runs `scripts/check-feat-change.sh`: a `feat` title, with or without a scope
+  or `!`, needs a file that the pull request adds under `openspec/changes/`,
+  the archive included. Each other type passes. It is not a required status
+  check.
 
 [`RELEASING.md`](RELEASING.md) is the human explanation of the loop these two
 release workflows drive, the release token, and what to do when it expires.
