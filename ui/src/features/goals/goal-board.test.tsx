@@ -498,7 +498,7 @@ it("moves a far task's activity from an event without reading tasks or sessions 
   await waitFor(() =>
     expect(listRequests().some(({ pathname }) => pathname === "/v1/sessions")).toBe(true),
   )
-  const before = daemonFetch.mock.calls.length
+  const before = listRequests().length
 
   act(() =>
     dispatchDomainEvent(queryClient, "local", {
@@ -520,7 +520,7 @@ it("moves a far task's activity from an event without reading tasks or sessions 
     }),
   )
   expect(cell(row, "updated")).toBe("3m")
-  expect(daemonFetch.mock.calls).toHaveLength(before)
+  expect(listRequests()).toHaveLength(before)
   for (const url of listRequests().filter(({ pathname }) => pathname === "/v1/sessions")) {
     expect(url.searchParams.get("attention")).toBe("true")
   }

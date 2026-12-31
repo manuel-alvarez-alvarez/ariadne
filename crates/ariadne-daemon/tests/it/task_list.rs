@@ -342,8 +342,6 @@ async fn each_row_of_the_list_holds_the_parts_of_its_own_task() {
     }
 }
 
-/// A page of 200 rows stays small because a row is short: it holds no field
-/// that only the task itself shows, and none that says nothing.
 #[tokio::test]
 async fn each_task_row_reports_its_newest_activity_even_from_an_ended_session() {
     let h = harness().await;
@@ -389,6 +387,8 @@ async fn each_task_row_reports_its_newest_activity_even_from_an_ended_session() 
     assert!(row(rows, &untouched.id).get("last_activity_at").is_none());
 }
 
+/// A page of 200 rows stays small because a row is short: it holds no field
+/// that only the task itself shows, and none that says nothing.
 #[tokio::test]
 async fn a_row_holds_only_what_a_list_shows() {
     let h = harness().await;

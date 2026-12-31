@@ -567,6 +567,45 @@ describe("task lists", () => {
     client.clear()
   })
 
+  it("keeps a far task's activity when its list is read again after five minutes", async () => {
+    vi.useFakeTimers()
+    const client = createQueryClient()
+    client.setDefaultOptions({
+      queries: { ...client.getDefaultOptions().queries, gcTime: 5 * 60_000 },
+    })
+    const far = { ...TASK, host: "box" }
+    const at = "2026-03-01T10:04:00Z"
+    daemonFetch.mockImplementation(async () => jsonResponse(aTaskPage([far])))
+    const options = taskListQueryOptions("local")
+    let unsubscribe: (() => void) | undefined
+    try {
+      await client.fetchInfiniteQuery(options)
+      const observer = new InfiniteQueryObserver(client, options)
+      unsubscribe = observer.subscribe(() => {})
+      dispatch(client, {
+        event: "session_updated",
+        data: aSession({
+          id: `far~${far.id}~session`,
+          task_id: far.id,
+          host: "box",
+          last_activity_at: at,
+        }),
+      })
+      expect(rows(client)[0]?.last_activity_at).toBe(at)
+
+      await vi.advanceTimersByTimeAsync(5 * 60_000 + 1)
+      dispatch(client, { event: "task_created", data: aTask({ id: "another" }) })
+      await vi.advanceTimersByTimeAsync(0)
+      expect(daemonFetch).toHaveBeenCalledTimes(2)
+      expect(observer.getCurrentResult().isFetching).toBe(false)
+      expect(rows(client)[0]?.last_activity_at).toBe(at)
+    } finally {
+      unsubscribe?.()
+      client.clear()
+      vi.useRealTimers()
+    }
+  })
+
   it("leaves a read that no screen waits for marked, so the older row does not stay", async () => {
     const client = createQueryClient()
     const older = held()
@@ -832,6 +871,31 @@ describe("session events", () => {
       },
     }
   }
+
+  it("refreshes attention when a task session clears its flag during the first filtered read", async () => {
+    const client = createQueryClient()
+    const sessions = heldRead<SessionRowDto[]>(
+      client,
+      qk.sessions.list("local", { attention: true }),
+    )
+    const attention = qk.attention.list("local")
+    client.setQueryData(attention, { items: [{ id: "permission" }], complete: true })
+    const read = vi.fn(async () => ({ items: [], complete: true }))
+    const observer = new QueryObserver(client, { queryKey: attention, queryFn: read })
+    const unsubscribe = observer.subscribe(() => {})
+    const session = aSession({ task_id: TASK.id, attention_reason: null })
+
+    try {
+      dispatch(client, { event: "session_updated", data: session })
+      await vi.waitFor(() =>
+        expect(client.getQueryData(attention)).toEqual({ items: [], complete: true }),
+      )
+    } finally {
+      await sessions.answer([{ ...session, attention_reason: "waiting_permission" }])
+      unsubscribe()
+      client.clear()
+    }
+  })
 
   it("goes through a whole list for its first event alone", () => {
     const queryClient = new QueryClient()
