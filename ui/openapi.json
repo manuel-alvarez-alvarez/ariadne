@@ -1801,6 +1801,54 @@
         }
       }
     },
+    "/v1/goals/{id}/plan/review": {
+      "post": {
+        "tags": [
+          "goals"
+        ],
+        "summary": "Send the last revision of a goal's plan document back to its live\norchestrator for review (046). The call is the user's alone.",
+        "description": "The daemon hands the orchestrator the last revision and its difference from\nthe orchestrator's own last revision. While the review turn runs, the user\ncannot save or approve; the state ends when the turn ends, fails, or the\nsession stops.",
+        "operationId": "review",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "goal id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReviewPlanDocumentRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlanReviewDto"
+                }
+              }
+            }
+          },
+          "400": {},
+          "403": {},
+          "404": {},
+          "409": {
+            "description": "the goal is not in planning, has no live orchestrator, a review already runs, or the revision is not the last one"
+          }
+        }
+      }
+    },
     "/v1/goals/{id}/title": {
       "put": {
         "tags": [
@@ -14150,12 +14198,31 @@
           "goal_id": {
             "type": "string"
           },
+          "other_author_revision": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The highest revision before this one saved by the other author, or null\nwhere the other author saved none before it."
+          },
           "problems": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/PlanProblem"
             },
             "description": "What the check of the save found, in the order of the lines."
+          },
+          "review": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PlanReviewDto",
+                "description": "The review of the plan document running now, or null."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "revision": {
             "type": "integer",
@@ -14293,6 +14360,25 @@
           },
           "message": {
             "type": "string"
+          }
+        }
+      },
+      "PlanReviewDto": {
+        "type": "object",
+        "description": "A review of the plan document that the orchestrator runs now (046).",
+        "required": [
+          "revision",
+          "session_id"
+        ],
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The revision that the user sent back for review."
+          },
+          "session_id": {
+            "type": "string",
+            "description": "The orchestrator session running the review."
           }
         }
       },
@@ -15493,6 +15579,21 @@
           "title": {
             "type": "string",
             "description": "A short title of the defect; the comment opens on `[P0] Title`."
+          }
+        },
+        "additionalProperties": false
+      },
+      "ReviewPlanDocumentRequest": {
+        "type": "object",
+        "description": "Body of `POST /v1/goals/{id}/plan/review`.",
+        "required": [
+          "revision"
+        ],
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The revision to send back for review. It is the last one."
           }
         },
         "additionalProperties": false

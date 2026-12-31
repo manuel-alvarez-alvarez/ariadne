@@ -128,6 +128,9 @@ pub struct PlanDocument {
     pub problems: Vec<PlanProblem>,
     /// The revision that the user approved, whichever one this is.
     pub approved_revision: Option<i64>,
+    /// The highest revision before this one saved by the other author, or
+    /// none where the other author saved none before it.
+    pub other_author_revision: Option<i64>,
 }
 
 /// Where a skill's work sits: the orchestrator's seat, a task agent's, a

@@ -719,6 +719,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/goals/{id}/plan/review": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Send the last revision of a goal's plan document back to its live
+         *     orchestrator for review (046). The call is the user's alone.
+         * @description The daemon hands the orchestrator the last revision and its difference from
+         *     the orchestrator's own last revision. While the review turn runs, the user
+         *     cannot save or approve; the state ends when the turn ends, fails, or the
+         *     session stops.
+         */
+        post: operations["goals_review"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/goals/{id}/title": {
         parameters: {
             query?: never;
@@ -6318,8 +6342,15 @@ export interface components {
             approved_revision?: number | null;
             author?: components["schemas"]["PlanDocumentAuthor"] | null;
             goal_id: string;
+            /**
+             * Format: int64
+             * @description The highest revision before this one saved by the other author, or null
+             *     where the other author saved none before it.
+             */
+            other_author_revision?: number | null;
             /** @description What the check of the save found, in the order of the lines. */
             problems: components["schemas"]["PlanProblem"][];
+            review?: components["schemas"]["PlanReviewDto"] | null;
             /**
              * Format: int64
              * @description Counts from 1. It is 0, with an empty text and no author, before the
@@ -6363,6 +6394,16 @@ export interface components {
             /** @description One-based line number. */
             line: number;
             message: string;
+        };
+        /** @description A review of the plan document that the orchestrator runs now (046). */
+        PlanReviewDto: {
+            /**
+             * Format: int64
+             * @description The revision that the user sent back for review.
+             */
+            revision: number;
+            /** @description The orchestrator session running the review. */
+            session_id: string;
         };
         /** @enum {string} */
         PlanVariant: "entries" | "markdown";
@@ -6867,6 +6908,14 @@ export interface components {
             priority: string;
             /** @description A short title of the defect; the comment opens on `[P0] Title`. */
             title?: string;
+        };
+        /** @description Body of `POST /v1/goals/{id}/plan/review`. */
+        ReviewPlanDocumentRequest: {
+            /**
+             * Format: int64
+             * @description The revision to send back for review. It is the last one.
+             */
+            revision: number;
         };
         /**
          * @description What a revoke did to the copy.
@@ -10039,6 +10088,57 @@ export interface operations {
             };
             /** @description the host of a far task did not answer */
             502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    goals_review: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description goal id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReviewPlanDocumentRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanReviewDto"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description the goal is not in planning, has no live orchestrator, a review already runs, or the revision is not the last one */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

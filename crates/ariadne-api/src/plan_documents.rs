@@ -5,6 +5,15 @@ use ariadne_core::plan_document::{ApprovedPlanTask, PlanDocumentAuthor, PlanProb
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 
+/// A review of the plan document that the orchestrator runs now (046).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct PlanReviewDto {
+    /// The revision that the user sent back for review.
+    pub revision: i64,
+    /// The orchestrator session running the review.
+    pub session_id: String,
+}
+
 /// One revision of the plan document of a goal.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct PlanDocumentDto {
@@ -21,6 +30,11 @@ pub struct PlanDocumentDto {
     /// The revision that the user approved, or null before the approval. The
     /// document takes no save after it.
     pub approved_revision: Option<i64>,
+    /// The highest revision before this one saved by the other author, or null
+    /// where the other author saved none before it.
+    pub other_author_revision: Option<i64>,
+    /// The review of the plan document running now, or null.
+    pub review: Option<PlanReviewDto>,
 }
 
 /// Body of `PUT /v1/goals/{id}/plan`.
@@ -39,6 +53,14 @@ pub struct SavePlanDocumentRequest {
 #[serde(deny_unknown_fields)]
 pub struct ApprovePlanDocumentRequest {
     /// The revision to approve. It is the last one, and it has no problem.
+    pub revision: i64,
+}
+
+/// Body of `POST /v1/goals/{id}/plan/review`.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ReviewPlanDocumentRequest {
+    /// The revision to send back for review. It is the last one.
     pub revision: i64,
 }
 

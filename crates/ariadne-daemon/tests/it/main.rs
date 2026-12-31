@@ -64,6 +64,7 @@ mod pins;
 mod plan_approval;
 mod plan_documents;
 mod plan_mode;
+mod plan_review;
 mod portable_config;
 mod posts;
 mod prices;

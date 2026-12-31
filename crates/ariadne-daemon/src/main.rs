@@ -214,6 +214,7 @@ async fn main() -> Result<()> {
         store: store.clone(),
         git: ariadne_daemon::gitwt::GitManager,
         acp: ariadne_daemon::acp::AcpRuntime::new(store.clone())
+            .with_events(events.clone())
             .with_places(
                 config.root.clone(),
                 std::env::current_exe()?,
@@ -334,6 +335,7 @@ async fn main() -> Result<()> {
         tunnel: tunnel.clone(),
         hosts: hosts.clone(),
         reply_locks: Default::default(),
+        plan_locks: Default::default(),
         base_fetches: Default::default(),
         placement: Default::default(),
         source_posts: Default::default(),

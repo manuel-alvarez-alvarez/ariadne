@@ -35,6 +35,7 @@ use tokio::process::{Child, Command};
 use tokio::sync::{Notify, broadcast, mpsc, oneshot};
 
 use ariadne_api::events::{AgentEventDto, IngestEventRequest, PermissionReplyDto};
+use ariadne_api::plan_documents::{PlanDocumentDto, PlanReviewDto};
 use ariadne_api::sessions::InputDelivery;
 use ariadne_api::trajectory::QueuedMessageDto;
 use ariadne_api::trajectory::{LoginMethodDto, LoginMethodKind, SessionLoginDto};
@@ -52,6 +53,7 @@ use crate::acp_transport::{PromptWrites, witnessed_pipes};
 use crate::ai_permissions::AiPermissions;
 use crate::ai_permissions::decide::{Decision, decide, prepare};
 use crate::ai_permissions::derive::derive;
+use crate::bus::{EventBus, PlanReviews};
 use crate::http::classify::summarize;
 use crate::http::events::ingest_event;
 use crate::learned_key::{Facts, Key, normalize};
@@ -390,6 +392,10 @@ struct Inner {
     /// (RFC 3339). The scheduler writes it and the goal-done attention
     /// producer reads it.
     goal_done_open: Mutex<HashMap<String, String>>,
+    /// The domain-event bus, used to announce when a plan review ends.
+    events: Option<EventBus>,
+    /// Live plan document reviews (046), shared with `events` when wired.
+    plan_reviews: PlanReviews,
 }
 
 /// The branch one session works on, shared between the runtime and the
@@ -493,11 +499,79 @@ fn not_queued() -> anyhow::Error {
     anyhow!("the message is not queued any more")
 }
 
+/// Why starting a plan document review failed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PlanReviewStartError {
+    AlreadyRunning,
+    NoLiveSession,
+}
+
+/// Keeps a goal's plan review active while its review prompt is queued or
+/// running, and ends it on every exit path: turn completion, turn failure,
+/// cancellation, or session stop (046).
+struct PlanReviewGuard {
+    inner: Arc<Inner>,
+    goal_id: String,
+    revision: i64,
+    token: String,
+    /// False if the prompt was never queued (rolled back before publishing).
+    announce: bool,
+}
+
+impl PlanReviewGuard {
+    async fn finish(self) {
+        if self.inner.plan_reviews.finish(&self.goal_id, &self.token) && self.announce {
+            publish_plan_document(&self.inner, &self.goal_id).await;
+        }
+    }
+}
+
+impl Drop for PlanReviewGuard {
+    fn drop(&mut self) {
+        if self.inner.plan_reviews.finish(&self.goal_id, &self.token) && self.announce {
+            let inner = self.inner.clone();
+            let goal_id = self.goal_id.clone();
+            if let Ok(handle) = tokio::runtime::Handle::try_current() {
+                handle.spawn(async move {
+                    publish_plan_document(&inner, &goal_id).await;
+                });
+            }
+        }
+    }
+}
+
+async fn publish_plan_document(inner: &Inner, goal_id: &str) {
+    let Some(events) = &inner.events else {
+        return;
+    };
+    events.drained().await;
+    let Ok(document) = inner.store.plan_document(goal_id).await else {
+        return;
+    };
+    let dto = match document {
+        Some(document) => crate::http::convert::plan_document_dto(document, None),
+        None => PlanDocumentDto {
+            goal_id: goal_id.to_string(),
+            revision: 0,
+            author: None,
+            text: String::new(),
+            problems: Vec::new(),
+            approved_revision: None,
+            other_author_revision: None,
+            review: None,
+        },
+    };
+    events.plan_document_updated(dto);
+}
+
 /// A prompt on its way to the driver, and the place it takes among the
 /// agents at work until its turn is over.
 struct QueuedPrompt {
     prompt: Prompt,
     work: Work,
+    /// Present for a plan document review turn (046); dropped when the turn
+    /// ends, fails, or the session stops.
+    review: Option<PlanReviewGuard>,
 }
 
 impl Queued for QueuedPrompt {
@@ -553,6 +627,12 @@ where
 }
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
+struct PersistedPlanReview {
+    goal_id: String,
+    revision: i64,
+}
+
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 struct PersistedTurn {
     version: u32,
     launch_id: String,
@@ -560,6 +640,8 @@ struct PersistedTurn {
     prompt: Prompt,
     full: String,
     brief_after: Option<String>,
+    #[serde(default)]
+    plan_review: Option<PersistedPlanReview>,
 }
 
 /// What a daemon prompt hands over that the store records as handed, claimed
@@ -1127,6 +1209,8 @@ struct DriverIo {
     pending: Arc<AtomicUsize>,
     /// [`Rpc::recovered`], as [`AcpRuntime::recover_queue`] read it.
     recovered: Vec<(String, Vec<v1::ContentBlock>, Option<String>)>,
+    /// The live plan review restored for an in-flight relay turn (046).
+    active_review: Option<PlanReviewGuard>,
 }
 
 impl AcpRuntime {
@@ -1168,9 +1252,21 @@ impl AcpRuntime {
                 failure_diagnosis: None,
                 goal_attention: Arc::new(tokio::sync::Mutex::new(())),
                 goal_done_open: Mutex::new(HashMap::new()),
+                events: None,
+                plan_reviews: PlanReviews::default(),
                 seats: Default::default(),
             }),
         }
+    }
+
+    /// Share the daemon's domain-event bus with the runtime, so live plan
+    /// review state rides on `plan_document_updated` events and clears when a
+    /// review turn ends, fails, or its session stops (046).
+    pub fn with_events(mut self, events: EventBus) -> Self {
+        let inner = Arc::get_mut(&mut self.inner).expect("runtime is not shared while configured");
+        inner.plan_reviews = events.plan_reviews();
+        inner.events = Some(events);
+        self
     }
 
     /// Configure the daemon's relay locations. Test runtimes default to direct children.
@@ -1879,6 +1975,63 @@ impl AcpRuntime {
         )
     }
 
+    /// The live plan document review running for `goal_id`, if any (046).
+    pub(crate) fn plan_review(&self, goal_id: &str) -> Option<PlanReviewDto> {
+        self.inner.plan_reviews.get(goal_id)
+    }
+
+    /// Start a review turn for `revision` of `goal_id`'s plan document on the
+    /// live orchestrator `session_id` (046). Keeps the review active until the
+    /// turn ends, fails, or the session stops.
+    pub(crate) fn start_plan_review(
+        &self,
+        session_id: &str,
+        goal_id: &str,
+        revision: i64,
+        text: String,
+    ) -> std::result::Result<PlanReviewDto, PlanReviewStartError> {
+        let mut running = self.inner.running.lock().expect("acp registry lock");
+        let agent = running
+            .get_mut(session_id)
+            .ok_or(PlanReviewStartError::NoLiveSession)?;
+        let Some((token, review)) = self.inner.plan_reviews.try_start(
+            goal_id.to_string(),
+            revision,
+            session_id.to_string(),
+        ) else {
+            return Err(PlanReviewStartError::AlreadyRunning);
+        };
+        let guard = PlanReviewGuard {
+            inner: self.inner.clone(),
+            goal_id: goal_id.to_string(),
+            revision,
+            token,
+            announce: true,
+        };
+        let sent = agent.prompts.send(QueuedPrompt {
+            prompt: Prompt {
+                text,
+                attachments: Vec::new(),
+                source: PromptSource::Daemon,
+                delivery: None,
+                kind: None,
+                queued: None,
+            },
+            work: Work::new(&agent.pending, &self.inner),
+            review: Some(guard),
+        });
+        match sent {
+            Ok(()) => Ok(review),
+            Err(mut queued) => {
+                if let Some(guard) = queued.review.as_mut() {
+                    guard.announce = false;
+                }
+                drop(queued);
+                Err(PlanReviewStartError::NoLiveSession)
+            }
+        }
+    }
+
     fn queue_daemon_prompt(
         &self,
         session_id: &str,
@@ -1906,6 +2059,7 @@ impl AcpRuntime {
                 queued: None,
             },
             work: Work::new(&agent.pending, &self.inner),
+            review: None,
         });
         if sent.is_err()
             && let Some(key) = &key
@@ -2092,6 +2246,7 @@ impl AcpRuntime {
                 queued: Some(message.id.clone()),
             },
             work: Work::new(&pending, &self.inner),
+            review: None,
         };
         let sent = match to_turn {
             true => now.send(prompt).is_ok(),
@@ -2629,6 +2784,34 @@ impl AcpRuntime {
             Some(history) => self.recover_queue(&launch, task_id.clone(), history).await,
             None => Vec::new(),
         };
+        // Restore any in-flight plan review from a reconnected relay turn
+        // before `reconnect_relays` returns so reads, saves, approvals, and
+        // event subscribers observe it right away (046, rule 60).
+        let active_review = match relay
+            .as_ref()
+            .and_then(|relay| relay.active_turn.as_ref())
+            .and_then(|turn| turn.plan_review.as_ref())
+        {
+            Some(persisted) => {
+                if let Some((token, _)) = self.inner.plan_reviews.try_start(
+                    persisted.goal_id.clone(),
+                    persisted.revision,
+                    launch.session_id.clone(),
+                ) {
+                    publish_plan_document(&self.inner, &persisted.goal_id).await;
+                    Some(PlanReviewGuard {
+                        inner: self.inner.clone(),
+                        goal_id: persisted.goal_id.clone(),
+                        revision: persisted.revision,
+                        token,
+                        announce: true,
+                    })
+                } else {
+                    None
+                }
+            }
+            None => None,
+        };
         self.inner
             .running
             .lock()
@@ -2678,6 +2861,7 @@ impl AcpRuntime {
                         now: sent_now,
                         pending,
                         recovered,
+                        active_review,
                     },
                     stopped,
                     queued,
@@ -3222,6 +3406,7 @@ impl AcpRuntime {
                     rpc.on_gateway = launch.gateway.is_some();
                     rpc.permission_mode = launch.permission_mode;
                     rpc.active_turn = active_turn.clone();
+                    rpc.active_review = io.active_review;
                     rpc.in_flight = in_flight.clone();
                     rpc.seat_brief = seat_brief_of(&launch.config.system_prompt);
                     rpc.brief = rpc.seat_brief.clone();
@@ -4140,6 +4325,7 @@ struct Rpc {
     /// environment pins (042).
     on_gateway: bool,
     active_turn: Option<PersistedTurn>,
+    active_review: Option<PlanReviewGuard>,
     effects: Option<Arc<crate::acp_recovery::RelayEffects>>,
     /// The live connection to the agent, for everything this launch sends.
     connection: ConnectionTo<Agent>,
@@ -4253,6 +4439,7 @@ impl Rpc {
     ) -> Self {
         Self {
             active_turn: None,
+            active_review: None,
             effects: None,
             connection,
             outbound,
@@ -5922,8 +6109,11 @@ async fn run_protocol(
         if let Some(delivery) = &prompt.delivery {
             rpc.in_flight.claim(delivery.clone());
         }
-        prompt_once(rpc, &session_id, &prompt).await?;
+        let review = rpc.active_review.take();
+        prompt_once(rpc, &session_id, &prompt, review).await?;
         rpc.in_flight.settle();
+    } else {
+        rpc.active_review.take();
     }
     serve_with_input(rpc, &session_id, prompts, switches, options).await
 }
@@ -6003,13 +6193,13 @@ async fn serve_with_input(
             }
             prompt = Rpc::next_prompt(&mut rpc.first, &mut prompts), if console_open && !closing.load(Ordering::SeqCst) => {
                 match prompt {
-                    Some(QueuedPrompt { mut prompt, work: _work }) => {
+                    Some(QueuedPrompt { mut prompt, work: _work, review }) => {
                         if !claim_message(rpc, &mut prompt).await {
                             continue;
                         }
                         // A failed turn leaves its claim to the driver, which
                         // gives it back where the prompt was never written.
-                        prompt_once(rpc, session_id, &prompt).await?;
+                        prompt_once(rpc, session_id, &prompt, review).await?;
                         rpc.in_flight.settle();
                     }
                     None => console_open = false,
@@ -7070,7 +7260,12 @@ fn seat_brief_of(system_prompt: &str) -> Option<String> {
 /// A turn sends its own text alone. For an agent that takes no system prompt,
 /// the first turn after a launch or a model switch carries the
 /// seat brief ahead of it; a slash command the agent offers never carries it.
-async fn prompt_once(rpc: &mut Rpc, session_id: &str, prompt: &Prompt) -> Result<()> {
+async fn prompt_once(
+    rpc: &mut Rpc,
+    session_id: &str,
+    prompt: &Prompt,
+    review: Option<PlanReviewGuard>,
+) -> Result<()> {
     rpc.sink.effect = None;
     let command = rpc.turn.lock().await.is_command(&prompt.text);
     let full = match rpc.brief.take_if(|_| !command) {
@@ -7113,6 +7308,10 @@ async fn prompt_once(rpc: &mut Rpc, session_id: &str, prompt: &Prompt) -> Result
                 prompt: prompt.clone(),
                 full: full.clone(),
                 brief_after: rpc.brief.clone(),
+                plan_review: review.as_ref().map(|guard| PersistedPlanReview {
+                    goal_id: guard.goal_id.clone(),
+                    revision: guard.revision,
+                }),
             },
         )?;
         rpc.sink.effect = Some(crate::acp_recovery::Effect {
@@ -7195,6 +7394,7 @@ async fn prompt_once(rpc: &mut Rpc, session_id: &str, prompt: &Prompt) -> Result
                         queued: id,
                     },
                     work: Work::new(&rpc.pending, &rpc.sink.runtime.inner),
+                    review: None,
                 };
                 steering.push_back(rpc.steer(session_id, prompt)?);
             }
@@ -7393,6 +7593,11 @@ async fn prompt_once(rpc: &mut Rpc, session_id: &str, prompt: &Prompt) -> Result
     }
     if let Some(Delivery::PlanNotice(goal_id)) = &prompt.delivery {
         let _ = rpc.sink.runtime.inner.store.plan_notice_told(goal_id).await;
+    }
+    // End any plan review before emitting `stop`, so a client or test that
+    // waits for the session to become idle sees the review already cleared.
+    if let Some(guard) = review {
+        guard.finish().await;
     }
     rpc.sink.emit("stop", stop).await;
     if let (Some(effects), Some(effect)) = (&rpc.effects, &rpc.sink.effect) {

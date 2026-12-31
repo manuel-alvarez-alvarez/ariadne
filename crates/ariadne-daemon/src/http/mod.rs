@@ -117,6 +117,9 @@ pub struct AppState {
     /// the once check through the forge call, so two replies racing for the
     /// same comment cannot both read it unanswered before either is stored.
     pub reply_locks: pull_requests::ReplyLocks,
+    /// One lock per goal, serializing plan document review starts against user
+    /// saves and approval commits (046, rule 60).
+    pub plan_locks: plan_documents::PlanLocks,
     /// The recent fetches of base branches that the reads of pull requests
     /// share (026).
     pub base_fetches: crate::base_fetch::BaseFetches,
@@ -213,7 +216,7 @@ impl AppState {
         permissions::test,
         goals::create, goals::set_title, goals::list, goals::get, goals::delete,
         goals::cancel, goals::complete,
-        plan_documents::get, plan_documents::save, plan_documents::approve,
+        plan_documents::get, plan_documents::save, plan_documents::approve, plan_documents::review,
         tasks::create, tasks::create_standalone, tasks::set_title, tasks::list, tasks::get, tasks::update,
         remote_tasks::protocol, remote_tasks::read, remote_tasks::create, remote_tasks::revoke, remote_tasks::authorize, remote_tasks::dependency_failure, remote_tasks::retry_dependency,
         tasks::transition, tasks::cancel, tasks::retry, moves::move_task, tasks::list_transitions,
@@ -539,6 +542,7 @@ pub fn router(state: AppState) -> Router {
             get(plan_documents::get).put(plan_documents::save),
         )
         .route("/v1/goals/{id}/plan/approve", post(plan_documents::approve))
+        .route("/v1/goals/{id}/plan/review", post(plan_documents::review))
         .route("/v1/goals/{goal_id}/tasks", post(tasks::create))
         // tasks
         .route("/v1/tasks/{id}/title", put(tasks::set_title))

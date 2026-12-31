@@ -596,6 +596,7 @@ impl HarnessBuilder {
             self.timeouts,
             transcript_homes(dir.path()),
         )
+        .with_events(bus.clone())
         .with_places(
             config.root.clone(),
             std::path::PathBuf::from(env!("CARGO_BIN_EXE_ariadned")),
@@ -682,6 +683,7 @@ impl HarnessBuilder {
             agent_registry,
             ai_permissions,
             reply_locks: Default::default(),
+            plan_locks: Default::default(),
             base_fetches: ariadne_daemon::base_fetch::BaseFetches::new(
                 self.timeouts.base_fetch_reuse,
             ),

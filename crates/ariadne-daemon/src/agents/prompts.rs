@@ -17,7 +17,9 @@ use std::path::Path;
 
 use ariadne_core::{PromptKind, Seat};
 use ariadne_store::defaults::{default_prompt_text, default_system_prompt, skill_supplement};
-use ariadne_store::{Goal, GoalStep, PlanNotice, PullRequest, Repository, Skill, Task};
+use ariadne_store::{
+    Goal, GoalStep, PlanDocument, PlanNotice, PullRequest, Repository, Skill, Task,
+};
 
 /// The template `kind` is rendered from: the built-in text of that kind,
 /// which every launch and every resume reads straight from the code.
@@ -320,6 +322,84 @@ pub(crate) fn dropped_post_notice(reason: &str, body: &str) -> String {
          Do not answer this notice.",
         fence(body)
     )
+}
+
+/// Wrap `body` in a fenced code block with language `lang`, using enough
+/// backticks that any run inside `body` cannot close the fence early.
+fn code_fence(lang: &str, body: &str) -> String {
+    let mut longest = 0usize;
+    let mut run = 0usize;
+    for byte in body.bytes() {
+        if byte == b'`' {
+            run += 1;
+            longest = longest.max(run);
+        } else {
+            run = 0;
+        }
+    }
+    let fence = "`".repeat((longest + 1).max(3));
+    let body = body.trim_end_matches('\n');
+    format!("{fence}{lang}\n{body}\n{fence}")
+}
+
+/// What the orchestrator is told when the user sends an edited plan document
+/// back for review (046): the last revision, any problems on it, and its
+/// unified difference from the orchestrator's own last revision.
+pub(crate) fn plan_review_request(last: &PlanDocument, previous: Option<&PlanDocument>) -> String {
+    let mut parts = vec![format!(
+        "The user sent revision {} of the plan document back for review.",
+        last.revision
+    )];
+    if !last.problems.is_empty() {
+        let lines: Vec<String> = last
+            .problems
+            .iter()
+            .map(|problem| format!("- line {}: {}", problem.line, problem.message))
+            .collect();
+        parts.push(format!(
+            "## Problems on revision {}\n\n{}",
+            last.revision,
+            lines.join("\n")
+        ));
+    }
+    let to_label = format!("revision {} ({})", last.revision, last.author.as_str());
+    match previous {
+        Some(prev) => {
+            let from_label = format!("revision {} (orchestrator)", prev.revision);
+            let diff = similar::TextDiff::from_lines(&prev.text, &last.text)
+                .unified_diff()
+                .context_radius(3)
+                .missing_newline_hint(false)
+                .header(&from_label, &to_label)
+                .to_string();
+            if diff.is_empty() {
+                parts.push(format!(
+                    "## Changes since your revision {}\n\nThere are no changes since your revision {}.",
+                    prev.revision, prev.revision
+                ));
+            } else {
+                parts.push(format!(
+                    "## Changes since your revision {}\n\n{}",
+                    prev.revision,
+                    code_fence("diff", &diff)
+                ));
+            }
+        }
+        None => {
+            let diff = similar::TextDiff::from_lines("", &last.text)
+                .unified_diff()
+                .context_radius(3)
+                .missing_newline_hint(false)
+                .header("empty", &to_label)
+                .to_string();
+            parts.push(format!(
+                "## Changes since your last revision\n\nYou have no earlier revision. The difference below is from an empty document.\n\n{}",
+                code_fence("diff", &diff)
+            ));
+        }
+    }
+    parts.push(format!("## Revision {}\n\n{}", last.revision, last.text));
+    parts.join("\n\n")
 }
 
 /// What the orchestrator is told when the user approved the plan document
@@ -1572,5 +1652,47 @@ mod tests {
             Some("---\nname: code-review\n---\nMine."),
         )];
         assert_eq!(skill_supplements(Seat::Agent, &own), "");
+    }
+
+    #[test]
+    fn plan_review_request_carries_the_last_revision_and_the_diff_from_the_orchestrators_last() {
+        use ariadne_core::plan_document::{PlanDocumentAuthor, PlanProblem};
+        use ariadne_store::PlanDocument;
+
+        let prev = PlanDocument {
+            goal_id: "01goal".into(),
+            revision: 1,
+            author: PlanDocumentAuthor::Orchestrator,
+            text: "# Plan: Ship it\n\n## Summary\nOne task.\n".into(),
+            problems: Vec::new(),
+            approved_revision: None,
+            other_author_revision: None,
+        };
+        let last = PlanDocument {
+            goal_id: "01goal".into(),
+            revision: 3,
+            author: PlanDocumentAuthor::User,
+            text: "# Plan: Ship it\n\n## Summary\nTwo tasks.\n".into(),
+            problems: vec![PlanProblem::new(4, "missing section")],
+            approved_revision: None,
+            other_author_revision: Some(1),
+        };
+        let text = plan_review_request(&last, Some(&prev));
+        assert!(
+            text.contains("The user sent revision 3 of the plan document back for review."),
+            "{text}"
+        );
+        assert!(text.contains("- line 4: missing section"), "{text}");
+        assert!(text.contains("--- revision 1 (orchestrator)"), "{text}");
+        assert!(text.contains("+++ revision 3 (user)"), "{text}");
+        assert!(text.contains("-One task."), "{text}");
+        assert!(text.contains("+Two tasks."), "{text}");
+        assert!(text.contains("## Revision 3\n\n# Plan: Ship it"), "{text}");
+
+        // Without an earlier orchestrator revision, the diff is from an empty document.
+        let first = plan_review_request(&last, None);
+        assert!(first.contains("You have no earlier revision."), "{first}");
+        assert!(first.contains("--- empty"), "{first}");
+        assert!(first.contains("+# Plan: Ship it"), "{first}");
     }
 }

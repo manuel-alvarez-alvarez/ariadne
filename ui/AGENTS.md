@@ -418,6 +418,7 @@ the host first; below, the host is left out of each key for brevity:
 ```
 ["goals",        "list", filters]   ["goals",    "detail", id]
 ["goals",        "detail", id, "plan"]  (the last revision of the plan document)
+["goals",        "detail", id, "plan", { revision }]  (one immutable revision of the plan document)
 ["tasks",        "list", filters]   ["tasks",    "detail", id]
 ["tasks",        "detail", id, "transitions" | "diff" | "tree" | "file" | "explanation"]
 ["tasks",        "detail", id, "diff" | "file", { path }]
