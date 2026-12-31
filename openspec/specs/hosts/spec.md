@@ -732,6 +732,13 @@ A `direct` host with a socket path SHALL be checked through that socket.
 - **WHEN** a `direct` host has a socket path as its endpoint
 - **THEN** the health check goes through the socket
 
+### Requirement: One event for each change of status
+Each change of status SHALL publish one `host_updated`.
+
+#### Scenario: A forward that comes up
+- **WHEN** an `ssh` host goes from `connecting` to `ready`
+- **THEN** one `host_updated` carries the change
+
 ### Requirement: Answer of a reconnect
 `POST /v1/hosts/{name}/reconnect` SHALL answer `200` with the `HostDto` of the
 host once the host has acted on the reconnect.
@@ -1601,13 +1608,6 @@ follow.
 #### Scenario: A deletion during the push
 - **WHEN** a skill is deleted while its push runs
 - **THEN** the daemon then pushes the deletion
-
-### Requirement: One event for each change of status
-Each change of status SHALL publish one `host_updated`.
-
-#### Scenario: A forward that comes up
-- **WHEN** an `ssh` host goes from `connecting` to `ready`
-- **THEN** one `host_updated` carries the change
 
 ### Requirement: Sync stop of a host that leaves ready
 When the host leaves `ready`, the sync of the host SHALL stop, and the tries

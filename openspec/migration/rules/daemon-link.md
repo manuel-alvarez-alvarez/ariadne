@@ -7,7 +7,6 @@ rule comes first. A requirement that two rules state is in the row of each one.
 | Old rule | Requirements |
 | --- | --- |
 | Scope | Parts built apart<br>Parts that work alone<br>Discovery of each part<br>Star topology of the link<br>No talk between hosts<br>One-way sync of the link<br>Value of the source<br>No read back from a host<br>Carrier of the link<br>Endpoint of a direct host<br>No new credential for the link<br>Access through the carrier |
-| Rules this spec replaces | Replaced rule toward other hosts<br>Replacements in the source alone<br>Replacement of the health check<br>Replacement of the load source<br>Replacement of the followed stream<br>Replacement of the reads after a reconnect<br>Replacement of the worker read<br>Replacement of the full push<br>Replacement of the push after a recovery<br>Replacement of the push on a repository event<br>Replacement of the supporting file check<br>Replacement of the configuration detection<br>Resync on a lagged link stream<br>Close of a lagged link stream |
 | 1 | Capability of part A<br>Only additions of part A to the capabilities<br>One read of the protocol for each ready<br>Host without part A |
 | 2 | Open of the link stream<br>Unknown parameters on an older host |
 | 3 | Frames of a link stream |
