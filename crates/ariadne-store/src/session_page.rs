@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 use ariadne_core::{Seat, TokenUsage};
-use chrono::{DateTime, Datelike, Utc};
+use chrono::{DateTime, Utc};
 
 use crate::query::Filtered;
 use crate::task_parts::{IDS, ids_json};
@@ -18,15 +18,23 @@ use crate::{AgentSession, Result, SessionFilter, Store};
 /// The order of the listing. A page and the index of it name the same one.
 const NEWEST_FIRST: &str = " ORDER BY activity_key DESC, agent_key, id LIMIT ?";
 
-/// The rows after a [`SessionKey`]. The first bound is what an index seeks.
-const AFTER: &str = " AND activity_key <= ? AND (activity_key < ? OR agent_key > ? \
-                     OR (agent_key = ? AND id > ?))";
+/// The table of the default page, whose live sessions one index holds in the
+/// order of the listing. Named, because SQLite has no statistics of the table
+/// and takes the index of the status alone, which it then has to sort.
+const LIVE_SESSIONS: &str = "agent_sessions INDEXED BY idx_sessions_live_listing";
 
-/// The directory, or one below it. Both sides end with a slash, so a name
-/// that only starts alike does not match. Each pair of replacements takes out
-/// a `.` part and an empty part, as [`std::path::Path::components`] does.
-const IN_DIR: &str = " AND instr(replace(replace(replace(replace(worktree_path || '/', \
-                      '/./', '/'), '/./', '/'), '//', '/'), '//', '/'), ?) = 1";
+/// The directory, or one below it, as [`std::path::Path::starts_with`] says it:
+/// both sides end with a slash, so a name that only starts alike does not
+/// match, and the `.` parts and the empty parts of the stored path go first.
+///
+/// `replace` does not see a match that its own output makes, so a run of parts
+/// needs its separators apart. Doubled slashes let each `/./` go on its own.
+/// Then `/./`, which no path holds any more, stands for each slash, and `.//`
+/// is the seam between two of them.
+const IN_DIR: &str = " AND substr(worktree_path, 1, 1) = '/' AND instr(\
+    replace(replace(replace(\
+        replace(replace(replace(worktree_path || '/', '/', '//'), '/./', ''), '//', '/'), \
+    '/', '/./'), './/', ''), '/./', '/'), ?) = 1";
 
 /// The filters of the session listing.
 #[derive(Debug, Clone, Default)]
@@ -48,9 +56,9 @@ pub struct SessionPageFilter {
 pub struct SessionTitleFilter {
     /// In lower case.
     pub text: String,
-    /// The pull requests whose title holds it. The store has no title of a
-    /// request (pull-requests), so the caller names them.
-    pub pull_request_ids: Vec<String>,
+    /// The pull requests whose title holds it, by id, each with that title.
+    /// The store has no title of a request (pull-requests).
+    pub pull_requests: HashMap<String, String>,
 }
 
 /// Where a session stands in the order of the listing.
@@ -62,10 +70,12 @@ pub struct SessionKey {
     pub id: String,
 }
 
-/// The sessions of one page, and how many the filters keep on every page.
+/// The sessions of one page, what they are shown with, and how many the
+/// filters keep on every page: all of one moment of the database.
 #[derive(Debug)]
 pub struct SessionPage {
     pub sessions: Vec<AgentSession>,
+    pub parts: SessionPageParts,
     pub total: usize,
 }
 
@@ -82,14 +92,10 @@ pub struct SessionPageParts {
     pub steps: HashMap<String, String>,
 }
 
-/// A moment in the form of `agent_sessions.activity_key`.
+/// A moment in the form of `agent_sessions.activity_key` (migration 0071).
 fn activity_key(at: DateTime<Utc>) -> String {
-    // chrono writes a sign before a year of five digits, which would sort
-    // below every other year. A letter sorts above them.
-    if at.year() > 9999 {
-        return "later".into();
-    }
-    let key = at.format("%Y-%m-%dT%H:%M:%S%.9f").to_string();
+    let minutes = 2_000_000_000 + at.timestamp().div_euclid(60);
+    let key = format!("{minutes:010}:{}", at.format("%S%.9f"));
     key.trim_end_matches('0').trim_end_matches('.').to_string()
 }
 
@@ -101,9 +107,19 @@ impl SessionPageFilter {
             let dir: PathBuf = dir.components().collect();
             dir.join("").display().to_string()
         });
+        // A goal, a task or a request narrows the rows more than the status.
+        let narrow = &self.rows;
+        let narrow = narrow.goal_id.is_some()
+            || narrow.task_id.is_some()
+            || narrow.pull_request_id.is_some();
+        let table = if self.rows.live_only && !narrow {
+            LIVE_SESSIONS
+        } else {
+            "agent_sessions"
+        };
         self.rows
             .clone()
-            .rows()
+            .rows_of(table)
             .maybe(" AND agent_key = ?", self.agent.clone())
             .maybe(" AND seat = ?", self.seat.map(|seat| seat.as_str()))
             .maybe(IN_DIR, dir)
@@ -115,25 +131,30 @@ impl SessionPageFilter {
     }
 }
 
-/// The rows after `key` in the order of the listing.
-fn after(rows: Filtered, key: &SessionKey) -> Filtered {
+/// The rows after `key`, in parts that follow each other in the order of the
+/// listing. An index seeks the start of each one, so a long run of rows with
+/// one activity costs no scan of those before the key.
+fn after(rows: Filtered, key: &SessionKey) -> [Filtered; 3] {
     let activity = key.activity.map(activity_key).unwrap_or_default();
-    rows.with(
-        AFTER,
-        [
-            activity.clone(),
-            activity,
-            key.agent_id.clone(),
-            key.agent_id.clone(),
-            key.id.clone(),
-        ],
-    )
+    let (agent, id) = (key.agent_id.clone(), key.id.clone());
+    [
+        rows.clone().with(
+            " AND activity_key = ? AND agent_key = ? AND id > ?",
+            [activity.clone(), agent.clone(), id],
+        ),
+        rows.clone().with(
+            " AND activity_key = ? AND agent_key > ?",
+            [activity.clone(), agent],
+        ),
+        rows.with(" AND activity_key < ?", [activity]),
+    ]
 }
 
 impl Store {
     /// At most `limit` sessions of the listing, newest activity first, from
-    /// just after `from`, and the count of all that `filter` keeps. Both come
-    /// from one snapshot of the database.
+    /// just after `from`, with their parts, and the count of all that `filter`
+    /// keeps. One snapshot of the database gives all of it, so the title that
+    /// kept a row is the title it is shown with.
     pub async fn session_page(
         &self,
         filter: &SessionPageFilter,
@@ -146,60 +167,72 @@ impl Store {
             rows = titled(&mut tx, rows, title).await?;
         }
         let total: Vec<(i64,)> = rows.read(&mut *tx, "SELECT COUNT(*)", "", &[]).await?;
-        let page = match from {
-            Some(key) => after(rows, key),
-            None => rows,
+        let ranges = match from {
+            Some(key) => after(rows, key).to_vec(),
+            None => vec![rows],
         };
-        let sessions = page
-            .read(&mut *tx, "SELECT *", NEWEST_FIRST, &[limit as i64])
-            .await?;
+        let mut sessions: Vec<AgentSession> = Vec::new();
+        for range in ranges {
+            let left = limit - sessions.len();
+            if left > 0 {
+                let next: Vec<AgentSession> = range
+                    .read(&mut *tx, "SELECT *", NEWEST_FIRST, &[left as i64])
+                    .await?;
+                sessions.extend(next);
+            }
+        }
+        let parts = parts_of(&mut tx, &sessions).await?;
         Ok(SessionPage {
             sessions,
+            parts,
             total: total.first().map_or(0, |(total,)| *total as usize),
         })
     }
+}
 
-    /// Read [`SessionPageParts`] for every session in `sessions`, in a number
-    /// of queries that does not change with the number of sessions.
-    pub async fn session_page_parts(&self, sessions: &[AgentSession]) -> Result<SessionPageParts> {
-        let ids = |of: fn(&AgentSession) -> Option<&str>| ids_json(sessions.iter().filter_map(of));
-        let pairs = async |sql: &str, ids: String| -> Result<HashMap<String, String>> {
-            let rows: Vec<(String, String)> =
-                sqlx::query_as(sqlx::AssertSqlSafe(format!("{sql} IN ({IDS})")))
-                    .bind(ids)
-                    .fetch_all(self.r())
-                    .await?;
-            Ok(rows.into_iter().collect())
-        };
-        let usage: Vec<SessionUsageRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-            "SELECT session_id, {SUMS} FROM session_usage
-              WHERE session_id IN ({IDS}) GROUP BY session_id"
-        )))
-        .bind(ids(|session| Some(&session.id)))
-        .fetch_all(self.r())
-        .await?;
-        Ok(SessionPageParts {
-            task_titles: pairs(
-                "SELECT id, title FROM task_index WHERE id",
-                ids(|session| session.task_id.as_deref()),
-            )
-            .await?,
-            goal_titles: pairs(
-                "SELECT id, title FROM goals WHERE id",
-                ids(|session| session.goal_id.as_deref()),
-            )
-            .await?,
-            usage: usage
-                .into_iter()
-                .map(|row| (row.session_id, row.usage.into()))
-                .collect(),
-            steps: pairs(
-                "SELECT id, step FROM task_agents WHERE id",
-                ids(|session| session.task_agent_id.as_deref()),
-            )
-            .await?,
-        })
-    }
+/// Read [`SessionPageParts`] for every session in `sessions`, in a number of
+/// queries that does not change with the number of sessions.
+async fn parts_of(
+    tx: &mut sqlx::SqliteConnection,
+    sessions: &[AgentSession],
+) -> Result<SessionPageParts> {
+    let ids = |of: fn(&AgentSession) -> Option<&str>| ids_json(sessions.iter().filter_map(of));
+    let usage: Vec<SessionUsageRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT session_id, {SUMS} FROM session_usage
+          WHERE session_id IN ({IDS}) GROUP BY session_id"
+    )))
+    .bind(ids(|session| Some(&session.id)))
+    .fetch_all(&mut *tx)
+    .await?;
+    let mut by_id = async |columns: &str, ids: String| -> Result<HashMap<String, String>> {
+        let sql = format!("SELECT {columns} WHERE id IN ({IDS})");
+        let rows: Vec<(String, String)> = sqlx::query_as(sqlx::AssertSqlSafe(sql))
+            .bind(ids)
+            .fetch_all(&mut *tx)
+            .await?;
+        Ok(rows.into_iter().collect())
+    };
+    Ok(SessionPageParts {
+        task_titles: by_id(
+            "id, title FROM task_index",
+            ids(|session| session.task_id.as_deref()),
+        )
+        .await?,
+        goal_titles: by_id(
+            "id, title FROM goals",
+            ids(|session| session.goal_id.as_deref()),
+        )
+        .await?,
+        steps: by_id(
+            "id, step FROM task_agents",
+            ids(|session| session.task_agent_id.as_deref()),
+        )
+        .await?,
+        usage: usage
+            .into_iter()
+            .map(|row| (row.session_id, row.usage.into()))
+            .collect(),
+    })
 }
 
 /// The summed usage of one session.
@@ -247,72 +280,271 @@ async fn titled(
          OR (pull_request_id IN ({IDS}) \
              AND NOT EXISTS (SELECT 1 FROM goals g WHERE g.id = agent_sessions.goal_id)))))"
     );
-    let pulls = ids_json(title.pull_request_ids.iter().map(String::as_str));
+    let pulls = ids_json(title.pull_requests.keys().map(String::as_str));
     Ok(rows.with(&clause, [matching(tasks), matching(goals), pulls]))
 }
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
+    use ariadne_core::SessionStatus;
+
     use super::*;
 
-    /// How SQLite reads the page of `filter` after `from`.
-    async fn plan(filter: SessionPageFilter, from: Option<SessionKey>) -> String {
+    async fn store() -> (tempfile::TempDir, Store) {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::open(dir.path().join("test.db")).await.unwrap();
-        let rows = filter.filtered();
-        let page = match &from {
-            Some(key) => after(rows, key),
-            None => rows,
-        };
-        let steps: Vec<(i64, i64, i64, String)> = page
-            .read(
-                store.r(),
-                "EXPLAIN QUERY PLAN SELECT *",
-                NEWEST_FIRST,
-                &[50],
-            )
-            .await
-            .unwrap();
-        let steps: Vec<String> = steps.into_iter().map(|step| step.3).collect();
-        steps.join("; ")
+        (dir, store)
     }
 
-    fn key() -> SessionKey {
-        SessionKey {
+    /// Every mix of the parts that a time can be written with, right and wrong,
+    /// gets from SQLite the key that the daemon writes for the moment chrono
+    /// reads in it, and those keys sort as the moments do.
+    #[tokio::test]
+    async fn a_stored_time_has_the_key_of_the_moment_that_the_daemon_reads() {
+        let mut texts: Vec<String> = ["", "now", "2026-01-01", "2026-01-01T00:00:00"]
+            .map(String::from)
+            .to_vec();
+        for date in [
+            "0000-01-01",
+            "2024-02-29",
+            "2025-02-29",
+            "2026-02-31",
+            "2026-04-31",
+            "2026-13-01",
+            "2026-00-10",
+            "2026-01-00",
+            "9999-12-31",
+            "26-01-01",
+        ] {
+            for time in [
+                "T00:00:00",
+                "t23:59:59",
+                " 12:30:60",
+                "T24:00:00",
+                "T10:60:00",
+                "T10:00:61",
+                "_10:00:00",
+                "T1:00:00",
+            ] {
+                for fraction in [
+                    "",
+                    ".",
+                    ".0",
+                    ".5",
+                    ".50",
+                    ".123456789",
+                    ".1234567891",
+                    ".000000001",
+                    ".5.5",
+                ] {
+                    for zone in [
+                        "",
+                        "Z",
+                        "z",
+                        "+00:00",
+                        "-23:59",
+                        "+23:59",
+                        "\u{2212}05:30",
+                        "+24:00",
+                        "+01:60",
+                        "+0100",
+                        "+01",
+                        "Z ",
+                        " Z",
+                        "UTC",
+                    ] {
+                        texts.push(format!("{date}{time}{fraction}{zone}"));
+                    }
+                }
+            }
+        }
+        let (_dir, store) = store().await;
+        let mut tx = store.w().begin().await.unwrap();
+        for (id, text) in texts.iter().enumerate() {
+            sqlx::query(
+                "INSERT INTO agent_sessions (id, seat, model, created_at)
+                 VALUES (printf('%06d', ?), 'reviewer', 'stub:model', ?)",
+            )
+            .bind(id as i64)
+            .bind(text)
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        }
+        tx.commit().await.unwrap();
+
+        let keys: Vec<String> =
+            sqlx::query_scalar("SELECT activity_key FROM agent_sessions ORDER BY id")
+                .fetch_all(store.r())
+                .await
+                .unwrap();
+
+        assert_eq!(keys.len(), texts.len());
+        let mut moments = Vec::new();
+        for (text, key) in texts.iter().zip(&keys) {
+            let read = DateTime::parse_from_rfc3339(text).ok();
+            let read = read.map(|at| at.with_timezone(&Utc));
+            assert_eq!(*key, read.map(activity_key).unwrap_or_default(), "{text:?}");
+            moments.push((read, key));
+        }
+        // The dates, times, fractions and zones above that are right.
+        let read = moments.iter().filter(|(read, _)| read.is_some()).count();
+        assert_eq!(read, 3 * 3 * 7 * 6);
+        moments.sort();
+        for pair in moments.windows(2) {
+            assert_eq!(
+                pair[0].0.cmp(&pair[1].0),
+                pair[0].1.cmp(pair[1].1),
+                "{pair:?}"
+            );
+        }
+    }
+
+    /// Every path of up to five of these parts is in the directories that
+    /// [`Path::starts_with`] puts it in, and in no other.
+    #[tokio::test]
+    async fn a_directory_holds_the_paths_that_start_with_its_parts() {
+        let parts = ["/", ".", "a", "a.", "..", "/a"];
+        let mut paths = vec![String::new()];
+        let mut last = paths.clone();
+        for _ in 0..5 {
+            last = last
+                .iter()
+                .flat_map(|path| parts.map(|part| format!("{path}{part}")))
+                .collect();
+            paths.extend(last.iter().cloned());
+        }
+        paths.sort();
+        paths.dedup();
+        let (_dir, store) = store().await;
+        let mut tx = store.w().begin().await.unwrap();
+        for (id, path) in paths.iter().enumerate() {
+            sqlx::query(
+                "INSERT INTO agent_sessions (id, seat, model, created_at, worktree_path)
+                 VALUES (printf('%06d', ?), 'reviewer', 'stub:model', '2026-01-01T00:00:00Z', ?)",
+            )
+            .bind(id as i64)
+            .bind(path)
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        }
+        tx.commit().await.unwrap();
+
+        for dir in ["/", "/a", "/a/", "//a/./a", "/a./a", "/../a", "/a/.."] {
+            let filter = SessionPageFilter {
+                dir: Some(dir.into()),
+                ..Default::default()
+            };
+            let page = store
+                .session_page(&filter, None, paths.len())
+                .await
+                .unwrap();
+            let kept: Vec<String> = page
+                .sessions
+                .into_iter()
+                .map(|session| session.worktree_path.unwrap())
+                .collect();
+            let expected: Vec<String> = paths
+                .iter()
+                .filter(|path| Path::new(path).starts_with(dir))
+                .cloned()
+                .collect();
+            assert!(!expected.is_empty(), "{dir}");
+            assert_eq!(kept, expected, "{dir}");
+        }
+    }
+
+    /// How SQLite reads `rows`: the table, the index and what it seeks in it.
+    async fn plan(store: &Store, rows: &Filtered, head: &str, tail: &str) -> String {
+        let limit: &[i64] = if tail.is_empty() { &[] } else { &[50] };
+        let head = format!("EXPLAIN QUERY PLAN {head}");
+        let steps: Vec<(i64, i64, i64, String)> =
+            rows.read(store.r(), &head, tail, limit).await.unwrap();
+        let steps: Vec<String> = steps.into_iter().map(|step| step.3).collect();
+        steps.join("; ").replace(" agent_sessions USING", "")
+    }
+
+    /// Each page of `rows` comes from `index` in its order, with no sort, and
+    /// the page after a key starts at that key: `equal` is what the index
+    /// seeks before it.
+    async fn assert_seeks(rows: SessionFilter, index: &str, equal: &str) {
+        let (_dir, store) = store().await;
+        let filter = SessionPageFilter {
+            rows,
+            ..Default::default()
+        };
+        let first = plan(&store, &filter.filtered(), "SELECT *", NEWEST_FIRST).await;
+        assert!(
+            first.contains(&format!("INDEX {index}")) && !first.contains("TEMP B-TREE"),
+            "{first}"
+        );
+        let key = SessionKey {
             activity: Some(Utc::now()),
             agent_id: "stub".into(),
             id: "s".into(),
+        };
+        let seeks = [
+            "activity_key=? AND agent_key=? AND id>?",
+            "activity_key=? AND agent_key>?",
+            "activity_key<?",
+        ];
+        for (rows, seek) in after(filter.filtered(), &key).iter().zip(seeks) {
+            assert_eq!(
+                plan(&store, rows, "SELECT *", NEWEST_FIRST).await,
+                format!("SEARCH INDEX {index} ({equal}{seek})")
+            );
         }
     }
 
     #[tokio::test]
-    async fn an_index_gives_the_order_of_the_listing() {
-        let all = plan(SessionPageFilter::default(), None).await;
-        assert_eq!(all, "SCAN agent_sessions USING INDEX idx_sessions_listing");
-        let next = plan(SessionPageFilter::default(), Some(key())).await;
-        assert_eq!(
-            next,
-            "SEARCH agent_sessions USING INDEX idx_sessions_listing (activity_key<?)"
-        );
+    async fn an_index_gives_the_order_of_every_session() {
+        assert_seeks(SessionFilter::default(), "idx_sessions_listing", "").await;
     }
 
     #[tokio::test]
-    async fn an_index_gives_the_sessions_of_a_goal_in_the_order_of_the_listing() {
-        let filter = SessionPageFilter {
-            rows: SessionFilter {
-                goal_id: Some("g".into()),
-                ..Default::default()
-            },
+    async fn an_index_gives_the_order_of_the_live_sessions_and_their_count() {
+        let live = SessionFilter {
+            live_only: true,
             ..Default::default()
         };
-        assert_eq!(
-            plan(filter.clone(), None).await,
-            "SEARCH agent_sessions USING INDEX idx_sessions_goal_listing (goal_id=?)"
-        );
-        assert_eq!(
-            plan(filter, Some(key())).await,
-            "SEARCH agent_sessions USING INDEX idx_sessions_goal_listing \
-             (goal_id=? AND activity_key<?)"
-        );
+        assert_seeks(live.clone(), "idx_sessions_live_listing", "").await;
+
+        let (_dir, store) = store().await;
+        let default_page = SessionPageFilter {
+            rows: live,
+            since: Some(Utc::now()),
+            ..Default::default()
+        };
+        let rows = default_page.filtered();
+        for (head, tail) in [("SELECT *", NEWEST_FIRST), ("SELECT COUNT(*)", "")] {
+            assert_eq!(
+                plan(&store, &rows, head, tail).await,
+                "SEARCH INDEX idx_sessions_live_listing (activity_key>?)"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn an_index_gives_the_order_of_the_sessions_of_one_status() {
+        let ended = SessionFilter {
+            status: Some(SessionStatus::Exited),
+            ..Default::default()
+        };
+        assert_seeks(ended, "idx_sessions_status_listing", "status=? AND ").await;
+    }
+
+    #[tokio::test]
+    async fn an_index_gives_the_order_of_the_sessions_of_a_goal() {
+        for live_only in [false, true] {
+            let of_goal = SessionFilter {
+                goal_id: Some("g".into()),
+                live_only,
+                ..Default::default()
+            };
+            assert_seeks(of_goal, "idx_sessions_goal_listing", "goal_id=? AND ").await;
+        }
     }
 }

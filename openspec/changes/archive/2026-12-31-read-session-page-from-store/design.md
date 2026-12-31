@@ -8,19 +8,29 @@ moment nor the agent is a column, so the daemon sorted in memory.
 
 **Goals:** the same rows, order, cursor and total as before, cut by the store.
 
-**Non-Goals:** a constant cost of `total`. A count visits each row that it
-counts, or an index entry of it, but loads none of them.
+**Non-Goals:** a constant cost of `total`. The response keeps an exact `total`
+for any mix of filters, so a count visits an index entry of each row that it
+counts. It loads none of them. The default page counts live sessions alone, from
+one index: about 5 ms for 100,000 of them.
 
 ## Decisions
 
-- **Two virtual generated columns, `activity_key` and `agent_key`, with an index
-  on the order and one on the goal and the order.** The text of a time does not
-  sort by its moment: `10Z` sorts above `10.5Z`. The key has one form for each
-  moment, with the whole fraction, so the precision below a millisecond stays.
-  An index on the bare expressions would need the same long expression in each
-  query. A stored column would need each writer to keep it.
-- **The page and `total` come from one read transaction**, so a write between
-  the two does not make them disagree.
+- **Virtual generated columns for the activity and the agent.** The text of a time
+  does not sort by its moment: `10Z` sorts above `10.5Z`. `activity_key` has one
+  form for each moment that RFC 3339 can write, to the nanosecond, with leap
+  seconds, and an empty form for a text that is no such time. The daemon writes
+  the same key for a bound and a cursor. A test holds the two together over ten
+  thousand texts. A stored column would need each writer to keep it.
+- **One index for each order that a page reads:** all sessions, the live ones, one
+  status and one goal. SQLite has no statistics here and takes the index of the
+  status alone for the default page, so that query names its index.
+- **The rows after a cursor are three ranges**, read in turn until the page is
+  full: the same activity and agent, the same activity, an older activity. An
+  index seeks each one. A single condition would scan every row that shares the
+  activity of the cursor.
+- **The page, its titles and `total` come from one read transaction**, so a write
+  between them does not make them disagree. A row that `q` kept shows the title
+  that `q` matched, for a request too.
 - **Far rows merge with the first local rows.** The store gives one row more than
   the page after the cursor. The first rows of the merged list are among those
   and the far rows, so no other local row is needed.
@@ -34,4 +44,5 @@ counts, or an index entry of it, but loads none of them.
 - A migration that rebuilds `agent_sessions` with `INSERT ... SELECT *` fails on
   the generated columns → it must name its columns. It fails when it is
   written, not on a user's machine.
-- Each write of the activity also updates two indexes → both are narrow.
+- Each write of the activity also updates four indexes → they are narrow, and the
+  write stays far below a millisecond.

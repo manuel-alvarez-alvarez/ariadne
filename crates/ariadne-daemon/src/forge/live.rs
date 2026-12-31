@@ -309,15 +309,15 @@ impl LivePulls {
         rows.get(id).map(|live| live.pull.title.clone())
     }
 
-    /// The ids of the requests whose title holds `text`, in any case. `text`
-    /// is in lower case.
-    pub(crate) fn titled(&self, text: &str) -> Vec<String> {
+    /// The requests whose title holds `text`, in any case, by id, each with
+    /// that title. `text` is in lower case.
+    pub(crate) fn titled(&self, text: &str) -> HashMap<String, String> {
         self.rows
             .read()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .iter()
             .filter(|(_, live)| live.pull.title.to_lowercase().contains(text))
-            .map(|(id, _)| id.clone())
+            .map(|(id, live)| (id.clone(), live.pull.title.clone()))
             .collect()
     }
 

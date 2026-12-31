@@ -57,9 +57,10 @@ pub struct SessionFilter {
 }
 
 impl SessionFilter {
-    /// The session rows that the filter keeps.
-    pub(crate) fn rows(self) -> Filtered {
-        Filtered::new("agent_sessions")
+    /// The session rows that the filter keeps. `table` is `agent_sessions`,
+    /// with the index to read it by where the caller names one.
+    pub(crate) fn rows_of(self, table: &str) -> Filtered {
+        Filtered::new(table)
             .maybe(" AND goal_id = ?", self.goal_id)
             .maybe(" AND task_id = ?", self.task_id)
             .maybe(" AND pull_request_id = ?", self.pull_request_id)
@@ -307,7 +308,8 @@ impl Store {
     }
 
     pub async fn list_sessions(&self, filter: SessionFilter) -> Result<Vec<AgentSession>> {
-        filter.rows().fetch(self, " ORDER BY id", &[]).await
+        let rows = filter.rows_of("agent_sessions");
+        rows.fetch(self, " ORDER BY id", &[]).await
     }
 
     /// Move a session to `status`, but only while it is still live, only

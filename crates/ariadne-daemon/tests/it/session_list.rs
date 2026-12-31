@@ -347,6 +347,10 @@ async fn walk(h: &Harness, query: &str) -> (Vec<String>, Vec<usize>) {
     loop {
         let page = listing(h, &format!("{query}{cursor}")).await;
         totals.push(page.total);
+        assert!(
+            totals.len() <= page.total.max(1),
+            "a row came twice: {walked:?}"
+        );
         walked.extend(page.sessions.into_iter().map(|row| row.id));
         match page.next_cursor {
             Some(next) => cursor = format!("&cursor={next}"),
@@ -434,6 +438,57 @@ async fn the_moment_of_the_activity_orders_the_rows_whatever_its_text() {
     assert!(bounded("since=9999-12-31T23:59:59-05:00").await.is_empty());
 }
 
+/// Each text that RFC 3339 permits places its row by its moment, down to the
+/// nanosecond, and a text that names no moment places it last. The filters and
+/// the pages agree with that order.
+#[tokio::test]
+async fn every_form_of_a_time_places_its_row_by_its_moment() {
+    let h = harness().await;
+    let goal = h.cast().await.goal.id;
+    // Newest first. Rows of one moment stand together, by their id.
+    let ordered = [
+        ("far-zone", "2026-01-01T00:00:00-23:59"),
+        ("after-leap", "2026-01-01T00:00:00Z"),
+        ("leap-half", "2025-12-31T23:59:60.5Z"),
+        ("leap", "2026-01-01T15:29:60+15:30"),
+        ("before-leap", "2025-12-31T23:59:59.999999999Z"),
+        ("nano-next", "2025-12-31T10:00:00.123456790Z"),
+        ("nano-a", "2025-12-31T10:00:00.123456789Z"),
+        ("nano-b", "2025-12-31T10:00:00.1234567891Z"),
+        ("nano-c", "2025-12-31t10:00:00.12345678999z"),
+        ("space", "2025-12-31 09:00:00Z"),
+        ("lower", "2025-12-31t08:00:00.5z"),
+        ("minus", "2025-12-31T06:00:00\u{2212}01:00"),
+        ("bad-day", "2026-02-31T00:00:00Z"),
+        ("bad-fraction", "2026-03-01T00:00:00.Z"),
+        ("bad-hour", "2026-03-01T24:00:00Z"),
+        ("bad-second", "2026-03-01T00:00:61Z"),
+        ("bad-zone", "2026-03-01T00:00:00+24:00"),
+    ];
+    for (id, at) in ordered {
+        raw_session(&h, &goal, id, Some(at), "2020-01-01T00:00:00Z").await;
+    }
+    let expected = ordered.map(|(id, _)| id);
+
+    for limit in [1, 2, 50] {
+        let (walked, _) = walk(&h, &format!("all=true&limit={limit}")).await;
+        assert_eq!(walked, expected, "limit {limit}");
+    }
+    let bounded = |bound: &str| listing_ids(&h, format!("all=true&{bound}"));
+    assert_eq!(
+        bounded("since=2025-12-31T23:59:60Z").await,
+        ["far-zone", "after-leap", "leap-half", "leap"]
+    );
+    assert_eq!(
+        bounded("since=2025-12-31T10:00:00.123456789Z&until=2025-12-31T10:00:00.123456789Z").await,
+        ["nano-a", "nano-b", "nano-c"]
+    );
+    assert_eq!(
+        bounded("until=2025-12-31t08:00:00.5z").await,
+        ["lower", "minus"]
+    );
+}
+
 async fn listing_ids(h: &Harness, query: String) -> Vec<String> {
     let page = listing(h, &query).await;
     assert_eq!(page.total, page.sessions.len(), "{query}");
@@ -456,8 +511,21 @@ async fn dir_matches_whole_path_parts_however_either_side_is_written() {
     }
     let nested = listing_ids(&h, "all=true&dir=/work/a/b/c".into()).await;
     assert_eq!(nested, ["a//b/./c"]);
-    assert_eq!(listing_ids(&h, "all=true&dir=/work".into()).await.len(), 6);
-    assert_eq!(listing_ids(&h, "all=true&dir=/".into()).await.len(), 6);
+    for id in [
+        "//////a/////b/c",
+        "a/./././././b/.//./c",
+        "a./b/c",
+        "a/../b/c",
+    ] {
+        raw_session(&h, &goal, id, None, "2026-01-01T00:00:00.000Z").await;
+    }
+    let nested = listing_ids(&h, "all=true&dir=/work/a/b/c".into()).await;
+    assert_eq!(
+        nested,
+        ["//////a/////b/c", "a/./././././b/.//./c", "a//b/./c"]
+    );
+    assert_eq!(listing_ids(&h, "all=true&dir=/work".into()).await.len(), 10);
+    assert_eq!(listing_ids(&h, "all=true&dir=/".into()).await.len(), 10);
 }
 
 /// The session of a pull request titled `title`, as the last read of the
@@ -555,6 +623,45 @@ async fn q_matches_the_title_of_the_task_the_goal_or_the_request() {
     assert_eq!(by_task, [of_task]);
     let by_goal = listing_ids(&h, format!("q={}", cast.goal.title.replace(' ', "%20"))).await;
     assert!(by_goal.is_empty(), "{by_goal:?}");
+}
+
+/// A row that `q` kept shows the title that `q` matched, also while the work
+/// behind it gets another title.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_row_that_q_kept_shows_the_title_that_it_matched() {
+    let h = harness().await;
+    let cast = h.cast().await;
+    h.agent_session(&cast, "develop").await;
+    ariadne_session(&h, "Summer", "stub").await;
+    let request = pull_request_session(&h, &cast.repo.id, 1, Some("Summer")).await;
+    let request = h.store.get_session(&request).await.unwrap();
+    let request = request.pull_request_id.unwrap();
+    let (db, live) = (h.db.clone(), h.launcher.live.clone());
+    let read = live.get(&request).unwrap();
+    let mut renames = tokio::task::JoinSet::new();
+    renames.spawn(async move {
+        for title in ["Winter", "Summer"].into_iter().cycle() {
+            for table in ["tasks", "goals"] {
+                sqlx::query(sqlx::AssertSqlSafe(format!("UPDATE {table} SET title = ?")))
+                    .bind(title)
+                    .execute(&db)
+                    .await
+                    .unwrap();
+            }
+            let mut renamed = read.clone();
+            renamed.pull.title = title.into();
+            live.set(&request, renamed);
+        }
+    });
+
+    let mut kept = 0;
+    for _ in 0..300 {
+        for row in listing(&h, "q=summer").await.sessions {
+            assert_eq!(row.title.as_deref(), Some("Summer"), "{}", row.id);
+            kept += 1;
+        }
+    }
+    assert!(kept > 0, "no request came while a title matched");
 }
 
 /// Each row carries what its own session spent, and the column of its agent.

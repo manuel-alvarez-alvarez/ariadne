@@ -27,5 +27,5 @@ those requests.
 
 ## Impact
 
-A migration of `ariadne-store` with two generated columns and two indexes on
+A migration of `ariadne-store` with generated columns and four indexes on
 `agent_sessions`, the page read of the store, and the listing of the daemon.

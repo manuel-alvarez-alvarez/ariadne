@@ -1753,6 +1753,34 @@ async fn far_rows_stand_between_local_rows_in_the_order_of_their_activity() {
         assert_eq!(walked, expected, "limit {limit}");
     }
 
+    // The same order where the local times are in the other forms of RFC 3339,
+    // and one of them names no moment.
+    for (h, id, at) in [
+        (local, own[0].clone(), "2026-01-01t00:00:00.5z"),
+        (&l.p.far, worker_id(&l.live), "2026-01-01T00:00:00Z"),
+        (local, own[1].clone(), "2026-01-01T15:29:60+15:30"),
+        (&l.p.far, worker_id(&l.ended), "2025-12-31T23:59:59.999Z"),
+        (local, own[2].clone(), "2026-02-31T00:00:00Z"),
+    ] {
+        sqlx::query("UPDATE agent_sessions SET last_activity_at = ? WHERE id = ?")
+            .bind(at)
+            .bind(id)
+            .execute(&h.db)
+            .await
+            .unwrap();
+    }
+    let mut walked = Vec::new();
+    let mut cursor = String::new();
+    for _ in 0..expected.len() {
+        let query = format!("goal={}&all=true&limit=1{cursor}", l.goal.id);
+        let page = sessions(local, &query).await;
+        walked.extend(page.sessions.into_iter().map(|row| row.id));
+        cursor = page
+            .next_cursor
+            .map_or(cursor, |next| format!("&cursor={next}"));
+    }
+    assert_eq!(walked, expected);
+
     let agents = sessions(local, &format!("goal={}&all=true&seat=agent", l.goal.id)).await;
     let ids: Vec<&String> = agents.sessions.iter().map(|row| &row.id).collect();
     assert_eq!(ids, [&l.live, &l.ended]);

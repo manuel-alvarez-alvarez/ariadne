@@ -447,34 +447,33 @@ pub(crate) async fn session_dto_of(
     Ok(dto)
 }
 
-/// The rows of a page of the session listing, in the order given. The store
-/// reads what they all need at once ([`Store::session_page_parts`]), so the
-/// number of queries stays the same whatever the number of sessions.
-pub(crate) async fn session_entries_of(
-    store: &Store,
-    live: &crate::forge::live::LivePulls,
+/// Rows of the session listing, in the order given. `parts` holds what the
+/// store read for all of them at once ([`Store::session_page`]), and
+/// `pull_title` gives the title of a request by its id.
+pub(crate) fn session_entries(
     sessions: Vec<store::AgentSession>,
-) -> Result<Vec<SessionEntryDto>, StoreError> {
-    let parts = store.session_page_parts(&sessions).await?;
-    let daemon_id = store.daemon_id().await?;
+    parts: &store::SessionPageParts,
+    daemon_id: &str,
+    pull_title: impl Fn(&str) -> Option<String>,
+) -> Vec<SessionEntryDto> {
     let of = |titles: &HashMap<String, String>, id: &Option<String>| {
         id.as_ref().and_then(|id| titles.get(id)).cloned()
     };
-    Ok(sessions
+    sessions
         .into_iter()
         .map(|session| {
             // The task's own title, the goal's for an orchestrator, or the
             // title of the request.
             let title = of(&parts.task_titles, &session.task_id)
                 .or_else(|| of(&parts.goal_titles, &session.goal_id))
-                .or_else(|| live.title(session.pull_request_id.as_ref()?));
+                .or_else(|| pull_title(session.pull_request_id.as_ref()?));
             let usage = parts.usage.get(&session.id).copied().unwrap_or_default();
             let step = of(&parts.steps, &session.task_agent_id);
             let mut dto = session_dto(session, usage.into(), step);
-            dto.host_daemon_id = daemon_id.clone();
+            dto.host_daemon_id = daemon_id.to_string();
             session_entry(dto, title)
         })
-        .collect())
+        .collect()
 }
 
 /// One row of the session listing: the session as its own endpoint answers

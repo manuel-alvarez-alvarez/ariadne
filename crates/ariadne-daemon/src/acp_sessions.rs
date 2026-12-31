@@ -1,5 +1,5 @@
 //! Session pages for Ariadne work.
-use crate::http::convert::session_entries_of;
+use crate::http::convert::session_entries;
 use anyhow::Result;
 use ariadne_api::sessions::{SessionEntryDto, SessionPageDto, SessionPageQuery};
 use ariadne_core::Seat;
@@ -146,7 +146,7 @@ impl Filter {
             until: self.until,
             title: self.q.as_ref().map(|q| SessionTitleFilter {
                 text: q.clone(),
-                pull_request_ids: live.titled(q),
+                pull_requests: live.titled(q),
             }),
         }
     }
@@ -287,9 +287,10 @@ pub(crate) async fn page(
             agent_id: agent_id.clone(),
             id: id.clone(),
         });
+    let wanted = filter.of_store(live);
     // One row past the page says whether another page follows.
     let local = store
-        .session_page(&filter.of_store(live), after.as_ref(), filter.limit + 1)
+        .session_page(&wanted, after.as_ref(), filter.limit + 1)
         .await?;
     let mut rows = far_rows(filter, far);
     let total = local.total + rows.len();
@@ -309,9 +310,14 @@ pub(crate) async fn page(
         Row::Ariadne(session) => Some((**session).clone()),
         Row::Far(_) => None,
     });
-    let mut own = session_entries_of(store, live, own.collect())
-        .await?
-        .into_iter();
+    // A row that `q` kept shows the title that `q` matched, though the
+    // request has another one since.
+    let pull_title = |id: &str| match &wanted.title {
+        Some(matched) => matched.pull_requests.get(id).cloned(),
+        None => live.title(id),
+    };
+    let daemon_id = store.daemon_id().await?;
+    let mut own = session_entries(own.collect(), &local.parts, &daemon_id, pull_title).into_iter();
     let sessions = rows
         .into_iter()
         .filter_map(|(_, row)| match row {
