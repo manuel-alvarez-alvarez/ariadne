@@ -161,7 +161,7 @@ const EPOCH = "1970-01-01T00:00:00Z"
  * first page. The default reads each page again that the reader ever got to.
  * The rows on screen stay until that page is there.
  */
-function sessionPagesQueryOptions(host: Host, filters: SessionPageFilters) {
+export function sessionPagesQueryOptions(host: Host, filters: SessionPageFilters) {
   const { live, since, until, ...query } = filters
   const options = infiniteQueryOptions({
     queryKey: qk.sessions.pages(host, filters),
