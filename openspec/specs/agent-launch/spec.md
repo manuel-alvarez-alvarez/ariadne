@@ -32,13 +32,11 @@ Known gaps:
 ## Requirements
 
 ### Requirement: Launch as a child of the daemon
-A launch SHALL run the registry command of the agent that the session's pin
-names, as a child of the daemon.
+A launched agent SHALL run as a child of the daemon.
 
 #### Scenario: A launch
-- **WHEN** a session of an orchestrator launches
-- **THEN** the registry command of its pinned agent runs as a child of the
-  daemon
+- **WHEN** a session launches
+- **THEN** its agent runs as a child of the daemon
 
 ### Requirement: Launch file drives the runtime
 The ACP runtime ([[acp-runtime]]) SHALL drive the launched agent from the launch
@@ -343,17 +341,26 @@ A failed download or refused document SHALL keep the last good copy.
 - **THEN** the index stays
 
 ### Requirement: Probe after a failed download
-Refresh SHALL still probe every agent after a failed download.
+Refresh SHALL probe every agent, also after a failed download or a refused
+document.
 
 #### Scenario: A failed download
 - **WHEN** refresh cannot download
 - **THEN** every agent is probed
 
-### Requirement: List after a failed download
-Refresh SHALL return the agent list after a failed download.
+#### Scenario: A refused document
+- **WHEN** refresh refuses the document
+- **THEN** every agent is probed
+
+### Requirement: List of a refresh
+Refresh SHALL return the agent list.
 
 #### Scenario: A failed download
 - **WHEN** refresh cannot download
+- **THEN** it answers with the agents
+
+#### Scenario: A refused document
+- **WHEN** refresh refuses the document
 - **THEN** it answers with the agents
 
 ### Requirement: Replaced cache snapshot
@@ -492,6 +499,10 @@ flags behind it: the program of the record of an installed agent
 - **GIVEN** a pin of a registry agent
 - **WHEN** the orchestrator launches
 - **THEN** that command runs with the model half pinned
+
+#### Scenario: The registry command
+- **WHEN** a session of an orchestrator launches
+- **THEN** the registry command of its pinned agent runs
 
 ### Requirement: Flags read on every launch
 The flags SHALL be read on every launch, spawn and resume alike.

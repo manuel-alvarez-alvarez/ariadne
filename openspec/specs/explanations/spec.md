@@ -61,13 +61,6 @@ request.
 - **WHEN** the route is posted
 - **THEN** an explanation of the request starts
 
-### Requirement: Body of a start
-Each start route SHALL take `{model, effort}` (see "Required model of a start").
-
-#### Scenario: A body
-- **WHEN** a start names a model and an effort
-- **THEN** the explanation runs on them
-
 ### Requirement: Answer of a start
 Each start SHALL answer `202` with the `ExplanationDto`, in status `running` and
 with its `session_id`, except on a kept key (see "Start on a kept key").
@@ -245,7 +238,8 @@ the worktree of the task that opened the request.
 A directory that is no Git checkout any more SHALL count as absent.
 
 #### Scenario: A lost checkout
-- **GIVEN** a request worktree that is no checkout
+- **GIVEN** neither the `pr-<id>` worktree of a request nor the worktree of its
+  task is a Git checkout
 - **WHEN** its explanation starts
 - **THEN** a new worktree is cut
 
@@ -498,8 +492,8 @@ pick.
 - **THEN** the cut worktree is removed
 
 ### Requirement: Start after the client closes
-A client that closes its request SHALL stop none of this: the start runs to its
-end.
+A client that closes its request SHALL stop neither the start nor its failure
+handling: the start runs to its end.
 
 #### Scenario: A closed client
 - **GIVEN** a start whose agent is not ready
@@ -788,9 +782,9 @@ A resume and a switch of an explainer by the user SHALL be refused.
 A daemon that starts again SHALL fail each running explanation whose process is
 gone.
 
-#### Scenario: A gone process
-- **GIVEN** a running explanation whose process is gone
-- **WHEN** the next scheduler pass runs
+#### Scenario: A restart
+- **GIVEN** a running explanation with no process
+- **WHEN** the daemon starts again
 - **THEN** the explanation is `failed`
 
 ### Requirement: Explainer past the end of its task
@@ -943,11 +937,13 @@ with the `far~` id as `session_id`.
 - **THEN** it has these fields
 
 ### Requirement: Body of a start request
-The body of a start SHALL be `StartExplanationRequest`: `model` and `effort`.
+Each start route SHALL take the body `StartExplanationRequest`: `{model,
+effort}` (see "Required model of a start").
 
 #### Scenario: A request body
-- **WHEN** a start is sent
+- **WHEN** a start is sent with a model and an effort
 - **THEN** its body has `model` and `effort`
+- **AND** the explanation runs on them
 
 ### Requirement: Model and effort that an explanation ran on
 `model` and `effort` of an explanation SHALL be what it ran on. `effort` is
@@ -1164,8 +1160,8 @@ The skill SHALL say that a body copies no code that the diff shows.
 - **THEN** it does not copy the code
 
 ### Requirement: Limits of the skill not checked
-These limits are of the skill. The daemon SHALL NOT check them (see "Check of
-the anchors").
+The limits of a step's title, body and anchors are limits of the skill. The
+daemon SHALL NOT check them (see "Check of the anchors").
 
 #### Scenario: A long title
 - **WHEN** a submission has a title over 60 characters

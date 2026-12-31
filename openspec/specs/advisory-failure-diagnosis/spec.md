@@ -241,7 +241,8 @@ probabilities where they validated.
 
 #### Scenario: The error it names
 - **WHEN** a diagnosis is stored
-- **THEN** it names its error by id, also after a restart and with late events
+- **THEN** it names its error by id, also after a restart, with late events and
+  with duplicate events
 
 #### Scenario: The response's identity
 - **WHEN** the response names another model than asked
@@ -287,12 +288,13 @@ A `session.diagnosis` from a replaced launch SHALL change nothing either way.
 
 ### Requirement: Diagnosis shown beside its error
 A `session.diagnosis` SHALL be shown beside the `session.error` it names, as an
-advisory.
+advisory, never in place of it.
 
 #### Scenario: A late diagnosis
 - **GIVEN** a session whose turn and process ended
 - **WHEN** the diagnosis arrives
 - **THEN** the console and the desktop app show it beside the failure
+- **AND** the error still shows
 
 ### Requirement: Line of a diagnosis
 `ariadne events`, `ariadne session logs`/`ariadne task logs`, the console, and

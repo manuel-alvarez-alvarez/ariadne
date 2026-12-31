@@ -218,12 +218,12 @@ A session's stored events SHALL be read through `GET /v1/events`
 
 ### Requirement: Permission answer by console input
 `POST /v1/sessions/{id}/console/input` SHALL answer a pending permission
-request.
+request: the request takes the text as its answer, whatever the `delivery`.
 
-#### Scenario: A pending permission
+#### Scenario: Text during a permission
 - **GIVEN** a pending permission
-- **WHEN** text is posted
-- **THEN** it answers the request
+- **WHEN** text is posted with `now`
+- **THEN** it answers the permission
 
 ### Requirement: Delivery of console input
 The optional `delivery` MAY be `queue` or `now`. A request without it SHALL
@@ -244,7 +244,7 @@ the text next ([[acp-runtime#28]]).
 - **THEN** the turn takes it
 
 #### Scenario: Without steering
-- **GIVEN** an agent without steering
+- **GIVEN** a running turn on an agent without steering
 - **WHEN** input is posted with `now`
 - **THEN** the turn is interrupted and the text goes next
 
@@ -265,19 +265,12 @@ Between turns, `now` SHALL act as `queue`.
 - **WHEN** input is posted with `now`
 - **THEN** it is a normal prompt
 
-### Requirement: Pending permission takes the text
-A pending permission request SHALL take the text as its answer, whatever the
-`delivery`.
-
-#### Scenario: Text during a permission
-- **GIVEN** a pending permission
-- **WHEN** text is posted with `now`
-- **THEN** it answers the permission
-
 ### Requirement: Attachments of a console input
 Console input MAY hold `attachments`, and the list SHALL be of at most 8.
 
 #### Scenario: An input with attachments
+- **GIVEN** an agent that takes images and has told its capabilities, and no
+  pending permission
 - **WHEN** an input holds two attachments
 - **THEN** it is accepted
 
@@ -285,6 +278,8 @@ Console input MAY hold `attachments`, and the list SHALL be of at most 8.
 An image SHALL be `{type: "image", mime_type, data}` with base64 `data`.
 
 #### Scenario: An image
+- **GIVEN** an agent that takes images and has told its capabilities, and no
+  pending permission
 - **WHEN** an input holds an image of this shape
 - **THEN** it is accepted
 
@@ -292,6 +287,7 @@ An image SHALL be `{type: "image", mime_type, data}` with base64 `data`.
 A file SHALL be `{type: "file", path}`.
 
 #### Scenario: A file
+- **GIVEN** an agent that has told its capabilities, and no pending permission
 - **WHEN** an input holds a file of this shape
 - **THEN** it is accepted
 
@@ -300,6 +296,7 @@ The `path` of a file SHALL be relative to the working directory of the session,
 and can name a directory.
 
 #### Scenario: A directory
+- **GIVEN** an agent that has told its capabilities, and no pending permission
 - **WHEN** a file attachment names a directory in the working directory
 - **THEN** it is accepted
 
@@ -547,14 +544,6 @@ the terminal route.
 - **WHEN** it is opened on the terminal
 - **THEN** it shows its detail
 
-### Requirement: Failed detail read on the terminal route
-A detail read that fails on the terminal route SHALL show the text of the step
-and the reason.
-
-#### Scenario: A failed read
-- **WHEN** the detail read of an open step fails
-- **THEN** the step text and the reason show
-
 ### Requirement: Subagent on the terminal route
 A subagent on the terminal route SHALL open only to the live steps of its lane
 that the view holds (see "Subagent tab").
@@ -660,16 +649,9 @@ text.
 - **WHEN** a user drags on the terminal route
 - **THEN** the console selects no text
 
-### Requirement: Selection by the terminal client
-The client of the terminal route SHALL select text itself.
-
-#### Scenario: A selection
-- **WHEN** a user selects text in the client
-- **THEN** the client makes the selection
-
-### Requirement: Mouse and key messages in the console
-The console SHALL obey each `mouse` and `key` message as it obeys its own wheel
-and clicks (see "Wheel scroll of the transcript").
+### Requirement: Mouse messages in the console
+The console SHALL obey each `mouse` message as it obeys its own wheel and clicks
+(see "Wheel scroll of the transcript").
 
 #### Scenario: A click message
 - **WHEN** a `click` message lands on a run handle
@@ -1114,8 +1096,13 @@ A companion answer SHALL satisfy its required choice question.
 - **THEN** the question counts as answered
 
 ### Requirement: Keys between the questions
-Tab and Left/Right SHALL move between questions only while the input box is
-empty; with text in it they belong to the box.
+In the input zone, Tab and Left/Right SHALL move between the questions of a form
+only while the input box is empty; with text in it they belong to the box.
+
+#### Scenario: Two questions
+- **GIVEN** a form of two questions and an empty box
+- **WHEN** the user presses Tab
+- **THEN** the next question shows
 
 #### Scenario: Text in the box
 - **GIVEN** text in the box
@@ -1136,11 +1123,12 @@ single choice and advances, checks or unchecks a multi-select choice, and picks
 the own-answer entry.
 
 #### Scenario: A single choice
-- **GIVEN**  A multi-select choice
-- **WHEN** the user clicks a choice of a multi-select
-- **THEN** it is checked or unchecked
 - **WHEN** the user clicks a choice of a single-select
 - **THEN** it is answered and the form advances
+
+#### Scenario: A multi-select choice
+- **WHEN** the user clicks a choice of a multi-select
+- **THEN** it is checked or unchecked
 
 ### Requirement: Keys after a click on a choice
 A click on a choice of the live picker SHALL give the keys to the input.
@@ -1995,8 +1983,8 @@ In the input zone, Enter SHALL send the box.
 - **THEN** the prompt is sent
 
 ### Requirement: Up and Down in the box
-Up and Down SHALL move through the rows of the box, then through the prompt
-history.
+In the input zone, Up and Down SHALL move through the rows of the box, then
+through the prompt history.
 
 #### Scenario: At the top row
 - **GIVEN** the cursor on the top row of the box
@@ -2004,35 +1992,31 @@ history.
 - **THEN** the older prompt of the history shows
 
 ### Requirement: Page keys of the input zone
-PgUp and PgDn SHALL scroll the transcript.
+In the input zone, PgUp and PgDn SHALL scroll the transcript.
 
 #### Scenario: PgUp
+- **GIVEN** the keys in the input zone
 - **WHEN** the user presses PgUp
 - **THEN** the transcript scrolls up
 
 ### Requirement: Escape on a running turn
-Escape SHALL cancel the running turn.
+In the input zone, in `main`, Escape SHALL cancel the running turn, after error
+notices are dismissed (see "Escape on error notices").
 
 #### Scenario: A running turn
-- **GIVEN** a running turn and no error notice
+- **GIVEN** the keys in the input zone in `main`, a running turn and no error
+  notice
 - **WHEN** the user presses Escape
 - **THEN** the turn is cancelled
 
 ### Requirement: Tab on suggestions
-Tab SHALL complete the pick while the suggestion list is open.
+In the input zone, Tab SHALL complete the pick while the suggestion list is
+open.
 
 #### Scenario: A slash command
 - **GIVEN** an open suggestion list
 - **WHEN** the user presses Tab
 - **THEN** the pick is completed
-
-### Requirement: Tab in a question form
-Tab SHALL move between the questions of a form.
-
-#### Scenario: Two questions
-- **GIVEN** a form of two questions and an empty box
-- **WHEN** the user presses Tab
-- **THEN** the next question shows
 
 ### Requirement: Cursor keys of the transcript
 In the transcript zone, Up, Down, `j` and `k` SHALL move the cursor between
@@ -2755,7 +2739,7 @@ Where the call does not fit, Enter SHALL send nothing.
 
 ### Requirement: Keys of a permission
 The permission SHALL take the keys of console input's permission answer (see
-"Pending permission takes the text"): Up, Down and a number pick, and Enter
+"Permission answer by console input"): Up, Down and a number pick, and Enter
 sends the option.
 
 #### Scenario: A number and Enter
@@ -3107,6 +3091,12 @@ object in the order of the source text.
 - **WHEN** a fetch with JSON text opens
 - **THEN** it is indented and coloured, keys in source order
 
+#### Scenario: Untrusted markers in JSON text
+- **GIVEN** JSON text with an escaped untrusted marker and a plain `<<<`
+- **WHEN** it opens
+- **THEN** the untrusted text keeps the highlight
+- **AND** the JSON colour stays around the plain `<<<`
+
 ### Requirement: Markdown text of a detail
 Any other text of a generic call or a fetch, a note, an error, other open steps,
 the question of a permission and the text of a question form SHALL draw as
@@ -3115,6 +3105,12 @@ Markdown.
 #### Scenario: A note
 - **WHEN** a note opens
 - **THEN** it draws as Markdown
+
+#### Scenario: Untrusted text in a detail
+- **GIVEN** a generic call or a fetch whose text is not JSON and holds an
+  untrusted region
+- **WHEN** it opens
+- **THEN** it draws as Markdown with the highlight
 
 ### Requirement: Plain command output and search results
 A command's output and a search's results SHALL stay plain and exact.
@@ -3181,12 +3177,16 @@ A change of `detail_rev` SHALL read the detail again.
 - **WHEN** its `detail_rev` changes
 - **THEN** the detail is read again
 
-### Requirement: Host with no detail
-A host that cannot read the detail SHALL show the text of the step and the
-reason.
+### Requirement: Failed detail read
+A detail read that fails, also on a host that cannot read the detail, SHALL show
+the text of the step and the reason.
 
 #### Scenario: A failed read
 - **WHEN** the read of a detail fails
+- **THEN** the step text and the reason show
+
+#### Scenario: The terminal route
+- **WHEN** the detail read of an open step fails on the terminal route
 - **THEN** the step text and the reason show
 
 ### Requirement: Other open step
@@ -3624,10 +3624,11 @@ An allow by the AI or by the user SHALL show a dim mark.
 A rejection SHALL show a red mark.
 
 #### Scenario: A learned rejection
-- **GIVEN**  An ask rejection with a shared name
-- **WHEN** an `ask` rejection's option shares a name
-- **THEN** the mark is red
 - **WHEN** a `learn` mode rejection with an id of the agent arrives
+- **THEN** the mark is red
+
+#### Scenario: An ask rejection with a shared name
+- **WHEN** an `ask` rejection's option shares a name
 - **THEN** the mark is red
 
 ### Requirement: No permission row of its own
@@ -3931,13 +3932,17 @@ permission is pending or a question is open.
 
 ### Requirement: Drop order of row 1
 A narrow row 1 SHALL cut the text of the tools with an ellipsis first. Then it
-drops whole facts, the lowest rank first: the cost, the model, the context, then
-`? keys`, then the count of the subagents and the failed fact, the clock, the
-state word and the mark.
+drops whole facts, the lowest rank first: the cost, the model and the context
+where row 1 shows them, then `? keys`, then the count of the subagents and the
+failed fact, the clock, the state word and the mark.
 
 #### Scenario: A narrow row
 - **WHEN** the width shrinks
 - **THEN** facts go in this order
+
+#### Scenario: Drop of the keys hint
+- **WHEN** the row narrows
+- **THEN** `? keys` drops after the context and before the subagent count
 
 ### Requirement: Source of the model and the context
 The model and the context SHALL come from the session state ([[trajectory]]).
@@ -4144,15 +4149,6 @@ The right side of row 1 SHALL show `? keys`, which ends in the last column.
 - **WHEN** row 1 draws
 - **THEN** `? keys` ends in the last column
 
-### Requirement: Drop of the keys hint
-`? keys` SHALL drop after the cost, the model and the context where row 1 shows
-them, and before the count of the subagents, the clock, the state word and the
-mark.
-
-#### Scenario: A narrow row
-- **WHEN** the row narrows
-- **THEN** the hint goes after the context and before the subagent count
-
 ### Requirement: Notes that replace the left side of row 1
 `reconnecting` and `ctrl-c again to leave` SHALL replace the left side of row 1
 while they apply.
@@ -4166,7 +4162,7 @@ While such a note shows, `? keys` SHALL drop after it.
 
 #### Scenario: A narrow row with a note
 - **WHEN** the row narrows
-- **THEN** `? keys` goes before the note
+- **THEN** the note is dropped first, and `? keys` drops after it
 
 ### Requirement: Keys overlay
 `?` SHALL open an overlay that lists every key of the console, in a group for
@@ -4300,6 +4296,11 @@ Displayed prose SHALL give the enclosed text a dark gray background.
 
 #### Scenario: Enclosed text
 - **WHEN** a message has an untrusted region
+- **THEN** the text has the background
+
+#### Scenario: The input of a generic call
+- **GIVEN** the input of a generic call with untrusted text
+- **WHEN** its detail opens
 - **THEN** the text has the background
 
 ### Requirement: No dim untrusted text
@@ -4754,6 +4755,13 @@ The input box and the status rows SHALL have no selection.
 - **WHEN** the user drags there
 - **THEN** nothing is selected
 
+### Requirement: Selection by the terminal client
+The client of the terminal route SHALL select text itself.
+
+#### Scenario: A selection
+- **WHEN** a user selects text in the client
+- **THEN** the client makes the selection
+
 ### Requirement: Explainer session
 An `explainer` session SHALL belong to one explanation of a task or a pull
 request ([[explanations]]).
@@ -4854,10 +4862,10 @@ A boolean option SHALL take the values On and Off.
 - **THEN** it offers On and Off
 
 ### Requirement: Move in the picker
-`↑↓` and `j k` SHALL move.
+In the picker, `↑↓` and `j k` SHALL move.
 
 #### Scenario: Move
-- **WHEN** the user presses `j`
+- **WHEN** the user presses `j` in the picker
 - **THEN** the pick moves down
 
 ### Requirement: Open of a setting in the picker
@@ -4970,10 +4978,6 @@ The first option SHALL be picked at the start.
 While the input box is empty, Up, Down and a number SHALL pick an option.
 
 #### Scenario: A number
-- **GIVEN**  Fewer methods
-- **GIVEN** a pick past the end after the methods shrink
-- **WHEN** Enter is pressed
-- **THEN** the shown option starts
 - **WHEN** the user presses `2`
 - **THEN** the second option is picked
 
@@ -4983,6 +4987,11 @@ While the input box is empty, Enter SHALL start the picked option.
 #### Scenario: Enter
 - **WHEN** the user presses Enter
 - **THEN** its login starts
+
+#### Scenario: Fewer methods
+- **GIVEN** a pick past the end after the methods shrink
+- **WHEN** Enter is pressed
+- **THEN** the shown option starts
 
 ### Requirement: Click on a login option
 A click on a login option SHALL start it.
@@ -5241,21 +5250,21 @@ draft. The message leaves the queue.
 - **THEN** the message is in the box before the draft
 
 ### Requirement: Removal from the queue list
-`d`, Delete or Backspace SHALL remove the selected message.
+In the queue list, `d`, Delete or Backspace SHALL remove the selected message.
 
 #### Scenario: Delete
-- **WHEN** the user presses Delete
+- **WHEN** the user presses Delete in the list
 - **THEN** the message is removed
 
 ### Requirement: Send from the queue list
-Ctrl-S SHALL send the selected message now.
+In the queue list, Ctrl-S SHALL send the selected message now.
 
 #### Scenario: Ctrl-S
 - **WHEN** the user presses Ctrl-S in the list
 - **THEN** the message is sent now
 
 ### Requirement: Leave of the queue list
-Escape or Tab SHALL give the keys back to the input.
+In the queue list, Escape or Tab SHALL give the keys back to the input.
 
 #### Scenario: Escape
 - **WHEN** the user presses Escape in the list
@@ -5545,14 +5554,15 @@ Up and Down SHALL select a draft row.
 - **THEN** the next row is selected
 
 ### Requirement: Removal of a draft attachment
-`d`, Delete or Backspace SHALL remove the selected attachment.
+In the draft rows, `d`, Delete or Backspace SHALL remove the selected
+attachment.
 
 #### Scenario: Remove
-- **WHEN** the user presses `d`
+- **WHEN** the user presses `d` on the rows
 - **THEN** the attachment is removed
 
 ### Requirement: Leave of the draft rows
-Escape or Tab SHALL give the keys back to the input.
+In the draft rows, Escape or Tab SHALL give the keys back to the input.
 
 #### Scenario: Escape
 - **WHEN** the user presses Escape on the rows
@@ -5637,7 +5647,7 @@ frames.
 A frame that is not processed SHALL stay until it is processed.
 
 #### Scenario: An unprocessed frame
-- **GIVEN** an ended session with an unprocessed frame
+- **GIVEN** a live session with a frame that is not processed
 - **WHEN** the session ends
 - **THEN** the frame stays
 

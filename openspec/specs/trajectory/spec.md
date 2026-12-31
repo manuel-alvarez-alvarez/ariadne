@@ -79,11 +79,11 @@ A query SHALL be able to read `lane` and `facts`.
 - **THEN** it gets both columns
 
 ### Requirement: No payload in a query
-No query SHALL read a payload.
+No query SHALL be able to read a payload.
 
 #### Scenario: Deflated payloads
-- **WHEN** a query runs
-- **THEN** it reads no payload
+- **WHEN** a query looks for a value inside a payload
+- **THEN** it cannot read it
 
 ### Requirement: Migration of the columns
 Migration 0031 SHALL add the two columns, an index on `(session_id, kind, id)`
@@ -326,7 +326,8 @@ Lifecycle notes alone before the first prompt SHALL open no turn.
 #### Scenario: A cold fold
 - **GIVEN** a quiet event before the first prompt
 - **WHEN** a fold is built cold
-- **THEN** it holds the startup note for the turn that opens
+- **THEN** the quiet event opens no turn
+- **AND** the fold holds the startup note for the turn that opens
 
 ### Requirement: Brief of a prompt
 `brief` SHALL hold the seat brief, as its own field, for each prompt that
@@ -1143,12 +1144,17 @@ A native `question` ([[acp-runtime#21]]) SHALL open a `question` step.
 - **WHEN** a `question` event arrives
 - **THEN** a `question` step opens
 
-#### Scenario: A question in the consoles
+#### Scenario: A question in the terminal console
+- **GIVEN** a question with choices
+- **WHEN** the terminal console draws it
+- **THEN** it is a message with each choice and the recommended tag
+- **AND** its answer shows as a user message
+
+#### Scenario: A question in the desktop app
 - **GIVEN** an open question
-- **WHEN** a console draws the trajectory
+- **WHEN** the desktop app draws the trajectory
 - **THEN** it is a message in turn order with the head `◇ Question`, numbered
   choices and the recommended tag
-- **AND** its answer shows as a user message
 
 #### Scenario: A subagent's questions in the terminal console
 - **GIVEN** a subagent lane
@@ -2979,11 +2985,17 @@ for the same events, also after later events (see "Turns that a hub keeps").
 - **THEN** the segments and `shown` are the same
 
 ### Requirement: Same turns cold and warm
-A cold read and a warm hub SHALL choose the same turns for the same events (see
-"Turn whose whole does not fit" and "Turns of a snapshot").
+A cold read and a warm hub SHALL choose the same turns for the same events, also
+after later events (see "Turn whose whole does not fit" and "Turns of a
+snapshot", and "Turns that a hub keeps").
 
 #### Scenario: Two paths
 - **WHEN** a long session is read on both
+- **THEN** they hold the same turns
+
+#### Scenario: Later events
+- **GIVEN** a long session with later events
+- **WHEN** it is read on both paths
 - **THEN** they hold the same turns
 
 ### Requirement: Place of a step

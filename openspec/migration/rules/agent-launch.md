@@ -7,10 +7,10 @@ A requirement that two rules state is in the row of each one.
 
 | Old rule | Requirements |
 | --- | --- |
-| Introduction | Launch as a child of the daemon<br>Launch file drives the runtime |
+| Introduction | Launch as a child of the daemon<br>Launch file drives the runtime<br>Command of a launch |
 | 1 | Agents of the registry<br>Fields of a registry agent<br>Program on the path<br>Listing order and source<br>Icon of a listed agent<br>Icon proxy of an agent<br>Checks of a proxied icon<br>Isolation of a proxied icon<br>Vendored index snapshot |
 | 2 | Id of a configured entry<br>Configured entry that replaces an installed agent<br>First holder of a taken id<br>Rejected configured entry<br>Rejected entry never probed<br>Rejected entry never answering<br>Skipped index entry |
-| 3 | Probe of every agent<br>Cached measures of a probe<br>Catalog of an agent<br>Stored catalog by command and version<br>Session at a daemon start<br>Repaired catalog<br>Agent with no version<br>Unreadable kept catalog<br>No download at startup<br>Index used at startup<br>Refresh download<br>No install on refresh<br>Default registry URL<br>Bound of the download<br>Stored index<br>Replaced stored index<br>Warning of a failed or refused download<br>Index kept after a failed download<br>Probe after a failed download<br>List after a failed download<br>Replaced cache snapshot<br>Closed probe session<br>No prompt in discovery<br>Time limit of a probe<br>Rejected timed-out probe<br>Kept catalog of a timed-out probe<br>Replacement of offered models |
+| 3 | Probe of every agent<br>Cached measures of a probe<br>Catalog of an agent<br>Stored catalog by command and version<br>Session at a daemon start<br>Repaired catalog<br>Agent with no version<br>Unreadable kept catalog<br>No download at startup<br>Index used at startup<br>Refresh download<br>No install on refresh<br>Default registry URL<br>Bound of the download<br>Stored index<br>Replaced stored index<br>Warning of a failed or refused download<br>Index kept after a failed download<br>Probe after a failed download<br>List of a refresh<br>Replaced cache snapshot<br>Closed probe session<br>No prompt in discovery<br>Time limit of a probe<br>Rejected timed-out probe<br>Kept catalog of a timed-out probe<br>Replacement of offered models |
 | 4 | Ready agent<br>Rejected agent |
 | 5 | Degraded agent flags |
 | 6 | Listed models<br>No models of a rejected agent |

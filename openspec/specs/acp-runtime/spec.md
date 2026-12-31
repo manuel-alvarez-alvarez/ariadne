@@ -558,15 +558,14 @@ A request's session SHALL wait for its next news after a same-agent switch.
 ### Requirement: First daemon prompt left out of a handoff
 The handoff of a model switch ([[prompts-and-simplified-technical-english#14]],
 [[prompts-and-simplified-technical-english#15]]) SHALL leave out the session's
-first daemon prompt, which the new session reads in full in its own briefing.
+first daemon prompt, which the new session reads in full in its own briefing,
+unless that prompt holds the handoff of an earlier switch, as the first prompt
+of a switched session does: that prompt stays whole, past the daemon prompt
+fold.
 
 #### Scenario: A first switch
 - **WHEN** a session switches its model
 - **THEN** the handoff has no first daemon prompt
-
-### Requirement: Earlier handoff kept in a handoff
-A first prompt that holds the handoff of an earlier switch, as the first prompt
-of a switched session does, SHALL stay whole, past the daemon prompt fold.
 
 #### Scenario: A second switch
 - **GIVEN** a switched session
@@ -1511,25 +1510,29 @@ reject   Reject
 - **THEN** the question publishes the four choices
 
 ### Requirement: Allow choices of a console question
-A console question SHALL offer the allow choices only if the agent offers an
-allowing option.
+In `learn` and `ai`, a console question SHALL offer the allow choices only if
+the agent offers an allowing option.
 
 #### Scenario: No allowing option
+- **GIVEN** a session in `learn` or `ai`
 - **WHEN** the agent offers no allowing option
 - **THEN** the question has no allow choice
 
 ### Requirement: Reject choice of a console question
-A console question SHALL offer Reject only if the agent offers a rejecting
-option.
+In `learn` and `ai`, a console question SHALL offer Reject only if the agent
+offers a rejecting option.
 
 #### Scenario: No rejecting option
+- **GIVEN** a session in `learn` or `ai`
 - **WHEN** the agent offers no rejecting option
 - **THEN** the question has no Reject
 
 ### Requirement: Kept agent options
-The request SHALL keep the agent's options as `agent_options`.
+In `learn` and `ai`, the request SHALL keep the agent's options as
+`agent_options`.
 
 #### Scenario: A request
+- **GIVEN** a session in `learn` or `ai`
 - **WHEN** a permission request is recorded
 - **THEN** `agent_options` holds the agent's options
 
@@ -1688,6 +1691,13 @@ number immediately after `-n`, `-c`, `--lines` or `--bytes`.
 - **GIVEN** a command that ends with `| tail -40`
 - **WHEN** its key is made
 - **THEN** the pipe is gone
+
+#### Scenario: A command row and output filters
+- **GIVEN** an allowed command row
+- **WHEN** its command comes with a `tail` or `head` filter
+- **THEN** the row answers it
+- **AND** the daemon asks again for a filter that can write a file or run a
+  program
 
 ### Requirement: Kept pipe of a Bash command
 A pipe SHALL remain where a filter redirects, substitutes, names a file or a
@@ -1998,9 +2008,9 @@ tags for the row to answer.
 - **THEN** the row does not answer it
 
 ### Requirement: Change of the scope of a row
-A person SHALL widen the scope of a row to `all`, or narrow it back, with `PUT
-/v1/permissions/learned/{id}` ([[http-api-event-stream-and-usage#26]]), which
-keeps its key, its level and everything else about it.
+A person MAY widen the scope of a row to `all`, or narrow it back, with `PUT
+/v1/permissions/learned/{id}` ([[http-api-event-stream-and-usage#26]]). The
+change SHALL keep its key, its level and everything else about it.
 
 #### Scenario: A widened row
 - **GIVEN** a choice of one repository that a second repository asks again
@@ -2278,7 +2288,7 @@ After a daemon restart no child of the old daemon SHALL be running.
 
 #### Scenario: A restart
 - **WHEN** the daemon restarts
-- **THEN** no old agent process runs
+- **THEN** no child of the old daemon runs
 
 ### Requirement: Revive through a new process
 A revive after a restart SHALL reach the stored conversation through a new
@@ -2516,6 +2526,11 @@ chunk or tool update it sends, and a permission request the child asks.
 - **WHEN** it runs a tool
 - **THEN** the call is stored on the parent with the child named
 
+#### Scenario: An agent that announces nothing
+- **GIVEN** an agent that announces no child
+- **WHEN** its updates are stored
+- **THEN** no `subagent_update` is stored, and no update has a `subagent` field
+
 ### Requirement: Text of a child
 A child's text SHALL be a run of its own (see "Runs of a turn's text").
 
@@ -2743,7 +2758,8 @@ selection again.
 #### Scenario: A changed forced setting
 - **GIVEN** a live relay and a changed forced setting
 - **WHEN** the daemon reconnects
-- **THEN** the row keeps its stored place
+- **THEN** the reconnect comes before the liveness sweep
+- **AND** the row keeps its stored place
 
 ### Requirement: Place in the doctor report
 `ariadne doctor` SHALL report the selection and its reason, including an
@@ -3307,6 +3323,7 @@ On a reconnect an open question SHALL be open again under the same id and
 - **GIVEN** an open question
 - **WHEN** the relay reconnects
 - **THEN** it is open with the same id
+- **AND** its answer reaches the agent once
 
 ### Requirement: Question event stored once
 On a reconnect the event of an open question SHALL NOT be stored twice.
@@ -4184,10 +4201,11 @@ After a refused choice the old value SHALL stay.
 - **THEN** the current value does not change
 
 ### Requirement: Replaced choice
-A new choice of the same setting SHALL replace a refused choice.
+A new choice of the same setting SHALL replace the earlier choice of that
+setting.
 
 #### Scenario: A second choice
-- **GIVEN** a refused choice
+- **GIVEN** a choice of a setting in the list, refused or pending
 - **WHEN** the user chooses the same setting again
 - **THEN** the new choice replaces it
 
@@ -4773,19 +4791,20 @@ While a turn runs, a sent-now message SHALL leave the list at once.
 - **THEN** it leaves the list
 
 ### Requirement: One delivery of a message sent now
-A message sent now SHALL reach the agent once.
+While a turn runs, a message sent now SHALL reach the agent once.
 
 #### Scenario: A send now
+- **GIVEN** a running turn
 - **WHEN** a queued message is sent now
 - **THEN** the agent gets it one time
 
 ### Requirement: Sent-now mark
-The entry of a message sent now SHALL stay in the display state, marked
-`sent_now`, so a lost message is still reported (see "Queued messages of an
-ended session").
+While a turn runs, the entry of a message sent now SHALL stay in the display
+state, marked `sent_now`, so a lost message is still reported (see "Queued
+messages of an ended session").
 
 #### Scenario: A lost message
-- **GIVEN** a message sent now that the session loses
+- **GIVEN** a message sent now during a turn, which the session loses
 - **WHEN** the session ends
 - **THEN** it is reported as not sent
 

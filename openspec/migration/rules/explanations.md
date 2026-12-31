@@ -8,7 +8,7 @@ A requirement that two rules state is in the row of each one.
 | Old rule | Requirements |
 | --- | --- |
 | Scope | No forge comment from an explanation |
-| 1 | Subject of an explanation<br>Start of a task explanation<br>Start of a request explanation<br>Body of a start<br>Answer of a start<br>Start on a kept key |
+| 1 | Subject of an explanation<br>Start of a task explanation<br>Start of a request explanation<br>Answer of a start<br>Start on a kept key<br>Body of a start request |
 | 2 | One running explanation for a subject<br>Turns of two starts<br>Answer of an overlapping start<br>No worktree of an overlapping start<br>No session of an overlapping start<br>Overlapping start after another outcome<br>Stored ended explanation |
 | 3 | Start by the user only<br>Session start of a far task |
 | 4 | Worktree of a task explainer<br>Cut worktree of a task<br>Explainer in the cut worktree<br>Cut worktree in the briefing<br>Cut worktree not recorded on the task<br>Failed cut<br>No worktree after a failed cut<br>Task with no change<br>Task with no known range<br>Worktree of a request explainer<br>Task worktree for a request explainer<br>Directory with no checkout<br>Cut worktree of a request<br>Failed fetch, range or cut of a request<br>No worktree after a failed request start |

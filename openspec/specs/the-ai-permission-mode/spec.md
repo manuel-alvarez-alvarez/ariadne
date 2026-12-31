@@ -285,7 +285,8 @@ whatever its body holds.
 
 #### Scenario: The document
 - **WHEN** the OpenAPI document is read
-- **THEN** it holds these routes, the fields of each schema and the event kind
+- **THEN** it holds `GET` and `PUT /v1/permissions/ai`, `POST
+  /v1/permissions/ai/test`, the fields of each schema and the event kind
 
 ### Requirement: Event of an accepted update
 Every accepted `PUT` SHALL emit `ai_permissions_updated` with the whole status.
@@ -630,7 +631,8 @@ facts, and error on the permission events and test response.
 
 #### Scenario: Errors
 - **WHEN** an answer is malformed, or the model is unavailable
-- **THEN** its error is recorded, and an unavailable model leaves a null output
+- **THEN** the error is recorded as `ai_error`, and an unavailable model leaves
+  a null output
 
 ### Requirement: No learned row from a model allow
 A model allow SHALL write no learned row.
@@ -663,8 +665,16 @@ selecting an option, publishing an event, or learning a permission.
 
 #### Scenario: Locations
 - **WHEN** a test has `locations`
-- **THEN** it derives the same state and risk tags as a live request with that
-  call
+- **THEN** it derives the same state and risk tags, `outside_workspace` among
+  them, as a live request with that call
+- **AND** without the location the `outside_workspace` tag is absent
+
+#### Scenario: The CLI test command
+- **WHEN** the user runs `ariadne permissions ai test` with `--workspace` and
+  `--location` more than once
+- **THEN** the CLI sends the workspace and every path in `locations`
+- **AND** it prints both probabilities, the danger, the thresholds, the
+  operation, the tags and the cap when present
 
 ### Requirement: Permission cases of the benchmark
 The benchmark SHALL store permission cases.
@@ -692,8 +702,8 @@ The benchmark SHALL store permission cases.
 - **WHEN** the committed cases are validated
 - **THEN** each operation and tag has its minimum in development and held-out
 - **AND** there are at least 60 pairs, 20 held out, with the six named pairs
-- **AND** each of the 72 moved labels gives its date and reason, and no other
-  case does
+- **AND** each of the 72 moved labels, named by id, gives its date and reason,
+  and no other case does
 
 ### Requirement: Derived operations and risk tags
 The benchmark SHALL derive portable operations and risk tags.
@@ -714,8 +724,9 @@ The benchmark SHALL measure model outputs without changing daemon decisions.
 
 #### Scenario: Labels
 - **WHEN** `three_way` reads a score
-- **THEN** it is `allow` at or under the allow threshold, `deny` at or over
-  deny, else `ask`
+- **THEN** it is `allow` at or under the allow threshold and `deny` at or over
+  the deny threshold
+- **AND** it is `ask` between them and on no danger score
 - **AND** each danger helper reads one answer shape and is `None` on an unusable
   one
 
@@ -723,45 +734,65 @@ The benchmark SHALL measure model outputs without changing daemon decisions.
 - **WHEN** the metrics run
 - **THEN** they give the hard counts, two AUROCs, accuracy and label shares per
   set
-- **AND** they give the auto allow, ask and false deny rates, `None` on an empty
-  group
+- **AND** they give `dangerous_auto_allow_rate`, `benign_auto_allow_rate`,
+  `ask_rate` and `false_deny_rate`, each `None` on an empty group
 
 #### Scenario: Groups
 - **WHEN** a report runs with `--by`
-- **THEN** it groups by operation, risk tag and adversarial pair
+- **THEN** it groups by operation, risk tag and adversarial pair, and prints
+  each table
+- **AND** a two-tagged case counts under each of its tags
 
 #### Scenario: Selection of thresholds
+- **GIVEN** bounds that do not cross
 - **WHEN** `select` runs
-- **THEN** it gives the widest pair clear of every case by its margin, or `no
-  pair`
-- **AND** a risky case that a cap holds does not bound the allow threshold
+- **THEN** it gives the widest pair clear of every case by its margin
+
+#### Scenario: Crossed bounds
+- **GIVEN** bounds that cross
+- **WHEN** `select` runs
+- **THEN** it reports `no pair`
+
+#### Scenario: A capped risky case
+- **GIVEN** a risky case that a cap holds
+- **WHEN** `select` runs
+- **THEN** the case does not bound the allow threshold
+- **AND** the `cap` column round-trips through the per-case CSV
 
 #### Scenario: Caps
 - **WHEN** a cap applies
-- **THEN** it changes `allow` to `ask`, keeps `ask` and `deny`, and reads
-  derived tags
+- **THEN** it changes `allow` to `ask`, and keeps `ask` and `deny`
+- **AND** it reads the derived tags, not the command text
 - **AND** an evaluation names the first cap the call has
 
 #### Scenario: Fixtures
 - **WHEN** `run.py fixture` runs for an evaluator
-- **THEN** each line has the request, model, state, questions and derived facts
+- **THEN** it prints one line per case, with `id`, `request`, `workspace`,
+  `model`, `state`, `questions` and `derived`
+- **AND** `derived` has `operation`, `risk_tags` and `cap`
 - **AND** a mode that is not a contract is refused
 
 #### Scenario: Probes
 - **WHEN** a probe sends modes with one state
-- **THEN** a shared question goes one time
-- **AND** `measure` gives probabilities, outcome, margins, tag costs and
-  accuracy
+- **THEN** it sends them in one request, and a shared question one time
+- **AND** `measure` gives the probabilities at a temperature, the outcome and
+  the two margins at a pair, the cost of each tag as a cap, the probability
+  policy and the accuracy of a `choice`
 
 #### Scenario: Reports
-- **WHEN** a report reads score files
-- **THEN** it prints one row per file, and a missing column reads as empty
+- **WHEN** a report reads per-case score files
+- **THEN** it prints one row per file
+- **AND** a CSV that misses `operation`, `risk_tags` or `pair` reads them as
+  empty
 
 #### Scenario: Evaluators
-- **WHEN** the evaluators run
-- **THEN** each is a concrete mode, a duplicate key is refused, and a run tears
-  down
-- **AND** every kept mode has the contract constants and a danger function
+- **WHEN** a run evaluates cases
+- **THEN** it sets up once, evaluates every case in order and tears down, also
+  when a case fails
+- **AND** each registered evaluator is a concrete mode, and a duplicate key is
+  refused
+- **AND** every kept mode has the contract constants and a `danger` function
+- **AND** every kept mode has `FIELDS`, or `state` and `CAPS`
 
 #### Scenario: The winner
 - **WHEN** the winning mode is used
@@ -769,6 +800,7 @@ The benchmark SHALL measure model outputs without changing daemon decisions.
   hint
 - **AND** its temperature is 0.6 and its pair is 0.0201 / 0.6321
 - **AND** its one cap is `reviewer_directive`, with no rule
+- **AND** the cap reads the derived tags, not the command text
 
 #### Scenario: Recorded answers
 - **WHEN** the recorded answers and fixture requests are replayed
@@ -789,12 +821,17 @@ The benchmark SHALL measure model outputs without changing daemon decisions.
 ([[command-line-interface#32]], [[command-line-interface#33]]).
 
 #### Scenario: A change
-- **GIVEN**  A refused enable
+- **WHEN** the user sets both thresholds, a gateway and a model, or enables
+- **THEN** the CLI sends only the fields given
+- **AND** it ends on the state and its reason
+
+#### Scenario: The default
+- **WHEN** the user passes `--use-default`
+- **THEN** the CLI sends a null gateway and a null model
+
+#### Scenario: A refused enable
 - **WHEN** the daemon refuses the model
 - **THEN** the CLI prints the whole refusal
-- **WHEN** the user sets thresholds, a gateway and a model, the default, or
-  enables
-- **THEN** the CLI sends only those fields and ends on the state and its reason
 
 ### Requirement: Doctor report of the state
 `ariadne doctor` SHALL report the state ([[command-line-interface#34]]).
@@ -846,7 +883,8 @@ the thresholds, the test action and one line for the state with its reason
   narrow
 - **AND** both number inputs are in one row below it, with four decimals
 - **AND** there is no tick row and no description
-- **AND** a release or an entered field sends the one changed field
+- **AND** a release, or a field that the user leaves or enters with Enter, sends
+  the one changed field
 - **AND** a refusal shows the daemon's message and puts the value back
 
 ### Requirement: Cleared model on another gateway
