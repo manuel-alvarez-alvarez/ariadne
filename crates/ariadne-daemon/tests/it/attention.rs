@@ -2730,6 +2730,13 @@ async fn a_planning_turn_that_wrote_a_plan_with_no_problems_asks_for_the_review(
         assert_eq!(item.summary, "The plan is ready for your review.");
         assert!(item.required_action.contains("Plan tab"));
     }
+
+    // A later save of the user, here one with a problem, does not change it.
+    saved(&h, save(&goal.id, 1, "# Plan")).await;
+    let list: AttentionListDto = h.get("/v1/attention").await;
+    assert_eq!(list.items.len(), 1, "{:?}", list.items);
+    assert_eq!(list.items[0].id, format!("plan_ready:{}", session.id));
+
     let list = planning_turn(&h, &session, 0, "cancelled").await;
     assert!(list.items.is_empty(), "{:?}", list.items);
 
@@ -2751,6 +2758,12 @@ async fn a_planning_turn_that_left_a_problem_in_the_plan_asks_for_no_review() {
     saved(&h, by(&session, save(&goal.id, 1, "# Plan"))).await;
 
     let list = planning_turn(&h, &session, 0, "end_turn").await;
+    assert_eq!(list.items.len(), 1, "{:?}", list.items);
+    assert!(list.items[0].summary.contains("asked in text"));
+
+    // A save of the user that corrects it is no plan of the orchestrator.
+    saved(&h, save(&goal.id, 2, &text)).await;
+    let list: AttentionListDto = h.get("/v1/attention").await;
     assert_eq!(list.items.len(), 1, "{:?}", list.items);
     assert!(list.items[0].summary.contains("asked in text"));
 }

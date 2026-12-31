@@ -1073,7 +1073,8 @@ render or a remount. A diff keeps its line tints and is not parsed.
 
 ### UI components
 
-Build each header from the shared parts (spec 015, rule 149). Each path is under
+Build each header and each facts block from the shared parts (spec 015, rules 149
+and 151). Each path is under
 `src/components/`.
 
 | Part | Use |
@@ -1084,6 +1085,7 @@ Build each header from the shared parts (spec 015, rule 149). Each path is under
 | `OverlayHeader` (`ui/overlay-header.tsx`) | The header of each sheet and each dialog, with its Close. Put a control of the header in `actions`. `DialogContent` and `SheetContent` draw no Close. |
 | `EditorActions` (`editor-actions.tsx`) | Save, Discard and the overflow menu of a document editor, in the screen header. |
 | `HEADER_TITLE` (`title-style.ts`) | The style of a screen, pane, sheet or dialog title. The parts above set it. |
+| `FactList`, `Fact` (`fact-list.tsx`) | The facts block of a panel or a sheet (spec 015, rule 151). It has one design: pass no class, size or column count. Leave out a fact with no value, and draw no dash; a zero is a value. Set `wide` on a path, a branch, a key or a list, and pass each free text as `text`: over 40 characters it takes the full width. Draw an identifier and a path with `CopyableId`, a branch with `BranchValue` and a commit with `CommitValue` (`git-value.tsx`), a pull request with `PrLink`, a model with `ModelPin`, and give another link `FACT_LINK`. |
 | `SectionTitle` (`section-title.tsx`) | Each `h2` to `h4` inside a screen, a pane or a dialog. A bare heading fails `section-title.test.ts`. |
 
 In a test, open an overflow menu with `headerMenuItem` (`src/test/header-menu.ts`).

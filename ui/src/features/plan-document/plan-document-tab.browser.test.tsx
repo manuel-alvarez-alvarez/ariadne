@@ -11,7 +11,6 @@ import { beforeEach, expect, it } from "vitest"
 import { createQueryClient } from "@/api"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { SessionDetailView } from "@/features/sessions/session-detail-view"
-import { useSettingsStore } from "@/stores/settings"
 import { frames } from "@/test/browser-frames"
 import { daemonFetch } from "@/test/browser-setup"
 import { stubEventSource } from "@/test/event-source"
@@ -41,7 +40,6 @@ beforeEach(() => {
   localStorage.clear()
   stubEventSource()
   usePlanDrafts.setState({ drafts: {} })
-  useSettingsStore.setState({ sessionFactsOpen: false })
   daemonFetch.mockImplementation(async (input) => {
     const url = new URL(input instanceof Request ? input.url : String(input))
     if (url.pathname === `/v1/goals/${GOAL_ID}/plan`) {

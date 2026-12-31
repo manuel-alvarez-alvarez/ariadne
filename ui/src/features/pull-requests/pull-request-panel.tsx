@@ -43,7 +43,8 @@ import {
 import { CopyableId } from "@/components/copyable-id"
 import { EmptyState } from "@/components/empty-state"
 import { ErrorState, HostListErrors } from "@/components/error-state"
-import { Fact, FactList } from "@/components/fact-list"
+import { FACT_LINK, Fact, FactList } from "@/components/fact-list"
+import { BranchValue, CommitValue } from "@/components/git-value"
 import { type HeaderAction, HeaderActions } from "@/components/header-actions"
 import { HostLabel } from "@/components/host-label"
 import { Markdown } from "@/components/markdown"
@@ -71,7 +72,7 @@ import { useSessionStepTitles } from "@/features/tasks/task-sessions"
 import { WorktreeBrowser } from "@/features/tasks/worktree-browser"
 import { useFocusReturn } from "@/hooks/use-focus-return"
 import { usePanelShowsHost } from "@/hooks/use-host-label"
-import { shortId, shortSha } from "@/lib/format"
+import { shortId } from "@/lib/format"
 import { TAB_ICONS } from "@/lib/tab-icons"
 import { hostOf, paths, usePanelSessionNavigation, useTaskPanelTo } from "@/routes/paths"
 
@@ -716,6 +717,8 @@ function PullRequestFacts({
   const showHost = usePanelShowsHost()
   const repositories = useQuery(repositoriesQueryOptions(host))
   const repository = repositories.data?.find((each) => each.id === pull.repository_id)
+  const repositoryName = forgeName(repository) || pull.repository_id
+  const author = pull.role === "author" ? "You" : pull.author_login
   const failed = pull.failed_checks ?? []
   const taskKeeper = copies.find((copy) => copy.origin_task_id != null)
   return (
@@ -728,39 +731,39 @@ function PullRequestFacts({
           context={pull.title}
         />
       </Fact>
-      <Fact label="Repository">
-        <span className="font-mono text-sm">{forgeName(repository) || pull.repository_id}</span>
+      <Fact label="Repository" text={repositoryName}>
+        <CopyableId value={repositoryName} label="repository" />
       </Fact>
-      <Fact label="Author">{pull.role === "author" ? "You" : pull.author_login}</Fact>
-      <Fact label="Branches" className="sm:col-span-2">
-        <span className="font-mono text-sm break-all">
-          {pull.head_branch} → {pull.base_branch}
+      <Fact label="Author" text={author}>
+        {author}
+      </Fact>
+      <Fact label="Branches" wide>
+        <span className="flex min-w-0 flex-wrap items-center gap-x-1.5">
+          <BranchValue branch={pull.head_branch} label="head branch" />
+          <span aria-hidden="true">→</span>
+          <BranchValue branch={pull.base_branch} label="base branch" />
         </span>
       </Fact>
-      <Fact label="Head" hint={pull.head_sha}>
-        <span className="font-mono text-sm">{shortSha(pull.head_sha)}</span>
+      <Fact label="Head">
+        <CommitValue sha={pull.head_sha} label="head commit" />
       </Fact>
       <Fact label="Unanswered comments">{pull.unanswered_comments}</Fact>
       <Fact label="Base">{pull.behind_base ? "Ahead of the head" : "Level with the head"}</Fact>
-      <Fact label="Ariadne">{ariadneWork(copies, showHost)}</Fact>
       {taskKeeper?.origin_task_id ? (
         <Fact label="Kept by">
-          <TaskLink taskId={taskKeeper.origin_task_id} host={taskKeeper.host} />
-          {showHost ? <HostLabel host={taskKeeper.host} className="ml-1.5" /> : null}
+          <span className="flex min-w-0 flex-wrap items-center gap-x-1.5" data-slot="kept-by">
+            <KeeperTask taskId={taskKeeper.origin_task_id} host={taskKeeper.host} />
+            {showHost ? <HostLabel host={taskKeeper.host} /> : null}
+          </span>
         </Fact>
       ) : null}
       {failed.length > 0 ? (
-        <Fact label="Failed checks" className="sm:col-span-2 lg:col-span-3">
+        <Fact label="Failed checks" wide>
           <ul className="flex flex-col gap-1">
             {failed.map((check) => (
               <li key={`${check.name}:${check.url}`}>
                 {check.url ? (
-                  <a
-                    href={check.url}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="underline-offset-3 hover:underline"
-                  >
+                  <a href={check.url} target="_blank" rel="noreferrer" className={FACT_LINK}>
                     {check.name}
                   </a>
                 ) : (
@@ -776,35 +779,14 @@ function PullRequestFacts({
   )
 }
 
-/**
- * What Ariadne does with the request, on each host that works on it, each
- * host named by rule 74.
- */
-function ariadneWork(copies: HostRow<PullRequestDto>[], showHost: boolean): ReactNode {
-  const work = copies.flatMap((copy) => {
-    const what = copy.origin_task_id ? "Keeps it for a task" : copy.id ? "Reviews it" : null
-    return what ? [{ what, host: copy.host }] : []
-  })
-  if (work.length === 0) return "Works on nothing here"
-  return (
-    <span className="flex flex-col gap-1">
-      {work.map(({ what, host }) => (
-        <span key={host} className="flex items-center gap-1.5" data-slot="ariadne-work">
-          <span>{what}</span>
-          {showHost ? <HostLabel host={host} /> : null}
-        </span>
-      ))}
-    </span>
-  )
-}
-
-/** The task that opened the request, whose author keeps it, as its panel. */
-function TaskLink({ taskId, host }: { taskId: string; host: Host }) {
+/** The task that opened the request, whose author keeps it: its id leads to its panel. */
+function KeeperTask({ taskId, host }: { taskId: string; host: Host }) {
   const to = useTaskPanelTo(taskId, host)
   return (
-    <Link to={to} replace={to.replace} className="underline-offset-3 hover:underline">
-      the author of task {shortId(taskId)}
-    </Link>
+    <>
+      <span>the author of task</span>
+      <CopyableId value={taskId} display={shortId} label="task id" to={to} replace={to.replace} />
+    </>
   )
 }
 

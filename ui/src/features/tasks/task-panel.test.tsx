@@ -3,9 +3,10 @@ import { act, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { expect, it, onTestFinished, vi } from "vitest"
 
-import { qk } from "@/api"
+import { qk, type TaskDto } from "@/api"
 import { EventStreamProvider } from "@/events/provider"
 import { latestSource, stubEventSource } from "@/test/event-source"
+import { factLabels, factsOf, isWide } from "@/test/facts"
 import { aGoal, aSession, aSessionPage, aTask, GOAL_ID } from "@/test/fixtures"
 import { daemonFetch, errorResponse, jsonResponse, renderScreen } from "@/test/harness"
 import { headerMenuItem } from "@/test/header-menu"
@@ -467,4 +468,57 @@ it.each([
   await user.click(await headerMenuItem("More task actions", name))
 
   expect(await navigator.clipboard.readText()).toBe(command.replace("ID", task.id))
+})
+
+function openTask(overrides: Partial<TaskDto>) {
+  const task = aTask(overrides)
+  renderScreen(<TaskPanel host="local" taskId={task.id} onClose={() => {}} />, {
+    seed: (client) => {
+      client.setQueryData(qk.tasks.detail("local", task.id), task)
+      client.setQueryData(qk.goals.detail("local", GOAL_ID), aGoal({ id: GOAL_ID }))
+    },
+  })
+}
+
+it("lists the facts of the task, each branch, commit and pull request with its icon", async () => {
+  openTask({
+    branch: "fix-the-board",
+    worktree_path: "/home/me/.ariadne/worktrees/fix-the-board",
+    merge_commit: "0123456789abcdef0123456789abcdef01234567",
+    pr_url: "https://github.com/acme/widgets/pull/42",
+    depends_on: ["01JTASK0000000000000000009"],
+  })
+  await screen.findByText("Worktree")
+
+  expect(factLabels()).toEqual(["Branch", "Worktree", "Tokens", "Merge commit", "Pull request"])
+  const facts = factsOf()
+  const branch = facts.get("Branch") as HTMLElement
+  expect(branch.textContent).toBe("fix-the-board")
+  expect(branch.querySelector(".font-mono")).toBeTruthy()
+  expect(branch.querySelector(".lucide-git-branch")).toBeTruthy()
+  expect(within(branch).getByRole("button", { name: "Copy branch" })).toBeTruthy()
+
+  const worktree = facts.get("Worktree") as HTMLElement
+  expect(isWide(worktree)).toBe(true)
+  expect(worktree.querySelector(".font-mono")?.textContent).toBe(
+    "/home/me/.ariadne/worktrees/fix-the-board",
+  )
+  expect(within(worktree).getByRole("button", { name: "Copy worktree path" })).toBeTruthy()
+
+  const commit = facts.get("Merge commit") as HTMLElement
+  expect(commit.querySelector(".font-mono")?.textContent).toBe("0123456789")
+  expect(commit.querySelector(".lucide-git-commit-horizontal")).toBeTruthy()
+  expect(within(commit).getByRole("button", { name: "Copy merge commit" })).toBeTruthy()
+
+  const request = facts.get("Pull request") as HTMLElement
+  expect(request.querySelector(".lucide-git-pull-request")).toBeTruthy()
+  expect(within(request).getByRole("link").className).toContain("hover:underline")
+})
+
+it("shows no task fact that has no value", async () => {
+  openTask({ worktree_path: null, merge_commit: null, pr_url: null })
+  await screen.findByText("Tokens")
+
+  expect(factLabels()).toEqual(["Branch", "Tokens"])
+  expect(factsOf().get("Tokens")?.textContent).toContain("0 in")
 })

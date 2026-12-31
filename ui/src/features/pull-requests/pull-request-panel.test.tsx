@@ -14,6 +14,7 @@ import { expect, it } from "vitest"
 import type { AttentionItemDto, PullRequestDto, RepositoryDto } from "@/api"
 import { dispatchDomainEvent } from "@/events/dispatch"
 import { type AttentionItem, attentionTarget } from "@/features/goals/attention"
+import { factLabels, factsOf, isWide } from "@/test/facts"
 import { aGoal, aModel, aSession, aSessionPage, aTask } from "@/test/fixtures"
 import { daemonFetch, jsonResponse, renderScreen } from "@/test/harness"
 import { headerMenuItem } from "@/test/header-menu"
@@ -108,17 +109,15 @@ it("reads its facts by name, renders its description, links the forge, and remov
   await screen.findByText("#42 Fix widgets")
   // Read off the forge by its repository and number.
   expect(asked).toContain("/v1/repositories/repo/pull-requests/42")
-  for (const label of [
+  expect(factLabels()).toEqual([
+    "Request",
     "Repository",
     "Author",
     "Branches",
     "Head",
     "Unanswered comments",
-    "Ariadne",
-  ]) {
-    expect(screen.getByText(label)).toBeTruthy()
-  }
-  expect(screen.getByText("Reviews it")).toBeTruthy()
+    "Base",
+  ])
   expect(screen.queryByText("head_sha")).toBeNull()
   expect(screen.getByRole("heading", { name: "Summary" })).toBeTruthy()
   expect(screen.getByText("widgets").tagName).toBe("STRONG")
@@ -126,6 +125,51 @@ it("reads its facts by name, renders its description, links the forge, and remov
   expect(forge.getAttribute("href")).toBe(pull.url)
   // Ariadne lets go of a request on its own: nothing removes one by hand.
   expect(screen.queryByRole("button", { name: "Remove" })).toBeNull()
+})
+
+it("shows each branch and the head commit with its icon, in mono text with a copy button", async () => {
+  daemon(() => ({
+    ...pull,
+    head_sha: "0123456789abcdef0123456789abcdef01234567",
+    unanswered_comments: 0,
+    origin_task_id: "task-7",
+    failed_checks: [{ name: "lint", url: "https://ci.example/lint", conclusion: "failure" }],
+  }))
+  renderScreen(<PullRequestPanel id="repo:42" onClose={() => {}} />)
+  await screen.findByText("Kept by")
+
+  expect(factLabels().slice(-4)).toEqual([
+    "Unanswered comments",
+    "Base",
+    "Kept by",
+    "Failed checks",
+  ])
+  const facts = factsOf()
+  const branches = facts.get("Branches") as HTMLElement
+  expect(branches.textContent).toBe("fix→main")
+  expect(branches.querySelectorAll(".lucide-git-branch")).toHaveLength(2)
+  expect(branches.querySelectorAll(".font-mono").length).toBeGreaterThanOrEqual(2)
+  expect(
+    within(branches)
+      .getAllByRole("button")
+      .map((one) => one.ariaLabel),
+  ).toEqual(["Copy head branch", "Copy base branch"])
+  const head = facts.get("Head") as HTMLElement
+  expect(head.querySelector(".font-mono")?.textContent).toBe("0123456789")
+  expect(head.querySelector(".lucide-git-commit-horizontal")).toBeTruthy()
+  expect(within(head).getByRole("button", { name: "Copy head commit" })).toBeTruthy()
+  expect(facts.get("Request")?.querySelector(".lucide-git-pull-request")).toBeTruthy()
+  // A count of zero is a value.
+  expect(facts.get("Unanswered comments")?.textContent).toBe("0")
+  expect(isWide(branches)).toBe(true)
+  expect(isWide(facts.get("Failed checks"))).toBe(true)
+  for (const label of ["Request", "Kept by", "Failed checks"])
+    expect(within(facts.get(label) as HTMLElement).getByRole("link").className).toContain(
+      "hover:underline",
+    )
+  expect(
+    within(facts.get("Kept by") as HTMLElement).getByRole("button", { name: "Copy task id" }),
+  ).toBeTruthy()
 })
 
 it("links each failed check to its run, and lists the request's review sessions", async () => {

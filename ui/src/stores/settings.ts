@@ -74,13 +74,6 @@ interface SettingsState {
    */
   sidebarCollapsed: boolean
   toggleSidebar: () => void
-  /**
-   * Whether the session panel lists its facts. Open until the user folds
-   * them, and remembered across sessions and restarts: one value for every
-   * session panel. See `features/sessions/session-detail-view.tsx`.
-   */
-  sessionFactsOpen: boolean
-  setSessionFactsOpen: (open: boolean) => void
   /** The inspector width in pixels, clamped to the window by its frame. */
   panelWidth: number
   setPanelWidth: (width: number) => void
@@ -140,8 +133,6 @@ export const useSettingsStore = create<SettingsState>()(
       setSessionGoalHost: (value) => set({ sessionGoalHost: value }),
       sessionTaskHost: "",
       setSessionTaskHost: (value) => set({ sessionTaskHost: value }),
-      sessionFactsOpen: true,
-      setSessionFactsOpen: (sessionFactsOpen) => set({ sessionFactsOpen }),
       panelWidth: 576,
       setPanelWidth: (panelWidth) => set({ panelWidth }),
       sidebarCollapsed: false,
@@ -167,18 +158,18 @@ export const useSettingsStore = create<SettingsState>()(
     }),
     {
       name: SETTINGS_STORAGE_KEY,
-      // Bumped once: version 0 (the implicit default every prior release
-      // persisted under) still has `sessionRoleFilter`, the field this one
-      // renamed. Without the bump a renamed field reads as unset, dropping
-      // whatever seat a user had the sessions screen filtered to.
-      version: 1,
+      // Version 0 (the implicit default of the first releases) has
+      // `sessionRoleFilter`, which version 1 renamed: without the migration the
+      // user loses the seat the sessions screen was filtered to. Version 1 has
+      // `sessionFactsOpen`, the removed fold of the session facts.
+      version: 2,
       migrate: (persisted, version) => {
-        if (version >= 1 || !persisted || typeof persisted !== "object") return persisted
-        const { sessionRoleFilter, ...rest } = persisted as { sessionRoleFilter?: string } & Record<
-          string,
-          unknown
-        >
-        return { ...rest, sessionSeatFilter: sessionRoleFilter ?? "" }
+        if (version >= 2 || !persisted || typeof persisted !== "object") return persisted
+        const { sessionRoleFilter, sessionFactsOpen, ...rest } = persisted as {
+          sessionRoleFilter?: string
+          sessionFactsOpen?: boolean
+        } & Record<string, unknown>
+        return version < 1 ? { ...rest, sessionSeatFilter: sessionRoleFilter ?? "" } : rest
       },
       partialize: (state) => ({
         baseUrl: state.baseUrl,
@@ -192,7 +183,6 @@ export const useSettingsStore = create<SettingsState>()(
         sessionTaskHost: state.sessionTaskHost,
         sidebarCollapsed: state.sidebarCollapsed,
         panelWidth: state.panelWidth,
-        sessionFactsOpen: state.sessionFactsOpen,
         showDisabledModels: state.showDisabledModels,
         explainModel: state.explainModel,
         explainEffort: state.explainEffort,
