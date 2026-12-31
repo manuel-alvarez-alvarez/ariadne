@@ -1,7 +1,7 @@
 ---
 id: 042
 status: current
-updated: 2026-12-29
+updated: 2026-12-31
 areas: [store, api, daemon, cli, docs, ui]
 commits: []
 tests:
@@ -107,16 +107,22 @@ pushes, which is spec 037's (rules 23, 145 and 146).
     of the coding models and a removal read the catalog again too.
 23. The AI Gateways page shows one section for each gateway of `local`. It
     adds, edits and removes the gateways, and never shows a key.
-    - The header of a section shows the name, the base URL and a badge for the
-      key: **Key set** or **No key**. It shows how many models the gateway
-      lists. It always shows how many coding models the gateway has (rule 33),
+    - The header of a section shows the name, the base URL and a pill for each
+      of its facts, with a word before each pill. **Key** reads **Set** or
+      **None**. **Models** reads how many models the gateway lists. **Coding**
+      reads how many coding models the gateway has (rule 33), and always shows,
       because the daemon stores them.
+    - The header of the gateway that holds the default decision model (rule 27)
+      also has a **Default** pill with the model ID. No other header has it.
+    - The accessible name and the hint of each pill state its fact and its
+      value. The pills follow `ai_gateway_updated` and `decision_model_updated`
+      with no reload.
     - The models table (rule 25) is directly under the header, and inside no
       other table.
-    - Where a gateway does not answer (rule 15), the header shows **Not
-      answering** in place of the count of its models. The section shows the reason, with a
-      Retry. Where the read fails for another reason, the header shows
-      **Models not loaded**.
+    - Where a gateway does not answer (rule 15), **Models** reads **Not
+      answering** in place of the count. The section shows the reason, with a
+      Retry. Where the read fails for another reason, **Models** reads **Not
+      loaded**.
     - A section starts open. The chevron in its header folds and opens it, and
       `aria-expanded` gives its state. A folded section keeps its header. Each
       opening reads the models again.
@@ -130,16 +136,33 @@ pushes, which is spec 037's (rules 23, 145 and 146).
       warning. An error of the default decision model shows once, above the
       sections.
     - At 33.9rem, a long name, base URL or reason wraps, also in an error of
-      the whole page. The table scrolls in its own section. The page never scrolls sideways.
+      the whole page. A pill cuts a long default model ID short, and its hint
+      holds it whole. The table folds (rule 25c). The page never scrolls
+      sideways.
 24. An add or an edit shows a refusal at the field it names. An edit keeps the
     name. It writes nothing when nothing changes. It always sends `base_url`,
     which the `PUT` requires, and sends `api_key` only for a new key or `""`
     to clear it.
-25. The models of a gateway are a table: the ID, the type or the decision
-    mark, the context window and the owner. The context window is the first of
-    `max_model_len`, `context_length`, `context_window` and
+25. The models of a gateway are a table with the columns **Model**, **Type**,
+    **Context**, **Owner** and **Ariadne use**. The context window is the first
+    of `max_model_len`, `context_length`, `context_window` and
     `max_context_length` that is a positive number. The owner is `owned_by`.
     What the gateway does not give is `—`.
+    - The Model cell holds the ID alone. A long ID wraps inside its cell.
+    - Type is a pill. It reads **Decision** for a decision model and **Chat**
+      for a chat model (rule 25a). The hint of a **Chat** pill also gives the
+      raw type, where the gateway gives one. A model of another kind shows its
+      raw type.
+    - Ariadne use holds one pill for each selection that the row menu offers.
+      The coding selection (rule 25a) reads **Coding** or **Not used**. The
+      default selection (015, rule 134) reads **Default** or **Not default**.
+      A row whose menu offers both shows both. A row whose menu offers neither
+      shows `—`.
+    - A selected value, **Coding** or **Default**, has a tint. A value that is
+      not selected is muted. Each of the four values has its own icon.
+    - While the default selection loads, a decision model shows a skeleton.
+    - The accessible name and the hint of each pill state its fact and its
+      value.
 26. Click the model row or use the keyboard at its ID to open the side
     panel. The default action works independently (015, rule 134). The panel shows the ID, the gateway, the type, whether
     it is a decision model, the context window, the owner and `created`. Every
@@ -152,9 +175,15 @@ pushes, which is spec 037's (rules 23, 145 and 146).
      `PUT /v1/ai-gateways/{name}/coding-models`, in stored order, with an
      added model last. The write leaves out a stored ID that the gateway no
      longer lists as a chat model. A refusal shows its reason.
-25b. A model in the gateway's `coding_models` has a `coding` badge. The side
-     panel says whether the model is a coding model. `ai_gateway_updated`
-     updates both with no reload (rule 22).
+25b. A model in the gateway's `coding_models` reads **Coding** in its row
+     (rule 25). The side panel says whether the model is a coding model.
+     `ai_gateway_updated` updates both with no reload (rule 22).
+25c. From 60rem of table the columns lie side by side. Below 60rem the table
+     folds as the Forge tables do (015, rule 138): it shows no headings, and
+     each row stacks its cells with the model ID first. A word stands before
+     each value: **Type**, **Context**, **Owner** and **Ariadne**. The menu
+     ends the last line. The row and then its menu are the tab stops. The table
+     does not scroll sideways down to a width of 33.9rem.
 
 ### Default decision model
 
@@ -330,12 +359,15 @@ not replaced in those chunks. The stored message has `[key]`.
   `gives the focus back to the control that opened each dialog`,
   `focuses Add gateway when the section of an open dialog goes away before it closes`,
   `shows the count of the coding models while the models load`,
-  `marks the decision models of a gateway`,
+  `shows the type, the use and the facts of each model in its row`,
+  `shows the Default pill in the header of the gateway that holds the default, folded or not`,
+  `states the fact and the value of each pill in its name and its hint`,
+  `updates the matching row and header when decision_model_updated arrives`,
   `says why a gateway does not answer`
   and `says that the models did not load when the daemon, not the gateway, fails`.
 - Rule 23, the layout and the keyboard, in
   `ui/src/features/ai-gateways/ai-gateways-page.browser.test.tsx`:
-  `pins the menu of a model while the models of its gateway scroll in their section`,
+  `folds each model row at %s pixels in the %s theme, with a word before each pill and nothing scrolled or cut`,
   `wraps a long name, base URL and model ID inside the narrowest screen`,
   `wraps a long reason of a gateway that does not answer, clear of its Retry`,
   `wraps a long reason of a failed read of %s`,
@@ -351,7 +383,17 @@ not replaced in those chunks. The stored message has `[key]`.
   `writes nothing when an edit changes nothing`,
   `clears the key with api_key ""`
   and `offers no Clear key for a gateway with no key`.
-- Rule 25, in `ai-gateways-page.test.tsx`: `marks the decision models of a gateway`.
+- Rule 25, in `ai-gateways-page.test.tsx`:
+  `shows the type, the use and the facts of each model in its row`,
+  `says in the hint of a Chat pill the type that the gateway gives`,
+  `shows one Ariadne use pill for each selection of the row menu, with %s`,
+  `tints a selected value, mutes the others, and gives each value its own icon`,
+  `states the fact and the value of each pill in its name and its hint`,
+  `holds the use of a decision model back until the default loads`
+  and `says once that the default decision model does not load`. In
+  `ai-gateways-page.browser.test.tsx`:
+  `folds each model row at %s pixels in the %s theme, with a word before each pill and nothing scrolled or cut`
+  and `fits the model columns side by side in %s pixels, with the longest values`.
 - Rule 25a, in `ai-gateways-page.test.tsx`:
   `offers the coding control on chat models alone`,
   `adds a model to the coding models and removes it, writing the whole list`,
@@ -362,6 +404,11 @@ not replaced in those chunks. The stored message has `[key]`.
   and `says in the side panel that a model is a coding model`. In
   `ai-gateways-page.browser.test.tsx`:
   `keeps the coding controls of a gateway's models inside the narrowest screen`.
+- Rule 25c, in `ai-gateways-page.browser.test.tsx`:
+  `folds each model row at %s pixels in the %s theme, with a word before each pill and nothing scrolled or cut`,
+  `fits the model columns side by side in %s pixels, with the longest values`,
+  `opens a model from the menu of its folded row, and gives the focus back to the menu`
+  and `reaches each control in order with the keyboard, in the %s theme`.
 - Rule 26, in `ai-gateways-page.test.tsx`:
   `shows the details of a model in a side panel`
   and `opens the panel from any cell of a model, and marks what the gateway does not say`.
