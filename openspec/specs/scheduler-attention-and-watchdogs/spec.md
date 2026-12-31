@@ -1697,6 +1697,71 @@ remove stays queued.
 - **WHEN** the repository directory is missing
 - **THEN** no branch is left to delete
 
+### Requirement: Branch held by a clean worktree
+A branch that another worktree has checked out cannot be deleted. With the
+task's worktrees gone, the daemon SHALL remove such a worktree when it is under
+the daemon's worktree root, no live session works in it, and
+`git worktree remove` without `--force` accepts it: it has no changed file and
+no untracked file, and is not locked.
+
+#### Scenario: A clean worktree of the daemon
+- **GIVEN** a branch checked out in a clean worktree under the daemon's worktree
+  root
+- **WHEN** the cleanup deletes the branch
+- **THEN** the daemon removes that worktree
+
+#### Scenario: A worktree on a branch
+- **WHEN** the daemon looks for the worktrees on a branch
+- **THEN** it finds the ones that have the branch checked out
+
+### Requirement: Delete of a freed branch
+After it removes such a worktree, the daemon SHALL delete the branch.
+
+#### Scenario: A removed worktree
+- **GIVEN** a clean worktree that held the branch
+- **WHEN** the daemon removed it
+- **THEN** the branch is deleted
+
+### Requirement: Worktree that keeps a branch
+Any other worktree that has the branch checked out SHALL stay, with the branch.
+
+#### Scenario: A worktree that is not clean
+- **GIVEN** a branch checked out in a worktree that the daemon does not remove
+- **WHEN** the cleanup runs
+- **THEN** the worktree and the branch stay
+
+### Requirement: Log of a kept branch
+The daemon SHALL log a branch that stays for such a worktree once.
+
+#### Scenario: A kept branch
+- **GIVEN** a branch that another worktree keeps
+- **WHEN** later passes run
+- **THEN** it is logged one time
+
+### Requirement: Cleanup with a kept branch
+The cleanup SHALL be complete where a branch stays for such a worktree.
+
+#### Scenario: A kept branch
+- **GIVEN** a branch that another worktree keeps
+- **WHEN** the cleanup runs
+- **THEN** the cleanup is complete
+
+### Requirement: Main checkout on a task branch
+The main checkout that has the branch checked out SHALL stay.
+
+#### Scenario: The main checkout
+- **GIVEN** the main checkout on the branch of an ended task
+- **WHEN** the cleanup runs
+- **THEN** the checkout and the branch stay
+
+### Requirement: Locked worktree that is gone
+A locked worktree whose directory is gone SHALL stay.
+
+#### Scenario: A locked missing worktree
+- **GIVEN** a locked worktree on the branch whose directory is gone
+- **WHEN** the cleanup runs
+- **THEN** the worktree and the branch stay
+
 ### Requirement: Record of a cleanup
 The record of a cleanup SHALL say what was taken down. A finished task whose
 worktree and branch were kept is queued again when the settings ask for their

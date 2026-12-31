@@ -63,4 +63,4 @@ A requirement that two rules state is in the row of each one.
 | 54 | Agents at work<br>No start at the limit<br>No turn at the limit<br>Agent whose nudge waits<br>Nudge after the wait<br>Replacement of its own session<br>Turn from a person or a post<br>No stop below the limit |
 | 55 | Order of waiting work<br>Pass woken by one event<br>Turn for an idle agent in the order<br>New work after older work |
 | 56 | Reason of a waiting task<br>Wake of waiting work<br>End of a waiting reason |
-| 57 | Queue of an ended task<br>Complete cleanup<br>Repository with no directory<br>Record of a cleanup<br>Removal of a cleanup record<br>Tasks with no cleanup here<br>Dependents of a task |
+| 57 | Queue of an ended task<br>Complete cleanup<br>Repository with no directory<br>Branch held by a clean worktree<br>Delete of a freed branch<br>Worktree that keeps a branch<br>Log of a kept branch<br>Cleanup with a kept branch<br>Main checkout on a task branch<br>Locked worktree that is gone<br>Record of a cleanup<br>Removal of a cleanup record<br>Tasks with no cleanup here<br>Dependents of a task |
