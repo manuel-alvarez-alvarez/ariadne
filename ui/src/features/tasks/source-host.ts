@@ -12,9 +12,11 @@ import {
 } from "@/api"
 
 /** Discover identities for configured connections and retain them through outages. */
-export function useDaemonIdentities(
-  enabled: boolean,
-): Map<Host, string | undefined> & { isPending: boolean } {
+export function useDaemonIdentities(enabled: boolean): Map<Host, string | undefined> & {
+  isPending: boolean
+  /** The hosts that have neither said who they are nor failed to. */
+  pending: ReadonlySet<Host>
+} {
   const { hosts, isPending } = useHosts()
   const identities = useQueries({
     queries: hosts.map((host) => ({
@@ -26,6 +28,11 @@ export function useDaemonIdentities(
       gcTime: Number.POSITIVE_INFINITY,
     })),
   })
+  const pending = new Set(
+    hosts.flatMap(({ name, url }, index) =>
+      enabled && url !== null && identities[index]?.isPending ? [name] : [],
+    ),
+  )
   return Object.assign(
     new Map(
       hosts.map((host, index) => [
@@ -35,12 +42,7 @@ export function useDaemonIdentities(
           : undefined,
       ]),
     ),
-    {
-      isPending:
-        enabled &&
-        (isPending ||
-          identities.some((query, index) => hosts[index]?.url !== null && query.isPending)),
-    },
+    { pending, isPending: enabled && (isPending || pending.size > 0) },
   )
 }
 
@@ -89,13 +91,23 @@ export function withoutWorkerCopies<T extends HostRow<TaskRowDto>>(
  * unknown host. A row waits as unknown until its host answers with its id, so
  * a named pick shows it once it is known, and All shows it at once.
  */
-export function useRunHostResolver(): (daemonId: string | null | undefined) => Host {
+export function useRunHosts(): {
+  runHostOf: (daemonId: string | null | undefined) => Host
+  /** The hosts whose rows are still unknown, because their id is on its way. */
+  pending: ReadonlySet<Host>
+} {
   const identities = useDaemonIdentities(true)
   const entries = [...identities].flatMap(([host, id]) => (id === undefined ? [] : [[id, host]]))
   const key = entries.map(([id, host]) => `${id}\t${host}`).join("\n")
   // biome-ignore lint/correctness/useExhaustiveDependencies: `key` is `entries`, spelled stably
-  return useMemo(() => {
+  const runHostOf = useMemo(() => {
     const owners = new Map(entries as [string, Host][])
-    return (daemonId) => resolveRunHost(owners, daemonId)
+    return (daemonId: string | null | undefined) => resolveRunHost(owners, daemonId)
   }, [key])
+  return { runHostOf, pending: identities.pending }
+}
+
+/** {@link useRunHosts}, for a view that shows a row at once or not yet. */
+export function useRunHostResolver() {
+  return useRunHosts().runHostOf
 }

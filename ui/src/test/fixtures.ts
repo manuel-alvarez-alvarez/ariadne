@@ -35,6 +35,7 @@ import type {
   TokenUsage,
   WorkflowDto,
 } from "@/api"
+import { type SessionPages, sessionOrder } from "@/api/session-rows"
 import { type TaskPages, taskPage, taskRow } from "@/api/task-rows"
 
 type SessionPageDto = components["schemas"]["SessionPageDto"]
@@ -215,6 +216,27 @@ export function aSessionPage(
     ),
     page,
   )
+}
+
+/**
+ * The cache entry of a paged sessions list. More pages follow the last one
+ * where `total` is over the rows it holds.
+ */
+export function aSessionList(total: number, ...pages: SessionRowDto[][]): SessionPages {
+  const more = total > pages.flat().length
+  return {
+    pages: pages.map((sessions, index) => {
+      const last = sessions.at(-1)
+      const cursor = more || index < pages.length - 1 ? `after-${index}` : null
+      return {
+        sessions,
+        total,
+        next_cursor: cursor,
+        end: cursor && last ? sessionOrder(last) : null,
+      }
+    }),
+    pageParams: pages.map((_, index) => (index === 0 ? null : `after-${index - 1}`)),
+  }
 }
 
 function aPage(sessions: SessionEntryDto[], page: Partial<SessionPageDto>): SessionPageDto {

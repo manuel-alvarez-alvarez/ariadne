@@ -425,6 +425,7 @@ the host first; below, the host is left out of each key for brevity:
 ["tasks",        "detail", id, "diff" | "file", { path }]
 ["tasks",        "detail", id, "diff", "stat"]  (the counts of each changed file)
 ["sessions",     "list", filters]   ["sessions", "detail", id]
+["sessions",     "list", filters, "pages"]  (the pages of a list that the daemon filters)
 ["sessions",     "detail", id, "questions"]
 ["sessions",     "detail", id, "questions", { stamp }]
 ["sessions",     "detail", id, "pending-permission", { stamp }]
@@ -482,9 +483,23 @@ Several keys have no `detail` beside their list: `agents`,
 `models`, `acpAgents`, `agentEvents` and `issues` are each read whole or
 filtered, with nothing the app opens on one id alone.
 
-The pull-requests list and the task list are keys the daemon pages: the cursor
-stays out of the key, because the pages of one filter are the pages of one
-infinite query.
+The pull-requests list, the task list and `qk.sessions.pages` are keys the daemon
+pages: the cursor stays out of the key, because the pages of one filter are the
+pages of one infinite query.
+
+A sessions list has two forms. `qk.sessions.list` (`sessionsQueryOptions`) holds
+every session as one array: the panels, the board and the palette read it.
+`qk.sessions.pages` holds pages of 50, and each filter of its key
+(`SessionPageFilters`) goes to `GET /v1/sessions`. Read it with `useSessionPages`
+(`features/sessions/queries.ts`), which merges the hosts in one order and gives
+the total of the daemons, the hosts whose next page failed (`pageErrors`) and
+`retryPages`. It holds back a row that is older than the last page of a host with
+pages left. When pages add no row, it reads three more on its own and then waits
+for the reader. A new read of such a list takes its first page alone (`pages: 1`).
+Its rows are blocks (`features/sessions/row-blocks.ts`): an event changes one or two
+of them, and every other block stays the same array. Do not go through all the rows
+in a render. Keep what you work out of a block in a `WeakMap` by the block. Both forms are under `qk.sessions.lists`. Put `MoreRows`
+(`components/more-rows.tsx`) at the end of a list with pages, as `MoreTasks` does.
 
 A task list holds short rows (`TaskRowDto`), newest first, 200 on a page. Read
 it with `useTaskLists` (`features/tasks/queries.ts`), and read a field that the
@@ -584,13 +599,41 @@ which its row in the host picker and the Hosts screen's table read.
 
 The sessions lists and `task_updated` are the exceptions. Their lists are
 large, and their rows move often while agents work. Their filters are fields
-on the row itself, so `patchSessionLists` (newest activity first) and
+on the row itself, or the title of a session, so `patchSessionLists` (newest activity first) and
 `patchTaskLists` (newest task first) write the event's row into each cached
 list it belongs in, and take it out of each list whose filter it left.
 `patchTaskLists` writes the short row (`taskRow`) on the loaded page that the
 task's id belongs to (`patchTaskPages` in `src/api/task-rows.ts`), and leaves a
-task of a page that is not loaded to that page. `patchSessionLists` keeps the
-`title` of a row, which the event does not carry.
+task of a page that is not loaded to that page.
+
+`patchSessionLists` follows these rules (`desktop-app`, "Session event in the
+cached sessions lists" and the requirements after it):
+
+- `sessionBelongs` (`src/api/session-rows.ts`) applies each filter as the daemon
+  does. Change it with the filters of `GET /v1/sessions`. A far session belongs
+  only in a list of its goal or its task.
+- `patchSessionPages` puts the row in the order of the daemon
+  (`compareSessions`). The `end` of the last page is where the next page starts:
+  a session after it is left to its page. The total moves with the filter.
+- An event has no `title`. It comes from a cached list, else from the cached
+  task, goal or pull request. After a read it comes from the answer.
+- A list in a read takes the events after the read ends (`afterSessionRead`).
+  Never start a read for an event: with agents at work it would not end.
+  `totalAfterRead` says which total holds then.
+- A patch splits a page of more than 100 rows and joins a short one to the next.
+  `pages` is not what was read: count `pageParams` for that.
+- `heldRow` finds a row of a cached list by an index, and the order finds its place
+  by halves (`firstPlace` in `src/lib/first-place.ts`). The index moves on to the list
+  that a patch or a new page makes: ask the older list first. Do not go through a
+  list, its pages or its blocks for each event.
+- An action on a session writes its answer with `cacheSession`, not `cacheRow`: a
+  new read would take the reader back to the first page. A kill writes `exited` with
+  it before the answer. Never write only the detail of a session: the lists then
+  cannot tell what it was, and their totals go wrong.
+- The patch writes the data alone, with `query.setState`, and keeps each other
+  row the same object. So the error of a failed page stays, and a memoized row is
+  not drawn again. Give a row of the Sessions screen the session itself and plain
+  values, and no new object or function.
 
 | event | effect |
 |---|---|
@@ -603,7 +646,7 @@ task of a page that is not loaded to that page. `patchSessionLists` keeps the
 | `task_branch_updated` | invalidate `tasks.diff`, `tasks.tree` and `tasks.file` for the task — a commit in the author's worktree, with nothing about the task row itself changed |
 | `explanation_updated` | write the explanation into `tasks.explanation` or `pullRequests.explanation` of its subject; a read under way is started again instead |
 | `message_sent` | nothing: no view reads a message |
-| `session_created` | patch `sessions.detail`, patch the row into every cached `sessions.lists` entry it belongs in (refetch one whose read is under way); a session carrying a `pull_request_id` also invalidates that request's `pullRequests.detail` and `pullRequests.lists`, but no answered tree, stat, diff or file |
+| `session_created` | patch `sessions.detail`, patch the row into every cached `sessions.lists` entry it belongs in, arrays and pages (one whose read is under way takes it after the read); a session carrying a `pull_request_id` also invalidates that request's `pullRequests.detail` and `pullRequests.lists`, but no answered tree, stat, diff or file |
 | `session_updated` | patch `sessions.detail` and the cached `sessions.lists` the same way, invalidate `attention.lists`; a session carrying a `pull_request_id` also invalidates that request's `pullRequests.detail` and `pullRequests.lists`, but no answered tree, stat, diff or file |
 | `agent_event` | invalidate `agentEvents.lists` |
 | `skill_created`, `skill_updated` | patch `skills.detail`, invalidate `skills.lists` |
@@ -992,8 +1035,9 @@ writes `?host=` for a named host only: a link without `?host=` resolves to
 inside the task panel reads it with `usePanelHost()`; the session detail view,
 console and actions take a `host` prop. A console opens its stream at
 `hostBaseUrl(host)` and posts input, cancel and answers with `api(host)`. The
-sessions screen and the palette read the selected hosts with `useHostLists`, and
-their tasks with `useTaskLists`; the palette's skills, workflows and repositories stay `local`.
+sessions screen reads the picked hosts with `useSessionPages`, or the host of its
+goal or task chip alone. The palette reads its sessions with `useHostLists`, and
+both read tasks with `useTaskLists`; the palette's skills, workflows and repositories stay `local`.
 
 A **hash router** is used on purpose: in a packaged build the frontend is served
 straight off Tauri's asset protocol with no history fallback, so a reload on a
@@ -1112,8 +1156,13 @@ row uses `OpenTableRow` for pointer, Enter and Space, and its first menu item
 is **Open**. A model's Rank and Available cells show values. Its menu changes
 availability or opens the Rank submenu, and the select-all checkbox, row
 checkboxes and bulk actions keep their places.
+The Sessions screen gives its rows as `blocks`: `WindowBody` (`src/components/window-body.tsx`)
+mounts only the rows near the window and the row that last had the focus. Give
+each column of such a table a width, and draw one `<tr>` for each row. jsdom has
+no layout, so there it mounts every row: prove the window in a browser test.
 Both sessions tables use `SessionRowMenu`. The table holds its
-`SessionRowDialogs`, so a dialog stays open when its row leaves the list.
+`SessionRowDialogs`, so a dialog stays open when its row leaves the list. The
+items of the menu hold its reads, so a closed menu has none.
 
 shadcn/ui in the `base-nova` style, which is built on
 [Base UI](https://base-ui.com) rather than Radix — composition uses the `render`

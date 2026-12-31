@@ -1,9 +1,8 @@
 /**
- * The sessions screen's own filters over its rows: the agent, the directory,
- * the activity window and the typed search. `GET /v1/sessions` takes a
- * directory, a window and a title search of its own, but this screen applies
- * all five client-side over the one list it already holds (see
- * `sessions-page.tsx`), so a filter is no request of its own.
+ * The sessions screen's filters beside the status and the seat: the agent, the
+ * directory, the activity window and the typed search. `GET /v1/sessions` takes
+ * each of them (see `useSessionPages`), so the daemon filters every page and
+ * counts what is left.
  *
  * They live in the URL — `?agent=`, `?dir=`, `?since=`, `?until=`, `?q=` — for
  * the reason the status and the seat do: a reload is routine in a hash-router
@@ -27,8 +26,8 @@ export const BROWSE_FILTER_PARAMS = ["agent", "dir", "since", "until", "q"] as c
 /** The params this half of the bar reads, and the only ones `filterBy` writes. */
 export type BrowseFilterParam = (typeof BROWSE_FILTER_PARAMS)[number]
 
-/** What the rows are narrowed by, the dates already as instants. */
-export interface BrowseFilters {
+/** What the daemon is asked for, the dates already as instants. */
+interface BrowseFilters {
   agent?: string
   dir?: string
   since?: string
@@ -39,7 +38,7 @@ export interface BrowseFilters {
 interface BrowseFiltersState {
   /** What each field shows: the param exactly as the URL carries it. */
   values: Record<BrowseFilterParam, string>
-  /** What the rows are narrowed by. */
+  /** What the daemon is asked for. */
   filters: BrowseFilters
   /** Apply one selection. "All" and an empty field drop the param. */
   filterBy: (param: BrowseFilterParam, value: string) => void

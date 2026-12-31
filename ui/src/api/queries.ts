@@ -26,6 +26,7 @@ import type {
 } from "@tanstack/react-query"
 import {
   InfiniteQueryObserver,
+  notifyManager,
   QueryClient,
   useMutation,
   useQueries,
@@ -239,7 +240,10 @@ export function useHostPages<TPage, TKey extends QueryKey>(
   )
   const subscribe = useCallback(
     (notify: () => void) => {
-      const stops = observers.map((observer) => observer.subscribe(notify))
+      // Batched, as `useQueries` does. A read that fails at once would else draw
+      // its pending state between two errors, and mount and unmount what shows it.
+      const changed = notifyManager.batchCalls(notify)
+      const stops = observers.map((observer) => observer.subscribe(changed))
       return () => {
         for (const stop of stops) stop()
       }
@@ -297,8 +301,9 @@ export interface MorePages {
 // ── Optimistic status flips ───────────────────────────────────────────────
 
 /**
- * Optimistic status flips, for the three mutations that only move a row from
- * one state to another: cancel a task, cancel a goal, kill a session.
+ * Optimistic status flips, for the mutations that only move a row from one
+ * state to another: cancel a task, cancel a goal. A kill of a session is written as
+ * an event is (`useKillSession`), because its lists have filters and totals.
  *
  * They are worth doing optimistically because the user already confirmed them
  * and the answer is never interesting on success — the row just has to stop
@@ -313,7 +318,7 @@ export interface MorePages {
  * the row moved underneath us, so the pre-flip cache is the honest thing to
  * show until the refetch lands.
  */
-export type CacheSnapshot = [QueryKey, unknown][]
+type CacheSnapshot = [QueryKey, unknown][]
 
 /** Anything the daemon returns in a list and identifies by id. */
 interface StatusRow {
@@ -328,7 +333,7 @@ interface StatusRow {
  * In-flight refetches are cancelled first: one that resolves after the patch
  * would overwrite it with the pre-cancel row and the status would flicker back.
  */
-export async function optimisticStatus<S extends string>(
+async function optimisticStatus<S extends string>(
   queryClient: QueryClient,
   keys: EntityKeys,
   host: Host,
@@ -359,7 +364,10 @@ export async function optimisticStatus<S extends string>(
     if (!paged?.pages) return list
     return {
       ...paged,
-      pages: paged.pages.map((page) => (page.tasks ? { ...page, tasks: flip(page.tasks) } : page)),
+      pages: paged.pages.map((page) => ({
+        ...page,
+        ...(page.tasks && { tasks: flip(page.tasks) }),
+      })),
     }
   })
 
@@ -367,7 +375,7 @@ export async function optimisticStatus<S extends string>(
 }
 
 /** Undo an {@link optimisticStatus} patch, entry by entry. */
-export function restoreCache(queryClient: QueryClient, snapshot: CacheSnapshot | undefined): void {
+function restoreCache(queryClient: QueryClient, snapshot: CacheSnapshot | undefined): void {
   for (const [key, data] of snapshot ?? []) {
     // `undefined` means the entry was not cached before; setting it back is a
     // no-op in TanStack Query, which is exactly right.

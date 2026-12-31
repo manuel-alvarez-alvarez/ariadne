@@ -30,7 +30,7 @@
  * reconnect and on every `resync`, for that stream's host.
  */
 
-import type { Query, QueryClient } from "@tanstack/react-query"
+import type { Query, QueryClient, QueryKey } from "@tanstack/react-query"
 
 import {
   type AcpAgentDto,
@@ -40,16 +40,26 @@ import {
   type GoalDto,
   type Host,
   type HostDto,
+  heldRow,
   hostBaseUrl,
   LOCAL_HOST,
+  patchSessionPages,
   patchTaskPages,
+  patchWholeList,
   qk,
   rememberHosts,
   type SessionDto,
+  type SessionPageFilters,
+  type SessionPages,
   type SessionRowDto,
+  sessionBelongs,
+  sessionMatches,
+  sessionTotal,
   type TaskDto,
   type TaskPages,
   taskRow,
+  taskRows,
+  totalAfterRead,
 } from "@/api"
 
 /** The host list with `host` in place of its row, or added to it. */
@@ -154,14 +164,12 @@ export function dispatchDomainEvent(
       break
     }
     case "session_created": {
-      queryClient.setQueryData(qk.sessions.detail(host, event.data.id), event.data)
-      patchSessionLists(queryClient, host, event.data)
+      cacheSession(queryClient, host, event.data, { created: true })
       invalidateWatchedPullRequest(queryClient, host, event.data.pull_request_id)
       break
     }
     case "session_updated": {
-      queryClient.setQueryData(qk.sessions.detail(host, event.data.id), event.data)
-      patchSessionLists(queryClient, host, event.data)
+      cacheSession(queryClient, host, event.data)
       // An `exhausted` flag's own recovery state is a quota item's evidence.
       void queryClient.invalidateQueries({ queryKey: qk.attention.lists(host) })
       invalidateWatchedPullRequest(queryClient, host, event.data.pull_request_id)
@@ -516,62 +524,242 @@ function patchTaskLists(queryClient: QueryClient, host: Host, task: TaskDto): vo
   }
 }
 
-/** The daemon-side filters a sessions list key carries (`SessionListFilters`). */
-interface SessionListKeyFilters {
-  goal?: string
-  task?: string
-  pull_request?: string
-  status?: string
+/**
+ * Write a session that the daemon just gave into its detail and into every
+ * cached sessions list. `created` says that no list can have it yet, and
+ * `before` what it was, where the caller knows better than the cache.
+ *
+ * The session events do this, and so does an action on a session with its
+ * answer. A new read of the lists would give the same rows, and would take a
+ * reader deep in the Sessions screen back to its first page.
+ */
+export function cacheSession(
+  queryClient: QueryClient,
+  host: Host,
+  session: SessionDto,
+  known: { created?: boolean; before?: SessionDto } = {},
+): void {
+  patchSessionLists(queryClient, host, session, known)
+  queryClient.setQueryData(qk.sessions.detail(host, session.id), session)
+}
+
+/** A session that an event started or moved, and what was known of it before. */
+interface SessionChange {
+  session: SessionRowDto
+  created: boolean
+  before: SessionRowDto | undefined
 }
 
 /**
  * Write a started or moved session into every cached sessions list, in place.
  *
- * Like the task lists, these are patched rather than refetched. A list
- * holds every session the host ever ran (`all: true`), so a refetch reads the
- * whole history page by page, and sessions move several times a second while
- * agents work. Refetching on each move kept the daemon answering the same
- * listing without end. The event carries the whole row, and the list is
- * narrowed only by the fields on that row, so the patch is exact. The row
- * goes where the daemon would put it: newest activity first. An event has no
- * title, so the row keeps the one its listing gave it.
+ * Sessions move several times a second while agents work, so a list is never
+ * read again for an event. The event carries the whole row, and a list is
+ * narrowed only by fields on that row and by the title, which the cache mostly
+ * holds. So the patch is exact. The row goes where the daemon would put it:
+ * newest activity first.
  *
- * A list that is still being read is refetched instead, because the read that
- * is under way would land after the patch and put the older row back.
+ * A list in a read takes the event once that read ends (see
+ * {@link afterSessionRead}).
  */
-function patchSessionLists(queryClient: QueryClient, host: Host, session: SessionDto): void {
-  for (const query of queryClient.getQueryCache().findAll({ queryKey: qk.sessions.lists(host) })) {
-    if (query.state.fetchStatus === "fetching") {
-      void queryClient.invalidateQueries({ queryKey: query.queryKey, exact: true })
-      continue
-    }
-    const rows = query.state.data
-    if (!Array.isArray(rows)) continue
-    const filters = (query.queryKey[3] ?? {}) as SessionListKeyFilters
-    const others = (rows as SessionRowDto[]).filter((row) => row.id !== session.id)
-    const title = (rows as SessionRowDto[]).find((row) => row.id === session.id)?.title
-    const next = belongsIn(session, filters)
-      ? [...others, { ...session, title }].sort(newestFirst)
-      : others
-    if (next.length === others.length && others.length === rows.length) continue
-    queryClient.setQueryData(query.queryKey, next)
+function patchSessionLists(
+  queryClient: QueryClient,
+  host: Host,
+  event: SessionDto,
+  known: { created?: boolean; before?: SessionDto },
+): void {
+  const queries = queryClient.getQueryCache().findAll({ queryKey: qk.sessions.lists(host) })
+  if (queries.length === 0) return
+  const title = cachedRow(queries, event.id)?.title ?? workTitle(queryClient, host, event)
+  const { created = false, before = knownSession(queryClient, host, event.id) } = known
+  const change = titled({ session: event, created, before }, title)
+  for (const query of queries) {
+    if (query.state.fetchStatus === "fetching") afterSessionRead(queryClient, host, query, change)
+    else patchSessionList(query, change)
   }
 }
 
-function belongsIn(session: SessionDto, filters: SessionListKeyFilters): boolean {
+/** What the cache holds of a session: its detail, else its row in a list. */
+export function knownSession(
+  queryClient: QueryClient,
+  host: Host,
+  id: string,
+): SessionDto | undefined {
   return (
-    (!filters.goal || session.goal_id === filters.goal) &&
-    (!filters.task || session.task_id === filters.task) &&
-    (!filters.pull_request || session.pull_request_id === filters.pull_request) &&
-    (!filters.status || session.status === filters.status)
+    queryClient.getQueryData<SessionDto>(qk.sessions.detail(host, id)) ??
+    cachedRow(queryClient.getQueryCache().findAll({ queryKey: qk.sessions.lists(host) }), id)
   )
 }
 
-/** The daemon's listing order: last activity, newest first, then the id. */
-function newestFirst(left: SessionDto, right: SessionDto): number {
-  const activity = (session: SessionDto) =>
-    Date.parse(session.last_activity_at ?? session.created_at) || 0
-  return activity(right) - activity(left) || left.id.localeCompare(right.id)
+function titled(change: SessionChange, title: string | null | undefined): SessionChange {
+  const { session, before } = change
+  return {
+    ...change,
+    session: { ...session, title },
+    before: before && { ...before, title },
+  }
+}
+
+type SessionList = SessionRowDto[] | SessionPages | undefined
+
+/** Whether the total of a list has the session of a change already. `held`: a loaded page has it. */
+function isCounted(
+  list: SessionPages,
+  held: boolean,
+  { session, created, before }: SessionChange,
+  filters: SessionPageFilters,
+): boolean {
+  if (held) return true
+  // With no page left, the total has the loaded sessions alone.
+  if (created || !list.pages.at(-1)?.next_cursor) return false
+  // A session that nothing knew was in the list if it is now.
+  return sessionBelongs(before ?? session, filters)
+}
+
+/**
+ * Patch one list. `setState` writes the data alone: a list that is stale or
+ * failed to read a page stays so, and says so on the screen.
+ */
+function patchSessionList(query: Query, change: SessionChange, total?: number): void {
+  const list = query.state.data as SessionList
+  if (!list) return
+  const { session } = change
+  const filters = (query.queryKey[3] ?? {}) as SessionPageFilters
+  let next: SessionList
+  if (Array.isArray(list)) {
+    // The board also reads the far sessions of a whole list from their events.
+    next = patchWholeList(list, session, sessionMatches(session, filters))
+  } else {
+    const belongs = sessionBelongs(session, filters)
+    const counted = isCounted(list, !!heldRow(list, session.id), change, filters)
+    next = patchSessionPages(list, session, {
+      belongs,
+      total: total ?? sessionTotal(list) + Number(belongs) - Number(counted),
+    })
+  }
+  if (next !== list) query.setState({ data: next })
+}
+
+/** The changes that wait for the end of a list's read, the newest of each session. */
+const waiting = new WeakMap<Query, Map<string, SessionChange>>()
+
+/**
+ * Keep a change until the read of its list ends, then patch what is there. The
+ * read can answer from before the event, and would put the older row back. A
+ * new read for each event would start without end while agents work.
+ *
+ * A read that answers from after the event loses nothing: the newest event of
+ * a session is its newest row, and it is applied last. The title is the one of
+ * the answer, else the one that was known at the event.
+ */
+function afterSessionRead(
+  queryClient: QueryClient,
+  host: Host,
+  query: Query,
+  change: SessionChange,
+): void {
+  const { id } = change.session
+  const held = waiting.get(query)
+  if (held) {
+    const first = held.get(id)
+    const title = change.session.title ?? first?.session.title
+    held.set(id, titled(first ? { ...first, session: change.session } : change, title))
+    return
+  }
+  const changes = new Map([[id, change]])
+  waiting.set(query, changes)
+  const loaded = query.state.data as SessionList
+  const stop = queryClient.getQueryCache().subscribe((event) => {
+    if (event.query !== query) return
+    if (event.type !== "removed" && query.state.fetchStatus === "fetching") return
+    stop()
+    waiting.delete(query)
+    if (event.type === "removed") return
+    const list = query.state.data as SessionList
+    // Asked before the list with the new page takes the index of its rows over.
+    const held = new Set([...changes.keys()].filter((id) => loaded && heldRow(loaded, id)))
+    const events = [...changes.values()].map((one) =>
+      titled(
+        one,
+        cachedRow([query], one.session.id)?.title ??
+          one.session.title ??
+          workTitle(queryClient, host, one.session),
+      ),
+    )
+    if (!list || Array.isArray(list)) {
+      for (const one of events) patchSessionList(query, one)
+      return
+    }
+    // Pages that were there before the read stay when it adds one to them or
+    // fails. The events are then counted on from the total before them.
+    const kept = loaded && !Array.isArray(loaded) && list.pages[0] === loaded.pages[0]
+    const total = kept
+      ? totalAfterRead(sessionTotal(loaded), sessionTotal(list), moved(query, loaded, held, events))
+      : undefined
+    for (const one of events) patchSessionList(query, kept ? one : reread(query, one), total)
+  })
+}
+
+/**
+ * How many sessions the events added to a list of pages, and took out of it.
+ * `held` are those that its loaded pages had.
+ */
+function moved(
+  query: Query,
+  list: SessionPages,
+  held: ReadonlySet<string>,
+  events: SessionChange[],
+) {
+  const filters = (query.queryKey[3] ?? {}) as SessionPageFilters
+  const count = { joined: 0, left: 0 }
+  for (const one of events) {
+    const belongs = sessionBelongs(one.session, filters)
+    const counted = isCounted(list, held.has(one.session.id), one, filters)
+    if (belongs && !counted) count.joined += 1
+    if (!belongs && counted) count.left += 1
+  }
+  return count
+}
+
+/**
+ * A change for a list that was read again whole. A session that the event takes
+ * out, and that the first page does not have, can be out of the total already.
+ */
+function reread(query: Query, change: SessionChange): SessionChange {
+  const filters = (query.queryKey[3] ?? {}) as SessionPageFilters
+  return sessionBelongs(change.session, filters) ? change : { ...change, before: change.session }
+}
+
+/** The row that the cached lists hold for a session: one with a title where there is one. */
+function cachedRow(queries: Query[], id: string): SessionRowDto | undefined {
+  let found: SessionRowDto | undefined
+  for (const { state } of queries) {
+    const list = state.data as SessionList
+    const row = list && heldRow(list, id)
+    if (row?.title) return row
+    found ??= row
+  }
+  return found
+}
+
+/**
+ * The title that `GET /v1/sessions` gives a session that no list holds: that of
+ * its task, goal or pull request, where the cache holds it.
+ */
+function workTitle(queryClient: QueryClient, host: Host, session: SessionDto): string | undefined {
+  type Titled = { id: string; title: string }
+  const titleIn = (detail: QueryKey, lists: QueryKey, id: string): string | undefined =>
+    queryClient.getQueryData<Titled>(detail)?.title ??
+    queryClient
+      .getQueriesData<Titled[] | TaskPages>({ queryKey: lists })
+      .flatMap(([, list]) => (Array.isArray(list) ? list : (taskRows(list) as Titled[])))
+      .find((row) => row.id === id)?.title
+  const { task_id: task, goal_id: goal, pull_request_id: pull } = session
+  if (task) return titleIn(qk.tasks.detail(host, task), qk.tasks.lists(host), task)
+  if (goal) return titleIn(qk.goals.detail(host, goal), qk.goals.lists(host), goal)
+  return pull
+    ? queryClient.getQueryData<Titled>(qk.pullRequests.detail(host, pull))?.title
+    : undefined
 }
 
 /**
