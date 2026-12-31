@@ -546,7 +546,7 @@ ariadne issue ls --repo <repo-id> --all
 lists open issues from an enabled repository — by default only the ones
 assigned to the login the integration stored, or every open one with
 `--all`. The Issues tab of the desktop app's **Forge** screen does the same,
-with a repository filter, an "Assigned to me" switch on by default, a text
+with a repository filter, an "Assigned to me" toggle on by default, a text
 box over the title and description. Its rows have the look of the Pull
 requests rows: the title links to the issue, with its number and repository
 under it, then the labels as plain text, the assignees, the age and **Create

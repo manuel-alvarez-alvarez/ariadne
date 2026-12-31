@@ -109,7 +109,7 @@ it("shows the labels as plain muted text after one tag icon, and an empty cell w
   expect((await cell(2)).childElementCount).toBe(0)
 })
 
-it("asks for issues assigned to me first, and for every open one once the switch is off", async () => {
+it("asks for issues assigned to me first, and for every open one once the toggle is off", async () => {
   const user = userEvent.setup({ delay: null })
   const repository = aRepository({ id: "repo-1", forge: aForge({ enabled: true }) })
   const asked: string[] = []
@@ -124,7 +124,7 @@ it("asks for issues assigned to me first, and for every open one once the switch
 
   expect(await screen.findByText("No open issues are assigned to you")).toBeDefined()
   expect(asked).toContain("me")
-  await user.click(screen.getByRole("switch", { name: "Assigned to me" }))
+  await user.click(screen.getByRole("button", { name: "Assigned to me", pressed: true }))
   expect(await screen.findByText("No open issues")).toBeDefined()
   expect(asked).toContain("all")
   expect(location.url).toBe("/forge/issues?assigned=all")
@@ -174,5 +174,5 @@ it("places the Issues filters in the header", () => {
   const header = within(screen.getByRole("banner"))
   expect(header.getByRole("searchbox", { name: "Filter by text" })).toBeTruthy()
   expect(header.getByRole("combobox", { name: "Filter by repository" })).toBeTruthy()
-  expect(header.getByRole("switch", { name: "Assigned to me" })).toBeTruthy()
+  expect(header.getByRole("button", { name: "Assigned to me", pressed: true })).toBeTruthy()
 })

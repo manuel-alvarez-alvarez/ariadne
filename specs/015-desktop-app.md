@@ -65,6 +65,8 @@ Out: the daemon endpoints themselves (012).
    Rule 149 states the tabs, the count and the actions that a screen adds.
    Each control keeps its accessible name, behavior, URL state and loading
    Skeleton where it has one. Without the shell, screens render controls in place.
+   - A control has no label beside it. A select names what it holds in its own
+     text, such as All ranks, and a toggle is one button with its text inside.
    - Goals shows Group, Tree and the task count in the header.
    - Sessions shows search, Agent, Status, Seat, Directory, Activity, scope
      chips, Clear filters and the count in the header.
@@ -1239,7 +1241,7 @@ Out: the daemon endpoints themselves (012).
     tasks are loaded (rule 57b). Rule 145 keeps its review and babysit rows out
     of these counts.
     Rule 141 states the rows and the columns of the board, rule 142 its
-    widths, rule 143 its `Group` control, rule 144 its `Tree` switch and rule
+    widths, rule 143 its `Group` control, rule 144 its `Tree` toggle and rule
     145 its review and babysit rows. The
     groups and the goal lines below are those of `Group` on `Goal`.
     The board shows a state as an icon, not a pill. A task row shows one
@@ -4024,9 +4026,11 @@ content blocks that are not text.
      - The narrowest board the app draws is 33.9rem: the window is at least
        900px wide, and a pinned inspector needs a 72rem window and leaves
        48rem beside it.
-143. The `Group` control stands in the goals screen header. It offers `Goal`, `State` and `None`, and starts on `Goal`. Each
-     form shows the same tasks: those that the status filter, the title search
-     and the host selection leave, the tasks of folded goals and sections
+143. The `Group` control stands in the goals screen header. It has no label
+     beside it: its choices say `Group by goal`, `Group by status` and
+     `No group`. This spec calls these forms `Goal`, `State` and `None`. It
+     starts on `Goal`. Each form shows the same tasks: those that the status
+     filter, the title search and the host selection leave, the tasks of folded goals and sections
      included in the count.
      - `Goal` is the list of rule 39: the goal lines, the folds and the order
        of the groups.
@@ -4055,9 +4059,10 @@ content blocks that are not text.
      - With no task to show, `State` and `None` have one muted line that says
        so.
      - The form and each fold are kept in `localStorage`, across a restart.
-144. The `Tree` switch stands after `Group` in the goals screen header. It is off at first, and is kept in `localStorage`, across a
-     restart.
-     - With the switch on, a task stands under a task that it depends on,
+144. The `Tree` toggle stands after `Group` in the goals screen header. It is
+     one button with its text inside, filled while on. It is off at first, and
+     is kept in `localStorage`, across a restart.
+     - With the toggle on, a task stands under a task that it depends on,
        where the two are in the same group of rule 143: one goal, one section,
        or the whole flat list. The other tasks keep the order of their group.
      - A task with more than one dependency in its group stands under the
@@ -4072,7 +4077,7 @@ content blocks that are not text.
        between them, no line is drawn, and the task's mark counts that
        dependency too.
      - A task has a dependency mark: a link icon and the number of its
-       dependencies that the tree does not draw as its parent. With the switch
+       dependencies that the tree does not draw as its parent. With the toggle
        off, that is each dependency. A task with none left has no mark. The
        mark also counts a dependency that is hidden, folded or not loaded.
      - The tooltip of the mark names each counted task by its title. The title
@@ -4344,14 +4349,14 @@ content blocks that are not text.
   `indents a review one level past the fourth, under an original task that stands there`.
 
 - Rule 144, in `ui/src/features/goals/goal-board-tree.test.tsx`:
-  `draws no tree until the switch is on, and counts every dependency of a task`,
+  `draws no tree until the toggle is on, and counts every dependency of a task`,
   `puts a task under the lowest of its dependencies, and counts only the others`,
   `names each counted task in the tooltip of the mark`,
   `reads the title of a dependency that is not loaded when the tooltip opens`,
   `counts a dependency that the board hides, and draws no line to it`,
   `joins only tasks of the same group`,
   `counts the dependency of a task that no line can join to it at the deepest level` and
-  `keeps the switch on after a restart`;
+  `keeps the toggle on after a restart`;
   the order, in `ui/src/features/goals/task-tree.test.ts`:
   `puts a task under its dependency, and keeps the order of the list among the rest`,
   `puts a task with two dependencies under the lower one of the list`,
@@ -4367,7 +4372,7 @@ content blocks that are not text.
   `indents four levels at most, and keeps each row whole on the narrowest board`.
 
 - Rule 143, in `ui/src/features/goals/goal-board-group.test.tsx`:
-  `groups by goal at first, and offers Goal, State and None`,
+  `groups by goal at first, and says each form in full with no label beside it`,
   `shows the same tasks as one flat list under None, in three bands, each by newest activity`,
   `sorts by the activity of a task's session where that is newer than the task`,
   `shows four sections under State, each with its name, its count and its tasks by newest activity`,
@@ -5567,6 +5572,8 @@ content blocks that are not text.
   header, and the Learned filter and its Skeleton show only on Learned
   (`ui/src/features/agents/agents-page.test.tsx::places Add agent, Refresh and the shown tab's model filters in the header`,
   `ui/src/features/permissions/permissions-page.test.tsx::places the loading repository filter and its select in the header only on Learned`).
+- The model filters say what they hold in the filter itself, with no label
+  (`ui/src/features/models/model-table.test.tsx::says what each filter holds in the filter itself, with no label beside it`).
 - Skills and Workflows place their named pickers and loading Skeletons in the
   header. A pick still selects the document in the URL and opens its editor
   (`ui/src/features/skills/skills-page.test.tsx::places the Skill picker and its loading skeleton in the header`,

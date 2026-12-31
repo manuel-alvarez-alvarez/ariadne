@@ -320,6 +320,9 @@ title tooltip, the screen's `filters` and its fixed `actions`. Put primary
 buttons such as New and Add machine in `actions`. Use `PageHeaderFilters`
 when a selected tab supplies the controls. Give each control a stable ID.
 Set `active` for a filter whose value differs from its default.
+Put no label beside a control. Name what a select filters in its choices
+("All ranks", "Group by goal") and in its `aria-label`, and draw an on/off
+control with `HeaderToggle` (`components/header-toggle.tsx`).
 Put the tabs or the count of a screen in `PageHeaderLead`, which follows the
 title. Give the tabs `HEADER_TABS`. A part of the screen, such as an editor,
 adds its actions with `PageHeaderActions`. A labelled action that folds to its
