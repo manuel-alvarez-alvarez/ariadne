@@ -211,7 +211,7 @@ first parent either.
 
 ### Requirement: Git version for an orphan branch
 Cutting an orphan branch SHALL need git 2.42, which is the floor that
-`ariadne doctor` warns below ([[command-line-interface]]).
+`ariadne doctor` warns below ([[command-line-interface#17]]).
 
 #### Scenario: An older git
 - **GIVEN** git older than 2.42

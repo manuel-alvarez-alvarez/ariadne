@@ -17,7 +17,7 @@ A requirement that two rules state is in the row of each one.
 | 8 | Refused prompt |
 | 9 | One quiet clock<br>Nudge threshold<br>User flag threshold<br>Relaunch threshold |
 | 10 | User flag threshold<br>Order of the thresholds |
-| 11 | Nudge only when idle<br>Turn in flight |
+| 11 | Nudge only when idle<br>Turn in flight<br>Agent that was never prompted |
 | 12 | Once for a quiet situation<br>New situation<br>Briefing before the quiet clock |
 | 13 | Relaunched agent of a row |
 | 14 | Budget of relaunches<br>Task whose agent wedges<br>Relaunches after the failure<br>Automatic retry |
@@ -46,7 +46,7 @@ A requirement that two rules state is in the row of each one.
 | 37 | Candidates of a switch |
 | 38 | Order of the candidates<br>Ladder of the ranks |
 | 39 | Disabled automatic switching<br>No model left to switch to<br>Automatic retry |
-| 40 | Effort and reason of an automatic switch<br>Notice of an automatic switch |
+| 40 | Effort of an automatic switch<br>Reason of an automatic switch<br>Notice of an automatic switch |
 | 41 | Idle review session<br>Stuck review turn<br>Idle agent of an open request<br>News of a request |
 | 42 | End wake of an agent<br>Launch of an end wake<br>End wake outside the window<br>No end wake after a kill |
 | 43 | No shelter from a request |

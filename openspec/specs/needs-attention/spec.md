@@ -28,13 +28,14 @@ Out of scope:
 
 ## Requirements
 
-### Requirement: No waiting flag for a posted review
-The `waiting_user` rule of [[reviewing-a-request]] SHALL raise no `waiting_user`
-for a posted review.
+### Requirement: No item for a posted review
+The `waiting_user` rule of [[reviewing-a-request#18]] SHALL raise no item for a
+posted review.
 
 #### Scenario: A submitted review
 - **WHEN** an agent submits a review
-- **THEN** the session raises no `waiting_user`
+- **THEN** no attention item is raised for it
+- **AND** the session raises no `waiting_user`
 - **AND** neither client shows a row, a toast or a badge increment for it, also
   after the agent is relaunched
 
@@ -150,7 +151,8 @@ The popover SHALL add no polling or subscription.
 - **THEN** it starts no poll and no subscription of its own
 
 ### Requirement: Header during a scroll
-The shell header SHALL remain available while page content scrolls.
+The shell header SHALL remain available while page content scrolls: it is
+outside the scrolling main area of the shell.
 
 #### Scenario: A long page
 - **GIVEN** a page with content taller than the window
@@ -522,6 +524,16 @@ the record saying told.
 - **GIVEN** a second failure of a task that no pass saw between the two failures
 - **WHEN** the scheduler reconciles
 - **THEN** the orchestrator is told of the second failure
+
+### Requirement: Claim of a goal attention delivery
+A delivery of the goal attention prompt SHALL claim nothing ahead of its write,
+so a write that fails leaves nothing of it to release.
+
+#### Scenario: A write that fails
+- **GIVEN** a delivery of the goal attention prompt whose write fails
+- **WHEN** the connection releases what it did not write
+- **THEN** it releases nothing for that delivery
+- **AND** no failure counts as confirmed
 
 ### Requirement: Condition to skip a resend
 The scheduler SHALL skip a resend only where its in-memory record and the

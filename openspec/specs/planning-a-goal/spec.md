@@ -82,7 +82,7 @@ conversation settles.
 
 ### Requirement: Title instruction for a named goal
 If the daemon named the goal, the first orchestrator turn SHALL include the
-title instruction of [[prompts-and-simplified-technical-english]].
+title instruction of [[prompts-and-simplified-technical-english#22]].
 
 #### Scenario: A provisional title
 - **GIVEN** a goal that the daemon named
@@ -936,7 +936,7 @@ the approval.
 
 #### Scenario: The tool list
 - **WHEN** the tools are listed
-- **THEN** no tool is listed read-only
+- **THEN** no tool carries `readOnlyHint`
 
 ### Requirement: No Ariadne word in the skill
 The `orchestration` skill SHALL name no Ariadne word

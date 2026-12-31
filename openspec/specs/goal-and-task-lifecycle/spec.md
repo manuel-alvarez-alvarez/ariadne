@@ -120,8 +120,8 @@ goal is met is a judgement about the work.
 
 ### Requirement: Completion in one transaction
 The check of the tasks and the write of `completed` SHALL be one write
-transaction. So a task that a linked goal admits at the same time (see "Repeated
-create of a linked goal") either comes first and refuses the completion, or
+transaction. So a task that a linked goal admits at the same time (see "New task
+in an ended linked goal") either comes first and refuses the completion, or
 comes after and is refused.
 
 #### Scenario: A task admitted first

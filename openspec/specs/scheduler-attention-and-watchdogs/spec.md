@@ -235,7 +235,7 @@ written ([[workflows]]).
 - **THEN** the entry is delivered once, by its mark
 
 ### Requirement: Wording of a nudge
-The wording of a nudge SHALL be that of the `AgentResume` template alone
+The wording of a nudge SHALL be that of the template of a nudge alone
 ([[prompts-and-simplified-technical-english#10]]): a turn that a nudge buys for
 narration is a turn the task did not need.
 
@@ -314,6 +314,15 @@ thresholds behind the nudge, since a nudge would only queue behind the turn.
 ### Requirement: Turn in flight
 The row reads `running` from the agent's `session_start` on, so the runtime that
 drives the agent SHALL say whether a turn is in flight.
+
+#### Scenario: A running row
+- **GIVEN** an agent whose row reads `running`
+- **WHEN** the scheduler looks whether to nudge it
+- **THEN** the runtime says whether a turn is in flight
+
+### Requirement: Agent that was never prompted
+An agent that came up and was never prompted SHALL count as between turns, and
+be nudged like any idle agent.
 
 #### Scenario: An agent that was never prompted
 - **GIVEN** an agent that is up and was never prompted
@@ -1006,13 +1015,19 @@ model limit and no model is left to switch to".
 - **WHEN** a column agent's session is exhausted with no candidate
 - **THEN** the task fails with that reason
 
-### Requirement: Effort and reason of an automatic switch
-An automatic switch SHALL use the target agent's default effort and record
-`exhausted` as its reason.
+### Requirement: Effort of an automatic switch
+An automatic switch SHALL use the target agent's default effort.
 
 #### Scenario: A switch
 - **WHEN** the daemon switches a session
-- **THEN** the new pin has no carried effort and the reason is `exhausted`
+- **THEN** the new pin has no carried effort
+
+### Requirement: Reason of an automatic switch
+An automatic switch SHALL record `exhausted` as its reason.
+
+#### Scenario: A switch
+- **WHEN** the daemon switches a session
+- **THEN** the recorded reason is `exhausted`
 
 ### Requirement: Notice of an automatic switch
 An automatic switch SHALL tell the task's orchestrator once and name both

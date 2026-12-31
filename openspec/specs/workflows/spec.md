@@ -351,13 +351,15 @@ sessions, `develop` and `review`.
 - **WHEN** a task of either shipped workflow walks all its columns
 - **THEN** it has two agents and two sessions
 
-### Requirement: Work of the develop session
-The develop session SHALL land the task in `merge`, and keep the request in `pr`
-until it merges or closes.
+### Requirement: Landing by the develop session
+The develop session SHALL land the task in `merge`.
 
 #### Scenario: The merge column
 - **WHEN** a task of `develop-review-merge` enters `merge`
 - **THEN** the develop session lands it
+
+### Requirement: Request kept by the develop session
+The develop session SHALL keep the request in `pr` until it merges or closes.
 
 #### Scenario: The pr column
 - **WHEN** a task of `develop-review-pr` enters `pr`
@@ -664,8 +666,9 @@ auto-merge is on ([[pull-requests#17a]]).
 - **THEN** none of them merges a request
 
 ### Requirement: Text rules of the merge skill
-The `merge` skill SHALL obey the STE rules and size caps of
-[[prompts-and-simplified-technical-english]] and the tests of the shipped
+The `merge` skill SHALL obey the STE rules
+([[prompts-and-simplified-technical-english#11]]) and the size caps
+([[prompts-and-simplified-technical-english#13]]) and the tests of the shipped
 skills, the same as every other skill in the catalog.
 
 #### Scenario: The shipped skill tests
@@ -1252,17 +1255,16 @@ and SHALL NOT be required to complete the column first.
 - **THEN** it is no error
 
 ### Requirement: Briefing of a first entry
-The first entry to a column SHALL use `StepBriefing`, which carries the task,
-the column's title, description and skills (`Skills:`, the column's own, or
-`none`), the base branch and the summary that the previous column completed
-with.
+The briefing of a first entry to a column SHALL carry the task, the column's
+title, description and skills (`Skills:`, the column's own, or `none`), the base
+branch and the summary that the previous column completed with.
 
 #### Scenario: A first entry
 - **WHEN** a task enters `review` for the first time
 - **THEN** the agent gets a briefing with these values
 
 ### Requirement: Briefing of a later entry
-A later entry to a column SHALL use `StepReturn`, with `forward`, `back` or
+The briefing of a later entry to a column SHALL carry `forward`, `back` or
 `retry` and the reason of the move.
 
 #### Scenario: A return
@@ -1270,17 +1272,17 @@ A later entry to a column SHALL use `StepReturn`, with `forward`, `back` or
 - **THEN** the develop agent gets `back` and the reason
 
 ### Requirement: Nudge of a column
-`AgentResume` SHALL nudge the current column alone.
+A nudge of a task SHALL go to the current column alone.
 
 #### Scenario: A nudge
 - **WHEN** the scheduler nudges a task
 - **THEN** only the current column's agent gets it
 
 ### Requirement: Delivery mark of an entry
-The transition of each entry SHALL own its delivery mark (`step_briefed_at`).
-The runtime claims the mark right before it writes the prompt and releases an
-unwritten claim, so a queued prompt counts only once written and repeated passes
-queue it once ([[scheduler-attention-and-watchdogs#6]], [[posts-to-a-session]]).
+The transition of each entry SHALL own its delivery mark. The runtime claims the
+mark right before it writes the prompt and releases an unwritten claim, so a
+queued prompt counts only once written and repeated passes queue it once
+([[scheduler-attention-and-watchdogs#6]], [[posts-to-a-session]]).
 
 #### Scenario: A failed hand-off
 - **WHEN** the prompt channel is closed at the hand-off
@@ -1482,8 +1484,8 @@ goal.
 - **THEN** it has the total, the orchestrator and the agents
 
 ### Requirement: Workflow of a goal row
-The schema SHALL require that each goal names a workflow of the catalog
-(`goals.workflow` is never null).
+The schema SHALL require that each goal names a workflow of the catalog: the
+workflow of a goal is never null.
 
 #### Scenario: A goal row
 - **WHEN** a goal is stored
@@ -1503,12 +1505,12 @@ The seat of an agent session SHALL be `orchestrator`, `agent` or `reviewer`.
 - **WHEN** a session is stored
 - **THEN** its seat is one of the three
 
-### Requirement: No messages table
-The schema SHALL have no `messages` table.
+### Requirement: No table of messages
+The schema SHALL have no table of messages.
 
 #### Scenario: A fresh database
 - **WHEN** the schema is read
-- **THEN** it has no `messages` table
+- **THEN** it has no table of messages
 
 ### Requirement: Actors of a task transition
 The actor of a task transition SHALL be `orchestrator`, `agent`, `daemon` or
@@ -1594,9 +1596,15 @@ The session rules of its seat SHALL say never to check the request on its own
 - **THEN** they say not to check the request on its own
 
 ### Requirement: Readiness from forge evidence
-The daemon SHALL decide readiness from forge evidence alone, and marks a checked
-draft ready for review from current forge evidence
-([[pull-requests#CLI and desktop: 27]]).
+The daemon SHALL decide readiness from forge evidence alone.
+
+#### Scenario: A request with passed checks
+- **WHEN** the current forge evidence is read
+- **THEN** the readiness comes from that evidence only
+
+### Requirement: Ready mark of a checked draft
+The daemon SHALL mark a checked draft ready for review from current forge
+evidence ([[pull-requests#CLI and desktop: 27]]).
 
 #### Scenario: A draft with passed checks
 - **WHEN** the current forge evidence says that the draft is ready
@@ -1709,12 +1717,19 @@ The agent SHALL post no status comment.
 - **WHEN** the agent finishes a batch
 - **THEN** it posts no status comment on the request
 
-### Requirement: Readiness and draft
-The agent SHALL report no readiness and mark no draft.
+### Requirement: No readiness report by the agent
+The agent SHALL report no readiness.
 
 #### Scenario: A green request
 - **WHEN** all checks pass
-- **THEN** the agent reports no readiness and marks no draft
+- **THEN** the agent reports no readiness
+
+### Requirement: No draft mark by the agent
+The agent SHALL mark no draft.
+
+#### Scenario: A draft request
+- **WHEN** the agent works on it
+- **THEN** it changes no draft mark
 
 ### Requirement: Accepted suggestion block
 A finding with a suggestion block that the agent accepts SHALL be applied rather
@@ -1997,13 +2012,20 @@ ranks and wait on the `request-merged` gate.
 - **WHEN** an operation task is made
 - **THEN** its column has these ranks and that gate
 
-### Requirement: Task of an operation
-The task of an operation, which belongs to no goal, SHALL snapshot that column
-and record `pr-review` or `pr-babysit` as its workflow name.
+### Requirement: Column of an operation task
+The task of an operation, which belongs to no goal, SHALL snapshot that column.
 
 #### Scenario: An operation task
 - **WHEN** an operation starts
-- **THEN** its task has no goal, one snapshotted column and that workflow name
+- **THEN** its task has no goal and one snapshotted column
+
+### Requirement: Workflow name of an operation task
+The task of an operation SHALL record `pr-review` or `pr-babysit` as its
+workflow name.
+
+#### Scenario: An operation task
+- **WHEN** an operation starts
+- **THEN** its task records that workflow name
 
 ### Requirement: Reserved operation names
 The names `pr-review` and `pr-babysit` SHALL be reserved: a workflow create
@@ -2170,11 +2192,18 @@ The worktree of a goal-less task SHALL be `worktrees/tasks/<task-tail>-eng`.
 
 ### Requirement: Workflow fields of a goal task
 A goal task SHALL carry null and an empty array in `TaskDto.workflow` and
-`TaskDto.steps`, and keep its existing behavior.
+`TaskDto.steps`.
 
 #### Scenario: A read of a goal task
 - **WHEN** a client reads a goal task
 - **THEN** `workflow` is null and `steps` is empty
+
+### Requirement: Existing behavior of goal tasks
+A goal task SHALL keep its existing behavior beside the goal-less tasks.
+
+#### Scenario: A goal task
+- **WHEN** a goal task runs
+- **THEN** it behaves as before
 
 ### Requirement: Operation names for goal-less creation
 The reserved `pr-review` and `pr-babysit` workflows SHALL remain on their
@@ -2214,9 +2243,24 @@ refuses an agent that names none.
 - **THEN** it is refused
 
 ### Requirement: Workflow of a goal task
-A task of a goal SHALL still require a workflow and keep the behavior that this
-spec states for goal tasks (see "Workflow of a goal" and "One agent for each
-column").
+A task of a goal SHALL still require a workflow and keep the rules of a goal
+that runs on one, in the requirements of this list:
+
+```
+(see "Workflow of a goal")
+(see "One agent for each column")
+(see "Shared branch and worktree")
+(see "Completion of a step")
+(see "Gate check of a completion")
+(see "Briefing of a first entry")
+(see "Stop rule of the columns")
+(see "Workflow in the orchestrator briefing")
+(see "Workflow of a goal row")
+(see "The develop-review-pr workflow")
+(see "No catalog workflow for a pull request operation")
+(see "Saved columns of a worker task")
+(see "Workflow of a goal-less task")
+```
 
 #### Scenario: A goal task
 - **WHEN** a task is created on a goal
@@ -2355,9 +2399,15 @@ The gates and the step calls SHALL NOT see an explainer.
 - **WHEN** a column completes while an explainer runs
 - **THEN** the gate and the step call do not count the explainer
 
+### Requirement: Cleanup of the column agents
+Cleanup SHALL end the agents of the columns.
+
+#### Scenario: A cleanup
+- **WHEN** cleanup runs
+- **THEN** the agents of the columns end
+
 ### Requirement: Cleanup of an explainer
-Cleanup SHALL end the agents of the columns, and end an explainer only when it
-removes the worktree.
+Cleanup SHALL end an explainer only when it removes the worktree.
 
 #### Scenario: A cleanup that keeps the worktree
 - **WHEN** cleanup runs and keeps the worktree

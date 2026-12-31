@@ -555,9 +555,10 @@ changes what a running session reads when it opens the document again.
 - **THEN** the next open of the document and the next launch read the new text
 
 ### Requirement: Text rules of a skill document
-A skill document SHALL obey the STE rules and the size caps of
-[[prompts-and-simplified-technical-english]], the same as every other default
-text.
+A skill document SHALL obey the STE rules
+([[prompts-and-simplified-technical-english#11]]) and the size caps
+([[prompts-and-simplified-technical-english#13]]), the same as every other
+default text.
 
 #### Scenario: The one skill cap
 - **WHEN** the tests of the shipped skills run
@@ -1386,7 +1387,14 @@ a comment holds.
 ### Requirement: Playbook of two seats
 `pr-babysit` SHALL be one playbook for two seats, the agent of a task's `pr`
 column and the keeper ([[babysitting-a-request-by-hand]]), and names neither: it
-says the requester, and stops when the request merges or closes.
+says the requester.
+
+#### Scenario: The playbook
+- **WHEN** `pr-babysit` is read
+- **THEN** it names neither seat and says the requester
+
+### Requirement: End of pr-babysit
+`pr-babysit` SHALL stop when the request merges or closes.
 
 #### Scenario: A merged request
 - **WHEN** the request merges or closes
@@ -1486,7 +1494,7 @@ exhausted, stuck or unsuitable agent to another pin over `switch_session`
 
 ### Requirement: Skill actions in both clients
 Every user-facing skill action SHALL exist in both the CLI (`ariadne skill`) and
-the desktop app, by the parity rule of [[desktop-app]].
+the desktop app, by the parity rule of [[desktop-app#1]].
 
 #### Scenario: A skill action
 - **WHEN** a user can do a skill action in the desktop app
