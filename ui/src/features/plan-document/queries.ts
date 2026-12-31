@@ -1,4 +1,4 @@
-/** The plan document of a goal: its last revision, and the save of the next one. */
+/** The plan document of a goal: its last revision, the save of the next one, and the approval. */
 
 import { queryOptions, useMutation, useQueryClient } from "@tanstack/react-query"
 
@@ -35,5 +35,30 @@ export function useSavePlanDocument(host: Host, goalId: string) {
     },
     onError: () =>
       void queryClient.invalidateQueries({ queryKey: qk.goals.plan(host, goalId), exact: true }),
+  })
+}
+
+/**
+ * `POST /v1/goals/{id}/plan/approve`: the daemon creates the tasks of
+ * `revision` and starts the goal. A refusal can mean that the document or the
+ * goal moved on, so both are read again either way.
+ */
+export function useApprovePlanDocument(host: Host, goalId: string) {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (revision: number) =>
+      unwrap(
+        api(host).POST("/v1/goals/{id}/plan/approve", {
+          params: { path: { id: goalId } },
+          body: { revision },
+        }),
+      ),
+    onSettled: () =>
+      Promise.all([
+        // The plan document is a part of the goal's detail key.
+        queryClient.invalidateQueries({ queryKey: qk.goals.detail(host, goalId) }),
+        queryClient.invalidateQueries({ queryKey: qk.goals.lists(host) }),
+        queryClient.invalidateQueries({ queryKey: qk.tasks.lists(host) }),
+      ]),
   })
 }

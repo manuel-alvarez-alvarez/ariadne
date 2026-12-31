@@ -74,7 +74,8 @@ export function cacheExplanation(
 
 /**
  * A saved plan document into the entry of its goal. The answer of a save and
- * its event arrive in any order, so an older revision never replaces a newer.
+ * its event arrive in any order, so an older revision never replaces a newer,
+ * and the answer of a save never replaces the approval of that revision.
  */
 export function cachePlanDocument(
   queryClient: QueryClient,
@@ -84,6 +85,7 @@ export function cachePlanDocument(
   const queryKey = qk.goals.plan(host, document.goal_id)
   const held = queryClient.getQueryData<PlanDocumentDto>(queryKey)
   if (held && held.revision > document.revision) return
+  if (held?.approved_revision && !document.approved_revision) return
   cachePushed(queryClient, queryKey, document)
 }
 

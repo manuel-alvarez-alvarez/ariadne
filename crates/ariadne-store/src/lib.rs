@@ -69,7 +69,7 @@ pub use goal_parts::GoalParts;
 pub use goals::NewGoal;
 pub use hosts::StoredHost;
 pub use permissions::NewLearnedPermission;
-pub use plan_documents::NewPlanRevision;
+pub use plan_documents::{NewPlanRevision, NewPlanTask, PlanApproval, PlanNotice, PlanTaskWork};
 pub use pr_operations::{PrOperationEnd, PrOperationOwner, StartPrOperation, TaskPullRequest};
 pub use pull_request_comments::NewPullRequestComment;
 pub use pull_requests::{NewPullRequest, PullRequestFilter, PullRequestTold};

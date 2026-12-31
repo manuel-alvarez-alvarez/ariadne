@@ -7,6 +7,8 @@ commits: []
 tests:
   - crates/ariadne-core/src/plan_document.rs
   - crates/ariadne-daemon/tests/it/plan_documents.rs
+  - crates/ariadne-daemon/tests/it/plan_approval.rs
+  - crates/ariadne-daemon/tests/it/plan_mode.rs
   - ui/src/features/plan-document/plan-document-tab.test.tsx
   - ui/src/features/plan-document/drafts.test.ts
   - ui/src/features/plan-document/plan-document-tab.browser.test.tsx
@@ -18,18 +20,19 @@ tests:
 
 A goal in planning holds one plan document. It is one Markdown text with the
 decisions of the plan and one section for each task. The user and the
-orchestrator edit the same document, and the daemon checks each save.
+orchestrator edit the same document, and the daemon checks each save. The user
+approves one revision, and the daemon creates its tasks and starts the goal.
 
 The plan document is not the plan of an agent. That plan is the checklist that
 an agent keeps for its own work (040).
 
 ## Scope
 
-In: the format, the revisions, the check of a save, the two routes, the event,
-and the Plan tab of the orchestrator's session.
+In: the format, the revisions, the check of a save, the approval, the three
+routes, the event, and the Plan tab of the orchestrator's session.
 
-Out: the approval of a plan, and the task rows that come from it. The tools, the
-prompts and the skill of the orchestrator. A difference view. `create_task`,
+Out: a change of the document after the approval. The tools, the prompts and the
+skill of the orchestrator. A difference view. `create_task`,
 `finalize_plan` and the task form keep their own rules (003, 013).
 
 ## Behavior
@@ -141,8 +144,9 @@ Brief: <text>
 ### The routes and the event
 
 33. `GET /v1/goals/{id}/plan` gives the `PlanDocumentDto`: `goal_id`, `revision`,
-    `author`, `text` and `problems`, each with `line` and `message`. `?revision=<n>`
-    selects an older revision. A revision that does not exist is 404.
+    `author`, `text`, `problems`, each with `line` and `message`, and
+    `approved_revision` (rule 53). `?revision=<n>` selects an older revision. A
+    revision that does not exist is 404.
 34. Before the first save the route gives revision 0, an empty text, no author and no problems.
 35. `PUT /v1/goals/{id}/plan` takes `text` and `base_revision` and gives the same shape.
 36. Each save publishes one `plan_document_updated` event with the whole
@@ -165,6 +169,46 @@ Brief: <text>
 43. A draft stays while the user looks at another tab or screen. It is lost when the
     app closes. When the goal leaves planning, the draft stays readable and cannot be saved.
 44. The document and the editor scroll inside the pane, and a long line wraps.
+
+### The approval
+
+45. `POST /v1/goals/{id}/plan/approve` takes `revision`. It gives the `status` of the
+    goal and the `tasks` that it created, each with its `key` and its `id`, in the
+    order of the document.
+46. Only the user approves. The orchestrator and each other session get 403.
+47. An approval gets 409 when the goal is not in planning, when it has no document,
+    when the revision is not the last one, when the document has no task, and when
+    the revision has problems. A refused approval changes nothing.
+48. The daemon checks the document again at the approval, as the author of its save
+    (rule 24). A problem that it finds now refuses the approval. The message gives each
+    problem with its line. The problems of the revision stay as they are (rule 23).
+49. One write creates every task, records the approval and makes the goal `active`.
+    Where one part fails, none of it is made. An approval runs to its end also
+    where its caller hangs up.
+50. A task gets what a task creation of the author makes of the same values: the
+    title, the agents, the dependencies, the repository and the host. A task that names
+    no host gets one when it can start (037). The description is the four ticket
+    sections, each one under a `##` heading. A section with no text says `None`.
+51. A task that names a far host is a draft on its worker (037, rules 102 to 105).
+    The daemon sends each draft before the write of rule 49, and records it before it
+    sends it. A worker that refuses one refuses the approval. The daemon then revokes the
+    drafts of the approval, also after a stop (037, rule 138). A lost answer is no refusal:
+    the plan starts, and the follower of the host sends the same draft again.
+52. The start is the one of `finalize_plan` (003, rule 10). The scheduler starts each
+    task, and each live orchestrator session of the goal leaves plan mode (021, rule 22).
+    A task that was in the goal before starts too. Where it has a column with no agent, the
+    approval gets 409.
+53. The daemon records the approved revision. Each read of the document gives it as
+    `approved_revision`, null before the approval. The approval publishes one
+    `plan_document_updated` event with it. No save comes after it (rule 20).
+54. The daemon tells the orchestrator one time that the plan started, with the id of
+    each task beside its key. With no live orchestrator, the news waits for the next one.
+55. The Plan tab has an Approve button while the goal is in planning, also in edit mode.
+    It approves the revision on screen. It is off while the tab holds an unsaved draft,
+    and while the revision has problems. A refusal shows its reason.
+56. After the approval the tab shows the approved revision, marked Approved, with no
+    Edit and no Approve. An open draft with no edit closes. One with edits stays
+    readable until the user discards it (rule 43).
 
 ## Acceptance criteria
 
@@ -248,13 +292,53 @@ Brief: <text>
   `ui/src/features/plan-document/plan-document-tab.test.tsx::takes no edit once the goal has left planning, and keeps a draft readable`.
 - The pane does not scroll, and a long line wraps (rule 44):
   `ui/src/features/plan-document/plan-document-tab.browser.test.tsx::scrolls the document and the editor inside the pane, with each long line wrapped`.
+- An approval creates each task with what the document says, in one step (rules 45, 49,
+  50):
+  `crates/ariadne-daemon/tests/it/plan_approval.rs::an_approval_creates_every_task_and_starts_the_goal`,
+  `crates/ariadne-daemon/tests/it/plan_approval.rs::a_task_is_what_a_task_creation_makes_of_it`,
+  `crates/ariadne-core/src/plan_document.rs::a_ticket_is_the_text_of_the_four_ticket_sections`.
+- Only the user approves (rule 46):
+  `crates/ariadne-daemon/tests/it/plan_approval.rs::only_the_user_approves`.
+- A revision that cannot start the goal is refused (rule 47):
+  `crates/ariadne-daemon/tests/it/plan_approval.rs::a_revision_that_cannot_start_the_goal_is_refused`,
+  `crates/ariadne-daemon/tests/it/plan_approval.rs::a_goal_is_approved_once`.
+- The check runs again (rule 48):
+  `crates/ariadne-daemon/tests/it/plan_approval.rs::an_approval_checks_the_document_again`.
+- A far task is a draft on its worker, and a refused one leaves nothing (rules 49, 51):
+  `crates/ariadne-daemon/tests/it/plan_approval.rs::a_far_task_is_what_a_task_creation_makes_on_that_host`,
+  `crates/ariadne-daemon/tests/it/plan_approval.rs::a_plan_that_a_worker_refuses_creates_nothing`,
+  `crates/ariadne-daemon/tests/it/plan_approval.rs::a_save_during_an_approval_refuses_it`,
+  `crates/ariadne-daemon/tests/it/plan_approval.rs::a_lost_answer_of_a_worker_starts_the_plan`.
+- The start is the one of `finalize_plan` (rule 52):
+  `crates/ariadne-daemon/tests/it/plan_approval.rs::an_approval_starts_the_tasks_and_tells_the_orchestrator`,
+  `crates/ariadne-daemon/tests/it/plan_approval.rs::a_task_with_no_agent_on_a_column_refuses_the_approval`,
+  `crates/ariadne-daemon/tests/it/plan_mode.rs::approving_the_plan_puts_the_orchestrator_back_in_its_own_mode`,
+  `crates/ariadne-daemon/tests/it/plan_mode.rs::an_approval_during_a_launch_ends_plan_mode_too`.
+- The approved revision is on record and takes no save (rules 20, 53):
+  `crates/ariadne-daemon/tests/it/plan_approval.rs::the_approved_revision_is_recorded_and_takes_no_save`,
+  `ui/src/events/dispatch.test.ts::keeps the approval of a revision when the event of its save comes late`.
+- The orchestrator hears of the start once (rule 54):
+  `crates/ariadne-daemon/tests/it/plan_approval.rs::an_approval_starts_the_tasks_and_tells_the_orchestrator`,
+  `crates/ariadne-daemon/tests/it/plan_approval.rs::the_news_of_an_approval_waits_for_a_live_orchestrator`.
+- The Approve button approves the revision on screen, and is off where it cannot (rule
+  55):
+  `ui/src/features/plan-document/plan-document-tab.test.tsx::approves the revision on screen, and then shows it as a record`,
+  `ui/src/features/plan-document/plan-document-tab.test.tsx::takes no approval of a revision with problems`,
+  `ui/src/features/plan-document/plan-document-tab.test.tsx::takes no approval while the tab holds an unsaved draft`,
+  `ui/src/features/plan-document/plan-document-tab.test.tsx::says why the daemon refused an approval, until a new revision comes`.
+- The approved revision is a record, and a draft with edits stays readable (rule 56):
+  `ui/src/features/plan-document/plan-document-tab.test.tsx::takes no edit once the goal has left planning, and keeps a draft readable`,
+  `ui/src/features/plan-document/plan-document-tab.test.tsx::approves the revision on screen, and then shows it as a record`,
+  `ui/src/features/plan-document/plan-document-tab.test.tsx::shows the approved record in place of an open draft with no edit`.
 
 ## Sources
 
 - `crates/ariadne-core/src/plan_document.rs`
 - `crates/ariadne-store/src/plan_documents.rs`
 - `crates/ariadne-store/migrations/0069_plan_documents.sql`
+- `crates/ariadne-store/migrations/0070_plan_approvals.sql`
 - `crates/ariadne-api/src/plan_documents.rs`
 - `crates/ariadne-daemon/src/http/plan_documents.rs`
+- `crates/ariadne-daemon/src/scheduler/goals.rs` (`tell_plan_started`)
 - `ui/src/features/plan-document/`
 - `ui/src/components/document-editor.tsx`

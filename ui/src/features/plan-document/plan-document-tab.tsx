@@ -9,12 +9,22 @@
  * the two ways on: the new version, or the draft on top of it. The daemon
  * refuses a save on an old revision, so the notice is the only way to
  * overwrite one.
+ *
+ * Approve starts the plan of the revision on screen. The approved revision
+ * then stays here as a record that nobody edits.
  */
 
 import { markdown } from "@codemirror/lang-markdown"
 import { EditorView } from "@codemirror/view"
 import { useQuery } from "@tanstack/react-query"
-import { CheckIcon, PencilIcon, RefreshCwIcon, TriangleAlertIcon, XIcon } from "lucide-react"
+import {
+  CheckIcon,
+  PencilIcon,
+  PlayIcon,
+  RefreshCwIcon,
+  TriangleAlertIcon,
+  XIcon,
+} from "lucide-react"
 import { useEffect, useMemo, useRef } from "react"
 
 import type { Host, PlanDocumentDto } from "@/api"
@@ -31,7 +41,7 @@ import { goalQueryOptions } from "@/features/goals/queries"
 import { describeError, plural } from "@/lib/format"
 
 import { draftKey, moveProblems, type PlanDraft, usePlanDrafts } from "./drafts"
-import { planDocumentQueryOptions, useSavePlanDocument } from "./queries"
+import { planDocumentQueryOptions, useApprovePlanDocument, useSavePlanDocument } from "./queries"
 
 const LANGUAGE = [markdown(), EditorView.lineWrapping]
 const AUTHORS = { user: "You", orchestrator: "Orchestrator" } as const
@@ -39,10 +49,17 @@ const AUTHORS = { user: "You", orchestrator: "Orchestrator" } as const
 export function PlanDocumentTab({ host, goalId }: { host: Host; goalId: string }) {
   const read = useQuery(planDocumentQueryOptions(host, goalId))
   const goal = useQuery(goalQueryOptions(host, goalId))
+  const approval = useApprovePlanDocument(host, goalId)
   const key = draftKey(host, goalId)
   const draft = usePlanDrafts((state) => state.drafts[key])
   const setDraft = usePlanDrafts((state) => state.setDraft)
+  const dropDraft = usePlanDrafts((state) => state.dropDraft)
   const document = read.data
+  // A draft with no edit holds nothing that the approved record does not show.
+  const spent = document?.approved_revision != null && draft?.text === draft?.base.text
+  useEffect(() => {
+    if (spent) dropDraft(key)
+  }, [spent, key, dropDraft])
 
   if (!document) {
     return read.isError ? (
@@ -56,8 +73,8 @@ export function PlanDocumentTab({ host, goalId }: { host: Host; goalId: string }
     )
   }
 
-  const editable = goal.data?.status === "planning"
-  if (draft) {
+  const editable = goal.data?.status === "planning" && document.approved_revision == null
+  if (draft && !spent) {
     return (
       // A draft of another goal is another editor.
       <PlanDocumentEditor
@@ -66,6 +83,7 @@ export function PlanDocumentTab({ host, goalId }: { host: Host; goalId: string }
         document={document}
         draft={draft}
         editable={editable}
+        approval={approval}
       />
     )
   }
@@ -93,8 +111,14 @@ export function PlanDocumentTab({ host, goalId }: { host: Host; goalId: string }
     <div className="flex min-h-0 flex-1 flex-col gap-3">
       <div className="flex min-h-7 flex-wrap items-center gap-2">
         <RevisionFacts document={document} />
-        <div className="ml-auto flex gap-2">{edit}</div>
+        {editable ? (
+          <div className="ml-auto flex gap-2">
+            {edit}
+            <ApproveButton document={document} approval={approval} />
+          </div>
+        ) : null}
       </div>
+      <ApprovalError document={document} approval={approval} />
       <Problems document={document} />
       <div className="min-h-0 flex-1 overflow-y-auto">
         <Markdown>{document.text}</Markdown>
@@ -111,8 +135,46 @@ function RevisionFacts({ document }: { document: PlanDocumentDto }) {
     <>
       <Badge variant="outline">Revision {document.revision}</Badge>
       {document.author ? <Badge variant="secondary">{AUTHORS[document.author]}</Badge> : null}
+      {document.approved_revision === document.revision ? <Badge>Approved</Badge> : null}
       <Badge variant={count ? "destructive" : "secondary"}>{plural(count, "problem")}</Badge>
     </>
+  )
+}
+
+type Approval = ReturnType<typeof useApprovePlanDocument>
+
+/** Starts the plan of `document`, the revision on screen. */
+function ApproveButton({
+  document,
+  approval,
+  unsaved = false,
+}: {
+  document: PlanDocumentDto
+  approval: Approval
+  /** Whether the screen shows an edit that no revision holds. */
+  unsaved?: boolean
+}) {
+  return (
+    <Button
+      size="sm"
+      disabled={
+        unsaved || document.revision === 0 || document.problems.length > 0 || approval.isPending
+      }
+      onClick={() => approval.mutate(document.revision)}
+    >
+      <PlayIcon />
+      {approval.isPending ? "Approving…" : "Approve"}
+    </Button>
+  )
+}
+
+/** Why the daemon refused the approval of `document`, until a new revision replaces it. */
+function ApprovalError({ document, approval }: { document: PlanDocumentDto; approval: Approval }) {
+  if (!approval.error || approval.variables !== document.revision) return null
+  return (
+    <p role="alert" className="max-h-32 shrink-0 overflow-y-auto text-destructive text-sm">
+      {describeError(approval.error)}
+    </p>
   )
 }
 
@@ -140,6 +202,7 @@ function PlanDocumentEditor({
   document,
   draft,
   editable,
+  approval,
 }: {
   host: Host
   /** The last revision. */
@@ -147,6 +210,7 @@ function PlanDocumentEditor({
   draft: PlanDraft
   /** Whether the goal still takes a save. */
   editable: boolean
+  approval: Approval
 }) {
   const goalId = document.goal_id
   const key = draftKey(host, goalId)
@@ -197,6 +261,13 @@ function PlanDocumentEditor({
             <XIcon />
             {dirty ? "Discard" : "Close"}
           </Button>
+          {editable ? (
+            <ApproveButton
+              document={base}
+              approval={approval}
+              unsaved={dirty || newer || save.isPending}
+            />
+          ) : null}
         </div>
       </div>
 
@@ -232,6 +303,7 @@ function PlanDocumentEditor({
           {describeError(save.error)}
         </p>
       ) : null}
+      <ApprovalError document={base} approval={approval} />
       <Problems document={base} />
 
       <span id="plan-document-label" className="sr-only">

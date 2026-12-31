@@ -295,13 +295,60 @@ pub(super) async fn create(
              linked goal runs on this daemon",
         ));
     }
+    let manual = ctx.actor == Actor::User;
+    let origin = req.origin_task_id.clone();
+    let (new, unplaced) = match prepare(&state, &goal, req, manual).await? {
+        PreparedTask::Worker(draft) => {
+            return super::source_tasks::create_draft(&state, *draft).await;
+        }
+        PreparedTask::Here { task, unplaced } => (task, unplaced),
+    };
+    let (task, created) = match &origin {
+        // The task the goal holds for the origin task answers a repeated
+        // create, so a lost answer makes no second task (037).
+        Some(origin) => state.store.create_linked_task(new, origin).await?,
+        None if unplaced => (state.store.create_unplaced_task(new).await?, true),
+        None => (state.store.create_task(new).await?, true),
+    };
+    // The answer is the task as it was made: the wake can give it a host.
+    let dto = task_dto_of(&state.store, task).await?;
+    if created && (unplaced || goal.origin_goal_id.is_some()) {
+        state.notify_scheduler(&dto.id);
+    }
+    let status = if created {
+        StatusCode::CREATED
+    } else {
+        StatusCode::OK
+    };
+    Ok((status, Json(dto)))
+}
+
+/// A task of a goal that passed every check of its creation, before it is
+/// written.
+pub(super) enum PreparedTask {
+    /// This daemon holds it. Where `unplaced`, the daemon chooses its host
+    /// when it can start.
+    Here { task: NewTask, unplaced: bool },
+    /// The worker of its host holds it.
+    Worker(Box<super::source_tasks::Draft>),
+}
+
+/// Check a task creation in `goal`, and make what it writes. `manual` where
+/// the user staffs the task, not the orchestrator.
+pub(super) async fn prepare(
+    state: &AppState,
+    goal: &Goal,
+    req: CreateTaskRequest,
+    manual: bool,
+) -> ApiResult<PreparedTask> {
     check_staffing_shape(&req.agents, true)?;
     let repos = state.store.list_goal_repositories(&goal.id).await?;
     let repo_id = match &req.repo_id {
         Some(id) => {
             if !repos.iter().any(|r| &r.id == id) {
                 return Err(ApiError::bad_request(format!(
-                    "repo {id} does not belong to goal {goal_id}"
+                    "repo {id} does not belong to goal {}",
+                    goal.id
                 )));
             }
             id.clone()
@@ -322,25 +369,17 @@ pub(super) async fn create(
         Some(ariadne_api::tasks::LOCAL_HOST) => None,
         Some(host) => {
             let repo = state.store.get_repository(&repo_id).await?;
-            check_host(
-                &state,
-                host,
-                &repo,
-                &models_of(&req.agents),
-                ctx.actor != Actor::User,
-            )
-            .await?;
+            check_host(state, host, &repo, &models_of(&req.agents), !manual).await?;
             Some(host.to_string())
         }
         None => None,
     };
-    let manual = ctx.actor == Actor::User;
     let agents = match &host {
         Some(_) => far_agents(&req.agents)?,
         None if unplaced => {
-            unplaced_agents(&state, &repo_id, &req.agents, false, None, manual).await?
+            unplaced_agents(state, &repo_id, &req.agents, false, None, manual).await?
         }
-        None => resolve_agents(&state, &req.agents, manual).await?,
+        None => resolve_agents(state, &req.agents, manual).await?,
     };
 
     if let Some(host) = &host {
@@ -354,36 +393,21 @@ pub(super) async fn create(
                 .map(super::convert::step_dto)
                 .collect::<Result<Vec<_>, _>>()?,
         };
-        return super::source_tasks::create(&state, Some(&goal), workflow, &repo_id, host, req)
-            .await;
+        let draft =
+            super::source_tasks::draft(state, Some(goal), workflow, &repo_id, host, req).await?;
+        return Ok(PreparedTask::Worker(Box::new(draft)));
     }
-    let new = NewTask {
-        goal_id: goal.id,
-        repo_id,
-        title: req.title,
-        description: req.description,
-        agents,
-        depends_on: req.depends_on,
-    };
-    let (task, created) = match (&host, &req.origin_task_id) {
-        (Some(host), _) => (state.store.create_far_task(new, host).await?, true),
-        // The task the goal holds for the origin task answers a repeated
-        // create, so a lost answer makes no second task (037).
-        (None, Some(origin)) => state.store.create_linked_task(new, origin).await?,
-        (None, None) if unplaced => (state.store.create_unplaced_task(new).await?, true),
-        (None, None) => (state.store.create_task(new).await?, true),
-    };
-    // The answer is the task as it was made: the wake can give it a host.
-    let dto = task_dto_of(&state.store, task).await?;
-    if created && (unplaced || goal.origin_goal_id.is_some()) {
-        state.notify_scheduler(&dto.id);
-    }
-    let status = if created {
-        StatusCode::CREATED
-    } else {
-        StatusCode::OK
-    };
-    Ok((status, Json(dto)))
+    Ok(PreparedTask::Here {
+        task: NewTask {
+            goal_id: goal.id.clone(),
+            repo_id,
+            title: req.title,
+            description: req.description,
+            agents,
+            depends_on: req.depends_on,
+        },
+        unplaced,
+    })
 }
 
 /// Set a provisional standalone task's title as its own agent.

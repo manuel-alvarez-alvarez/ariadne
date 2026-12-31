@@ -257,8 +257,8 @@ impl Store {
         Ok(())
     }
 
-    /// End the moves that a daemon stop ended. The draft of a local move is
-    /// given up: such a move never finishes. A move of a source reference
+    /// End the moves that a daemon stop ended. The draft of a local move, or of
+    /// an approval of a plan (046), is given up: neither one ever finishes. A move of a source reference
     /// keeps its mark and its draft, and waits for the follower of its old
     /// host, which finishes or ends it by its plan.
     pub async fn end_unfinished_moves(&self) -> Result<()> {
@@ -380,9 +380,10 @@ impl Store {
         }
     }
 
-    /// Record the draft that a move sends, before it sends it. It is not
-    /// cancelled while the move runs: the swap forgets it, and a move that
-    /// does not finish gives it up with [`Self::abandon_move_draft`].
+    /// Record the draft that a move or an approval of a plan (046) sends,
+    /// before it sends it. It is not cancelled while that runs: the write that
+    /// takes the draft forgets it, and one that does not finish gives it up
+    /// with [`Self::abandon_move_draft`].
     pub async fn record_move_draft(&self, copy: &RevokedTaskCopy) -> Result<()> {
         sqlx::query("INSERT INTO revoked_task_copies (task_id, host, worker_id, move_id, created_at, deciding) VALUES (?, ?, ?, ?, ?, 1) ON CONFLICT DO UPDATE SET deciding = 1")
             .bind(&copy.task_id).bind(&copy.host).bind(&copy.worker_id).bind(&copy.move_id)
@@ -390,7 +391,7 @@ impl Store {
         Ok(())
     }
 
-    /// The move that sent `copy` did not finish: the draft is due for cancel,
+    /// The move or the approval that sent `copy` did not finish: the draft is due for cancel,
     /// and the followers of the hosts are woken to revoke it.
     pub async fn abandon_move_draft(&self, copy: &RevokedTaskCopy) -> Result<()> {
         sqlx::query("UPDATE revoked_task_copies SET deciding = 0 WHERE task_id = ? AND host = ? AND worker_id = ? AND move_id = ?")
@@ -531,7 +532,7 @@ impl Store {
         Ok(())
     }
 
-    async fn forget_copy_in_tx(
+    pub(crate) async fn forget_copy_in_tx(
         tx: &mut Transaction<'_, Sqlite>,
         id: &str,
         host: &str,

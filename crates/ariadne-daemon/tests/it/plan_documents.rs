@@ -1,4 +1,5 @@
 //! The plan document of a goal (046): `GET` and `PUT /v1/goals/{id}/plan`.
+//! Its approval is in [`crate::plan_approval`].
 //!
 //! A save is checked as a task creation is, so the refusals of
 //! `POST /v1/goals/{goal_id}/tasks` are what the problems are held to here.
@@ -21,7 +22,7 @@ use crate::common::{Harness, QUIET, as_session, get, harness, next_event, post_j
 use crate::far_tasks::{forge_repository, goal_on, pair};
 
 /// A plan of one task that has no problem on the harness of [`planner`].
-const PLAN: &str = "# Plan: Ship it
+pub(crate) const PLAN: &str = "# Plan: Ship it
 
 ## Summary
 ## Decisions
@@ -57,27 +58,27 @@ fn creation() -> Value {
 }
 
 /// `PLAN` with `from` replaced by `to`.
-fn plan(from: &str, to: &str) -> String {
+pub(crate) fn plan(from: &str, to: &str) -> String {
     assert!(PLAN.contains(from), "{from}");
     PLAN.replacen(from, to, 1)
 }
 
-fn uri(goal: &str) -> String {
+pub(crate) fn uri(goal: &str) -> String {
     format!("/v1/goals/{goal}/plan")
 }
 
-fn save(goal: &str, base: i64, text: &str) -> Request<Body> {
+pub(crate) fn save(goal: &str, base: i64, text: &str) -> Request<Body> {
     put_json(&uri(goal), json!({"text": text, "base_revision": base}))
 }
 
 /// `request` as the agent of `session` makes it.
-fn by(session: &AgentSession, mut request: Request<Body>) -> Request<Body> {
+pub(crate) fn by(session: &AgentSession, mut request: Request<Body>) -> Request<Body> {
     let id = session.id.parse().unwrap();
     request.headers_mut().insert(SESSION_HEADER, id);
     request
 }
 
-async fn saved(h: &Harness, request: Request<Body>) -> PlanDocumentDto {
+pub(crate) async fn saved(h: &Harness, request: Request<Body>) -> PlanDocumentDto {
     h.json(request, StatusCode::OK).await
 }
 
@@ -92,7 +93,7 @@ fn problems(document: &PlanDocumentDto) -> Vec<(usize, &str)> {
 
 /// A harness whose agent offers the models `one` and `two`, each at the
 /// efforts `low` and `high`, with `two` turned off.
-async fn planner() -> (tempfile::TempDir, Harness) {
+pub(crate) async fn planner() -> (tempfile::TempDir, Harness) {
     let dir = tempfile::tempdir().unwrap();
     let mut offered = script();
     let choices = |names: [&str; 2]| names.map(|name| json!({"value": name, "name": name}));
@@ -555,7 +556,7 @@ async fn a_task_names_a_repository_of_the_goal() {
 }
 
 /// A pair of daemons with the repository of a goal on both.
-async fn both_hold(p: &crate::far_tasks::Pair) -> (RepositoryDto, GoalDto) {
+pub(crate) async fn both_hold(p: &crate::far_tasks::Pair) -> (RepositoryDto, GoalDto) {
     let repo = forge_repository(&p.local, "mine", "acme/widgets").await;
     let goal = goal_on(&p.local, &repo).await;
     (repo, goal)

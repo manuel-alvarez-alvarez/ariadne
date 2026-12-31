@@ -271,6 +271,65 @@ async fn finalizing_the_plan_puts_the_orchestrator_back_in_its_own_mode() {
     .await;
 }
 
+/// Save a plan of one task as the user, and approve it.
+async fn approve_a_plan(h: &Harness, cast: &Cast) {
+    use crate::plan_documents::{plan, save, saved};
+    let text =
+        plan("Effort: low\nSkills: coding\n", "").replace("stub:one", &common::test_pin().model);
+    let document = saved(h, save(&cast.goal.id, 0, &text)).await;
+    assert_eq!(document.problems, []);
+    let _: Value = h
+        .json(
+            common::post_json(
+                &format!("/v1/goals/{}/plan/approve", cast.goal.id),
+                json!({"revision": 1}),
+            ),
+            StatusCode::OK,
+        )
+        .await;
+}
+
+/// The approval of the plan document (046) ends plan mode as `finalize_plan`
+/// does, though the caller is the user.
+#[tokio::test]
+async fn approving_the_plan_puts_the_orchestrator_back_in_its_own_mode() {
+    let h = harness().await;
+    let cast = planning(&h, claude_like()).await;
+    orchestrator(&h, &cast).await;
+
+    approve_a_plan(&h, &cast).await;
+
+    eventually(TIMEOUT, "the orchestrator out of plan mode", || async {
+        modes_set(&h) == ["plan", "auto"]
+    })
+    .await;
+}
+
+/// An approval while the orchestrator still launches finds no plan mode to
+/// end: the launch ends the one it set.
+#[tokio::test]
+async fn an_approval_during_a_launch_ends_plan_mode_too() {
+    let h = harness().await;
+    let release = h.at("release-plan");
+    let mut held = claude_like();
+    held["hold_config_value"] = json!({"value": "plan", "wait_for": release.display().to_string()});
+    let cast = planning(&h, held).await;
+    h.launcher.spawn_orchestrator(&cast.goal.id).await.unwrap();
+    let reached = h.at("release-plan.reached");
+    eventually(TIMEOUT, "the launch to ask for plan mode", || async {
+        reached.exists()
+    })
+    .await;
+
+    approve_a_plan(&h, &cast).await;
+    std::fs::write(&release, "").unwrap();
+
+    eventually(TIMEOUT, "the orchestrator out of plan mode", || async {
+        modes_set(&h) == ["plan", "auto"]
+    })
+    .await;
+}
+
 /// A session that already ran in `plan` goes back to `default` once the
 /// plan is finalized, and one with no `default` to its first other mode.
 #[tokio::test]

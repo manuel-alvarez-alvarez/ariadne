@@ -72,7 +72,7 @@ dto! {
 
     pub(crate) fn plan_document_dto(d: store::PlanDocument) -> PlanDocumentDto {
         author: Some(d.author),
-        .. goal_id, revision, text, problems
+        .. goal_id, revision, text, problems, approved_revision
     }
 
     pub(crate) fn dashboard_dto(d: store::Dashboard) -> DashboardDto {
