@@ -31,6 +31,9 @@ run_ui=0
 run_dashboard=0
 run_tauri=0
 run_openspec=0
+had_line=0
+# The pushed commits whose OpenSpec tree is checked from the commit itself.
+openspec_commits=()
 
 mark_area() {
     case "$1" in
@@ -80,7 +83,6 @@ if [ "$all" = 1 ]; then
 else
     diff_paths_file="$(mktemp)"
 
-    had_line=0
     run_all=0
     while [ ! -t 0 ] && read -r _ local_sha remote_ref remote_sha; do
         [ -z "${local_sha:-}" ] && continue
@@ -139,26 +141,38 @@ else
         if [ "$remote_sha" = "$ZERO_SHA" ]; then
             if ! start="$(git merge-base "$local_sha" "$remote_name/main" 2>/dev/null)"; then
                 run_all=1
+                openspec_commits+=("$local_sha")
                 continue
             fi
         else
             start="$remote_sha"
         fi
-        if ! git diff --name-only -z "$start".."$local_sha" > "$diff_paths_file" 2>/dev/null; then
+        # --no-renames: a file that moves changes the area that it leaves too.
+        if ! git diff --no-renames --name-only -z "$start".."$local_sha" \
+            > "$diff_paths_file" 2>/dev/null; then
             run_all=1
+            openspec_commits+=("$local_sha")
             continue
         fi
+        openspec_changed=0
         while IFS= read -r -d '' path; do
             [ -z "$path" ] && continue
-            mark_area "$(githooks_area_for "$path")"
+            area="$(githooks_area_for "$path")"
+            mark_area "$area"
+            if [ "$area" = openspec ]; then
+                openspec_changed=1
+            fi
         done < "$diff_paths_file"
+        if [ "$openspec_changed" = 1 ]; then
+            openspec_commits+=("$local_sha")
+        fi
     done
 
     # Run by hand, git names no push: check the areas the branch changed since
     # it left main, uncommitted and untracked files included, as its push would.
     if [ "$had_line" = 0 ]; then
         if start="$(git merge-base HEAD "$remote_name/main" 2>/dev/null)" &&
-            git diff --name-only -z "$start" > "$diff_paths_file" 2>/dev/null &&
+            git diff --no-renames --name-only -z "$start" > "$diff_paths_file" 2>/dev/null &&
             git ls-files --others --exclude-standard -z >> "$diff_paths_file"; then
             while IFS= read -r -d '' path; do
                 [ -z "$path" ] && continue
@@ -226,8 +240,24 @@ check_tauri() {
     (cd ui/src-tauri && githooks_run cargo check)
 }
 
+# A run by hand and a main push check the worktree, which is what they are
+# about. Any other push checks each commit that it sends, from a copy of its
+# tree: that commit can differ from the files that are checked out.
 check_openspec() {
-    githooks_run scripts/openspec.sh validate --all --strict
+    local commit copy
+
+    if [ "$had_line" = 0 ] || [ -n "$main_head" ]; then
+        githooks_run scripts/openspec.sh validate --all --strict
+    fi
+    for commit in "${openspec_commits[@]+"${openspec_commits[@]}"}"; do
+        copy="$log_dir/openspec-$commit"
+        mkdir -p "$copy"
+        if ! git archive "$commit" openspec scripts/openspec.sh 2>/dev/null | tar -xf - -C "$copy"; then
+            echo "Refuse push: commit $commit has no OpenSpec tree to check." >&2
+            exit 1
+        fi
+        (cd "$copy" && githooks_run scripts/openspec.sh validate --all --strict)
+    done
 }
 
 # What more than one area needs runs once, before the areas start.

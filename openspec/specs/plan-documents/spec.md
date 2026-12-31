@@ -122,7 +122,7 @@ their order is free.
 
 #### Scenario: A task with no fields
 - **WHEN** a task has no field between its heading and its Objective section
-- **THEN** the format of the task has no problem
+- **THEN** the absent fields are no problem of the format
 
 #### Scenario: A line that is no field
 - **WHEN** a line `Hosts: build-1` stands between the task heading and its Objective section
@@ -147,7 +147,8 @@ on itself. The dependencies MUST NOT make a cycle.
 ### Requirement: Sections of a task
 A task MUST have the sections Objective, Criteria, Interfaces, Out of scope and
 Agents. They MUST be in this order, and each one MUST be there one time. All
-five headings are required. Only Objective and Criteria MUST have text.
+five headings are required. Objective and Criteria MUST have text. The text of
+the other sections is optional.
 
 #### Scenario: An absent, repeated or misplaced section
 - **WHEN** a section of a task is absent, is there two times, or is not in its order
@@ -294,7 +295,7 @@ when its base is not the last revision. Of two saves on one base, the daemon
 MUST store one.
 
 #### Scenario: Two saves on one base
-- **WHEN** two saves name the same base revision
+- **WHEN** two saves name the last revision as their base, and nothing else refuses them
 - **THEN** the daemon stores one of them
 - **AND** the other save gets 409
 
@@ -316,7 +317,7 @@ goal. Each other session MUST get 403.
 The daemon MUST refuse a save with 409 when the goal is not in planning.
 
 #### Scenario: A save after planning
-- **WHEN** a client saves the document of a goal that is not in planning
+- **WHEN** the user saves the document of a goal that is not in planning
 - **THEN** the save gets 409
 - **AND** the last revision stays readable
 
@@ -377,7 +378,7 @@ goal with one repository needs no name. A goal with more repositories MUST have
 a name in each task.
 
 #### Scenario: Each form of a name
-- **WHEN** a task names its repository by one of the permitted forms
+- **WHEN** a task uses one of the permitted forms, and one repository of the goal has that name
 - **THEN** the daemon finds no problem in the name
 
 #### Scenario: A name that two repositories have
@@ -390,7 +391,7 @@ a name in each task.
 
 ### Requirement: One agent for each column
 Each column that takes an agent MUST have one. A column that runs in the session
-of another column MUST take none (`workflows`).
+of another column MUST NOT take an agent (`workflows`).
 
 #### Scenario: A column with no agent
 - **WHEN** a task has no entry for a column that takes an agent
@@ -424,7 +425,7 @@ orchestrator MUST NOT name a model that is off. The user can name one.
 - **THEN** the daemon finds no problem in the model
 
 #### Scenario: A model that is off
-- **WHEN** a save names a model that is off
+- **WHEN** a task with `Host: local` names a model that is off
 - **THEN** the model is a problem in a save by the orchestrator
 - **AND** the model is no problem in a save by the user
 
@@ -446,8 +447,13 @@ turned on there.
 - **WHEN** the catalog of the far host lacks a model that a task names
 - **THEN** the model is a problem
 
+#### Scenario: A model that is off on the far host
+- **WHEN** a task names a far host, and its model is off on that host
+- **THEN** the model is a problem, also in a save by the user
+
 #### Scenario: A skill that only the far host has
 - **WHEN** a task on a far host names a skill that only that host has
+- **AND** a task agent can load the skill
 - **THEN** the daemon finds no problem in the skill
 
 ### Requirement: Check of a task with no host
@@ -465,7 +471,7 @@ the problem.
 - **THEN** that model is a problem
 
 #### Scenario: Models on different hosts
-- **WHEN** each model of a task has a host, and no host can run them all
+- **WHEN** a task names no host, each of its models has a host, and no host can run them all
 - **THEN** the task is the problem
 
 ### Requirement: Efforts of a task with no host
@@ -522,7 +528,7 @@ and no problems.
 same shape as the read.
 
 #### Scenario: A stored save
-- **WHEN** the user sends `text` and the correct `base_revision`
+- **WHEN** the user sends `text` and `base_revision`, and the daemon stores the save
 - **THEN** the answer is the `PlanDocumentDto` of the new revision
 
 ### Requirement: Event of a save
@@ -541,7 +547,7 @@ MUST NOT publish an event.
 
 ### Requirement: Plan tab
 The session view of the orchestrator of a goal MUST have a Plan tab
-([[015:25]]). No other session MUST have it.
+([[015:25]]). Each other session MUST NOT have it.
 
 #### Scenario: The session of an orchestrator
 - **WHEN** the user opens the session of the orchestrator of a goal
@@ -587,7 +593,7 @@ and keep the draft.
 - **THEN** the daemon stores revision 1
 
 #### Scenario: A save that the daemon stores
-- **WHEN** the user saves an edit
+- **WHEN** the user saves an edit, and the daemon stores it
 - **THEN** the save names the revision that the edit started from
 - **AND** the editor stays open on the new revision
 
@@ -655,7 +661,7 @@ The document and the editor MUST scroll inside the pane. A long line MUST wrap.
 `key` and its `id`. The tasks MUST be in the order of the document.
 
 #### Scenario: An approval of two tasks
-- **WHEN** the user approves the last revision, and it has two tasks
+- **WHEN** the user approves a revision with two tasks, and the approval succeeds
 - **THEN** the answer has the status `active`
 - **AND** the answer has both tasks, each with its key and its id, in the order of the document
 
@@ -690,10 +696,10 @@ A refused approval MUST NOT change anything.
 
 ### Requirement: Check at the approval
 The daemon MUST check the document again at the approval. It MUST check as the
-author of the save (see "Same check as a task creation"). A problem that it
-finds now MUST refuse the approval. The message MUST give each problem with its line. The
-problems of the revision MUST stay as they are (see "Problems stay with their
-revision").
+author of the save (see "Same check as a task creation"). The daemon MUST refuse
+the approval where it finds a problem now. The message MUST give each problem
+with its line. The problems of the revision MUST stay as they are (see "Problems
+stay with their revision").
 
 #### Scenario: A document that became wrong
 - **WHEN** a revision had no problem at its save, and a later change makes one of its values wrong
@@ -702,7 +708,7 @@ revision").
 
 ### Requirement: One write for an approval
 One write MUST create every task, record the approval and make the goal
-`active`. Where one part fails, the daemon MUST make none of it. An approval
+`active`. Where one part fails, the daemon MUST NOT make any of it. An approval
 MUST run to its end, also where its caller hangs up.
 
 #### Scenario: A part that fails
@@ -733,7 +739,7 @@ section with no text MUST say `None`.
 A task that names a far host MUST be a draft on its worker ([[037:102]],
 [[037:103]], [[037:104]], [[037:105]]). The daemon MUST record each draft before
 it sends it. It MUST send each draft before the write of "One write for an
-approval". A worker that refuses a draft MUST refuse the approval. The daemon
+approval". The daemon MUST refuse the approval where a worker refuses a draft. It
 MUST then revoke the drafts of the approval, also after a stop ([[037:138]]). A
 lost answer MUST NOT be a refusal.
 
@@ -751,12 +757,12 @@ lost answer MUST NOT be a refusal.
 - **THEN** the daemon revokes them after its next start
 
 #### Scenario: An answer from a different worker
-- **WHEN** a worker answers that the draft does not name
+- **WHEN** the worker that answers is not the worker that the draft names
 - **THEN** the approval is refused
 - **AND** that worker gets the revoke
 
 #### Scenario: A lost answer
-- **WHEN** the answer of a worker is lost
+- **WHEN** the answer of a worker is lost, and nothing else refuses the approval
 - **THEN** the plan starts
 - **AND** the follower of the host sends the same draft again
 
@@ -771,12 +777,12 @@ start each task. Each live orchestrator session of the goal MUST leave plan mode
 task has a column with no agent, the approval MUST get 409.
 
 #### Scenario: An approval starts the tasks
-- **WHEN** the user approves a plan
+- **WHEN** an approval of the user succeeds
 - **THEN** the scheduler starts each task, and each task that was in the goal before
 - **AND** each live orchestrator session of the goal leaves plan mode
 
 #### Scenario: An approval during a launch
-- **WHEN** the user approves while the session of the orchestrator starts
+- **WHEN** an approval succeeds while the session of the orchestrator starts
 - **THEN** that session leaves plan mode too
 
 #### Scenario: An earlier task with no agent on a column
@@ -786,8 +792,8 @@ task has a column with no agent, the approval MUST get 409.
 ### Requirement: Approved revision
 The daemon MUST record the approved revision. Each read of the document MUST
 give it as `approved_revision`, null before the approval. The approval MUST
-publish one `plan_document_updated` event with it. No save MUST come after it
-(see "Saves only in planning").
+publish one `plan_document_updated` event with it. The daemon MUST NOT store a
+save after it (see "Saves only in planning").
 
 #### Scenario: A read after the approval
 - **WHEN** a client reads the document after the approval of revision 2
@@ -795,7 +801,7 @@ publish one `plan_document_updated` event with it. No save MUST come after it
 - **AND** the stream gave one `plan_document_updated` event with that value
 
 #### Scenario: A save after the approval
-- **WHEN** a client saves the document after the approval
+- **WHEN** the user saves the document after the approval
 - **THEN** the save gets 409
 
 #### Scenario: A late event of the save
@@ -808,11 +814,11 @@ MUST have the id of each task beside its key. With no live orchestrator, the
 news MUST wait for the next one.
 
 #### Scenario: A live orchestrator
-- **WHEN** the user approves a plan, and the orchestrator is live
+- **WHEN** an approval succeeds, and the orchestrator is live
 - **THEN** the orchestrator gets the news one time, with the key and the id of each task
 
 #### Scenario: No live orchestrator
-- **WHEN** the user approves a plan, and no orchestrator is live
+- **WHEN** an approval succeeds, and no orchestrator is live
 - **THEN** the next live orchestrator gets the news
 
 ### Requirement: Approve button
@@ -844,12 +850,12 @@ another goal.
 
 ### Requirement: Plan tab after the approval
 After the approval, the tab MUST show the approved revision, marked Approved. It
-MUST have no Edit and no Approve. An open draft with no edit MUST close. A draft
+MUST NOT have Edit or Approve. An open draft with no edit MUST close. A draft
 with edits MUST stay readable until the user discards it (see "Life of a
 draft").
 
 #### Scenario: The record of the approval
-- **WHEN** the user approves the revision on screen
+- **WHEN** the approval of the revision on screen succeeds
 - **THEN** the tab shows that revision, marked Approved, with no Edit and no Approve
 
 #### Scenario: An open draft with no edit
@@ -866,7 +872,7 @@ review state, `PlanReviewDto`, with `revision` and `session_id`. The daemon MUST
 accept a send back only from the user. Each other session MUST get 403.
 
 #### Scenario: A send back by the user
-- **WHEN** the user sends the last revision back
+- **WHEN** the user sends the last revision back, and the daemon accepts it
 - **THEN** the answer has the `revision` and the `session_id` of the review
 
 #### Scenario: A send back by an agent
@@ -901,12 +907,12 @@ revision of the orchestrator. Where the orchestrator saved none, the difference
 MUST be from an empty document.
 
 #### Scenario: An edit by the user
-- **WHEN** the user edits the revision of the orchestrator and sends it back
+- **WHEN** the user edits the revision of the orchestrator, and the daemon accepts the send back
 - **THEN** the orchestrator gets the last revision
 - **AND** it gets the difference from its own last revision
 
 #### Scenario: No revision of the orchestrator
-- **WHEN** the orchestrator saved no revision, and the user sends the document back
+- **WHEN** the orchestrator saved no revision, and the daemon accepts a send back
 - **THEN** the difference is from an empty document
 
 ### Requirement: Live review state
@@ -919,7 +925,7 @@ be able to save new revisions during its review turn.
 #### Scenario: Saves and approvals during a review
 - **WHEN** the review turn runs
 - **THEN** a save by the user gets 409, and an approval by the user gets 409
-- **AND** a save by the orchestrator is stored
+- **AND** the daemon stores a save by the orchestrator on the last revision
 
 #### Scenario: A daemon restart during a review
 - **WHEN** the daemon restarts and connects again to a relay that runs the review turn
@@ -927,7 +933,8 @@ be able to save new revisions during its review turn.
 - **AND** the daemon still refuses a save and an approval by the user
 
 #### Scenario: A save whose check started before the review
-- **WHEN** the check of a save by the user started before the review, and the review starts
+- **GIVEN** a save by the user whose check started before the review
+- **WHEN** the review still runs when the check ends
 - **THEN** that save gets 409
 
 ### Requirement: End of a review

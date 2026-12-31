@@ -132,7 +132,9 @@ Out of scope:
    The title is unique in the spec. It has no backtick, no vertical bar, no `#`
    and no reference.
 4. Write each obligation with `MUST` or `MUST NOT`. Never write `SHALL`,
-   "should" or "may". Write "can" for a permission.
+   "should" or "may". Write "can" for a permission. Write a prohibition as "The
+   tab MUST NOT show it". Do not write "No tab MUST show it", which can mean that
+   nothing obliges the tab.
 5. Keep each name and value of a contract exactly:
    - a route, a field, a type of the API and an event
    - a configuration key, a flag and a status code
@@ -168,8 +170,12 @@ document" shows step 3.
    the key `Acceptance criteria, text <n>` in the rule map.
 5. Where a requirement has no criterion, take the scenario from the rule itself.
    Do not invent a value or a result.
-6. Name the case in the title. "A stale base" is correct. "Test 2" is not.
-7. Write facts in a scenario, in the present tense. `MUST` is not necessary there.
+6. Give in the `WHEN` each condition that the result needs. Include the
+   conditions that the rule itself has, such as "a task with `Host: local`". Ask
+   if a different rule can give a different result for the same `WHEN`. If it can,
+   add the condition.
+7. Name the case in the title. "A stale base" is correct. "Test 2" is not.
+8. Write facts in a scenario, in the present tense. `MUST` is not necessary there.
 
 Where a rule and its test do not agree, keep the rule. Report the difference in
 your task report.
@@ -225,7 +231,12 @@ The map and the marked form use the same key.
 | Its number is in the spec one time | The number, with its letter | `12`, `7b` |
 | Its number is in the spec more than one time | The nearest heading, a comma and the number | `Running a goal, 3` |
 | Its number is more than one time below one heading | The same, with its place | `Behavior, 17 (first)`, `Behavior, 17 (second)` |
+| One text has a range of numbers, "19 to 22." | One key for each number of the range | `19`, `20`, `21`, `22` |
 | A text with no number that states behavior | The nearest heading, `text`, and its place below that heading | `HTTP, text 2` |
+
+The number of a rule can have spaces before it. A number in a list inside a rule
+is not a rule. A range is never a key, so a reference to rule 20 finds the row
+of `20`.
 
 A list, a table, a code block or a paragraph is one text. Count from 1 below each
 heading, and count only a text that states behavior. The paragraphs and the
@@ -244,14 +255,51 @@ order of the old spec.
 | --- | --- |
 | `12` | The title of its requirement, exactly. |
 | A rule with more than one requirement | Each title, with `<br>` between them. The main title is first. |
-| A rule that says "Removed" | `None: removed` |
-| A rule that only points to a different spec | `None: see` and the capability name |
+| A range of numbers with one text | One row for each number, each with the same value. |
+| A rule that only points to a rule of the same spec | `None: see` and the requirement title in double quotes |
+| A rule that only points to a different spec | `None: see` and the capability name in backticks |
+| A rule that is gone and states no current behavior | `None: removed` |
 
 A rule with `None` has no requirement. A number that the old spec does not use
 has no row. Each requirement of the new spec is in one row or more.
 
-A reference to a rule with many titles becomes the main title. Use a different
-title only where the sentence means that behavior.
+### A rule that says "Removed" or "Ended"
+
+The label does not decide. Read the text after it, and use the first line of this
+table that is true:
+
+| The text | What you write |
+| --- | --- |
+| It says what the program does, shows or does not have now | A requirement. Write an absence with `MUST NOT`. |
+| It only says that other rules hold the behavior now | `None: see` and the title of that rule. For a range of rules, use the first one. |
+| It only says that the rule or its number is gone | `None: removed` |
+
+A rule can have a sentence of each kind. One sentence about the program now is
+sufficient for a requirement. These are all the
+rules that start with one of the two labels:
+
+| Spec | Rule | What you write |
+| --- | --- | --- |
+| 008 | 19 to 22 | Four rows: `None: see` the title of rule 39 |
+| 008 | 28 to 35 | Eight rows: `None: see` the title of rule 43 |
+| 008 | 37 | `None: see` the title of rule 48 |
+| 008 | 64 | A requirement: the console has no sidebar, and where its facts are |
+| 013 | 10, 11 | A requirement each: the MCP does not have the tool |
+| 014 | 10 | A requirement: the CLI does not have `task messages` |
+| 015 | 107 | A requirement: no `Open` and no full view, and how a step shows its text |
+| 015 | 107a | A requirement: the console has no drawer of a step |
+| 015 | 128 | `None: removed` |
+| 037 | 108 | A requirement: the agents store and relay no message |
+
+### What a reference to a rule becomes
+
+A later task reads the row of the key:
+
+- One title: the capability name and that title.
+- Many titles: the main title. Use a different title only where the sentence
+  means that behavior.
+- `None: see`: the title or the capability that the row names.
+- `None: removed`: no reference. The task changes the sentence to say no rule.
 
 ## Language
 
@@ -279,4 +327,5 @@ diff <(sed -n 's/^### Requirement: //p' "openspec/specs/$c/spec.md" | sort) \
     "openspec/migration/rules/$c.md" | grep -v '^None: ' | sort -u)
 ```
 
-Then count the old rules and the rows of the map. The two numbers are equal.
+Then count the old rules and the rows of the map. The two numbers are equal. A
+range counts as one rule for each of its numbers.

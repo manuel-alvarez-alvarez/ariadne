@@ -432,6 +432,78 @@ case "$test_case" in
         fi
         grep -F 'FAILED: scripts/openspec.sh validate --all --strict' "$TEST_ROOT/output"
         ;;
+    openspec-rename)
+        # A spec that leaves openspec/ changes it, also where Git reports only
+        # the new path of a rename.
+        setup_repo
+        printf 'schema: spec-driven\n' > "$TEST_ROOT/repo/openspec/config.yaml"
+        git -C "$TEST_ROOT/repo" add -A
+        git -C "$TEST_ROOT/repo" commit -q -m "docs(specs): add the config"
+        base="$(git -C "$TEST_ROOT/repo" rev-parse HEAD)"
+        git -C "$TEST_ROOT/repo" update-ref refs/remotes/origin/main HEAD
+        git -C "$TEST_ROOT/repo" config diff.renames true
+        git -C "$TEST_ROOT/repo" mv openspec/specs/seeded.md docs/moved.md
+        rm -f "$TEST_ROOT/commands"
+        "$TEST_ROOT/repo/.githooks/pre-push" < /dev/null > "$TEST_ROOT/output" 2>&1
+        assert_push_commands 'openspec.sh validate --all --strict'
+        git -C "$TEST_ROOT/repo" commit -q -m "docs(specs): move a spec"
+        head="$(git -C "$TEST_ROOT/repo" rev-parse HEAD)"
+        rm -f "$TEST_ROOT/commands"
+        printf 'refs/heads/topic %s refs/heads/topic %s\n' "$head" "$base" \
+            | "$TEST_ROOT/repo/.githooks/pre-push" origin > "$TEST_ROOT/output" 2>&1
+        assert_push_commands 'openspec.sh validate --all --strict'
+        ;;
+    openspec-outgoing)
+        # The validator reads the commit that the push sends, and not the
+        # files of the worktree. This stand-in refuses a spec with `invalid`.
+        setup_repo
+        repo="$TEST_ROOT/repo"
+        spec=openspec/specs/seeded.md
+        cat > "$repo/scripts/openspec.sh" <<'EOF'
+#!/usr/bin/env bash
+cd "$(dirname "$0")/.." || exit 1
+! grep -q invalid openspec/specs/seeded.md
+EOF
+        git -C "$repo" commit -q -am "test: refuse an invalid spec"
+        base="$(git -C "$repo" rev-parse HEAD)"
+        printf 'valid\n' >> "$repo/$spec"
+        git -C "$repo" commit -q -am "docs(specs): add a valid line"
+        valid="$(git -C "$repo" rev-parse HEAD)"
+        git -C "$repo" checkout -q -b other "$base"
+        printf 'invalid\n' >> "$repo/$spec"
+        git -C "$repo" commit -q -am "docs(specs): add an invalid line"
+        invalid="$(git -C "$repo" rev-parse HEAD)"
+        git -C "$repo" checkout -q -b empty "$base"
+        git -C "$repo" rm -q -r openspec
+        git -C "$repo" commit -q -m "docs(specs): remove the tree"
+        empty="$(git -C "$repo" rev-parse HEAD)"
+        push_line() {
+            printf 'refs/heads/%s %s refs/heads/%s %s\n' "$1" "$2" "$1" "$base"
+        }
+        accepts() { "$repo/.githooks/pre-push" origin > "$TEST_ROOT/output" 2>&1; }
+
+        # Another ref is not the checked-out one: its own content decides.
+        git -C "$repo" checkout -q main
+        push_line main-copy "$valid" | accepts
+        if push_line other "$invalid" | accepts; then exit 1; fi
+        grep -F 'FAILED: scripts/openspec.sh validate --all --strict' "$TEST_ROOT/output"
+        # Each ref of one push is checked.
+        if { push_line main-copy "$valid"; push_line other "$invalid"; } | accepts; then exit 1; fi
+        # A commit with no tree cannot be checked.
+        if push_line empty "$empty" | accepts; then exit 1; fi
+        grep -F "Refuse push: commit $empty has no OpenSpec tree to check." "$TEST_ROOT/output"
+        # Uncommitted text neither fails a valid commit nor hides an invalid one.
+        printf 'invalid\n' >> "$repo/$spec"
+        push_line main "$valid" | sed 's#refs/heads/main#refs/heads/topic#g' | accepts
+        git -C "$repo" checkout -q -f other
+        printf 'valid\n' > "$repo/$spec"
+        if push_line other "$invalid" | accepts; then exit 1; fi
+        # A hand run checks the worktree.
+        git -C "$repo" update-ref refs/remotes/origin/main "$base"
+        "$repo/.githooks/pre-push" < /dev/null > "$TEST_ROOT/output" 2>&1
+        printf 'invalid\n' >> "$repo/$spec"
+        if "$repo/.githooks/pre-push" < /dev/null > "$TEST_ROOT/output" 2>&1; then exit 1; fi
+        ;;
     openspec-commit)
         setup_repo
         run_pre_commit_on openspec/specs/seeded.md
