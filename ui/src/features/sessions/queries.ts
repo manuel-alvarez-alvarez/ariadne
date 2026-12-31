@@ -78,31 +78,20 @@ export interface SessionListFilters {
    * further, so the two are never used together.
    */
   live?: boolean
-  /**
-   * Only the sessions the daemon has raised a reason on. Client-side again,
-   * and by {@link sessionAttention} rather than by a rule of its own: the
-   * sessions screen and the attention strip have to agree on which agents are
-   * asking for a person. The request is the same one an unfiltered list makes,
-   * so this costs no round trip of its own.
-   */
+  /** Ask the daemon for only the sessions with an attention reason. */
   attention?: boolean
 }
 
 export function sessionsQueryOptions(
   host: Host,
-  { seat, live, attention, ...query }: SessionListFilters = {},
+  { seat, live, ...query }: SessionListFilters = {},
 ) {
   const narrowed = (session: SessionDto) =>
-    (!seat || session.seat === seat) &&
-    (!live || isLiveStatus(session.status)) &&
-    (!attention || sessionAttention(session) !== null)
+    (!seat || session.seat === seat) && (!live || isLiveStatus(session.status))
   return queryOptions({
     queryKey: qk.sessions.list(host, query),
     queryFn: ({ signal }) => everyAriadneSession(host, query, signal),
-    select:
-      seat || live || attention
-        ? (sessions: SessionRowDto[]) => sessions.filter(narrowed)
-        : undefined,
+    select: seat || live ? (sessions: SessionRowDto[]) => sessions.filter(narrowed) : undefined,
   })
 }
 
@@ -120,7 +109,7 @@ const PAGE_LIMIT = 200
  */
 async function everyAriadneSession(
   host: Host,
-  query: Omit<SessionListFilters, "seat" | "live" | "attention">,
+  query: Omit<SessionListFilters, "seat" | "live">,
   signal: AbortSignal,
 ) {
   const sessions: SessionRowDto[] = []

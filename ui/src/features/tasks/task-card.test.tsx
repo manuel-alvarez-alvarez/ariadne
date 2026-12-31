@@ -295,9 +295,11 @@ it("shows the latest of the task's update and its sessions' activity", () => {
   renderScreen(
     <TaskCard
       host="local"
-      task={aTaskRow({ updated_at: "2026-01-01T00:00:00Z" })}
+      task={{
+        ...aTaskRow({ updated_at: "2026-01-01T00:00:00Z" }),
+        last_activity_at: "2026-02-01T00:00:00Z",
+      }}
       steps={STEPS}
-      lastActivityAt="2026-02-01T00:00:00Z"
     />,
   )
   expect(document.querySelector("time")?.getAttribute("datetime")).toBe("2026-02-01T00:00:00Z")

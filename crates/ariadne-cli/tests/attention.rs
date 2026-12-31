@@ -242,6 +242,8 @@ async fn selecting_only_ids_omits_attention_details_and_keeps_partial_warnings()
         kind: AttentionSubjectKind::Task,
         id: "affected-task".into(),
         label: "Affected task title".into(),
+        task_id: None,
+        goal_id: None,
     }];
     let output = listed(&["--columns", "id"], list).await;
     assert!(output.status.success(), "{:?}", output);
@@ -265,6 +267,8 @@ async fn selected_attention_columns_follow_the_requested_order() {
             kind: AttentionSubjectKind::Task,
             id: label.into(),
             label: label.into(),
+            task_id: None,
+            goal_id: None,
         })
         .collect();
     let output = listed(&["--columns", "task,reason,title,id"], list).await;

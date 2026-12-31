@@ -23,6 +23,7 @@ import {
   type HostRow,
   type TaskRowDto,
   type TaskUsage,
+  taskActivity,
   UNKNOWN_HOST,
 } from "@/api"
 import { HostLabel } from "@/components/host-label"
@@ -48,13 +49,6 @@ import { LEVEL_REM, TreeLines, type TreePlace } from "./tree-lines"
 
 /** Nothing inside the row's link takes a tab stop of its own. */
 const NOT_A_STOP = -1
-
-/** The latest thing that happened to a task: its own change, or a session's activity. */
-export function taskActivity(task: TaskRowDto, lastActivityAt?: string | null): string {
-  return lastActivityAt && Date.parse(lastActivityAt) > Date.parse(task.updated_at)
-    ? lastActivityAt
-    : task.updated_at
-}
 
 /**
  * Whether a row names its host: where the screen shows hosts (desktop-app,
@@ -86,7 +80,6 @@ export function TaskRow({
   task,
   steps,
   attention,
-  lastActivityAt,
   goal,
   inset = false,
   place,
@@ -104,8 +97,6 @@ export function TaskRow({
   steps: readonly TrackStep[]
   /** Why one of this task's sessions wants a person, as on the card. */
   attention?: SessionAttention | null
-  /** The latest session activity of the task, as on the card. */
-  lastActivityAt?: string | null
   /** The goal that the row links to, where no goal line stands over it. */
   goal?: HostRow<GoalDto>
   /** The row stands under a line of its group, so it starts further in. */
@@ -132,7 +123,7 @@ export function TaskRow({
   // `task.host` is the host the task runs on, as the board resolves it from the
   // task's daemon id.
   const displayedHost = task.host || host
-  const activity = taskActivity(task, lastActivityAt)
+  const activity = taskActivity(task)
   const state = cardState(task)
   const wait = waitReason(task)
   const statusMeta = TASK_STATUS_META[task.status]

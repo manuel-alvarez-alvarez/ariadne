@@ -147,8 +147,12 @@ it("shows the same tasks as one flat list under None, in three bands, each by ne
 })
 
 it("sorts by the activity of a task's session where that is newer than the task", async () => {
-  const session = aSession({ task_id: "runs", last_activity_at: at(11) })
-  stubHosts({ local: daemon(TASKS, [session], { complete: true, items: [] }) })
+  const local = daemon(TASKS, [], { complete: true, items: [] })
+  const page = local["/v1/tasks"]
+  page.tasks = page.tasks.map((row) =>
+    row.id === "runs" ? { ...row, last_activity_at: at(11) } : row,
+  )
+  stubHosts({ local })
   kept("None")
   await board({ activeOnly: true })
 

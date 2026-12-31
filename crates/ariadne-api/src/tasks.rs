@@ -390,6 +390,9 @@ pub struct TaskRowDto {
     pub usage: TokenUsageDto,
     pub created_at: String,
     pub updated_at: String,
+    /// The latest RFC 3339 activity of a session of this task, ended sessions included.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_activity_at: Option<String>,
     /// The host the task runs on; absent for `local`.
     #[serde(default = "local_host", skip_serializing_if = "is_local_host")]
     #[schema(example = "worker")]
@@ -502,6 +505,7 @@ impl TaskRowDto {
             stacked_on: task.stacked_on,
             created_at: task.created_at,
             updated_at: task.updated_at,
+            last_activity_at: None,
             host: task.host,
             host_unreachable: task.host_unreachable,
             host_pending: task.host_pending,

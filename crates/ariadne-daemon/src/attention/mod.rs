@@ -14,7 +14,7 @@ pub(crate) mod pull_requests;
 pub(crate) mod questions;
 pub(crate) mod recovery;
 
-use ariadne_api::attention::AttentionListDto;
+use ariadne_api::attention::{AttentionListDto, AttentionSubjectDto, AttentionSubjectKind};
 use ariadne_core::{GoalStatus, Seat, TaskStatus};
 use ariadne_store::{AgentSession, Result, Store, Task};
 
@@ -257,4 +257,19 @@ fn dismissal_covers(dismissed: &str, current: &str) -> bool {
         return false;
     };
     held_cause == cause && members.iter().all(|member| held_members.contains(member))
+}
+
+/// Identify the work for an attention item even when its session has no flag.
+fn session_subject(session: &AgentSession, label: String) -> AttentionSubjectDto {
+    AttentionSubjectDto {
+        kind: AttentionSubjectKind::Session,
+        id: session.id.clone(),
+        label,
+        task_id: session.task_id.clone(),
+        goal_id: session
+            .task_id
+            .is_none()
+            .then(|| session.goal_id.clone())
+            .flatten(),
+    }
 }

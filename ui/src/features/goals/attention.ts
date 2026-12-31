@@ -5,7 +5,7 @@
  * list current. The board's filters narrow its groups, never this list.
  */
 
-import { queryOptions, useQueries } from "@tanstack/react-query"
+import { queryOptions, type UseQueryResult, useQueries } from "@tanstack/react-query"
 import { useCallback, useMemo } from "react"
 
 import {
@@ -250,9 +250,8 @@ function sessionAttentionAt(session: SessionDto): string {
  *
  * The strip answers "what is waiting for me"; this answers the same question
  * where the work itself is, so a blocked task is recognisable in its row
- * without reading the list above it. It reads the shared sessions list, which
- * the SSE dispatcher keeps current, narrowed to the one thing a card can
- * show.
+ * without reading the list above it. The SSE dispatcher keeps the filtered
+ * sessions list current.
  */
 export interface BoardAttention {
   /** Task id → why one of its sessions wants a person. */
@@ -263,8 +262,6 @@ export interface BoardAttention {
    * own; its goal line is the only place it can be seen.
    */
   byGoal: Map<string, SessionAttention>
-  /** Task id → the latest `last_activity_at` of any of its sessions, previous ones included. */
-  lastActivity: Map<string, string>
   /**
    * Task id → every shared-list item that names the task, or one of its
    * sessions, newest first: the blocks drawn below its row.
@@ -281,7 +278,6 @@ export interface BoardAttention {
 export const NO_BOARD_ATTENTION: BoardAttention = {
   byTask: new Map(),
   byGoal: new Map(),
-  lastActivity: new Map(),
   blocksByTask: new Map(),
   blocksByGoal: new Map(),
 }
@@ -291,15 +287,14 @@ export const NO_BOARD_ATTENTION: BoardAttention = {
  * their own daemon, so every host is indexed apart.
  */
 export function useBoardAttention(hosts: readonly Host[]): Map<Host, BoardAttention> {
-  const sessionResults = useQueries({
-    queries: hosts.map((host) => sessionsQueryOptions(host)),
+  const sessions = useQueries({
+    queries: hosts.map((host) => sessionsQueryOptions(host, { attention: true })),
+    combine: queryData,
   })
-  const listResults = useAttentionLists(hosts)
-  const sessions = sessionResults.map((result) => result.data)
-  const lists = listResults.map((result) => result.data)
-  // The hosts come and go, so the memo keys on when each read last landed.
-  const stamp = [...sessionResults, ...listResults].map((result) => result.dataUpdatedAt).join()
-  // biome-ignore lint/correctness/useExhaustiveDependencies: `stamp` stands for the reads
+  const lists = useQueries({
+    queries: hosts.map((host) => attentionListQueryOptions(host)),
+    combine: queryData,
+  })
   return useMemo(
     () =>
       new Map(
@@ -308,8 +303,12 @@ export function useBoardAttention(hosts: readonly Host[]): Map<Host, BoardAttent
           collectBoardAttention(host, sessions[index], lists[index]),
         ]),
       ),
-    [hosts, stamp],
+    [hosts, sessions, lists],
   )
+}
+
+function queryData<T>(results: UseQueryResult<T>[]): (T | undefined)[] {
+  return results.map(({ data }) => data)
 }
 
 /**
@@ -327,20 +326,15 @@ function collectBoardAttention(
 ): BoardAttention {
   const byTask = new Map<string, Flagged>()
   const byGoal = new Map<string, Flagged>()
-  const lastActivity = new Map<string, string>()
 
-  for (const session of sessions ?? []) {
-    const active = session.last_activity_at
-    if (session.task_id && active) {
-      const seen = lastActivity.get(session.task_id)
-      if (!seen || latest(seen, active) === active) lastActivity.set(session.task_id, active)
+  const affected = new Set<string>()
+  for (const item of attention?.items ?? []) {
+    for (const subject of item.affected) {
+      if (subject.kind === "session") affected.add(subject.id)
     }
-    if (
-      !attention?.items.some((item) =>
-        item.affected.some((subject) => subject.kind === "session" && subject.id === session.id),
-      )
-    )
-      continue
+  }
+  for (const session of sessions ?? []) {
+    if (!affected.has(session.id)) continue
     const reason = sessionAttention(session)
     if (!reason) continue
     const at = sessionAttentionAt(session)
@@ -356,7 +350,6 @@ function collectBoardAttention(
   return {
     byTask: reasons(byTask),
     byGoal: reasons(byGoal),
-    lastActivity,
     ...collectBlocks(host, sessions ?? [], attention),
   }
 }
@@ -364,8 +357,8 @@ function collectBoardAttention(
 /**
  * The shared list's items, indexed by the task row or the goal line each one
  * is drawn below. An item names a task through an `affected` entry of kind
- * `task`, or of kind `session` through the sessions list: a session with a
- * task is that task's, one without is its goal's. An item that names the same
+ * `task` or through a session subject's work IDs. Older daemons can still
+ * identify the work through a flagged session's row. An item that names the same
  * task twice is one block there, and one that names many tasks is a block
  * below each. The list is the only source, also while its read is incomplete.
  */
@@ -385,8 +378,10 @@ function collectBlocks(
       else if (subject.kind === "goal") goals.add(subject.id)
       else if (subject.kind === "session") {
         const session = bySession.get(subject.id)
-        if (session?.task_id) tasks.add(session.task_id)
-        else if (session?.goal_id) goals.add(session.goal_id)
+        const taskId = subject.task_id ?? session?.task_id
+        const goalId = subject.goal_id ?? session?.goal_id
+        if (taskId) tasks.add(taskId)
+        else if (goalId) goals.add(goalId)
       }
     }
     for (const [index, ids] of [
@@ -396,11 +391,6 @@ function collectBlocks(
       for (const id of ids) index.set(id, [...(index.get(id) ?? []), item])
   }
   return { blocksByTask, blocksByGoal }
-}
-
-/** The later of two RFC 3339 stamps, compared as instants. */
-function latest(a: string, b: string): string {
-  return Date.parse(b) > Date.parse(a) ? b : a
 }
 
 /** One flagged session, while the newest of them is still being picked. */

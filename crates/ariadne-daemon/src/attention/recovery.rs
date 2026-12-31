@@ -161,6 +161,8 @@ async fn orchestrator_given_up_items(store: &Store) -> Result<Vec<AttentionItemD
                 kind: AttentionSubjectKind::Goal,
                 id: goal.id.clone(),
                 label: goal.title.clone(),
+                task_id: None,
+                goal_id: None,
             }],
             target: AttentionTarget::Goal {
                 goal_id: goal.id.clone(),
@@ -231,6 +233,8 @@ async fn pull_request_given_up_items(store: &Store) -> Result<Vec<AttentionItemD
                     kind: AttentionSubjectKind::Repository,
                     id: pull.repository_id.clone(),
                     label: format!("pull request #{}", pull.number),
+                    task_id: None,
+                    goal_id: None,
                 }],
                 target: AttentionTarget::PullRequest {
                     pull_request_id: pull.id.clone(),
@@ -286,11 +290,7 @@ async fn quota_items(store: &Store, launcher: &Launcher) -> Result<Vec<Attention
         if since < group.since {
             group.since = since;
         }
-        group.affected.push(AttentionSubjectDto {
-            kind: AttentionSubjectKind::Session,
-            id: session.id.clone(),
-            label,
-        });
+        group.affected.push(super::session_subject(&session, label));
     }
     Ok(groups
         .into_iter()
@@ -390,6 +390,8 @@ async fn failed_task_items(store: &Store) -> Result<Vec<AttentionItemDto>> {
             kind: AttentionSubjectKind::Task,
             id: task.id.clone(),
             label: task.title.clone(),
+            task_id: None,
+            goal_id: None,
         };
         if reason.as_deref() == Some(DESCRIPTOR_LIMIT_REASON) {
             descriptor_since = Some(match descriptor_since {
@@ -535,6 +537,8 @@ async fn configuration_items(store: &Store) -> Result<Vec<AttentionItemDto>> {
             kind: AttentionSubjectKind::Repository,
             id: repository.id.clone(),
             label: format!("{}/{}", forge.owner, forge.name),
+            task_id: None,
+            goal_id: None,
         });
     }
     Ok(groups
@@ -595,6 +599,8 @@ async fn access_items(store: &Store) -> Result<Vec<AttentionItemDto>> {
             kind: AttentionSubjectKind::Repository,
             id: repository.id.clone(),
             label: format!("{}/{}", forge.owner, forge.name),
+            task_id: None,
+            goal_id: None,
         });
     }
     Ok(groups

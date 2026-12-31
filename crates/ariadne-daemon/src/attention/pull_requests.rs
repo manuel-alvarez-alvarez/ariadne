@@ -149,6 +149,8 @@ fn subject(pull: &PullRequest, repo: &str) -> AttentionSubjectDto {
         kind: AttentionSubjectKind::PullRequest,
         id: pull.id.clone(),
         label: label(pull, repo),
+        task_id: None,
+        goal_id: None,
     }
 }
 

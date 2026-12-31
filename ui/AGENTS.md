@@ -424,6 +424,7 @@ the host first; below, the host is left out of each key for brevity:
 ["tasks",        "detail", id, "transitions" | "diff" | "tree" | "file" | "explanation"]
 ["tasks",        "detail", id, "diff" | "file", { path }]
 ["tasks",        "detail", id, "diff", "stat"]  (the counts of each changed file)
+["tasks",        "detail", id, "farActivity"]  (activity from relayed worker session events)
 ["sessions",     "list", filters]   ["sessions", "detail", id]
 ["sessions",     "list", filters, "pages"]  (the pages of a list that the daemon filters)
 ["sessions",     "detail", id, "questions"]
@@ -488,7 +489,8 @@ pages: the cursor stays out of the key, because the pages of one filter are the
 pages of one infinite query.
 
 A sessions list has two forms. `qk.sessions.list` (`sessionsQueryOptions`) holds
-every session as one array: the panels and the board read it.
+all rows of its request as one array. The board and goal panel use
+`attention=true` for their badges. The session panels also use this form.
 `qk.sessions.pages` holds pages of 50, and each filter of its key
 (`SessionPageFilters`) goes to `GET /v1/sessions`. Read it with `useSessionPages`
 (`features/sessions/queries.ts`), which merges the hosts in one order and gives
@@ -604,7 +606,9 @@ on the row itself, or the title of a session, so `patchSessionLists` (newest act
 list it belongs in, and take it out of each list whose filter it left.
 `patchTaskLists` writes the short row (`taskRow`) on the loaded page that the
 task's id belongs to (`patchTaskPages` in `src/api/task-rows.ts`), and leaves a
-task of a page that is not loaded to that page.
+task of a page that is not loaded to that page. Session events also advance the
+activity of loaded task rows. The client keeps a far task's relayed stamp for
+the lifetime of its cache because the source daemon cannot supply it on a read.
 
 `patchSessionLists` follows these rules (`desktop-app`, "Session event in the
 cached sessions lists" and the requirements after it):
@@ -646,8 +650,8 @@ cached sessions lists" and the requirements after it):
 | `task_branch_updated` | invalidate `tasks.diff`, `tasks.tree` and `tasks.file` for the task — a commit in the author's worktree, with nothing about the task row itself changed |
 | `explanation_updated` | write the explanation into `tasks.explanation` or `pullRequests.explanation` of its subject; a read under way is started again instead |
 | `message_sent` | nothing: no view reads a message |
-| `session_created` | patch `sessions.detail`, patch the row into every cached `sessions.lists` entry it belongs in, arrays and pages (one whose read is under way takes it after the read); a session carrying a `pull_request_id` also invalidates that request's `pullRequests.detail` and `pullRequests.lists`, but no answered tree, stat, diff or file |
-| `session_updated` | patch `sessions.detail` and the cached `sessions.lists` the same way, invalidate `attention.lists`; a session carrying a `pull_request_id` also invalidates that request's `pullRequests.detail` and `pullRequests.lists`, but no answered tree, stat, diff or file |
+| `session_created` | patch `sessions.detail` and every cached `sessions.lists` entry the row belongs in. A read under way takes the patch when it ends. Advance the task's activity in loaded task pages and keep its relayed stamp in `tasks.farActivity` when it runs on a worker. A session carrying a `pull_request_id` also invalidates that request's `pullRequests.detail` and `pullRequests.lists`, excluding answered trees, stats, diffs and files. |
+| `session_updated` | patch session and task rows as on `session_created` and invalidate `attention.lists`. Invalidate the same pull request keys. For a relayed worker session, also invalidate the `agentEvents` list of that session. |
 | `agent_event` | invalidate `agentEvents.lists` |
 | `skill_created`, `skill_updated` | patch `skills.detail`, invalidate `skills.lists` |
 | `skill_deleted` | remove `skills.detail`, invalidate `skills.lists` |

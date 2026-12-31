@@ -4466,6 +4466,8 @@ export interface components {
         AttentionReason: "waiting_permission" | "waiting_input" | "waiting_user" | "agent_error" | "disconnected" | "stalled" | "exhausted";
         /** @description One entity an item's blocker affects. */
         AttentionSubjectDto: {
+            /** @description The goal of a session subject that works on no task. */
+            goal_id?: string | null;
             id: string;
             kind: components["schemas"]["AttentionSubjectKind"];
             /**
@@ -4473,6 +4475,8 @@ export interface components {
              *     a task's title, a session's model.
              */
             label: string;
+            /** @description The task a session subject works on. */
+            task_id?: string | null;
         };
         /**
          * @description What an item is about: an entity whose work the blocker touches.
@@ -7867,6 +7871,8 @@ export interface components {
             /** @description The source progress is stale after a loss of the host. */
             host_unreachable?: boolean;
             id: string;
+            /** @description The latest RFC 3339 activity of a session of this task, ended sessions included. */
+            last_activity_at?: string | null;
             operation?: components["schemas"]["PrOperation"] | null;
             /** @description The pull or merge request of the task (`TaskDto.pr_url`). */
             pr_url?: string | null;

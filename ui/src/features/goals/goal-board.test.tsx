@@ -46,7 +46,7 @@ const EMPTY_DAEMON = {
 
 /** The daemon of one host: these tasks, sessions and attention items, nothing else. */
 function stubDaemon(
-  tasks: TaskDto[],
+  tasks: (TaskDto & { last_activity_at?: string })[],
   sessions: SessionDto[] = [],
   attention: AttentionListDto = { items: [], complete: true },
 ) {
@@ -54,7 +54,18 @@ function stubDaemon(
     const url = new URL(
       typeof input === "string" ? input : input instanceof URL ? input : input.url,
     )
-    if (url.pathname === "/v1/tasks") return Promise.resolve(jsonResponse(aTaskPage(tasks)))
+    if (url.pathname === "/v1/tasks") {
+      const page = aTaskPage(tasks)
+      return Promise.resolve(
+        jsonResponse({
+          ...page,
+          tasks: page.tasks.map((row) => ({
+            ...row,
+            last_activity_at: tasks.find(({ id }) => id === row.id)?.last_activity_at,
+          })),
+        }),
+      )
+    }
     const whole = tasks.find((task) => url.pathname === `/v1/tasks/${task.id}`)
     if (whole) return Promise.resolve(jsonResponse(whole))
     if (url.pathname === "/v1/remote-tasks/protocol")
@@ -446,13 +457,13 @@ it("shows the last activity as a short age, and the request as a link that opens
   const goal = aGoal({ title: GOAL_TITLE })
   const url = "https://github.com/acme/app/pull/712"
   const minutes = (ago: number) => new Date(Date.now() - ago * 60_000 - 5000).toISOString()
-  stubDaemon(
-    [
-      aTask({ id: "t1", goal_id: goal.id, title: "Moved", updated_at: minutes(12), pr_url: url }),
-      aTask({ id: "t2", goal_id: goal.id, title: "Worked on", updated_at: minutes(12) }),
-    ],
-    [aSession({ task_id: "t2", last_activity_at: minutes(5) })],
-  )
+  stubDaemon([
+    aTask({ id: "t1", goal_id: goal.id, title: "Moved", updated_at: minutes(12), pr_url: url }),
+    {
+      ...aTask({ id: "t2", goal_id: goal.id, title: "Worked on", updated_at: minutes(12) }),
+      last_activity_at: minutes(5),
+    },
+  ])
   board([goal])
 
   const row = await rowOf("Moved")
@@ -463,6 +474,150 @@ it("shows the last activity as a short age, and the request as a link that opens
   expect(link?.textContent).toBe("#712")
   expect(link?.getAttribute("href")).toBe(url)
   expect(cell(await rowOf("Worked on"), "pr")).toBeUndefined()
+})
+
+it("moves a far task's activity from an event without reading tasks or sessions again", async () => {
+  const goal = aGoal({ title: GOAL_TITLE })
+  const minutes = (ago: number) => new Date(Date.now() - ago * 60_000 - 5000).toISOString()
+  const task = aTask({
+    id: "t1",
+    goal_id: goal.id,
+    title: "Far work",
+    host: "box",
+    updated_at: minutes(12),
+  })
+  stubDaemon([task])
+  const { queryClient } = board([goal])
+
+  const row = await rowOf("Far work")
+  expect(cell(row, "updated")).toBe("12m")
+  const listRequests = () =>
+    daemonFetch.mock.calls
+      .map(([input]) => new URL(input instanceof Request ? input.url : input))
+      .filter(({ pathname }) => pathname === "/v1/tasks" || pathname === "/v1/sessions")
+  await waitFor(() =>
+    expect(listRequests().some(({ pathname }) => pathname === "/v1/sessions")).toBe(true),
+  )
+  const before = listRequests().length
+
+  act(() =>
+    dispatchDomainEvent(queryClient, "local", {
+      event: "session_updated",
+      data: aSession({
+        id: "far~t1~s1",
+        task_id: task.id,
+        host: "box",
+        goal_id: goal.id,
+        last_activity_at: minutes(3),
+      }),
+    }),
+  )
+  await waitFor(() => expect(cell(row, "updated")).toBe("3m"))
+  act(() =>
+    dispatchDomainEvent(queryClient, "local", {
+      event: "task_updated",
+      data: { task: { ...task, updated_at: minutes(8) } },
+    }),
+  )
+  expect(cell(row, "updated")).toBe("3m")
+  expect(listRequests()).toHaveLength(before)
+  for (const url of listRequests().filter(({ pathname }) => pathname === "/v1/sessions")) {
+    expect(url.searchParams.get("attention")).toBe("true")
+  }
+})
+
+it("keeps task and goal attention current across filtered pages and session events", async () => {
+  const goal = aGoal({ title: GOAL_TITLE, status: "active" })
+  const task = aTask({ id: "t1", goal_id: goal.id, title: "Work" })
+  const waiting = aSession({
+    id: "waiting",
+    task_id: task.id,
+    goal_id: goal.id,
+    attention_reason: "waiting_user",
+  })
+  const orchestrator = aSession({
+    id: "orch",
+    goal_id: goal.id,
+    task_id: null,
+    attention_reason: "waiting_permission",
+  })
+  const item = (session: SessionDto, summary: string) => ({
+    id: session.id,
+    occurrence: "one",
+    producer: "agent_request" as const,
+    reason: "unknown" as const,
+    summary,
+    required_action: "Open the session.",
+    since: "2026-03-01T10:00:00Z",
+    affected: [
+      {
+        kind: "session" as const,
+        id: session.id,
+        label: session.id,
+        task_id: session.task_id,
+        goal_id: session.task_id ? null : session.goal_id,
+      },
+    ],
+    target: { kind: "console" as const, session_id: session.id },
+  })
+  const question = item(aSession({ id: "question", task_id: task.id }), "Answer the question")
+  const goalItem = item(orchestrator, "Approve the orchestrator")
+  const taskItem = item(waiting, "Answer the task")
+  const attention: AttentionListDto = {
+    items: [question, goalItem, taskItem],
+    complete: true,
+  }
+  stubDaemon([task], [], attention)
+  const fallback = daemonFetch.getMockImplementation()
+  daemonFetch.mockImplementation(async (input, init) => {
+    const url = new URL(input instanceof Request ? input.url : input)
+    if (url.pathname !== "/v1/sessions") return fallback?.(input, init) ?? jsonResponse([])
+    expect(url.searchParams.get("attention")).toBe("true")
+    return url.searchParams.get("cursor") === "next"
+      ? jsonResponse(aSessionPage([orchestrator]))
+      : jsonResponse({ ...aSessionPage([waiting]), next_cursor: "next" })
+  })
+  const { queryClient } = board([goal])
+
+  const row = await rowOf("Work")
+  const line = (await screen.findByRole("link", { name: GOAL_TITLE })).closest(
+    "[data-goal-line]",
+  ) as HTMLElement
+  await within(line).findByText("Waiting for permission")
+  const blocks = row.nextElementSibling as HTMLElement
+  await within(blocks).findByText("Answer the question")
+  expect(within(row).queryByText("Waiting for you")).toBeNull()
+
+  act(() =>
+    dispatchDomainEvent(queryClient, "local", {
+      event: "session_updated",
+      data: { ...waiting, attention_reason: "waiting_permission" },
+    }),
+  )
+  await within(row).findByText("Waiting for permission")
+  await within(blocks).findByText("Answer the task")
+
+  attention.items = [question]
+  for (const session of [waiting, orchestrator]) {
+    act(() =>
+      dispatchDomainEvent(queryClient, "local", {
+        event: "session_updated",
+        data: { ...session, attention_reason: null },
+      }),
+    )
+  }
+  await waitFor(() => {
+    expect(screen.queryByText("Waiting for permission")).toBeNull()
+    expect(screen.queryByText("Answer the task")).toBeNull()
+    expect(screen.queryByText("Approve the orchestrator")).toBeNull()
+  })
+  expect(within(blocks).getByText("Answer the question")).toBeTruthy()
+  expect(
+    daemonFetch.mock.calls.filter(
+      ([input]) =>
+        new URL(input instanceof Request ? input.url : input).pathname === "/v1/sessions",
+    ),
+  ).toHaveLength(2)
 })
 
 it("shows the daemon's own tokens and cost of a goal on its line, and adds up none", async () => {

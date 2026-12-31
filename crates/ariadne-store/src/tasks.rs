@@ -870,6 +870,29 @@ impl Store {
         .await?)
     }
 
+    /// Latest recorded session activity for the task IDs on a list page.
+    /// Use the task ID index for each lookup and order by the normalized instant.
+    pub async fn task_session_activity(&self, tasks: &[Task]) -> Result<HashMap<String, String>> {
+        if tasks.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let rows: Vec<(String, Option<String>)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+            "SELECT page.value, (
+                 SELECT last_activity_at FROM agent_sessions
+                 WHERE task_id = page.value AND last_activity_at IS NOT NULL AND activity_key <> ''
+                 ORDER BY activity_key DESC LIMIT 1
+             )
+             FROM ({IDS}) page"
+        )))
+        .bind(ids_json(tasks.iter().map(|task| task.id.as_str())))
+        .fetch_all(self.r())
+        .await?;
+        Ok(rows
+            .into_iter()
+            .filter_map(|(id, at)| Some((id, at?)))
+            .collect())
+    }
+
     pub async fn list_tasks(&self, filter: TaskFilter) -> Result<Vec<Task>> {
         Filtered::new("task_index")
             .maybe(" AND goal_id = ?", filter.goal_id)

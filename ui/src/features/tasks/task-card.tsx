@@ -41,7 +41,7 @@ import { GitPullRequestIcon } from "lucide-react"
 import { type ReactNode, useId } from "react"
 import { Link } from "react-router-dom"
 
-import type { Host, TaskDto, TaskRowDto, TokenUsage } from "@/api"
+import { type Host, type TaskDto, type TaskRowDto, type TokenUsage, taskActivity } from "@/api"
 import { HostLabel } from "@/components/host-label"
 import { PrLink, pullRequestNumber, pullRequestText } from "@/components/pr-link"
 import { StatusBadge } from "@/components/status-badge"
@@ -143,7 +143,6 @@ export function TaskCard({
   task,
   steps,
   attention,
-  lastActivityAt,
 }: {
   /** The host the task runs on, which its panel link carries. */
   host: Host
@@ -156,12 +155,6 @@ export function TaskCard({
    * (`useBoardAttention`) rather than fetched per card.
    */
   attention?: SessionAttention | null
-  /**
-   * The latest `last_activity_at` among the task's sessions, previous ones
-   * included (`useBoardAttention().lastActivity`); the card shows it only
-   * when it is later than the task's own `updated_at`.
-   */
-  lastActivityAt?: string | null
 }) {
   const { look, ...looked } = useLookedAtTask(host, task.id)
   const { host: executionHost, isPending: executionPending } = useSourceHost(
@@ -170,10 +163,7 @@ export function TaskCard({
   const displayedHost = task.execution_context
     ? (executionHost ?? "Unconfigured worker")
     : task.host
-  const activity =
-    lastActivityAt && Date.parse(lastActivityAt) > Date.parse(task.updated_at)
-      ? lastActivityAt
-      : task.updated_at
+  const activity = taskActivity(task)
   const state = cardState(task)
   const wait = waitReason(task)
   const terminal = task.status === "cancelled"
