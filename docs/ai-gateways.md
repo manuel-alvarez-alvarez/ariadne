@@ -40,7 +40,7 @@ ariadne ai-gateway default --clear
 ```
 
 Ariadne accepts a model that the named gateway lists as a decision model.
-The models table marks the default. Removing the gateway keeps the selection
+The desktop app marks the default. Removing the gateway keeps the selection
 until you clear it or choose another model. The [AI permission
 mode](permissions.md#the-ai-permission-model) asks this model, unless you give
 it a gateway and a model of its own.
@@ -100,9 +100,16 @@ ariadne ai-gateway rm office
 ## In the desktop app
 
 Open **AI Gateways** in the sidebar. The screen shows one section for each
-gateway. The header of a section shows the name, the base URL, **Key set** or
-**No key**, the number of models and the number of coding models. The models are
-in a table under the header.
+gateway. The header of a section shows the name, the base URL and these pills:
+
+- **Key**: **Set** or **None**.
+- **Models**: the number of models.
+- **Coding**: the number of coding models.
+- **Default**: the default decision model. Only the gateway that holds it has
+  this pill.
+
+The models are in a table under the header. A narrow window stacks each row of
+the table, with a word before each value.
 
 - **Add gateway** asks for a name, a base URL and an optional API key.
 - Click the chevron in a header to fold or open the section.
@@ -110,15 +117,21 @@ in a table under the header.
   the stored key, or select **Clear key** to remove it.
 - **Remove**, in the **⋮** menu of the header, removes a gateway after you
   confirm.
-- The models table shows the ID, the type, the context window and the owner. Each
-  decision model has a **decision** badge.
-- When a gateway does not answer, its header shows **Not answering**. The section
+- The models table shows the ID, the type, the context window, the owner and the
+  Ariadne use of each model.
+- The type reads **Decision** for a decision model and **Chat** for a chat
+  model. A chat model has the type `llm` or `vlm`, or no type. Point at
+  **Chat** to see the type that the gateway gives. Another model shows its type.
+- The Ariadne use reads **Coding** or **Not used** for a chat model. It reads
+  **Default** or **Not default** for a decision model. Another model shows
+  **—**.
+- When a gateway does not answer, **Models** reads **Not answering**. The section
   shows the reason. Click **Retry** to read the models again.
-- Select **Set as default** in the **⋮** menu of a decision model. The selected
-  model shows a **default** badge, and its menu has **Clear default**.
-- Select **Use for coding** in the **⋮** menu of a chat model to add it to the coding models. A
-  chat model has the type `llm` or `vlm`, or no type. The model shows a
-  **coding** badge. Select **Remove from coding** to remove it.
+- Select **Set as default** in the **⋮** menu of a decision model. The model
+  then reads **Default**, and its menu has **Clear default**.
+- Select **Use for coding** in the **⋮** menu of a chat model to add it to the
+  coding models. The model then reads **Coding**. Select **Remove from coding**
+  to remove it.
 - Select a model to open its details in a side panel. The panel shows every
   field that the gateway gives for the model, and whether it is a coding model.
 

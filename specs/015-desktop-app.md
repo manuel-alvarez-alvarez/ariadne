@@ -3825,11 +3825,12 @@ content blocks that are not text.
 134. The AI Gateways models table reads the default decision model from
      `local` when the screen opens (042, rule 28). Each row opens its detail
      by pointer, Enter, Space or its first menu item, **Open**. Once the
-     selection loads, a decision model offers **Set as default**. The row
-     matching both selection fields shows a `default` badge and **Clear
-     default**, even if its model type changes. The default actions
-     write the pair or two nulls to `local`. The desktop updates the selection
-     on `decision_model_updated` (042, rule 30).
+     selection loads, a decision model offers **Set as default** and reads
+     **Not default** (042, rule 25). The row matching both selection fields
+     reads **Default** and offers **Clear default**, even if its model type
+     changes. The header of its gateway has the **Default** pill (042, rule
+     23). The default actions write the pair or two nulls to `local`. The
+     desktop updates the selection on `decision_model_updated` (042, rule 30).
 134a. The same table, by its row menu, selects the coding models of a gateway (042, rules 25a
       and 25b).
 135. A finished compaction with a summary opens it from its line. The line
@@ -3891,18 +3892,19 @@ content blocks that are not text.
       menu offers **Create goal**, which opens the New dialog on the issue (rule 148). Rows already
       shown keep their open menu or dialog opener when another host's read
       completes.
-    - Hosts and gateway models scroll sideways with the menu
-      pinned at the right edge. A Hosts menu offers Update, Reconnect, Sync
+    - Hosts scroll sideways with the menu pinned at the right edge. A Hosts
+      menu offers Update, Reconnect, Sync
       now, View logs, Edit and Remove where applicable. Saved setups and
       updates offer their Continue action and, for a stopped setup, Discard
-      setup. The table of a gateway's models is in the section of the gateway
-      (042, rule 23), which draws the border. When the first read
+      setup. When the first read
       of the hosts fails, the Hosts table says "Could not load the hosts" with
       the reason and a Retry, and keeps the row of `local` and the saved
       setups. Rows that mount do not read the hosts again after that failure.
       When a later read fails, it shows the refresh warning of rule 20.
     - The Repositories table folds in the same way (rule 67a). Its menus offer
       Edit and Remove.
+    - The models table of a gateway folds in the same way (042, rule 25c). It
+      is in the section of the gateway (042, rule 23), which draws the border.
     - Learned permissions and agent models also scroll sideways
       with their menus pinned. Learned
       permission menus offer Open and Remove. A pointer click, Enter or Space
@@ -4448,7 +4450,7 @@ content blocks that are not text.
   `ui/src/features/permissions/learned-tab.test.tsx::opens a learned permission from the first item of its row menu`,
   `ui/src/features/repositories/repositories-page.test.tsx::opens the edit dialog on the repository of the row it was clicked in`,
   `ui/src/features/repositories/repositories-table.browser.test.tsx::folds each repository row at the narrowest window, in the light theme, with a word before each pill and nothing scrolled or cut`,
-  `ui/src/features/ai-gateways/ai-gateways-page.browser.test.tsx::pins the menu of a model while the models of its gateway scroll in their section`,
+  `ui/src/features/ai-gateways/ai-gateways-page.browser.test.tsx::folds each model row at %s pixels in the %s theme, with a word before each pill and nothing scrolled or cut`,
   `ui/src/features/forge/forge-tables.browser.test.tsx::draws both tables in one type scale, one inset and one title style`,
   `::folds each request row at the narrowest Forge width, in the light theme, with nothing scrolled or cut`,
   `::folds each issue row at the narrowest Forge width, in the light theme, with nothing scrolled or cut`,
@@ -4480,7 +4482,9 @@ content blocks that are not text.
 
 - Rule 134: `ai-gateways-page.test.tsx::sets and clears the default from the decision model row`,
   `::can clear a stored default when its model stops being a decision model`,
-  and `::updates the matching gateway row when decision_model_updated arrives`.
+  `::shows one Ariadne use pill for each selection of the row menu, with %s`,
+  `::shows the Default pill in the header of the gateway that holds the default, folded or not`
+  and `::updates the matching row and header when decision_model_updated arrives`.
 
 - Rule 133, the start and the running state:
   `ui/src/features/tasks/walkthrough.test.tsx::starts no explanation of a task until a model is picked, then shows it running`,

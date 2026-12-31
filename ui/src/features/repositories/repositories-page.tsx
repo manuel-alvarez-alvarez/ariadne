@@ -30,7 +30,7 @@ import {
   WorkflowIcon,
   XIcon,
 } from "lucide-react"
-import { type ReactNode, useRef, useState } from "react"
+import { useRef, useState } from "react"
 
 import {
   type ForgeDto,
@@ -50,7 +50,7 @@ import { RowMenu, RowMenuItem } from "@/components/row-menu"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { TableCell, TableRow } from "@/components/ui/table"
-import { FOLDED_ONLY, LINE } from "@/features/forge/forge-table"
+import { LINE, PillWord } from "@/features/forge/forge-table"
 import { cn } from "@/lib/format"
 import { paths } from "@/routes/paths"
 
@@ -275,28 +275,6 @@ function RepositoryRow({
         </RowMenu>
       </TableCell>
     </TableRow>
-  )
-}
-
-/** The word before a pill. The pill's own name says the fact, so a screen reader skips the word. */
-function PillWord({
-  folded = false,
-  className,
-  children,
-}: {
-  /** Only the narrow layout, which has no headings, draws it. */
-  folded?: boolean
-  className?: string
-  children: ReactNode
-}) {
-  return (
-    <span
-      aria-hidden="true"
-      data-pill-word
-      className={cn("text-muted-foreground", folded && FOLDED_ONLY, className)}
-    >
-      {children}
-    </span>
   )
 }
 
