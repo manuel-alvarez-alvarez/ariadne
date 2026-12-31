@@ -11,7 +11,6 @@ or without a scope or `!`, and which adds, renames, copies or edits no file unde
 
 #### Scenario: A feat that edits a change
 - **WHEN** a `feat` pull request only edits `openspec/changes/<name>/tasks.md`
-  in that folder
 - **THEN** the check passes
 
 #### Scenario: A feat that only deletes
