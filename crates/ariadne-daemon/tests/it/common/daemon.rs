@@ -10,10 +10,11 @@ const PRICE_FETCH: &str = "ARIADNE_PRICE_FETCH";
 
 /// The command of `binary`, an `ariadned` that a test starts itself. Its
 /// daemon fetches nothing from models.dev, whatever the shell that runs the
-/// tests says.
-pub(crate) fn command(binary: impl AsRef<OsStr>) -> std::process::Command {
+/// tests says. Its `HOME` is `user_home`: a daemon links its skills into the
+/// native folders there, and no test daemon may touch the real ones.
+pub(crate) fn command(binary: impl AsRef<OsStr>, user_home: &Path) -> std::process::Command {
     let mut command = std::process::Command::new(binary);
-    command.env(PRICE_FETCH, "off");
+    command.env(PRICE_FETCH, "off").env("HOME", user_home);
     command
 }
 
@@ -35,25 +36,35 @@ pub(crate) struct Daemon {
     wrapper: std::process::Child,
     /// All that it wrote, for the report of a test that fails.
     output: std::fs::File,
+    /// The daemon's `HOME`, where it links its skills.
+    pub(crate) user_home: tempfile::TempDir,
     pub(crate) pid_file: PathBuf,
 }
 
 impl Daemon {
     /// Start `ariadned` on `home`, with `env` beside the narrow `PATH`. Like
-    /// [`command`], it fetches no model prices.
+    /// [`command`], it fetches no model prices and has a `HOME` of its own.
     pub(crate) fn spawn(home: &Path, env: &[(&str, &str)]) -> Self {
-        Self::start(command("python3"), home, env)
+        let user_home = tempfile::tempdir().unwrap();
+        let python = command("python3", user_home.path());
+        Self::start(python, user_home, home, env)
     }
 
     /// The same daemon with the price fetch a user has: the variable unset.
     /// Only a test that gives it a proxy of its own starts one.
     pub(crate) fn spawn_fetching(home: &Path, env: &[(&str, &str)]) -> Self {
+        let user_home = tempfile::tempdir().unwrap();
         let mut python = std::process::Command::new("python3");
-        python.env_remove(PRICE_FETCH);
-        Self::start(python, home, env)
+        python.env_remove(PRICE_FETCH).env("HOME", user_home.path());
+        Self::start(python, user_home, home, env)
     }
 
-    fn start(mut python: std::process::Command, home: &Path, env: &[(&str, &str)]) -> Self {
+    fn start(
+        mut python: std::process::Command,
+        user_home: tempfile::TempDir,
+        home: &Path,
+        env: &[(&str, &str)],
+    ) -> Self {
         let output = tempfile::tempfile().unwrap();
         Self {
             wrapper: python
@@ -70,6 +81,7 @@ impl Daemon {
                 .spawn()
                 .unwrap(),
             output,
+            user_home,
             pid_file: ariadne_client::endpoint::pid_file(home),
         }
     }
