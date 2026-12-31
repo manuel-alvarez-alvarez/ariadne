@@ -73,6 +73,12 @@ pub struct AttentionSubjectDto {
     /// What to call it where there is room for one word more than the id —
     /// a task's title, a session's model.
     pub label: String,
+    /// The task a session subject works on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task_id: Option<String>,
+    /// The goal of a session subject that works on no task.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub goal_id: Option<String>,
 }
 
 /// Where opening an item takes a client. Opening a target never resolves

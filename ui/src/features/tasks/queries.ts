@@ -26,6 +26,7 @@ import {
   type HostRow,
   hostStates,
   LOCAL_HOST,
+  latestActivity,
   type MorePages,
   qk,
   type TaskDto,
@@ -61,8 +62,8 @@ const PAGE_LIMIT = 200
 export function taskListQueryOptions(host: Host, filters: TaskListFilters = {}) {
   return infiniteQueryOptions({
     queryKey: qk.tasks.list(host, filters),
-    queryFn: async ({ pageParam, signal }) =>
-      taskPage(
+    queryFn: async ({ client, pageParam, signal }) => {
+      const page = taskPage(
         await unwrap(
           api(host).GET("/v1/tasks", {
             params: {
@@ -77,7 +78,18 @@ export function taskListQueryOptions(host: Host, filters: TaskListFilters = {}) 
             signal,
           }),
         ),
-      ),
+      )
+      // The source daemon has no stored worker sessions. Reuse stamps from
+      // relayed events when this is another view or page of the far task.
+      return {
+        ...page,
+        tasks: page.tasks.map((row) => {
+          if (!row.host || row.host === LOCAL_HOST) return row
+          const at = client.getQueryData<string>(qk.tasks.farActivity(host, row.id))
+          return at ? { ...row, last_activity_at: latestActivity(row.last_activity_at, at) } : row
+        }),
+      }
+    },
     initialPageParam: null as string | null,
     getNextPageParam: (page) => page.next_cursor ?? null,
   })

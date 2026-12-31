@@ -42,6 +42,8 @@ pub(crate) async fn items(store: &Store, launcher: &Launcher) -> Result<Vec<Atte
                 kind: AttentionSubjectKind::Goal,
                 id: goal_id.clone(),
                 label: goal.title.clone(),
+                task_id: None,
+                goal_id: None,
             }],
             target: AttentionTarget::Goal { goal_id },
         });

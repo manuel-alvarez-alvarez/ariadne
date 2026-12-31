@@ -546,6 +546,27 @@ describe("task lists", () => {
     },
   )
 
+  it("keeps activity received during the first task page read without reading it again", async () => {
+    const client = createQueryClient()
+    const older = held()
+    const read = vi.fn(() => older.promise)
+    show(client, read)
+    const at = "2026-03-01T10:04:00Z"
+    dispatch(client, {
+      event: "session_updated",
+      data: aSession({ task_id: TASK.id, last_activity_at: at }),
+    })
+    dispatch(client, {
+      event: "session_updated",
+      data: aSession({ task_id: TASK.id, last_activity_at: "2026-03-01T10:02:00Z" }),
+    })
+    older.answer(list(TASK))
+
+    await vi.waitFor(() => expect(rows(client)[0]?.last_activity_at).toBe(at))
+    expect(read).toHaveBeenCalledTimes(1)
+    client.clear()
+  })
+
   it("leaves a read that no screen waits for marked, so the older row does not stay", async () => {
     const client = createQueryClient()
     const older = held()

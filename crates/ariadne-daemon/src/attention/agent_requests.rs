@@ -3,8 +3,7 @@
 //! Pending human permission prompts, input, waits and errors.
 
 use ariadne_api::attention::{
-    AttentionCause, AttentionItemDto, AttentionProducer, AttentionSubjectDto, AttentionSubjectKind,
-    AttentionTarget,
+    AttentionCause, AttentionItemDto, AttentionProducer, AttentionTarget,
 };
 use ariadne_core::AttentionReason;
 use ariadne_store::SessionFilter;
@@ -53,11 +52,7 @@ pub(crate) async fn items(store: &Store) -> Result<Vec<AttentionItemDto>> {
             summary: summary.into(),
             required_action: "Open the agent console to respond.".into(),
             since,
-            affected: vec![AttentionSubjectDto {
-                kind: AttentionSubjectKind::Session,
-                id: session.id.clone(),
-                label: session.model.clone(),
-            }],
+            affected: vec![super::session_subject(&session, session.model.clone())],
             target: AttentionTarget::Console {
                 session_id: session.id,
             },

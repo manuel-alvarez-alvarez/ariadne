@@ -43,7 +43,9 @@ import {
   heldRow,
   hostBaseUrl,
   LOCAL_HOST,
+  latestActivity,
   patchSessionPages,
+  patchTaskActivity,
   patchTaskPages,
   patchWholeList,
   qk,
@@ -165,13 +167,26 @@ export function dispatchDomainEvent(
     }
     case "session_created": {
       cacheSession(queryClient, host, event.data, { created: true })
+      if (event.data.attention_reason) {
+        void queryClient.invalidateQueries({ queryKey: qk.attention.lists(host) })
+      }
       invalidateWatchedPullRequest(queryClient, host, event.data.pull_request_id)
       break
     }
     case "session_updated": {
-      cacheSession(queryClient, host, event.data)
-      // An `exhausted` flag's own recovery state is a quota item's evidence.
-      void queryClient.invalidateQueries({ queryKey: qk.attention.lists(host) })
+      const session = event.data
+      const before = knownSession(queryClient, host, session.id)
+      cacheSession(queryClient, host, session, { before })
+      // Task activity alone cannot change an attention item. A flag, a
+      // lifecycle change, or a planning orchestrator can affect the list.
+      if (
+        !session.task_id ||
+        session.attention_reason ||
+        before?.attention_reason ||
+        (before && before.status !== session.status)
+      ) {
+        void queryClient.invalidateQueries({ queryKey: qk.attention.lists(host) })
+      }
       invalidateWatchedPullRequest(queryClient, host, event.data.pull_request_id)
       // A far session's agent events are not relayed on this stream, so its
       // activity moves with the session row. A local session still moves on
@@ -185,6 +200,9 @@ export function dispatchDomainEvent(
     }
     case "agent_event": {
       void queryClient.invalidateQueries({ queryKey: qk.agentEvents.lists(host) })
+      if (event.data.kind === "question" || event.data.kind === "question.resolved") {
+        void queryClient.invalidateQueries({ queryKey: qk.attention.lists(host) })
+      }
       break
     }
     case "skill_created": {
@@ -540,7 +558,49 @@ export function cacheSession(
   known: { created?: boolean; before?: SessionDto } = {},
 ): void {
   patchSessionLists(queryClient, host, session, known)
+  patchTaskActivityLists(queryClient, host, session)
   queryClient.setQueryData(qk.sessions.detail(host, session.id), session)
+}
+
+const activityDuringRead = new WeakMap<Query, Map<string, string>>()
+
+/** Keep each loaded task row current, including a page that is still in flight. */
+function patchTaskActivityLists(queryClient: QueryClient, host: Host, session: SessionDto): void {
+  const { task_id: id, last_activity_at: at } = session
+  if (!id || !at) return
+  if (session.id.startsWith("far~")) {
+    queryClient.setQueryData<string>(
+      qk.tasks.farActivity(host, id),
+      (before) => latestActivity(before, at) ?? at,
+    )
+  }
+  const cache = queryClient.getQueryCache()
+  const activity = new Map([[id, at]])
+  for (const query of cache.findAll({ queryKey: qk.tasks.lists(host) })) {
+    const apply = (updates: ReadonlyMap<string, string>) => {
+      const list = query.state.data as TaskPages | undefined
+      if (!list) return
+      const next = patchTaskActivity(list, updates)
+      if (next !== list) query.setState({ data: next })
+    }
+    if (query.state.fetchStatus === "fetching") {
+      let pending = activityDuringRead.get(query)
+      if (!pending) {
+        const updates = new Map<string, string>()
+        pending = updates
+        activityDuringRead.set(query, updates)
+        const stop = cache.subscribe((event) => {
+          if (event.query !== query) return
+          if (event.type !== "removed" && query.state.fetchStatus === "fetching") return
+          stop()
+          activityDuringRead.delete(query)
+          if (event.type !== "removed") apply(updates)
+        })
+      }
+      pending.set(id, latestActivity(pending.get(id), at) ?? at)
+    }
+    apply(activity)
+  }
 }
 
 /** A session that an event started or moved, and what was known of it before. */

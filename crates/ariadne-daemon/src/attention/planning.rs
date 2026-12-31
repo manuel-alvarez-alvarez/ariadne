@@ -1,8 +1,7 @@
 //! A completed planning turn leaves a plan to review, or can leave its
 //! question in console text.
 use ariadne_api::attention::{
-    AttentionCause, AttentionItemDto, AttentionProducer, AttentionSubjectDto, AttentionSubjectKind,
-    AttentionTarget,
+    AttentionCause, AttentionItemDto, AttentionProducer, AttentionTarget,
 };
 use ariadne_core::plan_document::PlanDocumentAuthor;
 use ariadne_core::{GoalStatus, Seat, SessionStatus};
@@ -73,11 +72,7 @@ pub(crate) async fn items(store: &Store) -> Result<Vec<AttentionItemDto>> {
             summary: summary.into(),
             required_action: required_action.into(),
             since: stop.created_at.clone(),
-            affected: vec![AttentionSubjectDto {
-                kind: AttentionSubjectKind::Session,
-                id: session.id.clone(),
-                label: session.model.clone(),
-            }],
+            affected: vec![super::session_subject(&session, session.model.clone())],
             target: AttentionTarget::Console {
                 session_id: session.id,
             },
