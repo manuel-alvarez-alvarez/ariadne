@@ -278,6 +278,10 @@ SHALL NOT be MCP tools: no seat lists one.
 - **WHEN** an agent calls one of them
 - **THEN** it is refused by name
 
+#### Scenario: The listing
+- **WHEN** a seat lists its tools
+- **THEN** `read_messages` is not there
+
 ### Requirement: No shipped text names a removed tool
 No shipped rule, prompt, skill or tool description SHALL name a removed
 conversation tool.
@@ -529,7 +533,7 @@ post_to_session
 
 #### Scenario: The agent listing
 - **WHEN** the agent seat lists its tools
-- **THEN** it has its step tools and nothing of a review
+- **THEN** it has its seventeen step tools and nothing of a review
 
 #### Scenario: Post body
 - **WHEN** the `body` text of `post_to_session` is read
@@ -727,6 +731,10 @@ escalate_comment, submit_review, resolve_thread
 - **WHEN** a review session has a goal and a task in its environment
 - **THEN** the seat still decides its tools and gives it no task tool
 
+#### Scenario: The reviewer listing
+- **WHEN** the pull request reviewer seat lists its tools
+- **THEN** it has its eleven tools and no task or message tool
+
 ### Requirement: Eight tools of the reviewer seat
 The pull request reviewer seat SHALL have eight tools.
 
@@ -816,7 +824,8 @@ Each reviewer tool SHALL call a route under `/v1/pull-requests/{id}` that the da
 accepts from the own sessions of the request alone.
 
 #### Scenario: The routes
-- **WHEN** the reviewer reads the diff, submits, resolves or escalates
+- **WHEN** the reviewer reads the diff, submits a review, reports, resolves or
+  escalates
 - **THEN** each call goes to the request of the session
 
 ### Requirement: Tools of the pull request keeper seat
@@ -993,17 +1002,16 @@ A skill with a document, shipped or written, SHALL still list.
 - **WHEN** a skill has a written document
 - **THEN** it is listed
 
-### Requirement: No read_messages
-The MCP SHALL NOT offer `read_messages`: it left the MCP, and the route behind it is
-gone ([[posts-to-a-session]]).
+### Requirement: Route of read_messages
+The route behind `read_messages` SHALL NOT exist: it is gone
+([[posts-to-a-session]]).
 
-#### Scenario: The listing
-- **WHEN** a seat lists its tools
-- **THEN** `read_messages` is not there
+#### Scenario: A client of the route
+- **WHEN** a client calls the route that was behind `read_messages`
+- **THEN** there is no such route
 
 ### Requirement: Writes between seats
-`post_to_session` SHALL write between the seats in place of the removed
-`send_message` ([[posts-to-a-session]]).
+`post_to_session` SHALL write between the seats ([[posts-to-a-session]]).
 
 #### Scenario: A post
 - **WHEN** a seat writes to another seat
@@ -1026,6 +1034,10 @@ Readiness and draft promotion SHALL have no seat tools: the daemon owns both
 #### Scenario: A seat listing
 - **WHEN** any seat lists its tools
 - **THEN** it has no tool that marks a request ready
+
+#### Scenario: Readiness in the seat lists
+- **WHEN** the seat lists are read
+- **THEN** they include readiness for agents and keepers alone
 
 ### Requirement: Compact results
 Every tool result SHALL be compact JSON on one line.

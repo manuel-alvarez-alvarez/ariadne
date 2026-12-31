@@ -5,6 +5,16 @@ Each row maps a rule of `specs/012-http-api-events-and-usage.md` to the requirem
 the rule comes first. A requirement that two rules state is in the row of each
 one.
 
+The old spec conflicts with itself, with the code or with another spec in these
+places.
+
+- Acceptance says the learned permission routes refuse `POST` with 405. Rule 26
+  and the code accept `POST /v1/permissions/learned`. The capability keeps each
+  statement.
+- Rule 13 cites rule 31 of spec 022, which that spec no longer has. No current
+  rule number replaces it, so the mark names the whole capability
+  `the-ai-permission-mode`.
+
 | Old rule | Requirements |
 | --- | --- |
 | Behavior: 1 | Unix socket of the daemon<br>Mode of the unix socket<br>TCP address for the desktop app<br>Refusal of a non-loopback TCP address<br>Host of a TCP request<br>Origin of a TCP request<br>Allowed origins<br>Origin check on the unix socket<br>Host of a request on the unix socket<br>CORS of the daemon |

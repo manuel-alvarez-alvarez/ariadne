@@ -1143,7 +1143,7 @@ whole or as one chunk, or the message of a `session.error`.
 
 ### Requirement: Summary of a permission reply
 A `permission.replied` SHALL read as who answered and, where the AI permission
-model had a part, why it did not decide ([[the-ai-permission-mode#15]]), in
+model had a part, why it did not decide ([[the-ai-permission-mode]]), in
 these forms:
 
 ```
@@ -2516,6 +2516,10 @@ writes one.
 #### Scenario: A permission decision
 - **WHEN** a permission decision is made
 - **THEN** it writes the row
+
+#### Scenario: A POST on the learned permission routes
+- **WHEN** a client sends `POST` on the learned permission routes
+- **THEN** it is refused with 405
 
 ### Requirement: Push of a learned row
 `POST /v1/permissions/learned` SHALL take a whole row, as a daemon that syncs to

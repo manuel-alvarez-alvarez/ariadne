@@ -1076,13 +1076,15 @@ closes, by leaving it or by SIGHUP or SIGTERM on Unix (console close on Windows)
 when no turn runs and no message waits behind one.
 
 #### Scenario: A closed console
-- **WHEN** the console of a revived session closes with no turn running, on a
-  terminal or on a piped stdin
+- **GIVEN** no turn runs and no message waits
+- **WHEN** the console of a revived session closes, on a terminal or on a piped
+  stdin
 - **THEN** the session is killed
 
 #### Scenario: A signal
+- **GIVEN** no turn runs and no message waits
 - **WHEN** the console gets SIGHUP or SIGTERM, or its terminal closes
-- **THEN** the revived session with no turn running is killed
+- **THEN** the revived session is killed
 
 ### Requirement: Revived session at work
 With a turn running or a message waiting, `attach` SHALL leave the revived session

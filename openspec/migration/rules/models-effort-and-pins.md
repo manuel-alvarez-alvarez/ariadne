@@ -28,7 +28,7 @@ one.
 | 17a | Ranking after a refresh<br>Refresh without waiting for the ranking<br>Background ranking<br>Models that the ranking asks about<br>Models that the ranking skips<br>User rank during the ranking<br>Push of a new rank<br>Question of the ranking<br>No flagship or local from the ranking<br>Questions that wait together<br>Time limit of a question<br>Failed question<br>Silent host in the ranking<br>Storage of each answer<br>One ranking at a time<br>Run after a refresh during a ranking<br>Status of the ranking<br>Status with no ranking<br>Ranking event<br>Refresh with no decision model<br>Managed host and start of the daemon<br>Ranking and the ai permission mode |
 | 18 | Turning a model off<br>Stored subtraction from discovery |
 | 19 | Turned-off model in the catalog<br>Manual pin of a turned-off model<br>Turned-off model left out of automation<br>Turned-off models in the desktop picker<br>Switch decides the columns<br>Picker turns the switch on<br>Kept switch of the picker |
-| 20 | Work on a turned-off model |
+| 20 | Work on a turned-off model<br>Effort edit on a turned-off model |
 | 21 | Turning off an unknown id<br>Turning off the last model |
 | 22 | Pin shape check of the desktop |
 | 23 | Sync of model settings<br>Unknown id in a sync<br>Catalog list after a sync<br>Sync that turns off the last model |

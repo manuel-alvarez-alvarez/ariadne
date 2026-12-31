@@ -915,8 +915,14 @@ unchanged:
 an install section naming `scripts/install.sh --version <tag>`
 a table with one row for each line of every checksums file: the asset name as a
   download link, its target, and its SHA-256 digest
-a compare link to the previous tag, when one is known from `BODY_FILE` or `git`
+a compare link to the previous tag, when one is known from `BODY_FILE` or from
+  `git`, in that order
 ```
+
+#### Scenario: Two previous tags
+- **GIVEN** `BODY_FILE` and `git` give different previous tags
+- **WHEN** the script builds the compare link
+- **THEN** it uses the tag of `BODY_FILE`
 
 #### Scenario: A plain body
 - **WHEN** the script gets a plain changelog body

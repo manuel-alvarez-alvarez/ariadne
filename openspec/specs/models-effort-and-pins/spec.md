@@ -932,11 +932,20 @@ The app SHALL keep the "Show disabled" switch across opens, pickers and restarts
 
 ### Requirement: Work on a turned-off model
 Work already staffed on a model turned off SHALL NOT be disturbed: a task keeps
-running, and an effort moved on its own still moves.
+running.
 
 #### Scenario: A running task
 - **WHEN** its model is turned off
 - **THEN** the task keeps running
+
+### Requirement: Effort edit on a turned-off model
+On work already staffed on a model turned off, an effort moved on its own SHALL
+still move.
+
+#### Scenario: A new effort
+- **GIVEN** a task staffed on a turned-off model
+- **WHEN** an edit moves the effort alone
+- **THEN** the effort moves
 
 ### Requirement: Turning off an unknown id
 An id that the catalog does not carry SHALL NOT be turned off.

@@ -5,6 +5,17 @@ Each row maps a rule of `specs/013-mcp-tool-surface.md` to the requirements of
 the rule comes first. A requirement that two rules state is in the row of each
 one.
 
+The old spec conflicts with itself or with the code in these places. The
+capability keeps each statement.
+
+- Acceptance counts seventeen step tools for the agent seat and eleven tools for
+  the reviewer seat. Rule 4 says twelve and eight. The code lists thirteen and
+  eight.
+- Acceptance says the seat lists include readiness for agents and keepers. Rule
+  13 says no seat has it.
+- Rule 3 keeps the routes behind the conversation tools. Rule 10 says the route
+  behind `read_messages` is gone.
+
 | Old rule | Requirements |
 | --- | --- |
 | 1 | Spawn of the MCP server<br>Identity from the environment<br>Proxy to the REST API<br>Request sessions<br>Explainer sessions |
@@ -16,8 +27,8 @@ one.
 | 7 | Refusal of the daemon |
 | 8 | Cache hints of the listing |
 | 9 | Skills of list_skills<br>Fields of a listed skill<br>Seat skills in the API and CLI<br>Babysit skill in the list<br>Skill with no document<br>Skill with a document |
-| 10 | No read_messages<br>No conversation tools |
-| 11 | Writes between seats<br>No conversation tools |
+| 10 | No conversation tools<br>Route of read_messages |
+| 11 | No conversation tools<br>Writes between seats |
 | 12 | Offered values are taken |
 | 13 | No readiness tools |
 | 14 | Compact results<br>Left-out empty fields<br>Short write acknowledgement<br>Answer of step and retry writes<br>Answer of staffing writes<br>Host in the answer of create_task<br>Answer of open_pull_request<br>Answer of submit_explanation<br>Answer of complete_goal<br>Answer of write_plan<br>Answer of read_plan<br>Empty values of the plan answers<br>Empty fields in descriptions<br>Fields of a listed model |
