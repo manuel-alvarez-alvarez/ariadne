@@ -33,6 +33,14 @@ in the root [`AGENTS.md`](../AGENTS.md).
 - `github-settings.sh` — `apply` or `verify` the GitHub settings kept under
   `.github/settings/`, as `.github/AGENTS.md` describes. Tested by
   `bash scripts/tests/github-settings.sh`, which runs against a stand-in `gh`.
+- `openspec.sh` — runs the OpenSpec CLI through `npx`, at the one version that
+  its `OPENSPEC_VERSION` pins and with the telemetry off. A host needs Node and
+  no global install. Call the CLI only through it. The validator command is
+  `scripts/openspec.sh validate --all --strict`: the pre-push hook runs it for a
+  push that changes `openspec/` or this script, for each main push and with
+  `--all`, and CI runs it on each pull request and each push to `main`. For a
+  push, the hook validates the tree of the outgoing commit; by hand, it
+  validates the working copy.
 - `install-githooks.sh` — sets `core.hooksPath` to `.githooks` from the
   repository root, so the hooks under `.githooks/` run; a repeat run that
   finds the setting already there changes nothing. See the root
@@ -129,7 +137,21 @@ in the root [`AGENTS.md`](../AGENTS.md).
   `all` (`--all` runs every area), `parallel` (the areas run at once: the
   Rust area waits for the ui area to start), `interrupt` (a stopped hook
   stops the area still running), `fail` (a
-  stand-in that exits 1 fails the hook and prints the failed command).
+  stand-in that exits 1 fails the hook and prints the failed command),
+  `openspec-push`, `openspec-pin-push`, `openspec-move-push` (a push that only
+  changes a spec, only changes `openspec.sh`, or only moves a file from
+  `openspec/` to `docs/` runs the OpenSpec validator and no other check),
+  `openspec-fail` (a failed validation fails the hook), `openspec-outgoing` (the
+  hook validates the outgoing commit and not the working copy, also a spec with
+  the `export-ignore` attribute), `openspec-refs` (each distinct outgoing
+  commit gets one validation), `openspec-attributes` (an attribute of the
+  worktree does not change the text that the hook validates), `openspec-mode`
+  (a commit that takes the executable bit off `openspec.sh` fails the hook),
+  `openspec-delete` (a commit that removes `openspec/` and keeps `openspec.sh`
+  fails the hook), `openspec-link` (a spec that is a link inside `openspec/` gives the linked
+  text),
+  `openspec-telemetry` (`openspec.sh` calls `npx`
+  with the pinned version and the telemetry off).
 - `tests/githooks-command.sh` — the stand-in for `cargo`, `npm`, `npx` and
   `shellcheck` the githooks boundary tests put on `PATH`, and for
   `scripts/check-unused-rust` in their repository copy: it logs its own
@@ -202,7 +224,7 @@ It refuses the push if HEAD or tracked files change during checks.
 This includes `cargo nextest run --workspace --profile ci`, doctests, both `npm test` suites, `npm run test:browser` in `ui/`, and `npm run build`.
 Run the frontend build from `ui/`; it also builds the dashboard, so the hook
 runs `npm ci` in `ui/dashboard` first when `ui/dashboard/node_modules` is missing.
-Include audits, lint, unused checks, Rust builds, and Tauri formatting and compilation.
+Include audits, lint, unused checks, Rust builds, Tauri formatting and compilation, and the OpenSpec validator.
 Other branch pushes retain scoped checks. Only those pushes omit the slow test suites.
 Require GitHub CI on the current PR head before GitHub squash merges.
 

@@ -1,5 +1,6 @@
 # Format, compile, test and lint everything the repository builds: the Rust
-# workspace, the Vite UI, and the desktop shell's own Tauri workspace.
+# workspace, the Vite UI, and the desktop shell's own Tauri workspace. Validate
+# the OpenSpec tree.
 name: CI
 
 on:
@@ -43,6 +44,23 @@ jobs:
       - name: Check formatting (Tauri shell)
         run: cargo fmt --all -- --check
         working-directory: ui/src-tauri
+
+  openspec:
+    name: OpenSpec
+    runs-on: ubuntu-latest
+    # About twice the baseline of under a minute.
+    # Ten more minutes cover a slow checkout or npm download.
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '26'
+
+      # The script pins the CLI version and turns its telemetry off.
+      - name: Validate the specs
+        run: scripts/openspec.sh validate --all --strict
 
   rust:
     name: Rust (${{ matrix.os }})
