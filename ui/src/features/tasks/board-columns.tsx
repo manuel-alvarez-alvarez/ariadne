@@ -36,13 +36,20 @@ export const COLUMN = {
   title: "col-start-1 min-w-0",
   goal: "col-start-2 max-w-[10rem] min-w-0 pl-3 @max-[54rem]/board:hidden",
   host: "col-start-3 max-w-[6.75rem] min-w-0 pl-3 @max-[50rem]/board:hidden",
-  steps: "col-start-4 min-w-0 pl-3",
-  tokens: "col-start-5 pl-3 text-right whitespace-nowrap",
-  cost: "col-start-6 pl-3 text-right whitespace-nowrap",
+  steps: "col-start-4 min-w-0 pl-3 @max-[44rem]/board:pl-2",
+  tokens: "col-start-5 pl-3 text-right whitespace-nowrap @max-[44rem]/board:pl-2",
+  cost: "col-start-6 pl-3 text-right whitespace-nowrap @max-[44rem]/board:pl-2",
   updated: "col-start-7 pl-3 text-right whitespace-nowrap @max-[46rem]/board:hidden",
   pr: "col-start-8 min-w-0 pl-3 @max-[40rem]/board:hidden",
   menu: "col-start-9 px-1",
 }
+
+/**
+ * The token figure of a line: on a narrow board the output goes under the input, in the 28 px.
+ * It ends above the width where the PR column shows, so that the marks never lose both at once.
+ */
+export const BOARD_FIGURE =
+  "@max-[44rem]/board:flex-col @max-[44rem]/board:items-end @max-[44rem]/board:gap-0 @max-[44rem]/board:leading-3"
 
 /** Where the state icon of a row stands, in rem: under a goal's title, or at the edge. */
 export const rowStart = (inset: boolean) => (inset ? 1.75 : 0.3125)
@@ -57,7 +64,7 @@ const OPERATION_REM = 4.5
  * line, some words of the title, the dot of the attention badge and the
  * dependency mark, and on a board drawn as a tree its four levels of indent.
  */
-export const boardTitleWidth = (tree: boolean) => (tree ? 15 : 11)
+export const boardTitleWidth = (tree: boolean) => (tree ? 13.5 : 11)
 
 /**
  * What the Workflow column wants, in rem, for a board whose tasks have

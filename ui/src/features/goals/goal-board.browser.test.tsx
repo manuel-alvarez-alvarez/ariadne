@@ -87,9 +87,9 @@ it("reads no page on its own when the end is in view, and one for each press of 
 
 /** The widest figure the board draws: three figures of each unit, and an estimate in cents. */
 const WIDEST = aTokenUsage({
-  input_tokens: 499_000_000,
-  cached_input_tokens: 499_000_000,
-  output_tokens: 500_000_000,
+  input_tokens: 999_000_000,
+  cached_input_tokens: 999_000_000,
+  output_tokens: 999_000_000,
   cost_usd: 999.99,
   cost_estimated: true,
 })
@@ -298,6 +298,11 @@ it.each([
   [80, 60, "state"],
   [80, 75, "none"],
   [200, 33.9, "goal"],
+  [200, 40, "goal"],
+  [200, 44, "goal"],
+  [200, 46, "goal"],
+  [200, 50, "goal"],
+  [200, 54, "state"],
   [200, 60, "state"],
 ])(
   "keeps the title, every mark and the figures of a workflow of %s steps at %srem under %s",
@@ -387,6 +392,24 @@ it("keeps the longest spelling of a cost whole on the narrowest board", async ()
   expect(cost.scrollWidth).toBeLessThanOrEqual(cost.clientWidth)
   expect(board.scrollWidth).toBeLessThanOrEqual(board.clientWidth)
 })
+
+it.each([
+  [33.9, true],
+  [43.9, true],
+  [44, false],
+])(
+  "puts the output of a token figure under its input below 44rem: %srem, %s",
+  async (rem, under) => {
+    await mountBoard({ rem, ...fullBoard() })
+    for (const line of [rowsOf()[0], document.querySelector("[data-goal-line]")]) {
+      const figure = cellOf(line as Element, "tokens")?.firstElementChild as HTMLElement
+      const [input, output] = [...figure.children].map(boxOf) as [DOMRect, DOMRect]
+      expect(input.height).toBeGreaterThan(0)
+      expect(output.top >= input.bottom - 0.5).toBe(under)
+      expect(output.bottom).toBeLessThanOrEqual(boxOf(line as Element).bottom)
+    }
+  },
+)
 
 it("scrolls sideways below 33.9rem, and cuts no column more", async () => {
   const board = await mountBoard({ rem: 28, ...fullBoard() })
@@ -673,9 +696,12 @@ it("indents four levels at most, and keeps each row whole on the narrowest board
   localStorage.setItem("ariadne.goals.board-tree", "on")
   const { goals, tasks } = treeBoard()
   // The deepest task has a second dependency to count, and a badge beside it.
-  const deep = tasks.map((task) =>
-    task.id === "c6" ? { ...task, depends_on: ["c5", "d1"], status: "in_progress" as const } : task,
-  )
+  const deep = tasks.map((task) => ({
+    ...task,
+    // The widest figures leave the Task column its least width.
+    usage: { total: WIDEST, agents: [] },
+    ...(task.id === "c6" && { depends_on: ["c5", "d1"], status: "in_progress" as const }),
+  }))
   const board = await mountBoard({ rem: 33.9, goals, tasks: deep, waiting: "c6" })
 
   const lefts = ["c1", "c2", "c3", "c4", "c5", "c6"].map(
