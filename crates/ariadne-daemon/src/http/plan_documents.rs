@@ -232,14 +232,13 @@ pub(super) async fn review(
         .await?;
     state.notify_scheduler_session(&orchestrator.id);
     // Announce the started review on the event stream after draining any
-    // pending save events, reading the current review state in case a fast
-    // turn already ended.
+    // pending save events; `EventBus::publish` stamps the live review state
+    // under the broadcast lock so a fast finish cannot be overtaken.
     state.events.drained().await;
     if let Some(current) = state.store.plan_document(&goal.id).await? {
-        let live = state.launcher.acp.plan_review(&goal.id);
         state
             .events
-            .plan_document_updated(plan_document_dto(current, live));
+            .plan_document_updated(plan_document_dto(current, None));
     }
     Ok(Json(review))
 }

@@ -548,9 +548,8 @@ async fn publish_plan_document(inner: &Inner, goal_id: &str) {
     let Ok(document) = inner.store.plan_document(goal_id).await else {
         return;
     };
-    let review = inner.plan_reviews.get(goal_id);
     let dto = match document {
-        Some(document) => crate::http::convert::plan_document_dto(document, review),
+        Some(document) => crate::http::convert::plan_document_dto(document, None),
         None => PlanDocumentDto {
             goal_id: goal_id.to_string(),
             revision: 0,
@@ -559,7 +558,7 @@ async fn publish_plan_document(inner: &Inner, goal_id: &str) {
             problems: Vec::new(),
             approved_revision: None,
             other_author_revision: None,
-            review,
+            review: None,
         },
     };
     events.plan_document_updated(dto);

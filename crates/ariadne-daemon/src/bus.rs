@@ -196,10 +196,6 @@ impl EventBus {
         self.plan_reviews.clone()
     }
 
-    pub(crate) fn plan_review(&self, goal_id: &str) -> Option<PlanReviewDto> {
-        self.plan_reviews.get(goal_id)
-    }
-
     /// Publish a plan document whose live review state started or ended (046).
     pub(crate) fn plan_document_updated(&self, document: PlanDocumentDto) {
         let goal_id = document.goal_id.clone();
@@ -226,8 +222,13 @@ impl EventBus {
     }
 
     /// Broadcast an event; dropped when nobody is listening.
-    pub fn publish(&self, event: BusEvent) {
+    pub fn publish(&self, mut event: BusEvent) {
         let mut taps = self.taps.lock().unwrap();
+        // Stamp the live plan review state under the broadcast lock so a fast
+        // finish cannot be overtaken by an older start or save broadcast (046).
+        if let DomainEvent::PlanDocumentUpdated(document) = &mut event.event {
+            document.review = self.plan_reviews.get(&document.goal_id);
+        }
         // A tap never gets an agent event: the transcript is the console's.
         if !matches!(event.event, DomainEvent::AgentEvent(_)) {
             taps.retain(|tap| tap.send(event.clone()).is_ok());
@@ -468,7 +469,7 @@ async fn publish(store: &Store, change: Change, bus: &EventBus) {
         Change::AgentEventCreated(event) => event.session_id.clone(),
         _ => None,
     };
-    match fatten(store, change, bus).await {
+    match fatten(store, change).await {
         Ok(event) => {
             debug!(kind = event.event.kind(), "publishing domain event");
             bus.publish(event);
@@ -488,7 +489,7 @@ async fn publish(store: &Store, change: Change, bus: &EventBus) {
                         task,
                         transition: None,
                     };
-                    match fatten(store, change, bus).await {
+                    match fatten(store, change).await {
                         Ok(event) => bus.publish(event),
                         Err(e) => {
                             warn!(error = %e, "dropping domain event: loading its payload failed")
@@ -503,7 +504,7 @@ async fn publish(store: &Store, change: Change, bus: &EventBus) {
 
 /// Load whatever the DTO needs beyond the changed row, and tag the event with
 /// its goal/task for filtering.
-async fn fatten(store: &Store, change: Change, bus: &EventBus) -> Result<BusEvent> {
+async fn fatten(store: &Store, change: Change) -> Result<BusEvent> {
     let event = match change {
         Change::GoalCreated(goal) => goal_event(store, goal, DomainEvent::GoalCreated).await?,
         Change::GoalUpdated(goal) => goal_event(store, goal, DomainEvent::GoalUpdated).await?,
@@ -515,15 +516,12 @@ async fn fatten(store: &Store, change: Change, bus: &EventBus) -> Result<BusEven
             recorded: None,
             event: DomainEvent::GoalDeleted(DeletedDto { id }),
         },
-        Change::PlanDocumentUpdated(document) => {
-            let review = bus.plan_review(&document.goal_id);
-            BusEvent {
-                goal_id: Some(document.goal_id.clone()),
-                task_id: None,
-                recorded: None,
-                event: DomainEvent::PlanDocumentUpdated(plan_document_dto(document, review)),
-            }
-        }
+        Change::PlanDocumentUpdated(document) => BusEvent {
+            goal_id: Some(document.goal_id.clone()),
+            task_id: None,
+            recorded: None,
+            event: DomainEvent::PlanDocumentUpdated(plan_document_dto(document, None)),
+        },
         Change::TaskCreated(task) => {
             let (dto, keys) = task_event_of(store, task).await?;
             BusEvent {
@@ -824,5 +822,50 @@ mod tests {
             0,
             "and no other session is told it lost anything"
         );
+    }
+
+    /// `publish` stamps the live plan review state under the broadcast lock, so
+    /// an event built before a review ended cannot overwrite a cleared state
+    /// with a stale non-null review.
+    #[test]
+    fn plan_document_broadcast_always_carries_the_live_review_state() {
+        use ariadne_api::plan_documents::PlanDocumentDto;
+
+        let bus = EventBus::new();
+        let mut rx = bus.subscribe();
+        let (token, started) = bus
+            .plan_reviews()
+            .try_start("goal-1".into(), 2, "session-1".into())
+            .expect("review starts");
+
+        let stale = PlanDocumentDto {
+            goal_id: "goal-1".into(),
+            revision: 2,
+            author: None,
+            text: String::new(),
+            problems: Vec::new(),
+            approved_revision: None,
+            other_author_revision: None,
+            review: Some(started.clone()),
+        };
+
+        // While the review is active, even a DTO built with `review: None`
+        // broadcasts the live review.
+        let mut empty_review = stale.clone();
+        empty_review.review = None;
+        bus.plan_document_updated(empty_review);
+        let DomainEvent::PlanDocumentUpdated(first) = rx.try_recv().unwrap().event else {
+            panic!("expected PlanDocumentUpdated");
+        };
+        assert_eq!(first.review, Some(started));
+
+        // Once the review ends, a late broadcast carrying the stale review
+        // still goes out with `review: None`.
+        assert!(bus.plan_reviews().finish("goal-1", &token));
+        bus.plan_document_updated(stale);
+        let DomainEvent::PlanDocumentUpdated(second) = rx.try_recv().unwrap().event else {
+            panic!("expected PlanDocumentUpdated");
+        };
+        assert_eq!(second.review, None);
     }
 }
