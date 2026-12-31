@@ -1617,7 +1617,24 @@ impl Launcher {
                 .is_some_and(|done| done.branch)
         {
             let deleted = match self.git.branch_exists(&repo_path, &task.branch).await {
-                Ok(true) => self.git.delete_branch(&repo_path, &task.branch).await,
+                // A worktree of the task that is still there has the branch
+                // too, and its removal is what the next pass tries again.
+                Ok(true) if !complete => self.git.delete_branch(&repo_path, &task.branch).await,
+                Ok(true) => match self.release_branch(&repo_path, &task).await {
+                    Ok(held) if held.is_empty() => {
+                        self.git.delete_branch(&repo_path, &task.branch).await
+                    }
+                    // The branch is no longer the task's to delete: whoever
+                    // has it checked out keeps it, and the cleanup is
+                    // complete without it. So this is said once.
+                    Ok(held) => {
+                        let held: Vec<String> =
+                            held.iter().map(|wt| wt.display().to_string()).collect();
+                        tracing::warn!(task = %task.id, branch = %task.branch, worktrees = %held.join(", "), "cleanup: the branch is checked out in a worktree that stays, keeping the branch");
+                        Ok(())
+                    }
+                    Err(e) => Err(e),
+                },
                 Ok(false) => Ok(()),
                 Err(e) => Err(e),
             };
@@ -1634,6 +1651,55 @@ impl Launcher {
             self.store.record_task_cleanup(&task.id, done).await?;
         }
         Ok(())
+    }
+
+    /// Take the branch of an ended task out of every worktree that still
+    /// has it checked out, so the branch can be deleted, and answer with the
+    /// worktrees that stay.
+    ///
+    /// The task's own worktrees are gone by now, so each one left is a
+    /// worktree something else made on the branch, or the main checkout. The
+    /// daemon removes one only under its own worktree root, only where no
+    /// live session works in it, and only where Git finds nothing in it to
+    /// lose. Any other stays as it is.
+    async fn release_branch(&self, repo_path: &Path, task: &Task) -> Result<Vec<PathBuf>> {
+        let holders = self
+            .git
+            .worktrees_on_branch(repo_path, &task.branch)
+            .await?;
+        if holders.is_empty() {
+            return Ok(holders);
+        }
+        let root = std::fs::canonicalize(&self.cfg.worktree_root).ok();
+        let in_use: Vec<PathBuf> = self
+            .store
+            .list_sessions(SessionFilter {
+                live_only: true,
+                ..Default::default()
+            })
+            .await?
+            .into_iter()
+            .filter_map(|session| session.worktree_path)
+            .filter_map(|wt| std::fs::canonicalize(wt).ok())
+            .collect();
+        for holder in holders {
+            let ours = std::fs::canonicalize(&holder).ok().is_some_and(|real| {
+                root.as_deref().is_some_and(|root| real.starts_with(root))
+                    && !in_use.contains(&real)
+            });
+            if ours {
+                tracing::info!(task = %task.id, branch = %task.branch, worktree = %holder.display(), "cleanup: removing a clean worktree that has the branch checked out");
+                self.end_explainers_in(&holder).await?;
+                self.git
+                    .remove_clean_worktree(repo_path, &holder)
+                    .await
+                    .ok();
+            }
+        }
+        // Git says what still holds the branch, not the disk: a locked
+        // worktree whose directory is gone survives the prune and holds it.
+        self.git.prune_worktrees(repo_path).await?;
+        self.git.worktrees_on_branch(repo_path, &task.branch).await
     }
 }
 

@@ -287,6 +287,21 @@ Out: what the daemon does once running (009, 012).
     The script pins the version of the OpenSpec CLI and runs it through `npx`, so a host needs Node and no global install.
     It turns the telemetry of the CLI off on each call.
 
+    The `post-checkout` hook writes the OpenSpec skills of Claude, Codex and Antigravity into the checkout, so a new
+    worktree has them with no other command. Codex and Antigravity read `.agents/skills`; Claude reads links in
+    `.claude/skills`. The pinned CLI writes no command files. Each name is `openspec` or starts with `openspec-`,
+    so none takes the name of a skill that Ariadne ships. Git ignores them, and no tracked path changes.
+    A checkout that has the files of the pinned version starts no generation, nor does a checkout of single files.
+    Claude gets no link to a skill that is not there.
+    Generation replaces a path only while it holds what an earlier generation wrote there: a tracked path, in
+    any case of its name, and a path of the user's or of Ariadne's, stay as they are, also when they took the
+    place of a generated one. Where `.agents`, `.claude` or their `skills` folder is a link, nothing is written.
+    The hook stops a generation and every process under it after 30 s (`OPENSPEC_TOOLS_TIMEOUT`, in seconds),
+    with KILL for a process that ignores TERM.
+    A failed generation does not fail the checkout: the hook prints one line that names `scripts/openspec-tools.sh`,
+    which generates the files by hand. `git worktree add` runs the hook of the checkout that it starts from,
+    so that checkout must hold the hook and must not be bare. In each other case, run the script by hand.
+
 ### Verified release updates
 
 22. `ariadne update check` reports the selected installation, installed version,
@@ -424,6 +439,21 @@ Out: what the daemon does once running (009, 012).
   `openspec-outgoing`, `openspec-refs`, `openspec-attributes`,
   `openspec-mode`, `openspec-delete`, `openspec-link`, `openspec-telemetry`). A main push and `--all` run the
   validator too (`main-push`, `all`).
+- `git worktree add` leaves the OpenSpec skills of the three agents in the new
+  worktree with a clean `git status`, and the CLI runs with the telemetry off.
+  A commit from before the hook gets no file and no message
+  (`scripts/tests/githooks.sh`: `tools-worktree`). A current checkout starts no
+  generation; a lost file or a new pin does (`tools-current`). A failure prints
+  one line and the checkout succeeds (`tools-fail`). A tracked skill and a
+  skill of another name stay as they are (`tools-tracked`). A tracked link in
+  the way leaves its target unchanged (`tools-linked`), and a skill that no
+  generation wrote stays (`tools-foreign`), also one that took the place of a
+  generated one (`tools-replaced`). A branch that tracks a generated path keeps
+  its text (`tools-newly-tracked`), stays current under a name in another case, and gets
+  the skill back later (`tools-case-variant`). A checkout of one file runs
+  nothing (`tools-file-checkout`). A child that ignores TERM does not outlive
+  the hook (`tools-stubborn`). A generation that hangs ends at the
+  deadline with every process under it (`tools-deadline`).
 - `scripts/github-settings.sh verify` reports drift and writes nothing;
   `apply` writes only the managed fields and the `main` ruleset, and creates
   the ruleset when missing (`scripts/tests/github-settings.sh`).
