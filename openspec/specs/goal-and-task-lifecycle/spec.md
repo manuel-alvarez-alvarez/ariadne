@@ -1216,8 +1216,12 @@ workflow or none (see "Optional workflow"), and complete staffing.
 - **WHEN** a create lacks a registered `repo_id`, a known workflow or staffing
 - **THEN** it is refused
 
+#### Scenario: A reserved workflow
+- **WHEN** a create names `pr-review` or `pr-babysit`
+- **THEN** it is refused as a pull request operation
+
 ### Requirement: Title of a task without a goal
-The title of a task without a goal SHALL follow the title rules (see "Default
+The title of a task without a goal SHALL follow the title rules (see "Optional
 title").
 
 #### Scenario: No title
@@ -1245,6 +1249,11 @@ host" in `hosts`.
 #### Scenario: A ready far host
 - **WHEN** a create names a ready far host
 - **THEN** the task goes to that host
+
+#### Scenario: A goal-less far task
+- **WHEN** a task without a goal is created on a ready far host
+- **THEN** it has no source goal
+- **AND** it accepts cancel and retry
 
 ### Requirement: Placement of a task without a goal
 A task without a goal and with no `host` SHALL be placed by the daemon (`hosts`,
@@ -1292,6 +1301,12 @@ existing task rules.
 - **GIVEN** a running task without a goal
 - **WHEN** it is cancelled
 - **THEN** it is `cancelled` as a goal task is
+
+#### Scenario: Saved columns on a far daemon
+- **GIVEN** a remote task without a goal with saved columns and gates
+- **WHEN** it runs
+- **THEN** the gates of the columns hold
+- **AND** a failed task can be retried
 
 ### Requirement: Upgrade that accepts a null goal
 The upgrade that admits tasks without a goal SHALL preserve the existing task
@@ -1352,12 +1367,22 @@ The agent's `complete_step` on a task with no workflow SHALL end the task
 - **WHEN** the agent calls `complete_step`
 - **THEN** the task is `finished`
 
+#### Scenario: A remote task that completes
+- **GIVEN** a remote task with no goal and no workflow
+- **WHEN** its agent calls `complete_step`
+- **THEN** the task ends `finished`
+
 ### Requirement: Fail step with no workflow
 The agent's `fail_step` on a task with no workflow SHALL end the task `failed`.
 
 #### Scenario: A fail step
 - **WHEN** the agent calls `fail_step`
 - **THEN** the task is `failed`
+
+#### Scenario: A remote task that fails
+- **GIVEN** a remote task with no goal and no workflow
+- **WHEN** its agent calls `fail_step`
+- **THEN** the task ends `failed`
 
 ### Requirement: Cleanup of a finished task with no workflow
 A finished task with no workflow SHALL get the cleanup of a goal task.
@@ -1412,9 +1437,10 @@ whitespace-only title counts as absent.
 - **THEN** it is handled as a create with no title
 
 ### Requirement: Default title
-The daemon SHALL use the first line with text of the description as the title,
-strip leading Markdown marks, and limit it to 120 characters at a word boundary.
-If the first word alone exceeds the limit, the title is cut at 120 characters.
+For a create with no title, the daemon SHALL use the first line with text of the
+description as the title, strip leading Markdown marks, and limit it to 120
+characters at a word boundary. If the first word alone exceeds the limit, the
+title is cut at 120 characters.
 
 #### Scenario: An omitted title
 - **WHEN** a create omits the title

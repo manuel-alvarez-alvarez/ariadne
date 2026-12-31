@@ -2055,8 +2055,8 @@ async fn an_ariadne_review_of_a_kept_request_reaches_its_pr_agent() {
 }
 
 /// A task over while the last read of its request still says open asks the
-/// forge again before Ariadne lets go of it (pull-requests, "Reads of a kept
-/// request with no task"). A read that fails proves nothing: the row stays.
+/// forge again before Ariadne lets go of it (pull-requests, "Forge read at the
+/// end of a task"). A read that fails proves nothing: the row stays.
 /// Once the forge says it merged, its work is taken down and the row goes.
 #[tokio::test]
 async fn a_failed_read_of_an_ended_tasks_request_keeps_its_row() {

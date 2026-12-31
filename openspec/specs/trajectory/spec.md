@@ -576,7 +576,8 @@ in the turn.
 - **THEN** `answer_step_id` is null
 
 #### Scenario: Answer ids in the API documents
-- **WHEN** `ui/openapi.json` and `ui/src/api/schema.d.ts` are read
+- **WHEN** the committed OpenAPI document and the client types made from it are
+  read
 - **THEN** they hold the answer ids
 
 ### Requirement: Step of a user message
@@ -718,7 +719,8 @@ than 20: a screen of them, as for the errors.
 - **THEN** `notices` holds the newest 20, each compaction with its newest update
 
 #### Scenario: The committed API documents
-- **WHEN** `ui/openapi.json` and `ui/src/api/schema.d.ts` are read
+- **WHEN** the committed OpenAPI document and the client types made from it are
+  read
 - **THEN** they hold `notices` and `notices_more`
 
 ### Requirement: No info note in the notices
@@ -942,7 +944,7 @@ Each change of a call SHALL add one to `detail_rev`.
 - **THEN** `detail_rev` grows by two
 
 ### Requirement: Update with no open call
-A `tool_call_update` with no open call SHALL open a step.
+An update with no open call SHALL open a step.
 
 #### Scenario: An update alone
 - **WHEN** an update arrives for a call with no step
@@ -1255,7 +1257,7 @@ A legacy `agent_request` with no question SHALL be a `note`.
 - **THEN** it is a `note`
 
 ### Requirement: Step of a session error
-`session.error` SHALL be an `error` step.
+`session.error` SHALL be an `error` step, from its payload.
 
 #### Scenario: An error
 - **WHEN** `session.error` arrives
@@ -1263,7 +1265,7 @@ A legacy `agent_request` with no question SHALL be a `note`.
 
 ### Requirement: Diagnosis of an error
 `session.diagnosis` SHALL set the `diagnosis` of the error it names
-(`advisory-failure-diagnosis`), both from their payloads.
+(`advisory-failure-diagnosis`), from its payload.
 
 #### Scenario: A diagnosis
 - **GIVEN** an error step
@@ -1465,7 +1467,7 @@ An event of an unknown kind SHALL change nothing.
 An event without the fields of a later daemon SHALL fold with what it has.
 
 #### Scenario: An old event
-- **GIVEN** an event with no new fields
+- **GIVEN** an event without the fields of a later daemon
 - **WHEN** it folds
 - **THEN** it folds with its own fields
 
@@ -1756,8 +1758,10 @@ A change from a live `display_state_update` SHALL be a `session_patch`.
 - **THEN** `session` has the five fields
 
 #### Scenario: Fields in the API documents
-- **WHEN** `ui/openapi.json` and `ui/src/api/schema.d.ts` are read
-- **THEN** they hold the new fields of the session and of a prompt
+- **WHEN** the committed OpenAPI document and the client types made from it are
+  read
+- **THEN** they hold `seat`, `step`, `agent`, `model`, `effort` and `host` of
+  the session and `brief` of a prompt
 - **AND** the schema requires each of them
 
 ### Requirement: Patch of a staffing change
@@ -2084,7 +2088,8 @@ the newest `limit` turns oldest first (20 by default, at most 50), `has_older`,
 - **THEN** it gets the newest 20 turns, oldest first
 
 #### Scenario: The committed API documents
-- **WHEN** `ui/openapi.json` and `ui/src/api/schema.d.ts` are read
+- **WHEN** the committed OpenAPI document and the client types made from it are
+  read
 - **THEN** they hold every trajectory type, every step kind and every op
 
 ### Requirement: Turns of a snapshot
@@ -2434,7 +2439,8 @@ the folds of the two consoles.
 - **THEN** `detail.type` is `file`
 
 #### Scenario: The committed API documents
-- **WHEN** `ui/openapi.json` and `ui/src/api/schema.d.ts` are read
+- **WHEN** the committed OpenAPI document and the client types made from it are
+  read
 - **THEN** they hold every detail type, every detail kind and both routes
 
 ### Requirement: Later field of a call
@@ -2747,7 +2753,8 @@ output, and the original tool name as `title`.
 - **THEN** `raw.title` is the original tool name
 
 #### Scenario: Raw titles in the API documents
-- **WHEN** `ui/openapi.json` and `ui/src/api/schema.d.ts` are read
+- **WHEN** the committed OpenAPI document and the client types made from it are
+  read
 - **THEN** they have the raw tool title
 
 ### Requirement: No raw data by default
@@ -2929,7 +2936,8 @@ messages costs a read no more payloads than a turn of twenty.
 - **AND** `shown` holds the newest 20
 
 #### Scenario: Segments in the API documents
-- **WHEN** `ui/openapi.json` and `ui/src/api/schema.d.ts` are read
+- **WHEN** the committed OpenAPI document and the client types made from it are
+  read
 - **THEN** they hold `TurnSegmentDto`, its three kinds and `RunSegmentDto`
 - **AND** the schema requires `segments` and `shown`
 

@@ -2309,7 +2309,7 @@ non-splitting space. These are the own grammar of `env`, not of a shell, and the
 daemon does not parse it.
 
 #### Scenario: Each spelling of the flag
-- **WHEN** an entry carries the flag long, bare, attached to a short option or
+- **WHEN** an entry carries the flag long, bare, short-option attached or
   bundled with another flag, such as `-Ssh -c '...'`, `-Ssh\_-c\_'...'` or
   `-vSsh\_-c\_'...'`, or abbreviated, such as `--s=...` or `--sp=...`
 - **THEN** it is refused, because GNU `env` accepts each of these for

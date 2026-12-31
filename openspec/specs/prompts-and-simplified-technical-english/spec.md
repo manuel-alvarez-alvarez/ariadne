@@ -42,6 +42,11 @@ Each rule SHALL be stated in exactly one of the three layers.
 - **WHEN** the briefings are compared
 - **THEN** a rule is in one of them alone
 
+#### Scenario: A rule of a seat
+- **WHEN** the briefings are compared
+- **THEN** a rule of a seat is in its own prompt alone, and no default repeats what
+  the MCP server tells every session
+
 ### Requirement: MCP server instructions
 Every session SHALL receive the MCP server instructions before its first prompt,
 whatever its seat (`mcp-tool-surface`).
@@ -53,7 +58,7 @@ whatever its seat (`mcp-tool-surface`).
 ### Requirement: Order of the MCP instructions
 The MCP instructions SHALL hold the session rules first, then the seat text,
 picked by the seat, then the supplement of each skill that the session loads (see
-"Order of the system prompt"), then the index of those skills (see "Lines of the
+"Supplement of a skill and a seat"), then the index of those skills (see "Lines of the
 skill index").
 
 #### Scenario: Each seat
@@ -622,10 +627,9 @@ What a plain word of a shipped skill stands for in Ariadne SHALL be in the text 
 each seat whose skills say it (see "Every plain word tied"), with one tie for each
 word in each seat.
 
-#### Scenario: A rule in two texts
-- **WHEN** the briefings are compared
-- **THEN** a rule of a seat is in its own prompt alone, and no default repeats what
-  the MCP server tells every session
+#### Scenario: A plain word of a skill
+- **WHEN** the texts of a seat are read for a plain word that its skills say
+- **THEN** one tie states what the word stands for
 
 ### Requirement: Ties of the agent seat text
 The agent seat text SHALL tie these words:

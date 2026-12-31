@@ -5183,7 +5183,7 @@ async fn the_problems_of_a_host_that_leaves_ready_stay_until_a_push_repairs_them
 }
 
 /// A warning shows only while the sync is `in_sync` or `pending_restart`
-/// (hosts, "Warnings across a sync request"), so the update that shows the host
+/// (hosts, "Skill warnings as problems"), so the update that shows the host
 /// down lists none.
 #[tokio::test]
 async fn a_host_that_leaves_ready_lists_no_warning() {

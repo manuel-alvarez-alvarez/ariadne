@@ -453,7 +453,11 @@ usage error names the flag when it is missing.
 - **THEN** it is refused, naming `--model`
 
 #### Scenario: Stop with an asking flag
-- **WHEN** `--stop` comes with an asking flag or a bare default model
+- **WHEN** `--stop` comes with an asking flag
+- **THEN** the command is refused
+
+#### Scenario: A bare default model
+- **WHEN** `pr babysit` has `--model default` and no `--stop`
 - **THEN** the command is refused
 
 ### Requirement: Attach flag of pr babysit

@@ -192,7 +192,7 @@ impl Store {
     /// Write what the host reports of a far task. Where `fresh`, the task is
     /// no longer `host_unreachable`. A link stream that catches up writes
     /// with `fresh` false: the task stays stale until the catch-up ends
-    /// (daemon-link, "Held snapshots after a failed resume"). `version` is the
+    /// (daemon-link, "Unreachable flag after a resume"). `version` is the
     /// host's `updated_at` of the snapshot: one older than the newest written
     /// writes nothing, in the same transaction as the check (daemon-link,
     /// "Older snapshot after the batched read").
@@ -210,7 +210,7 @@ impl Store {
     /// Record the answer of the send of legacy far task `task_id`: the
     /// goal and the task the host made, and its snapshot, in one
     /// transaction. No reader sees the one without the other, and a send
-    /// cut off between them leaves neither (daemon-link, "Ring positions").
+    /// cut off between them leaves neither (daemon-link).
     pub async fn record_far_task(
         &self,
         task_id: &str,

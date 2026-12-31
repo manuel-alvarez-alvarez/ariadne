@@ -321,7 +321,8 @@ request keeper and explainer.
 - **THEN** it serves one of the five seats
 
 ### Requirement: Tools of the orchestrator seat
-The orchestrator seat SHALL list these tools:
+The orchestrator seat SHALL list these tools, `post_to_session` among them
+(`posts-to-a-session`):
 
 ```
 get_task, create_task, update_task, list_models, list_hosts, list_skills,
@@ -332,6 +333,10 @@ switch_session, complete_goal, post_to_session
 #### Scenario: The orchestrator listing
 - **WHEN** the orchestrator lists its tools
 - **THEN** `switch_session` and `list_hosts` are offered to it alone
+
+#### Scenario: The post tool
+- **WHEN** the orchestrator lists its tools
+- **THEN** it has `post_to_session`
 
 ### Requirement: Staffing of create_task
 `create_task` SHALL staff the task with `agents`, one per column of the workflow
@@ -519,13 +524,6 @@ The orchestrator SHALL supervise the goal, once the plan is under way
 - **WHEN** the tasks of a goal run
 - **THEN** the orchestrator has these six tools
 
-### Requirement: post_to_session of the orchestrator
-The orchestrator seat SHALL also list `post_to_session` (`posts-to-a-session`).
-
-#### Scenario: The listing
-- **WHEN** the orchestrator lists its tools
-- **THEN** it has `post_to_session`
-
 ### Requirement: Tools of the agent seat
 The agent seat SHALL list these tools, `post_to_session` among them
 (`posts-to-a-session`):
@@ -549,8 +547,8 @@ post_to_session
 The agent seat SHALL have twelve tools.
 
 #### Scenario: The count
-- **WHEN** the agent bullet of the seats is read
-- **THEN** it names twelve tools
+- **WHEN** the agent seat lists its tools
+- **THEN** there are twelve
 
 ### Requirement: open_pull_request
 `open_pull_request` SHALL take a title and a body; the daemon runs the own CLI
@@ -745,8 +743,8 @@ escalate_comment, submit_review, resolve_thread
 The pull request reviewer seat SHALL have eight tools.
 
 #### Scenario: The count
-- **WHEN** the reviewer bullet of the seats is read
-- **THEN** it names eight tools
+- **WHEN** the reviewer seat lists its tools
+- **THEN** there are eight
 
 ### Requirement: Diff of a request
 `get_diff` on a request SHALL read `/v1/pull-requests/{id}/diff`.
@@ -1252,9 +1250,10 @@ fields of their result.
 
 #### Scenario: A task list
 - **WHEN** `list_tasks` answers
-- **THEN** it reads every page of the tasks of the goal and each task, and returns
-  `goal_steps` once and the tasks, oldest first, each with `id`, `title`, `status`,
-  `step`, `depends_on`, `branch`, `pr_url`, `reason`, `stalled` and `agents`
+- **THEN** it reads every page of `GET /v1/tasks?goal=<goal id>`, then each task on
+  `GET /v1/tasks/{id}`, and returns `goal_steps` once and the tasks, oldest first,
+  each with `id`, `title`, `status`, `step`, `depends_on`, `branch`, `pr_url`,
+  `reason`, `stalled` and `agents`, with each agent as `get_task` gives it
 
 #### Scenario: Fields a task list leaves out
 - **WHEN** `list_tasks` answers

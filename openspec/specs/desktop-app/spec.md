@@ -6846,8 +6846,9 @@ A cost SHALL show beside the token figure in these places:
 #### Scenario: A row of the goals board
 - **GIVEN** a task with 10 input tokens, 5 output tokens and a cost
 - **WHEN** the goals board shows its row
-- **THEN** the row shows the input plus the output as one token figure
-- **AND** the cost is beside that figure
+- **THEN** the row shows the input, the cached share and the output as its token
+  figure
+- **AND** the cost is beside that figure, in its own column
 
 #### Scenario: A session with a cost
 - **GIVEN** a session with a cost
@@ -25357,13 +25358,14 @@ until the whole task is read, which the pointer or the focus on the row starts.
 - **THEN** the Workflow cell is empty before, and then reads the model
 
 ### Requirement: Tokens cell of the board
-The Tokens cell of the board SHALL be one figure, the input tokens plus the
-output tokens of the `usage` of the task.
+The Tokens cell of the board SHALL be the `↑input share ↓output` figure of the
+`usage` of the task, as on each other screen, without its cost.
 
-#### Scenario: Input and output
-- **GIVEN** a task with 3 million input tokens and 0.1 million output tokens
+#### Scenario: Input, cached share and output
+- **GIVEN** a task with 3 million input tokens, of which 2 million cached, and
+  0.1 million output tokens
 - **WHEN** the board shows its row
-- **THEN** its Tokens cell reads `3.1M`
+- **THEN** its Tokens cell reads `↑3M 66.7% ↓100k`
 
 ### Requirement: Tooltip of the Tokens cell
 The tooltip of the Tokens cell SHALL give the input, the cached share, the
@@ -25420,14 +25422,15 @@ The PR cell of the board SHALL give `#number` as a link that opens the request.
 - **THEN** its PR cell has the link `#712` to that address
 
 ### Requirement: Tokens and cost of a goal line
-The goal line SHALL have the daemon's own token total and cost of the goal in
-the Tokens and Cost columns.
+The goal line SHALL have the same token figure (see "Tokens cell of the board")
+and cost, from the daemon's own total of the goal, in the Tokens and Cost
+columns.
 
 #### Scenario: A goal that spent more than its tasks
-- **GIVEN** a goal with the total of 8.4 million tokens and the cost 12.8, and
-  two tasks of 1000 tokens
+- **GIVEN** a goal with the total of 8 million input tokens, none cached, 0.4
+  million output tokens and the cost 12.8, and two tasks of 1000 tokens
 - **WHEN** the board shows its goal line
-- **THEN** the line reads `8.4M` and `$12.80`
+- **THEN** the line reads `↑8M 0.0% ↓400k` and `$12.80`
 
 ### Requirement: No sum of usage in the app
 The app SHALL add up no usage of tasks, goals or sessions, and so shows no total
@@ -25554,12 +25557,22 @@ The title of a task row SHALL give up its width first, and end in an ellipsis.
   whole
 
 ### Requirement: Least width of the title column
-The column of the title SHALL keep 11rem, or 15rem with the `Tree` toggle on
+The column of the title SHALL keep 11rem, or 13.5rem with the `Tree` toggle on
 (see "Place of the Tree toggle").
 
 #### Scenario: The narrowest board
 - **WHEN** the board is 33.9rem wide, with `Tree` off and then on
-- **THEN** the title column is at least 11rem wide, and then at least 15rem
+- **THEN** the title column is at least 11rem wide, and then at least
+  13.5rem
+
+### Requirement: Token figure on a narrow board
+Below 44rem the output of a token figure of the goals board SHALL stand under its
+input, in the same 28px line.
+
+#### Scenario: 43.9rem and 44rem
+- **WHEN** the board is 43.9rem wide, and then 44rem
+- **THEN** the output of each token figure is under its input, and then beside it
+- **AND** the line is 28px high at both widths
 
 ### Requirement: Size of the pipeline marks
 The marks of a workflow SHALL keep their full size where they fit, and the marks

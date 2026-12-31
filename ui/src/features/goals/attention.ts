@@ -153,9 +153,8 @@ interface Attention {
  * recovery producer answered 200 but said `complete: false`. Folded into
  * the same `error`/`partial` path every other failure already takes, so an
  * empty board under an incomplete read is never read as "nothing needs
- * attention " (scheduler-attention-and-watchdogs) without a second code path to keep in step with
- * the
- * first.
+ * attention" (scheduler-attention-and-watchdogs) without a second code path to keep in step with
+ * the first.
  */
 const INCOMPLETE_RECOVERY_READ = new Error(
   "the recovery producer could not read all of its evidence",

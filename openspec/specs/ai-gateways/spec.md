@@ -808,8 +808,8 @@ While the default selection loads, a decision model SHALL show a skeleton.
 - **WHEN** the default decision model loads
 - **THEN** a decision model shows a skeleton
 
-### Requirement: Name and hint of a use pill
-The accessible name and the hint of each use pill SHALL state its fact and its
+### Requirement: Name and hint of a pill
+The accessible name and the hint of each pill SHALL state its fact and its
 value.
 
 #### Scenario: A pill

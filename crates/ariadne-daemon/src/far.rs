@@ -1616,8 +1616,8 @@ impl Follower<'_> {
         self.cache_reference_as(reference, far, true).await
     }
 
-    /// [`Self::cache_reference`], fresh or not (daemon-link, "Held snapshots
-    /// after a failed resume").
+    /// [`Self::cache_reference`], fresh or not (daemon-link, "Unreachable flag
+    /// after a resume").
     async fn cache_reference_as(
         &self,
         reference: &ariadne_store::SourceTaskReference,

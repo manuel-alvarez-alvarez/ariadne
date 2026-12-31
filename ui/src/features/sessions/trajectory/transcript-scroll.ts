@@ -25,12 +25,12 @@
 
 import { readViewState, updateViewState } from "../console/console-view-state"
 
-/** The causes that stop the follow (desktop-app, "Scroll up that stops the follow"). */
+/** The causes that stop the follow (desktop-app, "Causes that stop the follow"). */
 type Stop = "reader scroll up" | "open" | "close" | "reveal" | "select"
 
 /**
  * The causes that start the follow again (desktop-app, "Causes that resume the follow",
- * "Send of a prompt moves the view to the end", "Head of a block that opens or closes").
+ * "Send of a prompt moves the view to the end", "Close that leaves the transcript too short").
  */
 type Resume =
   | "reader scroll to the end"
@@ -289,7 +289,7 @@ export class TranscriptScroll {
    * Show a block by its key near the top of the view, or the part of it that
    * `into` names, or with `near` by the least move. A block not drawn yet
    * shows once it is drawn, and `shown` is called with it. A reveal stops the
-   * follow (desktop-app, "Scroll up that stops the follow").
+   * follow (desktop-app, "Reveal stops the follow").
    */
   reveal(key: string, options: Reveal = {}) {
     this.closing = false

@@ -1,6 +1,6 @@
 /**
  * A drag is no click (sessions-terminals-and-logs,
- * "Permission picker under its call", "Drag selection", in their browser form): a press
+ * "Drag on a permission option", "Drag selection", in their browser form): a press
  * that moves more than 4 CSS pixels from where it started, at any time before
  * its release, or a release that leaves text selected, does nothing. So a
  * drag that starts on an option answers nothing, also where it comes back

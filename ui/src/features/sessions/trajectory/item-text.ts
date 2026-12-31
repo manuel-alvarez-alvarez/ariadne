@@ -1,7 +1,7 @@
 /**
  * The source text of an item of the transcript, for `y` (sessions-terminals-and-logs,
- * "Cursor keys of the transcript"): a
- * prompt, a message and an answer copy their own text, not the text as drawn.
+ * "Copy of the item at the cursor", "Copy of a message or a question"): a prompt, a message and an
+ * answer copy their own text, not the text as drawn.
  * `undefined` for any other item, which copies what it shows.
  */
 

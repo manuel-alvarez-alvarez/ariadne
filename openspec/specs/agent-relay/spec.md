@@ -593,6 +593,10 @@ reporting or shutdown.
 - **WHEN** the relay stops after it reaped the agent
 - **THEN** it sends no kill
 
+#### Scenario: A stop after the exit
+- **WHEN** a stop arrives after the reap
+- **THEN** no kill is sent and the descendants stay stopped
+
 ### Requirement: Drain of the output pipes
 The relay SHALL drain both output pipes.
 
@@ -683,13 +687,6 @@ child.
 #### Scenario: A stop
 - **WHEN** the relay reaped the child at a stop
 - **THEN** the cleanup of the process group is disarmed
-
-### Requirement: Stop of a reaped agent
-If the relay already reaped the agent, it SHALL send no further kill.
-
-#### Scenario: A stop after the exit
-- **WHEN** a stop arrives after the reap
-- **THEN** no kill is sent and the descendants stay stopped
 
 ### Requirement: Files at a stop
 At a stop, the relay SHALL remove the socket and journal.

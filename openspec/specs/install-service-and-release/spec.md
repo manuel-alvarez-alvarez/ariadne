@@ -728,7 +728,7 @@ The schema SHALL be one squashed init migration, `0001`.
 - **THEN** it is listed and launched with none (`agent-launch`)
 
 ### Requirement: Refusal of an unknown database
-A database whose `_sqlx_migrations` records a version or a checksum that this
+A database whose migration history records a version or a checksum that this
 release does not ship SHALL be refused at open, with a sentence that names the file
 to delete: shipped migrations never change, so such a database is recreated rather
 than edited.
@@ -975,8 +975,8 @@ the same as the `build` job that it depends on.
 - **THEN** the job runs after `build`
 
 ### Requirement: Wait for the old daemon
-`ui_stop_daemon` SHALL wait for launchd to drop a label that it just told to
-bootout, and for a pid-file daemon that it just killed to exit, each up to about 30
+The stop of the daemon in the install scripts SHALL wait for launchd to drop a
+label that it just told to bootout, and for a pid-file daemon that it just killed to exit, each up to about 30
 seconds: `launchctl bootout` and a plain `kill` both return before the old process
 is gone.
 
@@ -985,7 +985,7 @@ is gone.
 - **THEN** the stop waits for it
 
 ### Requirement: Timeout of the wait
-A wait of `ui_stop_daemon` that times out SHALL go on regardless, so that it never
+A wait of that stop that times out SHALL go on regardless, so that it never
 fails the install.
 
 #### Scenario: A timed-out wait
@@ -994,7 +994,7 @@ fails the install.
 
 ### Requirement: Retry of the launchd bootstrap
 `install.sh` SHALL retry a `launchctl bootstrap` that loses that race, up to 5
-times, and call `ui_die` only once the last try has also failed.
+times, and fail the install only once the last try has also failed.
 
 #### Scenario: A first bootstrap that loses the race
 - **WHEN** the first `bootstrap` fails
@@ -1002,7 +1002,7 @@ times, and call `ui_die` only once the last try has also failed.
 
 ### Requirement: Accepted pidfile value
 A pidfile SHALL be accepted only when it holds decimal digits for a value above
-one, in both `scripts/lib.sh` and `ariadne daemon stop`.
+one, both in the install scripts and in `ariadne daemon stop`.
 
 #### Scenario: The value one
 - **WHEN** a pidfile holds 1, `-1` or text
@@ -1353,10 +1353,6 @@ A daemon that started after this one closed its listeners SHALL keep both files.
 - **WHEN** the validation fails
 - **THEN** the hook fails
 
-#### Scenario: A push that removes the tree
-- **WHEN** a commit removes `openspec/` and keeps the script
-- **THEN** the hook fails, as CI does
-
 ### Requirement: Pushes that validate the OpenSpec tree
 The pre-push hook SHALL run the validator for a push that changes that tree or the
 script, for each main push and with `--all`. A path that moves out of that tree
@@ -1382,11 +1378,11 @@ For a push, the hook SHALL validate the tree of the outgoing commit.
 - **THEN** the hook reads the commit
 
 ### Requirement: Tree of a manual validation
-A validation by hand SHALL validate the working copy.
+Run by hand, the pre-push hook SHALL validate the working copy.
 
 #### Scenario: A hand run
-- **WHEN** a user runs the script
-- **THEN** it reads the working copy
+- **WHEN** a user runs the pre-push hook by hand
+- **THEN** it validates the working copy
 
 ### Requirement: OpenSpec validation in CI
 CI SHALL run the validator on each pull request and on each push to `main`.
@@ -1410,56 +1406,61 @@ The script SHALL turn the telemetry of the CLI off on each call.
 - **WHEN** the script runs
 - **THEN** the telemetry is off
 
-### Requirement: OpenSpec skills in a checkout
+### Requirement: OpenSpec skills of a new checkout
 The `post-checkout` hook SHALL write the OpenSpec skills of Claude, Codex and
-Antigravity into the checkout, so a new worktree has them with no other command.
-Codex and Antigravity read `.agents/skills`, and Claude reads links in
-`.claude/skills`.
+Antigravity into the checkout, so that a new worktree has them with no other
+command.
 
 #### Scenario: A new worktree
-- **WHEN** `git worktree add` makes a worktree
-- **THEN** the worktree has the OpenSpec skills of the three agents
-- **AND** the CLI that wrote them ran with its telemetry off
+- **WHEN** a user runs `git worktree add`
+- **THEN** the new worktree has the OpenSpec skills of the three agents, its
+  `git status` is clean, and the CLI runs with the telemetry off
 
 #### Scenario: A commit from before the hook
-- **WHEN** a checkout takes a commit that has no `scripts/openspec-tools.sh`
-- **THEN** no file is written and no message shows
+- **WHEN** a worktree is added at a commit from before the hook
+- **THEN** it gets no file and no message
 
-### Requirement: No OpenSpec command files
-The pinned CLI SHALL write no command files, only skills.
+### Requirement: Skill folders of the agents
+Codex and Antigravity SHALL read the skills from `.agents/skills`, and Claude
+SHALL read links in `.claude/skills`.
 
 #### Scenario: A generation
-- **WHEN** a generation runs
-- **THEN** it writes skills and no command file
+- **WHEN** the skills are generated
+- **THEN** they are in `.agents/skills`, and `.claude/skills` links to them
 
-### Requirement: Names of the OpenSpec skills
-The name of each generated skill SHALL be `openspec` or start with `openspec-`, so
-none takes the name of a skill that Ariadne ships.
+### Requirement: No OpenSpec command files
+The pinned CLI SHALL write no command files.
 
-#### Scenario: The generated names
-- **WHEN** a generation runs
-- **THEN** each skill that it writes has such a name
+#### Scenario: A generation
+- **WHEN** the skills are generated
+- **THEN** no command file is written
 
-### Requirement: OpenSpec skills out of Git
-Git SHALL ignore the generated skills, and a generation SHALL change no tracked
-path.
+### Requirement: Names of the generated skills
+Each name SHALL be `openspec` or start with `openspec-`, so that none takes the
+name of a skill that Ariadne ships.
 
-#### Scenario: Git status of a new worktree
-- **WHEN** the hook generated the skills in a new worktree
+#### Scenario: The names
+- **WHEN** the generated skills are listed
+- **THEN** each is `openspec` or starts with `openspec-`
+
+### Requirement: Generated skills ignored by git
+Git SHALL ignore the generated skills, and no tracked path changes.
+
+#### Scenario: A clean status
+- **WHEN** the skills are generated
 - **THEN** `git status` is clean
 
-### Requirement: Checkout that starts no generation
-A checkout that has the files of the pinned version SHALL start no generation, and
-neither does a checkout of single files.
+### Requirement: No generation for a current checkout
+A checkout that has the files of the pinned version SHALL start no generation,
+nor does a checkout of single files.
 
 #### Scenario: A current checkout
-- **GIVEN** a checkout with the skills of the pinned version
-- **WHEN** a checkout of a branch runs the hook
+- **WHEN** a current checkout is checked out again
 - **THEN** no generation starts
 
 #### Scenario: A lost file or a new pin
-- **WHEN** a generated file is gone, or the pinned version changed
-- **THEN** the next checkout of a branch generates the skills again
+- **WHEN** a generated file is lost or the pinned version changes
+- **THEN** a generation starts
 
 #### Scenario: A checkout of one file
 - **WHEN** a user checks out one file
@@ -1468,75 +1469,74 @@ neither does a checkout of single files.
 ### Requirement: No link to an absent skill
 Claude SHALL get no link to a skill that is not there.
 
-#### Scenario: A skill that was not written
-- **WHEN** a generation leaves a path of `.agents/skills` alone and no skill is there
+#### Scenario: An absent skill
+- **WHEN** a skill is not there
 - **THEN** `.claude/skills` gets no link to it
 
 ### Requirement: Paths that a generation replaces
-A generation SHALL replace a path only while the path holds what an earlier
-generation wrote there. A tracked path, in any case of its name, and a path of the
-user's or of Ariadne's stay as they are, also when they took the place of a
-generated one.
+Generation SHALL replace a path only while it holds what an earlier generation
+wrote there: a tracked path, in any case of its name, and a path of the user's or
+of Ariadne's, stay as they are, also when they took the place of a generated one.
 
-#### Scenario: A tracked skill and a skill of another name
-- **WHEN** a generation runs beside a tracked skill and a skill of another name
-- **THEN** both stay as they are
-
-#### Scenario: A skill that no generation wrote
-- **WHEN** a skill of the user's has the path of a generated one, also where it took
-  the place of a generated one
+#### Scenario: Skills of other owners
+- **WHEN** a tracked skill, a skill of another name or a skill that no generation
+  wrote is there, also one that took the place of a generated one
 - **THEN** it stays as it is
 
 #### Scenario: A branch that tracks a generated path
-- **WHEN** a checkout takes a branch that tracks a generated path
-- **THEN** the path keeps the text of the branch
+- **WHEN** a branch tracks a generated path, also under a name in another case
+- **THEN** its text stays, the checkout stays current, and the skill comes back
+  later
 
-#### Scenario: A tracked name in another case
-- **GIVEN** a branch that tracks a generated path under a name in another case
-- **WHEN** the branch is checked out, and later a branch without that path
-- **THEN** the first checkout stays current
-- **AND** the later one gets the generated skill back
+### Requirement: Linked skill folder
+Where `.agents`, `.claude` or their `skills` folder is a link, nothing SHALL be
+written.
 
-### Requirement: No generation through a link
-Where `.agents`, `.claude` or their `skills` folder is a link, the generation SHALL
-write nothing.
-
-#### Scenario: A tracked link in the way
-- **WHEN** one of these folders is a tracked link
-- **THEN** the target of the link is unchanged
+#### Scenario: A tracked link
+- **WHEN** a tracked link is in the way
+- **THEN** its target does not change
 
 ### Requirement: Deadline of a generation
-The hook SHALL stop a generation and every process under it after 30 seconds, or
-after the seconds that `OPENSPEC_TOOLS_TIMEOUT` gives, with KILL for a process that
-ignores TERM.
+The hook SHALL stop a generation and every process under it after 30 s
+(`OPENSPEC_TOOLS_TIMEOUT`, in seconds), with KILL for a process that ignores TERM.
 
 #### Scenario: A generation that hangs
-- **WHEN** a generation still runs at the deadline
-- **THEN** it ends, with every process under it
+- **WHEN** a generation hangs
+- **THEN** it ends at the deadline with every process under it
 
-#### Scenario: A process that ignores TERM
-- **WHEN** a process under the generation ignores TERM
+#### Scenario: A child that ignores TERM
+- **WHEN** a child of the generation ignores TERM
 - **THEN** it does not outlive the hook
 
-### Requirement: Failed generation
-A failed generation SHALL NOT fail the checkout: the hook prints one line that names
+### Requirement: Checkout after a failed generation
+A failed generation SHALL NOT fail the checkout.
+
+#### Scenario: A failure
+- **WHEN** a generation fails
+- **THEN** the checkout succeeds
+
+### Requirement: Message of a failed generation
+On a failed generation the hook SHALL print one line that names
 `scripts/openspec-tools.sh`, which generates the files by hand.
 
-#### Scenario: A CLI that fails
-- **WHEN** the generation fails
-- **THEN** the hook prints that one line
-- **AND** the checkout succeeds
+#### Scenario: A failure
+- **WHEN** a generation fails
+- **THEN** one line names the script
 
-### Requirement: Source checkout of a new worktree
-`git worktree add` SHALL generate the skills only when the checkout that it starts
-from holds the hook and is not bare, because it runs the hook of that checkout. In
-each other case, a person runs `scripts/openspec-tools.sh` by hand in the new
-worktree.
+### Requirement: Checkout that runs the hook
+`git worktree add` runs the hook of the checkout that it starts from, so that
+checkout MUST hold the hook and MUST NOT be bare.
 
-#### Scenario: A source checkout with the hook
-- **GIVEN** a checkout that is not bare and holds the hook
-- **WHEN** `git worktree add` starts from it
-- **THEN** the new worktree has the skills
+#### Scenario: A new worktree
+- **WHEN** `git worktree add` starts from a checkout with the hook that is not bare
+- **THEN** that hook runs
+
+### Requirement: Generation by hand
+In each other case, the script SHALL be run by hand.
+
+#### Scenario: A checkout without the hook
+- **WHEN** the starting checkout is bare or does not hold the hook
+- **THEN** a run of the script by hand generates the files
 
 ### Requirement: Update check report
 `ariadne update check` SHALL report the selected installation, the installed
