@@ -622,8 +622,10 @@ cached sessions lists" and the requirements after it):
   `totalAfterRead` says which total holds then.
 - A patch splits a page of more than 100 rows and joins a short one to the next.
   `pages` is not what was read: count `pageParams` for that.
-- `heldRow` finds a row of a cached list by an index, and the order finds its place.
-  Do not go through a list for each event.
+- `heldRow` finds a row of a cached list by an index, and the order finds its place
+  by halves (`firstPlace` in `src/lib/first-place.ts`). The index moves on to the list
+  that a patch or a new page makes: ask the older list first. Do not go through a
+  list, its pages or its blocks for each event.
 - An action on a session writes its answer with `cacheSession`, not `cacheRow`: a
   new read would take the reader back to the first page. A kill writes `exited` with
   it before the answer. Never write only the detail of a session: the lists then

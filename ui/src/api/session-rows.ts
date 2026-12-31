@@ -1,5 +1,6 @@
 import type { InfiniteData } from "@tanstack/react-query"
 
+import { firstPlace } from "@/lib/first-place"
 import type { Seat, SessionDto, SessionRowDto, SessionStatus } from "./types"
 
 /** The filters of a paged sessions list: each one goes to `GET /v1/sessions`. */
@@ -148,31 +149,51 @@ export function sessionTotal(list: Pick<SessionPages, "pages"> | undefined): num
   return list?.pages.at(-1)?.total ?? 0
 }
 
-// The rows of a cached list by id. A list can be long, so it is gone through
-// once after each read, and not for each event.
+type CachedList = SessionRowDto[] | Pick<SessionPages, "pages">
+
+// The rows of a cached list by id. A list can be long, so no event goes through
+// it. For a list of pages the key is its last page: each patch makes that page
+// anew, and a page that lands comes after it. So the index says what every page
+// up to its key holds, and a page that landed is all there is to add.
 const rowsById = new WeakMap<object, Map<string, SessionRowDto>>()
 
-/** The row that a cached list holds for a session, on whichever page. */
-export function heldRow(
-  list: SessionRowDto[] | Pick<SessionPages, "pages">,
-  id: string,
-): SessionRowDto | undefined {
-  let rows = rowsById.get(list)
-  if (!rows) {
-    const all = Array.isArray(list) ? list : list.pages.flatMap((page) => page.sessions)
-    rows = new Map(all.map((row) => [row.id, row]))
-    rowsById.set(list, rows)
+/** What an index can be of: a whole list, or each page of one. */
+function partsOf(list: CachedList): readonly (SessionRowDto[] | SessionRowPage)[] {
+  return Array.isArray(list) ? [list] : list.pages
+}
+
+function indexOf(list: CachedList): Map<string, SessionRowDto> {
+  const parts = partsOf(list)
+  const landed: (SessionRowDto[] | SessionRowPage)[] = []
+  let from = parts.at(-1)
+  while (from && !rowsById.has(from)) {
+    landed.unshift(from)
+    from = parts[parts.length - 1 - landed.length]
   }
-  return rows.get(id)
+  const rows = (from && rowsById.get(from)) ?? new Map<string, SessionRowDto>()
+  for (const part of landed)
+    for (const row of Array.isArray(part) ? part : part.sessions) rows.set(row.id, row)
+  moveIndex(rows, from, parts.at(-1))
+  return rows
+}
+
+/** An index follows one list as it changes, so the list before lets it go. */
+function moveIndex(rows: Map<string, SessionRowDto>, from?: object, to?: object): void {
+  if (from) rowsById.delete(from)
+  if (to) rowsById.set(to, rows)
+}
+
+/** The row that a cached list holds for a session, on whichever page. */
+export function heldRow(list: CachedList, id: string): SessionRowDto | undefined {
+  return indexOf(list).get(id)
 }
 
 /** Hand the rows by id of a list on to the list that a patch of one session made of it. */
-function keepIndex<T extends object>(from: object, to: T, id: string, row?: SessionRowDto): T {
-  const rows = rowsById.get(from) ?? new Map<string, SessionRowDto>()
-  rowsById.delete(from)
+function keepIndex<T extends CachedList>(from: T, to: T, id: string, row?: SessionRowDto): T {
+  const rows = indexOf(from)
   if (row) rows.set(id, row)
   else rows.delete(id)
-  rowsById.set(to, rows)
+  moveIndex(rows, partsOf(from).at(-1), partsOf(to).at(-1))
   return to
 }
 
@@ -262,14 +283,19 @@ function joinNext(pages: SessionRowPage[], at: number): void {
   pages.splice(at, 2, { ...next, sessions: [...page.sessions, ...next.sessions] })
 }
 
-/** The page where the order puts a session: the first one that ends at it or after it. */
+/**
+ * The page where the order puts a session: the first one that ends at it or
+ * after it. A page that events emptied still ends where the next one starts.
+ */
 function pageOf(pages: SessionRowPage[], session: SessionRowDto): number {
   const order = sessionOrder(session)
-  const at = pages.findIndex(({ sessions }) => {
-    const last = sessions.at(-1)
-    return last !== undefined && compareSessions(order, sessionOrder(last)) <= 0
+  // No page follows the last one, so it takes what is after all the others.
+  return firstPlace(pages.length - 1, (index) => {
+    const page = pages[index]
+    const last = page?.sessions.at(-1)
+    const end = last ? sessionOrder(last) : page?.end
+    return !!end && compareSessions(end, order) < 0
   })
-  return at < 0 ? pages.length - 1 : at
 }
 
 /**
@@ -302,16 +328,11 @@ function exchangeRow(
   return next
 }
 
-/** How many rows of an ordered list come before a session, by halves. */
+/** How many rows of an ordered list come before a session. */
 function placeOf(list: SessionRowDto[], session: SessionRowDto): number {
   const order = sessionOrder(session)
-  let low = 0
-  let high = list.length
-  while (low < high) {
-    const middle = (low + high) >> 1
-    const row = list[middle]
-    if (row && compareSessions(sessionOrder(row), order) < 0) low = middle + 1
-    else high = middle
-  }
-  return low
+  return firstPlace(list.length, (index) => {
+    const row = list[index]
+    return !!row && compareSessions(sessionOrder(row), order) < 0
+  })
 }

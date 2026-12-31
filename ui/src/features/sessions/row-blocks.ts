@@ -9,6 +9,7 @@
  */
 
 import { compareSessions, type Host, type SessionRowDto, sessionOrder } from "@/api"
+import { firstPlace } from "@/lib/first-place"
 
 /** A session and the host that lists it. */
 export interface ListedSession {
@@ -32,6 +33,8 @@ export interface RowBlocks {
 
 const SIZE = 50
 const MOST = 2 * SIZE
+/** The most rows to move one by one. A page can land together with some events. */
+const MOVES = 4 * SIZE
 
 const compareRows = (a: ListedSession, b: ListedSession) =>
   compareSessions(sessionOrder(a.session), sessionOrder(b.session))
@@ -52,7 +55,7 @@ export function sortRows(
 
 /**
  * The rows after an event, from those before it. `null` where the sources differ
- * in more rows than an event moves: a full page landed, or a host came or went.
+ * in more rows than a page and some events bring, or a host came or went.
  */
 export function moveRows(
   before: RowBlocks,
@@ -74,7 +77,7 @@ export function moveRows(
     for (const session of had) if (!has.has(session)) gone.push({ session, host })
     for (const session of has) if (!had.has(session)) come.push({ session, host })
   }
-  if (gone.length + come.length > SIZE) return null
+  if (gone.length + come.length > MOVES) return null
 
   const blocks = [...before.blocks]
   let { count } = before
@@ -92,8 +95,7 @@ export function moveRows(
   for (const row of come.filter(keep)) {
     const at = blockOf(blocks, row)
     const block = blocks[at] ?? []
-    const follows = block.findIndex((one) => compareRows(row, one) < 0)
-    const place = follows < 0 ? block.length : follows
+    const place = firstPlace(block.length, (index) => isBefore(block[index], row))
     const next = [...block.slice(0, place), row, ...block.slice(place)]
     const cut = next.length > MOST ? [next.slice(0, SIZE), next.slice(SIZE)] : [next]
     blocks.splice(at, 1, ...cut)
@@ -104,9 +106,9 @@ export function moveRows(
 
 /** The block where the order puts a row: the first one that ends at it or after it. */
 function blockOf(blocks: readonly RowBlock[], row: ListedSession): number {
-  const at = blocks.findIndex((block) => {
-    const last = block.at(-1)
-    return last !== undefined && compareRows(row, last) <= 0
-  })
-  return at < 0 ? Math.max(0, blocks.length - 1) : at
+  return firstPlace(blocks.length - 1, (index) => isBefore(blocks[index]?.at(-1), row))
+}
+
+function isBefore(one: ListedSession | undefined, row: ListedSession): boolean {
+  return one !== undefined && compareRows(one, row) < 0
 }

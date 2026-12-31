@@ -43,14 +43,15 @@ the number of sessions.
   events of the read. An answer between the old total and the one with every event
   has some of them, so all of them count. Any other answer tells of a change with
   no event, and it stays.
-- **An index of each cached list.** Its rows by id are gone through once after a read
-  and move along with each patch, and the order finds the page and the place of a
-  row. The whole lists of the board and the palette stay arrays, which their readers
+- **An index of each cached list.** It has the rows by id, and moves along with each
+  patch and each page that lands, which adds its own rows alone. The order finds the
+  page and the place of a row by halves. The whole lists of the board and the palette stay arrays, which their readers
   need, so a patch copies one: that took 0.02 to 0.13 ms for 10,000 sessions.
 - **Rows in blocks.** One array of all the rows, made and sorted again for each
   event, cost 15 ms more at 5,000 loaded sessions than at 50. Blocks of at most 100
   rows stay the same objects while their rows do, so an event costs the one or two
   blocks that it changes, in the merge of the hosts and in the heights of the window.
+  A page that lands together with an event is added the same way, with no new sort.
   A focused row that left can only have been in a block that changed, so the search
   for it skips the others.
 - **Cached pages that split and join.** Events move rows to the first page, which

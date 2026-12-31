@@ -602,13 +602,14 @@ function titled(change: SessionChange, title: string | null | undefined): Sessio
 
 type SessionList = SessionRowDto[] | SessionPages | undefined
 
-/** Whether the total of a list has the session of a change already. */
+/** Whether the total of a list has the session of a change already. `held`: a loaded page has it. */
 function isCounted(
   list: SessionPages,
+  held: boolean,
   { session, created, before }: SessionChange,
   filters: SessionPageFilters,
 ): boolean {
-  if (heldRow(list, session.id)) return true
+  if (held) return true
   // With no page left, the total has the loaded sessions alone.
   if (created || !list.pages.at(-1)?.next_cursor) return false
   // A session that nothing knew was in the list if it is now.
@@ -630,7 +631,7 @@ function patchSessionList(query: Query, change: SessionChange, total?: number): 
     next = patchWholeList(list, session, sessionMatches(session, filters))
   } else {
     const belongs = sessionBelongs(session, filters)
-    const counted = isCounted(list, change, filters)
+    const counted = isCounted(list, !!heldRow(list, session.id), change, filters)
     next = patchSessionPages(list, session, {
       belongs,
       total: total ?? sessionTotal(list) + Number(belongs) - Number(counted),
@@ -675,6 +676,8 @@ function afterSessionRead(
     waiting.delete(query)
     if (event.type === "removed") return
     const list = query.state.data as SessionList
+    // Asked before the list with the new page takes the index of its rows over.
+    const held = new Set([...changes.keys()].filter((id) => loaded && heldRow(loaded, id)))
     const events = [...changes.values()].map((one) =>
       titled(
         one,
@@ -691,19 +694,27 @@ function afterSessionRead(
     // fails. The events are then counted on from the total before them.
     const kept = loaded && !Array.isArray(loaded) && list.pages[0] === loaded.pages[0]
     const total = kept
-      ? totalAfterRead(sessionTotal(loaded), sessionTotal(list), moved(query, loaded, events))
+      ? totalAfterRead(sessionTotal(loaded), sessionTotal(list), moved(query, loaded, held, events))
       : undefined
     for (const one of events) patchSessionList(query, kept ? one : reread(query, one), total)
   })
 }
 
-/** How many sessions the events added to a list of pages, and took out of it. */
-function moved(query: Query, list: SessionPages, events: SessionChange[]) {
+/**
+ * How many sessions the events added to a list of pages, and took out of it.
+ * `held` are those that its loaded pages had.
+ */
+function moved(
+  query: Query,
+  list: SessionPages,
+  held: ReadonlySet<string>,
+  events: SessionChange[],
+) {
   const filters = (query.queryKey[3] ?? {}) as SessionPageFilters
   const count = { joined: 0, left: 0 }
   for (const one of events) {
     const belongs = sessionBelongs(one.session, filters)
-    const counted = isCounted(list, one, filters)
+    const counted = isCounted(list, held.has(one.session.id), one, filters)
     if (belongs && !counted) count.joined += 1
     if (!belongs && counted) count.left += 1
   }

@@ -112,7 +112,52 @@ it("finds the one row that moved when its page was split or joined to another", 
   }
 })
 
-it("asks for a new sort when a full page landed or a host went", () => {
+it("adds a page that landed together with an event, and keeps the blocks before it", () => {
+  const from = twoHosts()
+  const before = sortRows(from, everyRow)
+  const [local, box] = moved(from, "box", "box-201", session("box-201", 5))
+  if (!local || !box) throw new Error("no hosts")
+  const page = Array.from({ length: 50 }, (_, index) => session(`late-${index}`, -900 - index))
+  const to = [local, { ...box, pages: [...box.pages, page] }]
+
+  const after = moveRows(before, from, to, everyRow)
+
+  expect(after && rowsOf(after)).toEqual(rowsOf(sortRows(to, everyRow)))
+  // The event changes two blocks. The page fills the last one and cuts it.
+  expect(before.blocks.filter((block) => !after?.blocks.includes(block))).toHaveLength(3)
+})
+
+it.each([1_000, 5_000])("looks at few of %i rows to move the one near the end", (count) => {
+  let looks = 0
+  const rows = Array.from({ length: count }, (_, index) => session(`s${index}`, -index))
+  const pages = Array.from({ length: count / 50 }, (_, page) =>
+    rows.slice(page * 50, page * 50 + 50),
+  )
+  const from: RowSource[] = [{ host: "local", pages }]
+  const sorted = sortRows(from, everyRow)
+  const before = {
+    ...sorted,
+    blocks: sorted.blocks.map((block) =>
+      block.map(({ host, session }) => ({
+        host,
+        get session() {
+          looks += 1
+          return session
+        },
+      })),
+    ),
+  }
+  const id = `s${count - 60}`
+  const to = moved(from, "local", id, session(id, 1))
+
+  const after = moveRows(before, from, to, everyRow)
+
+  // One block of 50 rows is gone through, and few rows of the others.
+  expect(looks).toBeLessThan(80)
+  expect(after && rowsOf(after)).toEqual(rowsOf(sortRows(to, everyRow)))
+})
+
+it("asks for a new sort when many rows came or a host went", () => {
   const from = twoHosts()
   const before = sortRows(from, everyRow)
   const [local, box] = from
@@ -123,7 +168,7 @@ it("asks for a new sort when a full page landed or a host went", () => {
     ...box,
     pages: [
       ...box.pages,
-      Array.from({ length: 51 }, (_, index) => session(`late-${index}`, -900 - index)),
+      Array.from({ length: 201 }, (_, index) => session(`late-${index}`, -900 - index)),
     ],
   }
   expect(moveRows(before, from, [local, landed], everyRow)).toBeNull()

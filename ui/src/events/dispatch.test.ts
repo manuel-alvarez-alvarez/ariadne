@@ -1104,6 +1104,52 @@ describe("session events", () => {
       expect(after?.pages.filter((page, index) => page !== before?.pages[index])).toHaveLength(3)
     })
 
+    it.each([1_000, 5_000])(
+      "looks at few of the pages of %i loaded rows for one event",
+      (loaded) => {
+        let looks = 0
+        const at = (index: number) =>
+          new Date(Date.UTC(2026, 10, 10) - index * 60_000).toISOString()
+        const rows = Array.from({ length: loaded }, (_, index) =>
+          aSession({ id: `s${index}`, last_activity_at: at(index) }),
+        )
+        const list = aSessionList(
+          10_000,
+          ...Array.from({ length: loaded / 50 }, (_, page) =>
+            rows.slice(page * 50, page * 50 + 50),
+          ),
+        )
+        for (const page of list.pages) {
+          const { sessions } = page
+          Object.defineProperty(page, "sessions", {
+            enumerable: true,
+            get: () => {
+              looks += 1
+              return sessions
+            },
+          })
+        }
+        const queryClient = client({}, list)
+        const event = (index: number) =>
+          dispatch(
+            queryClient,
+            update(aSession({ id: `s${index}`, last_activity_at: at(index), status: "idle" })),
+          )
+
+        event(0)
+        looks = 0
+        // Its page is the last but two, and it stays there.
+        event(loaded - 125)
+
+        expect(looks).toBeLessThan(30)
+        const after = queryClient.getQueryData<SessionPages>(qk.sessions.pages("local", {}))
+        expect(after?.pages.at(-3)?.sessions[25]).toMatchObject({
+          id: `s${loaded - 125}`,
+          status: "idle",
+        })
+      },
+    )
+
     it("keeps each page short while events move every session to the top", () => {
       const at = (minute: number) =>
         new Date(Date.UTC(2026, 10, 10) + minute * 60_000).toISOString()
@@ -1179,6 +1225,93 @@ describe("session events", () => {
 
       expect(shown(queryClient, RUNNING).total).toBe(total)
       stop()
+    })
+
+    it.each([1_000, 5_000])(
+      "goes through the page that lands on %i loaded rows, and not through those rows",
+      async (loaded) => {
+        let reads = 0
+        const at = (index: number) =>
+          new Date(Date.UTC(2026, 10, 10) - index * 60_000).toISOString()
+        const rows = Array.from({ length: loaded + 50 }, (_, index) => {
+          const id = `s${index}`
+          return Object.defineProperty(aSession({ id, last_activity_at: at(index) }), "id", {
+            enumerable: true,
+            get: () => {
+              reads += 1
+              return id
+            },
+          })
+        })
+        const list = aSessionList(
+          10_000,
+          ...Array.from({ length: loaded / 50 + 1 }, (_, page) =>
+            rows.slice(page * 50, page * 50 + 50),
+          ),
+        )
+        const landing = list.pages.pop()
+        list.pageParams.pop()
+        if (!landing) throw new Error("no page")
+        const queryClient = client({}, list)
+        const move = (index: number, minutes: number) =>
+          dispatch(
+            queryClient,
+            update(aSession({ id: `s${index}`, last_activity_at: at(-minutes) })),
+          )
+        let answer: (page: SessionRowPage) => void = () => {}
+        const observer = new InfiniteQueryObserver<
+          SessionRowPage,
+          Error,
+          SessionPages,
+          QueryKey,
+          string | null
+        >(queryClient, {
+          queryKey: qk.sessions.pages("local", {}),
+          queryFn: () => new Promise<SessionRowPage>((resolve) => (answer = resolve)),
+          initialPageParam: null,
+          getNextPageParam: (page) => page.next_cursor,
+          staleTime: Number.POSITIVE_INFINITY,
+        })
+        const stop = observer.subscribe(() => {})
+        move(300, 1)
+
+        const next = observer.fetchNextPage()
+        reads = 0
+        move(700, 2)
+        answer(landing)
+        await next
+        // A row of the page that landed is found by the next event.
+        move(loaded + 10, 3)
+
+        expect(reads).toBeLessThan(150)
+        const after = queryClient.getQueryData<SessionPages>(qk.sessions.pages("local", {}))
+        const ids = after?.pages.flatMap(({ sessions }) => sessions.map(({ id }) => id)) ?? []
+        expect(ids.slice(0, 4)).toEqual([`s${loaded + 10}`, "s700", "s300", "s0"])
+        expect(new Set(ids).size).toBe(loaded + 50)
+        expect(ids).toHaveLength(loaded + 50)
+        expect(after?.pages.at(-1)?.total).toBe(10_000)
+        stop()
+      },
+    )
+
+    it("keeps the order past a page that events emptied before the next one landed", () => {
+      const list = aSessionList(
+        10,
+        [row("a", 20), row("b", 18)],
+        [row("c", 16), row("d", 14)],
+        [row("e", 12), row("f", 10)],
+        [row("g", 8), row("h", 6)],
+      )
+      const emptied = list.pages[1]
+      if (!emptied) throw new Error("no page")
+      list.pages[1] = { ...emptied, sessions: [] }
+      const queryClient = client({}, list)
+
+      dispatch(queryClient, update(row("f", 11)))
+      dispatch(queryClient, update(row("late", 15)))
+      dispatch(queryClient, update(row("h", 7)))
+
+      expect(shown(queryClient).pages?.flat()).toEqual(["a", "b", "late", "e", "f", "g", "h"])
     })
 
     it("keeps the pages of a list whose next page is read, and reads that page once", async () => {
