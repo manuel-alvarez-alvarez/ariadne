@@ -256,6 +256,9 @@ it("does the same work for an event with 1,000 and with 5,000 loaded sessions", 
 
     // The first event after a read goes through the list once.
     await cost(session(200, loaded + 1), 200)
+    // The answer of another read, such as that of the goals, draws the page too.
+    await expect.poll(() => client.isFetching()).toBe(0)
+    await frames()
 
     const move = await cost(session(300, loaded + 2), 300)
     firstRow()?.focus()
