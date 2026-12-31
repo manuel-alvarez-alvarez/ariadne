@@ -10377,7 +10377,7 @@ The search over goal titles SHALL stay in the URL as `q`, beside the status.
 
 ### Requirement: More pull request actions menu
 The request panel SHALL show the menu `More pull request actions` on an open
-request (`reviewing-a-request`, "Round on a changed head", see "Actions of a
+request (`reviewing-a-request`, "Round on a user ask", see "Actions of a
 panel in the pane").
 
 #### Scenario: An open request with no work
