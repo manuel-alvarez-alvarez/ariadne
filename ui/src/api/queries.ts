@@ -26,6 +26,7 @@ import type {
 } from "@tanstack/react-query"
 import {
   InfiniteQueryObserver,
+  notifyManager,
   QueryClient,
   useMutation,
   useQueries,
@@ -239,7 +240,10 @@ export function useHostPages<TPage, TKey extends QueryKey>(
   )
   const subscribe = useCallback(
     (notify: () => void) => {
-      const stops = observers.map((observer) => observer.subscribe(notify))
+      // Batched, as `useQueries` does. A read that fails at once would else draw
+      // its pending state between two errors, and mount and unmount what shows it.
+      const changed = notifyManager.batchCalls(notify)
+      const stops = observers.map((observer) => observer.subscribe(changed))
       return () => {
         for (const stop of stops) stop()
       }

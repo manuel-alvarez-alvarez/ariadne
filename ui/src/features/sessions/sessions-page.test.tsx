@@ -11,6 +11,7 @@ import { dispatchDomainEvent, invalidateEverything } from "@/events/dispatch"
 import { useSettingsStore } from "@/stores/settings"
 import { aSession, aSessionList, aSessionPage, aTask, aTokenUsage } from "@/test/fixtures"
 import { daemonFetch, errorResponse, jsonResponse, renderScreen } from "@/test/harness"
+import { LOCAL } from "@/test/hosts"
 import { TestPageHeader } from "@/test/page-header"
 import { openRowMenu } from "@/test/row-menu"
 
@@ -281,8 +282,12 @@ it("reads one page after a gap in the stream, whatever was loaded before it", as
   const pages = [0, 5, 10].map((start) => sessions.slice(start, start + 5))
   const { queryClient } = renderScreen(<SessionsPage />, {
     route: "/sessions",
-    seed: (client) =>
-      client.setQueryData(qk.sessions.pages("local", {}), aSessionList(200, ...pages)),
+    seed: (client) => {
+      // The page reads the list once it knows the hosts, and the harness drops
+      // an entry that nothing reads.
+      client.setQueryData(qk.hosts.list(), [LOCAL])
+      client.setQueryData(qk.sessions.pages("local", {}), aSessionList(200, ...pages))
+    },
   })
   await screen.findByText("15 of 200 sessions")
   expect(asked).toHaveLength(0)
