@@ -91,6 +91,9 @@ Run `.githooks/pre-push --full` to run full checks manually.
 The `post-checkout` hook writes the OpenSpec skills of Claude, Codex and
 Antigravity into each new worktree. Git ignores them. To generate them by hand,
 run `scripts/openspec-tools.sh`.
+`git worktree add` runs the hook of its source checkout. It generates the files
+only when that checkout is not bare and holds the hook. In each other case, run
+the script by hand in the new worktree.
 
 The pre-push areas (Rust, UI, dashboard, Tauri, OpenSpec) run at once. The hook prints
 each area's output whole, in that order, when the area ends, fails when any

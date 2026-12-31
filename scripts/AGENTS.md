@@ -49,6 +49,9 @@ in the root [`AGENTS.md`](../AGENTS.md).
   file and writes nothing to the home folder. The version and the paths of the
   last generation are in the file `openspec-tools` of the git directory of the
   worktree. A new generated path needs a line in `.gitignore`.
+  `git worktree add` runs the hook of its source checkout. It generates only
+  from a source checkout that is not bare and holds the hook. In each other
+  case, run this script by hand in the new worktree.
 - `install-githooks.sh` — sets `core.hooksPath` to `.githooks` from the
   repository root, so the hooks under `.githooks/` run; a repeat run that
   finds the setting already there changes nothing. See the root

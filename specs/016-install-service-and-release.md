@@ -297,7 +297,7 @@ Out: what the daemon does once running (009, 012).
     The hook stops a generation and every process under it after 30 s (`OPENSPEC_TOOLS_TIMEOUT`, in seconds).
     A failed generation does not fail the checkout: the hook prints one line that names `scripts/openspec-tools.sh`,
     which generates the files by hand. `git worktree add` runs the hook of the checkout that it starts from,
-    so that checkout must hold the hook.
+    so that checkout must hold the hook and must not be bare. In each other case, run the script by hand.
 
 ### Verified release updates
 
