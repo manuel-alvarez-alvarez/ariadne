@@ -3,7 +3,7 @@
 /**
  * The spacing, click targets and frames of the turn console. jsdom lays
  * nothing out, so these tests read the classes the DOM carries; the heights
- * and gaps they give are the browser probe of spec 015, rule 112a.
+ * and gaps they give are the browser probe of desktop-app, "Type size of the transcript".
  */
 
 import { fireEvent, render, screen, waitFor } from "@testing-library/react"

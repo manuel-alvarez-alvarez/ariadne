@@ -76,7 +76,7 @@ describe("the shipped default dashboard", () => {
   it("filters each panel by the repo and model variables its metric has a label for", () => {
     const names = shippedDefault.spec.variables.map((variable) => variable.spec.name)
     expect(names).toEqual(["repo", "model", "bucket"])
-    // Each use of a metric that carries the two labels (035), and each filter.
+    // Each use of a metric that carries the two labels (metrics), and each filter.
     const labelled = /ariadne_(?:tasks_ended|tokens|cost)_total/g
     const filter = /repo=~"\$\{repo:regexliteral\}", model=~"\$\{model:regexliteral\}"\}/g
     const filtered: string[] = []

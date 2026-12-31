@@ -1,5 +1,6 @@
 /**
- * The strip of links under the transcript (008, rule 53): `main` first, then
+ * The strip of links under the transcript (sessions-terminals-and-logs, "Strip of subagent links"):
+ * `main` first, then
  * each subagent that runs now and each subagent of the newest turn, in the
  * order the daemon gave, each with its state icon and its title. Where no
  * subagent qualifies, the strip links the newest one, so a subagent stays in

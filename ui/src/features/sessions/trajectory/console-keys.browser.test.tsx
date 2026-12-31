@@ -1,6 +1,8 @@
 /**
  * The keys, the transcript top, and a diff or an image that opens, with real
- * layout (spec 015, rules 120, 121 and 125 to 127). Proven in
+ * layout (desktop-app,
+ * "Two key zones of the console", "Cursor of the transcript", "Clear top of the
+ * transcript", "Previous and next prompt", "Edit in two columns on a wide pane"). Proven in
  * Chromium and WebKit: each test mounts the console in a box of 560 by 480
  * CSS pixels (`@/test/browser-console`).
  */

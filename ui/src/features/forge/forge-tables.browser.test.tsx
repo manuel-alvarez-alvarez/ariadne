@@ -1,5 +1,5 @@
 /**
- * The two Forge tables in real layout, in Chromium and WebKit (026, 028):
+ * The two Forge tables in real layout, in Chromium and WebKit (pull-requests, issues-and-goals):
  * what jsdom cannot lay out. A row reads in one order and stays short; at the
  * narrowest Forge width, beside a pinned pane, nothing scrolls sideways and
  * no cell leaves its row; the keyboard meets the controls in the order the
@@ -23,7 +23,10 @@ import { daemonFetch } from "@/test/browser-setup"
 import { aForge, aRepository } from "@/test/fixtures"
 import { pull } from "@/test/pull-request"
 
-/** The overview beside a pinned pane at the narrowest window (015 rule 2). */
+/**
+ * The overview beside a pinned pane at the narrowest window (desktop-app,
+ * "Width limit of the pinned inspector").
+ */
 const NARROWEST = 33.9 * 16
 /** A laptop window with the sidebar open. */
 const WIDE = 1100
@@ -41,8 +44,8 @@ const LOCAL = {
   sync: SYNC,
 }
 /**
- * A named worker with a long name, so every row names its host (015 rule
- * 74). It answers at its own path of the stubbed daemon.
+ * A named worker with a long name, so every row names its host (desktop-app,
+ * "Host on a row under All hosts"). It answers at its own path of the stubbed daemon.
  */
 const WORKER = {
   ...LOCAL,

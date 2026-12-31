@@ -1,7 +1,7 @@
 /**
  * What a new dashboard's document starts from: nothing, or everything the
  * picked one already has, under the new name the store's own validation
- * requires `metadata.name` to carry (036).
+ * requires `metadata.name` to carry (dashboards).
  */
 
 /** The shape every dashboard document carries; `spec` is opaque to the host. */

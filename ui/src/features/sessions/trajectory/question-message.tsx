@@ -1,6 +1,6 @@
 /**
- * A question the agent asks, as a message of the transcript (008, rules 38
- * and 41).
+ * A question the agent asks, as a message of the transcript (sessions-terminals-and-logs,
+ * "One question for each form step", "Start time on a turn divider").
  *
  * An open question is a message with the head `◇ Question`: the question as
  * Markdown, then each choice with its description and the `recommended` tag.

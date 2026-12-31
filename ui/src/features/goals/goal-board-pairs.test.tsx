@@ -2,7 +2,8 @@
 
 /**
  * A review or babysit row of the goals board under the task that opened its
- * pull request (spec 015, rule 145). The tree lines are in the browser tests.
+ * pull request (desktop-app, "Review or babysit row under its original task"). The tree lines are
+ * in the browser tests.
  */
 
 import { act, screen, within } from "@testing-library/react"

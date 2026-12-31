@@ -42,7 +42,7 @@ import { isLiveStatus, sessionAttention } from "./session-display"
 export interface SessionListFilters {
   goal?: string
   task?: string
-  /** The review sessions of one pull request (029). */
+  /** The review sessions of one pull request (reviewing-a-request). */
   pull_request?: string
   status?: SessionStatus
   /**

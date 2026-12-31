@@ -1,6 +1,7 @@
 /**
  * One file of an edit with its two sides next to each other, for a wide pane
- * (015, rule 127). Each row pairs an old line with the new line that takes its
+ * (desktop-app, "Edit in two columns on a wide pane"). Each row pairs an old line with the new line
+ * that takes its
  * place: a run of deleted lines pairs with the run of added lines after it, and
  * a context line shows on both sides. A narrow pane shows the current diff
  * (`DiffEditor`) in its place.

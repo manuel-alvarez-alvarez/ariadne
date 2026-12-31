@@ -1,5 +1,6 @@
 /**
- * The prompt history of the input (008, rules 44 and 49): the prompts typed
+ * The prompt history of the input (sessions-terminals-and-logs,
+ * "Enter in the input zone", "Content of the input zone"): the prompts typed
  * at the console, which Up and Down walk once the caret is on the first or
  * the last row of the box. The draft comes back after the newest prompt.
  */

@@ -1,5 +1,6 @@
 /**
- * The keycap of a question choice (spec 015, rules 22f and 94a) in Chromium
+ * The keycap of a question choice (desktop-app,
+ * "Answer of a form elicitation", "Question in the order of its turn") in Chromium
  * and WebKit: the labels of all choices start at one column, also from
  * choice 10; the keycap sits on the first line of a label that wraps or has a
  * description; and it reads on a selected button in both themes.

@@ -1,5 +1,7 @@
 /**
- * The scroll of one transcript box (spec 015, rules 96 to 96j and 99h). It
+ * The scroll of one transcript box (desktop-app, "Pages of older
+ * turns", "One writer of the transcript scroll offset" to "Open step detail at the
+ * end of its step", and "First open of a console"). It
  * is the only code that writes the offset of the box, and the only owner of
  * the follow state.
  *
@@ -23,10 +25,13 @@
 
 import { readViewState, updateViewState } from "../console/console-view-state"
 
-/** The causes that stop the follow (rule 96b). */
+/** The causes that stop the follow (desktop-app, "Scroll up that stops the follow"). */
 type Stop = "reader scroll up" | "open" | "close" | "reveal" | "select"
 
-/** The causes that start the follow again (rules 96d, 96f and 96g). */
+/**
+ * The causes that start the follow again (desktop-app, "Causes that resume the follow",
+ * "Send of a prompt moves the view to the end", "Head of a block that opens or closes").
+ */
 type Resume =
   | "reader scroll to the end"
   | "jump to latest"
@@ -53,13 +58,19 @@ const REQUEST = '[data-item^="question:"],[data-item^="permission:"]'
 /** The elements that use the arrow keys themselves: a key in them does not scroll the box. */
 const OWN_KEYS = "input, textarea, select, [contenteditable], [data-form-question]"
 
-/** A scroll down that ends this near the end, in CSS pixels, starts the follow (rule 96d). */
+/**
+ * A scroll down that ends this near the end, in CSS pixels, starts the follow (desktop-app,
+ * "Causes that resume the follow").
+ */
 const END_PX = 2
 
 /** A change of the offset under this is the box rounding it, not a move. */
 const SAME_PX = 1
 
-/** How far a press may move and still be a click, in CSS pixels (rule 96i). */
+/**
+ * How far a press may move and still be a click, in CSS pixels (desktop-app,
+ * "Selection of transcript text").
+ */
 const DRAG_PX = 4
 
 /** How long after the reader's input a move up of the box is still the reader's. */
@@ -247,7 +258,10 @@ export class TranscriptScroll {
 
   // ── The operations ──────────────────────────────────────────────────────
 
-  /** Go to the end and follow it (rules 96d and 96f). */
+  /**
+   * Go to the end and follow it (desktop-app, "Causes that resume the follow",
+   * "Send of a prompt moves the view to the end").
+   */
   follow(_cause: Resume) {
     this.anchor = null
     this.revealing = null
@@ -259,7 +273,8 @@ export class TranscriptScroll {
 
   /**
    * The reader clicked the head of a block that opens or closes: the head
-   * keeps its place, and the view makes no move to show the body (rule 96g).
+   * keeps its place, and the view makes no move to show the body (desktop-app,
+   * "Head of a block that opens or closes").
    */
   hold(head: Element, cause: "open" | "close") {
     if (!this.box) return
@@ -274,7 +289,7 @@ export class TranscriptScroll {
    * Show a block by its key near the top of the view, or the part of it that
    * `into` names, or with `near` by the least move. A block not drawn yet
    * shows once it is drawn, and `shown` is called with it. A reveal stops the
-   * follow (rule 96b).
+   * follow (desktop-app, "Scroll up that stops the follow").
    */
   reveal(key: string, options: Reveal = {}) {
     this.closing = false
@@ -302,7 +317,8 @@ export class TranscriptScroll {
 
   /**
    * The agent wrote output (a stream update of the lane of this box). It
-   * marks `New output` while the view does not follow (rule 96h).
+   * marks `New output` while the view does not follow (desktop-app,
+   * "Jump to latest").
    */
   noteOutput() {
     this.closing = false
@@ -410,7 +426,10 @@ export class TranscriptScroll {
     if (way !== "up") this.readerUntil.down = until
   }
 
-  /** True where a press moved more than 4 px and selected text in the box (rule 96i). */
+  /**
+   * True where a press moved more than 4 px and selected text in the box (desktop-app,
+   * "Selection of transcript text").
+   */
   private selects(event: PointerEvent): boolean {
     const from = this.press
     if (!from || Math.hypot(event.clientX - from.x, event.clientY - from.y) <= DRAG_PX) return false
@@ -468,7 +487,8 @@ export class TranscriptScroll {
     const up = top < this.top
     const reader = this.readerActive(up)
     // A move under 1 px with no input of the reader is the box rounding its
-    // offset. The reader's move counts at any size (rule 96b).
+    // offset. The reader's move counts at any size (desktop-app,
+    // "Scroll up that stops the follow").
     if (top === this.top || (!reader && Math.abs(top - this.top) < SAME_PX)) return
     if (this.press) this.press.scrolled = true
     if (this.touch) this.touch.moved = true
@@ -481,9 +501,9 @@ export class TranscriptScroll {
     // Rows that shrank under the offset clamp it: nobody moved the view.
     if (up && shrank && this.gap() < SAME_PX) return
     if (!reader) {
-      // A move with no input of the reader changes no follow state (rules
-      // 96c and 96d). In follow, the end comes back. In hold, the measure
-      // puts back the block that the rows moved; a scroll event keeps the
+      // A move with no input of the reader changes no follow state (desktop-app,
+      // "Causes that stop the follow", "Causes that resume the follow"). In follow, the end comes
+      // back. In hold, the measure puts back the block that the rows moved; a scroll event keeps the
       // place where the box went, so the view never fights a scroll whose
       // input it could not see.
       if (this.current.following) {
@@ -659,7 +679,10 @@ export class TranscriptScroll {
     this.height = box.scrollHeight
   }
 
-  /** Start on the place kept for the key; a key with none follows (rule 99h). */
+  /**
+   * Start on the place kept for the key; a key with none follows (desktop-app,
+   * "First open of a console").
+   */
   private load() {
     const kept = readViewState(this.key)
     this.current = {

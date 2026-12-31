@@ -1,4 +1,7 @@
-/** What the host hands this page on its own query string (rule 2). */
+/**
+ * What the host hands this page on its own query string (desktop-app,
+ * "Query parameters that the dashboard page reads").
+ */
 interface PageParams {
   daemonUrl: string
   /** The host the datasources query: a host name, or `all` for every host at once. */

@@ -1,8 +1,10 @@
 /**
- * The open pull requests of the enabled repositories (026, 029), the first
+ * The open pull requests of the enabled repositories (pull-requests, reviewing-a-request), the
+ * first
  * tab of the Forge screen: every one, the user's own, or the ones that ask
  * for their review. The author of the task that opened a request of the
- * user's keeps it (005).
+ * user's keeps it
+ * (pull-requests, "Column agent owns an author request").
  *
  * A row is a grid of signals: the request, CI, Approval, Ariadne work and its
  * age. The request is its state icon and its title, over its number, a link to
@@ -13,7 +15,8 @@
  * review. A row with no session is empty. The repository is the heading of the
  * row's group, so no row repeats it. The row ends in its age and an Actions menu
  * with the panel controls, and a click on the row opens the panel. Both offer an
- * Ariadne review and babysitting by hand (032). The look is the Forge tables' own
+ * Ariadne review and babysitting by hand (babysitting-a-request-by-hand). The look is the Forge
+ * tables' own
  * (`forge-table.tsx`).
  *
  * The daemon sends the list a page of 25 at a time, with the text filter

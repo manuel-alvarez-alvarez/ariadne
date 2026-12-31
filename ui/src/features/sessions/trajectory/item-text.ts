@@ -1,5 +1,6 @@
 /**
- * The source text of an item of the transcript, for `y` (008, rule 45): a
+ * The source text of an item of the transcript, for `y` (sessions-terminals-and-logs,
+ * "Cursor keys of the transcript"): a
  * prompt, a message and an answer copy their own text, not the text as drawn.
  * `undefined` for any other item, which copies what it shows.
  */

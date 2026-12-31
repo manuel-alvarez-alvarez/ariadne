@@ -1,8 +1,12 @@
 // @vitest-environment jsdom
 
 /**
- * The terminal keys of the turn console (008, rules 43 to 46, 49 and 60 to
- * 61), in the form the browser gives them (015, rules 120 to 124): the two
+ * The terminal keys of the turn console (sessions-terminals-and-logs,
+ * "Two zones of the screen", "Enter in the input zone", "Cursor keys of the
+ * transcript", "Wheel scroll of the transcript", "Content of the input zone",
+ * "Keys hint of row 1", "Keys overlay"), in the form the browser gives them (desktop-app,
+ * "Two key zones of the console", "Cursor of the transcript", "Raw view key", "Up
+ * and Down in the input", "Key that opens the key overlay"): the two
  * zones, the cursor over the items of the transcript, the prompt history of
  * the input, and the `?` overlay.
  */
@@ -341,7 +345,8 @@ it("makes the request the cursor lands on live, and the input's keys then answer
   expect(block(newer).hasAttribute("data-live")).toBe(true)
   expect(block(older).hasAttribute("data-live")).toBe(false)
 
-  // Two permissions wait: a key of the input answers neither (008, rule 48).
+  // Two permissions wait: a key of the input answers neither (sessions-terminals-and-logs,
+  // "Permission picker under its call").
   await user.keyboard("{Escape}")
   expect(document.activeElement).toBe(input())
   await user.keyboard("1{Enter}")

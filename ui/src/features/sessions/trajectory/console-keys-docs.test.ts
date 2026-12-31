@@ -1,6 +1,6 @@
 /**
  * The `?` overlay of the console, `ui/README.md` and the app's cheat sheet
- * name the same keys (015, rule 124).
+ * name the same keys (desktop-app, "Key that opens the key overlay").
  */
 
 import { readFileSync } from "node:fs"

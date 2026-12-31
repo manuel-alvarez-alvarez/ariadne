@@ -1,6 +1,7 @@
 /**
- * The turn console: a session drawn from the daemon's trajectory (040), in
- * the layout and the blocks of the terminal console (008, rules 41 to 57).
+ * The turn console: a session drawn from the daemon's trajectory (trajectory), in
+ * the layout and the blocks of the terminal console (sessions-terminals-and-logs,
+ * from "Start time on a turn divider" to "Two status rows").
  * From top to bottom, at every width: the header, the transcript, the strip
  * of subagent links, the plan line, the input and two status rows. Only the
  * transcript scrolls.
@@ -24,9 +25,9 @@
  * made another one live. Up, Down, 1 to 9 and Enter answer the live
  * permission from an empty input. While the live request is out of view, a
  * waiting row in status row 1 shows it on a click, and the first answer key
- * only shows it. A click on an option answers through the guards of 008,
- * rule 48: with two or more pending it only picks, and with its call out of
- * view it only shows the call.
+ * only shows it. A click on an option answers through the guards of
+ * sessions-terminals-and-logs, "Permission picker under its call": with two or more pending it only
+ * picks, and with its call out of view it only shows the call.
  *
  * A scroll near the top loads the older whole turns. The transcript moves
  * only when the reader moves it, or while the view follows the newest
@@ -641,8 +642,8 @@ function TrajectoryPane({
   }, [host, sessionId])
 
   // A page of older turns loads when the reader's scroll comes within one
-  // view height of the top, and while the turns do not fill the view (rule
-  // 96). A box with no height is not on screen, and tells nothing.
+  // view height of the top, and while the turns do not fill the view (desktop-app,
+  // "Pages of older turns"). A box with no height is not on screen, and tells nothing.
   const historyState = useRef(history.state)
   historyState.current = history.state
   useEffect(() => {
@@ -657,7 +658,8 @@ function TrajectoryPane({
   }, [scroll, loadOlder])
 
   // A pane mounted again loads back to the oldest turn it had loaded, so the
-  // block that held the reader's place is drawn again (rule 99h).
+  // block that held the reader's place is drawn again (desktop-app,
+  // "Older turns in a pane mounted again").
   useEffect(() => {
     const oldest = loadBack.current
     if (oldest === null || !state.session) return
@@ -805,7 +807,8 @@ function TrajectoryPane({
       lane?.pages ?? latest.current.pages,
     )
   }, [])
-  // The cursor of the transcript zone: a request it lands on becomes live (008, rule 48).
+  // The cursor of the transcript zone: a request it lands on becomes live
+  // (sessions-terminals-and-logs, "Permission picker under its call").
   const items = useTranscriptCursor({
     root,
     tab,
@@ -1068,7 +1071,8 @@ function TrajectoryPane({
   /**
    * True where a permission waits: the daemon takes any text sent then as the
    * answer of the permission (text that names no option cancels it), so no
-   * text is sent past the guards of 008, rule 48. It says so, and the text stays.
+   * text is sent past the guards of sessions-terminals-and-logs,
+   * "Permission picker under its call". It says so, and the text stays.
    */
   function heldForPermission(): boolean {
     if (permissions.length === 0) return false
@@ -1358,7 +1362,8 @@ function TrajectoryPane({
   }
 
   /**
-   * A click on an option of a pending permission (008, rule 48): it makes the
+   * A click on an option of a pending permission (sessions-terminals-and-logs,
+   * "Permission picker under its call"): it makes the
    * permission live and picks the option. With two or more pending it sends
    * nothing, and with its call out of view it shows the call and sends
    * nothing. Else it answers with the option.
@@ -1427,7 +1432,10 @@ function TrajectoryPane({
     return true
   }
 
-  /** Up and Down in the box: its rows first, then the prompt history; the draft comes back (008, rule 44). */
+  /**
+   * Up and Down in the box: its rows first, then the prompt history; the draft comes back
+   * (sessions-terminals-and-logs, "Enter in the input zone").
+   */
   function historyKey(event: KeyboardEvent<HTMLTextAreaElement>): boolean {
     if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return false
     if (event.shiftKey || event.altKey || event.ctrlKey || event.metaKey) return false
@@ -1520,7 +1528,11 @@ function TrajectoryPane({
     closeLane: () => setTab(null),
     empty: draft.length === 0 && attachments.length === 0,
   }
-  /** The keys of the transcript zone (008, rules 43 to 46, 52). */
+  /**
+   * The keys of the transcript zone (sessions-terminals-and-logs, "Two zones of the screen",
+   * "Enter in the input zone", "Cursor keys of the transcript", "Wheel scroll of the transcript",
+   * "Raw view of a call").
+   */
   function onTranscriptKey(event: globalThis.KeyboardEvent) {
     if (event.isComposing || event.keyCode === 229 || event.key === "Escape") return
     const target = event.target
@@ -1576,7 +1588,10 @@ function TrajectoryPane({
       })
     }
   }
-  /** Files dropped anywhere on the console: the images attach (015, rule 22j). */
+  /**
+   * Files dropped anywhere on the console: the images attach (desktop-app,
+   * "Attachments of a message").
+   */
   function onDrop(event: DragEvent) {
     const dropped = Array.from(event.dataTransfer?.files ?? [])
     if (dropped.length === 0) return

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-/** The AI Gateways screen (042, rule 23), over `/v1/ai-gateways` of `local`. */
+/** The AI Gateways screen (ai-gateways, "AI Gateways page"), over `/v1/ai-gateways` of `local`. */
 
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"

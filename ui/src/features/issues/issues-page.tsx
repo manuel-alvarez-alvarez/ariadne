@@ -1,5 +1,5 @@
 /**
- * Open issues read directly from enabled repository forges (028), the second
+ * Open issues read directly from enabled repository forges (issues-and-goals), the second
  * tab of the Forge screen. A row reads in one order: the issue, its labels,
  * who it is assigned to, its age, and the goal it can start. The issue is its
  * title, a link to the forge, over a line of facts: its number, its

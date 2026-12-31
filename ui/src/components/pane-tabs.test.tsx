@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 /**
- * The tabs of each pane (spec 015, rule 110): each tab is named by its word
+ * The tabs of each pane (desktop-app, "Icon of a tab"): each tab is named by its word
  * alone, even with a count beside it, and draws the icon of its concept. The
  * panes are mounted whole, so a tab that lost its icon or took another
  * concept's fails here and not only in the unit of `TabsTrigger`.

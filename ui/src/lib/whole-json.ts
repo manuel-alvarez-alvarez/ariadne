@@ -1,7 +1,7 @@
 /**
  * The indented form of a text that parses whole as JSON, a scalar included,
  * else `undefined`. Text with an untrusted marker is never JSON here: it
- * draws as Markdown, which keeps the highlight (spec 015 rule 114).
+ * draws as Markdown, which keeps the highlight (desktop-app, "Highlight of untrusted prose").
  *
  * The text is re-indented token by token, never parsed into values, so a
  * number such as a 64-bit id or `1e400` keeps its source digits.

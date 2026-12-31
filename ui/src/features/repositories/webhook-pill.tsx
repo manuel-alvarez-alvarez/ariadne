@@ -1,5 +1,6 @@
 /**
- * The repositories table's Webhook cell (026, 027): one pill that says how
+ * The repositories table's Webhook cell (pull-requests, webhooks-and-tunnel): one pill that says
+ * how
  * the repository's requests reach Ariadne, and whether that works.
  *
  * `smee` while the webhook tunnel is switched on: the forge pushes

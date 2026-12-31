@@ -43,7 +43,7 @@ type ModelState = Pick<ModelDto, "id" | "enabled"> & { rank?: ModelDto["rank"] }
 
 /**
  * The writes below all go to `local`, which owns the rank and the switch of
- * every model and pushes them to the other hosts (037). That holds for a model
+ * every model and pushes them to the other hosts (hosts). That holds for a model
  * only a remote host discovered, too.
  *
  * The catalog has no detail key, so each answer is written into every list

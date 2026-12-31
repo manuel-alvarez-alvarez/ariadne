@@ -6,8 +6,8 @@
  * that work on it.
  *
  * The panel and the row Actions menu share the request controls:
- * ask Ariadne to review any open request and stop asking (029),
- * or to babysit one by hand and stop that too (032). Nothing adds or
+ * ask Ariadne to review any open request and stop asking (reviewing-a-request),
+ * or to babysit one by hand and stop that too (babysitting-a-request-by-hand). Nothing adds or
  * removes a request: Ariadne works on one while it reviews it, babysits it
  * or a task keeps it, and lets go of it once it merged or closed.
  *
@@ -20,7 +20,8 @@
  * host that holds the work.
  *
  * The sessions are the task panel's: a review or a keeper session Ariadne
- * runs on the request, and the author of the task that keeps it (005).
+ * runs on the request, and the author of the task that keeps it (pull-requests,
+ * "Column agent owns an author request").
  * Picking one drills into it, as `?session=` beside `?pr=`, and the panel
  * becomes that session's with a way back to the request. A session of
  * another host moves `?host=` and `?pr=` to that host's copy of the request.
@@ -335,7 +336,8 @@ function useReadChangeAgain({ id, head_sha, base_branch }: PullRequestDto, host:
 
 /**
  * The session a Start review or Start babysit asked for, opened once it
- * exists: the daemon starts it a moment after the ask (029, 032), so the
+ * exists: the daemon starts it a moment after the ask (reviewing-a-request,
+ * babysitting-a-request-by-hand), so the
  * live sessions of the request on that seat, then, are noted, and the
  * first one live besides them is handed to `open` — a new session, or the
  * last one resumed. The seat kept apart is what stops a review that resumes
@@ -400,7 +402,8 @@ type RequestAction = HeaderAction & { rowIcon?: ReactNode }
  * merged or closed, the checks, the review decision, an Ariadne review
  * while one is asked, and Ariadne babysitting while a keeper session is.
  *
- * Every review and every babysit start manually (029, 032), regardless of
+ * Every review and every babysit start manually (reviewing-a-request,
+ * babysitting-a-request-by-hand), regardless of
  * authorship or review assignment. The work may be on any host that has the
  * repository, so each action goes to the host that holds it: a request one
  * host reviews offers no second review, and one a host or a task keeps
@@ -455,8 +458,8 @@ export function PullRequestHeader({
   useEffect(() => {
     if (kept) setBabysitting(false)
   }, [kept])
-  // The review and the babysit are tasks of their own, with no goal (029,
-  // 032), each on the host that runs it.
+  // The review and the babysit are tasks of their own, with no goal
+  // (reviewing-a-request, babysitting-a-request-by-hand), each on the host that runs it.
   const reviewTask = operationOf(copies, "review")
   const babysitTask = operationOf(copies, "babysit")
   const target = (copy: HostRow<PullRequestDto>) => ({
@@ -792,7 +795,8 @@ function KeeperTask({ taskId, host }: { taskId: string; host: Host }) {
 
 /**
  * The sessions that work on the request, on every host that has it: the
- * review and the keeper sessions Ariadne runs on it (029, 032), and the
+ * review and the keeper sessions Ariadne runs on it (reviewing-a-request,
+ * babysitting-a-request-by-hand), and the
  * agents of the task that keeps it, each named by its workflow step.
  */
 function PullRequestSessions({

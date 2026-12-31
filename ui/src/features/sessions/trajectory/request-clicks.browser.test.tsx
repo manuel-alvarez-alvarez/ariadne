@@ -1,6 +1,7 @@
 /**
  * The first click on an option of an open request, and the waiting row
- * (spec 015, rules 89c, 89d, 96h and 99b): every open question draws its
+ * (desktop-app, "Live request of the turn console", "Lane of a request", "Jump to
+ * latest", "Status rows under the input"): every open question draws its
  * form, a click on a choice of any of them picks it, makes that question
  * live and moves no row, `Jump to latest` takes no click aimed at an option,
  * and the waiting row shows in the status row, not over the transcript.
