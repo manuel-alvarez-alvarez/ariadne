@@ -829,7 +829,7 @@ impl super::Scheduler {
     ///
     /// A request that last read ready to merge is deliberately not read
     /// here any more: no attention item says that a request is ready
-    /// (needs-attention, "Use of the readiness evidence"), and this session's
+    /// (needs-attention, "Request that is ready to merge"), and this session's
     /// bare `ready` flag on its own says nothing about a current approval, an
     /// open review comment, a failing check or an unconfirmed mergeability.
     pub(super) async fn keep_waiting_user(

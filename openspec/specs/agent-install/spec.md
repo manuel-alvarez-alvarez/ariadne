@@ -199,11 +199,14 @@ build for <platform key>`.
 ### Requirement: Platform keys
 The platform keys SHALL be these:
 
-| System | Platform key | | --- | --- | | macOS on ARM 64 | `darwin-aarch64` | |
-macOS on x86-64 | `darwin-x86_64` | | Linux on ARM 64, not musl |
-`linux-aarch64` | | Linux on x86-64, not musl | `linux-x86_64` | | Linux on ARM
-64, musl | `linux-aarch64-musl` | | Linux on x86-64, musl | `linux-x86_64-musl`
-|
+| System | Platform key |
+| --- | --- |
+| macOS on ARM 64 | `darwin-aarch64` |
+| macOS on x86-64 | `darwin-x86_64` |
+| Linux on ARM 64, not musl | `linux-aarch64` |
+| Linux on x86-64, not musl | `linux-x86_64` |
+| Linux on ARM 64, musl | `linux-aarch64-musl` |
+| Linux on x86-64, musl | `linux-x86_64-musl` |
 
 #### Scenario: Each system
 - **WHEN** the daemon runs on a system of the table
@@ -1635,12 +1638,14 @@ removal that waits.
 ### Requirement: States of a set agent
 The `state` of a set status row SHALL be one of these:
 
-| State | Meaning | | --- | --- | | `installed` | the version of the set is
-installed | | `custom` | a custom entry of the host holds the id | | `pending` |
-the work runs or waits to run | | `removing` | the removal waits for a live
-session | | `blocked` | the agent has no kind here, or its runner is missing;
-`error` says which | | `failed` | a download, a check, a runner or an upgrade
-probe failed; `error` has the cause |
+| State | Meaning |
+| --- | --- |
+| `installed` | the version of the set is installed |
+| `custom` | a custom entry of the host holds the id |
+| `pending` | the work runs or waits to run |
+| `removing` | the removal waits for a live session |
+| `blocked` | the agent has no kind here, or its runner is missing; `error` says which |
+| `failed` | a download, a check, a runner or an upgrade probe failed; `error` has the cause |
 
 #### Scenario: Each state
 - **WHEN** the host has an agent in each case

@@ -300,13 +300,17 @@ Every judgement about the work of a goal SHALL be possible from the CLI too.
 - **THEN** each judgement about its work has a command
 
 ### Requirement: Workflow of a new goal
-`goal create --workflow` SHALL set the workflow that the tasks of the goal run
-through. It is fixed once the goal is created, and it is the default of the
-first repository where it is not given (`workflows`).
+`goal create --workflow <name>` SHALL set the workflow that the tasks of the
+goal run through. It is fixed once the goal is created, and it is the default of
+the first repository where it is not given (`workflows`).
 
 #### Scenario: A goal with no workflow flag
 - **WHEN** a user creates a goal with no `--workflow`
 - **THEN** it takes the default of its first repository
+
+#### Scenario: A named workflow
+- **WHEN** a user gives `--workflow`
+- **THEN** the CLI sends the name
 
 ### Requirement: Staffing of each task from the CLI
 The CLI SHALL set how each task is staffed, with `--agent` (see "Agent slot of a
@@ -418,6 +422,10 @@ keeps the status and code that the human line drops.
 #### Scenario: A failure in JSON
 - **WHEN** a command fails with `--format json`
 - **THEN** it prints the status and the code of the envelope
+
+#### Scenario: A failed host command
+- **WHEN** a host command fails in JSON
+- **THEN** the envelope prints
 
 ### Requirement: Success with no body
 A route whose contract carries no body on success, a `204` or a `200` answered
@@ -787,7 +795,8 @@ A missing goal, task or seat of a session SHALL print a dash.
 
 ### Requirement: Seat of a column agent
 An agent seat whose task agent still has a workflow column SHALL name it too,
-`agent · develop`. Every other seat names only itself.
+`agent · develop`, also in the `seat` column of `session ls`. Every other seat
+names only itself.
 
 #### Scenario: An agent with a column
 - **WHEN** `session inspect` or the confirmation of `session kill` names an agent
@@ -802,6 +811,10 @@ An agent seat whose task agent still has a workflow column SHALL name it too,
 - **WHEN** the CLI reads the column of each row
 - **THEN** it reads it off the agents of each task
 
+#### Scenario: A column agent and an orchestrator
+- **WHEN** the list has both
+- **THEN** only the row of the column agent names a column
+
 ### Requirement: Subject column of a row
 The subject column of a row SHALL be `title`, except that the agent listing keeps
 `agent`.
@@ -815,7 +828,7 @@ The subject column of a row SHALL be `title`, except that the agent listing keep
 - **THEN** the column is `agent`
 
 ### Requirement: Words of a boolean column
-Boolean columns SHALL use the shared `yes_no` wording.
+Boolean columns SHALL use the shared `yes` and `no` wording.
 
 #### Scenario: A boolean of a model
 - **WHEN** a model has a boolean column
@@ -914,15 +927,6 @@ The columns of `session ls` SHALL be `id`, `title`, `status`, `goal`, `task`,
 #### Scenario: A column by name
 - **WHEN** a user selects `model` by its header name
 - **THEN** the list shows it
-
-### Requirement: Seat column of the session list
-The `seat` column SHALL name the workflow column of a column agent beside its
-seat, `agent · develop`; every other seat names only itself (see "Seat of a column
-agent").
-
-#### Scenario: A column agent and an orchestrator
-- **WHEN** the list has both
-- **THEN** only the row of the column agent names a column
 
 ### Requirement: Task read for the seat column
 The `seat` column of `session ls` SHALL read the task behind each row.
@@ -1029,14 +1033,15 @@ On a terminal, attach SHALL open the full-screen console with no flag, as these
 rules define it:
 
 ```
-sessions-terminals-and-logs, "Attach on a terminal", "Stream of the console",
-  "Start time on a turn divider", "Content of a run handle", "Two zones of the
-  screen", "Enter in the input zone", "Cursor keys of the transcript", "Wheel
-  scroll of the transcript", "Redraw at a resize", "Permission picker under its
-  call", "Content of the input zone", "Printed format on leaving", "Detail of an
-  open call step", "Raw view of a call", "Strip of subagent links", "Plan line
-  above the input", "Notice rows of a turn", "Permission mark on a call row",
-  "Two status rows", "Line of a block with no text"
+sessions-terminals-and-logs, "Terminal modes of the console", "Stream of the
+  console", "Start time on a turn divider", "Content of a run handle", "Two
+  zones of the screen", "Enter in the input zone", "Cursor keys of the
+  transcript", "Wheel scroll of the transcript", "Redraw at a resize",
+  "Permission picker under its call", "Content of the input zone", "Printed
+  format on leaving", "Detail of an open call step", "Raw view of a call",
+  "Strip of subagent links", "Plan line above the input", "Notice rows of a
+  turn", "Permission mark on a call row", "Two status rows", "Line of a block
+  with no text"
 ```
 
 #### Scenario: A terminal on both ends
@@ -1768,7 +1773,7 @@ answer of the daemon whole.
 
 ### Requirement: Workflow list
 `ls` SHALL list every workflow, shipped and written, with its `name` column marked
-`builtin` with the shared `yes_no` wording, and its `columns` column the titles of
+`builtin` with the shared `yes` and `no` wording, and its `columns` column the titles of
 its steps joined with ` → `.
 
 #### Scenario: A listing
@@ -1837,13 +1842,6 @@ that of any other command does.
 #### Scenario: Another refusal
 - **WHEN** the daemon refuses a workflow command for another reason
 - **THEN** the refusal prints whole
-
-### Requirement: Goal run through a named workflow
-`goal create --workflow <name>` SHALL run the goal through that workflow.
-
-#### Scenario: A named workflow
-- **WHEN** a user gives `--workflow`
-- **THEN** the CLI sends the name
 
 ### Requirement: Default workflow of a repository
 `repo add --workflow <name>` and `repo update --workflow <name>` SHALL set the own
@@ -2994,13 +2992,6 @@ status, a 404 or 409 included.
 - **WHEN** the daemon answers 409
 - **THEN** the message prints, and the exit is 1
 
-### Requirement: Error envelope of host commands
-`--format json` SHALL print the error envelope of the daemon.
-
-#### Scenario: A JSON error
-- **WHEN** a host command fails in JSON
-- **THEN** the envelope prints
-
 ### Requirement: JSON of host writes
 `--format json` SHALL print the `HostDto` of `add` and `edit`, and
 `{"name": NAME}` for `rm`.
@@ -3092,8 +3083,8 @@ No output SHALL say that the task list has pages, and no task is cut from it.
 - **THEN** it has both fields
 
 ### Requirement: Details of a task in JSON
-The description, the agents and the usage of each agent are in
-`task inspect --format json`, and a user SHALL read them there.
+`task inspect --format json` SHALL hold the description, the agents and the usage of
+each agent.
 
 #### Scenario: A JSON inspect
 - **WHEN** a user inspects a task in JSON

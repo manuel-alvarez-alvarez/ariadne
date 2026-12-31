@@ -1434,7 +1434,7 @@ function TrajectoryPane({
 
   /**
    * Up and Down in the box: its rows first, then the prompt history; the draft comes back
-   * (sessions-terminals-and-logs, "Enter in the input zone").
+   * (sessions-terminals-and-logs, "Up and Down in the box").
    */
   function historyKey(event: KeyboardEvent<HTMLTextAreaElement>): boolean {
     if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return false

@@ -42,9 +42,9 @@ const MARK_REM = 0.75
 const linkRem = (count: number) => (count > 8 ? 0.125 : 0.375)
 
 /** What the marks take of the height of a row, in rem. */
-const HEIGHT_REM = 1.5
+const HEIGHT_REM = 1.6
 /** The width that the narrowest board has for the marks, in rem. */
-const NARROWEST_REM = 8.5
+const NARROWEST_REM = 6.75
 /** A mark with its line that is this wide is easy to see, so no more lines are made. */
 const CLEAR_REM = 0.5
 

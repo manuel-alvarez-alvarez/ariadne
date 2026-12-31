@@ -359,9 +359,10 @@ probe.
 - **THEN** it is refused with no probe
 
 ### Requirement: Check inside the transaction
-A unique index SHALL enforce the one-row rule again inside the transaction of the
-two writes, so of two enables at once one is refused and changes nothing: no
-repository field, and no row on a registration.
+A partial unique index SHALL enforce the one-row rule again inside the
+transaction of the two writes (see "One transaction for both writes"), so of two
+enables at once one is refused and changes nothing: no repository field, and no
+row on a registration.
 
 #### Scenario: Two enables at once
 - **WHEN** two updates enable the same forge repository at once

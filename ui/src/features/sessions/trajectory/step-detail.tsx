@@ -374,7 +374,8 @@ function Section({
 
 /**
  * The lines a folded text keeps: an output keeps its last 12, the rest their first 24
- * (sessions-terminals-and-logs, "Detail of an open call step").
+ * (sessions-terminals-and-logs, "Kept lines of a folded output",
+ * "Kept lines of a folded diff, file or JSON").
  */
 const KEEP_END_LINES = 12
 const KEEP_START_LINES = 24

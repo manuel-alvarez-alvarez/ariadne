@@ -204,11 +204,6 @@ costs one fetch, not one per delivery.
 - **THEN** one debounce fetch runs, and continued deliveries do not move its
   deadline
 
-#### Scenario: A rate-limited fetch
-- **WHEN** a fetch of a wake is rate limited
-- **THEN** `fetch_error` shows it until a Timer or WakeOnly recovery fetch works
-- **AND** a reset time that has passed waits for the poll interval
-
 ### Requirement: Webhook fields of an integration
 The forge integration record SHALL hold `webhook_id`, `webhook_secret`,
 `webhook_url`, `webhook_state`, `webhook_error`, `webhook_last_delivery_at`, and
@@ -368,7 +363,7 @@ reconcile result clears it.
 
 ### Requirement: Retry of a rights refusal
 While `webhook_rights_refused` holds with the integration enabled and its switch on
-(see "Webhook switch off"), each timer fetch SHALL first retry the registration
+(see "Switch and interval fields"), each timer fetch SHALL first retry the registration
 through the same reconcile.
 
 #### Scenario: Timer retries
@@ -539,6 +534,10 @@ whatever delivered the wake that found it.
 - **WHEN** a rate limit pauses the worker
 - **THEN** `fetch_error` reads the pause
 
+#### Scenario: A rate-limited fetch
+- **WHEN** a fetch of a wake is rate limited
+- **THEN** `fetch_error` shows it until a Timer or WakeOnly recovery fetch works
+
 ### Requirement: Fetch error written by the worker
 The poll worker SHALL write `fetch_error` after every fetch, and only a change
 publishes `repository_updated`.
@@ -612,7 +611,7 @@ A disabled integration SHALL show `-` in place of the pill.
 - **THEN** the column shows `-`
 
 ### Requirement: Pill with the webhook off
-A repository whose webhook is off (see "Webhook switch off") SHALL read `polling`
+A repository whose webhook is off (see "Switch and interval fields") SHALL read `polling`
 whatever the tunnel does: green while the last fetch worked, with a tooltip that
 says the webhook is off for this repository and gives its interval.
 
@@ -762,6 +761,10 @@ rate-limit pause is never shorter than it.
 #### Scenario: A failure with a long interval
 - **WHEN** a fetch fails on a repository with an interval
 - **THEN** the backoff starts at that interval
+
+#### Scenario: A reset time that has passed
+- **WHEN** the reset time of a rate limit has passed
+- **THEN** the pause waits for the poll interval
 
 ### Requirement: Live write of the switch and interval
 A write of the switch or the interval SHALL reach the running worker with the

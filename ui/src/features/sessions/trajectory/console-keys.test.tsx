@@ -346,7 +346,7 @@ it("makes the request the cursor lands on live, and the input's keys then answer
   expect(block(older).hasAttribute("data-live")).toBe(false)
 
   // Two permissions wait: a key of the input answers neither (sessions-terminals-and-logs,
-  // "Permission picker under its call").
+  // "Enter with two pending permissions").
   await user.keyboard("{Escape}")
   expect(document.activeElement).toBe(input())
   await user.keyboard("1{Enter}")

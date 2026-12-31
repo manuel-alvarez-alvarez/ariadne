@@ -155,15 +155,12 @@ MUST have no `session:` key of its own.
 - **THEN** the document is refused naming the line
 
 ### Requirement: Ranks with a session
-A column with `session:` SHALL have no `ranks:`, in either order.
+A column with `session:` SHALL have no `ranks:`, in either order, and a breach
+is refused naming the line of the second key.
 
 #### Scenario: Both keys
 - **WHEN** one column has `ranks:` and `session:`
 - **THEN** the document is refused naming the line of the second key
-
-### Requirement: Refusal of a session breach
-A column with both `ranks:` and `session:` SHALL be refused, and the refusal
-names the line of the second key.
 
 #### Scenario: Ranks after session
 - **WHEN** a column has `session:` and then `ranks:`
@@ -254,9 +251,9 @@ The parse of a document SHALL give a workflow with these values:
 
 ```
 name    the name of the workflow
-steps   each with its id, title, description, skills, capability band (empty
-        where the document named none), an optional session (the id of the
-        earlier column it runs in) and an optional gate
+steps   each with its id, title, description, skills, capability band
+        `ranks` (empty where the document named none), an optional session
+        (the id of the earlier column it runs in) and an optional gate
 ```
 
 #### Scenario: A parsed document
@@ -441,6 +438,12 @@ A save SHALL allow `pr-babysit` in a column: the `pr` column of
 #### Scenario: A column with pr-babysit
 - **WHEN** a save names `pr-babysit` in a column
 - **THEN** the save succeeds
+
+#### Scenario: The words of the skill
+- **WHEN** the `pr-babysit` skill is read
+- **THEN** it names no Ariadne word
+- **AND** the `pr-babysit` supplement of the agent seat and of the keeper seat
+  owns each rule that the skill gave up
 
 ### Requirement: The shipped merge skill
 The `merge` skill SHALL be shipped alongside the two workflows.
@@ -685,6 +688,13 @@ routes (`skills-and-staffed-agents`) and their error codes.
 #### Scenario: A round trip
 - **WHEN** a client uses every route of the catalog that has a skill counterpart
 - **THEN** each one answers as that skill route does
+
+#### Scenario: The OpenAPI document
+- **WHEN** a client reads the OpenAPI document
+- **THEN** it has both step routes, their responses and every workflow field
+- **AND** `WorkflowStepDto.ranks` is an array of `ModelRank`, and there is no
+  `rank` field
+- **AND** it has nothing of a landing, an author, a reviewer or a pick
 
 ### Requirement: List route
 `GET /v1/workflows` SHALL list every workflow, shipped and written.
@@ -1061,6 +1071,15 @@ last column.
 - **WHEN** the agent of the last column completes its step
 - **THEN** the task finishes
 
+#### Scenario: Adjacent columns only
+- **WHEN** a step move goes to a column that is not adjacent
+- **THEN** it is refused
+
+#### Scenario: The end by the agent
+- **GIVEN** a task `in_progress`
+- **WHEN** its agent ends it
+- **THEN** the task can be `finished` or `failed`
+
 ### Requirement: Failure of a step
 `POST /v1/tasks/{id}/step/fail`, which takes `reason`, SHALL move the task back
 one column, or fail it from the first column.
@@ -1281,6 +1300,11 @@ branch and the summary that the previous column completed with.
 #### Scenario: A first entry
 - **WHEN** a task enters `review` for the first time
 - **THEN** the agent gets a briefing with these values
+
+#### Scenario: The default texts
+- **WHEN** the default texts are checked
+- **THEN** each one meets its size cap and Simplified Technical English
+- **AND** the builders of the briefings fill every declared placeholder
 
 ### Requirement: Briefing of a later entry
 The briefing of a later entry to a column SHALL carry `forward`, `back` or
@@ -1624,19 +1648,12 @@ request").
 - **THEN** they say not to check the request on its own
 
 ### Requirement: Readiness from forge evidence
-The daemon SHALL decide readiness from forge evidence alone.
+The daemon SHALL decide readiness from forge evidence alone (`pull-requests`,
+"Draft marked ready from evidence").
 
 #### Scenario: A request with passed checks
 - **WHEN** the current forge evidence is read
 - **THEN** the readiness comes from that evidence only
-
-### Requirement: Ready mark of a checked draft
-The daemon SHALL mark a checked draft ready for review from current forge
-evidence (`pull-requests`, "Draft marked ready from evidence").
-
-#### Scenario: A draft with passed checks
-- **WHEN** the current forge evidence says that the draft is ready
-- **THEN** the daemon marks it ready for review
 
 ### Requirement: Read of the asks
 The agent of the `pr` column SHALL read the request and the unanswered comments,
@@ -1844,11 +1861,12 @@ same branch update and push.
 
 ### Requirement: Checks of a fix batch
 A fix batch SHALL run the tests, the lint and the format check of the files that
-it changed.
+it changed, before it pushes.
 
 #### Scenario: A fix batch
 - **WHEN** a batch changes two files
 - **THEN** the agent runs the checks of those files
+- **AND** it pushes only after them
 
 ### Requirement: Base update with no fix
 A base update with no fix SHALL run no check, since the hook runs at the push
@@ -1919,6 +1937,14 @@ The agent of the `pr` column SHALL read the head again after its fixes.
 #### Scenario: A batch of fixes
 - **WHEN** the agent pushed its fixes
 - **THEN** it reads the head again
+
+### Requirement: Ready mark of a checked draft
+The daemon SHALL mark a checked draft ready for review from current forge
+evidence (`pull-requests`, "Draft marked ready from evidence").
+
+#### Scenario: A draft with passed checks
+- **WHEN** the current forge evidence says that the draft is ready
+- **THEN** the daemon marks it ready for review
 
 ### Requirement: Merged request
 On a merge, the agent of the `pr` column SHALL bring the remote base into the
@@ -2099,12 +2125,20 @@ An open operation SHALL keep the columns that it snapshotted.
 - **THEN** the operation keeps its columns
 
 ### Requirement: Earlier upgrade of the operation gate
-The earlier upgrade that added the gate to custom operation workflows and to
-active goal snapshots SHALL preserve completed snapshots.
+The earlier upgrade SHALL add the gate to custom operation workflows and to
+active goal snapshots.
+
+#### Scenario: Custom workflows and active goals
+- **WHEN** the upgrade that added the gate runs
+- **THEN** custom operation workflows and active goal snapshots get the gate
+- **AND** custom settings stay
+
+### Requirement: Completed snapshots at the gate upgrade
+The earlier upgrade that added the gate SHALL preserve completed snapshots.
 
 #### Scenario: A completed snapshot
 - **WHEN** the upgrade that added the gate runs
-- **THEN** custom settings and the history of completed goals stay
+- **THEN** the history of completed goals stays
 
 ### Requirement: Saved columns of a worker task
 A remote worker task SHALL save its source workflow name and all workflow
@@ -2278,8 +2312,9 @@ A task of a goal SHALL still require a workflow.
 - **THEN** it walks the columns of the goal's workflow
 
 ### Requirement: Rules of a goal task
-A task of a goal SHALL keep each behavior that the requirements from (see
-"Workflow of a goal") up to (see "Task with no workflow") give a goal task.
+A task of a goal SHALL keep the behavior of the goal rules, from the rule for
+its workflow (see "Workflow of a goal") to the last rule for a goal-less task
+(see "Operation names for goal-less creation").
 
 #### Scenario: A goal task
 - **WHEN** a goal task runs

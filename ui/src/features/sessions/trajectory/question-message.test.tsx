@@ -2,7 +2,7 @@
 
 /**
  * A question of a turn is a message of the transcript (sessions-terminals-and-logs,
- * "Start time on a turn divider"): the
+ * "Head of an open question", "Folded row of a closed question"): the
  * head `◇ Question`, the text and the numbered choices while it is open, and
  * one folded row of what came of it once it is over, which opens to the
  * whole question and its answer as a User message.

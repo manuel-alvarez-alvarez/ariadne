@@ -298,7 +298,7 @@ impl Store {
             .execute(&mut *tx)
             .await?;
         // An ended goal runs no automatic retry
-        // (scheduler-attention-and-watchdogs, "Automatic retry").
+        // (scheduler-attention-and-watchdogs, "Retry of an ended goal").
         sqlx::query(
             "DELETE FROM task_auto_retries WHERE task_id IN (SELECT id FROM tasks WHERE goal_id = ?)",
         )

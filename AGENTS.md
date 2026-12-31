@@ -59,8 +59,19 @@ CI refuses a `feat` pull request that adds or edits no file under
 `openspec/changes/`
 ([`.github/AGENTS.md`](.github/AGENTS.md)).
 
-Call the CLI only as `scripts/openspec.sh`. Run each command from the root of
-the worktree. `<name>` is the change, in kebab case, such as `add-host-notes`.
+Three generated skills run the loop, and the steps below give the same work as
+commands. The pinned CLI writes no command files, so these are skills:
+
+- `/openspec-propose` does steps 1 to 3.
+- `/openspec-apply-change` does step 5.
+- `/openspec-archive-change` does step 6. Archive with the command of step 6,
+  so that the CLI writes the delta.
+
+Where your agent has no such skill, use the steps alone, or generate the skills
+with `scripts/openspec-tools.sh` (see [Checks](#checks)). The skills name the CLI
+`openspec`. Call it only as `scripts/openspec.sh`. Run each command from the
+root of the worktree. `<name>` is the change, in kebab case, such as
+`add-host-notes`.
 
 1. Read what exists. The first command lists the capabilities, the second
    shows one, and the third lists the open changes:

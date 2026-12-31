@@ -33,6 +33,9 @@ Out of scope:
 
 Known gaps:
 
+- The ring of the host (see "Host ring") is memory. A host restart loses it, and
+  the next reconnect takes the batched read (see "Batched read when not
+  resumed").
 - A deletion at the source that the host never received, for example across a
   restart of the source, is not repaired. The item then looks host-only to the
   digest (see "Deletions and the digest").
@@ -128,132 +131,6 @@ as before.
 #### Scenario: A link
 - **WHEN** the source reaches a host
 - **THEN** it reaches the socket of the host through the carrier alone
-
-### Requirement: Replaced rule toward other hosts
-Toward a host to which a replacement of this spec does not apply, the replaced
-rule of `hosts` SHALL hold.
-
-#### Scenario: An older host
-- **WHEN** the host has neither part A nor the digest
-- **THEN** the source keeps the health check and the full push toward it
-
-### Requirement: Replacements in the source alone
-A replacement that changes only the source SHALL apply toward every host, also
-an older one (see "No agreement for the source-side behavior").
-
-#### Scenario: An older host
-- **WHEN** the host has no digest and one repository is updated
-- **THEN** the source pushes only that repository
-
-### Requirement: Replacement of the health check
-Toward a host with part A, for a `ready` host with an open link stream, the
-behavior of "No health check with an open link stream" and "Silent link stream"
-SHALL replace the health check of "Health check of a ready host" in `hosts`.
-
-#### Scenario: Open link stream
-- **GIVEN** a `ready` host with part A and an open link stream
-- **WHEN** a host check comes
-- **THEN** no health check is sent, and silence of the stream alone makes the
-  host `down`
-
-### Requirement: Replacement of the load source
-Toward a host with part A, the link stream (see "Load from the link stream")
-SHALL replace the last good health answer of "Load of a host in HostDto" in
-`hosts` as the source of the `stats` and `pressure` of another host.
-
-#### Scenario: A host with part A
-- **WHEN** the source shows the load of the host
-- **THEN** the `stats` and `pressure` come from the link stream
-
-### Requirement: Replacement of the followed stream
-Toward a host with part A, the filtered link stream (see "Open of the link
-stream", "Frames of a link stream") SHALL replace the follow of `GET
-/v1/events/stream` of "Event stream of a ready host" in `hosts`.
-
-#### Scenario: A host with part A
-- **WHEN** the source follows the host
-- **THEN** it follows the filtered link stream
-
-### Requirement: Replacement of the reads after a reconnect
-Toward a host with part A, a replay, else one batched read (see "Replay after a
-resume", "Batched read when not resumed") SHALL replace the read again of each
-far task of "Read of far tasks on the next ready" in `hosts`.
-
-#### Scenario: A reconnect
-- **WHEN** the stream of a host with part A opens again
-- **THEN** the source takes a replay or one batched read, not one read of each
-  far task
-
-### Requirement: Replacement of the worker read
-Toward a host with part A, the replay or the batched read SHALL be the read of
-the worker that "Read before the flag clears" in `hosts` asks before
-`host_unreachable` clears.
-
-#### Scenario: A reconnect
-- **WHEN** the replay or the batched read is applied
-- **THEN** `host_unreachable` clears with no other read of the worker
-
-### Requirement: Replacement of the full push
-Toward a host with the digest, "Digest read before the push" and "Push of the
-found items only" SHALL replace the full push on each `ready` of "Push on ready"
-in `hosts`.
-
-#### Scenario: A ready host with the digest
-- **WHEN** it becomes `ready`
-- **THEN** only the items whose digests differ are pushed
-
-### Requirement: Replacement of the push after a recovery
-Toward a host with the digest, the digest read on the next `ready` (see "Digest
-read before the push") SHALL replace the push of "Push on ready" in `hosts` that
-"Full push on the next ready" in `hosts` starts again.
-
-#### Scenario: A recovery
-- **WHEN** a host with a failed push is `ready` again
-- **THEN** the source reads the digest first
-
-### Requirement: Replacement of the push on a repository event
-Toward every host, "Push of an updated repository" and "Events that pair again"
-SHALL replace the push on any repository event of "Push of a repository event"
-in `hosts`.
-
-#### Scenario: One updated repository
-- **WHEN** one repository is updated
-- **THEN** only that repository is pushed, and each repository whose pair moved
-
-### Requirement: Replacement of the supporting file check
-Toward every host, one scan from file stamps (see "One scan for each daemon",
-"Queue of a changed skill") SHALL replace the check of the supporting files of
-"Check of supporting files" in `hosts` at each host check.
-
-#### Scenario: Two hosts
-- **WHEN** a host check comes
-- **THEN** one check runs for the daemon, from file stamps
-
-### Requirement: Replacement of the configuration detection
-Toward every host, a stamp check of `config.toml` and a push on each agent-flag
-write (see "Queue of a changed config file", "Queue of an agent flag write")
-SHALL replace the detection of "Detection of configuration changes" in `hosts`
-at host checks.
-
-#### Scenario: A changed flag
-- **WHEN** an agent flag is written
-- **THEN** the configuration push is queued with no wait for a host check
-
-### Requirement: Resync on a lagged link stream
-A link stream that lags SHALL get `resync`, as before
-(`http-api-event-stream-and-usage`, "Resync of a client that lags").
-
-#### Scenario: A lag
-- **WHEN** a link stream lags off the bus
-- **THEN** it gets `resync`
-
-### Requirement: Close of a lagged link stream
-A link stream that lags SHALL close, as before. What the source does next is the
-cursor and resume behavior (see "Host ring", "Batched read when not resumed").
-
-#### Scenario: A lag
-- **WHEN** a link stream lags off the bus
-- **THEN** it closes
 
 ### Requirement: Capability of part A
 `GET /v1/remote-tasks/protocol` SHALL list `link-stream-v1` in `capabilities` on
@@ -1111,15 +988,15 @@ C pusher.
 - **THEN** part B works
 
 ### Requirement: Accept-Encoding of clients
-Each `ariadne-client` client SHALL send `Accept-Encoding: gzip`. So the clients
-of parts A and C gain it too.
+Each daemon HTTP client SHALL send `Accept-Encoding: gzip`. So the clients of
+parts A and C gain it too.
 
 #### Scenario: A request
 - **WHEN** a client sends a request
 - **THEN** it has `Accept-Encoding: gzip`
 
 ### Requirement: Decoding of a gzip answer
-Each `ariadne-client` client SHALL decode a `gzip` answer.
+Each daemon HTTP client SHALL decode a `gzip` answer.
 
 #### Scenario: A gzip answer
 - **WHEN** a client gets a `gzip` answer
@@ -1426,8 +1303,9 @@ order.
 - **THEN** the digest differs and the source repairs it
 
 ### Requirement: Coding models key of each gateway
-A host with the digest route SHALL have the `coding_models:<name>` key for each
-gateway, also for an empty list (`hosts`, "Store of pushed coding models").
+A host with the coding models route SHALL have the `coding_models:<name>` key
+for each gateway, also for an empty list (`hosts`, "Store of pushed coding
+models").
 
 #### Scenario: An empty list
 - **WHEN** a gateway has no coding models
@@ -1482,8 +1360,9 @@ agent id in the `agent_flags` of that body.
 
 ### Requirement: Values left out of the configuration digest
 The `config` item SHALL leave out the `command` of an agent and each worker-only
-agent and flag list. The host keeps those by design (`hosts`, "Worker-only
-agents and flags"), so a digest with them would push again for ever.
+agent and flag list. The host keeps those by design (`hosts`, "Precedence of a
+worker command", "Worker-only agents", "Worker-only flag entries"), so a digest
+with them would push again for ever.
 
 #### Scenario: A worker command
 - **WHEN** the worker has its own command or flag list
@@ -1685,7 +1564,8 @@ Queued deletions SHALL still run (`hosts`, "Deletions across a recovery").
 - **THEN** the deletion runs
 
 ### Requirement: Digest read after the queue empties
-The pusher SHALL read the digest again when its queue is empty after a push.
+The pusher SHALL read the digest again when its queue is empty after a push,
+with `If-None-Match`.
 
 #### Scenario: A repair
 - **WHEN** a push repairs a differing item
@@ -2224,18 +2104,3 @@ A push of the same revision SHALL NOT move `received_at`.
 #### Scenario: The same revision
 - **WHEN** the source sends the same revision
 - **THEN** `received_at` does not move
-
-### Requirement: Ring in memory
-The ring SHALL be in memory, so a host restart loses it.
-
-#### Scenario: A restart
-- **WHEN** the host restarts
-- **THEN** the ring is empty
-
-### Requirement: Read after a host restart
-The next reconnect after a host restart SHALL take the batched read (see
-"Batched read when not resumed").
-
-#### Scenario: A reconnect
-- **WHEN** the source reconnects to a restarted host
-- **THEN** it reads in one batch

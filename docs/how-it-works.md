@@ -281,8 +281,9 @@ mark that links to that task ("Original task mark" in
   done, a filled mark is the current step, and a ring is a step still ahead.
   Point at a mark to see the step and its agent. A task with no workflow shows
   its model.
-- The Tokens column adds the input and the output of the task. Point at the
-  figure to see each half, the cached share and the figure of each step.
+- The Tokens column shows the input, the cached share of the input, and the
+  output of the task, such as `↑1.2M 89.1% ↓45k`. Point at the figure to see
+  the figure of each step.
 - The goal line is always shown. It names the goal, its status, its progress
   and the orchestrator's attention badge. The tokens and the cost of the whole
   goal sit directly above those of its rows.
@@ -292,7 +293,8 @@ mark that links to that task ("Original task mark" in
 - From 33.9rem wide up, the board never scrolls sideways. A narrow board
   hides the step names first, then the goal, the host, the last activity and the pull
   request. A pinned task panel narrows the board the same way as a
-  narrow window. Below 33.9rem the board scrolls sideways and cuts no column.
+  narrow window. Below 44rem the output of a token figure stands under its
+  input. Below 33.9rem the board scrolls sideways and cuts no column.
 
 Under Goal, goals and tasks that need you come first, then the work that runs, then the
 finished work. The **New** menu in the header creates a goal or a task with

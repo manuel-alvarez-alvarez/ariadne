@@ -1,6 +1,6 @@
 /**
  * A question the agent asks, as a message of the transcript (sessions-terminals-and-logs,
- * "One question for each form step", "Start time on a turn divider").
+ * "One question for each form step", "Head of an open question", "Folded row of a closed question").
  *
  * An open question is a message with the head `◇ Question`: the question as
  * Markdown, then each choice with its description and the `recommended` tag.
