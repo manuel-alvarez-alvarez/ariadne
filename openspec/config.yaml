@@ -1,0 +1,56 @@
+schema: spec-driven
+
+# OpenSpec adds this text to the prompt of every artifact.
+context: |
+  Ariadne is a docker-style orchestrator for AI coding agents. The rules for a
+  change to the repository are in AGENTS.md. Read the AGENTS.md of each area
+  that a change touches.
+  Run the OpenSpec CLI only through scripts/openspec.sh. The script pins the
+  version and turns off the telemetry.
+
+  Write all text in ASD-STE100 Simplified Technical English (STE):
+  - Write no more than 20 words in a sentence.
+  - Write one topic in one sentence.
+  - Write in the active voice.
+  - Use one word for one thing, and use the same word each time.
+  - Write a sequence or a set of conditions as a list.
+
+# OpenSpec adds the rules of an artifact to the prompt of that artifact only.
+rules:
+  proposal:
+    - 'Give the problem and its effect on the user in "Why". Do not give the solution there.'
+    - 'Write 50 to 1000 characters in "Why". The validator refuses other lengths.'
+    - 'Give one intent for each change. Make two changes where one sentence cannot say it.'
+    - 'Name each capability by its directory under openspec/specs/. Use a new name only for a new behavior.'
+    - 'State what is out of scope.'
+    - 'Set "skip_specs: true" in .openspec.yaml only where no behavior changes.'
+  specs:
+    - 'State the behavior that a user or a client can see. Do not state how the code does it.'
+    - 'Name a route, a field, an event, a configuration key, a flag, a status code and a limit exactly.'
+    - 'Do not name a source file, a function or a test. A scenario holds no test name.'
+    - 'Write each obligation with MUST or MUST NOT. Never write SHALL, "should" or "may". Write "can" for a permission.'
+    - 'Put MUST in the text below the requirement title. The validator does not read it in the title.'
+    - 'State one behavior in one requirement. State each rule in one requirement only, and refer to it elsewhere.'
+    - 'Write no more than 500 characters in the text of a requirement. The strict validator refuses more.'
+    - 'Put a special case, a table or a long list in a scenario. A scenario has no limit.'
+    - 'Give each requirement a short title that is unique in its spec. Use no backtick, no vertical bar and no # in it.'
+    - 'Give each requirement one scenario or more. Name the case in the title of the scenario.'
+    - 'Write each scenario with a WHEN step and a THEN step, in bold capitals. Add GIVEN and AND where they help.'
+    - 'Refer to a requirement of the same spec by its title in double quotes, such as (see "Line breaks").'
+    - 'Refer to another capability by its name in backticks. Add the requirement title in double quotes for one rule.'
+    - 'Use only "### Requirement:" headings below "## Requirements". The validator refuses each other level 3 heading there.'
+    - 'Put the scope, the terms and the known gaps of a spec in "## Purpose", below "### Scope", "### Terms" and "### Known gaps".'
+    - 'Edit openspec/specs/<capability>/spec.md directly to change a Purpose. An archive ignores the Purpose of a delta for a spec that exists.'
+    - 'Copy the whole requirement into MODIFIED, with each scenario. An archive replaces the whole block and refuses a lost scenario.'
+    - 'Use RENAMED to change a title. Do not remove the requirement and add it again.'
+  design:
+    - 'Give each decision its reason and the alternative that you did not select.'
+    - 'Name the files, the types and the migrations that change. They belong here and not in the spec.'
+    - 'Do not repeat the proposal or the specs. Refer to them.'
+    - 'Settle each question that changes the specs or the tasks before you write the tasks.'
+  tasks:
+    - 'Write each task as a checkbox with a number, such as "- [ ] 1.1 Add the route".'
+    - 'Name in each task the test or the command that proves it.'
+    - 'Name the scenario that each test proves. The link from a scenario to a test is here and not in the spec.'
+    - 'Put the tests and the documents of a behavior in the same group as its code.'
+    - 'Take the checks of each area from its AGENTS.md.'

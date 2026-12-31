@@ -17,7 +17,7 @@ is a file an agent may never see.
 
 - [`.github/AGENTS.md`](.github/AGENTS.md) — the CI, release-please and
   release-assets workflows, and the rule that every CI check matches a
-  command named in `crates/AGENTS.md` or `ui/AGENTS.md`.
+  command named in `crates/AGENTS.md`, `ui/AGENTS.md` or `scripts/AGENTS.md`.
 - [`assets/AGENTS.md`](assets/AGENTS.md) — the branding and the two demo GIFs,
   and how each is regenerated.
 - [`bench/AGENTS.md`](bench/AGENTS.md) — local experiments that select
@@ -28,6 +28,11 @@ is a file an agent may never see.
   configuring and running Ariadne, and how a goal becomes a landed change.
   [`README.md`](README.md) is the front page over it: the pitch, the demos, a
   quick start, the top-level tree and the links.
+- [`openspec/config.yaml`](openspec/config.yaml) — the writing rules for a spec
+  under `openspec/specs/` and for each artifact of a change. The specs move
+  there from `specs/` by the rules in
+  [`openspec/migration/README.md`](openspec/migration/README.md). The directory
+  has no `AGENTS.md`, because `openspec update` deletes one.
 - [`scripts/AGENTS.md`](scripts/AGENTS.md) — the installer and uninstaller,
   their shared step output, and the tests that drive them.
 - [`specs/AGENTS.md`](specs/AGENTS.md) — what each subsystem does, as it
@@ -76,13 +81,14 @@ Main pushes run the complete host-platform check set against the outgoing commit
 Other branch pushes retain scoped checks and omit the slow test suites.
 Run `.githooks/pre-push --full` to run full checks manually.
 
-The pre-push areas (Rust, UI, dashboard, Tauri) run at once. The hook prints
+The pre-push areas (Rust, UI, dashboard, Tauri, OpenSpec) run at once. The hook prints
 each area's output whole, in that order, when the area ends, fails when any
 area fails, and stops every area still running when it fails or is stopped.
 
 What each hook runs for an area is in that area's own file:
-[`crates/AGENTS.md`](crates/AGENTS.md) for Rust, and
-[`ui/AGENTS.md`](ui/AGENTS.md) for the UI and the Tauri shell.
+[`crates/AGENTS.md`](crates/AGENTS.md) for Rust,
+[`ui/AGENTS.md`](ui/AGENTS.md) for the UI and the Tauri shell, and
+[`scripts/AGENTS.md`](scripts/AGENTS.md) for OpenSpec.
 
 ## Testing a change
 
@@ -95,6 +101,7 @@ runs the scoped checks; main pushes and CI run every suite.
 | A `pub` item of `ariadne-core`, `ariadne-api`, `ariadne-store`, `ariadne-client` or `ariadne-console` | The row above, and the tests of each crate that uses the item, with `-p` |
 | `Cargo.toml`, `Cargo.lock`, `.cargo/`, `.config/nextest.toml` or `crates/ariadne-daemon/tests/it/common/` | `cargo nextest run --workspace`: the only changes that need the whole suite on a task branch |
 | Files under `ui/` or `ui/dashboard/` | `npx vitest run <paths>`, `npx biome check <paths>` and `npm run typecheck`, from that package ([`ui/AGENTS.md`](ui/AGENTS.md)) |
+| Files under `openspec/`, or `scripts/openspec.sh` | `scripts/openspec.sh validate --all --strict` |
 | `.githooks/` or `scripts/` | The matching `scripts/tests/` cases and `shellcheck` ([`scripts/AGENTS.md`](scripts/AGENTS.md)) |
 | Only docs or specs | No test run; every test a spec cites exists ([`specs/AGENTS.md`](specs/AGENTS.md)) |
 

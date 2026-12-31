@@ -18,7 +18,8 @@ history rules live in the root [`AGENTS.md`](../AGENTS.md).
   test:browser`;
   `dashboard` runs the same five commands under `ui/dashboard/`, its own
   npm package; `tauri` runs `cargo check` under `ui/src-tauri` on Ubuntu and
-  macOS.
+  macOS; `openspec` runs `scripts/openspec.sh validate --all --strict` on
+  Ubuntu.
 - [`workflows/release-please.yml`](workflows/release-please.yml) — runs on
   every push to `main`; keeps the single pending release pull request current
   from the commits since the last tag.
@@ -100,9 +101,10 @@ version, running `npx playwright install-deps` on a cache hit.
 ## Rules
 
 - Every check `ci.yml` runs matches a command named in
-  [`crates/AGENTS.md`](../crates/AGENTS.md) or
-  [`ui/AGENTS.md`](../ui/AGENTS.md). A step that runs something neither file
-  names is either undocumented there or redundant here. The pre-push hook runs the complete host-platform set for main updates.
+  [`crates/AGENTS.md`](../crates/AGENTS.md),
+  [`ui/AGENTS.md`](../ui/AGENTS.md) or
+  [`scripts/AGENTS.md`](../scripts/AGENTS.md). A step that runs something none
+  of them names is either undocumented there or redundant here. The pre-push hook runs the complete host-platform set for main updates.
   Other branch pushes use scoped checks and omit slow test suites.
   Add new CI checks to the main-push hook in the same change.
 - The project version changes only through `release-please-config.json` (and
@@ -119,6 +121,10 @@ version, running `npx playwright install-deps` on a cache hit.
 
 - `cargo-machete@0.9.2` in `ci.yml`, matching the version
   [`crates/AGENTS.md`](../crates/AGENTS.md) tells a contributor to install.
+- `@fission-ai/openspec@2.5.0` in
+  [`scripts/openspec.sh`](../scripts/openspec.sh), the one place that sets it.
+  The `openspec` job and the pre-push hook run that script. Dependabot does not
+  read it, so change the version there by hand, and this line with it.
 - `sccache` `v0.16.0` via `taiki-e/install-action` in `ci.yml`;
   a `github-script` step exports `ACTIONS_RESULTS_URL`, `ACTIONS_CACHE_URL`,
   `ACTIONS_CACHE_SERVICE_V2`, and `ACTIONS_RUNTIME_TOKEN` for GitHub's v2
@@ -143,6 +149,6 @@ Move or remove each directory by hand. The hook never forces their deletion.
 It refuses the push if HEAD or tracked files change during checks.
 This includes `cargo nextest run --workspace --profile ci`, doctests, both `npm test` suites, `npm run test:browser` in `ui/`, and `npm run build`.
 Run the frontend build from `ui/`; it also builds the dashboard.
-Include audits, lint, unused checks, Rust builds, and Tauri formatting and compilation.
+Include audits, lint, unused checks, Rust builds, Tauri formatting and compilation, and the OpenSpec validator.
 Other branch pushes retain scoped checks. Only those pushes omit the slow test suites.
 Require GitHub CI on the current PR head before GitHub squash merges.

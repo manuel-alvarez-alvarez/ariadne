@@ -30,6 +30,7 @@ run_rust=0
 run_ui=0
 run_dashboard=0
 run_tauri=0
+run_openspec=0
 
 mark_area() {
     case "$1" in
@@ -37,6 +38,7 @@ mark_area() {
         ui) run_ui=1 ;;
         dashboard) run_dashboard=1 ;;
         tauri) run_tauri=1 ;;
+        openspec) run_openspec=1 ;;
     esac
 }
 
@@ -74,6 +76,7 @@ if [ "$all" = 1 ]; then
     run_ui=1
     run_dashboard=1
     run_tauri=1
+    run_openspec=1
 else
     diff_paths_file="$(mktemp)"
 
@@ -130,6 +133,7 @@ else
             run_ui=1
             run_dashboard=1
             run_tauri=1
+            run_openspec=1
             continue
         fi
         if [ "$remote_sha" = "$ZERO_SHA" ]; then
@@ -160,7 +164,7 @@ else
                 [ -z "$path" ] && continue
                 mark_area "$(githooks_area_for "$path")"
             done < "$diff_paths_file"
-            if [ "$run_rust$run_ui$run_dashboard$run_tauri" = 0000 ]; then
+            if [ "$run_rust$run_ui$run_dashboard$run_tauri$run_openspec" = 00000 ]; then
                 printf 'No checked area changed since %s/main.\n' "$remote_name"
             fi
         else
@@ -173,6 +177,7 @@ else
         run_ui=1
         run_dashboard=1
         run_tauri=1
+        run_openspec=1
     fi
 fi
 
@@ -221,6 +226,10 @@ check_tauri() {
     (cd ui/src-tauri && githooks_run cargo check)
 }
 
+check_openspec() {
+    githooks_run scripts/openspec.sh validate --all --strict
+}
+
 # What more than one area needs runs once, before the areas start.
 if [ "$run_rust" = 1 ] || [ "$run_tauri" = 1 ]; then
     githooks_run cargo machete .
@@ -237,12 +246,13 @@ fi
 # output reads as if they ran one after another.
 log_dir="$(mktemp -d)"
 areas=()
-for area in rust ui dashboard tauri; do
+for area in rust ui dashboard tauri openspec; do
     case "$area" in
         rust) selected="$run_rust" ;;
         ui) selected="$run_ui" ;;
         dashboard) selected="$run_dashboard" ;;
         tauri) selected="$run_tauri" ;;
+        openspec) selected="$run_openspec" ;;
     esac
     [ "$selected" = 1 ] || continue
     ("check_$area") > "$log_dir/$area" 2>&1 &

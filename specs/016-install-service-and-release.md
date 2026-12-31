@@ -1,7 +1,7 @@
 ---
 id: install-service-and-release
 status: current
-updated: 2026-12-28
+updated: 2026-12-31
 areas: [cli, daemon, install, scripts, store, workflows]
 commits: [affda30b, 7ac6b2e3, 60905e41, b0ab8333, 1bbd6251, d5d971a5, 03f9c8b7]
 tests:
@@ -304,6 +304,15 @@ Out: what the daemon does once running (009, 012).
     release, check its health, then run `ariadne daemon maintenance --active false`.
     Named SSH hosts use the worker flow in spec 037. Desktop uses spec 015.
 
+### The OpenSpec validator
+
+25. `scripts/openspec.sh` runs the OpenSpec CLI on the repository. It is the one
+    place that pins the CLI version. It gets the CLI through `npx`, so a host
+    needs Node and no OpenSpec install. It turns off the telemetry of each call.
+    `scripts/openspec.sh validate --all --strict` checks `openspec/`. The pre-push
+    hook runs it when a push changes `openspec/` or that script, on each main push,
+    and with `--all`. CI runs it on each pull request and on each push to `main`.
+
 ## Acceptance criteria
 
 - Rules 22–23: `update.rs::check_identifies_the_local_installation_without_a_daemon`,
@@ -336,6 +345,13 @@ Out: what the daemon does once running (009, 012).
   requires attestation verification, and uninstall removes the desktop files
   (`scripts/tests/install-linux.sh`: `release`, `source`, `missing`,
   `source-missing`, `rejected`, `no-ui`).
+- A push that changes `openspec/` or `scripts/openspec.sh` runs the validator
+  alone, and a refusal fails the push (rule 25):
+  `scripts/tests/githooks.sh openspec-push`. A main push and `--all` run it too:
+  `main-push` and `all`.
+- The CLI has one exact version, no telemetry, and needs no OpenSpec install
+  (rule 25): `scripts/tests/githooks.sh openspec-command`. The `openspec` job of
+  `.github/workflows/ci.yml` runs the same command.
 - Release assets must be attested by the release workflow at the resolved tag;
   an unavailable verification constraint, a vulnerable GitHub CLI, another
   workflow, or another tag stops the installer before it installs a file.
@@ -453,6 +469,7 @@ fails the service step`).
 `scripts/install.sh`, `scripts/lib.sh`, `scripts/uninstall.sh`,
 `scripts/make-signing-cert.sh`, `scripts/release-notes.sh`,
 `scripts/check-migrations.sh`, `scripts/tests/check-migrations.sh`,
+`scripts/openspec.sh`,
 `scripts/tests/release-please-config.sh`,
 `scripts/github-settings.sh`, `scripts/tests/github-settings.sh`,
 `.github/settings/`, `.github/workflows/pr-title.yml`,

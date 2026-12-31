@@ -30,6 +30,16 @@ the index of every one, are in [`README.md`](README.md).
   writes a test removes its mark, and the last task to land sets
   `status: current`.
 
+## Specs that moved to OpenSpec
+
+The specs move to `openspec/specs/`, one capability for each spec. A spec moved
+when [`openspec/specs/`](../openspec/specs/) holds the capability that
+[`openspec/migration/names.md`](../openspec/migration/names.md) gives it. While
+`specs/` exists, make each change to a moved spec in both copies, in the same
+commit. Write the new copy by the rules in
+[`openspec/config.yaml`](../openspec/config.yaml). Where a change adds, removes
+or renames a rule, change `openspec/migration/rules/<capability>.md` too.
+
 ## Checks
 
 Every test a spec's frontmatter or acceptance criteria cites resolves to a

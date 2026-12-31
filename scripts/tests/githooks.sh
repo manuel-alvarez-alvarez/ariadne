@@ -21,7 +21,7 @@ export PATH="$TEST_ROOT/bin:$PATH"
 # A synthetic repository with one file per area, and the hooks under test
 # copied in from the real repository.
 setup_repo() {
-    mkdir -p "$TEST_ROOT/repo"/{.githooks,scripts/tests,crates/ariadne-core/src,ui/src,ui/src-tauri,ui/dashboard,docs,ui/node_modules}
+    mkdir -p "$TEST_ROOT/repo"/{.githooks,scripts/tests,crates/ariadne-core/src,ui/src,ui/src-tauri,ui/dashboard,docs,openspec/specs,ui/node_modules}
     git -C "$TEST_ROOT/repo" init -q -b main
     git -C "$TEST_ROOT/repo" config user.email test@example.com
     git -C "$TEST_ROOT/repo" config user.name "Test"
@@ -37,6 +37,9 @@ setup_repo() {
     chmod 755 "$TEST_ROOT/repo/scripts/check-unused-rust"
     cp "$REPO_DIR/scripts/tests/githooks-command.sh" "$TEST_ROOT/repo/scripts/check-migrations.sh"
     chmod 755 "$TEST_ROOT/repo/scripts/check-migrations.sh"
+    cp "$REPO_DIR/scripts/tests/githooks-command.sh" "$TEST_ROOT/repo/scripts/openspec.sh"
+    chmod 755 "$TEST_ROOT/repo/scripts/openspec.sh"
+    printf '# seeded\n' > "$TEST_ROOT/repo/openspec/specs/seeded.md"
     printf 'pub fn seeded() {}\n' > "$TEST_ROOT/repo/crates/ariadne-core/src/lib.rs"
     printf 'export const seeded = 1\n' > "$TEST_ROOT/repo/ui/src/seeded.ts"
     printf 'fn seeded() {}\n' > "$TEST_ROOT/repo/ui/src-tauri/seeded.rs"
@@ -198,7 +201,8 @@ case "$test_case" in
             'npm run build' \
             'npm run check:audit' 'npm run lint' 'npm run typecheck' \
             'npm run check:unused' 'npm test' \
-            'cargo fmt --all -- --check' 'cargo check'
+            'cargo fmt --all -- --check' 'cargo check' \
+            'openspec.sh validate --all --strict'
         grep -Fx 'cargo nextest run --workspace --profile ci' "$TEST_ROOT/commands"
         [ "$(grep -c '^npm test$' "$TEST_ROOT/commands")" = 2 ]
         # The ui build also builds the dashboard: the worktree has neither
@@ -377,7 +381,8 @@ case "$test_case" in
             'npm run check:audit' 'npm run lint' 'npm run typecheck' \
             'npm run check:unused' 'npm run check:audit' \
             'npm run lint' 'npm run typecheck' 'npm run check:unused' \
-            'cargo fmt --all -- --check' 'cargo check'
+            'cargo fmt --all -- --check' 'cargo check' \
+            'openspec.sh validate --all --strict'
         ;;
     ui-push)
         setup_repo
@@ -404,6 +409,53 @@ case "$test_case" in
             | "$TEST_ROOT/repo/.githooks/pre-push" origin > "$TEST_ROOT/output" 2>&1
         assert_push_commands 'cargo machete .' 'cargo fmt --all -- --check' 'cargo check'
         ;;
+    openspec-push)
+        setup_repo
+        base="$(git -C "$TEST_ROOT/repo" rev-parse HEAD)"
+        # A Markdown spec, the config, and the script that pins the version.
+        for path in openspec/specs/seeded.md openspec/config.yaml scripts/openspec.sh; do
+            git -C "$TEST_ROOT/repo" reset -q --hard "$base"
+            printf '\n# changed\n' >> "$TEST_ROOT/repo/$path"
+            git -C "$TEST_ROOT/repo" add -A
+            git -C "$TEST_ROOT/repo" commit -q -m "docs(specs): change"
+            head="$(git -C "$TEST_ROOT/repo" rev-parse HEAD)"
+            rm -f "$TEST_ROOT/commands"
+            printf 'refs/heads/topic %s refs/heads/topic %s\n' "$head" "$base" \
+                | "$TEST_ROOT/repo/.githooks/pre-push" origin > "$TEST_ROOT/output" 2>&1
+            assert_push_commands 'openspec.sh validate --all --strict'
+        done
+        # A spec that the validator refuses fails the push.
+        export TEST_FAIL='openspec.sh validate --all --strict'
+        if printf 'refs/heads/topic %s refs/heads/topic %s\n' "$head" "$base" \
+            | "$TEST_ROOT/repo/.githooks/pre-push" origin > "$TEST_ROOT/output" 2>&1; then
+            exit 1
+        fi
+        grep -F 'FAILED: scripts/openspec.sh validate --all --strict' "$TEST_ROOT/output"
+        ;;
+    openspec-commit)
+        setup_repo
+        run_pre_commit_on openspec/specs/seeded.md
+        [ "$pre_commit_status" = 0 ]
+        [ ! -s "$TEST_ROOT/commands" ]
+        ;;
+    openspec-command)
+        # The real script, on a host that has Node and no OpenSpec install.
+        # The stand-in npx records the telemetry switches it receives.
+        cat > "$TEST_ROOT/bin/npx" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$OPENSPEC_TELEMETRY" "$DO_NOT_TRACK" "$PWD" "$*" > "$TEST_ROOT/npx"
+EOF
+        ln -s "$(command -v bash)" "$TEST_ROOT/bin/bash"
+        ln -s "$(command -v dirname)" "$TEST_ROOT/bin/dirname"
+        (cd "$TEST_ROOT" && PATH="$TEST_ROOT/bin" OPENSPEC_TELEMETRY=1 DO_NOT_TRACK=0 \
+            "$REPO_DIR/scripts/openspec.sh" validate --all --strict) > "$TEST_ROOT/output" 2>&1
+        [ "$(sed -n 1p "$TEST_ROOT/npx")" = 0 ]
+        [ "$(sed -n 2p "$TEST_ROOT/npx")" = 1 ]
+        [ "$(sed -n 3p "$TEST_ROOT/npx")" = "$REPO_DIR" ]
+        # An exact version: no range, no tag.
+        sed -n 4p "$TEST_ROOT/npx" |
+            grep -Ex -- '--yes --prefer-offline @fission-ai/openspec@[0-9]+\.[0-9]+\.[0-9]+ validate --all --strict'
+        ;;
     unicode-push)
         setup_repo
         base="$(git -C "$TEST_ROOT/repo" rev-parse HEAD)"
@@ -428,7 +480,8 @@ case "$test_case" in
             'npm run check:audit' 'npm run lint' 'npm run typecheck' \
             'npm run check:unused' 'npm run check:audit' \
             'npm run lint' 'npm run typecheck' 'npm run check:unused' \
-            'cargo fmt --all -- --check' 'cargo check'
+            'cargo fmt --all -- --check' 'cargo check' \
+            'openspec.sh validate --all --strict'
         ;;
     hand-run|hand-run-unchanged)
         setup_repo
@@ -497,7 +550,8 @@ PYTHON
             'npm run check:audit' 'npm run lint' 'npm run typecheck' \
             'npm run check:unused' 'npm run check:audit' \
             'npm run lint' 'npm run typecheck' 'npm run check:unused' \
-            'cargo fmt --all -- --check' 'cargo check'
+            'cargo fmt --all -- --check' 'cargo check' \
+            'openspec.sh validate --all --strict'
         ;;
     full)
         setup_repo

@@ -1295,7 +1295,7 @@ Move or remove each directory by hand. The hook never forces their deletion.
 It refuses the push if HEAD or tracked files change during checks.
 This includes `cargo nextest run --workspace --profile ci`, doctests, both `npm test` suites, `npm run test:browser` in `ui/`, and `npm run build`.
 Run the frontend build from `ui/`; it also builds the dashboard.
-Include audits, lint, unused checks, Rust builds, and Tauri formatting and compilation.
+Include audits, lint, unused checks, Rust builds, Tauri formatting and compilation, and the OpenSpec validator.
 Other branch pushes retain scoped checks. Only those pushes omit the slow test suites.
 Require GitHub CI on the current PR head before GitHub squash merges.
 

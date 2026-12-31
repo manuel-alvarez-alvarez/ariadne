@@ -33,6 +33,11 @@ in the root [`AGENTS.md`](../AGENTS.md).
 - `github-settings.sh` — `apply` or `verify` the GitHub settings kept under
   `.github/settings/`, as `.github/AGENTS.md` describes. Tested by
   `bash scripts/tests/github-settings.sh`, which runs against a stand-in `gh`.
+- `openspec.sh` — runs the OpenSpec CLI on this repository through `npx`, so a
+  host needs Node 22.20 or later and no OpenSpec install. It is the one place
+  that pins the CLI version, and it turns off the telemetry of each call. Run the
+  CLI only through it. `scripts/openspec.sh validate --all --strict` is the
+  check of `openspec/` that the pre-push hook and CI run.
 - `install-githooks.sh` — sets `core.hooksPath` to `.githooks` from the
   repository root, so the hooks under `.githooks/` run; a repeat run that
   finds the setting already there changes nothing. See the root
@@ -114,11 +119,16 @@ in the root [`AGENTS.md`](../AGENTS.md).
   (`install-githooks.sh` sets `core.hooksPath`, and a worktree reads the same
   value), `rust-commit`, `ui-commit`, `tauri-commit`, `docs-commit` (a staged
   file of each area runs that area's pre-commit commands, and no other
-  area's), `release-please-config-commit` (a changed config runs the release
+  area's), `openspec-commit` (a staged spec runs no pre-commit command),
+  `release-please-config-commit` (a changed config runs the release
   section test), `bad-subject` (`commit-msg` refuses a subject that is not a
   Conventional Commit and accepts one that is), `rust-push`, `ui-push`,
   `tauri-push` (a pushed range touching one area runs that area's pre-push
-  commands, and no other area's), `push-isolation` (a linked-worktree commit
+  commands, and no other area's), `openspec-push` (a pushed spec, the OpenSpec
+  config or `openspec.sh` runs the validator and no other command, and a refusal
+  of the validator fails the push), `openspec-command` (`openspec.sh` calls `npx`
+  with one exact version and with the telemetry off, on a `PATH` that has no
+  `openspec`), `push-isolation` (a linked-worktree commit
   and push leave its HEAD, refs, index and files unchanged while a cargo stand-in uses Git
   in another repository), `hand-run`, `hand-run-untracked` (a hand run with
   no pushed range runs the areas changed since `origin/main`, committed,
@@ -132,7 +142,8 @@ in the root [`AGENTS.md`](../AGENTS.md).
   stand-in that exits 1 fails the hook and prints the failed command).
 - `tests/githooks-command.sh` — the stand-in for `cargo`, `npm`, `npx` and
   `shellcheck` the githooks boundary tests put on `PATH`, and for
-  `scripts/check-unused-rust` in their repository copy: it logs its own
+  `scripts/check-unused-rust`, `scripts/check-migrations.sh` and
+  `scripts/openspec.sh` in their repository copy: it logs its own
   invocation and exits 1 only when `TEST_FAIL` names it exactly. With
   `TEST_GIT_PROBE=1`, its cargo clippy and nextest calls use Git in a
   separate repository to prove the hooks clear Git routing variables.
@@ -181,6 +192,7 @@ in the root [`AGENTS.md`](../AGENTS.md).
 ```sh
 shellcheck scripts/*.sh
 shellcheck .githooks/*
+scripts/openspec.sh validate --all --strict   # for a change under openspec/
 ```
 
 `tests/install-linux.sh` is not in CI: run it by hand, on Linux, once for each
@@ -202,7 +214,7 @@ It refuses the push if HEAD or tracked files change during checks.
 This includes `cargo nextest run --workspace --profile ci`, doctests, both `npm test` suites, `npm run test:browser` in `ui/`, and `npm run build`.
 Run the frontend build from `ui/`; it also builds the dashboard, so the hook
 runs `npm ci` in `ui/dashboard` first when `ui/dashboard/node_modules` is missing.
-Include audits, lint, unused checks, Rust builds, and Tauri formatting and compilation.
+Include audits, lint, unused checks, Rust builds, Tauri formatting and compilation, and the OpenSpec validator.
 Other branch pushes retain scoped checks. Only those pushes omit the slow test suites.
 Require GitHub CI on the current PR head before GitHub squash merges.
 
