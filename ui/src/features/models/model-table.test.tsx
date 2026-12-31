@@ -216,6 +216,20 @@ it("filters on no rank or switch while local's catalog loads", () => {
 })
 
 describe("filtering", () => {
+  it("says what each filter holds in the filter itself, with no label beside it", () => {
+    table({
+      hosts: ["local", "box"],
+      models: [...CATALOG, { ...aModel({ id: "claude-agent-acp:remote" }), host: "box" }],
+    })
+
+    const filter = (name: string) => within(screen.getByRole("combobox", { name }))
+    expect(filter("Filter by rank").getByText("All ranks")).toBeTruthy()
+    expect(filter("Filter by available").getByText("Any availability")).toBeTruthy()
+    expect(filter("Filter by host").getByText("All hosts")).toBeTruthy()
+    expect(screen.queryByText("Host", { selector: "span" })).toBeNull()
+    expect(screen.queryByText("Rank", { selector: "span" })).toBeNull()
+  })
+
   it("narrows the rows by text over the id and the description", async () => {
     table()
 
@@ -231,7 +245,7 @@ describe("filtering", () => {
     table()
 
     await user().click(screen.getByRole("combobox", { name: "Filter by rank" }))
-    await user().click(await screen.findByRole("option", { name: "Fast" }))
+    await user().click(await screen.findByRole("option", { name: "Fast rank" }))
     expect(shown()).toEqual([DELTA])
 
     await user().click(screen.getByRole("combobox", { name: "Filter by rank" }))
@@ -243,7 +257,7 @@ describe("filtering", () => {
     table()
 
     await user().click(screen.getByRole("combobox", { name: "Filter by available" }))
-    await user().click(await screen.findByRole("option", { name: "Off" }))
+    await user().click(await screen.findByRole("option", { name: "Turned off" }))
     expect(shown()).toEqual([GAMMA])
   })
 

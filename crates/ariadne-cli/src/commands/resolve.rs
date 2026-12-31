@@ -225,17 +225,17 @@ tokio::task_local! {
 }
 
 /// A whole id the daemon need not be asked about.
-fn trusted_whole_id(typed: &str) -> Option<String> {
+fn trusted_whole_id(kind: Kind, typed: &str) -> Option<String> {
     if CHECK_WHOLE_IDS.try_with(|check| *check).unwrap_or(false) {
         return None;
     }
-    whole_id(typed)
+    whole_id(typed).or_else(|| (kind == Kind::Session).then(|| far_session_id(typed))?)
 }
 
 /// The id the daemon holds for what was typed, fetching its list only when
 /// the typed value is not already a whole id.
 pub(crate) async fn id(client: &Client, kind: Kind, typed: &str) -> Result<String> {
-    if let Some(id) = trusted_whole_id(typed) {
+    if let Some(id) = trusted_whole_id(kind, typed) {
         return Ok(id);
     }
     Ok(catalog(client, kind).await?.pick(typed)?.id.clone())
@@ -244,8 +244,11 @@ pub(crate) async fn id(client: &Client, kind: Kind, typed: &str) -> Result<Strin
 /// The same for a repeatable id argument (`task update --depends-on`), with
 /// one list fetch behind however many were typed.
 pub(crate) async fn ids(client: &Client, kind: Kind, typed: &[String]) -> Result<Vec<String>> {
-    if typed.iter().all(|t| trusted_whole_id(t).is_some()) {
-        return Ok(typed.iter().filter_map(|t| trusted_whole_id(t)).collect());
+    if typed.iter().all(|t| trusted_whole_id(kind, t).is_some()) {
+        return Ok(typed
+            .iter()
+            .filter_map(|t| trusted_whole_id(kind, t))
+            .collect());
     }
     let catalog = catalog(client, kind).await?;
     typed
@@ -258,7 +261,7 @@ pub(crate) async fn ids(client: &Client, kind: Kind, typed: &[String]) -> Result
 /// takes: what it names is the caller's to know, so a short id that names one
 /// of each is refused rather than guessed at.
 pub(crate) async fn attachable(client: &Client, typed: &str) -> Result<String> {
-    if let Some(id) = whole_id(typed) {
+    if let Some(id) = whole_id(typed).or_else(|| far_session_id(typed)) {
         return Ok(id);
     }
     let mut rows = Vec::new();
@@ -341,6 +344,17 @@ fn whole_id(typed: &str) -> Option<String> {
     let first = chars.next()?;
     (id.len() == 26 && ('0'..='7').contains(&first) && chars.all(|c| ALPHABET.contains(c)))
         .then_some(id)
+}
+
+/// The whole id of the session of a task on another host, `far~TASK~SESSION`
+/// (037, rule 105). The session list has such a row only under a goal or task
+/// filter, so a lookup would not find it.
+fn far_session_id(typed: &str) -> Option<String> {
+    let id = typed.trim().to_lowercase();
+    let (task, session) = id.strip_prefix("far~")?.split_once('~')?;
+    // `whole_id` trims, so a part with a space beside the `~` differs from it.
+    let whole = |part: &str| whole_id(part).as_deref() == Some(part);
+    (whole(task) && whole(session)).then_some(id)
 }
 
 /// One string field of a listed row, empty where the daemon did not send one.
@@ -636,6 +650,32 @@ mod tests {
             None,
             "i, l, o and u are not in the alphabet"
         );
+    }
+
+    /// No session list without a goal or task filter holds the session of a
+    /// task on another host, so a lookup would refuse its id (037, rule 105).
+    #[tokio::test]
+    async fn a_far_session_id_resolves_without_a_lookup() {
+        const FAR: &str = "far~01mb4q9zdmra71vqreqctmtwre~01mb4qbhhd7f79jgcv4cf4gc8k";
+        // Nothing listens there: any request fails the test.
+        let client = Client::tcp("http://127.0.0.1:1");
+        assert_eq!(attachable(&client, FAR).await.unwrap(), FAR);
+        assert_eq!(
+            id(&client, Kind::Session, &FAR.to_uppercase())
+                .await
+                .unwrap(),
+            FAR
+        );
+        assert!(id(&client, Kind::Task, FAR).await.is_err());
+        for part in [
+            "far~01mb4q9zdmra71vqreqctmtwre",
+            "far~01mb4q9zdmra71vqreqctmtwre~01mb4qbh",
+            "far~ 01mb4q9zdmra71vqreqctmtwre~01mb4qbhhd7f79jgcv4cf4gc8k",
+            "far~01mb4q9zdmra71vqreqctmtwre ~01mb4qbhhd7f79jgcv4cf4gc8k",
+            "far~01mb4q9zdmra71vqreqctmtwre~ 01mb4qbhhd7f79jgcv4cf4gc8k",
+        ] {
+            assert!(attachable(&client, part).await.is_err(), "{part}");
+        }
     }
 
     /// The rows come off the daemon's own listing payloads, which is where

@@ -119,15 +119,16 @@ async fn a_start_beside_a_running_daemon_opens_no_database() {
     let _held =
         std::os::unix::net::UnixListener::bind(ariadne_client::endpoint::socket_path(&home))
             .unwrap();
-    let mut start = tokio::process::Command::from(daemon::command(env!("CARGO_BIN_EXE_ariadned")))
-        .arg("--home")
-        .arg(&home)
-        .env("PATH", "/usr/bin:/bin")
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::piped())
-        .kill_on_drop(true)
-        .spawn()
-        .unwrap();
+    let mut start =
+        tokio::process::Command::from(daemon::command(env!("CARGO_BIN_EXE_ariadned"), dir.path()))
+            .arg("--home")
+            .arg(&home)
+            .env("PATH", "/usr/bin:/bin")
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::piped())
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap();
     let status = tokio::time::timeout(TIMEOUT, start.wait())
         .await
         .expect("the refused start to exit")

@@ -79,6 +79,7 @@ impl super::Scheduler {
                             status: None,
                         })
                         .await?;
+                    self.tell_plan_started(&goal).await?;
                     self.tell_orchestrator(&goal, &tasks).await?;
                 }
             }
@@ -407,6 +408,26 @@ impl super::Scheduler {
             return Err(e);
         }
         let _ = self.store.clear_goal_orchestrator_given_up(&goal.id).await;
+        Ok(())
+    }
+
+    /// Hand the live orchestrator the news that the user approved the plan
+    /// (046), once. With no live one, the news waits for the next.
+    async fn tell_plan_started(&mut self, goal: &Goal) -> anyhow::Result<()> {
+        let Some(notice) = self.store.due_plan_notice(&goal.id).await? else {
+            return Ok(());
+        };
+        let orchestrators = self
+            .live_sessions(&goal.id, None, Seat::Orchestrator)
+            .await?;
+        if let Some(orchestrator) = orchestrators.first() {
+            let text = prompts::plan_started_notice(&notice);
+            let sent = self
+                .launcher
+                .acp
+                .send_plan_notice(&orchestrator.id, goal.id.clone(), text);
+            self.handed(orchestrator, sent);
+        }
         Ok(())
     }
 

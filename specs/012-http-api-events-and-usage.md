@@ -609,7 +609,7 @@ An event of a pull request has no such scope. See [044](044-explanations.md) for
 
 | Event | Payload |
 | --- | --- |
-| `plan_document_updated` | The complete `PlanDocumentDto` of the revision that was saved. |
+| `plan_document_updated` | The complete `PlanDocumentDto` of the revision that was saved or approved. |
 
 It has the scope of its goal. See [046](046-plan-documents.md) for the routes, the shape and the tests.
 

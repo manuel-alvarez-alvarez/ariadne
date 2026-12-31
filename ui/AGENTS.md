@@ -285,7 +285,7 @@ src/
     repositories/  the registered checkouts goals are created against, their
                    forge integration, and the webhook tunnel switch
                    the settings dialog shows
-    hosts/         the Hosts screen: the hosts table with its Sync column and
+    hosts/         the Hosts screen: the folding hosts table with its fact pills and
                    row actions ("Sync now", "View logs"), the edit and remove
                    dialogs, the "Update" dialog of a host row, the "Continue setup" and "Discard setup"
                    actions of a saved setup, and "Add machine": one
@@ -320,6 +320,9 @@ title tooltip, the screen's `filters` and its fixed `actions`. Put primary
 buttons such as New and Add machine in `actions`. Use `PageHeaderFilters`
 when a selected tab supplies the controls. Give each control a stable ID.
 Set `active` for a filter whose value differs from its default.
+Put no label beside a control. Name what a select filters in its choices
+("All ranks", "Group by goal") and in its `aria-label`, and draw an on/off
+control with `HeaderToggle` (`components/header-toggle.tsx`).
 Put the tabs or the count of a screen in `PageHeaderLead`, which follows the
 title. Give the tabs `HEADER_TABS`. A part of the screen, such as an editor,
 adds its actions with `PageHeaderActions`. A labelled action that folds to its
@@ -509,9 +512,10 @@ Which host a screen reads follows who owns what it shows:
 
 - The skills, workflows, learned permissions, AI settings and repositories are
   `local`'s and are pushed to every host (037). Their screens read and write
-  `local`, and `components/local-note.tsx` says so on them. No screen shows a
-  host's `HostDto.sync` state or problems: the host picker's drop down
-  (`components/host-picker.tsx`) is the one place for sync problems. The
+  `local`, and `components/local-note.tsx` says so on them. None of them shows a
+  host's `HostDto.sync` state or problems. The host picker's drop down
+  (`components/host-picker.tsx`) lists the sync problems, and the Hosts table
+  shows the state as a pill (`HostSyncPill`) and the error as text. The
   repositories table reads `sync.missing_repositories` for its checkout marks
   alone. The AI tab has a card per host: `local`'s holds the settings, and
   another host's shows only its own state and choice.
@@ -1092,8 +1096,8 @@ states. Choose folding or horizontal scrolling for the available space.
 Omit the last column's heading to give it the screen-reader label **Actions**.
 Put all row actions inside the menu, name the row in its trigger, and use the
 trigger ref as the final focus target for dialogs opened from the menu.
-Hosts, Learned permissions, agent models and both sessions tables use
-horizontal scrolling with `pinnedEnd`. The two Forge tables, Repositories and
+Learned permissions, agent models and both sessions tables use horizontal
+scrolling with `pinnedEnd`. The two Forge tables, Repositories, Hosts and
 the models of an AI gateway use `fold`. Draw a fact of a row there with
 `FactPill` (`src/components/fact-pill.tsx`), which names the fact and its value
 for a screen reader and in its hint. Put `PillWord`

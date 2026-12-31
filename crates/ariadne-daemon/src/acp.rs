@@ -41,7 +41,7 @@ use ariadne_api::trajectory::{LoginMethodDto, LoginMethodKind, SessionLoginDto};
 use ariadne_core::acp::LaunchConfig;
 use ariadne_core::id::new_id;
 use ariadne_core::models::agent_of;
-use ariadne_core::{PermissionMode, PromptKind, TokenUsage};
+use ariadne_core::{GoalStatus, PermissionMode, PromptKind, TokenUsage};
 use ariadne_store::{ModelUsage, PullRequestTold, ReportedCost, Store, UsageReport};
 
 use crate::acp_calls::{self, PromptTurn, Steer, auth_required};
@@ -607,6 +607,9 @@ pub(crate) enum Delivery {
     /// its stored notice. It is claimed as the prompt goes out and forgotten
     /// when the prompt's own turn ends.
     RetryNotice(String),
+    /// The news that the user approved the plan (046), by the goal id. It is
+    /// claimed as the prompt goes out.
+    PlanNotice(String),
 }
 
 /// One pull request's news, as its prompt delivers it: the comments it
@@ -638,6 +641,7 @@ impl Delivery {
                 failed_tasks,
             } => format!("goal_attention:{goal_id}:{failed_tasks:?}"),
             Delivery::RetryNotice(id) => format!("retry_notice:{id}"),
+            Delivery::PlanNotice(goal_id) => format!("plan_notice:{goal_id}"),
         }
     }
 }
@@ -1712,8 +1716,8 @@ impl AcpRuntime {
         Ok(())
     }
 
-    /// End the `plan` mode the session's launch set: `finalize_plan`
-    /// succeeded (021 rule 22). The session goes back to the mode it ran in
+    /// End the `plan` mode the session's launch set: `finalize_plan` or an
+    /// approval of the plan succeeded (021 rule 22). The session goes back to the mode it ran in
     /// before ([`ModeOffer::mode_after`]).
     ///
     /// The call goes out on its own task, and nothing waits on it: the
@@ -1834,6 +1838,17 @@ impl AcpRuntime {
         text: String,
     ) -> Result<()> {
         self.queue_daemon_prompt(session_id, text, Some(Delivery::RetryNotice(id)), None)
+    }
+
+    /// Hand the running orchestrator the news that the plan of its goal
+    /// started (046).
+    pub(crate) fn send_plan_notice(
+        &self,
+        session_id: &str,
+        goal_id: String,
+        text: String,
+    ) -> Result<()> {
+        self.queue_daemon_prompt(session_id, text, Some(Delivery::PlanNotice(goal_id)), None)
     }
 
     /// Hand the running agent a pull request's news as a prompt (026). The
@@ -3332,6 +3347,7 @@ impl AcpRuntime {
                 // so there is nothing to release: the next pass over the
                 // goal queues it again on its own.
                 Delivery::RetryNotice(id) => self.inner.store.release_retry_notice(id).await,
+                Delivery::PlanNotice(goal) => self.inner.store.release_plan_notice(goal).await,
                 Delivery::GoalAttention { .. } => Ok(()),
             };
             if let Err(error) = released {
@@ -5556,7 +5572,7 @@ impl RuntimeIncoming {
             .store
             .get_goal(goal_id)
             .await
-            .is_ok_and(|goal| goal.status() == ariadne_core::GoalStatus::Planning)
+            .is_ok_and(|goal| goal.status() == GoalStatus::Planning)
     }
 
     /// Whether `tool_name` is a tool of the MCP server the daemon passed at
@@ -5862,6 +5878,11 @@ async fn run_protocol(
                 state.config_options = opened_with;
             })
             .await;
+    }
+    // The user can approve the plan while the launch is under way. The
+    // approval then found no plan mode to end.
+    if config.plan_mode && planning_ended(&rpc.sink).await {
+        rpc.sink.runtime.end_plan_mode(&rpc.sink.session_id);
     }
 
     rpc.sink
@@ -6244,6 +6265,7 @@ async fn claim_message(rpc: &Rpc, prompt: &mut Prompt) -> bool {
         // A retry notice is claimed in the store as its prompt goes out, so
         // a stale read of it queues a prompt that is skipped here.
         Delivery::RetryNotice(id) => store.claim_retry_notice(id).await,
+        Delivery::PlanNotice(goal_id) => store.claim_plan_notice(goal_id).await,
         // Nothing to claim ahead of the send: the queue's ledger above keeps
         // this situation from being queued twice, and what this delivery
         // confirms is written only once its own turn ends (`prompt_once`),
@@ -6994,6 +7016,21 @@ async fn enter_plan_mode(
     options
 }
 
+/// Whether the goal of the session is no longer in planning.
+async fn planning_ended(sink: &EventSink) -> bool {
+    let store = &sink.runtime.inner.store;
+    let Ok(session) = store.get_session(&sink.session_id).await else {
+        return false;
+    };
+    let Some(goal_id) = &session.goal_id else {
+        return false;
+    };
+    store
+        .get_goal(goal_id)
+        .await
+        .is_ok_and(|goal| goal.status() != GoalStatus::Planning)
+}
+
 /// Whether the agent accepts `systemPrompt` on `session/new`, `session/resume`
 /// and `session/load`.
 fn takes_system_prompt(initialized: &v1::InitializeResponse) -> bool {
@@ -7354,6 +7391,9 @@ async fn prompt_once(rpc: &mut Rpc, session_id: &str, prompt: &Prompt) -> Result
     // A retry notice is forgotten once its own turn has ended.
     if let Some(Delivery::RetryNotice(id)) = &prompt.delivery {
         let _ = rpc.sink.runtime.inner.store.retry_notice_told(id).await;
+    }
+    if let Some(Delivery::PlanNotice(goal_id)) = &prompt.delivery {
+        let _ = rpc.sink.runtime.inner.store.plan_notice_told(goal_id).await;
     }
     rpc.sink.emit("stop", stop).await;
     if let (Some(effects), Some(effect)) = (&rpc.effects, &rpc.sink.effect) {

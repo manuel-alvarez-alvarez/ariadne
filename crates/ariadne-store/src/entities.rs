@@ -126,6 +126,8 @@ pub struct PlanDocument {
     pub text: String,
     /// What the check of the save found, in the order of the lines.
     pub problems: Vec<PlanProblem>,
+    /// The revision that the user approved, whichever one this is.
+    pub approved_revision: Option<i64>,
 }
 
 /// Where a skill's work sits: the orchestrator's seat, a task agent's, a

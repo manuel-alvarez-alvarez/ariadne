@@ -59,30 +59,41 @@ function mountShell(entry = "/goals") {
   return { header: screen.getByRole("banner"), router }
 }
 
+/**
+ * The Filters button that a fold has just shown. Its `transition-all` keeps it
+ * at `visibility: hidden` until the browser draws a frame, and a loaded CI
+ * runner can draw that frame later than the 1s that `findByRole` waits.
+ */
+async function shownFilters(header: HTMLElement) {
+  await frames()
+  return within(header).findByRole("button", { name: "Filters" })
+}
+
 it("places the Goals view controls inline and leaves the board clear", async () => {
   await page.viewport(1400, 800)
   const header = within(mountShell().header)
   const board = within(await screen.findByRole("region", { name: "Goals board" }))
   expect(await header.findByRole("combobox", { name: "Group" })).toBeVisible()
-  expect(await header.findByRole("switch", { name: "Tree" })).toBeVisible()
+  expect(await header.findByRole("button", { name: "Tree" })).toBeVisible()
   await expect.poll(() => header.queryByRole("button", { name: /Filters/ })).toBeNull()
   expect(board.queryByRole("combobox", { name: "Group" })).toBeNull()
-  expect(board.queryByRole("switch", { name: "Tree" })).toBeNull()
+  expect(board.queryByRole("button", { name: "Tree" })).toBeNull()
 })
 
 it("folds the controls by available width and counts active folded filters", async () => {
   await page.viewport(900, 800)
-  const header = within(mountShell().header)
-  const filters = await header.findByRole("button", { name: "Filters" })
+  const shell = mountShell().header
+  const header = within(shell)
+  const filters = await shownFilters(shell)
   expect(header.getByRole("button", { name: "New" })).toBeVisible()
   await userEvent.click(filters)
   const popup = within(await screen.findByRole("dialog", { name: "Filters" }))
-  await userEvent.click(await popup.findByRole("switch", { name: "Tree" }))
+  await userEvent.click(await popup.findByRole("button", { name: "Tree" }))
   expect(header.getByRole("button", { name: "Filters, 1 set" })).toBeVisible()
   await userEvent.keyboard("{Escape}")
   await page.viewport(1400, 800)
   await expect.poll(() => header.queryByRole("button", { name: /Filters/ })).toBeNull()
-  expect(header.getByRole("switch", { name: "Tree" })).toBeChecked()
+  expect(header.getByRole("button", { name: "Tree" })).toHaveAttribute("aria-pressed", "true")
 })
 
 /** The blockers the attention button counts. */
@@ -141,7 +152,7 @@ it("keeps the header one row high as the window and pinned inspector change widt
   expect(header.getBoundingClientRect().height).toBe(height)
   await expect.poll(() => header.scrollWidth).toBe(header.clientWidth)
   const title = within(header).getByRole("heading", { name: "Goals" })
-  const filters = await within(header).findByRole("button", { name: "Filters" })
+  const filters = await shownFilters(header)
   await expect
     .poll(() => filters.getBoundingClientRect().left - title.getBoundingClientRect().right)
     .toBeGreaterThanOrEqual(0)
@@ -156,7 +167,7 @@ it("applies a nested Sessions filter from the fold and preserves the URL", async
   const { header, router } = mountShell("/sessions?q=build")
   const bar = within(header)
   expect(await bar.findByRole("textbox", { name: "Search titles" })).toHaveValue("build")
-  await userEvent.click(await bar.findByRole("button", { name: "Filters" }))
+  await userEvent.click(await shownFilters(header))
   const filters = within(await screen.findByRole("dialog", { name: "Filters" }))
   await userEvent.click(await filters.findByRole("button", { name: "Filter by activity" }))
   await userEvent.click(await screen.findByRole("button", { name: "Last 7 days" }))

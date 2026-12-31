@@ -159,7 +159,8 @@ Out: the columns and their gates (030), the model catalog the sizing reads
     the column. It also ends the plan mode the orchestrator planned in
     (021 rule 22). The skill starts the plan after the yes and no earlier;
     the supplement names `finalize_plan` and says to call it no earlier
-    (rule 19).
+    (rule 19). The user can start a goal with its plan document instead
+    (046, rules 45 to 54).
 11. Nothing runs while the goal is in `planning`. A task created there stays
     `pending` however often the scheduler is woken about it: the daemon
     reconciles the tasks of active goals alone. That is what makes 8 safe —

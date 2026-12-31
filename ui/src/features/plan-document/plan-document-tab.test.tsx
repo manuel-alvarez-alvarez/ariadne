@@ -256,3 +256,123 @@ it("takes no edit once the goal has left planning, and keeps a draft readable", 
   expect(screen.getByText("The goal is not in planning")).toBeTruthy()
   expect(screen.getByRole<HTMLButtonElement>("button", { name: "Save" }).disabled).toBe(true)
 })
+
+const button = (name: string) => screen.getByRole<HTMLButtonElement>("button", { name })
+
+/** The daemon answers each approval with `answer`, and each read with `document` and `goal`. */
+function approves(answer: () => Response, document: PlanDocumentDto, goal = aGoal()) {
+  const revisions: number[] = []
+  daemonFetch.mockImplementation(async (input) => {
+    const request = input as Request
+    const { pathname } = new URL(request.url)
+    if (request.method === "POST") {
+      expect(pathname).toBe(`/v1/goals/${GOAL_ID}/plan/approve`)
+      revisions.push((await request.json()).revision)
+      return answer()
+    }
+    return jsonResponse(pathname.endsWith("/plan") ? document : goal)
+  })
+  return revisions
+}
+
+it("approves the revision on screen, and then shows it as a record", async () => {
+  const revisions = approves(
+    () => jsonResponse({ status: "active", tasks: [] }),
+    aPlanDocument({ revision: 4, text: TEXT, approved_revision: 4 }),
+    aGoal({ status: "active" }),
+  )
+  show(aPlanDocument({ revision: 4, text: TEXT }))
+  press("Approve")
+
+  expect(await screen.findByText("Approved")).toBeTruthy()
+  expect(revisions).toEqual([4])
+  expect(screen.getByRole("heading", { name: "Plan: Ship it" })).toBeTruthy()
+  expect(screen.queryByRole("button", { name: "Approve" })).toBeNull()
+  expect(screen.queryByRole("button", { name: "Edit" })).toBeNull()
+})
+
+it("takes no approval of a revision with problems", () => {
+  show(aPlanDocument({ text: TEXT, problems: PROBLEMS }))
+  expect(button("Approve").disabled).toBe(true)
+  press("Edit")
+  expect(button("Approve").disabled).toBe(true)
+})
+
+it("takes no approval while the tab holds an unsaved draft", async () => {
+  const revisions = approves(
+    () => jsonResponse({ status: "active", tasks: [] }),
+    aPlanDocument({ text: TEXT }),
+  )
+  show(aPlanDocument({ text: TEXT }))
+  press("Edit")
+  expect(button("Approve").disabled).toBe(false)
+  await typed("Mine\n")
+  expect(button("Approve").disabled).toBe(true)
+  press("Approve")
+  expect(revisions).toEqual([])
+
+  press("Discard")
+  expect(button("Approve").disabled).toBe(false)
+})
+
+it("says why the daemon refused an approval, until a new revision comes", async () => {
+  approves(
+    () => errorResponse(409, "conflict", "line 7: the model is off"),
+    aPlanDocument({ text: TEXT }),
+    aGoal({ status: "planning" }),
+  )
+  const { queryClient } = show(aPlanDocument({ text: TEXT }))
+  press("Approve")
+
+  await waitFor(() =>
+    expect(screen.getByRole("alert").textContent).toContain("line 7: the model is off"),
+  )
+  saved(queryClient, aPlanDocument({ revision: 2, text: TEXT }))
+  await waitFor(() => expect(screen.queryByRole("alert")).toBeNull())
+  expect(button("Approve").disabled).toBe(false)
+})
+
+it("shows the approved record in place of an open draft with no edit", async () => {
+  const { queryClient } = show(aPlanDocument({ text: TEXT }))
+  press("Edit")
+  saved(queryClient, aPlanDocument({ text: TEXT, approved_revision: 1 }))
+
+  expect(await screen.findByText("Approved")).toBeTruthy()
+  expect(screen.getByRole("heading", { name: "Plan: Ship it" })).toBeTruthy()
+  expect(screen.queryByRole("textbox", { name: "Plan document" })).toBeNull()
+})
+
+it.each([
+  [
+    "a refused",
+    () => Promise.resolve(errorResponse(409, "conflict", "the model is off")),
+    "Approve",
+  ],
+  ["a pending", () => new Promise<Response>(() => {}), "Approving…"],
+] as const)("keeps %s approval of one goal out of the tab of another", async (_, answer, shown) => {
+  const other = "goal-2"
+  const document = aPlanDocument({ text: TEXT })
+  daemonFetch.mockImplementation((input) => {
+    const request = input as Request
+    if (request.method === "POST") return answer()
+    const plan = new URL(request.url).pathname.endsWith("/plan")
+    return Promise.resolve(jsonResponse(plan ? document : aGoal({ status: "planning" })))
+  })
+  const { queryClient, rerender } = show(document)
+  press("Approve")
+  await waitFor(() => expect(button(shown)).toBeTruthy())
+  if (shown === "Approve") await screen.findByRole("alert")
+
+  queryClient.setQueryData(
+    qk.goals.detail("local", other),
+    aGoal({ id: other, status: "planning" }),
+  )
+  queryClient.setQueryData(
+    qk.goals.plan("local", other),
+    aPlanDocument({ goal_id: other, text: TEXT }),
+  )
+  rerender(<PlanDocumentTab host="local" goalId={other} />)
+
+  expect(screen.queryByRole("alert")).toBeNull()
+  expect(button("Approve").disabled).toBe(false)
+})
