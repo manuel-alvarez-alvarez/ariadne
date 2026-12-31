@@ -119,6 +119,8 @@ export function aPlanDocument(overrides: Partial<PlanDocumentDto> = {}): PlanDoc
     text: "# Plan: Ship it\n\n## Summary\nOne task.\n\n## Decisions\n",
     problems: [],
     approved_revision: null,
+    other_author_revision: null,
+    review: null,
     ...overrides,
   }
 }

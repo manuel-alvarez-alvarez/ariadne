@@ -376,3 +376,196 @@ it.each([
   expect(screen.queryByRole("alert")).toBeNull()
   expect(button("Approve").disabled).toBe(false)
 })
+
+/** The daemon answers each send back with `answer`, and each read with `document`. */
+function reviews(answer: () => Response, document: PlanDocumentDto) {
+  const revisions: number[] = []
+  daemonFetch.mockImplementation(async (input) => {
+    const request = input as Request
+    const url = new URL(request.url)
+    if (request.method === "POST") {
+      expect(url.pathname).toBe(`/v1/goals/${GOAL_ID}/plan/review`)
+      revisions.push((await request.json()).revision)
+      return answer()
+    }
+    return jsonResponse(document)
+  })
+  return revisions
+}
+
+it("sends the revision on screen back for review beside Approve with no note, also with problems", async () => {
+  const reviewState = { revision: 2, session_id: "session-1" }
+  const revisions = reviews(
+    () => jsonResponse(reviewState),
+    aPlanDocument({
+      revision: 2,
+      author: "user",
+      text: TEXT,
+      problems: PROBLEMS,
+      review: reviewState,
+    }),
+  )
+  show(aPlanDocument({ revision: 2, author: "user", text: TEXT, problems: PROBLEMS }))
+
+  const sendBack = button("Send back")
+  const approve = button("Approve")
+  // Send back sits directly beside Approve, and works even when problems keep Approve off.
+  expect(sendBack.nextElementSibling).toBe(approve)
+  expect(sendBack.disabled).toBe(false)
+  expect(approve.disabled).toBe(true)
+
+  press("Send back")
+
+  expect(await screen.findByText("Review in progress")).toBeTruthy()
+  expect(revisions).toEqual([2])
+  expect(button("Send back").disabled).toBe(true)
+})
+
+it("turns Send back off while the tab holds an unsaved draft, while a review runs, and after approval", async () => {
+  const revisions = reviews(
+    () => jsonResponse({ revision: 2, session_id: "session-1" }),
+    aPlanDocument({ revision: 2, author: "user", text: TEXT }),
+  )
+  const { queryClient } = show(aPlanDocument({ revision: 2, author: "user", text: TEXT }))
+
+  // Unsaved draft disables Send back.
+  press("Edit")
+  expect(button("Send back").disabled).toBe(false)
+  await typed("Edited\n")
+  expect(button("Send back").disabled).toBe(true)
+  press("Send back")
+  expect(revisions).toEqual([])
+  press("Discard")
+  expect(button("Send back").disabled).toBe(false)
+
+  // Active review disables Send back, Approve, and Edit.
+  saved(
+    queryClient,
+    aPlanDocument({
+      revision: 2,
+      author: "user",
+      text: TEXT,
+      review: { revision: 2, session_id: "session-1" },
+    }),
+  )
+  expect(await screen.findByText("Review in progress")).toBeTruthy()
+  expect(button("Send back").disabled).toBe(true)
+  expect(button("Approve").disabled).toBe(true)
+  expect(button("Edit").disabled).toBe(true)
+
+  // After approval, Send back is gone along with Edit and Approve.
+  saved(
+    queryClient,
+    aPlanDocument({ revision: 2, author: "user", text: TEXT, approved_revision: 2, review: null }),
+  )
+  expect(await screen.findByText("Approved")).toBeTruthy()
+  expect(screen.queryByRole("button", { name: "Send back" })).toBeNull()
+  expect(screen.queryByRole("button", { name: "Approve" })).toBeNull()
+  expect(screen.queryByRole("button", { name: "Edit" })).toBeNull()
+})
+
+it("shows when a review runs in edit mode too, and clears that state when the review ends", async () => {
+  const { queryClient } = show(aPlanDocument({ revision: 2, author: "user", text: TEXT }))
+  press("Edit")
+  await typed("More\n")
+  expect(button("Save").disabled).toBe(false)
+
+  saved(
+    queryClient,
+    aPlanDocument({
+      revision: 2,
+      author: "user",
+      text: TEXT,
+      review: { revision: 2, session_id: "session-1" },
+    }),
+  )
+  expect(await screen.findByRole("status")).toBeTruthy()
+  expect(screen.getByText("Review in progress")).toBeTruthy()
+  expect(button("Save").disabled).toBe(true)
+  expect(button("Send back").disabled).toBe(true)
+  expect(button("Approve").disabled).toBe(true)
+
+  saved(queryClient, aPlanDocument({ revision: 2, author: "user", text: TEXT, review: null }))
+  await waitFor(() => expect(screen.queryByText("Review in progress")).toBeNull())
+  expect(button("Save").disabled).toBe(false)
+})
+
+it("says why the daemon refused a send back, until a new revision comes", async () => {
+  reviews(
+    () => errorResponse(409, "conflict", "the goal has no live orchestrator session"),
+    aPlanDocument({ revision: 2, author: "user", text: TEXT }),
+  )
+  const { queryClient } = show(aPlanDocument({ revision: 2, author: "user", text: TEXT }))
+  press("Send back")
+
+  await waitFor(() =>
+    expect(screen.getByRole("alert").textContent).toContain(
+      "the goal has no live orchestrator session",
+    ),
+  )
+  saved(queryClient, aPlanDocument({ revision: 3, author: "user", text: TEXT }))
+  await waitFor(() => expect(screen.queryByRole("alert")).toBeNull())
+})
+
+it("shows the difference between the last revision and the last revision of the other author under Changes", async () => {
+  const rev1 = aPlanDocument({
+    revision: 1,
+    author: "orchestrator",
+    text: "# Plan: Ship it\n\n## Summary\nOne widget.\n",
+  })
+  const rev3 = aPlanDocument({
+    revision: 3,
+    author: "user",
+    text: "# Plan: Ship it\n\n## Summary\nTwo widgets.\n",
+    other_author_revision: 1,
+  })
+  const rev4 = aPlanDocument({
+    revision: 4,
+    author: "orchestrator",
+    text: "# Plan: Ship it\n\n## Summary\nTwo widgets, checked.\n",
+    other_author_revision: 3,
+  })
+  const requested: string[] = []
+  daemonFetch.mockImplementation(async (input) => {
+    const url = new URL((input as Request).url)
+    requested.push(`${url.pathname}${url.search}`)
+    const rev = url.searchParams.get("revision")
+    if (rev === "1") return jsonResponse(rev1)
+    if (rev === "3") return jsonResponse(rev3)
+    return jsonResponse(rev3)
+  })
+
+  // Before the other author has saved a revision, Changes is off.
+  const { queryClient } = show(rev1)
+  expect(button("Changes").disabled).toBe(true)
+
+  // Once the user saves over the orchestrator's revision, Changes shows rev 1 -> rev 3.
+  saved(queryClient, rev3)
+  await waitFor(() => expect(button("Changes").disabled).toBe(false))
+  press("Changes")
+
+  expect(await screen.findByText("Revision 1 (Orchestrator) → Revision 3 (You)")).toBeTruthy()
+  expect(requested).toEqual([`/v1/goals/${GOAL_ID}/plan?revision=1`])
+  await waitFor(() => {
+    expect(document.querySelector(".cm-deletedChunk")?.textContent).toContain("One widget.")
+    expect(document.querySelector(".cm-changedLine")?.textContent).toContain("Two widgets.")
+  })
+
+  // When the orchestrator answers with rev 4, Changes updates to rev 3 -> rev 4.
+  saved(queryClient, rev4)
+  expect(await screen.findByText("Revision 3 (You) → Revision 4 (Orchestrator)")).toBeTruthy()
+  expect(requested).toEqual([
+    `/v1/goals/${GOAL_ID}/plan?revision=1`,
+    `/v1/goals/${GOAL_ID}/plan?revision=3`,
+  ])
+  await waitFor(() => {
+    expect(document.querySelector(".cm-deletedChunk")?.textContent).toContain("Two widgets.")
+    expect(document.querySelector(".cm-changedLine")?.textContent).toContain(
+      "Two widgets, checked.",
+    )
+  })
+
+  // Toggling Changes off returns to the rendered Markdown view.
+  press("Changes")
+  expect(screen.getByRole("heading", { name: "Plan: Ship it" })).toBeTruthy()
+})

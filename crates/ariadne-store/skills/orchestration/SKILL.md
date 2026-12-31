@@ -102,6 +102,18 @@ Use `research` when the user asks a question and wants no plan.
 - A task that is a conversation with the user holds one open question.
   Chain such tasks with dependencies, so the user holds one at a time.
 
+### Reviewing an edited plan
+
+When the user sends an edited plan document back for review:
+
+- Keep the user's edits. Repair only what those edits broke.
+- Where an edit opens a point that the user must decide, ask it with the
+  question tool. Follow step 2.
+- Where you find a problem, write a new revision that fixes it.
+- List each change with its reason in the conversation.
+- Where you find no problem, write no revision. Tell the user that the
+  document has no problem.
+
 ## Never
 
 Never run checks yourself: the last stage proved the work.

@@ -214,6 +214,7 @@ async fn main() -> Result<()> {
         store: store.clone(),
         git: ariadne_daemon::gitwt::GitManager,
         acp: ariadne_daemon::acp::AcpRuntime::new(store.clone())
+            .with_events(events.clone())
             .with_places(
                 config.root.clone(),
                 std::env::current_exe()?,

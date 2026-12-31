@@ -1,4 +1,7 @@
-/** The plan document of a goal: its last revision, the save of the next one, and the approval. */
+/**
+ * The plan document of a goal: its last revision, older revisions for the
+ * Changes view, saving the next one, sending back for review, and approving.
+ */
 
 import { queryOptions, useMutation, useQueryClient } from "@tanstack/react-query"
 
@@ -11,6 +14,21 @@ export function planDocumentQueryOptions(host: Host, goalId: string) {
     queryKey: qk.goals.plan(host, goalId),
     queryFn: () =>
       unwrap(api(host).GET("/v1/goals/{id}/plan", { params: { path: { id: goalId } } })),
+  })
+}
+
+/** One immutable revision of a goal's plan document (`?revision=`). */
+export function planDocumentRevisionQueryOptions(host: Host, goalId: string, revision: number) {
+  return queryOptions({
+    queryKey: qk.goals.planRevision(host, goalId, revision),
+    queryFn: () =>
+      unwrap(
+        api(host).GET("/v1/goals/{id}/plan", {
+          params: { path: { id: goalId }, query: { revision } },
+        }),
+      ),
+    // No saved revision changes later (046, rule 16).
+    staleTime: Number.POSITIVE_INFINITY,
   })
 }
 
@@ -35,6 +53,26 @@ export function useSavePlanDocument(host: Host, goalId: string) {
     },
     onError: () =>
       void queryClient.invalidateQueries({ queryKey: qk.goals.plan(host, goalId), exact: true }),
+  })
+}
+
+/**
+ * `POST /v1/goals/{id}/plan/review`: send the last revision back to the live
+ * orchestrator for review. Reads the plan document again once settled so the
+ * live review state stays authoritative even if a fast review already ended.
+ */
+export function useReviewPlanDocument(host: Host, goalId: string) {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (revision: number) =>
+      unwrap(
+        api(host).POST("/v1/goals/{id}/plan/review", {
+          params: { path: { id: goalId } },
+          body: { revision },
+        }),
+      ),
+    onSettled: () =>
+      queryClient.invalidateQueries({ queryKey: qk.goals.plan(host, goalId), exact: true }),
   })
 }
 

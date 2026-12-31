@@ -21,8 +21,10 @@ use tracing::{debug, warn};
 
 use ariadne_api::events::{AgentEventDto, AgentEventSummaryDto};
 use ariadne_api::goals::GoalDto;
+use ariadne_api::plan_documents::{PlanDocumentDto, PlanReviewDto};
 use ariadne_api::sessions::SessionDto;
 use ariadne_api::stream::{DeletedDto, DomainEvent, TaskUpdatedDto};
+use ariadne_core::id::new_id;
 use ariadne_store::{AgentSession, Change, Goal, Result, Store, Task};
 
 use crate::http::convert::{
@@ -60,6 +62,76 @@ impl BusEvent {
 /// Asking the pump to publish what it holds: answered once it has.
 type Drain = oneshot::Sender<()>;
 
+#[derive(Debug, Clone)]
+struct ActivePlanReview {
+    token: String,
+    review: PlanReviewDto,
+}
+
+/// The live plan reviews running in this daemon, by goal id (046).
+///
+/// Shared between the event bus (so every `plan_document_updated` event
+/// carries the live review state) and the ACP runtime (which starts and ends
+/// each review with its turn).
+#[derive(Clone, Default)]
+pub(crate) struct PlanReviews {
+    active: Arc<Mutex<HashMap<String, ActivePlanReview>>>,
+}
+
+impl PlanReviews {
+    pub(crate) fn get(&self, goal_id: &str) -> Option<PlanReviewDto> {
+        self.active
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .get(goal_id)
+            .map(|entry| entry.review.clone())
+    }
+
+    pub(crate) fn try_start(
+        &self,
+        goal_id: String,
+        revision: i64,
+        session_id: String,
+    ) -> Option<(String, PlanReviewDto)> {
+        let mut active = self
+            .active
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if active.contains_key(&goal_id) {
+            return None;
+        }
+        let token = new_id();
+        let review = PlanReviewDto {
+            revision,
+            session_id,
+        };
+        active.insert(
+            goal_id,
+            ActivePlanReview {
+                token: token.clone(),
+                review: review.clone(),
+            },
+        );
+        Some((token, review))
+    }
+
+    pub(crate) fn finish(&self, goal_id: &str, token: &str) -> bool {
+        let mut active = self
+            .active
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if active
+            .get(goal_id)
+            .is_some_and(|entry| entry.token == token)
+        {
+            active.remove(goal_id);
+            true
+        } else {
+            false
+        }
+    }
+}
+
 /// Fan-out handle held by [`AppState`](crate::http::AppState).
 #[derive(Clone)]
 pub struct EventBus {
@@ -74,6 +146,9 @@ pub struct EventBus {
     /// Each lossless follower of the bus ([`EventBus::tap`]). Held while an
     /// event goes out, so each tap and the broadcast see the same order.
     taps: Arc<Mutex<Vec<mpsc::UnboundedSender<BusEvent>>>>,
+    /// Live plan document reviews (046), read when fattening
+    /// `plan_document_updated` events.
+    plan_reviews: PlanReviews,
 }
 
 /// What the pump could not publish, counted for the consoles that lost it.
@@ -113,7 +188,27 @@ impl EventBus {
             drains,
             dropped: Dropped::default(),
             taps: Arc::default(),
+            plan_reviews: PlanReviews::default(),
         }
+    }
+
+    pub(crate) fn plan_reviews(&self) -> PlanReviews {
+        self.plan_reviews.clone()
+    }
+
+    pub(crate) fn plan_review(&self, goal_id: &str) -> Option<PlanReviewDto> {
+        self.plan_reviews.get(goal_id)
+    }
+
+    /// Publish a plan document whose live review state started or ended (046).
+    pub(crate) fn plan_document_updated(&self, document: PlanDocumentDto) {
+        let goal_id = document.goal_id.clone();
+        self.publish(BusEvent {
+            goal_id: Some(goal_id),
+            task_id: None,
+            recorded: None,
+            event: DomainEvent::PlanDocumentUpdated(document),
+        });
     }
 
     /// A bus whose drain requests a test answers itself, with the receiver
@@ -373,7 +468,7 @@ async fn publish(store: &Store, change: Change, bus: &EventBus) {
         Change::AgentEventCreated(event) => event.session_id.clone(),
         _ => None,
     };
-    match fatten(store, change).await {
+    match fatten(store, change, bus).await {
         Ok(event) => {
             debug!(kind = event.event.kind(), "publishing domain event");
             bus.publish(event);
@@ -393,7 +488,7 @@ async fn publish(store: &Store, change: Change, bus: &EventBus) {
                         task,
                         transition: None,
                     };
-                    match fatten(store, change).await {
+                    match fatten(store, change, bus).await {
                         Ok(event) => bus.publish(event),
                         Err(e) => {
                             warn!(error = %e, "dropping domain event: loading its payload failed")
@@ -408,7 +503,7 @@ async fn publish(store: &Store, change: Change, bus: &EventBus) {
 
 /// Load whatever the DTO needs beyond the changed row, and tag the event with
 /// its goal/task for filtering.
-async fn fatten(store: &Store, change: Change) -> Result<BusEvent> {
+async fn fatten(store: &Store, change: Change, bus: &EventBus) -> Result<BusEvent> {
     let event = match change {
         Change::GoalCreated(goal) => goal_event(store, goal, DomainEvent::GoalCreated).await?,
         Change::GoalUpdated(goal) => goal_event(store, goal, DomainEvent::GoalUpdated).await?,
@@ -420,12 +515,15 @@ async fn fatten(store: &Store, change: Change) -> Result<BusEvent> {
             recorded: None,
             event: DomainEvent::GoalDeleted(DeletedDto { id }),
         },
-        Change::PlanDocumentUpdated(document) => BusEvent {
-            goal_id: Some(document.goal_id.clone()),
-            task_id: None,
-            recorded: None,
-            event: DomainEvent::PlanDocumentUpdated(plan_document_dto(document)),
-        },
+        Change::PlanDocumentUpdated(document) => {
+            let review = bus.plan_review(&document.goal_id);
+            BusEvent {
+                goal_id: Some(document.goal_id.clone()),
+                task_id: None,
+                recorded: None,
+                event: DomainEvent::PlanDocumentUpdated(plan_document_dto(document, review)),
+            }
+        }
         Change::TaskCreated(task) => {
             let (dto, keys) = task_event_of(store, task).await?;
             BusEvent {

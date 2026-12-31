@@ -6,9 +6,11 @@ areas: [core, store, api, daemon, ui]
 commits: []
 tests:
   - crates/ariadne-core/src/plan_document.rs
+  - crates/ariadne-daemon/src/agents/prompts.rs
   - crates/ariadne-daemon/tests/it/plan_documents.rs
   - crates/ariadne-daemon/tests/it/plan_approval.rs
   - crates/ariadne-daemon/tests/it/plan_mode.rs
+  - crates/ariadne-daemon/tests/it/plan_review.rs
   - ui/src/features/plan-document/plan-document-tab.test.tsx
   - ui/src/features/plan-document/drafts.test.ts
   - ui/src/features/plan-document/plan-document-tab.browser.test.tsx
@@ -28,12 +30,13 @@ an agent keeps for its own work (040).
 
 ## Scope
 
-In: the format, the revisions, the check of a save, the approval, the three
-routes, the event, and the Plan tab of the orchestrator's session.
+In: the format, the revisions, the check of a save, the approval, sending back
+for review, the four routes, the event, and the Plan tab of the orchestrator's
+session (including the Changes view).
 
-Out: a change of the document after the approval. A difference view. The prompts
-and the skill of the orchestrator (003), and the shapes of its tools `read_plan` and
-`write_plan` (013).
+Out: a change of the document after the approval. A note with a send back. A
+review on each save. The prompts and the skill of the orchestrator (003), and
+the shapes of its tools `read_plan` and `write_plan` (013).
 
 ## Behavior
 
@@ -144,8 +147,10 @@ Brief: <text>
 ### The routes and the event
 
 33. `GET /v1/goals/{id}/plan` gives the `PlanDocumentDto`: `goal_id`, `revision`,
-    `author`, `text`, `problems`, each with `line` and `message`, and
-    `approved_revision` (rule 53). `?revision=<n>` selects an older revision. A
+    `author`, `text`, `problems`, each with `line` and `message`,
+    `approved_revision` (rule 53), `other_author_revision` (the highest earlier
+    revision saved by the other author, or null), and `review` (the live review
+    state, rule 60, or null). `?revision=<n>` selects an older revision. A
     revision that does not exist is 404.
 34. Before the first save the route gives revision 0, an empty text, no author and no problems.
 35. `PUT /v1/goals/{id}/plan` takes `text` and `base_revision` and gives the same shape.
@@ -212,6 +217,37 @@ Brief: <text>
 56. After the approval the tab shows the approved revision, marked Approved, with no
     Edit and no Approve. An open draft with no edit closes. One with edits stays
     readable until the user discards it (rule 43).
+
+### Sending back for review and the Changes view
+
+57. `POST /v1/goals/{id}/plan/review` takes `revision` and returns the live review
+    state (`PlanReviewDto`: `revision` and `session_id`). Only the user sends a
+    revision back; each other session gets 403.
+58. A send back gets 409 when the goal is not in planning, when it has no live
+    orchestrator session, when it has no document, when the revision is not the
+    last one, or when a review already runs.
+59. On a send back the daemon gives the live orchestrator the last revision, any
+    problems on it, and its unified difference from the orchestrator's own last
+    revision (or from an empty document where the orchestrator saved none).
+60. While the review turn runs, each read of the plan document and each
+    `plan_document_updated` event carries the live review state, and the daemon
+    refuses a save and an approval by the user with 409. The orchestrator still
+    saves new revisions during its review turn.
+61. The review state ends when the review turn ends, when the turn fails, or when
+    the orchestrator session stops. The daemon publishes one
+    `plan_document_updated` event with `review: null`, and user saves and
+    approvals work again.
+62. The Plan tab has a `Send back` button beside `Approve` while the goal is in
+    planning, also in edit mode. It takes no note. It is off while the tab holds
+    an unsaved draft, while a review runs, and after approval. A refusal shows
+    its reason until a new revision comes.
+63. While a review runs, the Plan tab shows that state and disables `Edit`,
+    `Save`, `Send back`, and `Approve`.
+64. A `Changes` toggle in the Plan tab shows the difference between the last
+    revision and the last revision of the other author (`other_author_revision`),
+    read through `?revision=<n>`, in a single-column wrapped merge view that fits
+    a 34 rem panel. The toggle is off where the other author has saved no earlier
+    revision.
 
 ## Acceptance criteria
 
@@ -335,6 +371,33 @@ Brief: <text>
   `ui/src/features/plan-document/plan-document-tab.test.tsx::takes no edit once the goal has left planning, and keeps a draft readable`,
   `ui/src/features/plan-document/plan-document-tab.test.tsx::approves the revision on screen, and then shows it as a record`,
   `ui/src/features/plan-document/plan-document-tab.test.tsx::shows the approved record in place of an open draft with no edit`.
+- A send back gives the orchestrator the last revision and its difference from the
+  orchestrator's own last revision (rules 57, 59):
+  `crates/ariadne-daemon/tests/it/plan_review.rs::a_send_back_gives_the_orchestrator_the_last_revision_and_its_diff`,
+  `crates/ariadne-daemon/src/agents/prompts.rs::plan_review_request_carries_the_last_revision_and_the_diff_from_the_orchestrators_last`.
+- Each revision names the last earlier revision of the other author (rule 33):
+  `crates/ariadne-daemon/tests/it/plan_review.rs::each_revision_names_the_last_revision_of_the_other_author`.
+- While a review runs, user saves and approvals are refused while orchestrator saves
+  still land, and the review state ends when the turn ends, fails, or the session
+  stops (rules 60, 61):
+  `crates/ariadne-daemon/tests/it/plan_review.rs::while_a_review_runs_user_saves_and_approvals_are_refused_and_it_ends_with_the_turn`,
+  `crates/ariadne-daemon/tests/it/plan_review.rs::a_review_ends_when_its_turn_fails`,
+  `crates/ariadne-daemon/tests/it/plan_review.rs::a_review_ends_when_the_orchestrator_session_stops`,
+  `ui/src/events/dispatch.test.ts::updates the live review state on the same revision when a review starts or ends`.
+- A send back is refused outside planning, without a live orchestrator, on a stale
+  or empty document, or by an agent (rules 57, 58):
+  `crates/ariadne-daemon/tests/it/plan_review.rs::a_send_back_is_refused_outside_planning_without_a_live_orchestrator_or_by_an_agent`.
+- The Plan tab has `Send back` beside `Approve` with no note, turns it off on an
+  unsaved draft, during a review, and after approval, shows the review state, and
+  reports refusals (rules 62, 63):
+  `ui/src/features/plan-document/plan-document-tab.test.tsx::sends the revision on screen back for review beside Approve with no note, also with problems`,
+  `ui/src/features/plan-document/plan-document-tab.test.tsx::turns Send back off while the tab holds an unsaved draft, while a review runs, and after approval`,
+  `ui/src/features/plan-document/plan-document-tab.test.tsx::shows when a review runs in edit mode too, and clears that state when the review ends`,
+  `ui/src/features/plan-document/plan-document-tab.test.tsx::says why the daemon refused a send back, until a new revision comes`.
+- The `Changes` toggle shows the difference between the last revision and the last
+  revision of the other author, and fits a 34 rem panel with wrapped lines (rule 64):
+  `ui/src/features/plan-document/plan-document-tab.test.tsx::shows the difference between the last revision and the last revision of the other author under Changes`,
+  `ui/src/features/plan-document/plan-document-tab.browser.test.tsx::fits the Changes view in a 34 rem panel with long added and deleted lines wrapped`.
 
 ## Sources
 
@@ -344,6 +407,9 @@ Brief: <text>
 - `crates/ariadne-store/migrations/0070_plan_approvals.sql`
 - `crates/ariadne-api/src/plan_documents.rs`
 - `crates/ariadne-daemon/src/http/plan_documents.rs`
+- `crates/ariadne-daemon/src/acp.rs`
+- `crates/ariadne-daemon/src/bus.rs`
+- `crates/ariadne-daemon/src/agents/prompts.rs` (`plan_review_request`)
 - `crates/ariadne-daemon/src/scheduler/goals.rs` (`tell_plan_started`)
 - `ui/src/features/plan-document/`
 - `ui/src/components/document-editor.tsx`

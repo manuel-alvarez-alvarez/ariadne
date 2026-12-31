@@ -222,6 +222,13 @@ the format, the check and the approval of the plan document (046).
       each question an agent asks of the user and of the answer, the failed tasks and `complete_goal`. It also holds the model rules of
       rule 6: the ranks, `local`, and different ACP agents for the coding
       and review columns.
+20. When the user sends an edited plan document back for review (046, rules 57
+    to 61), the `orchestration` skill keeps the user's edits and repairs only
+    what those edits broke. Where an edit opens a point that the user must
+    decide, it asks with the question tool using the parts of rule 3. Where it
+    finds a problem, it writes a new revision that fixes it and lists each
+    change with its reason in the conversation. Where it finds no problem, it
+    writes no revision and tells the user that the document has no problem.
 
 ## Acceptance criteria
 
@@ -254,6 +261,11 @@ the format, the check and the approval of the plan document (046).
 - The playbook writes the whole document after the last answer, corrects its
   problems and ends the turn
   (`skill_tests/operate.rs::the_orchestration_skill_writes_the_whole_plan_and_ends_the_turn`),
+  reviews an edited plan document by keeping the user's edits, repairing only
+  what they broke, asking a question card where an edit opens a user decision,
+  listing each change with its reason on a fix, and writing no revision when
+  there is no problem
+  (`skill_tests/operate.rs::the_orchestration_skill_reviews_an_edited_plan`),
   and the form that the supplement shows is one that the daemon reads
   (`defaults.rs::the_form_of_the_plan_document_in_the_supplement_parses`).
 - Each ticket is the four sections, in order, with the criteria numbered,

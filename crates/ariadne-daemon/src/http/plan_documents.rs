@@ -15,8 +15,8 @@ use axum::http::{HeaderMap, StatusCode};
 use serde::Deserialize;
 
 use ariadne_api::plan_documents::{
-    ApprovePlanDocumentRequest, PlanApprovalDto, PlanDocumentDto, PlanDocumentQuery,
-    SavePlanDocumentRequest,
+    ApprovePlanDocumentRequest, PlanApprovalDto, PlanDocumentDto, PlanDocumentQuery, PlanReviewDto,
+    ReviewPlanDocumentRequest, SavePlanDocumentRequest,
 };
 use ariadne_api::tasks::{AgentAssignment, CreateTaskRequest, LOCAL_HOST, TaskDto};
 use ariadne_core::id::new_id;
@@ -39,6 +39,8 @@ use super::error::{ApiError, ApiResult, Json};
 use super::source_tasks::Draft;
 use super::tasks::{FarHost, PreparedTask, far_error, far_host, prepare};
 use super::{goals, moves, pins, placement, source_tasks};
+use crate::acp::PlanReviewStartError;
+use crate::agents::prompts;
 
 /// Read the plan document of a goal: its last revision, or the one the query
 /// names.
@@ -60,8 +62,9 @@ pub(super) async fn get(
         ),
         None => state.store.plan_document(&goal.id).await?,
     };
+    let review = state.launcher.acp.plan_review(&goal.id);
     Ok(Json(match document {
-        Some(document) => plan_document_dto(document),
+        Some(document) => plan_document_dto(document, review),
         None => PlanDocumentDto {
             goal_id: goal.id,
             revision: 0,
@@ -69,6 +72,8 @@ pub(super) async fn get(
             text: String::new(),
             problems: Vec::new(),
             approved_revision: None,
+            other_author_revision: None,
+            review,
         },
     }))
 }
@@ -102,20 +107,118 @@ pub(super) async fn save(
         return Err(ApiError::forbidden("session belongs to a different goal"));
     }
     let goal = state.store.get_goal(&id).await?;
+    if author == PlanDocumentAuthor::User && state.launcher.acp.plan_review(&goal.id).is_some() {
+        return Err(ApiError::conflict(
+            "the orchestrator is reviewing the plan document; wait for its review to end before saving",
+        ));
+    }
     // One line break, so a line has one number for the check and an editor.
     let text = req.text.replace("\r\n", "\n").replace('\r', "\n");
     let problems = check(&state, &goal.id, &text, author).await?;
     let document = state
         .store
         .save_plan_document(NewPlanRevision {
-            goal_id: goal.id,
+            goal_id: goal.id.clone(),
             base_revision: req.base_revision,
             author,
             text,
             problems,
         })
         .await?;
-    Ok(Json(plan_document_dto(document)))
+    let review = state.launcher.acp.plan_review(&goal.id);
+    Ok(Json(plan_document_dto(document, review)))
+}
+
+/// Send the last revision of a goal's plan document back to its live
+/// orchestrator for review (046). The call is the user's alone.
+///
+/// The daemon hands the orchestrator the last revision and its difference from
+/// the orchestrator's own last revision. While the review turn runs, the user
+/// cannot save or approve; the state ends when the turn ends, fails, or the
+/// session stops.
+#[utoipa::path(post, path = "/v1/goals/{id}/plan/review", tag = "goals",
+    request_body = ReviewPlanDocumentRequest,
+    params(("id" = String, Path, description = "goal id")),
+    responses((status = 200, body = PlanReviewDto), (status = 400), (status = 403), (status = 404),
+        (status = 409, description = "the goal is not in planning, has no live orchestrator, \
+            a review already runs, or the revision is not the last one")))]
+pub(super) async fn review(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+    Json(req): Json<ReviewPlanDocumentRequest>,
+) -> ApiResult<Json<PlanReviewDto>> {
+    let ctx = call_ctx(&state.store, &headers).await?;
+    if ctx.actor != Actor::User {
+        return Err(ApiError::forbidden(
+            "only the user may send the plan document back for review",
+        ));
+    }
+    let goal = state.store.get_goal(&id).await?;
+    if goal.status() != GoalStatus::Planning {
+        return Err(ApiError::conflict(format!(
+            "goal is {}, expected planning",
+            goal.status
+        )));
+    }
+    let Some(last) = state.store.plan_document(&goal.id).await? else {
+        return Err(ApiError::conflict("the goal has no plan document yet"));
+    };
+    if last.revision != req.revision {
+        return Err(ApiError::conflict(format!(
+            "the plan document is at revision {}, not {}; read it again and send that back",
+            last.revision, req.revision
+        )));
+    }
+    let sessions = state
+        .store
+        .list_sessions(SessionFilter {
+            goal_id: Some(goal.id.clone()),
+            live_only: true,
+            ..Default::default()
+        })
+        .await?;
+    let Some(orchestrator) = sessions
+        .into_iter()
+        .find(|s| s.seat() == Some(Seat::Orchestrator) && state.launcher.acp.is_running(&s.id))
+    else {
+        return Err(ApiError::conflict(
+            "the goal has no live orchestrator session",
+        ));
+    };
+    let previous = state
+        .store
+        .plan_document_by(&goal.id, PlanDocumentAuthor::Orchestrator)
+        .await?;
+    let prompt = prompts::plan_review_request(&last, previous.as_ref());
+    let review = state
+        .launcher
+        .acp
+        .start_plan_review(&orchestrator.id, &goal.id, last.revision, prompt)
+        .map_err(|error| match error {
+            PlanReviewStartError::AlreadyRunning => {
+                ApiError::conflict("a review of the plan document is already running")
+            }
+            PlanReviewStartError::NoLiveSession => {
+                ApiError::conflict("the goal has no live orchestrator session")
+            }
+        })?;
+    state
+        .store
+        .clear_session_attention(&orchestrator.id)
+        .await?;
+    state.notify_scheduler_session(&orchestrator.id);
+    // Announce the started review on the event stream after draining any
+    // pending save events, reading the current review state in case a fast
+    // turn already ended.
+    state.events.drained().await;
+    if let Some(current) = state.store.plan_document(&goal.id).await? {
+        let live = state.launcher.acp.plan_review(&goal.id);
+        state
+            .events
+            .plan_document_updated(plan_document_dto(current, live));
+    }
+    Ok(Json(review))
 }
 
 /// Approve the last revision of the plan document of a goal in planning. The
@@ -164,6 +267,12 @@ async fn run_approval(
 
     let mut plan = prepared(&state, &goal, &document, author).await?;
     let answers = send_drafts(&state, &plan).await?;
+    if state.launcher.acp.plan_review(&goal.id).is_some() {
+        give_up_drafts(&state, &plan).await;
+        return Err(ApiError::conflict(
+            "the orchestrator is reviewing the plan document; wait for its review to end before approving",
+        ));
+    }
     let approval = PlanApproval {
         goal_id: goal.id,
         revision,
@@ -230,6 +339,11 @@ async fn approvable(
             "goal is {}, expected planning",
             goal.status
         )));
+    }
+    if state.launcher.acp.plan_review(&goal.id).is_some() {
+        return Err(ApiError::conflict(
+            "the orchestrator is reviewing the plan document; wait for its review to end before approving",
+        ));
     }
     let last = state.store.plan_document(&goal.id).await?;
     let Some(last) = last else {

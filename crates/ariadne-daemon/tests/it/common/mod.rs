@@ -596,6 +596,7 @@ impl HarnessBuilder {
             self.timeouts,
             transcript_homes(dir.path()),
         )
+        .with_events(bus.clone())
         .with_places(
             config.root.clone(),
             std::path::PathBuf::from(env!("CARGO_BIN_EXE_ariadned")),

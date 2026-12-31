@@ -56,8 +56,13 @@ pub struct PlanNotice {
     pub tasks: Vec<ApprovedPlanTask>,
 }
 
-/// Each revision with the approved one of its goal.
-const SELECT: &str = "SELECT r.*, a.revision AS approved_revision FROM plan_document_revisions r
+/// Each revision with the approved one of its goal and the last revision
+/// before it saved by the other author.
+const SELECT: &str = "SELECT r.*, a.revision AS approved_revision,
+     (SELECT MAX(o.revision) FROM plan_document_revisions o
+      WHERE o.goal_id = r.goal_id AND o.revision < r.revision AND o.author != r.author)
+      AS other_author_revision
+     FROM plan_document_revisions r
      LEFT JOIN plan_approvals a ON a.goal_id = r.goal_id";
 
 #[derive(sqlx::FromRow)]
@@ -68,6 +73,7 @@ struct Row {
     text: String,
     problems: String,
     approved_revision: Option<i64>,
+    other_author_revision: Option<i64>,
 }
 
 impl Row {
@@ -80,6 +86,7 @@ impl Row {
             problems: serde_json::from_str(&self.problems)
                 .map_err(|error| StoreError::Invalid(error.to_string()))?,
             approved_revision: self.approved_revision,
+            other_author_revision: self.other_author_revision,
         })
     }
 }
@@ -104,6 +111,13 @@ impl Store {
                 new.base_revision
             )));
         }
+        let other_author_revision: Option<i64> = sqlx::query_scalar(
+            "SELECT MAX(revision) FROM plan_document_revisions WHERE goal_id = ? AND author != ?",
+        )
+        .bind(&new.goal_id)
+        .bind(new.author.as_str())
+        .fetch_one(&mut *tx)
+        .await?;
         let document = PlanDocument {
             goal_id: new.goal_id,
             revision: last + 1,
@@ -111,6 +125,7 @@ impl Store {
             text: new.text,
             problems: new.problems,
             approved_revision: None,
+            other_author_revision,
         };
         sqlx::query(
             "INSERT INTO plan_document_revisions

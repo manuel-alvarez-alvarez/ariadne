@@ -16,7 +16,7 @@ use ariadne_api::goals::{GoalDto, GoalUsageDto, LinkedGoalDto};
 use ariadne_api::permissions::{
     LearnedPermissionDto, LearnedPermissionLevel, LearnedPermissionScope, LearnedPermissionTarget,
 };
-use ariadne_api::plan_documents::PlanDocumentDto;
+use ariadne_api::plan_documents::{PlanDocumentDto, PlanReviewDto};
 use ariadne_api::repositories::{ForgeDto, RepositoryDto};
 use ariadne_api::sessions::{SessionDto, SessionEntryDto};
 use ariadne_api::skills::{SkillDto, SkillSeat};
@@ -70,9 +70,13 @@ dto! {
         .. id, head_sha, session_id, model, effort, error, created_at, ended_at
     }
 
-    pub(crate) fn plan_document_dto(d: store::PlanDocument) -> PlanDocumentDto {
+    pub(crate) fn plan_document_dto(
+        d: store::PlanDocument,
+        review: Option<PlanReviewDto>,
+    ) -> PlanDocumentDto {
         author: Some(d.author),
-        .. goal_id, revision, text, problems, approved_revision
+        review: review,
+        .. goal_id, revision, text, problems, approved_revision, other_author_revision
     }
 
     pub(crate) fn dashboard_dto(d: store::Dashboard) -> DashboardDto {

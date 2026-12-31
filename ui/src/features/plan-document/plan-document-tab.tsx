@@ -1,17 +1,20 @@
 /**
- * The plan document of a goal, in the orchestrator's session: rendered, or as
- * text with a mark on the line of each problem. It is not the agent's own
- * plan, which is the checklist above the console's composer.
+ * The plan document of a goal, in the orchestrator's session: rendered, as a
+ * difference from the last revision of the other author, or as text with a
+ * mark on the line of each problem. It is not the agent's own plan, which is
+ * the checklist above the console's composer.
  *
- * The event stream keeps the last revision in the query cache, so a save of
- * the orchestrator shows by itself. An open draft follows it only while the
- * draft holds no edit. A draft with edits stays as it is, and a notice offers
- * the two ways on: the new version, or the draft on top of it. The daemon
- * refuses a save on an old revision, so the notice is the only way to
- * overwrite one.
+ * The event stream keeps the last revision and live review state in the query
+ * cache, so a save of the orchestrator or the start and end of a review shows
+ * by itself. An open draft follows a new revision only while the draft holds
+ * no edit. A draft with edits stays as it is, and a notice offers the two ways
+ * on: the new version, or the draft on top of it. The daemon refuses a save on
+ * an old revision, so the notice is the only way to overwrite one.
  *
- * Approve starts the plan of the revision on screen. The approved revision
- * then stays here as a record that nobody edits.
+ * Send back hands the edited revision to the orchestrator for review; while
+ * the review turn runs, saving and approving are paused. Approve starts the
+ * plan of the revision on screen. The approved revision then stays here as a
+ * record that nobody edits.
  */
 
 import { markdown } from "@codemirror/lang-markdown"
@@ -19,13 +22,15 @@ import { EditorView } from "@codemirror/view"
 import { useQuery } from "@tanstack/react-query"
 import {
   CheckIcon,
+  GitCompareArrowsIcon,
   PencilIcon,
   PlayIcon,
   RefreshCwIcon,
+  SendIcon,
   TriangleAlertIcon,
   XIcon,
 } from "lucide-react"
-import { useEffect, useMemo, useRef } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 
 import type { Host, PlanDocumentDto } from "@/api"
 import { DocumentEditor } from "@/components/document-editor"
@@ -41,13 +46,21 @@ import { goalQueryOptions } from "@/features/goals/queries"
 import { describeError, plural } from "@/lib/format"
 
 import { draftKey, moveProblems, type PlanDraft, usePlanDrafts } from "./drafts"
-import { planDocumentQueryOptions, useApprovePlanDocument, useSavePlanDocument } from "./queries"
+import { PlanChangesView } from "./plan-changes-view"
+import {
+  planDocumentQueryOptions,
+  planDocumentRevisionQueryOptions,
+  useApprovePlanDocument,
+  useReviewPlanDocument,
+  useSavePlanDocument,
+} from "./queries"
 
 const LANGUAGE = [markdown(), EditorView.lineWrapping]
 const AUTHORS = { user: "You", orchestrator: "Orchestrator" } as const
 
 export function PlanDocumentTab({ host, goalId }: { host: Host; goalId: string }) {
-  // The tab of another goal is another tab: it takes no approval state over.
+  // The tab of another goal is another tab: it takes no approval, review, or
+  // changes-view state over.
   return <GoalPlan key={draftKey(host, goalId)} host={host} goalId={goalId} />
 }
 
@@ -55,11 +68,19 @@ function GoalPlan({ host, goalId }: { host: Host; goalId: string }) {
   const read = useQuery(planDocumentQueryOptions(host, goalId))
   const goal = useQuery(goalQueryOptions(host, goalId))
   const approval = useApprovePlanDocument(host, goalId)
+  const review = useReviewPlanDocument(host, goalId)
+  const [showChanges, setShowChanges] = useState(false)
   const key = draftKey(host, goalId)
   const draft = usePlanDrafts((state) => state.drafts[key])
   const setDraft = usePlanDrafts((state) => state.setDraft)
   const dropDraft = usePlanDrafts((state) => state.dropDraft)
   const document = read.data
+  const otherRevision = document?.other_author_revision ?? null
+  const comparing = showChanges && otherRevision != null && !draft
+  const previous = useQuery({
+    ...planDocumentRevisionQueryOptions(host, goalId, otherRevision ?? 0),
+    enabled: comparing,
+  })
   // A draft with no edit holds nothing that the approved record does not show.
   const spent = document?.approved_revision != null && draft?.text === draft?.base.text
   useEffect(() => {
@@ -79,6 +100,7 @@ function GoalPlan({ host, goalId }: { host: Host; goalId: string }) {
   }
 
   const editable = goal.data?.status === "planning" && document.approved_revision == null
+  const reviewing = document.review != null || review.isPending
   if (draft && !spent) {
     return (
       <PlanDocumentEditor
@@ -87,6 +109,7 @@ function GoalPlan({ host, goalId }: { host: Host; goalId: string }) {
         draft={draft}
         editable={editable}
         approval={approval}
+        review={review}
       />
     )
   }
@@ -95,7 +118,11 @@ function GoalPlan({ host, goalId }: { host: Host; goalId: string }) {
     <Button
       size="sm"
       variant="outline"
-      onClick={() => setDraft(key, { base: document, text: document.text })}
+      disabled={reviewing}
+      onClick={() => {
+        setShowChanges(false)
+        setDraft(key, { base: document, text: document.text })
+      }}
     >
       <PencilIcon />
       Edit
@@ -110,22 +137,73 @@ function GoalPlan({ host, goalId }: { host: Host; goalId: string }) {
       />
     )
   }
+
+  const currentAuthor = document.author ? AUTHORS[document.author] : null
+  const previousAuthor = previous.data?.author ? AUTHORS[previous.data.author] : null
+  const comparisonCaption =
+    otherRevision != null
+      ? `Revision ${otherRevision}${previousAuthor ? ` (${previousAuthor})` : ""} → Revision ${document.revision}${currentAuthor ? ` (${currentAuthor})` : ""}`
+      : null
+
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-3">
       <div className="flex min-h-7 flex-wrap items-center gap-2">
         <RevisionFacts document={document} />
-        {editable ? (
-          <div className="ml-auto flex gap-2">
-            {edit}
-            <ApproveButton document={document} approval={approval} />
-          </div>
-        ) : null}
+        <div className="ml-auto flex flex-wrap items-center gap-2">
+          <Button
+            size="sm"
+            variant={comparing ? "secondary" : "outline"}
+            aria-pressed={comparing}
+            disabled={otherRevision == null}
+            onClick={() => setShowChanges((on) => !on)}
+          >
+            <GitCompareArrowsIcon />
+            Changes
+          </Button>
+          {editable ? (
+            <>
+              {edit}
+              <SendBackButton
+                document={document}
+                review={review}
+                reviewing={reviewing}
+                approvalPending={approval.isPending}
+              />
+              <ApproveButton document={document} approval={approval} reviewing={reviewing} />
+            </>
+          ) : null}
+        </div>
       </div>
+      <ReviewNotice document={document} />
+      <ReviewError document={document} review={review} />
       <ApprovalError document={document} approval={approval} />
       <Problems document={document} />
-      <div className="min-h-0 flex-1 overflow-y-auto">
-        <Markdown>{document.text}</Markdown>
-      </div>
+      {comparing ? (
+        <div className="flex min-h-0 flex-1 flex-col gap-2">
+          {comparisonCaption ? (
+            <p className="shrink-0 text-muted-foreground text-xs">{comparisonCaption}</p>
+          ) : null}
+          {previous.data ? (
+            <PlanChangesView
+              original={previous.data.text}
+              current={document.text}
+              label={`Changes from revision ${previous.data.revision} to revision ${document.revision}`}
+            />
+          ) : previous.isError ? (
+            <ErrorState
+              title="Could not load the previous revision"
+              error={previous.error}
+              onRetry={() => void previous.refetch()}
+            />
+          ) : (
+            <Skeleton aria-label="Loading changes" className="h-40 w-full" />
+          )}
+        </div>
+      ) : (
+        <div className="min-h-0 flex-1 overflow-y-auto">
+          <Markdown>{document.text}</Markdown>
+        </div>
+      )}
     </div>
   )
 }
@@ -145,15 +223,46 @@ function RevisionFacts({ document }: { document: PlanDocumentDto }) {
 }
 
 type Approval = ReturnType<typeof useApprovePlanDocument>
+type Review = ReturnType<typeof useReviewPlanDocument>
+
+/** Sends `document`, the revision on screen, back to the orchestrator for review. */
+function SendBackButton({
+  document,
+  review,
+  reviewing,
+  approvalPending,
+  unsaved = false,
+}: {
+  document: PlanDocumentDto
+  review: Review
+  reviewing: boolean
+  approvalPending: boolean
+  /** Whether the screen shows an edit that no revision holds. */
+  unsaved?: boolean
+}) {
+  return (
+    <Button
+      size="sm"
+      variant="outline"
+      disabled={unsaved || document.revision === 0 || reviewing || approvalPending}
+      onClick={() => review.mutate(document.revision)}
+    >
+      <SendIcon />
+      {review.isPending ? "Sending back…" : "Send back"}
+    </Button>
+  )
+}
 
 /** Starts the plan of `document`, the revision on screen. */
 function ApproveButton({
   document,
   approval,
+  reviewing,
   unsaved = false,
 }: {
   document: PlanDocumentDto
   approval: Approval
+  reviewing: boolean
   /** Whether the screen shows an edit that no revision holds. */
   unsaved?: boolean
 }) {
@@ -161,13 +270,42 @@ function ApproveButton({
     <Button
       size="sm"
       disabled={
-        unsaved || document.revision === 0 || document.problems.length > 0 || approval.isPending
+        unsaved ||
+        document.revision === 0 ||
+        document.problems.length > 0 ||
+        reviewing ||
+        approval.isPending
       }
       onClick={() => approval.mutate(document.revision)}
     >
       <PlayIcon />
       {approval.isPending ? "Approving…" : "Approve"}
     </Button>
+  )
+}
+
+/** Shown while the orchestrator is reviewing the plan document. */
+function ReviewNotice({ document }: { document: PlanDocumentDto }) {
+  if (!document.review) return null
+  return (
+    <Alert role="status">
+      <RefreshCwIcon className="animate-spin" />
+      <AlertTitle>Review in progress</AlertTitle>
+      <AlertDescription>
+        The orchestrator is reviewing revision {document.review.revision}. Saving and approving are
+        paused until the review ends.
+      </AlertDescription>
+    </Alert>
+  )
+}
+
+/** Why the daemon refused a send back of `document`, until a new revision replaces it. */
+function ReviewError({ document, review }: { document: PlanDocumentDto; review: Review }) {
+  if (!review.error || review.variables !== document.revision) return null
+  return (
+    <p role="alert" className="max-h-32 shrink-0 overflow-y-auto text-destructive text-sm">
+      {describeError(review.error)}
+    </p>
   )
 }
 
@@ -206,6 +344,7 @@ function PlanDocumentEditor({
   draft,
   editable,
   approval,
+  review,
 }: {
   host: Host
   /** The last revision. */
@@ -214,6 +353,7 @@ function PlanDocumentEditor({
   /** Whether the goal still takes a save. */
   editable: boolean
   approval: Approval
+  review: Review
 }) {
   const goalId = document.goal_id
   const key = draftKey(host, goalId)
@@ -224,6 +364,7 @@ function PlanDocumentEditor({
   const { base, text } = draft
   const dirty = text !== base.text
   const newer = document.revision > base.revision
+  const reviewing = document.review != null || review.isPending
   // The new revision holds this very text, or the draft holds no edit to lose.
   const follows = newer && (!dirty || document.text === text)
   // The refusal of a save was of the old revision, so it goes with it.
@@ -245,16 +386,17 @@ function PlanDocumentEditor({
   const latest = useRef(text)
   latest.current = text
   const problems = useMemo(() => moveProblems(base.problems, base.text, latest.current), [base])
+  const unsaved = dirty || newer || save.isPending
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-3">
       <div className="flex min-h-7 flex-wrap items-center gap-2">
         <RevisionFacts document={base} />
         {dirty ? <Badge variant="outline">Unsaved changes</Badge> : null}
-        <div className="ml-auto flex gap-2">
+        <div className="ml-auto flex flex-wrap items-center gap-2">
           <Button
             size="sm"
-            disabled={!dirty || !editable || changedElsewhere || save.isPending}
+            disabled={!dirty || !editable || changedElsewhere || reviewing || save.isPending}
             onClick={() => save.mutate({ text, base_revision: base.revision })}
           >
             <CheckIcon />
@@ -265,15 +407,26 @@ function PlanDocumentEditor({
             {dirty ? "Discard" : "Close"}
           </Button>
           {editable ? (
-            <ApproveButton
-              document={base}
-              approval={approval}
-              unsaved={dirty || newer || save.isPending}
-            />
+            <>
+              <SendBackButton
+                document={base}
+                review={review}
+                reviewing={reviewing}
+                approvalPending={approval.isPending}
+                unsaved={unsaved}
+              />
+              <ApproveButton
+                document={base}
+                approval={approval}
+                reviewing={reviewing}
+                unsaved={unsaved}
+              />
+            </>
           ) : null}
         </div>
       </div>
 
+      <ReviewNotice document={document} />
       {changedElsewhere ? (
         <Alert>
           <RefreshCwIcon />
@@ -306,6 +459,7 @@ function PlanDocumentEditor({
           {describeError(save.error)}
         </p>
       ) : null}
+      <ReviewError document={base} review={review} />
       <ApprovalError document={base} approval={approval} />
       <Problems document={base} />
 

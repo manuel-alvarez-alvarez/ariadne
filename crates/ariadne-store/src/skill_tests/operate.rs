@@ -962,6 +962,29 @@ fn the_orchestration_skill_switches_a_struggling_agents_session() {
     );
 }
 
+/// When the user sends an edited plan document back for review, the
+/// orchestration skill keeps the user's edits, repairs only what they broke,
+/// asks a question where an edit opens a user decision, writes a new revision
+/// and lists each change with its reason where it finds a problem, and writes
+/// no revision and says so where it finds none (003, 046).
+#[test]
+fn the_orchestration_skill_reviews_an_edited_plan() {
+    let prompt = unwrapped(default_skill_document(ORCHESTRATION_SKILL).unwrap());
+    for phrase in [
+        "When the user sends an edited plan document back for review:",
+        "Keep the user's edits. Repair only what those edits broke.",
+        "Where an edit opens a point that the user must decide, ask it with the question tool. Follow step 2.",
+        "Where you find a problem, write a new revision that fixes it.",
+        "List each change with its reason in the conversation.",
+        "Where you find no problem, write no revision. Tell the user that the document has no problem.",
+    ] {
+        assert!(
+            prompt.contains(phrase),
+            "the orchestration skill and \"{phrase}\": {prompt}"
+        );
+    }
+}
+
 /// A draft is marked ready on the head the agent read, only as its
 /// author, and the request is read again right after: the forge restarts
 /// the checks on the mark, so every live session saw `pending` on the
