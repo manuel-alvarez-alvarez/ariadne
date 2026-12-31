@@ -172,7 +172,9 @@ in the root [`AGENTS.md`](../AGENTS.md).
   `.claude` link gets no write), `tools-foreign` (a skill that no generation
   wrote stays), `tools-replaced` (a link or an edit in the place of a generated
   path stays), `tools-newly-tracked` (a branch that tracks a generated path, as
-  a link or in another case, keeps its text), `tools-file-checkout` (a checkout of one file runs nothing), `tools-deadline` (a hung
+  a link or in another case, keeps its text), `tools-case-variant` (a tracked
+  skill in another case leaves the checkout current and no broken link),
+  `tools-file-checkout` (a checkout of one file runs nothing), `tools-deadline` (a hung
   generation and its children stop), `tools-stubborn` (a child that ignores TERM
   is killed).
 - `tests/githooks-command.sh` — the stand-in for `cargo`, `npm`, `npx` and

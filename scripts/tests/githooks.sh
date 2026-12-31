@@ -932,6 +932,33 @@ PYTHON
         [ "$(generation_count)" = 0 ]
         [ ! -s "$TEST_ROOT/output" ]
         ;;
+    tools-case-variant)
+        # A tracked skill under a name in another case, on either kind of file
+        # system: the checkout stays current, and the skill comes back later.
+        for dirs in .agents '.agents .claude'; do
+            setup_tools_repo
+            add_worktree
+            rm -rf "$TEST_ROOT/wt/.agents/skills/openspec-explore" \
+                "$TEST_ROOT/wt/.claude/skills/openspec-explore"
+            for dir in $dirs; do
+                mkdir "$TEST_ROOT/wt/$dir/skills/OpenSpec-Explore"
+                printf 'committed\n' > "$TEST_ROOT/wt/$dir/skills/OpenSpec-Explore/SKILL.md"
+                git -C "$TEST_ROOT/wt" add -f "$dir/skills/OpenSpec-Explore/SKILL.md"
+            done
+            git -C "$TEST_ROOT/wt" commit -q -m "chore: track a skill"
+            refresh
+            checkout_again
+            [ "$(generation_count)" = 0 ]
+            # No link without its skill.
+            [ -z "$(find "$TEST_ROOT/wt/.claude" -type l ! -exec test -e {} \; -print)" ]
+            rm -f "$TEST_ROOT/commands"
+            git -C "$TEST_ROOT/wt" checkout -q HEAD~1
+            [ "$(generation_count)" = 1 ]
+            [ "$(cat "$TEST_ROOT/wt/.agents/skills/openspec-explore/SKILL.md")" = generated ]
+            [ "$(cat "$TEST_ROOT/wt/.claude/skills/openspec-explore/SKILL.md")" = generated ]
+            rm -rf "$TEST_ROOT/repo" "$TEST_ROOT/wt"
+        done
+        ;;
     tools-deadline)
         # A generation that hangs is stopped, with every process under it.
         setup_tools_repo

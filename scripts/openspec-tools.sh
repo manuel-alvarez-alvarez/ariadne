@@ -118,15 +118,31 @@ while read -r path; do
     fi
 done < <(LC_ALL=C sort -u "$tmp/paths")
 
+# The files that git tracks under a path, in any case of its name. A file system
+# that knows case has them at their own name only, so the stamp records that.
+tracked() {
+    git -c core.quotePath=false ls-files -- ":(icase)$1"
+}
+
 installed=()
 left=()
 for path in "${generated[@]}"; do
     if ! untracked "$path" || [ -e "$path" ] || [ -L "$path" ]; then
         echo "kept $path: it is tracked, or not as a generation wrote it."
         if [ -e "$path" ]; then left+=("$path"); fi
+        while IFS= read -r file; do
+            if [ -n "$file" ] && [ -e "$file" ]; then left+=("$file"); fi
+        done <<EOF
+$(tracked "$path")
+EOF
         continue
     fi
     mkdir -p "$(dirname "$path")"
+    # No link without its skill, which a kept path can leave missing.
+    if [ -L "$tmp/project/$path" ] &&
+        [ ! -e "$(dirname "$path")/$(readlink "$tmp/project/$path")" ]; then
+        continue
+    fi
     mv "$tmp/project/$path" "$path"
     installed+=("$path")
 done

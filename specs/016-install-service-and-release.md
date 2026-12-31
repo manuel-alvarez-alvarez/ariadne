@@ -292,6 +292,7 @@ Out: what the daemon does once running (009, 012).
     `.claude/skills`. The pinned CLI writes no command files. Each name is `openspec` or starts with `openspec-`,
     so none takes the name of a skill that Ariadne ships. Git ignores them, and no tracked path changes.
     A checkout that has the files of the pinned version starts no generation, nor does a checkout of single files.
+    Claude gets no link to a skill that is not there.
     Generation replaces a path only while it holds what an earlier generation wrote there: a tracked path, in
     any case of its name, and a path of the user's or of Ariadne's, stay as they are, also when they took the
     place of a generated one. Where `.agents`, `.claude` or their `skills` folder is a link, nothing is written.
@@ -448,8 +449,9 @@ Out: what the daemon does once running (009, 012).
   the way leaves its target unchanged (`tools-linked`), and a skill that no
   generation wrote stays (`tools-foreign`), also one that took the place of a
   generated one (`tools-replaced`). A branch that tracks a generated path keeps
-  its text (`tools-newly-tracked`). A checkout of one file runs nothing
-  (`tools-file-checkout`). A child that ignores TERM does not outlive
+  its text (`tools-newly-tracked`), stays current under a name in another case, and gets
+  the skill back later (`tools-case-variant`). A checkout of one file runs
+  nothing (`tools-file-checkout`). A child that ignores TERM does not outlive
   the hook (`tools-stubborn`). A generation that hangs ends at the
   deadline with every process under it (`tools-deadline`).
 - `scripts/github-settings.sh verify` reports drift and writes nothing;
