@@ -159,11 +159,11 @@ A column with `session:` SHALL have no `ranks:`, in either order.
 
 #### Scenario: Both keys
 - **WHEN** one column has `ranks:` and `session:`
-- **THEN** the document is refused
+- **THEN** the document is refused naming the line of the second key
 
 ### Requirement: Refusal of a session breach
-A breach of the rules of `session:` SHALL be refused, and the refusal names the
-line of the second key.
+A column with both `ranks:` and `session:` SHALL be refused, and the refusal
+names the line of the second key.
 
 #### Scenario: Ranks after session
 - **WHEN** a column has `session:` and then `ranks:`
@@ -213,9 +213,8 @@ it falls through to a description line instead.
 - **AND** the line is part of the description
 
 ### Requirement: Content of a column description
-A column's description SHOULD name what its agent does, in one line. A different
-course MUST have a valid reason: what its skill says is the skill document's to
-say, not the description's to repeat.
+A column's description SHALL name what its agent does, in one line. It SHALL NOT
+repeat what its skill says, which is the skill document's to say.
 
 #### Scenario: A shipped column
 - **WHEN** a user reads the description of a shipped column
@@ -376,6 +375,7 @@ A return from `review` to `develop` SHALL continue the develop session.
 The develop agent SHALL hold `coding` then `merge` (or `pr-babysit`).
 
 #### Scenario: The develop agent of a merge workflow
+- **GIVEN** a staffing that names no skills
 - **WHEN** a task of `develop-review-merge` is staffed
 - **THEN** its develop agent holds `coding` then `merge`
 
@@ -517,10 +517,11 @@ or of the upstream, since the base can move while the push runs.
 
 ### Requirement: Restore after a failed squash commit
 Where the squash commit fails, the merge agent SHALL restore the noted revision
-with `git reset --soft`.
+with `git reset --soft`, and apply the failure rules for a hook failure where a
+hook failed.
 
 #### Scenario: A hook refuses the squash
-- **WHEN** the squash commit fails
+- **WHEN** a hook refuses the squash commit
 - **THEN** the agent restores the noted revision
 - **AND** it applies the failure rules for a hook failure
 
@@ -602,6 +603,7 @@ merge agent runs no check that the push hook runs, except the checks that
 `conflict-resolution` runs on a conflict in step 2.
 
 #### Scenario: A repository with a push hook
+- **GIVEN** a repository with a remote
 - **WHEN** the agent lands with no conflict
 - **THEN** it runs no check of the push hook itself
 
@@ -680,8 +682,8 @@ The daemon SHALL expose the catalog at `/v1/workflows`, mirroring the skill
 routes ([[skills-and-staffed-agents]]) and their error codes.
 
 #### Scenario: A round trip
-- **WHEN** a client uses every route of the catalog
-- **THEN** each one answers as the skill route of the same kind does
+- **WHEN** a client uses every route of the catalog that has a skill counterpart
+- **THEN** each one answers as that skill route does
 
 ### Requirement: List route
 `GET /v1/workflows` SHALL list every workflow, shipped and written.
@@ -757,7 +759,8 @@ delete: nothing more will ever staff a task from their snapshots.
 - **THEN** the daemon answers 409 `workflow_in_use`
 
 #### Scenario: A goal ends
-- **GIVEN** a workflow that only one goal names
+- **GIVEN** a workflow of the user's own that no repository names and only one
+  goal names
 - **WHEN** that goal ends
 - **THEN** a client can delete the workflow
 
@@ -866,12 +869,14 @@ A change of a repository's default SHALL change no existing goal.
 - **THEN** the goal keeps its workflow
 
 ### Requirement: One agent for each column
-A task SHALL be staffed one `agent` per column, each with its own model, effort,
-skills and brief (`AgentAssignment { step, skills, model, effort, brief }` in
+A task SHALL be staffed one `agent` per column that has no `session:` key (see
+"No agent for a session column"), each with its own model, effort, skills and
+brief (`AgentAssignment { step, skills, model, effort, brief }` in
 `CreateTaskRequest.agents` and `UpdateTaskRequest.agents`).
 
 #### Scenario: A staffed task
-- **WHEN** a task is created on a workflow with `develop` and `review`
+- **GIVEN** a workflow with `develop` and `review` columns and no `session:` key
+- **WHEN** a task is created on it
 - **THEN** it has one agent for each, with its own model, effort, skills and
   brief
 
@@ -970,7 +975,7 @@ Two rows on one column SHALL fold into the first.
 
 #### Scenario: A doubled row
 - **GIVEN** a task with two rows on one column
-- **WHEN** the staffing is replaced
+- **WHEN** a new staffing names that column
 - **THEN** the first row stays and the second folds into it
 
 ### Requirement: Column that an edit leaves out
@@ -1044,10 +1049,12 @@ The other column agents SHALL remain idle until their column becomes current.
 last column.
 
 #### Scenario: A middle column
+- **GIVEN** a column whose gate holds
 - **WHEN** the agent of `develop` completes its step
 - **THEN** the task moves to `review`
 
 #### Scenario: The last column
+- **GIVEN** a column whose gate holds
 - **WHEN** the agent of the last column completes its step
 - **THEN** the task finishes
 
@@ -1075,7 +1082,8 @@ Only the agent of the current column SHALL be able to call either step route.
 Another column's agent, the orchestrator and the user receive 403.
 
 #### Scenario: Another column
-- **WHEN** the agent of a column that is not current calls a step route
+- **GIVEN** a current column that does not run in the session of that agent
+- **WHEN** the agent of another column calls a step route
 - **THEN** the daemon answers 403
 
 #### Scenario: The orchestrator
@@ -1116,7 +1124,8 @@ A completion SHALL check the gate of its column before it moves the task.
 
 ### Requirement: The committed gate
 The `committed` gate SHALL pass only with at least one commit past the base and
-a clean worktree.
+a clean worktree. A completion with `no_change` follows "Gates of a completion
+with no change" instead.
 
 #### Scenario: A dirty worktree
 - **WHEN** an agent completes with a dirty worktree
@@ -1124,6 +1133,8 @@ a clean worktree.
 
 ### Requirement: The pushed gate
 The `pushed` gate SHALL pass only where the remote holds the tip of the branch.
+A completion with `no_change` follows "Gates of a completion with no change"
+instead.
 
 #### Scenario: A tip not on the remote
 - **WHEN** the remote does not have the current tip
@@ -1132,7 +1143,8 @@ The `pushed` gate SHALL pass only where the remote holds the tip of the branch.
 ### Requirement: The merged gate
 The `merged` gate SHALL pass only where the supplied merge commit and the task
 branch are ancestors of the base branch. Where a remote is configured, the
-daemon fetches its base first and checks that fetched tip.
+daemon fetches its base first and checks that fetched tip. A completion with
+`no_change` follows "Gates of a completion with no change" instead.
 
 #### Scenario: A commit on the remote base
 - **GIVEN** a configured remote
@@ -1155,7 +1167,8 @@ current remote-base ref instead.
 
 ### Requirement: The request_merged gate
 The `request_merged` gate SHALL pass only where a fresh forge read says that the
-request of the task merged.
+request of the task merged. A completion with `no_change` follows "Gates of a
+completion with no change" instead.
 
 #### Scenario: An open request
 - **WHEN** an agent completes while the request is open
@@ -1167,7 +1180,8 @@ request of the task merged.
 
 ### Requirement: Completion with no change
 A completion with `no_change` (`CompleteStepRequest.no_change`) SHALL say that
-the task has nothing to land, because its work is on the base already.
+the task has nothing to land, because its work is on the base already
+(`coding`).
 
 #### Scenario: Work on the base
 - **WHEN** the work of the task is on the base and the agent completes with
@@ -1180,11 +1194,13 @@ commit past its base and the worktree is clean, and refuses the completion
 otherwise.
 
 #### Scenario: A clean branch
-- **WHEN** the branch has no commit past the base and the worktree is clean
+- **GIVEN** the branch has no commit past the base and the worktree is clean
+- **WHEN** the agent completes with `no_change`
 - **THEN** the commit gate and the request gate pass
 
 #### Scenario: A commit past the base
-- **WHEN** the branch has a commit past the base, or the worktree is dirty
+- **GIVEN** the branch has a commit past the base, or the worktree is dirty
+- **WHEN** the agent completes with `no_change`
 - **THEN** the completion is refused
 
 ### Requirement: Way out in a refused committed gate
@@ -1210,8 +1226,7 @@ With `no_change`, the merge column SHALL skip the landing (`merge`).
 - **THEN** the agent lands nothing
 
 ### Requirement: Request of a no-change task
-With `no_change`, the request column SHALL open no request (`pr-babysit`, as the
-`coding` skill starts it).
+With `no_change`, the request column SHALL open no request (`pr-babysit`).
 
 #### Scenario: A task with nothing to land
 - **WHEN** it comes to `pr`
@@ -1313,6 +1328,7 @@ pass that the move wakes, which reads the task afresh.
 - **AND** the next pass briefs the agent of that column
 
 #### Scenario: A return during a pass
+- **GIVEN** a return of the task
 - **WHEN** a step call moves the task again while the pass that reads it still
   runs
 - **THEN** the agent that the return addresses gets the briefing
@@ -1346,6 +1362,7 @@ A retry SHALL put the task back on the first column and reuse the conversation
 of its agent where one exists on the pin that the agent still has.
 
 #### Scenario: A first-column failure
+- **GIVEN** the pin of its agent did not change
 - **WHEN** a task that failed on `develop` is retried
 - **THEN** it goes to `develop` with the same session and a retry briefing
 
@@ -1401,8 +1418,8 @@ call that ended the task returns its result to the agent.
 - **THEN** the call returns inside the agent's turn
 
 ### Requirement: Kill after the turn
-The daemon SHALL kill the agent of an ended task when its turn stops, or when
-the turn-end grace timeout runs out, whichever comes first.
+The daemon SHALL kill the agent of a finished or failed task when its turn
+stops, or when the turn-end grace timeout runs out, whichever comes first.
 
 #### Scenario: A turn that stops
 - **WHEN** the turn stops
@@ -1413,10 +1430,11 @@ the turn-end grace timeout runs out, whichever comes first.
 - **THEN** the daemon kills the agent
 
 ### Requirement: Agent with no running turn
-An agent of an ended task with no running turn SHALL be killed at once.
+An agent of a finished or failed task with no running turn SHALL be killed at
+once.
 
 #### Scenario: An idle agent
-- **WHEN** a task ends while its agent is idle
+- **WHEN** a task finishes or fails while its agent is idle
 - **THEN** the daemon kills the agent at once
 
 ### Requirement: Cancel by the user
@@ -1551,7 +1569,8 @@ The agent of the `pr` column SHALL push the branch and open the request through
 `open_pull_request` once, as the `pr-babysit` supplement of the agent seat says.
 
 #### Scenario: A new request
-- **WHEN** a task enters `pr` with no request
+- **GIVEN** a task with commits, no unfinished dependency and no request
+- **WHEN** it enters `pr`
 - **THEN** the agent pushes the branch and opens one request
 
 ### Requirement: Repeated open call
@@ -1580,8 +1599,8 @@ tools of the request accept that session.
 - **THEN** the agent gets each of them once
 
 ### Requirement: Quiet wait on the forge
-An idle column agent SHALL wait on the forge without a quiet nudge
-([[scheduler-attention-and-watchdogs#41]]).
+The idle agent of a `pr` column whose request is open SHALL wait on the forge
+without a quiet nudge ([[scheduler-attention-and-watchdogs#41]]).
 
 #### Scenario: An idle agent with an open request
 - **WHEN** the agent is quiet
@@ -1611,38 +1630,38 @@ evidence ([[pull-requests#CLI and desktop: 27]]).
 - **THEN** the daemon marks it ready for review
 
 ### Requirement: Read of the asks
-The agent SHALL read the request and the unanswered comments, and verify each
-ask at the head.
+The agent of the `pr` column SHALL read the request and the unanswered comments,
+and verify each ask at the head.
 
 #### Scenario: A new ask
 - **WHEN** a comment asks for a change
 - **THEN** the agent checks the ask against the head
 
 ### Requirement: One batch for each wake
-The agent SHALL put all accepted asks, suggestions and failures that its change
-caused in one batch per wake.
+The agent of the `pr` column SHALL put all accepted asks, suggestions and
+failures that its change caused in one batch per wake.
 
 #### Scenario: Several asks in one wake
 - **WHEN** two asks and one failure wake the agent
 - **THEN** one batch holds all three
 
 ### Requirement: Commits of a batch
-Within a batch, the agent SHALL keep related changes in one commit and unrelated
-changes in separate commits.
+Within a batch, the agent of the `pr` column SHALL keep related changes in one
+commit and unrelated changes in separate commits.
 
 #### Scenario: Two unrelated asks
 - **WHEN** a batch has two unrelated changes
 - **THEN** it makes two commits
 
 ### Requirement: Push of a batch
-The agent SHALL push a batch once.
+The agent of the `pr` column SHALL push a batch once.
 
 #### Scenario: A batch of two commits
 - **WHEN** the agent finishes a batch
 - **THEN** it pushes one time
 
 ### Requirement: Replies after a batch
-After the push, the agent SHALL reply once per comment.
+After the push, the agent of the `pr` column SHALL reply once per comment.
 
 #### Scenario: Two comments fixed
 - **WHEN** the push of the batch succeeds
@@ -1686,9 +1705,9 @@ A new ask SHALL get action.
 - **THEN** the agent acts on it
 
 ### Requirement: First rejection of an outcome
-The first rejection of the outcome of the agent SHALL get one answer with
-evidence: a fix, or one sentence on what the head does. This includes
-`Still there:` and a human's pushback.
+The first rejection of the outcome of the agent of the `pr` column SHALL get one
+answer with evidence: a fix, or one sentence on what the head does. This
+includes `Still there:` and a human's pushback.
 
 #### Scenario: Still there
 - **WHEN** a reviewer answers `Still there:` for the first time
@@ -1703,29 +1722,29 @@ and no further fix. The supplement of each seat names `escalate_comment` for it.
 - **THEN** the agent escalates the comment and writes no reply
 
 ### Requirement: Comment on the conversation
-The agent SHALL answer a comment of the other side on the conversation once
-([[pull-requests#16]]).
+The agent of the `pr` column SHALL answer a comment of the other side on the
+conversation once ([[pull-requests#16]]).
 
 #### Scenario: A conversation comment
 - **WHEN** the other side writes on the conversation
 - **THEN** the agent answers once
 
 ### Requirement: Status comments
-The agent SHALL post no status comment.
+The agent of the `pr` column SHALL post no status comment.
 
 #### Scenario: A finished batch
 - **WHEN** the agent finishes a batch
 - **THEN** it posts no status comment on the request
 
 ### Requirement: No readiness report by the agent
-The agent SHALL report no readiness.
+The agent of the `pr` column SHALL report no readiness.
 
 #### Scenario: A green request
 - **WHEN** all checks pass
 - **THEN** the agent reports no readiness
 
 ### Requirement: No draft mark by the agent
-The agent SHALL mark no draft.
+The agent of the `pr` column SHALL mark no draft.
 
 #### Scenario: A draft request
 - **WHEN** the agent works on it
@@ -1748,9 +1767,10 @@ reason.
 - **THEN** it keeps the code and gives a reason
 
 ### Requirement: List of failed checks
-The agent SHALL work from the one list of failed checks that the news carries at
-the final rollup ([[pull-requests#12]]), reproduce each at the head, and fix
-every failure that the request's own change causes in one batch.
+The agent of the `pr` column SHALL work from the one list of failed checks that
+the news carries at the final rollup ([[pull-requests#12]]), reproduce each at
+the head, and fix every failure that the request's own change causes in one
+batch.
 
 #### Scenario: Two failures of its own
 - **WHEN** the news lists two failed checks that the change caused
@@ -1777,6 +1797,7 @@ it merges.
 - **THEN** the agent rebases
 
 #### Scenario: No such rule
+- **GIVEN** no rule that requires a linear request branch
 - **WHEN** there is a confirmed base conflict
 - **THEN** the agent merges the base
 
@@ -1829,9 +1850,9 @@ and the checks of the forge run on the head.
 - **THEN** it runs no check before the push
 
 ### Requirement: Push after a merge
-After a merge, the agent SHALL push only when the update fast-forwards,
-`HEAD:<head>`, the head branch of the request, on either seat. A keeper's
-briefing spells that command with its remote
+After a merge, the agent that keeps the request SHALL push only when the update
+fast-forwards, `HEAD:<head>`, the head branch of the request, on either seat. A
+keeper's briefing spells that command with its remote
 ([[babysitting-a-request-by-hand#4]]).
 
 #### Scenario: A merged base
@@ -1840,17 +1861,17 @@ briefing spells that command with its remote
 
 ### Requirement: Push after a rebase
 A rebase replaces the pushed commits of the head branch, so after one the agent
-SHALL push that branch alone with `--force-with-lease` pinned to the tip that it
-fetched, the lease and the target both naming the head branch, since the local
-branch of a keeper is not the head branch.
+that keeps the request SHALL push that branch alone with `--force-with-lease`
+pinned to the tip that it fetched, the lease and the target both naming the head
+branch, since the local branch of a keeper is not the head branch.
 
 #### Scenario: A rebased branch
 - **WHEN** the agent rebased the head branch
 - **THEN** it pushes with the lease on the tip that it fetched
 
 ### Requirement: Commits of others before a rebase push
-Before the push after a rebase, the agent SHALL first take in every commit that
-others pushed to the head branch.
+Before the push after a rebase, the agent that keeps the request SHALL first
+take in every commit that others pushed to the head branch.
 
 #### Scenario: A commit of another
 - **WHEN** another user pushed to the head branch
@@ -1865,8 +1886,9 @@ again.
 - **THEN** the agent reports it and does not push again
 
 ### Requirement: No other force push
-The agent SHALL never force-push another way or another branch, push to another
-branch, or amend a pushed commit outside the rebase of "Push after a rebase".
+The agent that keeps the request SHALL never force-push another way or another
+branch, push to another branch, or amend a pushed commit outside the rebase of
+"Push after a rebase".
 
 #### Scenario: A pushed commit
 - **WHEN** the agent wants to change a pushed commit outside a rebase
@@ -1883,16 +1905,16 @@ covers it.
 - **THEN** the reviewer reviews the full diff
 
 ### Requirement: Head read after fixes
-The agent SHALL read the head again after its fixes.
+The agent of the `pr` column SHALL read the head again after its fixes.
 
 #### Scenario: A batch of fixes
 - **WHEN** the agent pushed its fixes
 - **THEN** it reads the head again
 
 ### Requirement: Merged request
-On a merge, the agent SHALL bring the remote base into the checkout, the primary
-checkout at the `Repo:` path of the briefing as `merge` names it, before it
-completes the step.
+On a merge, the agent of the `pr` column SHALL bring the remote base into the
+checkout, the primary checkout at the `Repo:` path of the briefing as `merge`
+names it, before it completes the step.
 
 #### Scenario: A merge
 - **WHEN** the news says that the request merged
@@ -1942,7 +1964,8 @@ dependency of the task has not finished. The daemon starts no agent for it, and
 the wait of the task reads `waits for every upstream request to merge`.
 
 #### Scenario: An open upstream request
-- **WHEN** a task reaches its request column while its upstream is open
+- **GIVEN** a task with no request
+- **WHEN** it reaches its request column while its upstream is open
 - **THEN** no agent starts
 - **AND** the wait reads `waits for every upstream request to merge`
 
@@ -1960,6 +1983,7 @@ branch of a task that started on its upstream branches
 ([[goal-and-task-lifecycle#10]]), before the column's agent gets its briefing.
 
 #### Scenario: An upstream finished
+- **GIVEN** a task that started on its upstream branches
 - **WHEN** every upstream finishes
 - **THEN** the daemon takes the base branch in
 - **AND** the agent then gets its briefing
@@ -2146,17 +2170,16 @@ its columns at creation.
 - **THEN** it snapshots the columns of that workflow
 
 ### Requirement: Staffing of a goal-less task
-A goal-less task SHALL need one agent for each column, with the same staffing
-checks as goal tasks.
+A goal-less task with a workflow SHALL need one agent for each column, with the
+same staffing checks as goal tasks.
 
 #### Scenario: A missing agent
-- **WHEN** a goal-less create leaves a column unstaffed, or misses context or
-  dependencies
+- **WHEN** a goal-less create leaves a column unstaffed
 - **THEN** it is refused with the same reasons as a goal task
 
 ### Requirement: Walk of a goal-less task
-A goal-less task SHALL walk the saved columns through `complete_step` and
-`fail_step`, with their saved gates.
+A goal-less task with a workflow SHALL walk the saved columns through
+`complete_step` and `fail_step`, with their saved gates.
 
 #### Scenario: A walk with no goal
 - **WHEN** the column agents call the step tools
@@ -2168,22 +2191,23 @@ A goal-less task SHALL walk the saved columns through `complete_step` and
 - **THEN** the saved columns stay
 
 ### Requirement: Catalog edits and goal-less tasks
-A catalog edit SHALL NOT change the columns of a goal-less task.
+A catalog edit SHALL NOT change the columns of a goal-less task with a workflow.
 
 #### Scenario: An edit after the creation
 - **WHEN** the workflow is edited
 - **THEN** the columns of the task stay
 
 ### Requirement: Worktree of a goal-less task
-The worktree of a goal-less task SHALL be `worktrees/tasks/<task-tail>-eng`.
+The worktree of a goal-less task with a workflow SHALL be
+`worktrees/tasks/<task-tail>-eng`.
 
 #### Scenario: A goal-less task with a workflow
 - **WHEN** its worktree is made
 - **THEN** it is at that path
 
 ### Requirement: Workflow fields of a goal-less task
-`TaskDto.workflow` SHALL name the saved workflow of a goal-less task, and
-`TaskDto.steps` carries its saved columns.
+`TaskDto.workflow` SHALL name the saved workflow of a goal-less task with a
+workflow, and `TaskDto.steps` carries its saved columns.
 
 #### Scenario: A read of such a task
 - **WHEN** a client reads a goal-less task
@@ -2197,13 +2221,6 @@ A goal task SHALL carry null and an empty array in `TaskDto.workflow` and
 #### Scenario: A read of a goal task
 - **WHEN** a client reads a goal task
 - **THEN** `workflow` is null and `steps` is empty
-
-### Requirement: Existing behavior of goal tasks
-A goal task SHALL keep its existing behavior beside the goal-less tasks.
-
-#### Scenario: A goal task
-- **WHEN** a goal task runs
-- **THEN** it behaves as before
 
 ### Requirement: Operation names for goal-less creation
 The reserved `pr-review` and `pr-babysit` workflows SHALL remain on their
@@ -2243,28 +2260,23 @@ refuses an agent that names none.
 - **THEN** it is refused
 
 ### Requirement: Workflow of a goal task
-A task of a goal SHALL still require a workflow and keep the rules of a goal
-that runs on one, in the requirements of this list:
-
-```
-(see "Workflow of a goal")
-(see "One agent for each column")
-(see "Shared branch and worktree")
-(see "Completion of a step")
-(see "Gate check of a completion")
-(see "Briefing of a first entry")
-(see "Stop rule of the columns")
-(see "Workflow in the orchestrator briefing")
-(see "Workflow of a goal row")
-(see "The develop-review-pr workflow")
-(see "No catalog workflow for a pull request operation")
-(see "Saved columns of a worker task")
-(see "Workflow of a goal-less task")
-```
+A task of a goal SHALL still require a workflow.
 
 #### Scenario: A goal task
 - **WHEN** a task is created on a goal
 - **THEN** it walks the columns of the goal's workflow
+
+### Requirement: Rules of a goal task
+A task of a goal SHALL keep each behavior that the requirements from (see
+"Workflow of a goal") up to (see "Task with no workflow") give a goal task.
+
+#### Scenario: A goal task
+- **WHEN** a goal task runs
+- **THEN** it behaves as before
+
+#### Scenario: A goal task beside goal-less tasks
+- **WHEN** a task of a goal runs on its workflow
+- **THEN** it is staffed, gated, briefed and ended as those requirements say
 
 ### Requirement: Column with a session key
 A column with `session: <column>` SHALL run in the session of the agent of the
@@ -2417,7 +2429,8 @@ Cleanup SHALL end an explainer only when it removes the worktree.
 For Ariadne, only main SHALL require linear history.
 
 #### Scenario: A branch other than main
-- **WHEN** a change lands on a PR branch
+- **GIVEN** a PR branch in Ariadne
+- **WHEN** a change lands on it
 - **THEN** the branch does not need linear history
 
 ### Requirement: Update of a published branch
@@ -2436,14 +2449,15 @@ Published Ariadne PR commits MUST NOT be rebased.
 - **THEN** no published commit is rebased
 
 ### Requirement: No forced push of main
-Main MUST NOT be force-pushed.
+For Ariadne, main MUST NOT be force-pushed.
 
 #### Scenario: A push to main
 - **WHEN** a push to main would need force
 - **THEN** it is not forced
 
 ### Requirement: Checks before a squash merge
-GitHub CI MUST pass on the current PR head before a GitHub squash merge.
+For Ariadne, GitHub CI MUST pass on the current PR head before a GitHub squash
+merge.
 
 #### Scenario: A new head
 - **WHEN** the PR head moves after CI passed

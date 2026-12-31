@@ -35,7 +35,6 @@ posted review.
 #### Scenario: A submitted review
 - **WHEN** an agent submits a review
 - **THEN** no attention item is raised for it
-- **AND** the session raises no `waiting_user`
 - **AND** neither client shows a row, a toast or a badge increment for it, also
   after the agent is relaunched
 
@@ -166,7 +165,12 @@ The Goals board SHALL draw the shared items as blocks ([[desktop-app#39]]).
 - **GIVEN** a list with items on tasks and on goals
 - **WHEN** the user opens the Goals board
 - **THEN** each block stands under its task or its goal line with its content
-- **AND** a block offers a single-select answer
+
+#### Scenario: A single-select question on the board
+- **GIVEN** a waiting item whose question block has one question with a single
+  choice
+- **WHEN** the user opens the Goals board
+- **THEN** the block offers that single-select answer
 
 #### Scenario: An incomplete read on the board
 - **GIVEN** an attention read that is incomplete
@@ -309,7 +313,8 @@ The recovery producer SHALL raise its items from evidence that the daemon
 already keeps for its own retry loops, never from a guess.
 
 #### Scenario: A forge error with a retry that continues
-- **GIVEN** a fetch error that the daemon retries with no budget
+- **GIVEN** a fetch error that names no missing CLI and no signed-out marker,
+  which the daemon retries with no budget
 - **WHEN** a client reads the list
 - **THEN** the recovery producer raises no item for it
 
@@ -353,7 +358,8 @@ disabled, the spawn-retry budget is spent, or no candidate model is left.
 - **THEN** it raises no `quota` item
 
 #### Scenario: A candidate model remains
-- **GIVEN** an exhausted session with a candidate model to try
+- **GIVEN** an exhausted session with a candidate model to try, switching
+  enabled and the budget not spent
 - **WHEN** a client reads the list
 - **THEN** it raises no `quota` item
 
@@ -526,13 +532,14 @@ the record saying told.
 - **THEN** the orchestrator is told of the second failure
 
 ### Requirement: Claim of a goal attention delivery
-A delivery of the goal attention prompt SHALL claim nothing ahead of its write,
-so a write that fails leaves nothing of it to release.
+A delivery of the goal attention prompt SHALL claim nothing in the store ahead
+of its write, so a write that fails leaves it nothing of its own to release
+there.
 
 #### Scenario: A write that fails
 - **GIVEN** a delivery of the goal attention prompt whose write fails
-- **WHEN** the connection releases what it did not write
-- **THEN** it releases nothing for that delivery
+- **WHEN** the connection releases the claims that it did not write
+- **THEN** it releases nothing in the store for that delivery
 - **AND** no failure counts as confirmed
 
 ### Requirement: Condition to skip a resend
@@ -565,7 +572,7 @@ meantime. A stale answer would hand off the same failure a second time.
 
 #### Scenario: A pass that started before the confirmation
 - **GIVEN** a pass that read the goal before the turn confirmed the failure
-- **WHEN** the pass reaches the hand-off
+- **WHEN** the confirmation lands before the pass reads the list
 - **THEN** it does not tell the orchestrator that failure again
 
 ### Requirement: Last read before the hand-off
@@ -644,17 +651,20 @@ session at that moment. An orchestrated goal that still waits for its first
 launch does not count as answered.
 
 #### Scenario: A goal before its first launch
-- **GIVEN** an orchestrated goal with no orchestrator session yet
+- **GIVEN** an orchestrated goal with no orchestrator session yet and no give-up
+  mark
 - **WHEN** one of its tasks is failed
 - **THEN** the task raises no item
 
 #### Scenario: A dead orchestrator that is not given up
-- **GIVEN** a dead orchestrator that the daemon can still relaunch
+- **GIVEN** a failed task whose failure is not confirmed, and a dead
+  orchestrator that the daemon can still relaunch
 - **WHEN** a client reads the list
 - **THEN** the failed task raises no item
 
 #### Scenario: A given-up orchestrator
-- **GIVEN** a goal whose give-up mark is set
+- **GIVEN** a `planning` or `active` goal with a failed task, whose give-up mark
+  is set
 - **WHEN** a client reads the list
 - **THEN** the failed task raises its item
 - **AND** the orchestrator's give-up raises a second, independent item beside it
@@ -756,17 +766,20 @@ may still be coming.
 - **THEN** the failed task raises no item
 
 ### Requirement: Item for a descriptor-limit failure
-A task failed on the daemon's own descriptor-limit words SHALL be `resource`,
-grouped into one item that names every such task: one machine is out of
-descriptors, so there is not one item for each task that it failed.
+A task of those (see "Item for a failed task") that failed on the daemon's own
+descriptor-limit words SHALL be `resource`, grouped into one item that names
+every such task: one machine is out of descriptors, so there is not one item for
+each task that it failed.
 
 #### Scenario: One task
-- **GIVEN** a task failed on the descriptor-limit words
+- **GIVEN** a task failed on the descriptor-limit words, whose orchestrator has
+  had its say
 - **WHEN** a client reads the list
 - **THEN** a `resource` item names that task
 
 #### Scenario: Two tasks with the same words
-- **GIVEN** two tasks failed on the descriptor-limit words
+- **GIVEN** two tasks failed on the descriptor-limit words, whose orchestrators
+  have had their say
 - **WHEN** a client reads the list
 - **THEN** one grouped item names both tasks
 
@@ -776,12 +789,14 @@ alone and carries its own ended reason as the summary, rather than a guess into
 a group.
 
 #### Scenario: A task failed for another reason
-- **GIVEN** a task failed for an unrelated reason
+- **GIVEN** a task failed for an unrelated reason, whose orchestrator has had
+  its say
 - **WHEN** a client reads the list
 - **THEN** an `unknown` item carries that reason
 
 #### Scenario: Two different reasons
-- **GIVEN** two tasks failed for different reasons
+- **GIVEN** two tasks failed for different reasons, whose orchestrators have had
+  their say
 - **WHEN** a client reads the list
 - **THEN** there are two separate `unknown` items
 
@@ -901,10 +916,10 @@ wherever the CLI is missing from.
 - **THEN** a `configuration` item names the repository
 
 ### Requirement: Other forge fetch errors
-Any other fetch error, besides the `access` one, SHALL raise nothing. The forge
-poll retries it forever with no budget to spend, so no evidence shows that
-recovery has given up. To raise every retryable forge hiccup as a human blocker
-would be speculative classification.
+A fetch error that names neither a missing CLI nor the sign-in marker of
+`access` SHALL raise nothing. The forge poll retries it forever with no budget
+to spend, so no evidence shows that recovery has given up. To raise every
+retryable forge hiccup as a human blocker would be speculative classification.
 
 #### Scenario: A different error
 - **GIVEN** an enabled integration whose fetch failed on a different error
@@ -1290,11 +1305,11 @@ one.
 - **THEN** it raises no attention and no item
 
 ### Requirement: Idle turn
-An idle turn SHALL raise no item.
+The session producer SHALL raise no item for an idle turn.
 
 #### Scenario: A turn ends and the session is idle
 - **WHEN** a session goes idle
-- **THEN** the list has no item for it
+- **THEN** the session producer raises no item for it
 
 ### Requirement: Target of a session item
 Each item of the session producer SHALL target its session console.
@@ -1319,10 +1334,11 @@ never got.
 - **THEN** the console has no permission block for the call
 
 ### Requirement: Permission block that stays
-A permission that a person answered at the console SHALL keep its block and
-their choice. A permission that the daemon denied (an AI `deny`, or the reject
-option of a learned rule) or cancelled (`option_id` null) also keeps its block:
-the call fails, and the answer is the one line that says why.
+A permission on one of Ariadne's own MCP tools that a person answered at the
+console SHALL keep its block and their choice. One that the daemon denied (an AI
+`deny`, or the reject option of a learned rule) or cancelled (`option_id` null)
+also keeps its block: the call fails, and the answer is the one line that says
+why.
 
 #### Scenario: An AI deny
 - **WHEN** the AI denies a permission
@@ -1520,6 +1536,28 @@ escalated thread").
 - **GIVEN** a review request that nobody is assigned to, and an escalated thread
 - **WHEN** a client reads the list
 - **THEN** each has an item
+
+#### Scenario: An unassigned review request
+- **WHEN** a client renders its item
+- **THEN** a toast titled "Review needed" names the request, its repository and
+  its required action
+
+#### Scenario: An escalated thread
+- **WHEN** a client renders its item
+- **THEN** a toast titled "Thread escalated" names the request, its repository
+  and its required action
+- **AND** the item renders as a recovery item, not as a task or a session row
+
+#### Scenario: A session with no producer item
+- **GIVEN** a session with a bare `waiting_user`, such as of a completed
+  automated review
+- **WHEN** a client renders the session
+- **THEN** it raises no notification and no badge
+
+#### Scenario: Repeated reads of one item
+- **WHEN** repeated reads return the same item
+- **THEN** one toast is raised, and a withdrawal raises none
+- **AND** a later, different item on the same request raises its own
 
 ### Requirement: Request without evidence
 A review request item SHALL NOT be raised for a request that is closed, merged,
@@ -1979,7 +2017,8 @@ A change to one cause SHALL NOT restore the dismissed reminder of another cause.
 ### Requirement: Migration of the cause revisions
 The database migration that splits the pull-request causes SHALL start each
 revision at the previous shared value, so existing occurrences and dismissals
-are preserved.
+are preserved. A reversal of the addition on a populated database removes the
+four new triggers and the `pull_request_cause` revision rows.
 
 #### Scenario: A populated database
 - **GIVEN** a database with occurrences, dismissals and work
@@ -1988,7 +2027,7 @@ are preserved.
 
 #### Scenario: A reversal of the addition
 - **GIVEN** a populated database copy
-- **WHEN** the store migration test reverses the addition
+- **WHEN** the addition is reversed
 - **THEN** it removes the four new triggers and the revision rows of the
   pull-request causes
 

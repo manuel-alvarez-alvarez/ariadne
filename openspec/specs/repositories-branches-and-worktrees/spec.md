@@ -45,7 +45,8 @@ permission mode and a default workflow.
 - **THEN** its record holds those fields
 
 ### Requirement: Default workflow of a new repository
-The default workflow of a repository SHALL be `develop-review-merge`.
+The default workflow of a repository registered without one SHALL be
+`develop-review-merge`.
 
 #### Scenario: No workflow named
 - **WHEN** a repository is registered with no default workflow
@@ -53,7 +54,8 @@ The default workflow of a repository SHALL be `develop-review-merge`.
 
 #### Scenario: Another default
 - **WHEN** a repository is registered or edited with another default
-- **THEN** new goals take that default
+- **THEN** new goals with no workflow, with this repository first, take that
+  default
 
 ### Requirement: Workflow of a goal with none named
 A goal that leaves its workflow out SHALL take the default of its first
@@ -165,7 +167,7 @@ task branch.
 
 #### Scenario: A new task
 - **GIVEN** a repository
-- **WHEN** a task of a goal that references it starts
+- **WHEN** a task in that repository starts
 - **THEN** its worktree is cut from that repository's base on its task branch
 
 #### Scenario: The lifecycle of a worktree
@@ -252,7 +254,8 @@ SHALL have its branch cut from the repository base, with each unfinished
 upstream task branch then merged into it, in the task's worktree.
 
 #### Scenario: An upstream in review
-- **GIVEN** a task whose upstream passed review
+- **GIVEN** a task that starts on the branch of an unfinished upstream that
+  passed review
 - **WHEN** it starts
 - **THEN** its branch is the base with the upstream branch merged in
 
@@ -285,7 +288,8 @@ A branch that the same start cut SHALL go with its worktree when a merge
 conflicts, so a later start cuts it again.
 
 #### Scenario: A conflict at the start
-- **GIVEN** upstream branches that conflict
+- **GIVEN** upstream branches that conflict, and a start that cut the task
+  branch
 - **WHEN** the dependent's start fails
 - **THEN** no branch is left behind
 
@@ -355,12 +359,13 @@ whatever that task's own status is by then, when `delete_merged_worktrees` is
 set.
 
 #### Scenario: A cancelled goal
-- **GIVEN** a goal with running, failed and cancelled tasks
+- **GIVEN** `delete_merged_worktrees` is set, and a goal with running, failed
+  and cancelled tasks
 - **WHEN** it is cancelled
 - **THEN** every one of their worktrees is removed
 
 #### Scenario: A completed goal
-- **GIVEN** a goal with a cancelled task
+- **GIVEN** `delete_merged_worktrees` is set, and a goal with a cancelled task
 - **WHEN** it completes
 - **THEN** that task's worktree is removed
 
@@ -391,14 +396,15 @@ The daemon SHALL watch each task branch's head and announce a move on the event
 stream, so clients see a commit without polling.
 
 #### Scenario: A commit
-- **WHEN** a commit is made on a task branch
+- **GIVEN** a task that has not failed or ended
+- **WHEN** a commit is made on its task branch
 - **THEN** it reaches the event stream
 
 ### Requirement: Watch at startup
 The watch SHALL be established for the worktrees found at startup.
 
 #### Scenario: The startup sweep
-- **GIVEN** worktrees on disk
+- **GIVEN** worktrees on disk of tasks that have not failed or ended
 - **WHEN** the daemon starts
 - **THEN** it follows their branches
 
@@ -495,11 +501,11 @@ The permission mode SHALL be set when the repository is registered and changed
 by editing it, from the CLI and the desktop app alike.
 
 #### Scenario: A mode at registration
-- **WHEN** a repository is registered with a mode
+- **WHEN** a repository is registered with a mode other than `ai`
 - **THEN** it takes that mode
 
 #### Scenario: A mode edit
-- **WHEN** an edit names only the mode
+- **WHEN** an edit names only a mode other than `ai`
 - **THEN** the mode changes
 
 ### Requirement: Edit without a permission mode

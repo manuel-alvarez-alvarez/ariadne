@@ -59,7 +59,7 @@ A requirement that two rules state is in the row of each one.
 | 50 | Automatic retry<br>No retry for another failure<br>Times of the automatic retries<br>Notices of a retry<br>Notice kept until told<br>One send of a notice<br>Move of a retry<br>One write for a retry<br>Retry kept in the store<br>Dependents during a retry<br>Failure after the last retry<br>Removal of a scheduled retry<br>Silence during a scheduled retry<br>Retry of an ended goal<br>Exhausted flag at the failure |
 | 51 | Start of a moved task<br>Column that the workflow does not hold<br>First worktree of a moved task<br>Later starts of a moved task |
 | 52 | No watchdog for an explainer<br>End with no submission<br>Daemon stop with an explainer<br>Attention of an explanation |
-| 53 | One agent start at a time<br>Starts that are paced<br>Starts that are not paced<br>Revived session<br>Host with no load sample<br>Load of a new agent |
+| 53 | One agent start at a time<br>Starts that are paced<br>Starts that are not paced<br>Revived session<br>Host with no load sample |
 | 54 | Agents at work<br>No start at the limit<br>No turn at the limit<br>Agent whose nudge waits<br>Nudge after the wait<br>Replacement of its own session<br>Turn from a person or a post<br>No stop below the limit |
 | 55 | Order of waiting work<br>Pass woken by one event<br>Turn for an idle agent in the order<br>New work after older work |
 | 56 | Reason of a waiting task<br>Wake of waiting work<br>End of a waiting reason |

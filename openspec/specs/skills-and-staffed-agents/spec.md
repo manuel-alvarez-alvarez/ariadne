@@ -65,7 +65,7 @@ unchanged by the join.
 
 #### Scenario: A separator in the name
 - **WHEN** a name holds `/` or `\`, or is `.` or `..`
-- **THEN** it fails the path check
+- **THEN** it is refused with 422
 
 ### Requirement: Refusal of a skill name
 A name that fails either part SHALL be refused with 422 rather than written,
@@ -222,12 +222,17 @@ operate      conflict-resolution, merge, pr-babysit
 - **WHEN** a fresh database is opened
 - **THEN** it holds every shipped skill, each on its own text
 
+#### Scenario: The shipped workflows
+- **WHEN** each shipped workflow is read
+- **THEN** it stages shipped skills only
+
 ### Requirement: No skill for opening a request
 The catalog SHALL hold no `pull-request` skill: opening a request is the
 daemon's own tool (`open_pull_request`), and the agent that works the `pr`
 column makes that one call ([[workflows]]).
 
 #### Scenario: The catalog
+- **GIVEN** a fresh database
 - **WHEN** an agent wants to open a request
 - **THEN** no `pull-request` skill exists for it
 
@@ -312,7 +317,8 @@ Seeding SHALL be by name and run on every open: a shipped skill that the
 database lacks is added on the shipped text.
 
 #### Scenario: A new shipped skill
-- **WHEN** an existing database is opened by a release with a new skill
+- **GIVEN** an existing database that lacks the name of the new skill
+- **WHEN** it is opened by a release with a new skill
 - **THEN** the skill is added on its shipped text
 
 ### Requirement: Documents that seeding leaves alone
@@ -325,12 +331,14 @@ stays edited, and a deleted skill of the user's own stays deleted.
 - **THEN** no row that it held is reseeded
 
 ### Requirement: Adoption of a user skill
-A skill of the user's own under a name that the catalog gained SHALL be adopted:
-the row becomes a built-in, its text stays as the override, and a reset of it
-goes to the shipped document.
+A skill of the user's own under a name that the catalog gained SHALL be adopted,
+but not `explainer` (see "Move of a user skill named explainer"): the row
+becomes a built-in, its text stays as the override, and a reset of it goes to
+the shipped document.
 
 #### Scenario: A name the catalog gains
-- **GIVEN** a user skill with a name that the catalog now ships
+- **GIVEN** a user skill with a name, other than `explainer`, that the catalog
+  now ships
 - **WHEN** the database is opened
 - **THEN** it is a built-in on its own text
 - **AND** a reset gives the shipped document
@@ -341,7 +349,8 @@ first free name of `explainer-custom`, `explainer-custom-2` and so on, since no
 task agent may load `explainer` (see "Refused skills of a task agent").
 
 #### Scenario: An old explainer skill
-- **GIVEN** a user skill `Explainer` with work on it
+- **GIVEN** a user skill `Explainer` with work on it, and the name
+  `explainer-custom` free
 - **WHEN** the database is opened
 - **THEN** it moves to `explainer-custom`
 
@@ -388,10 +397,11 @@ row.
 
 ### Requirement: Dropped row on the shipped text
 A dropped row still on the shipped text, which holds nothing of anybody's, SHALL
-go.
+go, unless an open goal loads it (see "Dropped row that an open goal loads").
 
 #### Scenario: An untouched row
-- **WHEN** a dropped built-in has no document of a user
+- **GIVEN** no open goal loads the dropped built-in
+- **WHEN** it has no document of a user
 - **THEN** the row is deleted
 
 ### Requirement: Dropped row with a user document
@@ -446,11 +456,13 @@ column, SHALL NOT be deleted while that goal is not yet `completed` or
 or snapshot, so a skill that only such a goal names is free to delete.
 
 #### Scenario: A loaded skill
-- **WHEN** a client deletes a skill that an agent loads
+- **GIVEN** an agent of an open goal loads a skill
+- **WHEN** a client deletes the skill
 - **THEN** it is refused
 
 #### Scenario: A goal ends
-- **GIVEN** a skill that only one goal's agent and snapshot name
+- **GIVEN** a skill of the user's own that only one goal's agent and snapshot
+  name
 - **WHEN** that goal ends
 - **THEN** the skill can be deleted
 
@@ -486,6 +498,15 @@ every other    a column agent's, `pr-babysit` included
 - **THEN** only `pr-reviewer` has the pull request seat
 - **AND** `explainer` shows its own seat and `pr-babysit` is a task skill
 
+#### Scenario: An explainer session
+- **WHEN** an explainer session starts
+- **THEN** it indexes `explainer` alone and holds its document in the run
+  directory
+
+#### Scenario: An edit of the explainer skill
+- **WHEN** a user edits or resets `explainer`
+- **THEN** the next explainer start reads the new text
+
 ### Requirement: Stages of pr-babysit
 `pr-babysit` SHALL be staged by the `pr` column of `develop-review-pr`
 ([[workflows]]), and the daemon also loads it for a keeper session on a request
@@ -518,11 +539,12 @@ and on `pr-reviewer` unless the agent belongs to the task of a review operation
 - **THEN** the three skills are not there
 
 ### Requirement: Skills screen
-The Skills screen SHALL show all the skills.
+The Skills screen SHALL show all three of them: `orchestration`, `pr-reviewer`
+and `explainer`.
 
 #### Scenario: The screen
 - **WHEN** a user opens the Skills screen
-- **THEN** it shows the three skills too
+- **THEN** it shows `orchestration`, `pr-reviewer` and `explainer`
 
 ### Requirement: Skills with no document
 `list_skills` SHALL NOT list a skill with no document, shipped or written, or
@@ -710,9 +732,9 @@ the test exists and asserts the claim.
 - **THEN** the agent reads it and confirms that it asserts the claim
 
 ### Requirement: Criterion with no proof
-A criterion with no proof SHALL NOT be done on any path of `coding`, structure
-and prose included: it fixes the criterion or reports the blocker, and never
-passes it as an open concern.
+A criterion with no proof SHALL NOT count as done on any path of `coding`,
+structure and prose included: it fixes the criterion or reports the blocker, and
+never passes it as an open concern.
 
 #### Scenario: A criterion with no proof
 - **WHEN** a criterion has no proof at the end
@@ -935,6 +957,11 @@ code-review          a reported result for a check that it cannot run here, and
 #### Scenario: Stale evidence
 - **WHEN** a reported check is for an older revision
 - **THEN** the review does not reuse it
+
+#### Scenario: No check named by the repository
+- **GIVEN** a repository whose rules name no check
+- **WHEN** `code-review` checks the changed files
+- **THEN** it runs the checks of the push hook
 
 ### Requirement: Reads outside the diff
 A review skill SHALL read outside the diff only to judge a risk that it can
@@ -1162,7 +1189,8 @@ reads now.
 the report's record of it.
 
 #### Scenario: An outside event
-- **WHEN** a criterion asks for an event outside the repository
+- **GIVEN** a report that records an event outside the repository
+- **WHEN** a criterion asks for that event
 - **THEN** the report's record passes it
 
 ### Requirement: Request that no criterion holds
@@ -1348,7 +1376,8 @@ column report or to the skill that invoked this one, since a squash drops the
 body.
 
 #### Scenario: A dropped intent
-- **WHEN** the resolution drops an intent
+- **GIVEN** no skill invoked the resolution
+- **WHEN** it drops an intent
 - **THEN** the commit body and the report name it
 
 ### Requirement: Checks of a resolution
@@ -1365,6 +1394,13 @@ their own.
 #### Scenario: The two skills
 - **WHEN** a reader checks `merge` and `pr-babysit`
 - **THEN** they state no conflict method
+
+#### Scenario: No forced push
+- **WHEN** a reader checks `merge` and `pr-babysit`
+- **THEN** `merge` never force-pushes, also not with `--force-with-lease`
+- **AND** `pr-babysit` force-pushes only the head branch of the request, with a
+  lease pinned to the tip that it fetched, after a rebase that a written
+  linear-branch rule requires
 
 ### Requirement: Place of the conflict document
 `merge` and `pr-babysit` SHALL each locate the document as
@@ -1473,6 +1509,11 @@ runs on ([[models-effort-and-pins]]).
 #### Scenario: A column with no named skills
 - **WHEN** the orchestrator names no skills for a column
 - **THEN** the agent holds the skills of the column
+
+#### Scenario: The rank of a column
+- **WHEN** the supplement of `orchestration` is read
+- **THEN** it selects within the permitted ranks of each column, after a
+  case-by-case assessment of scope and complexity
 
 ### Requirement: Effort and brief of a staffing
 The orchestrator MAY size the effort beside the model and MAY add a brief that
@@ -1603,6 +1644,7 @@ by its descriptor, with the name resolved once and never again, so a path
 swapped for a symlink after the sync checked it is still refused, not raced.
 
 #### Scenario: A swap after the check
+- **GIVEN** a Unix host
 - **WHEN** a path turns into a symlink after the check
 - **THEN** the open refuses it
 
@@ -1648,7 +1690,7 @@ A write that still fails, with every fresh name taken or the rename refused,
 SHALL be cleaned up if it was left behind.
 
 #### Scenario: A persistent failure
-- **WHEN** every attempt fails
+- **WHEN** the rename is refused
 - **THEN** the fresh file left behind is removed
 
 ### Requirement: Report of a failed sync
@@ -1661,13 +1703,14 @@ than report success with one document stale or missing.
 - **THEN** the sync fails and names that skill
 
 ### Requirement: Native skill links
-Each successful sync SHALL also link every skill folder, one link per name, into
+Each successful sync SHALL also link every skill folder, one link per name, but
+not a blank one (see "No native link for an empty skill"), into
 `<native-home>/.claude/skills` for Claude Code and OpenCode (`opencode` and
 `opencode-v2`) and into `<native-home>/.agents/skills` for Codex and OpenCode.
 
 #### Scenario: A sync
 - **WHEN** a sync succeeds
-- **THEN** each skill is linked in both native directories
+- **THEN** each skill with a document is linked in both native directories
 
 #### Scenario: The launched agents
 - **WHEN** `claude-acp`, `codex-acp`, `opencode` or `opencode-v2` launches
@@ -1708,6 +1751,7 @@ at all: broken, wherever it once pointed, so nothing of the user's is lost.
 
 ### Requirement: Native link of a removed name
 A link for a name that is no longer in the store SHALL be removed the same way,
+where Ariadne may replace it (see "Native entry that Ariadne may replace"),
 while every other entry is left alone.
 
 #### Scenario: A stale link
@@ -1975,14 +2019,15 @@ Published Ariadne PR commits MUST NOT be rebased.
 - **THEN** no published commit is rebased
 
 ### Requirement: No forced push of main
-Main MUST NOT be force-pushed.
+For Ariadne, main MUST NOT be force-pushed.
 
 #### Scenario: A push to main
 - **WHEN** a push to main would need force
 - **THEN** it is not forced
 
 ### Requirement: Checks before a squash merge
-GitHub CI MUST pass on the current PR head before a GitHub squash merge.
+For Ariadne, GitHub CI MUST pass on the current PR head before a GitHub squash
+merge.
 
 #### Scenario: A new head
 - **WHEN** the PR head moves after CI passed

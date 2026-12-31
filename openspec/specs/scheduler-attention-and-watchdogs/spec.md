@@ -83,7 +83,7 @@ An orchestrator whose agent went away SHALL be resumed in its own row, on the
 conversation that it left behind.
 
 #### Scenario: An agent that went away
-- **GIVEN** an orchestrator with a conversation
+- **GIVEN** an orchestrator with a conversation whose last launch was heard from
 - **WHEN** its agent goes away
 - **THEN** the daemon resumes it in the same row, with no new row beside it
 
@@ -126,10 +126,12 @@ The orchestrator SHALL be the agent that the daemon tells when a task needs a
 decision: a task that failed or went quiet, or a goal with nothing left running.
 
 #### Scenario: A failed task
+- **GIVEN** a live idle orchestrator
 - **WHEN** a task fails
 - **THEN** the daemon wakes the orchestrator
 
 #### Scenario: Nothing left running
+- **GIVEN** a live idle orchestrator
 - **WHEN** all tasks of a goal have landed
 - **THEN** the daemon wakes the orchestrator
 
@@ -137,6 +139,7 @@ decision: a task that failed or went quiet, or a goal with nothing left running.
 The orchestrator SHALL be told once per situation.
 
 #### Scenario: One failure
+- **GIVEN** a live idle orchestrator
 - **WHEN** a task fails
 - **THEN** the orchestrator is woken one time, also by the pass that its own
   answering turn's stop wakes
@@ -180,6 +183,7 @@ briefed on entry to the column and resumed where it went away, and the cleanup
 that its ending owes ([[goal-and-task-lifecycle]], [[workflows]]).
 
 #### Scenario: A task under way
+- **GIVEN** a host that is not held
 - **WHEN** a task is `in_progress`
 - **THEN** the daemon keeps the current column's agent up
 
@@ -271,6 +275,8 @@ at all.
 On the quiet clock, a nudge SHALL come at 180 s.
 
 #### Scenario: A silent idle agent
+- **GIVEN** the current column's agent of a task with active work, that waits on
+  nobody
 - **WHEN** an idle agent is silent for 180 s
 - **THEN** the daemon nudges it
 
@@ -280,6 +286,8 @@ s because it is spent whatever the agent is doing, and the agent in a merge
 column waits on a suite that runs for minutes.
 
 #### Scenario: A stalled column agent
+- **GIVEN** the current column's agent of a task with active work, that waits on
+  nobody
 - **WHEN** an idle column agent is silent past 600 s
 - **THEN** attention is raised on its session and its task
 
@@ -288,10 +296,14 @@ On the quiet clock, the agent SHALL be killed and put back on its feet at 1800
 s.
 
 #### Scenario: A silent agent
+- **GIVEN** the current column's agent of a task with active work, that waits on
+  nobody
 - **WHEN** an agent reports nothing
 - **THEN** it is flagged and then relaunched
 
 #### Scenario: A talking agent
+- **GIVEN** the current column's agent of a task with active work, that waits on
+  nobody
 - **WHEN** an agent keeps reporting
 - **THEN** it is left alone
 
@@ -308,6 +320,8 @@ Only an idle agent SHALL be nudged. An agent inside a turn is left to the
 thresholds behind the nudge, since a nudge would only queue behind the turn.
 
 #### Scenario: Mid-turn
+- **GIVEN** the current column's agent of a task with active work, that waits on
+  nobody
 - **WHEN** an agent is inside a turn past the nudge threshold
 - **THEN** it is not nudged
 
@@ -334,6 +348,8 @@ An agent SHALL be nudged once for the situation that it went quiet in, not once
 per pass.
 
 #### Scenario: Many passes
+- **GIVEN** the current column's agent of a task with active work, that waits on
+  nobody
 - **WHEN** many passes find one quiet agent
 - **THEN** it gets one nudge
 
@@ -366,6 +382,8 @@ nothing ([[sessions-terminals-and-logs]], [[http-api-event-stream-and-usage]]).
 Relaunches of one session SHALL be bounded by the spawn-retry budget of 3.
 
 #### Scenario: A fourth relaunch
+- **GIVEN** the current column's agent of a task with active work, that waits on
+  nobody
 - **WHEN** an agent wedges again after three relaunches
 - **THEN** no further relaunch comes
 
@@ -374,6 +392,8 @@ A task whose agent wedges again after every relaunch SHALL fail, with the reason
 "its agent reported nothing after every relaunch".
 
 #### Scenario: Every relaunch silent
+- **GIVEN** the current column's agent of a task with active work, that waits on
+  nobody
 - **WHEN** the agent is silent after every relaunch
 - **THEN** the task fails with that reason
 
@@ -419,6 +439,13 @@ waits on one: a wedged agent that carries it is still relaunched.
 #### Scenario: A wedged flagged agent
 - **WHEN** an agent with `waiting_user` wedges
 - **THEN** it is relaunched
+
+#### Scenario: A ready request at a restart
+- **GIVEN** the agent of a `pr` column whose open request reads ready
+- **WHEN** it is restarted
+- **THEN** no `waiting_user` is raised of its own
+- **AND** the pull-request attention producer makes that call, read fresh from
+  the forge ([[needs-attention]])
 
 ### Requirement: Flag kept through a relaunch
 A wedged agent that carries `waiting_user` SHALL keep the flag.
@@ -483,11 +510,25 @@ the goal's next situation (see "Orchestrator of decisions").
 - **WHEN** the daemon replays a relay effect
 - **THEN** the session status does not move again
 
+#### Scenario: A relay event
+- **WHEN** the daemon takes a relay event
+- **THEN** it marks the event applied once every update that it moves is written
+
+#### Scenario: A replay of an event not marked applied
+- **WHEN** the daemon replays an event that it had not marked applied
+- **THEN** it writes every update of the event
+- **AND** the activity clock does not move
+
 #### Scenario: A stop left half applied
 - **WHEN** the daemon replays a stop that it had not marked applied
 - **THEN** the row moves to idle, with its usage, whatever follows it
-- **AND** each usage write keeps its durable position, so an older one never
-  replaces a newer one
+
+#### Scenario: A usage write behind the stored one
+- **GIVEN** a usage source that holds a write with a later durable position
+- **WHEN** a write of the same source with an earlier position arrives
+- **THEN** it is dropped, so a replay never replaces a newer write
+- **AND** a position does not depend on the deletion of events or on the wall
+  clock
 
 #### Scenario: An applied event
 - **WHEN** the daemon replays an applied event
@@ -548,7 +589,8 @@ resumed. For a column with `session:`, that is the agent of the column that it
 names ([[workflows#15]]).
 
 #### Scenario: No live session
-- **GIVEN** an active task whose current agent has no live session
+- **GIVEN** an active task whose current agent has no live session, after a
+  launch that did not die on arrival
 - **WHEN** the scheduler reconciles
 - **THEN** it resumes that agent
 
@@ -577,7 +619,8 @@ session, input on its console ([[sessions-terminals-and-logs]]), or the work
 moving on.
 
 #### Scenario: A resumed session
-- **WHEN** the daemon resumes a session with attention
+- **GIVEN** a session with attention other than `waiting_user`
+- **WHEN** the daemon resumes it
 - **THEN** the attention is cleared
 
 ### Requirement: Superseded session
@@ -700,9 +743,10 @@ A task whose column agent dies on arrival every time SHALL fail, saying that its
 agent stopped as soon as it started.
 
 #### Scenario: A dying column agent
-- **WHEN** a task's agent dies the moment that it starts
+- **GIVEN** neither a tick nor a window end is in reach
+- **WHEN** a task's agent dies the moment that it starts, every time
 - **THEN** the task fails with that reason
-- **AND** each death is noticed by its end wake alone, with no tick
+- **AND** each death after the first is noticed by its end wake alone
 
 #### Scenario: An agent heard from once
 - **WHEN** a column agent that was heard from once cannot be started again
@@ -728,7 +772,8 @@ up and died without a word (see "Death on arrival"). The count that cleared the
 others is never spent again after the give-up.
 
 #### Scenario: Several dead rows
-- **WHEN** a pass finds the daemon holding off with several dead rows
+- **WHEN** a pass finds the daemon holding off with several rows that never
+  launched or died without a word
 - **THEN** one row keeps the alarm and the others lose theirs
 
 ### Requirement: Alarm of a heard session
@@ -744,6 +789,7 @@ A goal whose tasks have all landed SHALL wake its orchestrator, which decides
 whether the goal is met.
 
 #### Scenario: The last task lands
+- **GIVEN** a live idle orchestrator
 - **WHEN** the last task of a goal finishes
 - **THEN** the orchestrator is woken
 
@@ -773,6 +819,7 @@ SHALL send the same message again after each goal-done repeat interval of 10
 minutes, at most three times after the first.
 
 #### Scenario: A goal left open
+- **GIVEN** a live idle orchestrator
 - **WHEN** the goal stays open with every task done
 - **THEN** the message comes again, three times at most
 
@@ -801,8 +848,7 @@ The daemon SHALL never complete the goal itself.
 - **THEN** the goal stays active
 
 ### Requirement: Failed and quiet tasks
-Failed tasks and quiet tasks SHALL keep their own rules while the goal-done
-message repeats.
+Failed tasks and quiet tasks SHALL keep their own rules.
 
 #### Scenario: A failed task
 - **WHEN** a task of the goal is failed
@@ -816,12 +862,12 @@ An idle planning orchestrator SHALL never be nudged or flagged stalled.
 - **THEN** it is never nudged or flagged stalled
 
 ### Requirement: Items of a planning turn
-A normal turn after the orchestrator wrote a plan document with no problems
-SHALL raise the plan-ready item, and any other normal turn without an opened
-question raises the console-input item ([[needs-attention#19]]).
+A normal turn after the planning orchestrator wrote a plan document with no
+problems SHALL raise the plan-ready item, and any other normal turn without an
+opened question raises the console-input item ([[needs-attention#19]]).
 
 #### Scenario: A turn without a question
-- **WHEN** a planning turn ends with no question and no good plan
+- **WHEN** a planning turn ends normally with no question and no good plan
 - **THEN** the list asks for console input
 
 ### Requirement: Cancelled and failed planning turns
@@ -959,11 +1005,13 @@ A pass SHALL switch an ended exhausted session when its work remains active and
 `auto_switch` is enabled.
 
 #### Scenario: An exhausted session
-- **GIVEN** an ended exhausted session with active work, and `auto_switch` on
+- **GIVEN** an ended exhausted session with active work, `auto_switch` on, a
+  candidate model and budget left
 - **WHEN** a pass runs
 - **THEN** the session is switched
 
 #### Scenario: A limit in a successful answer
+- **GIVEN** `auto_switch` on, a candidate model and budget left
 - **WHEN** a prompt response succeeds with limit metadata
 - **THEN** it also triggers a switch
 
@@ -984,7 +1032,8 @@ breaks ties.
 #### Scenario: A Codex exhaustion
 - **WHEN** a model of one agent is exhausted
 - **THEN** the switch prefers another agent at the same rank
-- **AND** then the rank above, then the rank below
+- **AND** then the same agent at that rank, then the rank above, then the rank
+  below
 
 ### Requirement: Ladder of the ranks
 The ladder SHALL be `fast`, `balanced`, `frontier`. `local` is never selected.
@@ -1007,11 +1056,13 @@ Disabled automatic switching SHALL leave the session flagged `exhausted`.
 - **THEN** it stays flagged and the task stays in progress
 
 ### Requirement: No model left to switch to
-An unranked model, no candidate, or a spent spawn-retry budget SHALL fail the
-task of a column agent's session, with the reason "its session ran out of its
-model limit and no model is left to switch to".
+With automatic switching enabled, an unranked model, no candidate, or a spent
+spawn-retry budget SHALL instead fail the task of a column agent's session, with
+the reason "its session ran out of its model limit and no model is left to
+switch to".
 
 #### Scenario: No candidate
+- **GIVEN** `auto_switch` is on
 - **WHEN** a column agent's session is exhausted with no candidate
 - **THEN** the task fails with that reason
 
@@ -1058,12 +1109,13 @@ relaunched, and the relaunch briefs it on its request again.
 - **THEN** the session is relaunched and briefed on its request
 
 ### Requirement: Idle agent of an open request
-The idle agent of a `pr` column whose request is open SHALL be left the same
-way: it keeps that request until a human merges it ([[workflows]]).
+The idle agent of a `pr` column whose request is open SHALL never be nudged,
+never flagged stalled and never relaunched for sitting idle: it keeps that
+request until a human merges it ([[workflows]]).
 
 #### Scenario: An idle keeping agent
 - **WHEN** the `pr` agent is idle with its request open
-- **THEN** it is never nudged
+- **THEN** it is never nudged, flagged stalled or relaunched
 
 ### Requirement: News of a request
 The news of a request SHALL be handed as any other prompt is (see "Once for each
@@ -1161,7 +1213,7 @@ task stays `ready`.
 
 #### Scenario: A held host
 - **WHEN** the host is at `hold`
-- **THEN** a `ready` task does not start until the hold lifts
+- **THEN** a `ready` task on that host does not start until the hold lifts
 
 ### Requirement: No next column on a held host
 While the host is held, the scheduler SHALL start no next column of a task under
@@ -1207,10 +1259,10 @@ the machine and HELD is the host's `held_reason`.
 - **THEN** the reason is `Waiting: host malvarez is over capacity (memory 92 %)`
 
 ### Requirement: Event of a reason change
-Each change of the waiting reason SHALL publish `task_updated`.
+Each change of the reason of a task on a held host SHALL publish `task_updated`.
 
 #### Scenario: A new reason
-- **WHEN** the reason of a waiting task changes
+- **WHEN** the reason of a task on a held host changes
 - **THEN** the daemon publishes `task_updated`
 
 ### Requirement: End of a waiting reason
@@ -1229,7 +1281,8 @@ the pacing and to the agent limit.
 #### Scenario: A long hold
 - **WHEN** a task waits longer than its relaunch time and more passes than its
   budget
-- **THEN** it is not failed and has its whole budget
+- **THEN** it is not failed
+- **AND** it spent none of its budget on the wait
 
 ### Requirement: Full pass at a hold change
 Each start and each lift of the hold SHALL wake a full pass of the scheduler, so
@@ -1238,6 +1291,7 @@ tick, and the reason of each held task is set at once. The rest follows one
 start at a time (see "One agent start at a time").
 
 #### Scenario: A lift
+- **GIVEN** held work that the pacing and the agent limit allow
 - **WHEN** the hold lifts
 - **THEN** a full pass starts the first held work at once
 
@@ -1357,7 +1411,7 @@ not fail ([[goal-and-task-lifecycle#10]]).
 ### Requirement: Failure after the last retry
 After the last retry fails, the task SHALL stay failed and its dependents fail.
 
-#### Scenario: The third failure
+#### Scenario: The third retry fails
 - **WHEN** the last retry fails
 - **THEN** the task stays failed and its dependents fail
 
@@ -1449,7 +1503,7 @@ explanation.
 - **THEN** the explanation fails and nothing starts
 
 #### Scenario: A process that is gone
-- **WHEN** the explainer's process dies
+- **WHEN** the explainer's process dies before a submission
 - **THEN** the explanation fails at the next pass and the explainer is not
   resumed
 
@@ -1475,11 +1529,19 @@ next one waits for two things:
 ```
 - the agent start settle interval (30 seconds) ends
 - a load sample is newer than the last start, and the host is not at `hold`
+
+The load shows a new agent only after some time. In 30 seconds the daemon takes
+six samples, and nine tasks start over about 4 minutes. So the load of the first
+builds can hold the last starts.
 ```
 
 #### Scenario: A lift with several tasks
 - **WHEN** the hold lifts with several ready tasks
 - **THEN** one starts, and the next after the interval and a newer sample
+
+#### Scenario: Nine tasks
+- **WHEN** nine tasks are ready at once
+- **THEN** they start one at a time over some minutes
 
 #### Scenario: A new hold between two starts
 - **WHEN** a new hold comes between two starts
@@ -1520,19 +1582,6 @@ A host with no load sample SHALL pace nothing.
 #### Scenario: No sample
 - **WHEN** the host has no load sample
 - **THEN** starts are not paced
-
-### Requirement: Load of a new agent
-The pacing SHALL wait for the load of a new agent, which shows only after some
-time.
-
-```
-In 30 seconds the daemon takes six samples, and nine tasks start over about 4
-minutes. So the load of the first builds can hold the last starts.
-```
-
-#### Scenario: Nine tasks
-- **WHEN** nine tasks are ready at once
-- **THEN** they start one at a time over some minutes
 
 ### Requirement: Agents at work
 A host has a limit on its agents at work ([[hosts#147]]). An agent SHALL be at
@@ -1661,6 +1710,8 @@ comes, and when an agent stops work, so waiting work does not wait for the
 periodic tick.
 
 #### Scenario: The end of the interval
+- **GIVEN** a task that waits for the pacing, a newer load sample, no hold and a
+  free place
 - **WHEN** the interval ends
 - **THEN** the next task starts
 
@@ -1705,10 +1756,12 @@ the daemon's worktree root, no live session works in it, and
 no untracked file, and is not locked.
 
 #### Scenario: A clean worktree of the daemon
-- **GIVEN** a branch checked out in a clean worktree under the daemon's worktree
-  root
-- **WHEN** the cleanup deletes the branch
-- **THEN** the daemon removes that worktree
+- **GIVEN** a branch checked out in a worktree under the daemon's worktree root
+- **AND** no live session works in that worktree
+- **WHEN** the cleanup, with the task's worktrees gone, comes to delete the
+  branch
+- **AND** `git worktree remove` without `--force` accepts the worktree
+- **THEN** the daemon removes that worktree before it deletes the branch
 
 #### Scenario: A worktree on a branch
 - **WHEN** the daemon looks for the worktrees on a branch
@@ -1755,10 +1808,12 @@ The main checkout that has the branch checked out SHALL stay.
 - **THEN** the checkout and the branch stay
 
 ### Requirement: Locked worktree that is gone
-A locked worktree whose directory is gone SHALL stay.
+A locked worktree that has the branch checked out and whose directory is gone
+SHALL stay.
 
 #### Scenario: A locked missing worktree
-- **GIVEN** a locked worktree on the branch whose directory is gone
+- **GIVEN** a locked worktree that has the branch checked out, with its
+  directory gone
 - **WHEN** the cleanup runs
 - **THEN** the worktree and the branch stay
 

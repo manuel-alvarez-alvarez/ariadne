@@ -144,6 +144,7 @@ The answer is the tool result: the orchestrator SHALL read it and ask the next
 question in the same turn.
 
 #### Scenario: An answered question
+- **GIVEN** another point is still open
 - **WHEN** the user answers
 - **THEN** the orchestrator asks the next question in the same turn
 
@@ -167,11 +168,14 @@ and end with one direct question that a "yes" answers with the recommendation.
 
 ### Requirement: Owner of the question rules
 How to ask SHALL belong to the session rules ([[mcp-tool-surface]]). Asking one
-question at a time, with these parts, belongs to the playbook.
+question at a time, with these parts, belongs to the playbook. So does what to
+do when a turn starts while a question has no answer (see "Turn while a question
+is open").
 
 #### Scenario: The two owners
 - **WHEN** the session rules and the playbook are read
 - **THEN** the playbook holds the one question at a time and its parts
+- **AND** it holds what to do when a turn starts while a question is open
 
 ### Requirement: Turn while a question is open
 When a turn starts while a question has no answer, the orchestrator SHALL handle
@@ -495,15 +499,6 @@ agent a model that fits its work.
 - **WHEN** the `orchestration` skill is read
 - **THEN** it says those three things
 
-### Requirement: Staffing calls in the supplement
-The supplement (see "Owner of each Ariadne rule") SHALL hold the calls
-`list_hosts`, `list_skills`, `list_models`, `read_plan` and `write_plan`, the
-form of the document, and every model rule of the staffing.
-
-#### Scenario: The form
-- **WHEN** the form of the plan document in the supplement is parsed
-- **THEN** the daemon reads it
-
 ### Requirement: What the conversation settles
 The conversation SHALL settle what the goal asks for (see "Questions until
 nothing is open"), and nothing else.
@@ -682,7 +677,8 @@ The plan SHALL be a hand-off, not an ending: the orchestrator stays up for the
 rest of the goal. It is what the user talks to about work already running.
 
 #### Scenario: An active goal
-- **WHEN** a scheduler pass runs on an active goal
+- **GIVEN** an active goal with tasks under way and none that needs a decision
+- **WHEN** a scheduler pass runs on it
 - **THEN** the orchestrator is kept, nothing is typed to it, and it is not let
   go
 
@@ -848,7 +844,8 @@ The user MAY make the same call, and SHALL NOT be required to make it: a goal
 whose orchestrator will not start is still one that they can close.
 
 #### Scenario: The user
-- **WHEN** the user completes their own goal
+- **GIVEN** an `active` goal of the user whose tasks are all terminal
+- **WHEN** the user completes it
 - **THEN** it is completed
 
 #### Scenario: A lower agent
@@ -861,13 +858,6 @@ The `orchestration` skill SHALL close the goal when every task is done.
 #### Scenario: The skill text
 - **WHEN** the `orchestration` skill is read
 - **THEN** it says to close the goal when every task is done
-
-### Requirement: Completion call in the supplement
-The supplement SHALL name `complete_goal` (see "Owner of each Ariadne rule").
-
-#### Scenario: The supplement
-- **WHEN** the supplement is read
-- **THEN** it names `complete_goal`
 
 ### Requirement: Start of a linked goal
 A linked goal SHALL start `active` without an orchestrator session.
@@ -896,7 +886,8 @@ The orchestrator SHALL plan in the plan mode of its agent, where the agent has
 one ([[acp-runtime#22]]).
 
 #### Scenario: An agent with plan mode
-- **WHEN** the orchestrator starts to plan
+- **GIVEN** an orchestrator whose agent has a plan mode
+- **WHEN** it starts to plan
 - **THEN** it plans in plan mode
 
 ### Requirement: Plan mode text of the briefing
@@ -1000,9 +991,14 @@ answer, the failed tasks and `complete_goal`.
 - **AND** it ends the turn after a clean write, reads a task with `get_task` and
   relays an agent's question
 
+#### Scenario: The form
+- **WHEN** the form of the plan document in the supplement is parsed
+- **THEN** the daemon reads it
+
 ### Requirement: Model rules of the supplement
-The supplement SHALL hold the model rules of the staffing: the ranks, `local`,
-and different ACP agents for the coding and review columns.
+The supplement (see "Owner of each Ariadne rule") SHALL hold every model rule of
+the staffing: the ranks, `local`, and different ACP agents for the coding and
+review columns.
 
 #### Scenario: The ranks
 - **WHEN** the supplement is read

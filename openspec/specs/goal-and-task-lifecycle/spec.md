@@ -78,7 +78,7 @@ A goal SHALL be `completed` when its orchestrator or the user says so, with
 `complete_goal` ([[planning-a-goal]]).
 
 #### Scenario: A completion
-- **GIVEN** a goal whose tasks are all terminal
+- **GIVEN** an `active` goal whose tasks are all terminal
 - **WHEN** the orchestrator or the user calls `complete_goal`
 - **THEN** the goal is `completed`
 
@@ -99,7 +99,7 @@ A goal SHALL be `cancelled` when the user cancels it.
 
 #### Scenario: The tasks of a cancelled goal
 - **WHEN** the user cancels a goal with tasks
-- **THEN** every task is `cancelled` and none is `failed`
+- **THEN** every unfinished task is `cancelled` and none is `failed`
 
 ### Requirement: Reason on the tasks of a cancelled goal
 The cancellation of a goal SHALL record the reason on every task that it takes
@@ -125,13 +125,13 @@ in an ended linked goal") either comes first and refuses the completion, or
 comes after and is refused.
 
 #### Scenario: A task admitted first
-- **GIVEN** a linked goal that admitted a task
+- **GIVEN** a linked goal that admitted a task that is not terminal
 - **WHEN** a completion is asked
 - **THEN** the completion is refused and names the task
 
 #### Scenario: A completion first
 - **GIVEN** a linked goal that is completed
-- **WHEN** a task is created in it
+- **WHEN** a task for a new origin task is created in it
 - **THEN** the task is refused
 
 ### Requirement: Task statuses
@@ -154,7 +154,7 @@ A task SHALL be `pending`, `ready`, `in_progress`, `finished`, `cancelled` or
 A `failed` task SHALL be retryable.
 
 #### Scenario: A retry
-- **GIVEN** a `failed` task
+- **GIVEN** a `failed` task with every column staffed
 - **WHEN** the user retries it
 - **THEN** the task leaves `failed`
 
@@ -191,7 +191,8 @@ finished, or when the task starts on its upstream branches (see "Start on the
 upstream branches").
 
 #### Scenario: Finished dependencies
-- **GIVEN** a `pending` task whose dependencies all finished
+- **GIVEN** a `pending` task of an `active` goal, not an unauthorized draft,
+  with all dependencies finished
 - **WHEN** the daemon reconciles it
 - **THEN** it is `ready`
 
@@ -211,9 +212,11 @@ a task failed by its dependency is retried with that dependency, not cancelled
 and created again.
 
 #### Scenario: A retry before the dependency finished
-- **GIVEN** a task that failed because of its dependency
-- **WHEN** it is retried before that dependency finished
-- **THEN** it waits for the dependency, then starts
+- **GIVEN** a task that failed because of its dependency, and the dependency is
+  retried
+- **WHEN** the task is retried before that dependency finished
+- **THEN** it waits for the dependency
+- **AND** it starts when the dependency finishes
 
 #### Scenario: A retry after the dependency landed
 - **GIVEN** a task retried after its dependency landed
@@ -253,7 +256,8 @@ which is a retry. The daemon's retry is the automatic retry
 ([[scheduler-attention-and-watchdogs#50]]).
 
 #### Scenario: A retry
-- **GIVEN** a `failed` task whose dependencies finished
+- **GIVEN** a `failed` task whose dependencies finished, with every column
+  staffed
 - **WHEN** the user, the orchestrator or the daemon retries it
 - **THEN** it is `ready`
 
@@ -338,7 +342,8 @@ task.
 Dependencies SHALL be declared per task and gate `pending → ready`.
 
 #### Scenario: An unfinished dependency
-- **GIVEN** a task with an unfinished dependency
+- **GIVEN** a task with an unfinished dependency that does not allow a stacked
+  start
 - **WHEN** the daemon reconciles it
 - **THEN** it stays `pending`
 
@@ -350,18 +355,22 @@ Dependency cycles SHALL be refused.
 - **THEN** it is refused
 
 ### Requirement: Blocking dependency
-A dependency that ends unmerged SHALL be reported as blocking.
+A dependency that ends unmerged SHALL be reported as blocking, but see
+"Dependency that waits for a retry".
 
 #### Scenario: An unmerged dependency
-- **WHEN** a dependency ends unmerged
+- **GIVEN** a dependency with no automatic retry due
+- **WHEN** it ends unmerged
 - **THEN** it is reported as blocking
 
 ### Requirement: Failure from a failed dependency
 A dependency that failed or was cancelled SHALL fail the task that waits on it.
+A failed dependency that waits for an automatic retry is the exception (see
+"Dependency that waits for a retry").
 
 #### Scenario: A failed dependency
 - **GIVEN** a task that waits on a dependency
-- **WHEN** the dependency fails
+- **WHEN** the dependency fails with no automatic retry due
 - **THEN** the waiting task is `failed`
 
 #### Scenario: A cancelled dependency
@@ -386,13 +395,15 @@ each unfinished dependency is in that last column, so it passed its review, and
 none failed or was cancelled.
 
 #### Scenario: An upstream in review
-- **GIVEN** an upstream that is in review
+- **GIVEN** an upstream whose workflow ends in a `request-merged` column, still
+  in review
 - **WHEN** the daemon reconciles the dependent
 - **THEN** the dependent waits
 
 #### Scenario: An upstream that passed review
-- **GIVEN** an upstream that ends in a merge column
-- **WHEN** the upstream passes its review
+- **GIVEN** an upstream in the same repository and on the same host, whose
+  workflow ends in a `request-merged` column
+- **WHEN** the upstream passes its review and is in that last column
 - **THEN** the dependent starts
 
 ### Requirement: Branch of a stacked task
@@ -445,8 +456,8 @@ the task's repository.
 - **THEN** the dependent waits for it to finish
 
 #### Scenario: A merge column
-- **GIVEN** an upstream that ends in a merge column that the start does not
-  accept
+- **GIVEN** an upstream whose workflow ends in a column with the `merged` gate
+- **WHEN** the upstream passes its review
 - **THEN** the dependent waits for `finished`
 
 ### Requirement: Failure of a stacked task
@@ -455,7 +466,7 @@ when a dependency fails or is cancelled.
 
 #### Scenario: A failed upstream
 - **GIVEN** a task at work on the branch of its upstream
-- **WHEN** the upstream fails
+- **WHEN** the upstream fails with no automatic retry due
 - **THEN** the task is `failed`
 
 #### Scenario: A cancelled upstream
@@ -567,7 +578,7 @@ before that could only refuse a plan they had agreed.
 A retry SHALL put a failed task back on its first column.
 
 #### Scenario: A retried task
-- **GIVEN** a task that failed on its second column
+- **GIVEN** a task with every column staffed that failed on its second column
 - **WHEN** it is retried
 - **THEN** it is on its first column
 
@@ -642,7 +653,8 @@ A create whose origin goal has an `active` linked goal SHALL answer `200` with
 the oldest such goal.
 
 #### Scenario: A lost answer
-- **GIVEN** the answer of a linked goal create was lost
+- **GIVEN** the answer of a linked goal create was lost, and that goal is still
+  `active`
 - **WHEN** the create is repeated
 - **THEN** it answers `200` and makes no second goal
 
@@ -675,7 +687,8 @@ The lookup and the insert of a linked goal SHALL be one write transaction, so
 creates that overlap make one goal.
 
 #### Scenario: Creates at once
-- **WHEN** several creates for one origin goal arrive at once
+- **GIVEN** an origin goal with no linked goal yet
+- **WHEN** several creates for it arrive at once
 - **THEN** one linked goal is made
 
 ### Requirement: Linked goals at an upgrade
@@ -757,7 +770,8 @@ A create with `origin_task_id` and a `host` other than `local` SHALL answer
 `400`.
 
 #### Scenario: A host beside an origin task
-- **WHEN** a linked create names a host beside `origin_task_id`
+- **WHEN** a linked create names a host other than `local` beside
+  `origin_task_id`
 - **THEN** it answers `400`
 
 ### Requirement: Base of a linked task branch
@@ -793,8 +807,9 @@ of the task's change. A local base branch with a commit that the tracking ref
 lacks stands, and so does one with no tracking ref.
 
 #### Scenario: A merged remote base
-- **GIVEN** a task whose agent merged the remote base into its branch
-- **WHEN** its diff is read
+- **GIVEN** a task of an unlinked goal whose agent merged the remote base into
+  its branch
+- **WHEN** its diff is read while the tracking ref holds the local base branch
 - **THEN** the diff leaves out the merged remote base
 
 #### Scenario: A local base ahead of the remote
@@ -807,7 +822,7 @@ lacks stands, and so does one with no tracking ref.
 on the goal's own daemon.
 
 #### Scenario: A local task
-- **GIVEN** no other host is configured, or `host` is `local`
+- **GIVEN** `host` is `local`, or it is omitted and no other host is configured
 - **WHEN** a task is created
 - **THEN** it runs on the goal's own daemon
 
@@ -827,7 +842,7 @@ the task can start ([[hosts#128]], [[hosts#129]], [[hosts#130]], [[hosts#131]],
 
 #### Scenario: A placed task
 - **WHEN** a task with no host can start
-- **THEN** it goes to the host with the fewest active tasks
+- **THEN** it goes to the eligible host with the fewest active tasks per core
 
 ### Requirement: Origin task with no host
 A task with an `origin_task_id` and no host SHALL stay on its daemon.
@@ -913,7 +928,7 @@ dependency").
 
 #### Scenario: A failed dependency
 - **GIVEN** a `pending` far task
-- **WHEN** its dependency fails
+- **WHEN** its dependency fails with no automatic retry due
 - **THEN** it is `failed` and never goes to its host
 
 ### Requirement: Cancelled far task
@@ -930,17 +945,17 @@ A far task cancelled here, or in a goal that ended (see "Completion of a goal",
 A write to a sent legacy far task SHALL go to its host.
 
 #### Scenario: An edit
-- **GIVEN** a sent far task
+- **GIVEN** a sent far task whose host is `ready`
 - **WHEN** the user edits it
 - **THEN** it is edited on its host
 
 #### Scenario: A retry
-- **GIVEN** a sent far task
+- **GIVEN** a sent far task whose host is `ready`
 - **WHEN** the user retries it
 - **THEN** it is retried on its host
 
 #### Scenario: A cancellation
-- **GIVEN** a sent far task
+- **GIVEN** a sent far task whose host is `ready`
 - **WHEN** the user cancels it
 - **THEN** it is cancelled on its host
 
@@ -978,7 +993,7 @@ A client MAY switch a far agent's session on its host, and SHALL NOT be required
 to switch it.
 
 #### Scenario: A switch
-- **WHEN** a client switches the session of a far agent
+- **WHEN** a client switches the session of a far agent on a `ready` host
 - **THEN** the host switches it and that is no error
 
 ### Requirement: Ending of the linked goals
@@ -1261,8 +1276,13 @@ existing task rules.
 
 #### Scenario: Retry, cancel and cleanup
 - **GIVEN** a task without a goal with saved columns
-- **WHEN** it runs, is retried or cancelled across a restart, and finishes
+- **WHEN** it runs across a restart and finishes, after a retry too
 - **THEN** the columns run and the cleanup follows
+
+#### Scenario: A cancel
+- **GIVEN** a running task without a goal
+- **WHEN** it is cancelled
+- **THEN** it is `cancelled` as a goal task is
 
 ### Requirement: Upgrade that accepts a null goal
 The upgrade that admits tasks without a goal SHALL preserve the existing task
@@ -1391,6 +1411,7 @@ If the first word alone exceeds the limit, the title is cut at 120 characters.
 
 #### Scenario: A long first word
 - **GIVEN** a description whose first word is longer than 120 characters
+- **WHEN** a create omits the title
 - **THEN** the title is cut at 120 characters
 
 ### Requirement: Title from an empty description
@@ -1419,7 +1440,7 @@ When the daemon supplied the title, its owning agent MAY replace it once
 - **AND** a second call is refused
 
 #### Scenario: A worker agent title
-- **GIVEN** a task without a goal with a title from the daemon
+- **GIVEN** a task without a goal on a far host with a title from the daemon
 - **WHEN** its worker agent sets the title
 - **THEN** the title reaches both daemons and the branch is unchanged
 
