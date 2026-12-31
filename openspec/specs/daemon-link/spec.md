@@ -33,6 +33,9 @@ Out of scope:
 
 Known gaps:
 
+- The ring of the host (see "Host ring") is memory. A host restart loses it, and
+  the next reconnect takes the batched read (see "Batched read when not
+  resumed").
 - A deletion at the source that the host never received, for example across a
   restart of the source, is not repaired. The item then looks host-only to the
   digest (see "Deletions and the digest").
@@ -1098,15 +1101,15 @@ C pusher.
 - **THEN** part B works
 
 ### Requirement: Accept-Encoding of clients
-Each `ariadne-client` client SHALL send `Accept-Encoding: gzip`. So the clients
-of parts A and C gain it too.
+Each daemon HTTP client SHALL send `Accept-Encoding: gzip`. So the clients of
+parts A and C gain it too.
 
 #### Scenario: A request
 - **WHEN** a client sends a request
 - **THEN** it has `Accept-Encoding: gzip`
 
 ### Requirement: Decoding of a gzip answer
-Each `ariadne-client` client SHALL decode a `gzip` answer.
+Each daemon HTTP client SHALL decode a `gzip` answer.
 
 #### Scenario: A gzip answer
 - **WHEN** a client gets a `gzip` answer
@@ -1407,8 +1410,8 @@ order.
 - **THEN** the digest differs and the source repairs it
 
 ### Requirement: Coding models key of each gateway
-A host with the digest route SHALL have the `coding_models:<name>` key for each
-gateway, also for an empty list ([[hosts#145a]]).
+A host with the coding models route SHALL have the `coding_models:<name>` key
+for each gateway, also for an empty list ([[hosts#145a]]).
 
 #### Scenario: An empty list
 - **WHEN** a gateway has no coding models
@@ -1664,7 +1667,8 @@ Queued deletions SHALL still run ([[hosts#25]]).
 - **THEN** the deletion runs
 
 ### Requirement: Digest read after the queue empties
-The pusher SHALL read the digest again when its queue is empty after a push.
+The pusher SHALL read the digest again when its queue is empty after a push,
+with `If-None-Match`.
 
 #### Scenario: A repair
 - **WHEN** a push repairs a differing item
@@ -2200,18 +2204,3 @@ A push of the same revision SHALL NOT move `received_at`.
 #### Scenario: The same revision
 - **WHEN** the source sends the same revision
 - **THEN** `received_at` does not move
-
-### Requirement: Ring in memory
-The ring SHALL be in memory, so a host restart loses it.
-
-#### Scenario: A restart
-- **WHEN** the host restarts
-- **THEN** the ring is empty
-
-### Requirement: Read after a host restart
-The next reconnect after a host restart SHALL take the batched read (see
-"Batched read when not resumed").
-
-#### Scenario: A reconnect
-- **WHEN** the source reconnects to a restarted host
-- **THEN** it reads in one batch

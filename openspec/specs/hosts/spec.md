@@ -283,14 +283,6 @@ also publish `host_updated`.
 - **WHEN** the sync of a host changes
 - **THEN** one `host_updated` is published for the change
 
-### Requirement: One event for each change of status
-Each change of status, and each change of the host by a reconnect, SHALL publish
-one `host_updated`.
-
-#### Scenario: A forward that comes up
-- **WHEN** an `ssh` host goes from `connecting` to `ready`
-- **THEN** one `host_updated` carries the change
-
 ### Requirement: Event for a removed host
 A removal of a host SHALL publish `host_deleted` with the full removed
 `HostDto`.
@@ -865,6 +857,13 @@ with the error `<endpoint> does not answer: <reason>`.
 #### Scenario: A failed answer
 - **WHEN** the check fails
 - **THEN** the host is `down` with that error
+
+### Requirement: Event for a change by a reconnect
+Each change of the host by a reconnect SHALL publish one `host_updated`.
+
+#### Scenario: A reconnect
+- **WHEN** a reconnect changes the host
+- **THEN** one `host_updated` carries the change
 
 ### Requirement: Reconnect route in OpenAPI
 The OpenAPI document SHALL carry the reconnect route.
@@ -1603,6 +1602,13 @@ follow.
 - **WHEN** a skill is deleted while its push runs
 - **THEN** the daemon then pushes the deletion
 
+### Requirement: One event for each change of status
+Each change of status SHALL publish one `host_updated`.
+
+#### Scenario: A forward that comes up
+- **WHEN** an `ssh` host goes from `connecting` to `ready`
+- **THEN** one `host_updated` carries the change
+
 ### Requirement: Sync stop of a host that leaves ready
 When the host leaves `ready`, the sync of the host SHALL stop, and the tries
 stop.
@@ -2189,7 +2195,7 @@ host's `GET /v1/acp-agents` lists the id with a status other than
 
 ### Requirement: Model id that no daemon lists
 A model id that neither the local daemon nor a `ready` host lists SHALL still be
-`404` on the model routes.
+`404` on `PUT /v1/models/enabled` and `PUT /v1/models/rank`.
 
 #### Scenario: An unknown model
 - **WHEN** the user writes an id that nobody carries
@@ -2985,6 +2991,10 @@ A present item SHALL show in `already_present`.
 - **WHEN** setup finds a present runtime
 - **THEN** it shows as `already_present`
 
+#### Scenario: A present runtime
+- **WHEN** the runtime was present before setup
+- **THEN** it shows as already present
+
 ### Requirement: Install of a missing item
 A missing item SHALL be installed.
 
@@ -3016,8 +3026,7 @@ An update SHALL leave a provider CLI that the user installed by hand.
 
 ### Requirement: Homebrew upgrade of selected tools
 An update SHALL upgrade selected Git, GitHub CLI, and a required Node or uv
-runtime with user-owned Homebrew, a runtime, Git or GitHub CLI only where
-Homebrew installed it.
+runtime with user-owned Homebrew only where Homebrew installed it.
 
 #### Scenario: A tool of Homebrew
 - **WHEN** user-owned Homebrew installed a selected tool
@@ -3222,13 +3231,6 @@ A runtime that setup installed into the home SHALL show as installed by Ariadne.
 #### Scenario: A runtime that setup installed
 - **WHEN** setup installs a runtime
 - **THEN** it shows as installed by Ariadne
-
-### Requirement: Runtime that was present
-A runtime that was present SHALL show as already present.
-
-#### Scenario: A present runtime
-- **WHEN** the runtime was present before setup
-- **THEN** it shows as already present
 
 ### Requirement: Record of an installed runtime
 Setup SHALL record a runtime that it installed in
@@ -3440,7 +3442,7 @@ without administrator commands.
 
 #### Scenario: No lingering
 - **WHEN** a Linux worker has no lingering
-- **THEN** inspection reports it and gives no administrator command
+- **THEN** inspection reports it without running an administrator command
 
 ### Requirement: Existing custom socket
 An existing custom socket MUST be supplied through `remote`.
@@ -3934,19 +3936,10 @@ Only selected `codex` and `github` transfers SHALL be supported.
 - **WHEN** a client reads `sign_ins`
 - **THEN** only `codex` and `github` have `copy_supported`
 
-### Requirement: Content of the Codex transfer
-The Codex transfer SHALL carry its file credentials.
-
-#### Scenario: A Codex transfer
-- **WHEN** setup copies the Codex credential
-- **THEN** the transfer carries its credential files
-
-### Requirement: Content of the GitHub transfer
-The GitHub transfer SHALL carry tokens.
-
-#### Scenario: A GitHub transfer
-- **WHEN** setup copies the GitHub credential
-- **THEN** the transfer carries the token
+#### Scenario: Sign-in choices in Desktop
+- **WHEN** the user selects agents and tools in Desktop
+- **THEN** Desktop asks one sign-in choice for each needed sign-in
+- **AND** it copies a sign-in only where the inspection permits it
 
 ### Requirement: Codex credential transfer
 Codex SHALL use `.codex/auth.json` of the source native home, transferred
@@ -4270,24 +4263,29 @@ Host configuration, colours and icons SHALL never enter catalog sync.
 - **THEN** it sends no host, colour or icon
 
 ### Requirement: Host add command
-`ariadne host add` SHALL call the host creation route on the local daemon
-([[command-line-interface#52]], [[command-line-interface#53]],
-[[command-line-interface#54]], [[command-line-interface#55]],
-[[command-line-interface#56]], [[command-line-interface#57]]).
+`ariadne host add` SHALL call the host creation route (see "Host creation
+route") on the local daemon ([[command-line-interface#52]],
+[[command-line-interface#54]], [[command-line-interface#56]],
+[[command-line-interface#57]]).
 
 #### Scenario: An add
 - **WHEN** the user runs `ariadne host add`
 - **THEN** the CLI posts the host and prints its row
 
 ### Requirement: Host edit command
-`ariadne host edit` SHALL call the host change route on the local daemon.
+`ariadne host edit` SHALL call the host change route (see "Host change route")
+on the local daemon ([[command-line-interface#53]],
+[[command-line-interface#54]], [[command-line-interface#56]],
+[[command-line-interface#57]]).
 
 #### Scenario: An edit
 - **WHEN** the user edits one field, or gives `null`
 - **THEN** the CLI patches only the given fields, and `null` clears
 
 ### Requirement: Host rm command
-`ariadne host rm` SHALL call the host removal route on the local daemon.
+`ariadne host rm` SHALL call the host removal route (see "Host removal route")
+on the local daemon ([[command-line-interface#55]],
+[[command-line-interface#56]], [[command-line-interface#57]]).
 
 #### Scenario: A removal
 - **WHEN** the user runs `ariadne host rm`
@@ -4457,14 +4455,6 @@ repository (see "Clone of a missing repository").
 - **WHEN** a repository is created while the host is `ready`
 - **THEN** the sync clones and registers it
 
-### Requirement: Repository created while a host is ready
-A local repository created while the host is `ready` SHALL reach it through the
-push of local events, with no restart.
-
-#### Scenario: A new local repository
-- **WHEN** a repository is created while the host is `ready`
-- **THEN** the host gets it with no restart
-
 ### Requirement: No move of existing checkouts
 Movement of existing checkouts SHALL remain outside scope.
 
@@ -4530,7 +4520,7 @@ Source defaults SHALL participate in the portable settings.
 - **WHEN** the source keeps a default
 - **THEN** the worker gets the default of the source
 
-### Requirement: Worker-only agents and flags
+### Requirement: Worker-only agents
 Worker-only agents SHALL remain.
 
 #### Scenario: A worker-only agent
@@ -4591,6 +4581,9 @@ The worker SHALL report the identifier and command of each skipped agent in
 #### Scenario: A skipped agent
 - **WHEN** an agent is skipped
 - **THEN** `skipped_agents` has its identifier and command
+
+### Requirement: Skipped report after a restart
+The report of skipped agents SHALL survive a worker restart.
 
 #### Scenario: A restart of the worker
 - **WHEN** the worker restarts
@@ -4763,12 +4756,12 @@ New review and babysit operations SHALL receive a maintenance conflict.
 - **THEN** the answer is a maintenance conflict
 
 ### Requirement: Existing operations during maintenance
-Existing operations and their coordinating sessions MAY continue, and SHALL NOT
-be required to continue.
+Maintenance SHALL let existing operations and their coordinating sessions
+continue.
 
 #### Scenario: A running review
 - **WHEN** maintenance starts during a review
-- **THEN** it is no error that the review goes on
+- **THEN** the review goes on
 
 ### Requirement: Wait before process replacement
 The worker SHALL wait for admitted tasks and active turns before it replaces its
@@ -8280,6 +8273,14 @@ SHALL then tell the user to update the host.
 - **WHEN** the route answers `404`
 - **THEN** the error says to update the host
 
+### Requirement: Repository created while a host is ready
+A local repository created while the host is `ready` SHALL reach it through the
+push of local events, with no restart.
+
+#### Scenario: A new local repository
+- **WHEN** a repository is created while the host is `ready`
+- **THEN** the host gets it with no restart
+
 ### Requirement: No deletion on a host
 The sync SHALL never delete a checkout or a registration on a host.
 
@@ -8508,12 +8509,12 @@ SHALL return it to `pending`.
 - **THEN** the task waits again and gets no host
 
 ### Requirement: Finished upstreams of a waiting task
-Once every upstream of such a task finished, it MAY go to any host, and SHALL
-NOT be required to leave `local`.
+Once every upstream of such a task finished, the daemon SHALL be able to place
+it on any host.
 
 #### Scenario: All upstreams finished
 - **WHEN** the last upstream finishes
-- **THEN** the task looks at all hosts again
+- **THEN** the daemon can choose a host other than `local`
 
 ### Requirement: Retry of a placed task
 Once a task has its host, a retry SHALL NOT choose again. The move route moves

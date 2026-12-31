@@ -31,7 +31,7 @@ rule comes first. A requirement that two rules state is in the row of each one.
 | 21 | Pass at each open of the link stream<br>Retry of an unanswered request |
 | 22 | Part A alone<br>Client of the part A follower<br>Calls of the part A follower<br>No compression without part B |
 | 23 | Agreement on the digest<br>No 404 from the digest route<br>Host without the digest route<br>Digest capability<br>Pusher check of the digest<br>No agreement for the source-side behavior |
-| 24 | Client of the part A follower<br>Connection pool of a host<br>Calls through the host client<br>Open connections of the client<br>Client of a changed endpoint<br>No shared client for part B |
+| 24 | Connection pool of a host<br>Calls through the host client<br>Open connections of the client<br>Client of a changed endpoint<br>No shared client for part B<br>Client of the part A follower<br>Own client of the fleet pusher |
 | 25 | Accept-Encoding of clients<br>Decoding of a gzip answer |
 | 26 | Compressed answers<br>Event streams uncompressed |
 | 27 | No Compression on the forward<br>Uncompressed request bodies |
@@ -65,4 +65,3 @@ rule comes first. A requirement that two rules state is in the row of each one.
 | 55 | Event of a changed fleet state<br>Scope of fleet_updated<br>No fleet event on the link stream |
 | 56 | Fleet state without parts A and B |
 | 57 | Fields of ReceivedFleetStateDto<br>Time of received_at<br>received_at from the source<br>received_at of a repeated revision |
-| Known gap | Ring in memory<br>Read after a host restart |
