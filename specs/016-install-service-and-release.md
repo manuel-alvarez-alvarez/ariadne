@@ -314,9 +314,11 @@ Out: what the daemon does once running (009, 012).
     and with `--all`. A file that moves out of `openspec/` is a change of it. A push
     to another branch checks the last commit of each ref with such a change, and not
     the worktree. It reads the tracked files as Git stores them, whatever the Git
-    attributes say. The hook refuses a commit that has no OpenSpec tree to check. A
-    run by hand and a main push check the worktree. CI runs it on each pull request
-    and on each push to `main`.
+    attributes say. It checks a commit once, also when more than one ref sends it.
+    The hook refuses a commit that has no OpenSpec tree to check. It also refuses a
+    commit with a link that leads out of `openspec/` and that script, or with a file
+    that it cannot copy under its own name. A run by hand and a main push check the
+    worktree. CI runs it on each pull request and on each push to `main`.
 
 ## Acceptance criteria
 
@@ -355,7 +357,8 @@ Out: what the daemon does once running (009, 012).
   `scripts/tests/githooks.sh openspec-push`. A main push and `--all` run it too:
   `main-push` and `all`. A spec that moves out runs it: `openspec-rename`. The
   last commit of a pushed ref decides, and not the worktree or a Git attribute:
-  `openspec-outgoing`.
+  `openspec-outgoing`. The checked copy has the files of that commit under their
+  own names, and a link that leads out of it fails the push: `openspec-copy`.
 - The CLI has one exact version, no telemetry, and needs no OpenSpec install
   (rule 25): `scripts/tests/githooks.sh openspec-command`. The `openspec` job of
   `.github/workflows/ci.yml` runs the same command.

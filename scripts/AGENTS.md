@@ -130,9 +130,11 @@ in the root [`AGENTS.md`](../AGENTS.md).
   `openspec/` runs the validator, in a push and in a hand run),
   `openspec-outgoing` (a push checks the last commit of each ref with a change,
   whatever the worktree or a Git attribute says, and refuses one with no
-  `openspec/`; a hand run checks the worktree), `openspec-command` (`openspec.sh` calls `npx`
-  with one exact version and with the telemetry off, on a `PATH` that has no
-  `openspec`), `push-isolation` (a linked-worktree commit
+  `openspec/`; a hand run checks the worktree), `openspec-copy` (the checked copy
+  keeps each file name of the commit, a commit that many refs send is checked
+  once, and a link that leads out of the copy fails the push),
+  `openspec-command` (`openspec.sh` calls `npx` with one exact version and with
+  the telemetry off, on a `PATH` that has no `openspec`), `push-isolation` (a linked-worktree commit
   and push leave its HEAD, refs, index and files unchanged while a cargo stand-in uses Git
   in another repository), `hand-run`, `hand-run-untracked` (a hand run with
   no pushed range runs the areas changed since `origin/main`, committed,

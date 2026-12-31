@@ -514,6 +514,68 @@ EOF
         printf 'invalid\n' >> "$repo/$spec"
         if "$repo/.githooks/pre-push" < /dev/null > "$TEST_ROOT/output" 2>&1; then exit 1; fi
         ;;
+    openspec-copy)
+        # The copy of a pushed commit has the files of that commit: no more, no
+        # less. This stand-in refuses a spec with `invalid`, by its real path.
+        setup_repo
+        repo="$TEST_ROOT/repo"
+        cat > "$repo/scripts/openspec.sh" <<'EOF'
+#!/usr/bin/env bash
+cd "$(dirname "$0")/.." || exit 1
+printf 'checked\n' >> "$TEST_ROOT/checked"
+! grep -q invalid openspec/specs/*/spec.md
+EOF
+        mkdir "$repo/openspec/specs/one"
+        printf 'valid\n' > "$repo/openspec/specs/one/spec.md"
+        printf 'invalid\n' > "$repo/docs/incomplete.md"
+        git -C "$repo" add -A
+        git -C "$repo" commit -q -m "test: refuse an invalid spec"
+        base="$(git -C "$repo" rev-parse HEAD)"
+        # Commit the worktree as a branch, and go back to the base.
+        commit_as() {
+            git -C "$repo" checkout -q -b "$1"
+            git -C "$repo" add -A
+            git -C "$repo" commit -q -m "docs(specs): add $1"
+            git -C "$repo" checkout -q main
+        }
+        push_refs() {
+            local name="$1" ref
+            shift
+            rm -f "$TEST_ROOT/checked"
+            for ref in "$@"; do
+                printf 'refs/heads/%s %s refs/heads/%s %s\n' \
+                    "$name" "$(git -C "$repo" rev-parse "$name")" "$ref" "$base"
+            done | "$repo/.githooks/pre-push" origin > "$TEST_ROOT/output" 2>&1
+        }
+
+        # A name that ends in a space, or has a line break, is its own file.
+        printf 'invalid\n' > "$repo/openspec/specs/one/spec.md"
+        printf 'valid\n' > "$repo/openspec/specs/one/spec.md "
+        printf 'valid\n' > "$repo/openspec/specs/one/spec.md"$'\n'
+        commit_as names
+        if push_refs names a; then exit 1; fi
+        grep -F 'FAILED: scripts/openspec.sh validate --all --strict' "$TEST_ROOT/output"
+
+        # A link inside openspec/ is followed, and one commit is checked once,
+        # also where many refs send it.
+        mkdir "$repo/openspec/specs/two"
+        ln -s ../one/spec.md "$repo/openspec/specs/two/spec.md"
+        commit_as inside
+        push_refs inside a b
+        [ "$(grep -c checked "$TEST_ROOT/checked")" = 1 ]
+
+        # A link to a file that is not in the copy is refused, by name: a
+        # tracked file elsewhere, a file of this machine, and no file.
+        for target in ../../../docs/incomplete.md "$repo/docs/incomplete.md" absent.md; do
+            mkdir "$repo/openspec/specs/two"
+            ln -s "$target" "$repo/openspec/specs/two/spec.md"
+            git -C "$repo" branch -q -D outside 2> /dev/null || true
+            commit_as outside
+            if push_refs outside a; then exit 1; fi
+            grep -F 'openspec/specs/two/spec.md is a link that leads out of' "$TEST_ROOT/output"
+            [ ! -e "$TEST_ROOT/checked" ]
+        done
+        ;;
     openspec-commit)
         setup_repo
         run_pre_commit_on openspec/specs/seeded.md
