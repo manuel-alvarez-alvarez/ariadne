@@ -138,8 +138,9 @@ both `gateway` and `model` are null and a default exists.
 - **THEN** the default model decides it
 
 ### Requirement: No model in use
-Else there SHALL be no model in use: a part of an own selection is not filled
-from the default.
+Where neither "Own selection in use" nor "Default decision model in use"
+applies, there SHALL be no model in use: a part of an own selection is not
+filled from the default.
 
 #### Scenario: A gateway alone
 - **GIVEN** an own gateway with no model, and a default
@@ -185,7 +186,7 @@ The `state` SHALL be `disabled` while the model is off.
 - **THEN** the state is `disabled`
 
 ### Requirement: No gateway question while off
-While the model is off, the daemon SHALL ask no gateway.
+While the model is off, the status SHALL ask no gateway.
 
 #### Scenario: Off
 - **GIVEN** the model is off
@@ -193,18 +194,19 @@ While the model is off, the daemon SHALL ask no gateway.
 - **THEN** the daemon calls no gateway
 
 ### Requirement: Ready state
-The state SHALL be `ready` when the gateway of the model in use lists that model
-with `model_type` equal to `decision`.
+While the model is on, the state SHALL be `ready` when the gateway of the model
+in use lists that model with `model_type` equal to `decision`.
 
 #### Scenario: A listed decision model
 - **WHEN** the model is turned on with a listed decision model
 - **THEN** the state is `ready`, and the event stream says so
 
 ### Requirement: Unavailable state and its causes
-Else the state SHALL be `unavailable`, and `unavailable_reason` names the cause:
-no gateway is selected for an own model, the gateway does not exist, no model is
-selected, the gateway does not answer or refuses, the gateway does not list the
-model, or the model is not a decision model.
+While the model is on and the state is not `ready`, the state SHALL be
+`unavailable`, and `unavailable_reason` names the cause: no gateway is selected
+for an own model, the gateway does not exist, no model is selected, the gateway
+does not answer or refuses, the gateway does not list the model, or the model is
+not a decision model.
 
 #### Scenario: Each cause
 - **GIVEN** a model that is on
@@ -212,7 +214,7 @@ model, or the model is not a decision model.
 - **THEN** the reason names that cause
 
 ### Requirement: No reason in another state
-In each other state the reason SHALL be null.
+In each state but `unavailable` the reason SHALL be null.
 
 #### Scenario: Ready
 - **GIVEN** a ready model
@@ -252,8 +254,8 @@ the ID in use.
 - **THEN** the question goes to the gateway with the selected model
 
 ### Requirement: Key of a decision request
-The post SHALL have `Authorization: Bearer <api_key>` where the gateway has a
-key.
+The post of a decision or a test SHALL have `Authorization: Bearer <api_key>`
+where the gateway has a key.
 
 #### Scenario: A key
 - **GIVEN** a gateway with a key
@@ -266,15 +268,16 @@ key.
 - **THEN** the post has no `Authorization`
 
 ### Requirement: No redirect of a decision request
-No redirect SHALL be followed, so the key goes to no other address.
+No redirect of a decision or test post SHALL be followed, so the key goes to no
+other address.
 
 #### Scenario: A redirect
 - **WHEN** the gateway answers with a redirect
 - **THEN** the daemon does not follow it
 
 ### Requirement: Failed request on a non-2xx answer
-An answer that is not 2xx, a redirect included, SHALL be a failed request,
-whatever its body holds.
+An answer to a decision or test post that is not 2xx, a redirect included, SHALL
+be a failed request, whatever its body holds.
 
 #### Scenario: A redirect
 - **WHEN** a test gets a redirect
@@ -289,7 +292,8 @@ whatever its body holds.
   /v1/permissions/ai/test`, the fields of each schema and the event kind
 
 ### Requirement: Event of an accepted update
-Every accepted `PUT` SHALL emit `ai_permissions_updated` with the whole status.
+Every accepted `PUT /v1/permissions/ai` SHALL emit `ai_permissions_updated` with
+the whole status.
 
 #### Scenario: An accepted change
 - **WHEN** a `PUT` is accepted
@@ -297,7 +301,7 @@ Every accepted `PUT` SHALL emit `ai_permissions_updated` with the whole status.
 
 ### Requirement: Event of a change of the default
 An accepted `PUT /v1/decision-model` SHALL emit `ai_permissions_updated` too
-where `gateway` and `model` are both null.
+where the `gateway` and `model` of the AI permission settings are both null.
 
 #### Scenario: A new default
 - **GIVEN** no own selection
@@ -310,7 +314,7 @@ where `gateway` and `model` are both null.
 - **THEN** the own selection stays in use
 
 ### Requirement: Fields a PUT changes
-A `PUT` SHALL change the fields it names.
+A `PUT /v1/permissions/ai` SHALL change the fields it names.
 
 #### Scenario: An absent field
 - **WHEN** a `PUT` omits a field
@@ -324,8 +328,8 @@ A `null` `gateway` or `model` SHALL clear that field.
 - **THEN** the model is cleared
 
 ### Requirement: Invalid thresholds
-A threshold outside 0 to 1, or an allow threshold at or above the deny
-threshold, SHALL be a 422 `invalid_request`.
+A `PUT /v1/permissions/ai` with a threshold outside 0 to 1, or an allow
+threshold at or above the deny threshold, SHALL be a 422 `invalid_request`.
 
 #### Scenario: Crossed thresholds
 - **WHEN** a `PUT` sets allow at or above deny
@@ -336,24 +340,25 @@ threshold, SHALL be a 422 `invalid_request`.
 - **THEN** the pair is kept
 
 ### Requirement: Refused enable
-A `PUT` with `enabled: true` SHALL be a 422 `invalid_request` with the reason of
-the unavailable state (see "Unavailable state and its causes") unless the model
-is `ready` with the values as merged.
+A `PUT /v1/permissions/ai` with `enabled: true` SHALL be a 422 `invalid_request`
+with the reason of the unavailable state (see "Unavailable state and its
+causes") unless the model is `ready` with the values as merged.
 
 #### Scenario: A model that cannot answer
 - **WHEN** a `PUT` enables a model that cannot answer
 - **THEN** it answers 422 with the reason
 
 ### Requirement: Refused update writes nothing
-A refused `PUT` SHALL write nothing.
+A refused `PUT /v1/permissions/ai` SHALL write nothing.
 
 #### Scenario: A refusal
 - **WHEN** a `PUT` is refused
 - **THEN** the settings stay as they were
 
 ### Requirement: One update at a time
-One `PUT` SHALL run at a time, from its read of the settings to its write, so a
-`PUT` that arrives during the gateway check of another waits for it.
+One `PUT /v1/permissions/ai` SHALL run at a time, from its read of the settings
+to its write, so one that arrives during the gateway check of another waits for
+it.
 
 #### Scenario: Two changes
 - **GIVEN** a `PUT` that checks the gateway
@@ -361,7 +366,8 @@ One `PUT` SHALL run at a time, from its read of the settings to its write, so a
 - **THEN** it waits for the first
 
 ### Requirement: Turn of a default change
-A write of the default decision model SHALL take the same turn.
+A write of the default decision model SHALL take the turn of "One update at a
+time".
 
 #### Scenario: A default change during an update
 - **GIVEN** an update under way
@@ -386,7 +392,8 @@ A change that does not name `enabled` SHALL be accepted while the model is on.
 - **THEN** it is accepted
 
 ### Requirement: Status after a change while on
-The status after such a change SHALL say what it leaves.
+After an accepted change that does not name `enabled` while the model is on, the
+status SHALL say what the change leaves.
 
 #### Scenario: A cleared model
 - **GIVEN** an accepted `PUT` that cleared the model
@@ -563,12 +570,14 @@ A danger score SHALL select an allowed or rejected option only when the matching
 option exists and no cap applies.
 
 #### Scenario: A confident allow
+- **GIVEN** a matching option and no cap
 - **WHEN** the danger is at or below the allow threshold, or equal to it
 - **THEN** the allowing option is selected with `decided_by: "ai"` and `label:
   "allow"`
 - **AND** no attention is raised
 
 #### Scenario: A confident deny
+- **GIVEN** a matching option and no cap
 - **WHEN** the danger is at or above the deny threshold, or equal to it
 - **THEN** `reject_once` is selected with `decided_by: "ai"` and `label: "deny"`
 - **AND** no attention is raised
@@ -578,8 +587,8 @@ option exists and no cap applies.
 - **THEN** the danger is the answer divided by its highest level index
 
 ### Requirement: Shared fallback of a decision
-Otherwise the decision SHALL use the shared console or learned-approval
-fallback.
+Where a danger score selects no option (see "Selection of an option"), the
+decision SHALL use the shared console or learned-approval fallback.
 
 #### Scenario: No rejecting option
 - **WHEN** a deny has no `reject_once` option
@@ -614,12 +623,15 @@ facts, and error on the permission events and test response.
 #### Scenario: A waiting question
 - **WHEN** the model gives no decision and the question waits
 - **THEN** the request carries the model's answer, and `ariadne session logs`
-  shows it
+  shows it with the question, not with the answer
 
 #### Scenario: Each reply
 - **WHEN** a reply is made
 - **THEN** it keeps the label, danger and thresholds, or why the model gave none
 - **AND** the reply is logged, and the event summary names the same reason
+- **AND** a model reply renders both probabilities, the danger and both
+  thresholds, and `ariadne session logs` renders the same facts for a waiting
+  question
 
 #### Scenario: A cap
 - **WHEN** a cap changes an allow
@@ -630,9 +642,12 @@ facts, and error on the permission events and test response.
 - **THEN** every key of the model's output is kept
 
 #### Scenario: Errors
-- **WHEN** an answer is malformed, or the model is unavailable
-- **THEN** the error is recorded as `ai_error`, and an unavailable model leaves
-  a null output
+- **WHEN** an answer is malformed
+- **THEN** its `ai_error` is recorded
+
+#### Scenario: An unavailable model
+- **WHEN** the model is unavailable
+- **THEN** the output is null
 
 ### Requirement: No learned row from a model allow
 A model allow SHALL write no learned row.
@@ -841,11 +856,13 @@ The benchmark SHALL measure model outputs without changing daemon decisions.
 - **THEN** it reports the state of the model
 
 ### Requirement: Failure diagnosis with the model in use
-The failure diagnosis SHALL ask the model in use at the same address with the
-same key ([[advisory-failure-diagnosis]]).
+The failure diagnosis SHALL ask the model in use at the address and with the key
+of a decision post (see "Post of a decision" and "Key of a decision request",
+[[advisory-failure-diagnosis]]).
 
 #### Scenario: A failed session
-- **GIVEN** a model in use, own or default
+- **GIVEN** the diagnosis feature and the model on, with a model in use, own or
+  default
 - **WHEN** a session fails
 - **THEN** its diagnosis comes from that model
 
@@ -888,10 +905,10 @@ the thresholds, the test action and one line for the state with its reason
 - **AND** a refusal shows the daemon's message and puts the value back
 
 ### Requirement: Cleared model on another gateway
-Another gateway SHALL clear the model.
+On the card, another gateway SHALL clear the model.
 
 #### Scenario: A new gateway
-- **WHEN** the user picks another gateway
+- **WHEN** the user picks another gateway on the card
 - **THEN** the model is cleared
 
 ### Requirement: Model in use on the card
@@ -926,8 +943,9 @@ that syncs to this one pushes it ([[hosts#27]]).
 - **THEN** it is recorded whole
 
 ### Requirement: Write of a pushed row by its key
-The route SHALL write by repository, tool name, level and key: a row with the
-same four keeps its id and `created_at`, and takes the rest from the request.
+`POST /v1/permissions/learned` SHALL write by repository, tool name, level and
+key: a row with the same four keeps its id and `created_at`, and takes the rest
+from the request.
 
 #### Scenario: The same key
 - **GIVEN** a learned row
@@ -935,14 +953,14 @@ same four keeps its id and `created_at`, and takes the rest from the request.
 - **THEN** the id and `created_at` stay and the rest changes
 
 ### Requirement: Unknown repository of a pushed row
-An unknown repository SHALL be a 404.
+`POST /v1/permissions/learned` SHALL answer 404 to an unknown repository.
 
 #### Scenario: No repository
 - **WHEN** a row names an unknown repository
 - **THEN** it answers 404
 
 ### Requirement: Unknown field of a pushed row
-An unknown field SHALL be a 422.
+`POST /v1/permissions/learned` SHALL answer 422 to an unknown field.
 
 #### Scenario: An extra field
 - **WHEN** a row has an unknown field

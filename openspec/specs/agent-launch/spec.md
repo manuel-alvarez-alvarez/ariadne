@@ -225,10 +225,12 @@ reported in `initialize` (`agentInfo.version`).
 
 ### Requirement: Session at a daemon start
 A daemon start SHALL open a session only on an agent whose command and version
-have no kept catalog, or whose catalog lacks a default model.
+have no kept catalog, or whose catalog lacks a default model, except as "Agent
+with no version" and "Unreadable kept catalog" state.
 
 #### Scenario: Same version
-- **GIVEN** a kept catalog of the command and version
+- **GIVEN** a kept catalog of the command and version that still reads and has a
+  default model
 - **WHEN** the daemon starts
 - **THEN** no session is opened
 
@@ -237,7 +239,8 @@ have no kept catalog, or whose catalog lacks a default model.
 - **THEN** the catalog is read again
 
 ### Requirement: Repaired catalog
-The store SHALL keep the repaired catalog.
+The store SHALL keep the catalog that a daemon start reads again because it
+lacked a default model.
 
 #### Scenario: A repair
 - **GIVEN** a catalog that lacks a default model
@@ -468,8 +471,8 @@ Each installed or configured agent SHALL have one list of extra flags.
 - **THEN** each has one flag list
 
 ### Requirement: Listed agent flags
-`GET /v1/agents` SHALL list every such agent with its flags and an empty
-`default_flags`.
+`GET /v1/agents` SHALL list every installed or configured agent with its flags
+and an empty `default_flags`.
 
 #### Scenario: A listing
 - **WHEN** the flags are listed
@@ -546,7 +549,8 @@ session moves either.
 ### Requirement: Session context in the environment
 A staffed launch SHALL carry the session context in its environment —
 `ARIADNE_SESSION_ID`, `ARIADNE_LAUNCH_ID`, `ARIADNE_GOAL_ID`, `ARIADNE_SEAT`,
-`ARIADNE_SOCKET`, and `ARIADNE_TASK_ID` for a task seat.
+`ARIADNE_SOCKET`, and `ARIADNE_TASK_ID` for a task seat. A pull-request session
+is the exception for the goal id (see "Context of a pull-request session").
 
 #### Scenario: Every launch
 - **WHEN** a session launches
@@ -587,8 +591,8 @@ A `CODEX_CONFIG` the daemon was given SHALL be kept, with the feature added.
 - **THEN** it keeps that configuration and adds the feature
 
 ### Requirement: Codex settings of the process only
-The Codex settings SHALL apply to that process only and not edit the user's
-Codex configuration.
+The Codex settings SHALL apply to the `codex-acp` process only and not edit the
+user's Codex configuration.
 
 #### Scenario: A launch
 - **WHEN** a Codex session ends
@@ -619,14 +623,15 @@ Spawn and resume SHALL use the same launch plan.
 - **THEN** its setting is made as on spawn
 
 ### Requirement: No OpenCode setting for other agents
-Other agents SHALL NOT receive `OPENCODE_CONFIG_CONTENT`.
+Agents other than `opencode`, `opencode-v2` and `opencode-acp` SHALL NOT receive
+`OPENCODE_CONFIG_CONTENT`.
 
 #### Scenario: Another agent
 - **WHEN** a Claude session launches
 - **THEN** it has no such variable
 
 ### Requirement: OpenCode setting of the process only
-The OpenCode setting SHALL apply to that process and not edit the user's
+The OpenCode setting SHALL apply to the OpenCode process and not edit the user's
 OpenCode configuration.
 
 #### Scenario: A launch
@@ -758,15 +763,16 @@ line.
 ### Requirement: Skills folder of a run directory
 Before the launch is planned, the agent's run directory SHALL get a `skills`
 folder linked onto the daemon's shared home copy
-([[skills-and-staffed-agents]]).
+([[skills-and-staffed-agents]]), except the copy of "Skills folder on Windows".
 
 #### Scenario: A launch
+- **GIVEN** a platform that grants a symlink
 - **WHEN** a session launches
 - **THEN** the run directory's `skills` links to the home copy
 
 ### Requirement: No own skills copy
 The `skills` folder SHALL never be a copy of its own and never anything under
-the worktree.
+the worktree, except the copy of "Skills folder on Windows".
 
 #### Scenario: A worktree
 - **WHEN** a session launches
@@ -808,7 +814,7 @@ document a running agent reads, and a write through the path changes the home
 copy.
 
 #### Scenario: A sync
-- **GIVEN** a running agent
+- **GIVEN** a running agent whose `skills` is a symlink
 - **WHEN** the home copy is synced
 - **THEN** the agent reads the new document
 

@@ -96,10 +96,10 @@ for the reads of one kind, and the table that records the finished fills.
 
 ### Requirement: Lane of an event
 `lane` SHALL be the subagent the payload names, or null for the session's own
-lane.
+lane, except as "Events of the session's lane" gives.
 
 #### Scenario: A child's event
-- **GIVEN** an event that names a subagent
+- **GIVEN** a tool call that names a subagent
 - **WHEN** it is stored
 - **THEN** its `lane` is that subagent
 
@@ -177,12 +177,12 @@ An abandoned call SHALL be `cancelled` for the reason `cancelled`, and
 #### Scenario: A cancelled reason
 - **GIVEN** a `tool_call_abandoned` with the reason `cancelled`
 - **WHEN** it folds
-- **THEN** the call is `cancelled` with its cancelled turn
+- **THEN** the call is `cancelled`
 
 #### Scenario: Another reason
 - **GIVEN** a `tool_call_abandoned` with another reason
 - **WHEN** it folds
-- **THEN** the call is `interrupted` with its turn
+- **THEN** the call is `interrupted`
 
 ### Requirement: Fill of the old rows
 When the store opens, it SHALL fill the columns of every row stored before
@@ -195,8 +195,8 @@ reads as exactly as a new one.
 - **THEN** it has the same counts, answer and attention as a new one
 
 ### Requirement: Fill that runs once
-The fill SHALL run once. A finished fill writes its record, and a store with
-that record does not fill again.
+The fill SHALL run once, until a migration clears its record. A finished fill
+writes its record, and a store with that record does not fill again.
 
 #### Scenario: A second open
 - **GIVEN** a store with a finished fill
@@ -214,10 +214,10 @@ alone.
 - **THEN** the fill runs again on the rows of that kind alone
 
 ### Requirement: Migrations that run the fill again
-Migration 0032 SHALL do this for `plan_update` and `plan_removed`, whose facts
-now name the plan, migration 0033 for `notice`, whose facts now name its
-severity, and migration 0059 for `permission_request`, whose facts now say
-whether the daemon answers it itself.
+Migration 0032 SHALL clear the facts and the record of the fill for
+`plan_update` and `plan_removed`, whose facts now name the plan, migration 0033
+for `notice`, whose facts now name its severity, and migration 0059 for
+`permission_request`, whose facts now say whether the daemon answers it itself.
 
 #### Scenario: Older plan events
 - **GIVEN** plan events stored before migration 0032
@@ -263,6 +263,7 @@ A fill that stops SHALL keep its finished batches.
 A fill that stops SHALL go on from the next row at the next open.
 
 #### Scenario: The next open
+- **GIVEN** a stopped fill
 - **WHEN** the store opens again
 - **THEN** the fill goes on from the next row
 
@@ -284,7 +285,7 @@ A turn SHALL open on each stored `user_prompt_submit`.
 - **THEN** a new turn opens
 
 ### Requirement: Id of a turn
-The id of the turn SHALL be the id of that event.
+The id of the turn SHALL be the id of its `user_prompt_submit`.
 
 #### Scenario: A turn
 - **WHEN** a turn opens
@@ -371,7 +372,7 @@ SHALL NOT be part of `brief`.
 - **THEN** `text` is the text as submitted and `content` is what the agent read
 
 ### Requirement: Brief of an earlier prompt
-The daemon SHALL read `brief` from that stored field, else from `prompt` and
+The daemon SHALL read `brief` from the stored `brief`, else from `prompt` and
 `text`: it is what `prompt` holds ahead of `text`. So a prompt stored before
 this field has its `brief`, and no store migration runs.
 
@@ -381,8 +382,8 @@ this field has its `brief`, and no store migration runs.
 - **THEN** it has the same `brief`
 
 ### Requirement: Turn that an event joins
-An event SHALL join the running turn. Where no turn runs, it joins the newest
-turn.
+An event SHALL join the running turn. Where no turn runs, an event other than a
+lifecycle note joins the newest turn.
 
 #### Scenario: An event during a turn
 - **WHEN** an event arrives during a running turn
@@ -414,8 +415,8 @@ A turn's `state` SHALL be `running` until an event ends it.
 - **THEN** its state is `running`
 
 ### Requirement: Turn ended by a stop
-`stop` SHALL make a turn `cancelled` for the stop reason `cancelled`, and
-`completed` for every other reason.
+`stop` SHALL make a running turn `cancelled` for the stop reason `cancelled`,
+and `completed` for every other reason.
 
 #### Scenario: A cancel
 - **WHEN** a turn stops for `cancelled`
@@ -429,7 +430,7 @@ The turn SHALL keep the stop reason.
 - **THEN** the turn holds `refusal`
 
 ### Requirement: Turn ended by a session error
-`session.error` SHALL make a turn `failed`.
+`session.error` SHALL make a running turn `failed`.
 
 #### Scenario: An error
 - **GIVEN** a running turn
@@ -565,7 +566,7 @@ in the turn.
 - **THEN** `answer` is the content of the second
 
 ### Requirement: Answer step of a turn
-`answer_step_id` SHALL name that message step, or be null.
+`answer_step_id` SHALL name the message step of `answer`, or be null.
 
 #### Scenario: A turn with no message
 - **GIVEN** a turn with tool calls alone
@@ -641,8 +642,8 @@ fill them in.
 - **THEN** the window is refilled as a new cold read holds it
 
 ### Requirement: One revision for an event and its refill
-The event and its fill SHALL be one revision: a subscriber sees, and joins on,
-the whole window and never the turn between them.
+An event that calls for a refill, and that refill, SHALL be one revision: a
+subscriber sees, and joins on, the whole window and never the turn between them.
 
 #### Scenario: An answer over HTTP
 - **GIVEN** a subscriber of a session
@@ -650,7 +651,7 @@ the whole window and never the turn between them.
 - **THEN** one revision carries the answer and the refill
 
 ### Requirement: Row filled by a successful load
-A row SHALL count as filled only once its load succeeded.
+A row of a refill SHALL count as filled only once its load succeeded.
 
 #### Scenario: A failed refill
 - **GIVEN** a refill whose load fails
@@ -658,8 +659,8 @@ A row SHALL count as filled only once its load succeeded.
 - **THEN** it loads those rows again
 
 ### Requirement: Failed load of a refill
-A load that fails SHALL end the hub with `resync`, and the next open reads the
-window whole.
+A load of a refill that fails SHALL end the hub with `resync`, and the next open
+reads the window whole.
 
 #### Scenario: A load failure
 - **GIVEN** a hub whose refill load fails
@@ -727,10 +728,11 @@ An info note SHALL be in no `notices` and in no count.
 - **THEN** `notices` and `notices_more` leave it out
 
 ### Requirement: Count of the notices past the limit
-`notices_more` SHALL count each warning note and compaction that `notices` does
-not hold, exact from the index of the turn, which counts each warning note by
-its kind and its facts and each compaction by its first event (see "Severity
-from the facts of a notice" and "Turn of a compaction").
+`notices_more` SHALL count each warning note and compaction of the turn's own
+lane that `notices` does not hold, exact from the index of the turn, which
+counts each warning note by its kind and its facts and each compaction by its
+first event (see "Severity from the facts of a notice" and "Turn of a
+compaction").
 
 #### Scenario: A short read
 - **GIVEN** a turn of many more notices than the budget
@@ -771,9 +773,10 @@ The steps route of the turn SHALL return each step `notices` does not hold.
 - **THEN** the older notices are in the pages
 
 ### Requirement: Notice limit on every path
-The limit of `notices` SHALL hold on the same three paths as `attention`: the
-hub's refill loads the payloads of the steps its `notices` lacks, a compaction
-with its newest update, as it does for its `attention`.
+The limit of `notices` SHALL hold on the same paths as the limits of `attention`
+(see "Attention limits on every path"): a cold read, a warm hub's snapshot and a
+`turn_upsert`. The hub's refill loads the payloads of the steps its `notices`
+lacks, a compaction with its newest update, as it does for its `attention`.
 
 #### Scenario: Four paths
 - **GIVEN** the same events
@@ -798,7 +801,7 @@ with its newest update, as it does for its `attention`.
 - **THEN** its activity is exact and it keeps its answer
 
 ### Requirement: Counts of the activity
-The counts of `activity` SHALL be these:
+The counts of an `activity`, over the lane it counts, SHALL be these:
 
 ```
 tool_calls     the distinct tool call ids
@@ -816,7 +819,8 @@ subagents      the subagents started
 - **THEN** `tool_calls` is 2 and `files_changed` is 1
 
 ### Requirement: Id of a step
-The id of a step SHALL be the id of the stored event that opened it.
+The id of a step SHALL be the id of the stored event that opened it, except for
+a message or a thought with an `item_id`.
 
 #### Scenario: A tool call
 - **WHEN** a `pre_tool_use` opens a step
@@ -841,7 +845,7 @@ The first chunk of a run SHALL open a `message` or `thought` step with
 - **THEN** a `message` step opens with `streaming` true
 
 ### Requirement: Later chunk of a run
-Each later chunk of the run SHALL be a `text_append` op.
+Each later chunk of the run before the stored whole SHALL be a `text_append` op.
 
 #### Scenario: Streamed text
 - **GIVEN** a streaming step
@@ -849,21 +853,22 @@ Each later chunk of the run SHALL be a `text_append` op.
 - **THEN** each is an append
 
 ### Requirement: Stored whole of a run
-The stored whole SHALL replace the content of the step.
+The stored whole of a run SHALL replace the content of the step.
 
 #### Scenario: The whole arrives
 - **WHEN** the stored whole of a run is folded
 - **THEN** the step has its content
 
 ### Requirement: End of streaming of a run
-The stored whole SHALL end `streaming`.
+The stored whole of a run SHALL end `streaming`.
 
 #### Scenario: The whole arrives
 - **WHEN** the stored whole of a run is folded
 - **THEN** the step no longer streams
 
 ### Requirement: Streaming ended by another event
-Anything else in the same lane SHALL also end `streaming`.
+An event in the lane of a streaming step that is not a chunk of its run SHALL
+end `streaming`.
 
 #### Scenario: A tool call after chunks
 - **GIVEN** a streaming step
@@ -899,9 +904,9 @@ id of the chunk that opened it, and has no promise of one id across a new open.
 - **THEN** the step has the id of the first chunk
 
 ### Requirement: Whole of a run without an item id
-When the whole of such a run is stored, it SHALL take the whole's id and time:
-an `item_remove` of the chunk's id and an `item_upsert` of the whole's id, the
-id a read of the store gives it.
+When the whole of a run with no `item_id` is stored, it SHALL take the whole's
+id and time: an `item_remove` of the chunk's id and an `item_upsert` of the
+whole's id, the id a read of the store gives it.
 
 #### Scenario: The end of such a run
 - **GIVEN** a run with no `item_id`
@@ -934,14 +939,15 @@ Each change of a call SHALL add one to `detail_rev`.
 - **THEN** `detail_rev` grows by two
 
 ### Requirement: Update with no open call
-An update with no open call SHALL open a step.
+A `tool_call_update` with no open call SHALL open a step.
 
 #### Scenario: An update alone
 - **WHEN** an update arrives for a call with no step
 - **THEN** a step opens
 
 ### Requirement: Pending call in its row
-A pending call SHALL read as `running` while its turn runs.
+A pending call that waits for no permission from a person SHALL read as
+`running` while its turn runs.
 
 #### Scenario: A pending call
 - **GIVEN** a pending call with no permission request in a running turn
@@ -949,7 +955,8 @@ A pending call SHALL read as `running` while its turn runs.
 - **THEN** it reads `running`
 
 ### Requirement: Call that waits for permission
-A call waiting for permission from a person SHALL stay `pending`.
+A call waiting for permission from a person SHALL stay `pending` while its turn
+runs.
 
 #### Scenario: A waiting call
 - **GIVEN** a call with an unanswered permission request
@@ -1029,7 +1036,8 @@ A console SHALL show the counts of `diff_stat` on the row of an edit
 - **THEN** its row has the counts
 
 ### Requirement: Path subject in the working directory
-A path subject SHALL be relative to the session working directory.
+A path subject of a path inside the session working directory SHALL be relative
+to that directory.
 
 #### Scenario: A file in the worktree
 - **GIVEN** a read of a file under the working directory
@@ -1037,7 +1045,8 @@ A path subject SHALL be relative to the session working directory.
 - **THEN** its subject is the relative path
 
 ### Requirement: Path subject below home
-Another path below home SHALL start with `~`.
+A path subject of a path outside the session working directory and below home
+SHALL start with `~`.
 
 #### Scenario: A file in home
 - **GIVEN** a read of a file below home, outside the working directory
@@ -1063,7 +1072,9 @@ An MCP title SHALL read `<server> · <tool>` for `mcp__server__tool` and
 
 ### Requirement: Cleanup of a command preview
 A command preview SHALL use the output cleanup of the command detail (see "Code
-fence of a command output") before its length limit.
+fence of a command output", "Line endings of a command output", "Replaced
+progress in a command output" and "Line breaks of a command output") before its
+length limit.
 
 #### Scenario: A fenced output
 - **GIVEN** a command output in an empty fence
@@ -1094,8 +1105,8 @@ The open call that a permission asks about SHALL name it in `permission`.
 - **THEN** the newest one is answered
 
 ### Requirement: Removal of an allowed Ariadne tool step
-A daemon allow of one of Ariadne's own tools SHALL remove the step with an
-`item_remove`, as in [[sessions-terminals-and-logs]].
+A daemon allow of one of Ariadne's own tools SHALL remove its `permission` step
+with an `item_remove`, as in [[sessions-terminals-and-logs]].
 
 #### Scenario: An Ariadne tool
 - **WHEN** the daemon allows one of its own tools
@@ -1145,13 +1156,13 @@ A native `question` ([[acp-runtime#21]]) SHALL open a `question` step.
 - **THEN** a `question` step opens
 
 #### Scenario: A question in the terminal console
-- **GIVEN** a question with choices
+- **GIVEN** a question with choices from a legacy host
 - **WHEN** the terminal console draws it
 - **THEN** it is a message with each choice and the recommended tag
 - **AND** its answer shows as a user message
 
 #### Scenario: A question in the desktop app
-- **GIVEN** an open question
+- **GIVEN** an open question from a legacy host
 - **WHEN** the desktop app draws the trajectory
 - **THEN** it is a message in turn order with the head `◇ Question`, numbered
   choices and the recommended tag
@@ -1186,7 +1197,8 @@ field of the content as `field: value` in `answer`; `decline` is `declined`; and
 
 ### Requirement: Other field of a choice
 A `<choice key>_other` field ([[sessions-terminals-and-logs#38]]) SHALL have no
-line: its text follows the picks in the line of its choice.
+line of its own in `answer`: its text follows the picks in the line of its
+choice.
 
 #### Scenario: A custom answer
 - **GIVEN** a choice with picks and an `_other` text
@@ -1206,8 +1218,8 @@ line: its text follows the picks in the line of its choice.
 - **THEN** `answers` has both keys
 
 ### Requirement: Stored text of an other answer
-A stored `answer.text` SHALL take the same line for its `<choice key>_other:
-text`.
+A stored `answer.text` SHALL give its `<choice key>_other: text` the line of its
+choice, after the picks.
 
 #### Scenario: A stored answer
 - **GIVEN** a stored `answer.text` with an `_other` line
@@ -1215,7 +1227,8 @@ text`.
 - **THEN** the line names the question of the choice and not the field
 
 ### Requirement: Empty other value
-An empty or null value of the pair SHALL add no text and no comma.
+An empty or null value of a choice key and its `_other` key SHALL add no text
+and no comma.
 
 #### Scenario: An empty custom text
 - **GIVEN** an empty `_other` value
@@ -1319,7 +1332,8 @@ event"), so a head counts a warning as its payload does.
 - **THEN** it counts as a warning
 
 ### Requirement: Step of a compaction
-`compaction_update` SHALL open a `compaction` step by `compaction_id`.
+The first `compaction_update` of a `compaction_id` in a lane SHALL open a
+`compaction` step.
 
 #### Scenario: A first update
 - **WHEN** the first update of a compaction arrives
@@ -1334,8 +1348,8 @@ its error.
 - **THEN** the step changes and no step is added
 
 ### Requirement: Summary of a compaction step
-A stored update holds the whole summary so far, so its summary SHALL replace the
-step's, an empty one included.
+A stored `compaction_update` holds the whole summary of its compaction so far,
+so its summary SHALL replace the step's, an empty one included.
 
 #### Scenario: An empty summary
 - **GIVEN** a step with a summary
@@ -1343,8 +1357,8 @@ step's, an empty one included.
 - **THEN** the step's summary is empty
 
 ### Requirement: Newest change of a compaction
-The later update SHALL be the step's newest change, so a read loads it beside
-the opener.
+The later `compaction_update` SHALL be the newest change of the compaction step,
+so a read loads it beside the opener.
 
 #### Scenario: A cold read
 - **GIVEN** a compaction with two updates
@@ -1393,20 +1407,22 @@ up to the read's bound, also past the turn.
 - **THEN** the page shows that update
 
 ### Requirement: Compaction updates of a turn read
-A read of turns SHALL load the newest update of each compaction in a shown
-turn's `notices` the same way: from a turn the read skips, such as a turn
-without the lane of a subagent query (see "Subagent query of the trajectory"),
-and past the cursor of a page of older turns (see "Page of older turns").
+A read of turns SHALL load, up to the read's bound, the newest update of each
+compaction in a shown turn's `notices`: from a turn the read skips, such as a
+turn without the lane of a subagent query (see "Subagent query of the
+trajectory"), and past the cursor of a page of older turns (see "Page of older
+turns").
 
 #### Scenario: A completion in a skipped turn
 - **GIVEN** a compaction completed in a turn that a subagent query skips, behind
   more notices and payloads than the limits
-- **WHEN** the query or a page of older turns runs
+- **WHEN** the query runs, or a page of older turns whose cursor comes before
+  the update
 - **THEN** it reads as a warm fold reads it
 
 ### Requirement: Update from outside the shown turns
-Such an update SHALL change the step of the compaction, and opens no turn and no
-step.
+A compaction update from outside the shown turns SHALL change the step of the
+compaction, and opens no turn and no step.
 
 #### Scenario: An update from a skipped turn
 - **GIVEN** an update loaded from a skipped turn
@@ -1464,7 +1480,8 @@ first event of the session that names it.
 - **THEN** the step has the new state
 
 ### Requirement: Subagents of a snapshot
-The snapshot SHALL list every subagent in `subagents`.
+The snapshot SHALL list every subagent in `subagents`, except as "Unlisted
+subagent with no first event" gives.
 
 #### Scenario: Two children
 - **GIVEN** two subagents
@@ -1515,10 +1532,11 @@ holds.
 - **THEN** the subagent is not in `subagents`
 
 ### Requirement: Lane of a subagent event
-An event that names a subagent SHALL be in that subagent's lane.
+An event that names a subagent SHALL be in that subagent's lane, except as
+"Events of the session's lane" gives.
 
 #### Scenario: A child's tool call
-- **WHEN** an event names a subagent
+- **WHEN** a tool call names a subagent
 - **THEN** it is in that lane
 
 ### Requirement: Activity of a subagent
@@ -1604,7 +1622,8 @@ A later `plan_update` of a removed `plan_id` SHALL open the plan again.
 - **THEN** the plan is open again
 
 ### Requirement: Removed markdown plan
-A `markdown` plan SHALL be removed the same way, and keeps its text until then.
+A `markdown` plan SHALL be removed by a `plan_removed` of its lane and
+`plan_id`, and keeps its text until then.
 
 #### Scenario: A removal of a markdown plan
 - **GIVEN** an open `markdown` plan
@@ -1732,8 +1751,9 @@ A change from a live `display_state_update` SHALL be a `session_patch`.
 - **AND** the schema requires each of them
 
 ### Requirement: Patch of a staffing change
-A `session_updated` event of the session SHALL carry each change of those fields
-as a `session_patch`, a switch to another model of the same agent included.
+A `session_updated` event of the session SHALL carry each change of `seat`,
+`step`, `agent`, `model` and `effort` as a `session_patch`, a switch to another
+model of the same agent included.
 
 #### Scenario: A model switch
 - **GIVEN** an open stream
@@ -1759,8 +1779,9 @@ pin names.
 - **THEN** `agent` is that agent's id
 
 ### Requirement: Model of the session
-`model` SHALL be the current value of the config option of the category `model`.
-An option that is offered gives its current value, null where it has none.
+`model` SHALL be the current value of the config option of the category `model`,
+where the agent offers it. An option that is offered gives its current value,
+null where it has none.
 
 #### Scenario: A model option
 - **WHEN** the agent offers a model option
@@ -1784,8 +1805,8 @@ row's pin, without its agent.
 - **THEN** `model` is the model of the pin
 
 ### Requirement: Effort with no option
-Only where the agent offers no effort option, `effort` SHALL be the effort of
-the row.
+Only where the agent offers no option of the category `thought_level`, `effort`
+SHALL be the effort of the row.
 
 #### Scenario: No effort option
 - **WHEN** the agent offers none
@@ -1826,7 +1847,8 @@ its JSON.
 - **THEN** its value is `true` or `false`
 
 ### Requirement: Commands of the agent
-The agent's own `available_commands_update` SHALL set `commands`.
+The agent's own `available_commands_update` SHALL set `commands`, except a
+stored one (see "Stored command list of an earlier daemon").
 
 #### Scenario: A live list
 - **WHEN** the agent sends its command list
@@ -1942,7 +1964,7 @@ sees, as far as the budget goes, in this order:
 1. each shown turn whole, newest turn first: its prompt, its answer, its
    newest 100 permissions and questions that wait, its newest 20 errors with
    their diagnoses, its newest 20 notices, each compaction with its newest
-   update wherever it is, the limits of the attention, and the messages and
+   update wherever it is, the limits of the attention and the notices, and the messages and
    questions of its shown with their newest changes
 2. the last 50 steps of the newest turn's lane if it runs, each with its
    newest change, newest step first
@@ -1972,11 +1994,13 @@ The wholes of the shown turns SHALL take at most four fifths of the budget.
 - **THEN** the whole turns stay within four fifths
 
 ### Requirement: Turn whose whole does not fit
-The first turn whose whole does not fit SHALL NOT be shown, nor any older one,
-so each shown turn holds the `attention` and the `shown` a warm hub holds.
+Except the newest turn (see "Newest turn over the budget"), the first turn whose
+whole does not fit SHALL NOT be shown, nor any older one, so each shown turn
+holds the `attention` and the `shown` a warm hub holds.
 
 #### Scenario: Twenty long turns
-- **GIVEN** twenty closed turns of 25 messages and 20 warnings each
+- **GIVEN** twenty closed turns of 25 messages and 20 warnings each, with a plan
+  and a subagent
 - **WHEN** a read with the budget runs
 - **THEN** it shows the turns whose wholes fit, each with its whole `shown`
 - **AND** the plan and the subagent load
@@ -2006,7 +2030,8 @@ rows of the 500 hold a window of 50 calls.
 
 ### Requirement: Size of the largest whole
 The largest whole, of 100 waiting steps, 20 errors, 20 notices and 20 shown
-messages with their changes, is about 320 rows, and SHALL fit the budget.
+messages with their changes, is about 320 rows, and SHALL fit in the four fifths
+of the budget.
 
 #### Scenario: A full turn
 - **GIVEN** a turn at every limit
@@ -2044,6 +2069,7 @@ the newest `limit` turns oldest first (20 by default, at most 50), `has_older`,
 `subagents` and `plans`.
 
 #### Scenario: A first open
+- **GIVEN** a session with more than 20 turns that fit the budget
 - **WHEN** the client reads the trajectory
 - **THEN** it gets the newest 20 turns, oldest first
 
@@ -2052,9 +2078,10 @@ the newest `limit` turns oldest first (20 by default, at most 50), `has_older`,
 - **THEN** they hold every trajectory type, every step kind and every op
 
 ### Requirement: Turns of a snapshot
-The turns of a snapshot SHALL be the newest that fit the budget of a read whole
-(see "Turn whose whole does not fit"): a warm hub's snapshot chooses them by the
-same rule, so it is no larger than a read.
+The turns of a snapshot SHALL be at most `limit`: the newest that fit the budget
+of a read whole (see "Turn whose whole does not fit"), and the newest turn also
+where it does not fit. A warm hub's snapshot chooses them by the same rule, so
+it is no larger than a read.
 
 #### Scenario: A warm and a cold snapshot
 - **GIVEN** the same events
@@ -2062,8 +2089,8 @@ same rule, so it is no larger than a read.
 - **THEN** they show the same turns
 
 ### Requirement: Page of older turns
-With `before=<turn_id>`, the route SHALL answer the whole turns older than that
-turn, read from the store, at `rev` 0.
+With `before=<turn_id>`, `GET /v1/sessions/{id}/trajectory` SHALL answer the
+whole turns older than that turn, read from the store, at `rev` 0.
 
 #### Scenario: An older page
 - **GIVEN** a long session
@@ -2071,8 +2098,8 @@ turn, read from the store, at `rev` 0.
 - **THEN** it gets whole older turns with `rev` 0
 
 ### Requirement: Close of the last older turn
-The prompt of `before` SHALL close the last of those turns as it closed it in
-the session.
+The prompt of `before` SHALL close the last turn of a `before` page as it closed
+it in the session.
 
 #### Scenario: An interrupted turn
 - **GIVEN** a turn that the prompt of `before` interrupted
@@ -2080,9 +2107,9 @@ the session.
 - **THEN** it shows the interruption
 
 ### Requirement: Subagent query of the trajectory
-With `subagent=<id>`, the route SHALL read the store and choose the newest
-`limit` turns that hold events of that lane, and each carries the last 50 of
-them.
+With `subagent=<id>`, `GET /v1/sessions/{id}/trajectory` SHALL read the store
+and choose the newest `limit` turns that hold events of that lane, and each
+carries the last 50 of them.
 
 #### Scenario: A child's turns
 - **GIVEN** a session with a subagent
@@ -2141,8 +2168,8 @@ counts the rest.
 - **AND** it loads the budget at most
 
 ### Requirement: Close of a paged turn
-The prompt after the turn SHALL close it as it closed it in the session, so a
-call that prompt cut short reads as `interrupted`.
+The prompt after the paged turn SHALL close it as it closed it in the session,
+so a call that prompt cut short reads as `interrupted`.
 
 #### Scenario: An interrupted turn
 - **GIVEN** a turn whose call the next prompt cut short
@@ -2157,7 +2184,7 @@ With `subagent`, the steps route SHALL page that subagent's steps.
 - **THEN** it gets the steps of that lane
 
 ### Requirement: Unknown turn
-A `turn_id` that opens no turn SHALL be a 404.
+A `turn_id` of the steps route that opens no turn SHALL be a 404.
 
 #### Scenario: A bad turn id
 - **WHEN** the client asks for the steps of an unknown turn
@@ -2267,9 +2294,10 @@ A turn that a hub holds by its heads alone SHALL show in no snapshot and in no
 - **THEN** it does not hold that turn
 
 ### Requirement: Turn that a later event lets fit
-A later stored event can make a newer turn cheaper, so that one of those turns
-fits. The hub SHALL then read the store as a new open does, up to that event,
-and take that turn whole from it, in the same revision as the event.
+A later stored event can make a newer turn cheaper, so that one of the turns
+held by heads alone fits. The hub SHALL then read the store as a new open does,
+up to that event, and take that turn whole from it, in the same revision as the
+event.
 
 #### Scenario: A cheaper newest turn
 - **GIVEN** a hub with a turn held by its heads
@@ -2278,8 +2306,9 @@ and take that turn whole from it, in the same revision as the event.
 - **AND** its snapshot is a fresh read's
 
 ### Requirement: Reload that sees what the hub has seen
-A stored event that waits to reach the hub SHALL NOT be in that read, so the
-read sees what the hub has seen, and the hub's snapshot is a fresh read's.
+A stored event that waits to reach the hub SHALL NOT be in the reload of a turn
+held by heads alone, so the read sees what the hub has seen, and the hub's
+snapshot is a fresh read's.
 
 #### Scenario: Waiting events
 - **GIVEN** stored events that wait to reach the hub
@@ -2287,16 +2316,18 @@ read sees what the hub has seen, and the hub's snapshot is a fresh read's.
 - **THEN** the turn shows and the snapshot is a read up to the hub's last event
 
 ### Requirement: Failed reload
-A read for such a turn that fails SHALL end the hub with `resync`.
+A reload of a turn held by heads alone that fails SHALL end the hub with
+`resync`.
 
 #### Scenario: A failed read
 - **WHEN** the reload read fails
 - **THEN** the hub ends with `resync`
 
 ### Requirement: Refused reload
-Such a read can refuse a turn only for a step a live event opened and the store
-does not hold yet. The hub SHALL NOT ask the same again while the turns it asks
-for and those steps stay the same, and asks again once either changes.
+The reload of a turn held by heads alone can refuse it only for a step a live
+event opened and the store does not hold yet. The hub SHALL NOT ask the same
+again while the turns it asks for and those steps stay the same, and asks again
+once either changes.
 
 #### Scenario: A refused reload
 - **GIVEN** a reload that was refused
@@ -2304,8 +2335,8 @@ for and those steps stay the same, and asks again once either changes.
 - **THEN** the hub waits, and asks again after the change
 
 ### Requirement: Routes of a remote session
-A session on a remote host SHALL serve the same routes through the forwarder,
-with the session named by its alias ([[hosts]]).
+A session on a remote host SHALL serve the trajectory routes through the
+forwarder, with the session named by its alias ([[hosts]]).
 
 #### Scenario: A worker session
 - **GIVEN** a session on a worker
@@ -2349,9 +2380,9 @@ of its turn.
 - **THEN** the events end at the turn end
 
 ### Requirement: Payloads of a call detail
-The detail route SHALL load at most 500 of those payloads, the opener and the
-newest. The ACP runtime stores each update with the whole call so far
-([[acp-runtime]]), so the newest holds it.
+The detail route SHALL load at most 500 of the payloads of the call's events,
+the opener and the newest. The ACP runtime stores each update with the whole
+call so far ([[acp-runtime]]), so the newest holds it.
 
 #### Scenario: A long call
 - **GIVEN** a call of over 500 events
@@ -2405,7 +2436,8 @@ A later field of the call SHALL replace an earlier one, as an ACP update does.
 - **THEN** it has the later title
 
 ### Requirement: Command detail
-An `execute` call SHALL have a `command` detail:
+An `execute` call SHALL have a `command` detail (see "Output text of a call" and
+"Command output from a terminal and content"):
 
 ```
 command    the whole command, else the title
@@ -2431,8 +2463,8 @@ Where the input names no directory, `cwd` SHALL be `_meta.terminal_info.cwd`.
 - **THEN** `cwd` is that directory
 
 ### Requirement: Kept part of a long output
-An output longer than one megabyte SHALL keep its last megabyte, where the
-result and the errors are.
+A command output longer than one megabyte SHALL keep its last megabyte, where
+the result and the errors are.
 
 #### Scenario: Two megabytes
 - **WHEN** an output of two megabytes is read
@@ -2455,8 +2487,8 @@ runtime cut it ([[acp-runtime#7]]).
 - **THEN** `truncated` is true
 
 ### Requirement: Code fence of a command output
-A code fence that wraps the whole output SHALL be removed, including an empty
-fenced block.
+A code fence that wraps a whole command output SHALL be removed, including an
+empty fenced block.
 
 #### Scenario: An outer fence
 - **GIVEN** an output in a code fence
@@ -2469,7 +2501,7 @@ fenced block.
 - **THEN** the output is empty
 
 ### Requirement: Line endings of a command output
-CRLF SHALL be treated as a line ending.
+In a command output, CRLF SHALL be treated as a line ending.
 
 #### Scenario: CRLF
 - **GIVEN** an output with CRLF lines
@@ -2477,8 +2509,8 @@ CRLF SHALL be treated as a line ending.
 - **THEN** the lines stay
 
 ### Requirement: Replaced progress in a command output
-On each line, the detail SHALL keep the text after its last remaining carriage
-return.
+On each line of a command output, the detail SHALL keep the text after its last
+remaining carriage return.
 
 #### Scenario: Progress text
 - **GIVEN** a line that a carriage return rewrote
@@ -2486,7 +2518,7 @@ return.
 - **THEN** it has the last text
 
 ### Requirement: Line breaks of a command output
-Line breaks outside a whole-output fence SHALL be preserved.
+Line breaks of a command output outside a whole-output fence SHALL be preserved.
 
 #### Scenario: Many lines
 - **GIVEN** an output of three lines
@@ -2560,8 +2592,8 @@ A notice of a wrapper SHALL be no line of the file, and the text leaves it out.
 - **THEN** the lines before the notice are kept and the notice is gone
 
 ### Requirement: Read text in no wrapper
-A text in no such wrapper SHALL be the file's own, a number at the start of a
-line included: it stays as it is.
+A `read` text in no known wrapper with a number on every line SHALL be the
+file's own, a number at the start of a line included: it stays as it is.
 
 #### Scenario: Numbered lines of a file
 - **WHEN** a file's own lines start with numbers
@@ -2572,7 +2604,7 @@ The line of a text in no wrapper SHALL be the call's first location line, else
 the input's `line` or `offset`.
 
 #### Scenario: An offset
-- **GIVEN** a call with no location line
+- **GIVEN** a text in no wrapper, of a call with no location line
 - **WHEN** its input asks an `offset`
 - **THEN** the line is that offset
 
@@ -2596,8 +2628,9 @@ text.
 - **THEN** it has the `url` and the output text
 
 ### Requirement: Terminal of another call
-A call of another kind that runs in a terminal SHALL keep its `detail` by its
-kind, and add `terminal`: the fields of `command` without `type`.
+A call of a kind other than `execute` that runs in a terminal SHALL keep its
+`detail` by its kind, and add `terminal`: the fields of `command` without
+`type`.
 
 #### Scenario: An edit in a terminal
 - **GIVEN** an edit that ran in a terminal
@@ -2630,8 +2663,8 @@ entry, or its `_meta` has `terminal_info`, `terminal_output`,
 - **THEN** it has `terminal`
 
 ### Requirement: Text of a call that runs in a terminal
-The text of the `file`, `search` or `fetch` detail of such a call SHALL be what
-the call reports, never the terminal output.
+The text of the `file`, `search` or `fetch` detail of a call that runs in a
+terminal SHALL be what the call reports, never the terminal output.
 
 #### Scenario: A read in a terminal
 - **GIVEN** a read that ran in a terminal
@@ -2656,8 +2689,9 @@ terminal output and then the text. `rawOutput` does not add to it.
 - **THEN** it keeps the terminal output
 
 ### Requirement: Generic detail
-Every other call SHALL be `generic`: the call's content blocks, with a `blob`
-URL that names the event that last set the content.
+A call of a kind other than `execute`, `edit`, `read`, `search` and `fetch`
+SHALL be `generic`: the call's content blocks, with a `blob` URL that names the
+event that last set the content.
 
 #### Scenario: Another call
 - **WHEN** the detail of a call of another kind is read
@@ -2684,8 +2718,9 @@ else the `_meta.terminal_output` data.
 - **THEN** it holds both
 
 ### Requirement: Raw output with no text
-A `rawOutput` with none of these SHALL be raw data: no typed detail writes it
-out.
+A `rawOutput` that is no text and has no `stdout`, `stderr`, `output`,
+`aggregated_output`, `formatted_output` or `text` SHALL be raw data: no typed
+detail writes it out.
 
 #### Scenario: An opaque raw output
 - **GIVEN** a `rawOutput` object with other keys
@@ -2713,7 +2748,8 @@ With `raw=false`, and without the parameter, the answer SHALL have no `raw`.
 - **THEN** the answer has no `raw`
 
 ### Requirement: Running call in the detail
-A running call SHALL show the newest stored update of it.
+In the detail of a call, a running call SHALL show the newest stored update of
+it.
 
 #### Scenario: A running call
 - **GIVEN** a running call with stored updates
@@ -2747,7 +2783,7 @@ content.
 - **THEN** the response has a sandbox CSP and `nosniff`
 
 ### Requirement: Headers of a remote blob
-The forwarder SHALL apply the same headers to remote blobs.
+The forwarder SHALL apply the sandbox CSP and `nosniff` to remote blobs.
 
 #### Scenario: A worker blob
 - **GIVEN** a blob of a worker session
@@ -2790,8 +2826,8 @@ which joins its step, names no item.
 - **THEN** the answer is 404
 
 ### Requirement: Detail and blob routes of a remote session
-A session on a remote host SHALL serve both routes through the forwarder (see
-"Routes of a remote session").
+A session on a remote host SHALL serve the call detail and blob routes through
+the forwarder (see "Routes of a remote session").
 
 #### Scenario: A worker call
 - **GIVEN** a worker session
@@ -2865,6 +2901,7 @@ question step") and accepted field values.
 `segments` (see "Answer of a turn").
 
 #### Scenario: A turn with messages
+- **GIVEN** a turn with no user message
 - **WHEN** a turn is read
 - **THEN** `answer` is the last message of `segments`
 
@@ -2944,10 +2981,11 @@ pages the run with no cursor.
 ### Requirement: Times of a run
 `started_at` SHALL be the time of the first stored event of the run, and
 `ended_at` the time of its newest: its openers, its calls' updates, the reply of
-a permission, the diagnosis of an error and the update of a compaction.
+a permission, the diagnosis of an error and the update of a compaction. The last
+run of a running turn has no end (see "Open end of the last run").
 
 #### Scenario: A completed call
-- **GIVEN** a run whose call completes later
+- **GIVEN** a run, not the last of a running turn, whose call completes later
 - **WHEN** it is read
 - **THEN** `ended_at` is the time of the completion
 
@@ -2999,7 +3037,9 @@ snapshot", and "Turns that a hub keeps").
 - **THEN** they hold the same turns
 
 ### Requirement: Place of a step
-Each step SHALL give `place`, a zero-based unsigned integer within its turn.
+Each step SHALL give `place`, a zero-based unsigned integer within its turn,
+except a streamed message before its stored whole (see "Place of a streamed
+message").
 
 #### Scenario: A first step
 - **WHEN** the first step of a turn opens

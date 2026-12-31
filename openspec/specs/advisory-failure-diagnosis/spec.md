@@ -65,8 +65,8 @@ automatic recovery policy.
 - **THEN** it is read strictly
 
 ### Requirement: Feature off
-Off, nothing in this spec SHALL run: the ACP runtime behaves exactly as
-[[acp-runtime]] describes alone.
+With `ai_failure_diagnosis` off, nothing in this spec SHALL run: the ACP runtime
+behaves exactly as [[acp-runtime]] describes alone.
 
 #### Scenario: Disabled
 - **GIVEN** the feature is off
@@ -110,11 +110,12 @@ key and the same model ID, as a permission decision: the own selection, else the
 default decision model.
 
 #### Scenario: A selected gateway
+- **GIVEN** the feature and the model on, with an own selection
 - **WHEN** a session fails
 - **THEN** the question goes to that gateway with its key and model
 
 #### Scenario: The default
-- **GIVEN** no own selection
+- **GIVEN** the feature and the model on, with no own selection
 - **WHEN** a session fails
 - **THEN** the default decision model is asked
 
@@ -144,7 +145,7 @@ rather than queued.
 - **THEN** the second is skipped, not queued
 
 ### Requirement: Time bound of a diagnosis
-The request SHALL be bounded in time (five seconds by default).
+A diagnosis request SHALL be bounded in time (five seconds by default).
 
 #### Scenario: A slow model
 - **GIVEN** the model has the request
@@ -152,8 +153,8 @@ The request SHALL be bounded in time (five seconds by default).
 - **THEN** the connection closes
 
 ### Requirement: Content of a diagnosis request
-The request SHALL carry a bounded snapshot of the one error's message and
-structured data, with no repository files, other events, or transcripts.
+A diagnosis request SHALL carry a bounded snapshot of the one error's message
+and structured data, with no repository files, other events, or transcripts.
 
 #### Scenario: A request
 - **WHEN** a failure is sent to the model
@@ -298,8 +299,9 @@ advisory, never in place of it.
 
 ### Requirement: Line of a diagnosis
 `ariadne events`, `ariadne session logs`/`ariadne task logs`, the console, and
-the desktop app's session activity SHALL all read its category as one line under
-that error's own, labeled as the model's suggestion (`AI suggests: …`).
+the desktop app's session activity SHALL all read a diagnosis's category as one
+line under that error's own, labeled as the model's suggestion (`AI suggests:
+…`).
 
 #### Scenario: A log
 - **WHEN** a diagnosed error is printed

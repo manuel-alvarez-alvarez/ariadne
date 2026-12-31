@@ -178,8 +178,9 @@ A session of a cancelled goal SHALL NOT revive.
 - **THEN** the answer is `404`
 
 ### Requirement: Removed console routes of a remote session
-For a session on a remote host, the source SHALL answer `404` on those routes
-without asking the worker.
+For a session on a remote host, the source SHALL answer `404` on `GET
+/v1/sessions/{id}/console` and `GET /v1/sessions/{id}/console/stream` without
+asking the worker.
 
 #### Scenario: A worker session
 - **GIVEN** a session on a worker
@@ -642,7 +643,7 @@ release").
 - **THEN** its block opens or closes as in attach
 
 ### Requirement: No selection on the terminal route
-The protocol has no drag message, so the console of the route SHALL select no
+The daemon terminal route has no drag message, so its console SHALL select no
 text.
 
 #### Scenario: A drag
@@ -723,8 +724,8 @@ A cross-agent switch SHALL leave the old session exited.
 - **THEN** the old one is exited
 
 ### Requirement: Switch of a gateway model
-A switch to or from a model of an AI gateway SHALL do the same
-([[ai-gateways#42]]).
+A switch to or from a model of an AI gateway SHALL start a new conversation and
+leave the old session exited ([[ai-gateways#42]]).
 
 #### Scenario: A gateway model
 - **WHEN** a session is switched to a gateway model
@@ -732,19 +733,19 @@ A switch to or from a model of an AI gateway SHALL do the same
 
 ### Requirement: No start during a switch
 No scheduler pass SHALL start an agent on the seats of the request, task or goal
-until the switch ends.
+until a cross-agent or gateway-model switch ends.
 
 #### Scenario: A pass during a switch
-- **GIVEN** a switch that runs
+- **GIVEN** a cross-agent switch that runs
 - **WHEN** a scheduler pass runs
 - **THEN** it starts no second agent on the seat and relaunches no silent
   orchestrator
 
 ### Requirement: Wake at the end of a switch
-The end of the switch SHALL wake a scheduler pass.
+The end of a cross-agent or gateway-model switch SHALL wake a scheduler pass.
 
 #### Scenario: The end
-- **WHEN** a switch ends
+- **WHEN** a cross-agent switch ends
 - **THEN** a pass runs
 
 ### Requirement: Refused session switch
@@ -782,19 +783,19 @@ A cancel that names a subagent SHALL leave the session's own turn as it is.
 - **THEN** the session's turn stays
 
 ### Requirement: Cancel with no subagent id
-With the body omitted, or `subagent_id` omitted, the route SHALL cancel the
-session's own turn.
+With the body omitted, or `subagent_id` omitted, the cancel route SHALL cancel
+the session's own turn.
 
 #### Scenario: No body
-- **WHEN** the route is posted with no body
+- **WHEN** the cancel route is posted with no body
 - **THEN** the session's turn is cancelled
 
 ### Requirement: Refused subagent cancel on the route
-The route SHALL refuse with `409` a subagent that is unknown, has already ended,
-or was never said to be cancellable.
+The cancel route SHALL refuse with `409` a subagent that is unknown, has already
+ended, or was never said to be cancellable.
 
 #### Scenario: An ended subagent
-- **WHEN** the route names an ended subagent
+- **WHEN** the cancel route names an ended subagent
 - **THEN** the answer is `409`
 
 ### Requirement: One question for each form step
@@ -813,8 +814,8 @@ below its message text.
 - **THEN** its picker draws below its text
 
 ### Requirement: Choices of the picker
-The picker SHALL show the choices once, including the own-answer entry and dim
-descriptions.
+The terminal picker of the live question SHALL show the choices once, including
+the own-answer entry and dim descriptions.
 
 #### Scenario: A choice form
 - **WHEN** the picker draws
@@ -828,22 +829,24 @@ The picker's top rule SHALL show `◇ question`.
 - **THEN** its top rule reads `◇ question`
 
 ### Requirement: Rule of a form of several questions
-In a form of several questions, the rule SHALL show the title, position and
-answer marks.
+In the terminal picker of the live question, the rule of a form of several
+questions SHALL show the title, position and answer marks.
 
 #### Scenario: Three questions
-- **WHEN** a form of three questions draws
+- **WHEN** a form of three questions draws in the picker
 - **THEN** the rule shows the title and the position
 
 ### Requirement: Text field of a form
-A text field SHALL show "Type your answer in the box.".
+In the terminal picker of the live question, a text field SHALL show "Type your
+answer in the box.".
 
 #### Scenario: A text field
-- **WHEN** a text field step draws
+- **WHEN** a text field step draws in the picker
 - **THEN** it says where to type
 
 ### Requirement: Form that is still read
-While the host reads the form, the picker SHALL show "reading the question…".
+While the host reads the form, the terminal picker of the live question SHALL
+show "reading the question…".
 
 #### Scenario: A slow read
 - **GIVEN** a question whose form is not read yet
@@ -884,10 +887,11 @@ Switching live questions SHALL keep each form's answers and position.
 - **THEN** its answers and position stay
 
 ### Requirement: Next live item after a close
-When the live item closes, the same default SHALL select the next live item.
+When the live item closes, the default of the live item (see "Default live
+item") SHALL select the next live item.
 
 #### Scenario: A closed question
-- **GIVEN** a live question and another open one
+- **GIVEN** a live question, another open one and no pending permission
 - **WHEN** the live one closes
 - **THEN** the oldest open one is live
 
@@ -909,8 +913,8 @@ answer keys ([[desktop-app#89c]]).
 - **THEN** the live question takes it
 
 ### Requirement: Other open questions in the terminal
-In the terminal console, other open questions SHALL show their choices as plain
-numbered lists.
+In the terminal console, open questions that are not live SHALL show their
+choices as plain numbered lists.
 
 #### Scenario: A second open question
 - **GIVEN** two open questions
@@ -989,8 +993,8 @@ Picks SHALL remain in `content[key]`.
 - **THEN** it goes in `content[key]`
 
 ### Requirement: Key of a typed answer
-Typed answers SHALL remain in the companion key, `content[key_custom]` or
-`content[key_other]`.
+Typed answers of a choice field with a companion SHALL remain in the companion
+key, `content[key_custom]` or `content[key_other]`.
 
 #### Scenario: A typed answer
 - **WHEN** the user types an own answer
@@ -1043,10 +1047,10 @@ The companion SHALL have no separate step.
 - **THEN** the companion adds no step
 
 ### Requirement: Move between choices
-Up and Down SHALL move between choices.
+In a question form, Up and Down SHALL move between choices.
 
 #### Scenario: Down
-- **WHEN** the user presses Down
+- **WHEN** the user presses Down in a form
 - **THEN** the next choice is picked
 
 ### Requirement: Keys of a single-select
@@ -1073,8 +1077,8 @@ answer.
 - **THEN** the form is sent
 
 ### Requirement: Missing required answer
-With a required question unanswered, the form SHALL return to the first missing
-required question.
+On a send at the last step with a required question unanswered, the form SHALL
+return to the first missing required question.
 
 #### Scenario: A missing answer
 - **GIVEN** a required question left unanswered
@@ -1082,11 +1086,13 @@ required question.
 - **THEN** the form goes back to it
 
 ### Requirement: Message of a missing required answer
-On such a return the form SHALL show "<title> needs an answer.".
+On a send at the last step with a required question unanswered, the form SHALL
+show "<title> needs an answer.".
 
 #### Scenario: A missing answer
-- **WHEN** the form goes back
-- **THEN** it says that the question needs an answer
+- **GIVEN** a required question left unanswered
+- **WHEN** the user sends on the last step
+- **THEN** the form says that the question needs an answer
 
 ### Requirement: Companion answer of a required question
 A companion answer SHALL satisfy its required choice question.
@@ -1118,15 +1124,17 @@ Esc SHALL decline the form.
 - **THEN** the question is declined
 
 ### Requirement: Click on a choice of the live picker
-A click on a choice of the live picker SHALL do what its keys do. It answers a
-single choice and advances, checks or unchecks a multi-select choice, and picks
-the own-answer entry.
+With the box empty, a click on a choice of the live picker SHALL do what its
+keys do. It answers a single choice and advances, checks or unchecks a
+multi-select choice, and picks the own-answer entry.
 
 #### Scenario: A single choice
+- **GIVEN** an empty box
 - **WHEN** the user clicks a choice of a single-select
 - **THEN** it is answered and the form advances
 
 #### Scenario: A multi-select choice
+- **GIVEN** an empty box
 - **WHEN** the user clicks a choice of a multi-select
 - **THEN** it is checked or unchecked
 
@@ -1154,7 +1162,8 @@ A click on the picker SHALL answer its question while a permission is pending.
 - **THEN** the question is answered
 
 ### Requirement: Steps of the other field types
-Other field types SHALL retain one step per field and their existing validation.
+Field types other than the choice and its companion SHALL retain one step per
+field and their existing validation.
 
 #### Scenario: A number field
 - **WHEN** a form has a number field
@@ -1306,8 +1315,8 @@ again.
 - **THEN** the console dials the stream again
 
 ### Requirement: Snapshot after a redial
-The next snapshot SHALL replace the view. Thus a reconnect shows no item two
-times.
+After a redial, the next snapshot SHALL replace the view. Thus a reconnect shows
+no item two times.
 
 #### Scenario: A reconnect
 - **GIVEN** a console that redials
@@ -1338,8 +1347,9 @@ after the duration: `✗ failed`, `⊘ cancelled` or `⊘ interrupted`.
 - **THEN** its divider shows `✗ failed`
 
 ### Requirement: Stop reason on a turn divider
-A completed turn whose stop reason is not `end_turn` SHALL show it the same way
-with `⚠` and the reason: `⚠ refusal`, `⚠ max_tokens` or `⚠ max_turn_requests`.
+The divider of a completed turn whose stop reason is not `end_turn` SHALL show,
+after the duration, `⚠` and the reason: `⚠ refusal`, `⚠ max_tokens` or `⚠
+max_turn_requests`.
 
 #### Scenario: A refusal
 - **WHEN** a turn stops for `refusal`
@@ -1379,7 +1389,8 @@ All message bodies SHALL share one indent of two columns.
 - **THEN** both bodies are indented two columns
 
 ### Requirement: Markdown message
-Each message SHALL show whole as rendered Markdown.
+Each message SHALL show whole as rendered Markdown, except a folded long prompt
+(see "Fold of a long prompt").
 
 #### Scenario: A long answer
 - **WHEN** an agent message draws
@@ -1401,8 +1412,8 @@ accent colour, and no label.
 - **THEN** it has the accent bar and no label
 
 ### Requirement: Mark of a daemon prompt
-A daemon prompt SHALL be a Developer message: the same bar in the information
-colour, under a head row `▎ Developer`.
+A daemon prompt SHALL be a Developer message: the bar `▎` down its left edge in
+the information colour, under a head row `▎ Developer`.
 
 #### Scenario: A daemon prompt
 - **WHEN** it draws
@@ -1520,16 +1531,16 @@ it takes a row of its own.
 
 ### Requirement: Marks of a recommended choice
 The step's recommended option and a "(Recommended)" suffix (see "Recommended
-suffix of a choice") SHALL both mark a choice so.
+suffix of a choice") SHALL both mark a choice as recommended.
 
 #### Scenario: A recommended option of the step
 - **WHEN** the step names a recommended option
 - **THEN** that choice has the tag
 
 ### Requirement: Folded row of a closed question
-A question that is over SHALL be one folded row of what came of it: `▸ ✓
-Answered · <header>: <answer>`, with each field of an accepted form after a
-separator, or `▸ ⊘ Declined` or `▸ ⊘ Cancelled`.
+In the console, a question that is over SHALL be one folded row of what came of
+it: `▸ ✓ Answered · <header>: <answer>`, with each field of an accepted form
+after a separator, or `▸ ⊘ Declined` or `▸ ⊘ Cancelled`.
 
 #### Scenario: An answered form
 - **WHEN** a form of two fields is answered
@@ -1540,9 +1551,9 @@ separator, or `▸ ⊘ Declined` or `▸ ⊘ Cancelled`.
 - **THEN** its row reads `▸ ⊘ Cancelled`
 
 ### Requirement: Header of a closed question row
-The header SHALL be the field's title, and where the question has no header or
-its title is empty, the question's first line. A field id such as `question_0`
-never shows in the row.
+In a closed question row, the header SHALL be the field's title, and where the
+question has no header or its title is empty, the question's first line. A field
+id such as `question_0` never shows in the row.
 
 #### Scenario: No title
 - **GIVEN** a field with an empty title
@@ -1550,17 +1561,18 @@ never shows in the row.
 - **THEN** the header is the question's first line
 
 ### Requirement: Multi-select picks in a closed row
-A multi-select field SHALL keep its picks beside its custom text.
+In a closed question row, a multi-select field SHALL keep its picks beside its
+custom text.
 
 #### Scenario: Picks and text
 - **WHEN** a multi-select with picks and custom text closes
 - **THEN** the row shows both
 
 ### Requirement: Headers of a legacy answer
-A legacy answer with no structured values SHALL take the same headers: a line
-that starts with a field's key or id takes that field's header in place of the
-key, and any other line takes the one field's header, else the question's first
-line.
+In a closed question row, a legacy answer with no structured values SHALL take
+the headers of its fields (see "Header of a closed question row"): a line that
+starts with a field's key or id takes that field's header in place of the key,
+and any other line takes the one field's header, else the question's first line.
 
 #### Scenario: A legacy line with a key
 - **GIVEN** a legacy answer line that starts with a field key
@@ -1654,8 +1666,8 @@ lines` hint does.
 - **THEN** its label is dim
 
 ### Requirement: Colors of the figures of a run handle
-The counts, the line counts and the time of a run handle SHALL keep their own
-colors.
+The failed, cancelled and running counts, the line counts and the time of a run
+handle SHALL keep their own colors.
 
 #### Scenario: A handle
 - **WHEN** a handle draws
@@ -1690,14 +1702,14 @@ An open detail SHALL have one blank line before it and one after it.
 - **THEN** a blank line is on each side
 
 ### Requirement: Interrupted calls counted as cancelled
-Interrupted calls SHALL count as cancelled.
+On a run handle, interrupted calls SHALL count as cancelled.
 
 #### Scenario: An interrupted call
 - **WHEN** a run has an interrupted call
 - **THEN** the handle shows one cancelled
 
 ### Requirement: No zero count on a run handle
-Zero counts SHALL NOT show.
+On a run handle, zero counts SHALL NOT show.
 
 #### Scenario: No failure
 - **WHEN** a run has no failed call
@@ -1764,9 +1776,9 @@ step, in the order the steps route and the trajectory give them.
 - **THEN** it holds those steps in the order given
 
 ### Requirement: No order by step ids
-No code SHALL decide that membership or that order by a text comparison of step
-ids: a message step id `<id>:output:<n>` does not sort by time against the other
-ids.
+No code SHALL decide which steps a run holds, or their order, by a text
+comparison of step ids: a message step id `<id>:output:<n>` does not sort by
+time against the other ids.
 
 #### Scenario: Message step ids
 - **GIVEN** steps with ids that do not sort by time
@@ -1822,8 +1834,10 @@ fold.
 - **THEN** no row is added
 
 ### Requirement: No read of a closed run
-A closed run SHALL read no step when it shows, also where it holds a failed call
-and a message or a question: it reads its steps once it opens.
+A closed run SHALL read no step when it shows, other than a run with a message
+and no failed call (see "Read of a shown run with a message"): also where it
+holds a failed call and a message or a question, it reads its steps once it
+opens.
 
 #### Scenario: A finished run with a failure
 - **WHEN** it shows
@@ -1855,9 +1869,9 @@ under a folded turn.
 
 ### Requirement: Run opened by a shown request
 Showing the permission request, by the waiting row or the first answer key,
-SHALL open the run that holds the call (see "Waiting row of a live permission").
-Where the console has not read the lane of the call yet, the run opens when the
-read arrives.
+SHALL open the fold that holds the call, a closed run or a folded turn (see
+"Waiting row of a live permission"). Where the console has not read the lane of
+the call yet, the run opens when the read arrives.
 
 #### Scenario: An unread lane
 - **GIVEN** a waiting call in a lane that is not read
@@ -1929,7 +1943,8 @@ A failed read of the older part SHALL show its error.
 - **THEN** the error shows
 
 ### Requirement: Subagent tab with the same design
-A subagent tab SHALL show its lane with the same design.
+A subagent tab SHALL show its lane with the same messages, questions and run
+folds as the main lane.
 
 #### Scenario: A subagent tab
 - **WHEN** it opens
@@ -1968,7 +1983,8 @@ the input.
 - **THEN** the input has the keys
 
 ### Requirement: Typed character in the box
-A typed character SHALL go into the input box.
+A typed character that gives the keys back from the transcript SHALL go into the
+input box.
 
 #### Scenario: A letter in the transcript
 - **GIVEN** the keys in the transcript
@@ -2042,31 +2058,32 @@ Text under the cursor SHALL keep its colours and untrusted highlights.
 - **THEN** its colours stay
 
 ### Requirement: Open from the cursor
-Enter and Right SHALL open the item in place. An open step shows its detail
-under its row (see "Detail of an open call step").
+In the transcript zone, Enter and Right SHALL open the item in place. An open
+step shows its detail under its row (see "Detail of an open call step").
 
 #### Scenario: Enter on a step
 - **WHEN** the user presses Enter
 - **THEN** the detail shows under the row
 
 ### Requirement: Left on an open item
-Left SHALL close an open item.
+In the transcript zone, Left SHALL close an open item.
 
 #### Scenario: An open detail
 - **WHEN** the user presses Left
 - **THEN** it closes
 
 ### Requirement: Left key in the transcript
-Left SHALL move the cursor from a step to its run.
+In the transcript zone, Left SHALL move the cursor from a step that is not open
+to its run.
 
 #### Scenario: Left on a step
-- **GIVEN** the cursor on a step of an open run
+- **GIVEN** the cursor on a step of an open run, which is not open
 - **WHEN** the user presses Left
 - **THEN** the cursor is on the run
 
 ### Requirement: Left never to a hidden item
-Left SHALL never put the cursor on an item that is not drawn: with no run or
-turn drawn above the step, the cursor stays on the step.
+In the transcript zone, Left SHALL never put the cursor on an item that is not
+drawn: with no run or turn drawn above the step, the cursor stays on the step.
 
 #### Scenario: No run above
 - **GIVEN** a step with no run drawn above it
@@ -2090,22 +2107,23 @@ item, first the item above it.
 - **THEN** the cursor goes to the item above
 
 ### Requirement: Home and End of the cursor
-Home and End SHALL move the cursor to the first and the newest selectable item.
+In the transcript zone, Home and End SHALL move the cursor to the first and the
+newest selectable item.
 
 #### Scenario: Home
 - **WHEN** the user presses Home
 - **THEN** the cursor is on the first item
 
 ### Requirement: Copy of the item at the cursor
-`y` SHALL copy the item at the cursor as `ariadne session logs` prints it. The
-CLI sends it to the clipboard with OSC 52.
+In the transcript zone, `y` SHALL copy the item at the cursor as `ariadne
+session logs` prints it. The CLI sends it to the clipboard with OSC 52.
 
 #### Scenario: Copy
 - **WHEN** the user presses `y` on a step
 - **THEN** the clipboard gets its log text through OSC 52
 
 ### Requirement: Copy of a message or a question
-A message or question SHALL copy its text.
+In the transcript zone, `y` on a message or a question SHALL copy its text.
 
 #### Scenario: A message
 - **WHEN** the user presses `y` on a message
@@ -2161,7 +2179,8 @@ A click on a blank line or a turn divider SHALL do nothing.
 - **THEN** nothing changes
 
 ### Requirement: Transcript rules on the terminal route
-The daemon terminal route SHALL follow these wheel and click rules.
+The daemon terminal route SHALL follow the wheel and click rules of the
+transcript.
 
 #### Scenario: A click message
 - **WHEN** a `click` message lands in an open body
@@ -2402,10 +2421,12 @@ holds one receiver per session and an answer names no request.
 - **THEN** nothing is sent
 
 ### Requirement: Click on a permission option
-A click on an option of a pending permission SHALL make it live and answer with
-that option.
+A click on an option of a pending permission, with its call in view and shown
+whole and no other permission pending, SHALL make it live and answer with that
+option.
 
 #### Scenario: One pending permission
+- **GIVEN** one pending permission, with its call in view and shown whole
 - **WHEN** the user clicks an option
 - **THEN** it is answered with that option
 
@@ -2510,8 +2531,8 @@ transcript.
 - **THEN** it is on the last transcript row
 
 ### Requirement: No doubled row above the waiting row
-The rows above the waiting row SHALL be drawn one time: no row shows twice, and
-no row holds characters of two lines.
+In the terminal console, the rows above the waiting row SHALL be drawn one time:
+no row shows twice, and no row holds characters of two lines.
 
 #### Scenario: A waiting row
 - **WHEN** it shows
@@ -2558,8 +2579,8 @@ SHALL count as out of view.
 - **THEN** the waiting row shows
 
 ### Requirement: First answer key of a hidden question
-For a question that owns the keys, the first answer key SHALL scroll it into
-view.
+For a question that owns the keys and is out of view, the first answer key SHALL
+scroll it into view.
 
 #### Scenario: A number key
 - **GIVEN** an off-screen question
@@ -2575,7 +2596,8 @@ The first answer key of a hidden question SHALL NOT change the answer.
 - **THEN** the answer is unchanged
 
 ### Requirement: Next key of a shown question
-The next key SHALL act on the question.
+After the key that scrolls a question into view, the next key SHALL act on the
+question.
 
 #### Scenario: The second key
 - **GIVEN** a question that the first key scrolled into view
@@ -2594,7 +2616,8 @@ Enter with typed text on a field that takes no text SHALL be a prompt: it is
 sent.
 
 #### Scenario: A prompt
-- **GIVEN** a hidden question of a choice field and text in the box
+- **GIVEN** a hidden question of a choice field with no companion field, and
+  text in the box
 - **WHEN** the user presses Enter
 - **THEN** the prompt is sent
 
@@ -2630,9 +2653,9 @@ in the warning colour.
 - **THEN** its rule reads `◇ permission`
 
 ### Requirement: Content of a permission picker
-Under the rule SHALL be the question, then the exact call it allows, bold and
-whole: the icon of its kind and its subject, never cut. Then the reason of the
-AI, where it gave one, and the numbered options.
+Under the top rule of a permission SHALL be the question, then the exact call it
+allows, bold and whole: the icon of its kind and its subject, never cut. Then
+the reason of the AI, where it gave one, and the numbered options.
 
 #### Scenario: An AI reason
 - **GIVEN** a request with a reason of the AI
@@ -2730,7 +2753,8 @@ terminal answers it` in the warning colour.
 - **THEN** the warning shows
 
 ### Requirement: No send of a call that does not fit
-Where the call does not fit, Enter SHALL send nothing.
+Where the rule, the whole call and the picked option of a permission picker do
+not fit, Enter SHALL send nothing.
 
 #### Scenario: Enter
 - **GIVEN** a call that does not fit
@@ -2794,7 +2818,8 @@ pages of older turns of the trajectory ([[trajectory]]), at most four pages of
 - **THEN** the history ends with what it has
 
 ### Requirement: Prompt history on the terminal route
-The terminal route SHALL read the prompt history the same way.
+The terminal route SHALL read the prompt history through the pages of older
+turns, at most four pages of 50 turns, on a truncated trajectory.
 
 #### Scenario: The terminal
 - **WHEN** the user walks the history on the terminal route
@@ -2826,8 +2851,8 @@ box, also in a console that did not send it ([[acp-runtime#30]]).
 - **THEN** it shows the `○ queued` row
 
 ### Requirement: Pending block of a queued message
-The pending block of a message of the daemon's queue SHALL then show no more
-(see "List of the queued messages").
+Once a message of the daemon's queue shows as a `○ queued` row, its pending
+block SHALL show no more (see "List of the queued messages").
 
 #### Scenario: Once only
 - **GIVEN** a sent prompt that the daemon queues
@@ -2984,8 +3009,8 @@ Where the output was cut, a line above it SHALL say so.
   it
 
 ### Requirement: Terminal of another call
-A call of another kind that ran in a terminal SHALL show its detail, then its
-terminal as a command shows.
+A call of a kind other than a command that ran in a terminal SHALL show its
+detail, then its terminal as a command shows.
 
 #### Scenario: An edit in a terminal
 - **WHEN** it opens
@@ -3006,29 +3031,31 @@ exists.
 - **THEN** the answer and deciders still show
 
 ### Requirement: Edit detail
-An edit SHALL show each file as a coloured diff.
+The open detail of an edit SHALL show each file as a coloured diff.
 
 #### Scenario: Two files
 - **WHEN** an edit of two files opens
 - **THEN** two coloured diffs show
 
 ### Requirement: Read detail
-A read SHALL show the path and the line, then the file text coloured by the
-grammar of its language.
+The open detail of a read SHALL show the path and the line, then the file text
+coloured by the grammar of its language.
 
 #### Scenario: A Rust file
 - **WHEN** a read opens
 - **THEN** the path, line and coloured text show
 
 ### Requirement: Search and fetch details
-A search and a fetch SHALL show what they looked for and what they found.
+The open detail of a search and of a fetch SHALL show what they looked for and
+what they found.
 
 #### Scenario: A search
 - **WHEN** a search opens
 - **THEN** its pattern and results show
 
 ### Requirement: Detail of another call
-Any other call SHALL show its content, under its raw input as coloured JSON.
+The open detail of a call other than a command, an edit, a read, a search and a
+fetch SHALL show its content, under its raw input as coloured JSON.
 
 #### Scenario: A generic call
 - **WHEN** it opens
@@ -3075,8 +3102,8 @@ A detail that draws lines SHALL stay as it is, and its raw output stays out.
 - **THEN** its raw output does not show
 
 ### Requirement: Call with no detail
-Where there is no raw payload either, the call SHALL show one line that says it
-has no detail.
+Where the detail of a call draws no lines and there is no raw payload, the call
+SHALL show one line that says it has no detail.
 
 #### Scenario: No payload
 - **WHEN** an empty call opens
@@ -3098,9 +3125,9 @@ object in the order of the source text.
 - **AND** the JSON colour stays around the plain `<<<`
 
 ### Requirement: Markdown text of a detail
-Any other text of a generic call or a fetch, a note, an error, other open steps,
-the question of a permission and the text of a question form SHALL draw as
-Markdown.
+Any other text of a generic call or a fetch, one that does not parse whole as
+JSON, and a note, an error, other open steps, the question of a permission and
+the text of a question form SHALL draw as Markdown.
 
 #### Scenario: A note
 - **WHEN** a note opens
@@ -3131,23 +3158,23 @@ starts inside a sequence.
 - **THEN** no part of a sequence shows
 
 ### Requirement: Extent of an escape sequence
-A sequence SHALL go as ECMA-48 bounds it: a CSI sequence to its final byte, and
-a control string (DCS, OSC, SOS, PM, APC), in its 7-bit or its 8-bit form, to
-BEL, `ESC \` or `ST`.
+An escape sequence of a command's output SHALL go as ECMA-48 bounds it: a CSI
+sequence to its final byte, and a control string (DCS, OSC, SOS, PM, APC), in
+its 7-bit or its 8-bit form, to BEL, `ESC \` or `ST`.
 
 #### Scenario: A DCS string
 - **WHEN** command output holds a device control string
 - **THEN** it draws and copies nothing of it
 
 ### Requirement: Kept lines of a folded output
-An output SHALL keep its last 12 lines.
+A folded output SHALL keep its last 12 lines.
 
 #### Scenario: A long output
 - **WHEN** an output of 100 lines opens
 - **THEN** its last 12 lines show
 
 ### Requirement: Kept lines of a folded diff, file or JSON
-A diff, a file and raw JSON SHALL keep their first 24 lines.
+A folded diff, file or raw JSON SHALL keep its first 24 lines.
 
 #### Scenario: A long diff
 - **WHEN** a diff of 40 lines opens
@@ -3190,7 +3217,8 @@ the text of the step and the reason.
 - **THEN** the step text and the reason show
 
 ### Requirement: Other open step
-Any other open step SHALL show its whole text under its row.
+Any other open step, one that is no tool call, SHALL show its whole text under
+its row.
 
 #### Scenario: A thought
 - **WHEN** a thought step opens
@@ -3286,8 +3314,8 @@ The strip SHALL show at every width where the session has a subagent.
 - **THEN** the strip still shows
 
 ### Requirement: Strip with no current subagent
-Where no subagent qualifies, the strip SHALL link `main` and the newest
-subagent, so a subagent stays in reach.
+Where no subagent runs or is of the newest turn, the strip SHALL link `main` and
+the newest subagent, so a subagent stays in reach.
 
 #### Scenario: All done long ago
 - **GIVEN** no subagent runs or belongs to the newest turn
@@ -3309,7 +3337,8 @@ A link SHALL show the state mark of the subagent and its title.
 - **THEN** it has the state mark and title
 
 ### Requirement: Open subagent in the strip
-The open subagent SHALL stay in the strip even when it does not qualify.
+The open subagent SHALL stay in the strip even when it neither runs now nor is
+of the newest turn.
 
 #### Scenario: An older open subagent
 - **GIVEN** an open older subagent
@@ -3340,8 +3369,8 @@ where links are past an edge.
 - **THEN** `‹` `›` mark the hidden links
 
 ### Requirement: Open tab of a narrow strip
-From five columns, the open tab SHALL cut its own title further, so its
-brackets, its state mark and the edge marks fit whole.
+In a narrow strip, from five columns, the open tab SHALL cut its own title
+further, so its brackets, its state mark and the edge marks fit whole.
 
 #### Scenario: Five columns
 - **WHEN** the strip is five columns wide
@@ -3495,8 +3524,8 @@ text, without its heading marks.
 - **THEN** it skips the delimiters, and an empty title has no separator
 
 ### Requirement: Open of the plan view
-Ctrl-T, or a click on the line, SHALL open it to the checklist, or for a
-`markdown` plan to its text, and closes it again.
+Ctrl-T, or a click on the plan line, SHALL open the line to the checklist, or
+for a `markdown` plan to its text, and closes it again.
 
 #### Scenario: Ctrl-T
 - **WHEN** the user presses Ctrl-T two times
@@ -3534,7 +3563,7 @@ short terminal.
 - **THEN** every entry can be reached
 
 ### Requirement: Wheel outside the checklist
-The wheel elsewhere SHALL scroll the transcript.
+The wheel elsewhere than over the open checklist SHALL scroll the transcript.
 
 #### Scenario: Over the transcript
 - **GIVEN** an open checklist
@@ -3632,7 +3661,8 @@ A rejection SHALL show a red mark.
 - **THEN** the mark is red
 
 ### Requirement: No permission row of its own
-The permission SHALL have no row of its own where the row of its call shows.
+An answered permission SHALL have no row of its own where the row of its call
+shows.
 
 #### Scenario: A shown call
 - **WHEN** the call row shows
@@ -3882,9 +3912,9 @@ Run the tests` for one.
 - **THEN** it reads `running 1 tool · <title>`
 
 ### Requirement: Title of the newest running tool
-The title SHALL be the first line of the newest active tool title that the
-trajectory supplies. It includes a call before the live step window without a
-transcript page read.
+The tool title in the state word SHALL be the first line of the newest active
+tool title that the trajectory supplies. It includes a call before the live step
+window without a transcript page read.
 
 #### Scenario: A call before the window
 - **GIVEN** a running call older than the steps window
@@ -3892,8 +3922,8 @@ transcript page read.
 - **THEN** its title shows
 
 ### Requirement: Count of the running tools
-The counts SHALL be the larger of the calls in the live window and the calls its
-runs count.
+The counts of the running tools SHALL be the larger of the calls in the live
+window and the calls its runs count.
 
 #### Scenario: Calls before the window
 - **WHEN** the turn has calls before its steps
@@ -3908,7 +3938,7 @@ only where there is one.
 - **THEN** no failed fact shows
 
 ### Requirement: Same text in both consoles
-Both consoles SHALL say the same text.
+Both consoles SHALL say the same state word text.
 
 #### Scenario: Two consoles
 - **WHEN** one turn draws in both
@@ -3999,10 +4029,11 @@ The console SHALL set the window title back when the user leaves.
 - **THEN** the old title is back
 
 ### Requirement: Title in the session name
-The title SHALL be the one the listing shows: the pull request's title with its
-URL beside it, `Fix the lint (https://forge.test/r/pull/7)`, for a session that
-has a pull request the daemon can read; else the title of its task; else of its
-goal; else the title the agent gave the session.
+The title in the session name SHALL be the one the listing shows: the pull
+request's title with its URL beside it, `Fix the lint
+(https://forge.test/r/pull/7)`, for a session that has a pull request the daemon
+can read; else the title of its task; else of its goal; else the title the agent
+gave the session.
 
 #### Scenario: A pull request session
 - **WHEN** its name is made
@@ -4083,7 +4114,7 @@ status.
 - **THEN** it is in the group
 
 ### Requirement: End of a group
-A step of another kind SHALL end a group.
+A step of a kind other than `read` or `search` SHALL end a group.
 
 #### Scenario: An edit between reads
 - **WHEN** an edit comes between two reads
@@ -4127,16 +4158,16 @@ An edit row SHALL show `+N -N` from its `diff_stat`, when it has one.
 - **THEN** the row shows the added and removed lines
 
 ### Requirement: Title and subject of a row
-A row SHALL show the first line of the title, and the subject after it only when
-the title does not contain the subject.
+A tool step row SHALL show the first line of the title, and the subject after it
+only when the title does not contain the subject.
 
 #### Scenario: A subject in the title
 - **WHEN** the title holds the subject
 - **THEN** the subject does not repeat
 
 ### Requirement: Tail column of a row
-The tail of each row SHALL be in one column at the right edge: the permission
-mark, the diff counts, then the duration.
+The tail of each tool step row SHALL be in one column at the right edge: the
+permission mark, the diff counts, then the duration.
 
 #### Scenario: A long subject
 - **WHEN** the subject has no room
@@ -4158,7 +4189,8 @@ while they apply.
 - **THEN** row 1's left side reads `reconnecting`
 
 ### Requirement: Drop of the keys hint after a note
-While such a note shows, `? keys` SHALL drop after it.
+While `reconnecting` or `ctrl-c again to leave` shows, `? keys` SHALL drop after
+it.
 
 #### Scenario: A narrow row with a note
 - **WHEN** the row narrows
@@ -4202,25 +4234,27 @@ The overlay SHALL NOT list Ctrl-B.
 - **THEN** it has no Ctrl-B
 
 ### Requirement: First row of the overlay
-The first row SHALL name the close and all keyboard scroll keys.
+The first row of the keys overlay SHALL name the close and all keyboard scroll
+keys.
 
 #### Scenario: The first row
 - **WHEN** the overlay opens
 - **THEN** it names close and the scroll keys
 
 ### Requirement: Scroll of the overlay
-Up, Down, `j`, `k`, PgUp, PgDn, Home and End SHALL scroll the list where it is
-taller than the screen, so every key shows on a 60 by 24 terminal.
+While the keys overlay is open, Up, Down, `j`, `k`, PgUp, PgDn, Home and End
+SHALL scroll its list where it is taller than the screen, so every key shows on
+a 60 by 24 terminal.
 
 #### Scenario: A small terminal
 - **WHEN** the overlay is on 60 by 24
 - **THEN** every key can be reached
 
 ### Requirement: Columns of the overlay
-The groups SHALL stand in columns where the width holds two or more: a column
-takes 3 columns of indent, 14 of key, the longest description and a gap of 2,
-and there are as many columns as fit across the width, and one where fewer than
-two fit.
+The groups of the keys overlay SHALL stand in columns where the width holds two
+or more: a column takes 3 columns of indent, 14 of key, the longest description
+and a gap of 2, and there are as many columns as fit across the width, and one
+where fewer than two fit.
 
 #### Scenario: A wide terminal
 - **WHEN** the width holds three columns
@@ -4239,8 +4273,8 @@ the groups keep their order down each column, then across.
 - **THEN** no group is split and the order holds
 
 ### Requirement: Short overlay columns
-The columns SHALL be as short as that order allows, so every key shows with no
-scroll on a 160 by 50 terminal.
+The columns of the keys overlay SHALL be as short as the order of the groups
+allows, so every key shows with no scroll on a 160 by 50 terminal.
 
 #### Scenario: 160 by 50
 - **WHEN** the overlay opens
@@ -4255,15 +4289,15 @@ returns to the input box when it closes.
 - **THEN** the cursor hides and comes back
 
 ### Requirement: Items the key list describes
-The list SHALL describe messages, questions, runs and steps.
+The list of the keys overlay SHALL describe messages, questions, runs and steps.
 
 #### Scenario: The list
 - **WHEN** the overlay is read
 - **THEN** it describes each
 
 ### Requirement: Drag in the key list
-The list SHALL name the drag that selects text and copies it, and name no Shift
-with a drag.
+The keys overlay SHALL name the drag that selects text and copies it, and name
+no Shift with a drag.
 
 #### Scenario: The drag
 - **WHEN** the overlay is read
@@ -4524,8 +4558,9 @@ command.
 - **THEN** both are underlined
 
 ### Requirement: Hyperlinks on both backends
-Each such link SHALL be an OSC 8 hyperlink on the crossterm backend of `ariadne
-attach` and on the ANSI backend of the daemon terminal route.
+Each Markdown link and bare URL SHALL be an OSC 8 hyperlink on the crossterm
+backend of `ariadne attach` and on the ANSI backend of the daemon terminal
+route.
 
 #### Scenario: Both backends
 - **WHEN** a link and a URL draw on each backend
@@ -4573,7 +4608,7 @@ first cell and closing after the last.
 - **THEN** its target is written once on each backend
 
 ### Requirement: Redraw of part of a link
-A cell that a redraw touches alone SHALL be a whole link.
+A cell of a link that a redraw touches alone SHALL be a whole link.
 
 #### Scenario: One cell redrawn
 - **WHEN** one cell of a link redraws
@@ -4807,7 +4842,8 @@ turn.
 - **THEN** the session's turn stays
 
 ### Requirement: Ctrl-X on the daemon terminal console
-The daemon terminal console SHALL send the same cancel.
+In the daemon terminal console, `ctrl-x` in a subagent tab SHALL send the cancel
+of that subagent's turn.
 
 #### Scenario: The terminal route
 - **WHEN** the user presses `ctrl-x` there
@@ -4869,7 +4905,7 @@ In the picker, `↑↓` and `j k` SHALL move.
 - **THEN** the pick moves down
 
 ### Requirement: Open of a setting in the picker
-Enter SHALL open the values of a setting.
+In the picker, Enter SHALL open the values of a setting.
 
 #### Scenario: A setting
 - **WHEN** the user presses Enter on a setting
@@ -4883,7 +4919,7 @@ Enter on a value SHALL choose it and close the picker.
 - **THEN** the value is chosen and the picker closes
 
 ### Requirement: Escape in the picker
-Escape SHALL go back, then close.
+In the picker, Escape SHALL go back, then close.
 
 #### Scenario: Escape twice
 - **WHEN** the user presses Escape two times in the values
@@ -4929,8 +4965,9 @@ The top rule of the login view SHALL have the mark `◇` and the label `login`.
 - **THEN** it reads `◇ login`
 
 ### Requirement: Text of the login view
-Under the rule SHALL be `The agent needs you to log in.`, then the reason of the
-newest `session.login_required` event since the last `session.login_resolved`.
+Under the top rule of the login view SHALL be `The agent needs you to log in.`,
+then the reason of the newest `session.login_required` event since the last
+`session.login_resolved`.
 
 #### Scenario: A resolved login
 - **GIVEN** a login report from before a resolved login
@@ -4975,14 +5012,16 @@ The first option SHALL be picked at the start.
 - **THEN** the first option is picked
 
 ### Requirement: Keys of the login options
-While the input box is empty, Up, Down and a number SHALL pick an option.
+While the login view shows and the input box is empty, Up, Down and a number
+SHALL pick an option.
 
 #### Scenario: A number
 - **WHEN** the user presses `2`
 - **THEN** the second option is picked
 
 ### Requirement: Start of a login option
-While the input box is empty, Enter SHALL start the picked option.
+While the login view shows and the input box is empty, Enter SHALL start the
+picked option.
 
 #### Scenario: Enter
 - **WHEN** the user presses Enter
@@ -5001,7 +5040,8 @@ A click on a login option SHALL start it.
 - **THEN** its login starts
 
 ### Requirement: Login keys with typed text
-With text in the box, the keys SHALL keep their input meaning.
+While the login view shows, with text in the box, the keys SHALL keep their
+input meaning.
 
 #### Scenario: Enter with text
 - **GIVEN** text in the box
@@ -5009,7 +5049,8 @@ With text in the box, the keys SHALL keep their input meaning.
 - **THEN** the prompt is sent and no login starts
 
 ### Requirement: Permission or question before the login
-A pending permission or a question SHALL take its keys first.
+A pending permission or a question SHALL take its keys before the login view
+does.
 
 #### Scenario: A question
 - **GIVEN** an open question and a login view
@@ -5045,15 +5086,15 @@ An agent method SHALL send `POST /v1/sessions/{id}/console/login` with its
 - **THEN** the request has no method
 
 ### Requirement: Sent login notice
-After the daemon accepts a request, the view SHALL say `the login request is
-sent` until a newer report comes.
+After the daemon accepts a login request, the login view SHALL say `the login
+request is sent` until a newer report comes.
 
 #### Scenario: Before the first report
 - **WHEN** a login is sent before the first report
 - **THEN** the notice stays until a newer report
 
 ### Requirement: Refused second request
-A refused request SHALL keep the notice of an earlier one.
+A refused login request SHALL keep the sent notice of an earlier one.
 
 #### Scenario: A second login
 - **GIVEN** a sent login
@@ -5082,14 +5123,14 @@ The methods SHALL stay on the screen after a failed login or a refused request.
 - **THEN** the methods stay
 
 ### Requirement: Close of the login view
-The view SHALL close when the session state has no login.
+The login view SHALL close when the session state has no login.
 
 #### Scenario: A logged-in agent
 - **WHEN** the state has no `login`
 - **THEN** the view closes
 
 ### Requirement: Login view in both consoles
-The CLI console and the daemon terminal console SHALL both show the view.
+The CLI console and the daemon terminal console SHALL both show the login view.
 
 #### Scenario: The terminal
 - **WHEN** the terminal route picks a method
@@ -5104,10 +5145,11 @@ Enter during a turn SHALL queue the prompt.
 - **THEN** the prompt is queued
 
 ### Requirement: Send now key
-Ctrl-S SHALL send the prompt now, with `delivery: "now"`, from both zones.
+During a turn, Ctrl-S SHALL send the prompt now, with `delivery: "now"`, from
+both zones.
 
 #### Scenario: From the transcript
-- **GIVEN** a draft and the keys in the transcript
+- **GIVEN** a running turn, a draft and the keys in the transcript
 - **WHEN** the user presses Ctrl-S
 - **THEN** the draft is sent now
 
@@ -5121,10 +5163,12 @@ send the first queued message now (see "Keys of the queue list").
 - **THEN** the first queued message is sent now
 
 ### Requirement: Ctrl-S with nothing queued
-With no queued message, Ctrl-S on an empty box SHALL send no input and cancel no
-turn.
+With no queued message, and no permission or question waiting, Ctrl-S on an
+empty box SHALL send no input and cancel no turn.
 
 #### Scenario: Nothing
+- **GIVEN** an empty box, no queued message, and no permission or question
+  waiting
 - **WHEN** the user presses Ctrl-S
 - **THEN** nothing is sent and the turn runs on
 
@@ -5137,7 +5181,7 @@ an open question take it as they take Enter.
 - **THEN** the permission is answered and no hint shows
 
 ### Requirement: Ctrl-S on the login view
-The login view SHALL be the exception: Ctrl-S starts no login.
+On the login view, unlike Enter, Ctrl-S SHALL start no login.
 
 #### Scenario: A login view
 - **WHEN** the user presses Ctrl-S on an empty box
@@ -5161,15 +5205,16 @@ right end: `ctrl-s steer` where the `send_now` of the session is `steer`, else
 - **THEN** it says `ctrl-s steer`
 
 ### Requirement: Hidden send now hint
-The hint SHALL NOT show between turns, while the stream is down, or while a
-permission or a question waits.
+The send now hint SHALL NOT show between turns, while the stream is down, or
+while a permission or a question waits.
 
 #### Scenario: Between turns
 - **WHEN** no turn runs
 - **THEN** no hint shows
 
 ### Requirement: Send now hint with no room
-A rule with no room for the whole hint SHALL show none of it.
+A bottom rule of the input box with no room for the whole send now hint SHALL
+show none of it.
 
 #### Scenario: A narrow box
 - **WHEN** the hint does not fit
@@ -5184,7 +5229,8 @@ user message at its place in the turn.
 - **THEN** it draws where it was taken
 
 ### Requirement: No pending prompt for a steered message
-The pending prompt of a steered message SHALL then show no more.
+Once the `message` step of a steered message draws, its pending prompt SHALL
+show no more.
 
 #### Scenario: A steered message
 - **WHEN** its step arrives
@@ -5213,7 +5259,7 @@ The list SHALL show at most 5 rows, then a row that names Ctrl-Q.
 - **THEN** 5 rows show, then the Ctrl-Q row
 
 ### Requirement: Keys of the queue list
-Ctrl-Q SHALL give the list the keys, and give them back.
+Ctrl-Q SHALL give the queue list the keys, and give them back.
 
 #### Scenario: Ctrl-Q twice
 - **WHEN** the user presses Ctrl-Q two times
@@ -5227,22 +5273,23 @@ Ctrl-Q SHALL do nothing with an empty queue.
 - **THEN** the keys stay in the box
 
 ### Requirement: Select in the queue list
-In the list, Up, Down, `j` and `k` SHALL select a message.
+In the queue list, Up, Down, `j` and `k` SHALL select a message.
 
 #### Scenario: Down
 - **WHEN** the user presses `j`
 - **THEN** the next message is selected
 
 ### Requirement: Move in the queue list
-In the list, Shift+Up, Shift+Down, `K` and `J` SHALL move the selected message.
+In the queue list, Shift+Up, Shift+Down, `K` and `J` SHALL move the selected
+message.
 
 #### Scenario: A move
 - **WHEN** the user presses `K` on the second message
 - **THEN** it moves up
 
 ### Requirement: Edit of a queued message
-Enter or `e` SHALL take the selected message back into the input box, ahead of a
-draft. The message leaves the queue.
+In the queue list, Enter or `e` SHALL take the selected message back into the
+input box, ahead of a draft. The message leaves the queue.
 
 #### Scenario: A take back
 - **GIVEN** a draft and a queued message
@@ -5271,14 +5318,14 @@ In the queue list, Escape or Tab SHALL give the keys back to the input.
 - **THEN** the input has the keys
 
 ### Requirement: Reason of a refused queue change
-A refused change SHALL show the reason under the transcript.
+A refused queue change SHALL show the reason under the transcript.
 
 #### Scenario: A refusal
 - **WHEN** a change is refused
 - **THEN** the reason shows
 
 ### Requirement: Read again after a refused queue change
-After a refused change the console SHALL read the queue again.
+After a refused queue change the console SHALL read the queue again.
 
 #### Scenario: A refusal
 - **WHEN** a change is refused
@@ -5307,15 +5354,16 @@ in a plain box.
 - **THEN** they are text
 
 ### Requirement: Path list of an at word
-A `@` word at the cursor SHALL open a list of the paths of the files route (see
-"Files route for completion"), with the text after `@` as the query.
+In `ariadne attach`, a `@` word at the cursor SHALL open a list of the paths of
+the files route (see "Files route for completion"), with the text after `@` as
+the query.
 
 #### Scenario: An at sign
 - **WHEN** the user types `@sr`
 - **THEN** the paths matching `sr` list
 
 ### Requirement: No path list while waiting
-The list SHALL stay closed while a permission or a question waits.
+The path list SHALL stay closed while a permission or a question waits.
 
 #### Scenario: A permission
 - **GIVEN** a pending permission
@@ -5346,15 +5394,15 @@ Before the paths of the query come, Enter SHALL send the box.
 - **THEN** no path of the old query is picked
 
 ### Requirement: Select in the path list
-Up and Down SHALL select a path.
+While the path list is open, Up and Down SHALL select a path.
 
 #### Scenario: Down
 - **WHEN** the user presses Down
 - **THEN** the next path is selected
 
 ### Requirement: Close of the path list
-Escape SHALL close the list until the cursor leaves the `@` word or its `@`
-goes.
+While the path list is open, Escape SHALL close it until the cursor leaves the
+`@` word or its `@` goes.
 
 #### Scenario: Escape and a new at sign
 - **GIVEN** a closed list
@@ -5376,7 +5424,7 @@ Enter on a listed path SHALL write `@<path> ` in the box.
 - **THEN** the box holds `@<path> `
 
 ### Requirement: Tab on a listed file
-Tab on a listed file SHALL do the same as Enter.
+Tab on a listed file SHALL attach it as a file and write `@<path> ` in the box.
 
 #### Scenario: A file
 - **WHEN** the user presses Tab on a file
@@ -5390,7 +5438,7 @@ Tab SHALL write a directory in the box to list what it holds.
 - **THEN** the box holds it and its contents list
 
 ### Requirement: Spaces of a listed directory
-Tab SHALL write each space of that directory with a backslash before it, and
+Tab SHALL write each space of a listed directory with a backslash before it, and
 such a space does not end the `@` word.
 
 #### Scenario: A directory with a space
@@ -5398,7 +5446,7 @@ such a space does not end the `@` word.
 - **THEN** what it holds lists
 
 ### Requirement: List with no path
-A list with no path SHALL say `no matching path`.
+A path list with no path SHALL say `no matching path`.
 
 #### Scenario: No match
 - **WHEN** the query matches nothing
@@ -5413,8 +5461,8 @@ With no matching path, Enter SHALL send the box.
 - **THEN** the box is sent
 
 ### Requirement: Pasted image path
-A paste that is only the path of a `png`, `jpg`, `jpeg`, `gif` or `webp` file
-SHALL attach that image and write no text.
+In `ariadne attach`, a paste that is only the path of a `png`, `jpg`, `jpeg`,
+`gif` or `webp` file SHALL attach that image and write no text.
 
 #### Scenario: A dragged image
 - **WHEN** the path of an image is pasted
@@ -5436,7 +5484,8 @@ Quotes SHALL count only at both ends, with no quote of that kind between them.
 - **THEN** it is text
 
 ### Requirement: Image by Ctrl-V
-Ctrl-V SHALL attach the image whose path ends at the cursor.
+In `ariadne attach`, Ctrl-V SHALL attach the image whose path ends at the
+cursor.
 
 #### Scenario: A typed path
 - **GIVEN** an image path typed before the cursor
@@ -5540,14 +5589,14 @@ The selected draft row SHALL stay in sight.
 - **THEN** it is visible
 
 ### Requirement: Keys of the draft rows
-Ctrl-R SHALL give the rows the keys, and give them back.
+Ctrl-R SHALL give the attachment rows the keys, and give them back.
 
 #### Scenario: Ctrl-R twice
 - **WHEN** the user presses Ctrl-R two times
 - **THEN** the rows take the keys and give them back
 
 ### Requirement: Select of a draft row
-Up and Down SHALL select a draft row.
+While the draft rows have the keys, Up and Down SHALL select a draft row.
 
 #### Scenario: Down
 - **WHEN** the user presses Down
@@ -5660,8 +5709,8 @@ A frame processed after the end of its session SHALL be deleted then.
 - **THEN** it is deleted then
 
 ### Requirement: Views of an ended session
-The session views and the trajectory of an ended session SHALL NOT read these
-frames.
+The session views and the trajectory of an ended session SHALL NOT read the
+relay frames.
 
 #### Scenario: An ended session
 - **WHEN** its trajectory is read
@@ -5682,7 +5731,8 @@ still have, for example from an earlier version.
 - **THEN** the cleanup writes nothing
 
 ### Requirement: Cleanup beside the start
-This cleanup SHALL run beside the start, in bounded batches.
+The start cleanup of processed relay frames SHALL run beside the start, in
+bounded batches.
 
 #### Scenario: A start
 - **GIVEN** many frames to delete

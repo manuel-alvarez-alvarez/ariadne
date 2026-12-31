@@ -128,7 +128,7 @@ is the shipped registry ids `opencode` and `opencode-v2`, and the legacy
 `opencode-acp` a configured agent may still carry.
 
 #### Scenario: A probe of the shipped id
-- **GIVEN** the agent `opencode`
+- **GIVEN** the agent `opencode`, which advertises `session/close`
 - **WHEN** discovery probes it
 - **THEN** discovery closes and deletes the session id that `session/new`
   returned, once
@@ -139,7 +139,7 @@ is the shipped registry ids `opencode` and `opencode-v2`, and the legacy
 - **THEN** the session is deleted the same way
 
 #### Scenario: A probe of OpenCode 2
-- **GIVEN** the agent `opencode-v2`
+- **GIVEN** the agent `opencode-v2`, which advertises `session/close`
 - **WHEN** discovery probes it
 - **THEN** discovery closes the session and then deletes it
 
@@ -240,7 +240,8 @@ other version (see Known gaps).
 - **THEN** it refuses the agent
 
 ### Requirement: Open of the agent session
-The runtime SHALL then open the session with `session/new`.
+For a session that is not a resume, the runtime SHALL then open the session with
+`session/new`.
 
 #### Scenario: A spawn
 - **WHEN** a new session opens
@@ -293,7 +294,7 @@ effort option ([[ai-gateways#40]]).
 - **THEN** the runtime sets no model or effort option
 
 ### Requirement: Model option
-For every other session, the model SHALL be set through
+For a session not on a gateway model, the model SHALL be set through
 `session/set_config_option` on the option of category `model`, or, where no
 option has that category, on the option whose id or name is `model`.
 
@@ -303,7 +304,8 @@ option has that category, on the option whose id or name is `model`.
 - **THEN** the runtime sets the model on that option
 
 ### Requirement: Effort option
-The effort SHALL be set the same way, on category `thought_level` with `effort`,
+For a session not on a gateway model, the effort SHALL be set through
+`session/set_config_option`, on category `thought_level` with `effort`,
 `reasoning` and `thought_level` as the id-or-name fallback, and only when the
 launch or a same-agent switch carries one.
 
@@ -338,10 +340,11 @@ that way on a resumed conversation.
 - **THEN** the pin has landed
 
 ### Requirement: Launch pin that does not land
-A launch pin that does not land SHALL NOT stop the launch: the session runs on
-whatever the agent runs, its own default or what the resumed conversation ran
-on. A pin does not land where there is no matching option, a refused or failed
-call, or another value settled on.
+A launch pin that does not land SHALL NOT stop the launch, except for an
+explainer (see "Explainer pin that does not land"): the session runs on whatever
+the agent runs, its own default or what the resumed conversation ran on. A pin
+does not land where there is no matching option, a refused or failed call, or
+another value settled on.
 
 #### Scenario: A refused model pin
 - **GIVEN** an agent that refuses the model pin
@@ -349,8 +352,8 @@ call, or another value settled on.
 - **THEN** it runs on the agent's own model
 
 ### Requirement: Pin fallback event
-A `session.pin_fallback` event SHALL name the pin, the value the agent runs
-instead and the reason.
+When a launch pin does not land, a `session.pin_fallback` event SHALL name the
+pin, the value the agent runs instead and the reason.
 
 #### Scenario: A fallback
 - **GIVEN** a launch pin that does not land
@@ -359,8 +362,8 @@ instead and the reason.
   the reason
 
 ### Requirement: Pin kept after a fallback
-The row SHALL keep a pin that did not land, so the next launch asks for it
-again.
+The row SHALL keep a launch pin that did not land, so the next launch asks for
+it again.
 
 #### Scenario: The next launch
 - **GIVEN** a session whose model pin did not land
@@ -368,9 +371,9 @@ again.
 - **THEN** the launch asks for the same pin
 
 ### Requirement: Bare id beside the hinted id
-Where the hinted id is still offered beside the bare one, a pin settled on the
-bare one SHALL fall back the same way, because the bare one is a smaller context
-window.
+Where the hinted id is still offered beside the bare one, a pin of the hinted id
+settled on the bare one SHALL fall back the same way, because the bare one is a
+smaller context window.
 
 #### Scenario: Both ids offered
 - **GIVEN** an option that offers `claude-fable-5-1` and `claude-fable-5-1[1m]`
@@ -378,8 +381,8 @@ window.
 - **THEN** the pin falls back with a `session.pin_fallback` event
 
 ### Requirement: Explainer pin that does not land
-An explainer SHALL have no such fallback: a launch pin that does not land ends
-its launch with the reason, before the first prompt ([[explanations#5]]).
+For an explainer, a launch pin that does not land SHALL end its launch with the
+reason, before the first prompt ([[explanations#5]]).
 
 #### Scenario: A refused explainer pick
 - **GIVEN** an explainer whose agent does not take the pick
@@ -422,7 +425,8 @@ The session SHALL keep its old pin where a refused option fails a switch.
 A prompt the runtime sends SHALL be its own text.
 
 #### Scenario: A later prompt
-- **GIVEN** a session that has had its first prompt
+- **GIVEN** a session that has had its first prompt of this launch, with no
+  model switch or cancelled turn since
 - **WHEN** a prompt goes out
 - **THEN** the agent gets the text of the prompt alone
 
@@ -444,9 +448,10 @@ prompt.
 - **THEN** it holds no system prompt
 
 ### Requirement: System prompt ahead of a prompt
-For each other agent, the first prompt of a launch and the first after a model
-switch SHALL carry the system prompt and a blank line ahead of that text, so a
-resumed or loaded session gets it again
+For each agent that does not advertise `systemPrompt`, the first prompt of a
+launch and the first after a model switch SHALL carry the system prompt and a
+blank line ahead of that text, unless it is a command (see "Command sent
+alone"), so a resumed or loaded session gets it again
 ([[prompts-and-simplified-technical-english#2]]).
 
 #### Scenario: The first turn and a switch
@@ -455,12 +460,13 @@ resumed or loaded session gets it again
 - **THEN** the seat brief comes ahead of the text
 
 #### Scenario: A resume before the first prompt
-- **GIVEN** a session resumed before its first prompt
+- **GIVEN** a session of an agent that takes no system prompt, resumed before
+  its first prompt
 - **WHEN** its first prompt goes out
 - **THEN** it still gets and records the brief
 
 #### Scenario: A restart after a failed resume
-- **GIVEN** a resume that failed
+- **GIVEN** a resume that failed, of an agent that takes no system prompt
 - **WHEN** the session starts again
 - **THEN** the agent gets the seat brief again
 
@@ -475,10 +481,12 @@ agent last offered, the runtime sends the text alone.
 - **THEN** the agent gets the text alone
 
 ### Requirement: Brief after a command
-The system prompt SHALL wait for the next turn when a command goes out alone.
+For an agent without `systemPrompt`, the system prompt SHALL wait for the next
+turn when a command goes out alone.
 
 #### Scenario: A resume and then a command alone
-- **GIVEN** a resumed session whose first prompt is an offered command
+- **GIVEN** a resumed session of an agent that takes no system prompt, whose
+  first prompt is an offered command
 - **WHEN** the next turn starts
 - **THEN** that turn carries the brief
 
@@ -491,9 +499,9 @@ The first prompt of a launch SHALL be the one its launch file carries, if any.
 - **THEN** that prompt is the first prompt of the launch
 
 ### Requirement: Fields of a submitted prompt
-`user_prompt_submit` SHALL carry the whole as `prompt`, the text alone as
-`text`, the whole as its ACP content blocks in `content` (see "Content blocks of
-a run"), a new `item_id`, and a `source`.
+`user_prompt_submit` SHALL carry the whole prompt as sent as `prompt`, the text
+alone as `text`, the whole prompt as its ACP content blocks in `content` (see
+"Content blocks of a run"), a new `item_id`, and a `source`.
 
 #### Scenario: Typed console input
 - **WHEN** the user sends console input
@@ -523,11 +531,12 @@ carry none.
 
 ### Requirement: Resume after a same-agent switch
 A same-agent switch SHALL send the seat's resume, with its `prompt_kind`, to an
-agent with no turn running or owed: the orchestrator's resume, or the resume of
-the current column.
+agent with no turn running or owed, except an inactive column or a request's
+session: the orchestrator's resume, or the resume of the current column.
 
 #### Scenario: An idle agent
-- **GIVEN** an idle agent with no turn owed
+- **GIVEN** an idle agent with no turn owed, not of an inactive column or a
+  request's session
 - **WHEN** the user switches it on the same agent
 - **THEN** it is told to go on with the seat's resume
 
@@ -573,8 +582,8 @@ fold.
 - **THEN** its first prompt stays whole in the handoff
 
 ### Requirement: Resume prompts left out of a handoff
-The handoff SHALL leave out every prompt whose `prompt_kind` is `agent_resume`
-or `orchestrator_resume`, and never find it by its text.
+The handoff of a model switch SHALL leave out every prompt whose `prompt_kind`
+is `agent_resume` or `orchestrator_resume`, and never find it by its text.
 
 #### Scenario: A resume nudge
 - **GIVEN** a transcript with a prompt of kind `agent_resume`
@@ -582,7 +591,8 @@ or `orchestrator_resume`, and never find it by its text.
 - **THEN** the prompt is left out by its kind
 
 ### Requirement: Earlier errors left out of a handoff
-The handoff SHALL leave out every `session.error` but the last.
+The handoff of a model switch SHALL leave out every `session.error` but the
+last.
 
 #### Scenario: Two errors
 - **GIVEN** a session with two `session.error` events
@@ -636,7 +646,8 @@ The agent's session id SHALL be recorded on the row.
 ### Requirement: Usage on the stop event
 The `stop` event SHALL carry `ariadne_usage` with the launch id as its source:
 the launch's totals read from the agent's own transcript, a Codex rollout or a
-Claude Code transcript ([[http-api-event-stream-and-usage#16]]).
+Claude Code transcript ([[http-api-event-stream-and-usage#16]]), or else from
+the prompt responses (see "Usage from the prompt responses").
 
 #### Scenario: A Codex session
 - **GIVEN** a Codex session with a rollout
@@ -670,32 +681,34 @@ instead.
 - **THEN** it keeps the figure of its prompt response
 
 ### Requirement: Reading of the usage of a prompt response
-The runtime SHALL take quota totals before standard usage, read them as what
-that turn spent, and add them to the launch's earlier turns.
+Where a launch uses the prompt responses, the runtime SHALL take quota totals
+before standard usage, read them as what that turn spent, and add them to the
+launch's earlier turns.
 
 #### Scenario: Both usage reports
-- **GIVEN** a prompt response with quota totals and standard usage
+- **GIVEN** a prompt response with quota totals and standard usage, and no
+  transcript
 - **WHEN** the turn ends
 - **THEN** the quota totals count
 
 #### Scenario: Turns of one launch
-- **GIVEN** two turns with standard usage
+- **GIVEN** two turns with standard usage and no transcript
 - **WHEN** both end
 - **THEN** the launch's totals add them up
 
 #### Scenario: Cache figures
-- **GIVEN** a response with cache writes and cache reads
+- **GIVEN** a response with cache writes and cache reads, and no transcript
 - **WHEN** the usage is read
 - **THEN** cache writes are in input
 - **AND** only cache reads are cached input
 
 #### Scenario: A resumed launch
-- **GIVEN** a resumed session
+- **GIVEN** a resumed session with no transcript
 - **WHEN** its turn ends
 - **THEN** a new launch total is added
 
 #### Scenario: An absent report
-- **GIVEN** a prompt response with no usage
+- **GIVEN** a prompt response with no usage, and no transcript
 - **WHEN** the turn ends
 - **THEN** the totals stay zero
 - **AND** the `stop` is recorded
@@ -1039,7 +1052,7 @@ The terminal output on record SHALL keep its last megabyte.
 - **THEN** `truncated` is true
 
 ### Requirement: Limit of the output that a call opens with
-The same limit SHALL hold for the output a call opens with.
+The last-megabyte limit SHALL hold for the output a call opens with.
 
 #### Scenario: A large first output
 - **WHEN** a call opens with two megabytes of output
@@ -1227,8 +1240,9 @@ refused its opener.
 - **THEN** no `tool_call_abandoned` is stored for it
 
 ### Requirement: First update of a call with a refused opener
-The first update of such a call SHALL be stored at once, whatever the interval,
-with the call merged from its opening, and from then the call is open.
+The first update of a call whose `pre_tool_use` the store refused SHALL be
+stored at once, whatever the interval, with the call merged from its opening,
+and from then the call is open.
 
 #### Scenario: The first update
 - **GIVEN** a call whose opener the store refused
@@ -1237,14 +1251,16 @@ with the call merged from its opening, and from then the call is open.
 - **AND** the call is open
 
 ### Requirement: End of a call with a refused opener
-The `post_tool_use` of such a call SHALL keep the opening's input.
+The `post_tool_use` of a call whose `pre_tool_use` the store refused SHALL keep
+the opening's input.
 
 #### Scenario: A refused opener
 - **WHEN** the call ends
 - **THEN** its end holds the input
 
 ### Requirement: Snapshot of a call with a refused opener
-A snapshot SHALL keep the end of such a call with its opening input.
+A snapshot SHALL keep the end of a call whose `pre_tool_use` the store refused
+with its opening input.
 
 #### Scenario: A later snapshot
 - **WHEN** a snapshot is read after the end
@@ -1277,8 +1293,8 @@ the write waits for its retry.
 - **THEN** the call is not in it
 
 ### Requirement: One abandonment for each call
-The store SHALL keep one event for each call: each abandonment is stored once
-under the call's own source in its launch.
+The store SHALL keep one `tool_call_abandoned` event for each call: each
+abandonment is stored once under the call's own source in its launch.
 
 #### Scenario: A replayed relay effect
 - **GIVEN** a stored abandonment
@@ -1375,8 +1391,8 @@ far stored, and `stop` with `stop_reason: cancelled`.
 - **AND** the `stop` has `stop_reason: cancelled`
 
 ### Requirement: Cancel between turns
-The runtime SHALL refuse a cancel between turns, because there is nothing to
-cancel.
+The runtime SHALL refuse a cancel of the parent's turn between turns, because
+there is nothing to cancel.
 
 #### Scenario: A cancel with no turn
 - **GIVEN** a session with no running turn
@@ -1413,7 +1429,8 @@ never passes for the current one.
 - **THEN** it is refused
 
 ### Requirement: Cancel of the open permission requests
-A cancel SHALL answer every open permission request `cancelled`.
+A cancel of a running turn SHALL answer every open permission request
+`cancelled`.
 
 #### Scenario: A request open at a cancel
 - **GIVEN** an open permission request
@@ -1483,7 +1500,8 @@ until console input selects an option.
 `learn` SHALL do the same as `ask` for a request that no allowing row answers.
 
 #### Scenario: An approval across a restart
-- **GIVEN** a repository set to `learn` with a console approval recorded
+- **GIVEN** a repository set to `learn` with a console approval recorded at the
+  `command` or `family` level
 - **WHEN** the same request comes after a daemon restart
 - **THEN** the row auto-allows it
 
@@ -1505,7 +1523,8 @@ reject   Reject
 ```
 
 #### Scenario: A question in learn
-- **GIVEN** a repository set to `learn`
+- **GIVEN** a repository set to `learn`, and an agent that offers allowing and
+  rejecting options
 - **WHEN** a request needs an answer
 - **THEN** the question publishes the four choices
 
@@ -1603,8 +1622,10 @@ holding no `__`.
 - **THEN** the tool is not Ariadne's
 
 ### Requirement: Permission mode of every other tool
-Every other tool SHALL keep the repository's mode, as does every tool of a
-column's agent, a pull request session and an orchestrator out of `planning`.
+A tool of a planning orchestrator that is not Ariadne's SHALL keep the
+repository's mode, except `ExitPlanMode` (see "ExitPlanMode of a planning
+orchestrator"), as does every tool of a column's agent, a pull request session
+and an orchestrator out of `planning`.
 
 #### Scenario: Another server
 - **GIVEN** a planning orchestrator
@@ -1659,9 +1680,10 @@ every other tool                            every field but description
 - **THEN** the fetch keys on its host and the search on nothing
 
 ### Requirement: Leading cd of a Bash command
-A leading `cd <path>` followed by `&&`, `;` or a newline SHALL go from a Bash
-command, where the path is the worktree, the repository or a directory under one
-of them; a relative path without `..` counts as under the worktree.
+A leading `cd <path>` followed by `&&`, `;` or a newline SHALL go from the
+command in the learned key, where the path is the worktree, the repository or a
+directory under one of them; a relative path without `..` counts as under the
+worktree.
 
 #### Scenario: A cd into the worktree
 - **GIVEN** a command `cd <worktree> && cargo test`
@@ -1674,7 +1696,7 @@ of them; a relative path without `..` counts as under the worktree.
 - **THEN** the `cd` stays
 
 ### Requirement: Error redirect of a Bash command
-Every `2>&1` SHALL go from a Bash command.
+Every `2>&1` SHALL go from the command in the learned key.
 
 #### Scenario: A redirect
 - **GIVEN** a command with `2>&1`
@@ -1682,10 +1704,11 @@ Every `2>&1` SHALL go from a Bash command.
 - **THEN** the `2>&1` is gone
 
 ### Requirement: Output filter of a Bash command
-A trailing pipe chain SHALL go where every program in it is `tail`, `head`,
-`wc`, `cat`, `sort` or `uniq`, and every argument after the program is a
-value-free flag or an accepted count. `tail` and `head` accept `-40`, or a
-number immediately after `-n`, `-c`, `--lines` or `--bytes`.
+A trailing pipe chain SHALL go from the command in the learned key where every
+program in it is `tail`, `head`, `wc`, `cat`, `sort` or `uniq`, and every
+argument after the program is a value-free flag or an accepted count. `tail` and
+`head` accept `-40`, or a number immediately after `-n`, `-c`, `--lines` or
+`--bytes`.
 
 #### Scenario: A tail of the output
 - **GIVEN** a command that ends with `| tail -40`
@@ -1700,9 +1723,9 @@ number immediately after `-n`, `-c`, `--lines` or `--bytes`.
   program
 
 ### Requirement: Kept pipe of a Bash command
-A pipe SHALL remain where a filter redirects, substitutes, names a file or a
-program (`-o`, `--output`, `--compress-program`, `-T` or `--files0-from`), has a
-bare operand or has an option with `=`.
+A pipe SHALL remain in the learned key where a filter redirects, substitutes,
+names a file or a program (`-o`, `--output`, `--compress-program`, `-T` or
+`--files0-from`), has a bare operand or has an option with `=`.
 
 #### Scenario: A writing filter
 - **GIVEN** a command that ends with `| sort -o out.txt`
@@ -1803,7 +1826,7 @@ For `git`, `cargo`, `npm`, `npx`, `pnpm`, `yarn`, `go`, `docker`, `gh`, `make`,
 - **THEN** it is `git push`
 
 ### Requirement: Family of another tool
-The family of every other tool SHALL be the tool name.
+The family of every tool other than `Bash` SHALL be the tool name.
 
 #### Scenario: An edit
 - **GIVEN** an `Edit` request
@@ -1994,8 +2017,8 @@ The agent option that a learned row selects MUST have kind `allow_once` or
 - **THEN** the selected option has kind `allow_once` or `allow_always`
 
 ### Requirement: Risk tags of a learned answer
-At both levels, every derived risk tag of the request MUST be among the row's
-tags for the row to answer.
+At the `command` and `family` levels, every derived risk tag of the request MUST
+be among the row's tags for the row to answer.
 
 #### Scenario: A force push
 - **GIVEN** a `git push` family row with `remote`
@@ -2035,7 +2058,7 @@ A denied row SHALL never auto-allow and never auto-deny.
 - **THEN** the row answers nothing
 
 ### Requirement: Request with no raw input
-A request with no `rawInput` SHALL never auto-allow.
+A request with no `rawInput` SHALL never be auto-allowed by a learned row.
 
 #### Scenario: No raw input
 - **GIVEN** a request with no `rawInput`
@@ -2203,10 +2226,11 @@ conversation.
 - **THEN** those processes are killed too
 
 ### Requirement: Cancel on a kill during a turn
-A kill that finds a turn running SHALL first send `session/cancel`.
+A kill that finds a turn running SHALL first send `session/cancel`, unless the
+turn waits on a permission answer.
 
 #### Scenario: A kill mid-turn
-- **GIVEN** a running turn
+- **GIVEN** a running turn that waits on no permission answer
 - **WHEN** the session is killed
 - **THEN** the turn is cancelled first
 
@@ -2342,7 +2366,7 @@ matching pattern as `exhausted_reason` for an exhausted prompt.
 
 ### Requirement: Detail line of an error
 For every ACP agent, an error with data and no non-empty string `data.message`
-SHALL add one line there.
+SHALL add one line to `data.message` of `session.error`.
 
 #### Scenario: An error with details
 - **GIVEN** an error with `data.details` and no `data.message`
@@ -2396,8 +2420,8 @@ value in `data.details`.
 - **THEN** `data.details` holds the string
 
 ### Requirement: Error that stays unchanged
-An error without data and one with a non-empty string `data.message` SHALL stay
-unchanged.
+An error without data and one with a non-empty string `data.message` SHALL get
+no added line.
 
 #### Scenario: No data
 - **GIVEN** an error without data
@@ -2579,7 +2603,8 @@ A child's command list SHALL never replace the session's own list.
 - **THEN** the trajectory keeps the session's list
 
 ### Requirement: Update under another session id
-An update under any other session id SHALL be the parent's own.
+An update under a session id that is not an announced child's SHALL be the
+parent's own.
 
 #### Scenario: An unknown session id
 - **GIVEN** an agent that announced no child
@@ -2652,21 +2677,21 @@ child.
 - **THEN** the parent's turn goes on
 
 ### Requirement: Selection of the session place
-At every first launch and resume, the daemon SHALL select herdr, then tmux, then
-a direct child.
+At every first launch and resume, unless `session_place` forces a place, the
+daemon SHALL select herdr, then tmux, then a direct child.
 
 #### Scenario: Herdr before tmux
-- **GIVEN** herdr and tmux both available
+- **GIVEN** herdr and tmux both available, and no forced place
 - **WHEN** a session launches
 - **THEN** herdr is selected
 
 #### Scenario: Tmux before a direct child
-- **GIVEN** tmux available and no herdr
+- **GIVEN** tmux available, no herdr and no forced place
 - **WHEN** a session launches
 - **THEN** tmux is selected
 
 #### Scenario: No multiplexer
-- **GIVEN** neither herdr nor tmux
+- **GIVEN** neither herdr nor tmux, and no forced place
 - **WHEN** a session launches
 - **THEN** it runs as a direct child
 
@@ -2742,8 +2767,8 @@ relay or pane for the session.
 - **AND** the conversation is kept
 
 ### Requirement: Fallback of an automatic resume
-An automatic resume MAY fall back when the previous multiplexer is unavailable,
-and SHALL NOT be required to do it.
+An automatic resume SHALL be able to fall back when the previous multiplexer is
+unavailable.
 
 #### Scenario: A lost multiplexer
 - **GIVEN** a session on a multiplexer that has disappeared
@@ -2828,8 +2853,8 @@ session.
 - **THEN** no pane query is needed
 
 ### Requirement: Pane listing with no server or session
-Pane discovery SHALL return no panes when no server runs, or when the server has
-no relay session.
+tmux pane discovery SHALL return no panes when no server runs, or when the
+server has no relay session.
 
 #### Scenario: No server
 - **GIVEN** no tmux server
@@ -3261,7 +3286,8 @@ Console form input SHALL follow [[sessions-terminals-and-logs#38]].
 - **THEN** the answer follows the console rule
 
 ### Requirement: Prompts outside a form
-Prompts submitted outside the form SHALL wait behind the turn.
+While a question is open, prompts submitted outside the form SHALL wait behind
+the turn.
 
 #### Scenario: Typed input
 - **GIVEN** an open question
@@ -3307,8 +3333,8 @@ The event `question.resolved` SHALL record the close. Its payload has
   `closed_by` `user`
 
 ### Requirement: Answered question on a reconnect
-On a reconnect (see "Restored turn state") an answered question request SHALL
-get the stored answer again, as an open permission does.
+On a reconnect (see "Restored turn state") a question SHALL behave as an open
+permission does: an answered question request gets the stored answer again.
 
 #### Scenario: An answered request
 - **GIVEN** an answered question
@@ -3390,11 +3416,11 @@ session, or an orchestrator of a goal out of `planning`.
 
 #### Scenario: A column agent
 - **WHEN** a column agent launches
-- **THEN** it gets no mode change
+- **THEN** it gets no `plan` mode call
 
 #### Scenario: An active goal
 - **WHEN** the orchestrator of an active goal launches
-- **THEN** it gets no mode change
+- **THEN** it gets no `plan` mode call
 
 ### Requirement: Order of the plan mode call
 With `planMode`, the runtime SHALL set `plan` after the pins (see "Model
@@ -3420,11 +3446,11 @@ An agent that offers no plan mode, such as Codex, SHALL get no mode call.
 #### Scenario: No plan mode
 - **GIVEN** an agent without a plan mode
 - **WHEN** a planning orchestrator launches
-- **THEN** it gets no mode change
+- **THEN** it gets no `plan` mode call
 
 ### Requirement: Refused plan mode
-A refused or failed mode call SHALL NOT stop the launch: the session runs in the
-agent's own mode.
+A refused or failed plan mode call SHALL NOT stop the launch: the session runs
+in the agent's own mode.
 
 #### Scenario: A refused call
 - **GIVEN** an agent that refuses `plan`
@@ -3432,8 +3458,9 @@ agent's own mode.
 - **THEN** the session runs in the agent's own mode
 
 ### Requirement: Event of a refused plan mode
-A `session.pin_fallback` event SHALL name the option `mode`, the value `plan`,
-the mode the agent runs in, and the reason.
+For a refused or failed plan mode call, a `session.pin_fallback` event SHALL
+name the option `mode`, the value `plan`, the mode the agent runs in, and the
+reason.
 
 #### Scenario: The record of a refusal
 - **GIVEN** a refused plan mode call
@@ -3478,8 +3505,8 @@ A failed mode call of an approval SHALL be logged.
 - **THEN** the failure is logged
 
 ### Requirement: Approval during a launch
-A launch that is under way at the moment of an approval SHALL set `plan` and
-then end it itself.
+A launch of that orchestrator that is under way at the moment of an approval
+SHALL set `plan` and then end it itself.
 
 #### Scenario: An approval during a launch
 - **GIVEN** a planning orchestrator that is launching
@@ -3497,8 +3524,8 @@ applies in `auto`, `ask`, `learn` and `ai`, and before every permission mode.
 - **THEN** the request is refused
 
 ### Requirement: Record of a refused ExitPlanMode
-The request and the reply SHALL be recorded as `permission_request` and
-`permission.replied`, with `decided_by` `plan`.
+The request and the reply of a refused `ExitPlanMode` SHALL be recorded as
+`permission_request` and `permission.replied`, with `decided_by` `plan`.
 
 #### Scenario: The record
 - **WHEN** the daemon refuses `ExitPlanMode`
@@ -3706,8 +3733,9 @@ relay's record and the state has moved past them.
 - **THEN** the display state has that title
 
 ### Requirement: Options after a model switch
-A model switch SHALL write the options of the last `session/set_config_option`
-answer that carried options, whatever the daemon's own copy holds.
+A model switch SHALL write to the display state the options of the last
+`session/set_config_option` answer that carried options, whatever the daemon's
+own copy holds.
 
 #### Scenario: Options equal to the opening ones
 - **GIVEN** a switch whose answer matches the options the session opened with
@@ -3742,7 +3770,8 @@ it writes.
 - **THEN** the state reads as empty
 
 ### Requirement: First write of a new launch
-The first write of a new launch SHALL start from an empty state.
+The first write of a new launch to the display state SHALL start from an empty
+state.
 
 #### Scenario: A first write
 - **GIVEN** the state of an earlier launch
@@ -3750,7 +3779,8 @@ The first write of a new launch SHALL start from an empty state.
 - **THEN** it starts from empty
 
 ### Requirement: Write from a replaced launch
-A write from a launch that the session has replaced SHALL change nothing.
+A write to the display state from a launch that the session has replaced SHALL
+change nothing.
 
 #### Scenario: A late write
 - **GIVEN** a session with a new launch
@@ -3784,10 +3814,10 @@ such a setting, it approves calls itself, and the repository's permission mode
 - **THEN** it runs in `default`
 
 ### Requirement: Call that sets the default mode
-After the pins and before the plan mode (see "Order of the plan mode call"), the
-runtime SHALL set `default` on a spawn and on a resume, where the agent offers
-it and runs in another mode. It sets it as it sets `plan` (see "Call that sets
-plan mode").
+For `claude-acp`, after the pins and before the plan mode (see "Order of the
+plan mode call"), the runtime SHALL set `default` on a spawn and on a resume,
+where the agent offers it and runs in another mode. It sets it as it sets `plan`
+(see "Call that sets plan mode").
 
 #### Scenario: A launch and a resume
 - **GIVEN** Claude in another mode
@@ -3824,7 +3854,7 @@ A `session.pin_fallback` event SHALL name a refused or failed call that sets
 
 ### Requirement: Refused default mode in auto
 In a repository whose permission mode is `auto`, the launch SHALL go on after a
-refused `default` mode.
+refused or failed `default` mode call.
 
 #### Scenario: Auto repository
 - **GIVEN** a repository in `auto` and a refused `default`
@@ -3833,8 +3863,8 @@ refused `default` mode.
 
 ### Requirement: Claude left in another mode where the repository decides
 In `ask`, `learn` and `ai`, the launch SHALL end with a `session.error` before
-its first prompt where the agent stays in another mode, also where it does not
-offer `default`: it would approve calls that the repository decides.
+its first prompt where the `claude-acp` agent stays in another mode, also where
+it does not offer `default`: it would approve calls that the repository decides.
 
 #### Scenario: Claude left in auto
 - **GIVEN** a repository in `ask` and a Claude that stays in `auto`
@@ -3842,7 +3872,7 @@ offer `default`: it would approve calls that the repository decides.
 - **THEN** it gets no prompt and the session ends with an error
 
 ### Requirement: Agent that reports no mode
-An agent that reports no mode SHALL NOT be stopped.
+A `claude-acp` launch SHALL NOT end because the agent reports no mode.
 
 #### Scenario: No mode report
 - **GIVEN** a Claude agent that reports no mode
@@ -3850,15 +3880,16 @@ An agent that reports no mode SHALL NOT be stopped.
 - **THEN** the launch goes on
 
 ### Requirement: Recorded default mode choice
-The retained launch SHALL record the choice as `default_mode`.
+The retained launch SHALL record whether to set `default`, as `default_mode`.
 
 #### Scenario: A new launch
 - **WHEN** a `claude-acp` launch is retained
 - **THEN** it has `default_mode`
 
 ### Requirement: Launch of an earlier release
-A launch of an earlier release has no `default_mode` and SHALL get no call,
-because a relay reconnect repeats the setup that the relay recorded.
+A launch of an earlier release has no `default_mode` and SHALL get no call that
+sets `default`, because a relay reconnect repeats the setup that the relay
+recorded.
 
 #### Scenario: An old launch
 - **GIVEN** a retained launch of an earlier release
@@ -4022,7 +4053,7 @@ Retrying a prompt SHALL keep its text and turn.
 - **THEN** the same prompt and turn run
 
 ### Requirement: Console input during a login wait
-Console input SHALL be refused with `409` during the wait.
+Console input SHALL be refused with `409` during a login wait.
 
 #### Scenario: Input
 - **GIVEN** a session that waits for a login
@@ -4030,7 +4061,8 @@ Console input SHALL be refused with `409` during the wait.
 - **THEN** it answers `409`
 
 ### Requirement: Model switch during a login wait
-A model switch on the same agent SHALL be refused with `409` during the wait.
+A model switch on the same agent SHALL be refused with `409` during a login
+wait.
 
 #### Scenario: A switch
 - **GIVEN** a session that waits for a login
@@ -4054,9 +4086,9 @@ The source SHALL forward the trajectory state for a worker session.
 - **THEN** it holds `login`
 
 ### Requirement: Change of a live session setting
-A user SHALL change the mode and the config options of a live session with `POST
-/v1/sessions/{id}/config`, body `{option_id, value}`. A null `option_id` names
-the mode.
+A user SHALL be able to change the mode and the config options of a live session
+with `POST /v1/sessions/{id}/config`, body `{option_id, value}`. A null
+`option_id` names the mode.
 
 #### Scenario: A chosen option
 - **GIVEN** a live session
@@ -4065,8 +4097,8 @@ the mode.
 - **AND** the value shows once the agent confirms it
 
 ### Requirement: Only the user changes a setting
-Only the user SHALL call that route: an agent session gets `403`. A mode decides
-which calls the agent approves by itself.
+Only the user SHALL call `POST /v1/sessions/{id}/config`: an agent session gets
+`403`. A mode decides which calls the agent approves by itself.
 
 #### Scenario: An agent session
 - **WHEN** an agent session posts a choice
@@ -4109,8 +4141,8 @@ The daemon SHALL answer `202` to a change of a live session setting.
 - **THEN** the answer is `202`
 
 ### Requirement: Refused setting change
-A session with no running agent, an option the agent does not offer, or a value
-it does not offer SHALL get `409`.
+A change for a session with no running agent, for an option the agent does not
+offer, or to a value it does not offer SHALL get `409`.
 
 #### Scenario: A value not offered
 - **GIVEN** an agent that offers only some values
@@ -4125,8 +4157,8 @@ A choice of an option SHALL go to the agent as `session/set_config_option`.
 - **THEN** the agent gets `session/set_config_option`
 
 ### Requirement: Choice of a mode
-A mode SHALL go the same way to the option of category `mode` that offers the
-value. With no such option, it goes as `session/set_mode`.
+A mode SHALL go as `session/set_config_option` to the option of category `mode`
+that offers the value. With no such option, it goes as `session/set_mode`.
 
 #### Scenario: A mode option
 - **GIVEN** an agent with a mode option
@@ -4330,16 +4362,16 @@ The outcome `promptRequired` SHALL make the message the next prompt.
 - **THEN** the message is sent as the next prompt
 
 ### Requirement: Failed steering message
-The outcome `failed`, another outcome or another error SHALL make the message
-the next prompt.
+The outcome `failed`, another outcome, or another error than `-32601` SHALL make
+the message the next prompt.
 
 #### Scenario: A refused message
 - **WHEN** the agent refuses the message
 - **THEN** it heads the queue
 
 ### Requirement: Notice of failed steering
-The outcome `failed`, another outcome or another error SHALL store a `notice` of
-severity `warning`.
+The outcome `failed`, another outcome, or another error than `-32601` SHALL
+store a `notice` of severity `warning`.
 
 #### Scenario: A refused message
 - **WHEN** the agent refuses the message
@@ -4368,7 +4400,8 @@ and make the message the next prompt.
 - **THEN** the turn is cancelled and the message is the next prompt
 
 ### Requirement: Agent without steering
-An agent without steering SHALL always be interrupted.
+When a message is sent now during a turn, an agent without steering SHALL always
+be interrupted.
 
 #### Scenario: No steering
 - **GIVEN** an agent without steering
@@ -4384,7 +4417,8 @@ A message that waits as the next prompt SHALL go out before every queued prompt.
 - **THEN** the next prompt goes first
 
 ### Requirement: Order among the next prompts
-Several such messages SHALL keep the order they were sent in.
+Several messages that wait as next prompts SHALL keep the order they were sent
+in.
 
 #### Scenario: Two messages
 - **WHEN** two messages wait as next prompts
@@ -4443,7 +4477,8 @@ to the steering answer limit (5 seconds), before its `stop`.
 - **THEN** the `stop` waits for the answer
 
 ### Requirement: Steering request with no answer
-No answer within the limit SHALL count as `failed`.
+A steering request with no answer within the steering answer limit SHALL count
+as `failed`.
 
 #### Scenario: No answer
 - **GIVEN** a steering request with no answer
@@ -4451,8 +4486,9 @@ No answer within the limit SHALL count as `failed`.
 - **THEN** the message heads the queue after the turn
 
 ### Requirement: Late steering answer
-The runtime SHALL ignore a later answer to a steering request, so an agent that
-takes the message but answers after the limit gets it twice.
+The runtime SHALL ignore an answer to a steering request after the steering
+answer limit, so an agent that takes the message but answers after the limit
+gets it twice.
 
 #### Scenario: An answer after the limit
 - **GIVEN** a request past its limit
@@ -4569,8 +4605,9 @@ An agent without `image` SHALL refuse an input with an image.
 - **THEN** the input is refused
 
 ### Requirement: Embedded file
-A file SHALL go as `resource`, with its text and its `file:` URI, where the
-agent has `embeddedContext`.
+A file within the embed limits (see "Limits of an embedded file") SHALL go as
+`resource`, with its text and its `file:` URI, where the agent has
+`embeddedContext`.
 
 #### Scenario: A text file
 - **WHEN** a file is attached for an agent with `embeddedContext`
@@ -4584,8 +4621,9 @@ An embedded file MUST be UTF-8 text of at most 256 KiB, with no NUL byte.
 - **THEN** it does not go as `resource`
 
 ### Requirement: Linked file
-Every other file, and each directory, SHALL go as `resource_link` with its path
-as `name`, its `file:` URI, and the `size` of a file.
+Every file that is not an image and does not go as `resource`, and each
+directory, SHALL go as `resource_link` with its path as `name`, its `file:` URI,
+and the `size` of a file.
 
 #### Scenario: A file that cannot be embedded
 - **GIVEN** a large file or a binary file
@@ -4653,8 +4691,8 @@ console that sent it. A closed console loses no message.
 - **THEN** the message is still queued and shows on it
 
 ### Requirement: Queued list of the display state
-Each message that does not answer a permission SHALL join `queued` of the
-display state (see "Display state of a session"), each `{id, text}`, oldest
+Each console message that does not answer a permission SHALL join `queued` of
+the display state (see "Display state of a session"), each `{id, text}`, oldest
 first. This also applies while the agent starts.
 
 #### Scenario: A queued message
@@ -4694,8 +4732,9 @@ entry, titled `A queued message was not sent`, with its text.
 - **THEN** a warning reports the message as not sent
 
 ### Requirement: Queued messages after a reconnect
-A daemon that reconnects to a relay SHALL do the same for each entry, before the
-session takes console input.
+A daemon that reconnects to a relay SHALL store that warning notice for each
+entry, except that of a steering request of the running turn, before the session
+takes console input.
 
 #### Scenario: A reconnect
 - **GIVEN** a queued message
@@ -4720,8 +4759,8 @@ another message has its text.
 - **THEN** only the queued one is reported as not sent
 
 ### Requirement: Change of a queued message
-A user SHALL change each message that waits, by the `id` of its entry (see
-"Queued list of the display state").
+A user SHALL be able to change each message that waits, by the `id` of its entry
+(see "Queued list of the display state").
 
 #### Scenario: A list of messages
 - **GIVEN** several queued messages of the user
@@ -4754,8 +4793,9 @@ The removal route SHALL answer `{id, text}`.
 - **THEN** the answer has its `id` and `text`
 
 ### Requirement: Move of a queued message
-`POST .../queue/{message_id}/move` with `{position}` SHALL move the message
-among the entries, from 0. A position past the end is the last one.
+`POST /v1/sessions/{id}/console/queue/{message_id}/move` with `{position}` SHALL
+move the message among the entries, from 0. A position past the end is the last
+one.
 
 #### Scenario: A move to the front
 - **GIVEN** three queued messages
@@ -4775,8 +4815,8 @@ A prompt with no entry SHALL keep its place in the queue during a move.
 - **THEN** the post keeps its place
 
 ### Requirement: Send of a queued message
-`POST .../queue/{message_id}/send` SHALL send the message now, as `delivery:
-"now"` does (see "Input sent now during a turn").
+`POST /v1/sessions/{id}/console/queue/{message_id}/send` SHALL send the message
+now, as `delivery: "now"` does (see "Input sent now during a turn").
 
 #### Scenario: A send
 - **GIVEN** a queued message and a turn that runs
@@ -4809,8 +4849,8 @@ messages of an ended session").
 - **THEN** it is reported as not sent
 
 ### Requirement: Send with no turn that runs
-With no turn that runs, a sent message SHALL go to the front of the queue and
-stays listed.
+With no turn that runs, a message that the send route sends SHALL go to the
+front of the queue and stays listed.
 
 #### Scenario: A send between turns
 - **GIVEN** no running turn
@@ -4860,7 +4900,7 @@ A message that the agent took meanwhile SHALL refuse a move.
 
 ### Requirement: Change of a sent message
 A message that went out, or that the running turn or a next prompt already
-holds, SHALL refuse each of the three changes with `409`.
+holds, SHALL refuse a removal, a move and a send with `409`.
 
 #### Scenario: A message that went out
 - **GIVEN** a message that went out

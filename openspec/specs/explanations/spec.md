@@ -88,31 +88,34 @@ row of the new session.
 - **THEN** it waits for the first
 
 ### Requirement: Answer of an overlapping start
-The second of two starts that overlap SHALL read what the first one left. It
-answers `409` where an explanation runs, and `200` where its key holds a `done`
-one.
+The second of two overlapping starts of one subject SHALL read what the first
+one left. It answers `409` where an explanation runs, and `200` where its key
+holds a `done` one.
 
 #### Scenario: A running first
 - **WHEN** the first start leaves a running explanation
 - **THEN** the second answers `409`
 
 ### Requirement: No worktree of an overlapping start
-Where the second start answers `409` or `200`, it SHALL cut no worktree.
+Where the second of two overlapping starts of one subject answers `409` or
+`200`, it SHALL cut no worktree.
 
 #### Scenario: A refused second
 - **WHEN** the second start answers `409`
 - **THEN** no worktree is cut
 
 ### Requirement: No session of an overlapping start
-Where the second start answers `409` or `200`, it SHALL start no session.
+Where the second of two overlapping starts of one subject answers `409` or
+`200`, it SHALL start no session.
 
 #### Scenario: A refused second
 - **WHEN** the second start answers `409`
 - **THEN** no session starts
 
 ### Requirement: Overlapping start after another outcome
-In every other case, such as a first start that failed, the second start SHALL
-go on as a start of its own.
+Where no explanation runs and its key holds no `done` one, such as after a first
+start that failed, the second of two overlapping starts SHALL go on as a start
+of its own.
 
 #### Scenario: A failed first
 - **WHEN** the first start fails
@@ -133,8 +136,8 @@ Only the user SHALL start an explanation. A call from a session answers `403`.
 - **THEN** it answers `403`
 
 ### Requirement: Session start of a far task
-For a task on another host, the source SHALL refuse the session before it sends
-the call.
+For a task on another host, the source SHALL refuse a session's start call
+before it sends it.
 
 #### Scenario: A far task
 - **GIVEN** a task on another host
@@ -160,7 +163,7 @@ the pinned head, under `worktree_root`.
 - **THEN** a detached worktree is cut at its head
 
 ### Requirement: Explainer in the cut worktree
-The explainer SHALL run in the cut worktree.
+Where the daemon cuts a worktree, the explainer SHALL run in it.
 
 #### Scenario: A cut
 - **WHEN** the explainer starts
@@ -195,7 +198,7 @@ A start that cannot cut the worktree SHALL leave no worktree.
 - **THEN** no worktree is left
 
 ### Requirement: Task with no change
-A task with no branch and no merge commit SHALL answer `409`
+A start for a task with no branch and no merge commit SHALL answer `409`
 ([[http-api-event-stream-and-usage]]).
 
 #### Scenario: No change
@@ -203,8 +206,8 @@ A task with no branch and no merge commit SHALL answer `409`
 - **THEN** nothing starts and it answers `409`
 
 ### Requirement: Task with no known range
-A review or babysit task whose range is not known ([[reviewing-a-request#12]])
-SHALL also answer `409` with the reason.
+A start for a review or babysit task whose range is not known
+([[reviewing-a-request#12]]) SHALL answer `409` with the reason.
 
 #### Scenario: A review task
 - **GIVEN** a review task whose range is not known
@@ -244,9 +247,9 @@ A directory that is no Git checkout any more SHALL count as absent.
 - **THEN** a new worktree is cut
 
 ### Requirement: Cut worktree of a request
-With neither worktree on disk, the daemon SHALL fetch the head and the base of
-the request. It then cuts a detached worktree at that head, as it does for a
-task.
+With neither the `pr-<id>` worktree nor the worktree of the task that opened the
+request on disk, the daemon SHALL fetch the head and the base of the request. It
+then cuts a detached worktree at that head, as it does for a task.
 
 #### Scenario: No worktree
 - **GIVEN** a request of a task with no worktree, or whose review stopped
@@ -377,16 +380,16 @@ SHALL be removed.
 - **THEN** the worktree goes
 
 ### Requirement: No fallback model
-The daemon SHALL NOT fall back to the agent's own model ([[acp-runtime#3]]). So
-a kept explanation always ran on the pick of its key.
+For an explainer, the daemon SHALL NOT fall back to the agent's own model
+([[acp-runtime#3]]). So a kept explanation always ran on the pick of its key.
 
 #### Scenario: A kept one
 - **WHEN** a kept explanation is read
 - **THEN** its model is the one of its key
 
 ### Requirement: Model of an AI gateway
-For a model of an AI gateway, the daemon sees no such answer, so the gateway
-SHALL list the model ([[ai-gateways]]).
+For a model of an AI gateway, the daemon sees no refusal or other value from an
+agent, so the gateway SHALL list the model ([[ai-gateways]]).
 
 #### Scenario: A gateway model
 - **WHEN** a start names a gateway model
@@ -401,7 +404,7 @@ for one that does not answer).
 - **THEN** the agent has taken the pick
 
 ### Requirement: No pin of a task or a review
-The daemon SHALL read no pin of a task or of a review.
+For an explanation, the daemon SHALL read no pin of a task or of a review.
 
 #### Scenario: A pinned task
 - **GIVEN** a task whose column has a pinned model
@@ -468,12 +471,13 @@ reason.
 - **THEN** the explanation is `failed` with the reason
 
 ### Requirement: Agent that does not confirm the pick
-An agent that does not confirm the pick SHALL be handled the same way: it ends
-before it is ready, asks the user to sign in, or needs more than 60 seconds.
+A start whose agent does not confirm the pick SHALL answer `409`, and its
+explanation SHALL be `failed` with the reason: the agent ends before it is
+ready, asks the user to sign in, or needs more than 60 seconds.
 
 #### Scenario: No confirmation
 - **WHEN** the pick is not confirmed
-- **THEN** the start is refused
+- **THEN** the start answers `409` and the explanation is `failed`
 
 ### Requirement: End of an unconfirmed agent
 The daemon SHALL end an agent that does not confirm the pick.
@@ -510,8 +514,8 @@ seconds longer than the host does.
 - **THEN** it outlasts an ordinary call to the host
 
 ### Requirement: New explainer session
-The session SHALL be new and have seat `explainer`. It has no earlier
-conversation.
+The session of an explanation SHALL be new and have seat `explainer`. It has no
+earlier conversation.
 
 #### Scenario: A start
 - **WHEN** an explanation starts
@@ -608,7 +612,7 @@ the rest.
 - **THEN** it is told to explain and then end
 
 ### Requirement: Fenced fields of a request
-The title, URL and body of a request SHALL be fenced
+In the explainer briefing, the title, URL and body of a request SHALL be fenced
 ([[prompts-and-simplified-technical-english#18]]).
 
 #### Scenario: A request
@@ -616,8 +620,8 @@ The title, URL and body of a request SHALL be fenced
 - **THEN** its title, URL and body are fenced
 
 ### Requirement: Fenced fields of a review task
-The title and description of a review or babysit task hold forge values, and
-SHALL be fenced too.
+In the explainer briefing, the title and description of a review or babysit
+task, which hold forge values, SHALL be fenced.
 
 #### Scenario: A review task
 - **WHEN** a review task is briefed
@@ -699,8 +703,8 @@ The old path of a renamed file SHALL count as in the change.
 - **THEN** it is accepted
 
 ### Requirement: Invalid line range of an anchor
-A line range that starts before 1 or ends before its start SHALL be named the
-same way.
+A line range that starts before 1 or ends before its start SHALL answer `400`
+and name the anchor.
 
 #### Scenario: A backward range
 - **WHEN** an anchor ends before it starts
@@ -742,14 +746,14 @@ The session SHALL end after its turn that submitted.
 - **THEN** the session ends
 
 ### Requirement: Failed explanation of a turn with no submission
-A turn that ends with no submission SHALL set status `failed`.
+A turn of an explainer that ends with no submission SHALL set status `failed`.
 
 #### Scenario: No submission
 - **WHEN** the explainer ends its turn with no submission
 - **THEN** the explanation is `failed` and nothing else starts
 
 ### Requirement: Failed explanation of a dead session
-A session that dies SHALL set status `failed` too.
+An explainer session that dies SHALL set status `failed`.
 
 #### Scenario: A dead session
 - **WHEN** the session dies
@@ -803,7 +807,8 @@ The removal of the worktree SHALL end the explainer.
 - **THEN** the explainer ends
 
 ### Requirement: Running explanation at a removal
-An explanation that still runs at the removal SHALL then be `failed`.
+An explanation that still runs at the removal of its worktree SHALL then be
+`failed`.
 
 #### Scenario: A running one
 - **GIVEN** a running explanation
@@ -1037,7 +1042,8 @@ A start on a kept key SHALL cut no worktree.
 - **THEN** nothing is cut
 
 ### Requirement: Read answer after a kept start
-The kept explanation SHALL become the one that the read routes answer.
+After a start answers a kept explanation, that explanation SHALL become the one
+that the read routes answer.
 
 #### Scenario: An older kept one
 - **GIVEN** a newer explanation of the subject
@@ -1045,7 +1051,8 @@ The kept explanation SHALL become the one that the read routes answer.
 - **THEN** the read route answers the kept one
 
 ### Requirement: Event of a kept start
-The daemon SHALL emit `explanation_updated` with the kept explanation.
+After a start answers a kept explanation, the daemon SHALL emit
+`explanation_updated` with it.
 
 #### Scenario: A kept start
 - **WHEN** a start answers `200`
