@@ -15,6 +15,16 @@ root="$(git rev-parse --show-toplevel)" || exit 0
 # A commit from before this hook has no tool files to generate.
 [ -x "$root/scripts/openspec-tools.sh" ] || exit 0
 
+# Stop what is left of a process group, with KILL for what ignores TERM.
+stop_group() {
+    kill -TERM -- "-$1" 2>/dev/null || return 0
+    for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+        kill -0 -- "-$1" 2>/dev/null || return 0
+        sleep 0.1
+    done
+    kill -KILL -- "-$1" 2>/dev/null
+}
+
 # A stalled npm registry must not hold the checkout, so the generation has a
 # deadline. Job control gives it, and the watchdog, a process group each: one
 # signal then reaches every process under it.
@@ -30,11 +40,13 @@ job=$!
 watchdog=$!
 set +m
 # The groups do not get the signals of the terminal: pass a stop on.
-trap 'kill -TERM -- "-$job" "-$watchdog" 2>/dev/null; exit 0' HUP INT TERM
+trap 'stop_group "$watchdog"; stop_group "$job"; exit 0' HUP INT TERM
 
 status=0
 wait "$job" 2>/dev/null || status=$?
-kill -TERM -- "-$watchdog" 2>/dev/null
+stop_group "$watchdog"
+# The script can end at the deadline while a process under it goes on.
+stop_group "$job"
 if [ "$status" != 0 ]; then
     printf 'OpenSpec tool files not generated. Run by hand: scripts/openspec-tools.sh\n' >&2
 fi

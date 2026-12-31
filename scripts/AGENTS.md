@@ -44,10 +44,11 @@ in the root [`AGENTS.md`](../AGENTS.md).
 - `openspec-tools.sh` — writes the OpenSpec skills of Claude, Codex and
   Antigravity into the checkout through `openspec.sh`. `.githooks/post-checkout`
   runs it with `--if-stale` under a 30 s deadline; run it by hand with no
-  argument. It replaces only what it wrote before, and writes through no link. It generates into
+  argument. It replaces a path only while it holds what the script wrote there, and writes
+  through no link. It generates into
   a temporary project and moves only the skills, so the CLI changes no tracked
-  file and writes nothing to the home folder. The version and the paths of the
-  last generation are in the file `openspec-tools` of the git directory of the
+  file and writes nothing to the home folder. The version of the last
+  generation, and what each of its paths holds, are in the file `openspec-tools` of the git directory of the
   worktree. A new generated path needs a line in `.gitignore`.
   `git worktree add` runs the hook of its source checkout. It generates only
   from a source checkout that is not bare and holds the hook. In each other
@@ -169,7 +170,11 @@ in the root [`AGENTS.md`](../AGENTS.md).
   line and the checkout succeeds), `tools-tracked` (a tracked skill and a skill
   of another name stay as they are), `tools-linked` (a tracked `.agents` or
   `.claude` link gets no write), `tools-foreign` (a skill that no generation
-  wrote stays), `tools-deadline` (a hung generation and its children stop).
+  wrote stays), `tools-replaced` (a link or an edit in the place of a generated
+  path stays), `tools-newly-tracked` (a branch that tracks a generated path, as
+  a link or in another case, keeps its text), `tools-deadline` (a hung
+  generation and its children stop), `tools-stubborn` (a child that ignores TERM
+  is killed).
 - `tests/githooks-command.sh` — the stand-in for `cargo`, `npm`, `npx` and
   `shellcheck` the githooks boundary tests put on `PATH`, and for
   `scripts/check-unused-rust` in their repository copy: it logs its own
@@ -178,7 +183,8 @@ in the root [`AGENTS.md`](../AGENTS.md).
   separate repository to prove the hooks clear Git routing variables.
   An `npx … init … PROJECT` call writes the skill layout of the OpenSpec CLI
   into `PROJECT`: `TEST_SKILL` names the skill, and `TEST_INIT_FAIL=1` fails it, and
-  `TEST_INIT_HOLD=1` makes it hang on a child.
+  `TEST_INIT_HOLD=1` makes it hang on a child, and `TEST_INIT_STUBBORN=1` on one
+  that ignores TERM.
   `TEST_SIGNAL=LINE=FILE` makes the command `LINE` create `FILE`,
   `TEST_AWAIT=LINE=FILE` makes it wait up to 20 s for `FILE` and fail
   without it, and `TEST_HOLD=LINE` makes it write its pid to

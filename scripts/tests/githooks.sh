@@ -101,6 +101,13 @@ generation_count() {
         "$TEST_ROOT/commands" || true
 }
 
+# Drop one generated file, so the next checkout generates again.
+refresh() {
+    rm "$TEST_ROOT/wt/.agents/skills/.openspec-target"
+    checkout_again
+    [ "$(generation_count)" = 1 ]
+}
+
 # Stage one change and run pre-commit, with the command log reset first.
 run_pre_commit_on() {
     printf '\n// changed\n' >> "$TEST_ROOT/repo/$1"
@@ -854,6 +861,65 @@ PYTHON
         [ -L "$TEST_ROOT/wt/.claude/skills/openspec-explore" ]
         checkout_again
         [ "$(generation_count)" = 0 ]
+        ;;
+    tools-replaced)
+        # What takes the place of a generated path stays: a link of Ariadne,
+        # and a file of the user.
+        setup_tools_repo
+        add_worktree
+        mkdir -p "$TEST_ROOT/ariadne/openspec-explore"
+        printf 'ariadne\n' > "$TEST_ROOT/ariadne/openspec-explore/SKILL.md"
+        rm -r "$TEST_ROOT/wt/.agents/skills/openspec-explore"
+        ln -s "$TEST_ROOT/ariadne/openspec-explore" "$TEST_ROOT/wt/.agents/skills/openspec-explore"
+        refresh
+        [ -L "$TEST_ROOT/wt/.agents/skills/openspec-explore" ]
+        [ "$(cat "$TEST_ROOT/ariadne/openspec-explore/SKILL.md")" = ariadne ]
+        rm "$TEST_ROOT/wt/.agents/skills/openspec-explore"
+        checkout_again
+        printf 'edited\n' > "$TEST_ROOT/wt/.agents/skills/openspec-explore/SKILL.md"
+        refresh
+        [ "$(cat "$TEST_ROOT/wt/.agents/skills/openspec-explore/SKILL.md")" = edited ]
+        ;;
+    tools-newly-tracked)
+        # A branch that tracks a generated path: a refresh changes nothing of it,
+        # as a link, and under a name in another case.
+        for form in link case; do
+            setup_tools_repo
+            add_worktree
+            rm -rf "$TEST_ROOT/wt/.agents/skills/openspec-explore"
+            if [ "$form" = link ]; then
+                mkdir "$TEST_ROOT/wt/shared"
+                printf 'committed\n' > "$TEST_ROOT/wt/shared/SKILL.md"
+                ln -s ../../shared "$TEST_ROOT/wt/.agents/skills/openspec-explore"
+                git -C "$TEST_ROOT/wt" add -f shared .agents/skills/openspec-explore
+                file=shared/SKILL.md
+            else
+                file=.agents/skills/OpenSpec-Explore/SKILL.md
+                mkdir "$TEST_ROOT/wt/.agents/skills/OpenSpec-Explore"
+                printf 'committed\n' > "$TEST_ROOT/wt/$file"
+                git -C "$TEST_ROOT/wt" add -f "$file"
+            fi
+            git -C "$TEST_ROOT/wt" commit -q -m "chore: track a skill"
+            refresh
+            [ "$(cat "$TEST_ROOT/wt/$file")" = committed ]
+            assert_clean_worktree
+            # Once the branch no longer has it, the skill comes back.
+            git -C "$TEST_ROOT/wt" checkout -q HEAD~1
+            [ "$(cat "$TEST_ROOT/wt/.agents/skills/openspec-explore/SKILL.md")" = generated ]
+            rm -rf "$TEST_ROOT/repo" "$TEST_ROOT/wt"
+        done
+        ;;
+    tools-stubborn)
+        # A child that ignores TERM is killed before the hook returns.
+        setup_tools_repo
+        export TEST_INIT_STUBBORN=1 OPENSPEC_TOOLS_TIMEOUT=2
+        add_worktree
+        held="$(cat "$TEST_ROOT/held")"
+        if kill -0 "$held" 2>/dev/null; then
+            kill -KILL "$held"
+            false
+        fi
+        assert_clean_worktree
         ;;
     tools-deadline)
         # A generation that hangs is stopped, with every process under it.

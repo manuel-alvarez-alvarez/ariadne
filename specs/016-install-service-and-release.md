@@ -292,9 +292,11 @@ Out: what the daemon does once running (009, 012).
     `.claude/skills`. The pinned CLI writes no command files. Each name is `openspec` or starts with `openspec-`,
     so none takes the name of a skill that Ariadne ships. Git ignores them, and no tracked path changes.
     A checkout that has the files of the pinned version starts no generation.
-    Generation replaces only what an earlier generation wrote: a tracked path, and a path of the user's or of
-    Ariadne's, stay as they are. Where `.agents`, `.claude` or their `skills` folder is a link, nothing is written.
-    The hook stops a generation and every process under it after 30 s (`OPENSPEC_TOOLS_TIMEOUT`, in seconds).
+    Generation replaces a path only while it holds what an earlier generation wrote there: a tracked path, in
+    any case of its name, and a path of the user's or of Ariadne's, stay as they are, also when they took the
+    place of a generated one. Where `.agents`, `.claude` or their `skills` folder is a link, nothing is written.
+    The hook stops a generation and every process under it after 30 s (`OPENSPEC_TOOLS_TIMEOUT`, in seconds),
+    with KILL for a process that ignores TERM.
     A failed generation does not fail the checkout: the hook prints one line that names `scripts/openspec-tools.sh`,
     which generates the files by hand. `git worktree add` runs the hook of the checkout that it starts from,
     so that checkout must hold the hook and must not be bare. In each other case, run the script by hand.
@@ -444,7 +446,10 @@ Out: what the daemon does once running (009, 012).
   one line and the checkout succeeds (`tools-fail`). A tracked skill and a
   skill of another name stay as they are (`tools-tracked`). A tracked link in
   the way leaves its target unchanged (`tools-linked`), and a skill that no
-  generation wrote stays (`tools-foreign`). A generation that hangs ends at the
+  generation wrote stays (`tools-foreign`), also one that took the place of a
+  generated one (`tools-replaced`). A branch that tracks a generated path keeps
+  its text (`tools-newly-tracked`). A child that ignores TERM does not outlive
+  the hook (`tools-stubborn`). A generation that hangs ends at the
   deadline with every process under it (`tools-deadline`).
 - `scripts/github-settings.sh verify` reports drift and writes nothing;
   `apply` writes only the managed fields and the `main` ruleset, and creates

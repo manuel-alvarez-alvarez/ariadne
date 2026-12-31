@@ -24,6 +24,12 @@ if [ "$tool" = npx ] && [ "${3:-}" = init ]; then
         printf '%s\n' "$!" > "$TEST_ROOT/held"
         wait
     fi
+    # TEST_INIT_STUBBORN=1: as TEST_INIT_HOLD, but the child ignores TERM.
+    if [ "${TEST_INIT_STUBBORN:-}" = 1 ]; then
+        (trap '' TERM; exec sleep 30) &
+        printf '%s\n' "$!" > "$TEST_ROOT/held"
+        wait
+    fi
     if [ "${TEST_INIT_FAIL:-}" = 1 ]; then
         printf 'npx: stand-in failure\nsecond line\n' >&2
         exit 1

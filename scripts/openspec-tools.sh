@@ -10,9 +10,10 @@ cd "$REPO_ROOT"
 
 version="$(sed -n 's/^OPENSPEC_VERSION="\(.*\)"$/\1/p' scripts/openspec.sh)"
 [ -n "$version" ] || { echo 'No OPENSPEC_VERSION in scripts/openspec.sh.' >&2; exit 1; }
-# The version of the last generation, then each file, link and folder that it
-# wrote. It lives in the git directory of this worktree. A generation that
-# stopped part way leaves "partial" for the version, over the paths it may own.
+# The version of the last generation, then a line for each folder, link and file
+# that it wrote: its kind, what it holds, and its path. A kind "s" is a path that
+# it left alone. It lives in the git directory of this worktree. A generation
+# that stopped part way leaves "partial" for the version.
 stamp="$(git rev-parse --git-path openspec-tools)"
 
 current() {
@@ -20,7 +21,7 @@ current() {
     [ -f "$stamp" ] || return 1
     {
         read -r line && [ "$line" = "$version" ] || return 1
-        while read -r path; do
+        while read -r _ _ path; do
             [ -e "$path" ] || return 1
         done
     } < "$stamp"
@@ -64,49 +65,78 @@ for dir in .agents/skills .claude/skills; do
     [ "$found" = 1 ] || { echo "The OpenSpec CLI wrote no skill in $dir." >&2; exit 1; }
 done
 
-# The paths that an earlier generation wrote.
-if [ -f "$stamp" ]; then sed 1d "$stamp" > "$tmp/old"; else : > "$tmp/old"; fi
-
-# A path that git tracks is not ours to change.
-untracked() {
-    [ -z "$(git ls-files -- "$1")" ]
+# The lines of the stamp for one path and all that is in it.
+snapshot() {
+    local entry
+    find "$1" | LC_ALL=C sort | while IFS= read -r entry; do
+        if [ -L "$entry" ]; then
+            echo "l $(readlink "$entry") $entry"
+        elif [ -d "$entry" ]; then
+            echo "d - $entry"
+        else
+            echo "f $(git hash-object --no-filters -- "$entry") $entry"
+        fi
+    done
 }
 
-# Nor is a path that exists and that no generation wrote.
-install=()
-for path in "${generated[@]}"; do
-    untracked "$path" || continue
-    if { [ -e "$path" ] || [ -L "$path" ]; } && ! grep -Fxq -- "$path" "$tmp/old"; then
-        echo "kept $path: no generation wrote it."
-        continue
-    fi
-    install+=("$path")
-done
+# What the earlier generation wrote, and the paths that it can hold.
+if [ -f "$stamp" ]; then sed 1d "$stamp" > "$tmp/old"; else : > "$tmp/old"; fi
+while read -r _ _ path; do
+    case "$path" in
+        .agents/skills/openspec* | .agents/skills/.openspec-target | .claude/skills/openspec*)
+            echo "$path" | cut -d / -f 1-3
+            ;;
+    esac
+done < "$tmp/old" > "$tmp/paths"
+printf '%s\n' "${generated[@]}" >> "$tmp/paths"
+
+# A path that git tracks is not ours to change. A file system can ignore case.
+untracked() {
+    [ -z "$(git ls-files -- ":(icase)$1")" ]
+}
+
+# Nor is a path that holds anything that no generation wrote there.
+unchanged() {
+    snapshot "$1" > "$tmp/now"
+    ! grep -Fxv -f "$tmp/old" "$tmp/now" > /dev/null
+}
 
 # Claim the new paths before the first change, so a stopped run loses none.
 {
     echo partial
     cat "$tmp/old"
-    for path in "${install[@]+"${install[@]}"}"; do
-        (cd "$tmp/project" && find "$path")
+    for path in "${generated[@]}"; do
+        (cd "$tmp/project" && snapshot "$path")
     done
 } > "$tmp/stamp"
 cp "$tmp/stamp" "$stamp"
 
+# Remove what a generation wrote and nothing changed since.
 while read -r path; do
-    case "$path" in
-        .agents/skills/openspec* | .agents/skills/.openspec-target | .claude/skills/openspec*)
-            if untracked "$path"; then rm -rf "$path"; fi
-            ;;
-    esac
-done < "$tmp/old"
+    if untracked "$path" && { [ -e "$path" ] || [ -L "$path" ]; } && unchanged "$path"; then
+        rm -rf "$path"
+    fi
+done < <(LC_ALL=C sort -u "$tmp/paths")
 
-for path in "${install[@]+"${install[@]}"}"; do
+installed=()
+left=()
+for path in "${generated[@]}"; do
+    if ! untracked "$path" || [ -e "$path" ] || [ -L "$path" ]; then
+        echo "kept $path: it is tracked, or not as a generation wrote it."
+        if [ -e "$path" ]; then left+=("$path"); fi
+        continue
+    fi
     mkdir -p "$(dirname "$path")"
     mv "$tmp/project/$path" "$path"
+    installed+=("$path")
 done
 {
     printf '%s\n' "$version"
-    if [ "${#install[@]}" -gt 0 ]; then find "${install[@]}"; fi
+    for path in "${installed[@]+"${installed[@]}"}"; do
+        snapshot "$path"
+    done
+    for path in "${left[@]+"${left[@]}"}"; do
+        echo "s - $path"
+    done
 } > "$stamp"
 printf 'generated the OpenSpec tool files (%s)\n' "$version"
