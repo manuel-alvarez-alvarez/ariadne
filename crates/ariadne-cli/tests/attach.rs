@@ -8,14 +8,16 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use axum::extract::{Path, State};
+use axum::http::StatusCode;
 use axum::response::sse::{Event, Sse};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use futures_util::stream::{self, StreamExt};
+use rustix::process::{Pid, Signal, kill_process};
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::Command;
-use tokio::sync::Notify;
+use tokio::sync::{Notify, mpsc};
 
 const SESSION_ID: &str = "01m00000000000000000000077";
 
@@ -255,5 +257,164 @@ async fn run_pty_case(action: &str) {
 async fn a_revived_console_kills_the_session_on_sighup_and_sigterm() {
     for action in ["hup", "term", "close_and_hup"] {
         run_pty_case(action).await;
+    }
+}
+
+async fn run_piped_case(signal: Signal) {
+    #[derive(Clone)]
+    struct PipedStub {
+        resumed: Arc<Mutex<Vec<String>>>,
+        killed: Arc<Mutex<Vec<String>>>,
+        updates: Arc<Mutex<Option<mpsc::UnboundedSender<Event>>>>,
+    }
+
+    async fn piped_resume(State(stub): State<PipedStub>, Path(id): Path<String>) -> Json<Value> {
+        stub.resumed.lock().unwrap().push(id.clone());
+        Json(session_json(&id, "running"))
+    }
+
+    async fn piped_stream(
+        State(stub): State<PipedStub>,
+    ) -> Sse<impl futures_util::Stream<Item = Result<Event, Infallible>>> {
+        let (tx, rx) = mpsc::unbounded_channel();
+        *stub.updates.lock().unwrap() = Some(tx);
+        let opening = Event::default().event("snapshot").data(
+            serde_json::to_string(&json!({
+                "rev": 1,
+                "session": {
+                    "status": "running", "attention_reason": null, "running_turn_id": null,
+                    "title": null, "mode": null, "config_options": [], "queued": [],
+                    "context": null,
+                    "usage": {"input_tokens": 0, "cached_input_tokens": 0, "output_tokens": 0},
+                    "cost": null, "commands": []
+                },
+                "turns": [{
+                    "id": "t1", "lane": "main",
+                    "prompt": {"id": "t1", "source": "console", "prompt_kind": null,
+                               "content": [{"type": "text", "text": "opening"}]},
+                    "state": "running", "stop_reason": null,
+                    "started_at": "2026-12-31T00:00:00Z", "ended_at": null,
+                    "activity": {"steps": 0, "tool_calls": 0, "files_changed": 0, "failed": 0,
+                                 "cancelled": 0, "thoughts": 0, "subagents": 0},
+                    "steps": [], "earlier_steps": 0, "attention": [], "attention_more": 0,
+                    "notices": [], "notices_more": 0, "answer": []
+                }],
+                "has_older": false, "subagents": [], "plans": []
+            }))
+            .unwrap(),
+        );
+        let live = stream::unfold(rx, |mut rx| async move {
+            rx.recv().await.map(|event| (Ok(event), rx))
+        });
+        Sse::new(stream::once(async move { Ok(opening) }).chain(live))
+    }
+
+    async fn piped_input(State(stub): State<PipedStub>) -> StatusCode {
+        if let Some(tx) = stub.updates.lock().unwrap().as_ref() {
+            let update = Event::default().event("update").data(
+                serde_json::to_string(&json!({
+                    "rev": 2,
+                    "ops": [{
+                        "op": "item_upsert",
+                        "step": {
+                            "type": "tool_call", "id": "c1", "turn_id": "t1", "lane": "main",
+                            "created_at": "2026-12-31T00:00:01Z", "tool_call_id": "c1",
+                            "title": "ready", "kind": "execute", "status": "completed",
+                            "subject": null, "locations": [], "preview": null, "diff_stat": null,
+                            "started_at": "2026-12-31T00:00:01Z", "ended_at": null,
+                            "permission": null, "detail_rev": 0
+                        }
+                    }]
+                }))
+                .unwrap(),
+            );
+            let _ = tx.send(update);
+        }
+        StatusCode::NO_CONTENT
+    }
+
+    async fn piped_kill(State(stub): State<PipedStub>, Path(id): Path<String>) -> Json<Value> {
+        stub.killed.lock().unwrap().push(id.clone());
+        Json(session_json(&id, "exited"))
+    }
+
+    let stub = PipedStub {
+        resumed: Arc::new(Mutex::new(Vec::new())),
+        killed: Arc::new(Mutex::new(Vec::new())),
+        updates: Arc::new(Mutex::new(None)),
+    };
+    let app = Router::new()
+        .route("/v1/sessions/{id}", get(get_session))
+        .route("/v1/sessions/{id}/resume", post(piped_resume))
+        .route("/v1/sessions/{id}/trajectory/stream", get(piped_stream))
+        .route("/v1/sessions/{id}/trajectory", get(trajectory))
+        .route("/v1/sessions/{id}/console/input", post(piped_input))
+        .route("/v1/sessions/{id}/kill", post(piped_kill))
+        .with_state(stub.clone());
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+    let mut child = Command::new(env!("CARGO_BIN_EXE_ariadne"))
+        .args([
+            "--endpoint",
+            &format!("http://{address}"),
+            "attach",
+            SESSION_ID,
+        ])
+        .env("ARIADNE_TELEMETRY", "off")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .expect("spawn ariadne attach");
+
+    let mut stdin = child.stdin.take().unwrap();
+    let mut stdout = BufReader::new(child.stdout.take().unwrap());
+
+    // Wait for the snapshot output, send one line so the piped console loops
+    // back onto a blocking `stdin` read, then wait for the update printed
+    // after that loop iteration has started.
+    let mut line = String::new();
+    tokio::time::timeout(Duration::from_secs(15), stdout.read_line(&mut line))
+        .await
+        .expect("snapshot line")
+        .unwrap();
+    assert!(line.contains("opening"), "{line}");
+
+    stdin.write_all(b"ping\n").await.unwrap();
+    stdin.flush().await.unwrap();
+
+    line.clear();
+    tokio::time::timeout(Duration::from_secs(15), stdout.read_line(&mut line))
+        .await
+        .expect("update line after input")
+        .unwrap();
+    assert!(line.contains("ready"), "{line}");
+
+    // Keep `stdin` open across the signal and exit wait so the runtime would
+    // hang if it waited on the blocked `tokio::io::stdin()` worker thread.
+    let pid = Pid::from_raw(child.id().expect("child pid") as i32).expect("valid pid");
+    kill_process(pid, signal).expect("send signal");
+
+    let status = tokio::time::timeout(Duration::from_secs(15), child.wait())
+        .await
+        .expect("piped attach exited while stdin stayed open")
+        .unwrap();
+    drop(stdin);
+    server.abort();
+
+    assert!(status.success(), "{signal:?}: status={status:?}");
+    assert_eq!(*stub.resumed.lock().unwrap(), [SESSION_ID], "{signal:?}");
+    assert_eq!(*stub.killed.lock().unwrap(), [SESSION_ID], "{signal:?}");
+}
+
+/// With piped stdin kept open, SIGTERM and SIGHUP still kill the revived
+/// session and exit without hanging on the blocked stdin reader thread.
+#[tokio::test]
+async fn a_revived_piped_console_exits_and_kills_on_sighup_and_sigterm() {
+    for signal in [Signal::TERM, Signal::HUP] {
+        run_piped_case(signal).await;
     }
 }

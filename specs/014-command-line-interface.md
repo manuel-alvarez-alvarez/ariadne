@@ -869,13 +869,15 @@ lists all four values. Add a CLI parser test before relying on this coverage.
 - The session ID of a far task resolves with no list read
   (`commands/resolve.rs::a_far_session_id_resolves_without_a_lookup`).
 - A session that attach revived is killed when its console closes with no
-  turn running (including on SIGHUP, SIGTERM, or a closed terminal), and is
-  left alone with a turn running, with a message waiting, once it has ended
-  by itself, or when it was already live before the attach
+  turn running (including on SIGHUP, SIGTERM, or a closed terminal, on both a
+  terminal and a piped stdin), and is left alone with a turn running, with a
+  message waiting, once it has ended by itself, or when it was already live
+  before the attach
   (`commands/attach.rs::a_revived_session_ends_with_its_console_unless_it_is_at_work`,
   `commands/attach.rs::attach_any_ends_a_revived_session_and_leaves_a_live_one`,
   `commands/attach.rs::a_close_signal_cancels_the_revived_console_and_kills_the_session`,
-  `tests/attach.rs::a_revived_console_kills_the_session_on_sighup_and_sigterm`).
+  `tests/attach.rs::a_revived_console_kills_the_session_on_sighup_and_sigterm`,
+  `tests/attach.rs::a_revived_piped_console_exits_and_kills_on_sighup_and_sigterm`).
 - `task attach --step` resolves the named column's session whether or not it
   is the task's current one; without it, attach, logs and the revive pick
   the current column's session with the sessions of two columns live and
