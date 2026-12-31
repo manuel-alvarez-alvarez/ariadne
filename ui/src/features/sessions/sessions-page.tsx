@@ -69,7 +69,8 @@ import {
   statusLabel,
   TASK_PARAM,
 } from "./filters"
-import { type ListedSession, useSessionPages } from "./queries"
+import { useSessionPages } from "./queries"
+import type { ListedSession, RowBlock } from "./row-blocks"
 import {
   SESSION_STATUS_META,
   SessionAttentionBadge,
@@ -88,9 +89,6 @@ const SESSION_COLUMNS = [
   { header: "Last activity", alignRight: true, className: "w-26" },
   {},
 ]
-
-/** A session, the host that lists it, and the host it runs on. */
-type SessionRow = ListedSession & { runHost: Host }
 
 function movedAt(session: SessionDto): string {
   return session.last_activity_at ?? session.created_at
@@ -138,17 +136,29 @@ function otherTitleOf(row: ListedSession, work: Work): string {
   return title ?? (pull ? `Pull request ${shortId(pull)}` : shortId(id))
 }
 
+const untitled = new WeakMap<RowBlock, RowBlock>()
+
+/** The rows of a block whose session came with no title of its task: few, and found once. */
+function untitledRows(block: RowBlock): RowBlock {
+  let rows = untitled.get(block)
+  if (!rows) {
+    rows = block.filter(({ session }) => session.task_id && !session.title)
+    untitled.set(block, rows)
+  }
+  return rows
+}
+
 /**
  * The titles that no list gave, by host and task: an event can add a session
  * whose task is on a page that is not loaded. Each such task is read on its own.
  */
 function useMissingTitles(
-  rows: readonly ListedSession[],
+  blocks: readonly RowBlock[],
   work: Work,
   enabled: boolean,
 ): ReadonlyMap<string, { title: string | undefined; isPending: boolean }> {
   const missing = enabled
-    ? rows.filter((row) => row.session.task_id && taskTitleOf(row, work) === undefined)
+    ? blocks.flatMap(untitledRows).filter((row) => taskTitleOf(row, work) === undefined)
     : []
   const keys = [...new Set(missing.map((row) => hostKey(row.host, row.session.task_id ?? "")))]
   const reads = useQueries({
@@ -210,7 +220,14 @@ export function SessionsPage() {
     goal: goalScope ?? undefined,
     task: taskScope ?? undefined,
   }
-  const lists = useSessionPages(hosts, filters)
+  // Where each session runs, by `host_daemon_id`.
+  const runHostOf = useRunHostResolver()
+  const { selected } = selection
+  const isPicked = useCallback(
+    (session: SessionDto) => scoped || selected.has(runHostOf(session.host_daemon_id)),
+    [scoped, selected, runHostOf],
+  )
+  const lists = useSessionPages(hosts, filters, isPicked)
   const goals = useHostLists(selection.scope, (host) => goalsQueryOptions(host))
   const tasks = useTaskLists(selection.scope)
   const pending = selection.isPending || lists.pending.length > 0
@@ -223,18 +240,6 @@ export function SessionsPage() {
     }),
     [goals.rows, tasks.rows],
   )
-  // Where each session runs, by `host_daemon_id`.
-  const runHostOf = useRunHostResolver()
-  const { selected } = selection
-  const rows = useMemo(
-    () =>
-      lists.rows.flatMap((row): SessionRow[] => {
-        const runHost = runHostOf(row.session.host_daemon_id)
-        return scoped || selected.has(runHost) ? [{ ...row, runHost }] : []
-      }),
-    [lists.rows, runHostOf, scoped, selected],
-  )
-
   const filtered =
     status !== null ||
     seat !== null ||
@@ -383,7 +388,7 @@ export function SessionsPage() {
                 {pending ? (
                   <Skeleton aria-label="Loading session count" className="h-4 w-28" />
                 ) : (
-                  `${rows.length} of ${lists.total} sessions`
+                  `${lists.rows.count} of ${lists.total} sessions`
                 )}
               </div>
             ),
@@ -399,16 +404,17 @@ export function SessionsPage() {
         what="sessions"
         errors={lists.errors}
         hostCount={hosts.length}
-        hasRows={rows.length > 0}
+        hasRows={lists.rows.count > 0}
         onRetry={lists.refetch}
       />
       <SessionsTable
-        rows={rows}
+        blocks={lists.rows.blocks}
+        runHostOf={runHostOf}
         // With no row on the pages that are read, the next page is on its way.
         pending={pending || lists.isReadingOn}
         more={lists.hasNextPage}
         failed={lists.errors.length + lists.pageErrors.length > 0}
-        showHost={(row) => showHost || row.runHost === UNKNOWN_HOST || !selected.has(row.runHost)}
+        showHost={(host) => showHost || host === UNKNOWN_HOST || !selected.has(host)}
         work={work}
         titlesPending={titlesPending}
         onSelect={handleSelect}
@@ -427,7 +433,8 @@ export function SessionsPage() {
 }
 
 function SessionsTable({
-  rows,
+  blocks,
+  runHostOf,
   pending,
   more,
   failed,
@@ -437,14 +444,16 @@ function SessionsTable({
   onSelect,
   onScope,
 }: {
-  rows: SessionRow[]
+  blocks: readonly RowBlock[]
+  /** The host a session runs on, by its `host_daemon_id`. */
+  runHostOf: ReturnType<typeof useRunHostResolver>
   pending: boolean
   /** Pages are left, so no row does not mean no session. */
   more: boolean
   /** A read failed and says so beside the table, so no row means nothing. */
   failed: boolean
   /** Whether a row names the host its session runs on. */
-  showHost: (row: SessionRow) => boolean
+  showHost: (runHost: Host) => boolean
   work: Work
   /** The goals and the tasks that name the rows are still read. */
   titlesPending: boolean
@@ -452,15 +461,15 @@ function SessionsTable({
   onScope: (param: FilterParam, id: string, host: Host) => void
 }) {
   const [dialog, setDialog] = useState<SessionRowDialog | null>(null)
-  const missing = useMissingTitles(rows, work, !titlesPending)
+  const missing = useMissingTitles(blocks, work, !titlesPending)
   return (
     <>
       <DataTable
         pinnedEnd
-        windowed
+        blocks={blocks}
         keepRowsWhilePending
         label="Sessions"
-        query={{ data: rows, isPending: pending }}
+        query={{ isPending: pending }}
         errorTitle="Could not load sessions"
         columns={SESSION_COLUMNS}
         empty={
@@ -473,6 +482,7 @@ function SessionsTable({
         rowKey={({ session, host }) => hostKey(host, session.id)}
         renderRow={(row) => {
           const { session, host } = row
+          const runHost = runHostOf(session.host_daemon_id)
           const task = taskOf(row, work)
           const read = missing.get(hostKey(host, session.task_id ?? ""))
           const taskTitle = taskTitleOf(row, work) ?? read?.title
@@ -481,8 +491,8 @@ function SessionsTable({
             <SessionTableRow
               session={session}
               host={host}
-              runHost={row.runHost}
-              showHost={showHost(row)}
+              runHost={runHost}
+              showHost={showHost(runHost)}
               title={
                 !session.task_id
                   ? otherTitleOf(row, work)

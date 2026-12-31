@@ -43,14 +43,26 @@ the number of sessions.
   events of the read. An answer between the old total and the one with every event
   has some of them, so all of them count. Any other answer tells of a change with
   no event, and it stays.
-- **An index of a whole list.** The board and the palette keep every session in one
-  array. Its rows by id are gone through once after a read and move along with each
-  patch, and the order finds the place of a row.
+- **An index of each cached list.** Its rows by id are gone through once after a read
+  and move along with each patch, and the order finds the page and the place of a
+  row. The whole lists of the board and the palette stay arrays, which their readers
+  need, so a patch copies one: that took 0.02 to 0.13 ms for 10,000 sessions.
+- **Rows in blocks.** One array of all the rows, made and sorted again for each
+  event, cost 15 ms more at 5,000 loaded sessions than at 50. Blocks of at most 100
+  rows stay the same objects while their rows do, so an event costs the one or two
+  blocks that it changes, in the merge of the hosts and in the heights of the window.
+- **A kill is written as an event.** To change only the status in the caches, and the
+  lists later, lost what the session was before. Then no list could tell whether its
+  total had the session.
 
 ## Risks / Trade-offs
 
 - An event of a session that no page or detail holds cannot say whether the total
   had it → the total stays, and the next page corrects it.
+- A next page that counts as many sessions as the list had can come from before the
+  events of its read, or from after them with a change that no session event tells,
+  such as a new title of a task → the app takes the first, which is far more common,
+  and the next page corrects the other.
 - A search needs a title, which an event does not carry → it comes from the
   cached session, task, goal or pull request. With none, the session joins the
   list at its next read.

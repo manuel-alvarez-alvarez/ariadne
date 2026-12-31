@@ -49,9 +49,6 @@ const PINNED_END = [
 /** Rows drawn while the list loads. Enough to read as a table, not as a page. */
 const PLACEHOLDER_ROWS = [0, 1, 2]
 
-/** One array for each draw with no answer, so the rows count as the same ones. */
-const NO_ROWS: never[] = []
-
 /** One column: its heading, and how wide the cell holding it may get. */
 interface DataColumn {
   /** Absent for the actions column, which is labelled for screen readers only. */
@@ -80,7 +77,7 @@ export function DataTable<T>({
   keepRowsWhilePending = false,
   pinnedEnd = false,
   fold = false,
-  windowed = false,
+  blocks,
   host = LOCAL_HOST,
 }: {
   query: ListQuery<T>
@@ -101,10 +98,11 @@ export function DataTable<T>({
   /** Fold item rows (marked data-table-row) into a grid below 60rem. */
   fold?: boolean
   /**
-   * Mount only the rows near the window, for a list with no bound. The table
-   * takes the widths of its columns from their headings: give each one a width.
+   * The rows of a list with no bound, in place of `query.data`: only those near
+   * the window are mounted (see `WindowBody`). The table takes the widths of its
+   * columns from their headings: give each one a width.
    */
-  windowed?: boolean
+  blocks?: readonly (readonly T[])[]
   /** The host the list is read from; its name goes on the error. */
   host?: Host
 }) {
@@ -137,7 +135,7 @@ export function DataTable<T>({
         ))}
       </TableRow>
     ))
-  ) : !rows?.length && empty != null ? (
+  ) : !(blocks ?? rows)?.length && empty != null ? (
     <TableRow className="hover:bg-transparent">
       {/* The table's own frame is the box around the empty state. */}
       <TableCell colSpan={columns.length} data-table-empty className="whitespace-normal">
@@ -154,7 +152,7 @@ export function DataTable<T>({
         FRAME,
         fold && FOLD,
         pinnedEnd && !fold && PINNED_END,
-        windowed && "[&_table]:table-fixed",
+        blocks && "[&_table]:table-fixed",
       )}
       pinnedEnd={pinnedEnd && !fold}
       label={label}
@@ -169,7 +167,7 @@ export function DataTable<T>({
               className={cn(
                 column.className,
                 column.alignRight && "text-right",
-                pinnedEnd && index === columns.length - 1 && (windowed ? "w-14" : "w-0 min-w-14"),
+                pinnedEnd && index === columns.length - 1 && (blocks ? "w-14" : "w-0 min-w-14"),
               )}
             >
               {column.header ?? <span className="sr-only">Actions</span>}
@@ -177,13 +175,8 @@ export function DataTable<T>({
           ))}
         </TableRow>
       </TableHeader>
-      {windowed ? (
-        <WindowBody
-          rows={rows ?? NO_ROWS}
-          rowKey={rowKey}
-          renderRow={renderRow}
-          columns={columns.length}
-        >
+      {blocks ? (
+        <WindowBody blocks={blocks} rowKey={rowKey} renderRow={renderRow} columns={columns.length}>
           {rest}
         </WindowBody>
       ) : (

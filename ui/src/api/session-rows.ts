@@ -24,7 +24,7 @@ export interface SessionPageFilters {
 }
 
 /** What the daemon orders a session by: last activity, then agent, then id. */
-interface SessionOrder {
+export interface SessionOrder {
   /** The whole second, and its fraction as nine digits. Null sorts last. */
   at: readonly [number, string] | null
   agent: string
@@ -143,9 +143,32 @@ export function sessionTotal(list: Pick<SessionPages, "pages"> | undefined): num
   return list?.pages.at(-1)?.total ?? 0
 }
 
-/** Whether a loaded page holds the session. */
-export function holdsSession(list: Pick<SessionPages, "pages">, id: string): boolean {
-  return list.pages.some((page) => page.sessions.some((row) => row.id === id))
+// The rows of a cached list by id. A list can be long, so it is gone through
+// once after each read, and not for each event.
+const rowsById = new WeakMap<object, Map<string, SessionRowDto>>()
+
+/** The row that a cached list holds for a session, on whichever page. */
+export function heldRow(
+  list: SessionRowDto[] | Pick<SessionPages, "pages">,
+  id: string,
+): SessionRowDto | undefined {
+  let rows = rowsById.get(list)
+  if (!rows) {
+    const all = Array.isArray(list) ? list : list.pages.flatMap((page) => page.sessions)
+    rows = new Map(all.map((row) => [row.id, row]))
+    rowsById.set(list, rows)
+  }
+  return rows.get(id)
+}
+
+/** Hand the rows by id of a list on to the list that a patch of one session made of it. */
+function keepIndex<T extends object>(from: object, to: T, id: string, row?: SessionRowDto): T {
+  const rows = rowsById.get(from) ?? new Map<string, SessionRowDto>()
+  rowsById.delete(from)
+  if (row) rows.set(id, row)
+  else rows.delete(id)
+  rowsById.set(to, rows)
+  return to
 }
 
 /**
@@ -171,80 +194,81 @@ export function totalAfterRead(
  * out where `belongs` says that the filters no longer hold it. A session whose
  * place is past the loaded pages is left to the page that holds it.
  *
- * Every row but the changed one stays the same object, so it is not drawn again.
+ * The order says which page has a row, so only the pages that change are copied.
+ * Every row but the changed one stays the same object, and is not drawn again.
  */
 export function patchSessionPages(
   list: SessionPages,
   session: SessionRowDto,
   { belongs, total }: { belongs: boolean; total: number },
 ): SessionPages {
-  const held = holdsSession(list, session.id)
-  const order = sessionOrder(session)
+  const held = heldRow(list, session.id)
   const end = list.pages.at(-1)?.end
-  const loaded = belongs && (!end || compareSessions(order, end) <= 0)
+  const loaded = belongs && (!end || compareSessions(sessionOrder(session), end) <= 0)
   if (!held && !loaded && total === sessionTotal(list)) return list
 
-  const pages = list.pages.map((page) => {
-    const sessions = page.sessions.filter((row) => row.id !== session.id)
-    return {
-      ...page,
-      total,
-      sessions: sessions.length === page.sessions.length ? page.sessions : sessions,
-    }
-  })
-  if (loaded) {
-    const follows = (row: SessionRowDto) => compareSessions(order, sessionOrder(row)) < 0
-    const at = pages.findIndex((page) => page.sessions.some(follows))
-    const page = at < 0 ? pages.at(-1) : pages[at]
-    if (page) {
-      const place = at < 0 ? page.sessions.length : page.sessions.findIndex(follows)
-      page.sessions = [...page.sessions.slice(0, place), session, ...page.sessions.slice(place)]
-    }
+  const pages = [...list.pages]
+  const replace = (at: number, change: (page: SessionRowPage) => Partial<SessionRowPage>) => {
+    const page = pages[at]
+    if (page) pages[at] = { ...page, ...change(page) }
   }
-  return { ...list, pages }
+  if (held) {
+    const guess = pageOf(pages, held)
+    const at = pages[guess]?.sessions.includes(held)
+      ? guess
+      : pages.findIndex((page) => page.sessions.includes(held))
+    replace(at, ({ sessions }) => ({ sessions: exchangeRow(sessions, held, undefined) }))
+  }
+  if (loaded) {
+    replace(pageOf(pages, session), ({ sessions }) => ({
+      sessions: exchangeRow(sessions, undefined, session),
+    }))
+  }
+  replace(pages.length - 1, () => ({ total }))
+  return keepIndex(list, { ...list, pages }, session.id, loaded ? session : undefined)
 }
 
-// The rows of a whole list by id. A list of every session is long, so it is
-// gone through once after each read, and not for each event.
-const rowsById = new WeakMap<SessionRowDto[], Map<string, SessionRowDto>>()
-
-/** The row that a whole list holds for a session. */
-export function wholeListRow(list: SessionRowDto[], id: string): SessionRowDto | undefined {
-  let rows = rowsById.get(list)
-  if (!rows) {
-    rows = new Map(list.map((row) => [row.id, row]))
-    rowsById.set(list, rows)
-  }
-  return rows.get(id)
+/** The page where the order puts a session: the first one that ends at it or after it. */
+function pageOf(pages: SessionRowPage[], session: SessionRowDto): number {
+  const order = sessionOrder(session)
+  const at = pages.findIndex(({ sessions }) => {
+    const last = sessions.at(-1)
+    return last !== undefined && compareSessions(order, sessionOrder(last)) <= 0
+  })
+  return at < 0 ? pages.length - 1 : at
 }
 
 /**
  * A whole list with a changed session written in, in the daemon's order, or
- * taken out. The order finds both places, so the other rows are only copied.
+ * taken out.
  */
 export function patchWholeList(
   list: SessionRowDto[],
   session: SessionRowDto,
   belongs: boolean,
 ): SessionRowDto[] {
-  const held = wholeListRow(list, session.id)
+  const held = heldRow(list, session.id)
   if (!held && !belongs) return list
-  const next = [...list]
-  if (held) {
-    const guess = placeOf(next, held)
-    next.splice(next[guess] === held ? guess : next.indexOf(held), 1)
-  }
-  if (belongs) next.splice(placeOf(next, session), 0, session)
+  const row = belongs ? session : undefined
+  return keepIndex(list, exchangeRow(list, held, row), session.id, row)
+}
 
-  const rows = rowsById.get(list) ?? new Map<string, SessionRowDto>()
-  rowsById.delete(list)
-  if (belongs) rows.set(session.id, session)
-  else rows.delete(session.id)
-  rowsById.set(next, rows)
+/** A copy of ordered rows with `out` taken out and `into` put in its place. */
+function exchangeRow(
+  rows: SessionRowDto[],
+  out: SessionRowDto | undefined,
+  into: SessionRowDto | undefined,
+): SessionRowDto[] {
+  const next = [...rows]
+  if (out) {
+    const guess = placeOf(next, out)
+    next.splice(next[guess] === out ? guess : next.indexOf(out), 1)
+  }
+  if (into) next.splice(placeOf(next, into), 0, into)
   return next
 }
 
-/** How many rows of an ordered list come before a session. */
+/** How many rows of an ordered list come before a session, by halves. */
 function placeOf(list: SessionRowDto[], session: SessionRowDto): number {
   const order = sessionOrder(session)
   let low = 0

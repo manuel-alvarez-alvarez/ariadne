@@ -4,7 +4,7 @@ import { screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { expect, it, vi } from "vitest"
 
-import type { ModelDto } from "@/api"
+import { type ModelDto, qk } from "@/api"
 import { Toaster } from "@/components/ui/sonner"
 import { aModel, anEffort, aSession, aSessionPage } from "@/test/fixtures"
 import { daemonFetch, errorResponse, jsonResponse, renderScreen } from "@/test/harness"
@@ -175,30 +175,31 @@ it("marks the menu while a resume is on its way", async () => {
   expect(await screen.findByText("Resuming session")).toBeTruthy()
 })
 
-it("reads a list again whose first read a kill stopped", async () => {
+it("keeps a kill in a list whose first read answers from before it", async () => {
   const user = userEvent.setup({ delay: null })
-  let reads = 0
+  const running = { ...SESSION, status: "running" as const }
+  const reads: ((response: Response) => void)[] = []
   daemonFetch.mockImplementation(async (input: Request | string | URL, init?: RequestInit) => {
     const request = input instanceof Request ? input : new Request(input, init)
     const { pathname } = new URL(request.url)
-    if (pathname.endsWith("/kill")) return jsonResponse({ ...SESSION, status: "exited" })
+    if (pathname.endsWith("/kill")) return jsonResponse({ ...running, status: "exited" })
     if (pathname !== "/v1/sessions") return jsonResponse([])
-    reads += 1
-    return reads === 1
-      ? new Promise<Response>(() => {})
-      : jsonResponse(aSessionPage([{ ...SESSION, status: "exited" }]))
+    return new Promise<Response>((resolve) => reads.push(resolve))
   })
-  renderScreen(
+  const { queryClient } = renderScreen(
     <>
-      <SessionActions host="local" session={{ ...SESSION, status: "running" }} />
+      <SessionActions host="local" session={running} />
       <SessionsList host="local" filters={{}} onSelect={() => {}} />
     </>,
   )
-  await waitFor(() => expect(reads).toBe(1))
+  queryClient.setQueryData(qk.sessions.detail("local", running.id), running)
+  await waitFor(() => expect(reads).toHaveLength(1))
 
   await user.click(await headerMenuItem("More session actions", "Kill session"))
   await user.click(await screen.findByRole("button", { name: /^Kill/ }))
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+  reads[0]?.(jsonResponse(aSessionPage([running])))
 
   expect(await screen.findByText("Exited")).toBeTruthy()
-  expect(reads).toBe(2)
+  expect(reads).toHaveLength(1)
 })

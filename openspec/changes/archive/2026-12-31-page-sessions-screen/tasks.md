@@ -15,15 +15,16 @@
 - [x] 2.4 Memoize the rows, and read nothing for a closed row menu; verify with `sessions-page.test.tsx` "draws only the row of a session that an event moves" and "reads the task and the goal of a row's menu only once the menu opens"
 - [x] 2.5 Mount only the rows near the window, and keep the focused one; verify with `sessions-tables.browser.test.tsx` "mounts the rows near the window alone, and keeps the row that has the focus"
 - [x] 2.6 Read the title of a task that no list gave; verify with `sessions-page.test.tsx` "reads the title of the task of a session that an event added"
+- [x] 2.7 Keep the rows in blocks; verify with `row-blocks.test.ts` "stays equal to a new sort over many events, in blocks that stay small" and `sessions-tables.browser.test.tsx` "does the same work for an event with 1,000 and with 5,000 loaded sessions"
 
 ## 3. The event patch
 
 - [x] 3.1 Patch the loaded pages and the total; verify with the cases of `dispatch.test.ts` under "in a paged list"
 - [x] 3.2 Hold the events of a read until it ends; verify with `dispatch.test.ts` "patches a list once its read ends, and starts no other read for the events in it" and "keeps the pages of a list whose next page is read, and reads that page once"
-- [x] 3.3 Flip an optimistic status on a page; verify with `queries.test.ts` "flips the row on its page of a paged list, and puts it back"
-- [x] 3.4 Take the title and the total from the answer of a read; verify with `dispatch.test.ts` "takes the title of a searched session from the answer of the read" and the cases of "after a next page, %s"
-- [x] 3.5 Go through a whole list once; verify with `dispatch.test.ts` "goes through a whole list for its first event alone"
-- [x] 3.6 Patch the lists with the answer of an action; verify with `sessions-page.test.tsx` "keeps the loaded pages after a kill, and reads no list again" and `session-actions.test.tsx` "reads a list again whose first read a kill stopped"
+- [x] 3.3 Write a kill as an event, and take it back when the daemon refuses; verify with `queries.test.ts` "moves the totals of a kill once, with the answer and the event after it", "moves the totals of a kill once, with the event before the answer" and "puts the totals back when the daemon refuses a kill of a session known by its %s"
+- [x] 3.4 Take the title and the total from the answer of a read; verify with `dispatch.test.ts` "takes the title of a searched session from the answer of the read", "keeps the title that was known at the event, where the answer has no such row" and the cases of "after a next page, %s"
+- [x] 3.5 Go through a cached list once; verify with `dispatch.test.ts` "goes through a whole list for its first event alone" and "goes through %i loaded rows for the first event alone"
+- [x] 3.6 Patch the lists with the answer of an action; verify with `sessions-page.test.tsx` "keeps the loaded pages after a kill, and reads no list again" and `session-actions.test.tsx` "keeps a kill in a list whose first read answers from before it"
 
 ## 4. The conventions
 

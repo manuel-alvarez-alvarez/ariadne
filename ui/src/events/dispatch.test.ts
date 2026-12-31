@@ -1050,6 +1050,60 @@ describe("session events", () => {
       expect(list?.pages[0]?.total).toBe(1)
     })
 
+    it("keeps the title that was known at the event, where the answer has no such row", async () => {
+      const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+      const filters = { status: "running", q: "parser" } as const
+      queryClient.setQueryData(qk.sessions.list("local", {}), [{ ...SUBJECT, status: "exited" }])
+      const read = heldRead<SessionPages>(queryClient, qk.sessions.pages("local", filters))
+      const { title: _title, ...event } = SUBJECT
+
+      dispatch(queryClient, { event: "session_updated", data: { ...event, status: "running" } })
+      // The whole list goes before the read ends.
+      queryClient.removeQueries({ queryKey: qk.sessions.list("local", {}), exact: true })
+      await read.answer(aSessionList(0, []))
+
+      expect(shown(queryClient, filters)).toEqual({ pages: [["s"]], total: 1 })
+      expect(read.queryFn).toHaveBeenCalledTimes(1)
+    })
+
+    it.each([1_000, 5_000])("goes through %i loaded rows for the first event alone", (loaded) => {
+      let reads = 0
+      const at = (index: number) => new Date(Date.UTC(2026, 10, 10) - index * 60_000).toISOString()
+      const rows = Array.from({ length: loaded }, (_, index) => {
+        const id = `s${index}`
+        return Object.defineProperty(aSession({ id, last_activity_at: at(index) }), "id", {
+          enumerable: true,
+          get: () => {
+            reads += 1
+            return id
+          },
+        })
+      })
+      const pages = Array.from({ length: loaded / 50 }, (_, page) =>
+        rows.slice(page * 50, page * 50 + 50),
+      )
+      const queryClient = client({}, aSessionList(10_000, ...pages))
+      const move = (index: number, minutes: number) =>
+        dispatch(queryClient, update(aSession({ id: `s${index}`, last_activity_at: at(-minutes) })))
+
+      move(300, 1)
+      const before = queryClient.getQueryData<SessionPages>(qk.sessions.pages("local", {}))
+      reads = 0
+      move(700, 2)
+      move(300, 3)
+
+      expect(reads).toBeLessThan(20)
+      const after = queryClient.getQueryData<SessionPages>(qk.sessions.pages("local", {}))
+      expect(after?.pages[0]?.sessions.slice(0, 3).map(({ id }) => id)).toEqual([
+        "s300",
+        "s700",
+        "s0",
+      ])
+      expect(after?.pages.flatMap(({ sessions }) => sessions)).toHaveLength(loaded)
+      // Two pages have a changed row, and the last page has the total.
+      expect(after?.pages.filter((page, index) => page !== before?.pages[index])).toHaveLength(3)
+    })
+
     const RUNNING = { status: "running" } as const
     const created: DomainEvent = { event: "session_created", data: row("new", 24) }
     const active = update(row("b", 22))

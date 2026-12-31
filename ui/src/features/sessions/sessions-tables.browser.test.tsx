@@ -14,6 +14,7 @@ import { userEvent as realInput } from "vitest/browser"
 import { createQueryClient, qk } from "@/api"
 import { DetailPanels } from "@/components/detail-panels"
 import { TooltipProvider } from "@/components/ui/tooltip"
+import { dispatchDomainEvent } from "@/events/dispatch"
 import { frames } from "@/test/browser-frames"
 import { daemonFetch } from "@/test/browser-setup"
 import { aSession, aSessionList, aSessionPage } from "@/test/fixtures"
@@ -134,6 +135,16 @@ it("mounts the rows near the window alone, and keeps the row that has the focus"
   daemonFetch.mockImplementation(async () => Response.json([]))
   const client = createQueryClient()
   client.setQueryData(qk.sessions.pages("local", {}), aSessionList(600, ...pages))
+  let mounted = 0
+  const watch = new MutationObserver((changes) => {
+    for (const { addedNodes } of changes)
+      for (const node of addedNodes)
+        if (node instanceof Element)
+          mounted += node.matches("tr[data-table-row]")
+            ? 1
+            : node.querySelectorAll("tr[data-table-row]").length
+  })
+  watch.observe(document.body, { childList: true, subtree: true })
   render(
     <QueryClientProvider client={client}>
       <TooltipProvider delay={0}>
@@ -148,6 +159,8 @@ it("mounts the rows near the window alone, and keeps the row that has the focus"
   const main = screen.getByRole("main")
   await screen.findByText("600 of 600 sessions")
   await frames()
+  watch.disconnect()
+  expect(mounted).toBeLessThan(120)
   const rows = () => [...main.querySelectorAll<HTMLElement>("tr[data-table-row]")]
   const names = () => rows().map((row) => Number(row.getAttribute("aria-label")?.split(" ")[1]))
   const first = rows()[0]
@@ -186,6 +199,62 @@ it("mounts the rows near the window alone, and keeps the row that has the focus"
   expect(names().at(-1)).toBe(599)
   expect(rows().at(-1)?.ariaRowIndex).toBe("601")
   expect(screen.getByRole("table", { name: "Sessions" }).ariaRowCount).toBe("601")
+})
+
+it("does the same work for an event with 1,000 and with 5,000 loaded sessions", async () => {
+  daemonFetch.mockImplementation(async () => Response.json([]))
+  const at = (minute: number) => new Date(Date.UTC(2026, 10, 10) + minute * 60_000).toISOString()
+  /** How often an event makes the app look at the id of a session. */
+  const work = async (loaded: number) => {
+    let reads = 0
+    const rows = Array.from({ length: loaded }, (_, index) => {
+      const id = `s${index}`
+      const row = { ...SESSION, title: `Session ${index}`, last_activity_at: at(-index) }
+      return Object.defineProperty(row, "id", {
+        enumerable: true,
+        get: () => {
+          reads += 1
+          return id
+        },
+      })
+    })
+    const pages = Array.from({ length: loaded / 50 }, (_, page) =>
+      rows.slice(page * 50, page * 50 + 50),
+    )
+    const client = createQueryClient()
+    client.setQueryData(qk.sessions.pages("local", {}), aSessionList(10_000, ...pages))
+    const { unmount } = render(
+      <QueryClientProvider client={client}>
+        <TooltipProvider delay={0}>
+          <MemoryRouter initialEntries={["/sessions"]}>
+            <main style={{ height: "500px", overflowY: "auto" }}>
+              <SessionsPage />
+            </main>
+          </MemoryRouter>
+        </TooltipProvider>
+      </QueryClientProvider>,
+    )
+    await screen.findByText(`${loaded} of 10000 sessions`)
+    const move = async (index: number, minute: number) => {
+      dispatchDomainEvent(client, "local", {
+        event: "session_updated",
+        data: { ...SESSION, id: `s${index}`, last_activity_at: at(minute) },
+      })
+      await expect
+        .poll(() => document.querySelector("tr[data-table-row]")?.getAttribute("aria-label"))
+        .toBe(`Session ${index}`)
+      await frames()
+    }
+    await move(700, 1)
+    reads = 0
+    await move(300, 2)
+    unmount()
+    return reads
+  }
+
+  const few = await work(1_000)
+  expect(few).toBeGreaterThan(0)
+  expect(await work(5_000)).toBeLessThan(few * 1.2)
 })
 
 /** The menu moves focus in an animation frame, which a busy WebKit can delay past the default second. */

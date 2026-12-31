@@ -23,21 +23,19 @@ import {
   useMutation,
   useQueryClient,
 } from "@tanstack/react-query"
-import { useEffect, useMemo, useRef, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 
 import {
   api,
-  type CacheSnapshot,
   compareSessions,
   type Host,
   hostStates,
   type MorePages,
-  optimisticStatus,
   qk,
-  restoreCache,
   type Seat,
   type SessionDto,
   type SessionEntryDto,
+  type SessionOrder,
   type SessionPageFilters,
   type SessionRowDto,
   type SessionRowPage,
@@ -48,8 +46,15 @@ import {
   unwrap,
   useHostPages,
 } from "@/api"
-import { cacheSession } from "@/events/dispatch"
+import { cacheSession, knownSession } from "@/events/dispatch"
 
+import {
+  type ListedSession,
+  moveRows,
+  type RowBlocks,
+  type RowSource,
+  sortRows,
+} from "./row-blocks"
 import { isLiveStatus, sessionAttention } from "./session-display"
 
 /** What the sessions list can be narrowed by. */
@@ -133,7 +138,9 @@ async function everyAriadneSession(
   return sessions
 }
 
-/** How many sessions the screen reads and draws at a time. */
+const everySession = () => true
+
+/** How many sessions the screen reads at a time. */
 const SCREEN_PAGE = 50
 
 /**
@@ -192,12 +199,6 @@ function sessionPagesQueryOptions(host: Host, filters: SessionPageFilters) {
   return { ...options, pages: 1 }
 }
 
-/** A session and the host that lists it. */
-export interface ListedSession {
-  session: SessionRowDto
-  host: Host
-}
-
 /**
  * The loaded sessions of several hosts in one order, newest activity first,
  * and the way to the pages that are not read.
@@ -209,32 +210,45 @@ export interface ListedSession {
  * `pageErrors` holds the hosts whose next page failed. They are read again by
  * `retryPages` alone, and hold back no row of the other hosts.
  */
-export function useSessionPages(hosts: readonly Host[], filters: SessionPageFilters) {
+export function useSessionPages(
+  hosts: readonly Host[],
+  filters: SessionPageFilters,
+  /** Which sessions to show of those that the daemons list. Keep it one function. */
+  shows: (session: SessionRowDto) => boolean = everySession,
+) {
   const { names, results, pages } = useHostPages(hosts, JSON.stringify(filters), (host) =>
     sessionPagesQueryOptions(host, filters),
   )
-  const { status, live, attention } = filters
+  const { attention } = filters
+  // One host alone has no row past its own end.
+  const ends = JSON.stringify(
+    results.length < 2
+      ? []
+      : results.flatMap((result) => {
+          const end = result.isFetchNextPageError ? null : result.data?.pages.at(-1)?.end
+          return end ? [end] : []
+        }),
+  )
+  const keep = useCallback(
+    ({ session }: ListedSession) =>
+      shows(session) &&
+      (!attention || sessionAttention(session) !== null) &&
+      (JSON.parse(ends) as SessionOrder[]).every(
+        (end) => compareSessions(sessionOrder(session), end) <= 0,
+      ),
+    [shows, attention, ends],
+  )
+  const last = useRef<{ keep: typeof keep; from: RowSource[]; rows: RowBlocks } | null>(null)
   const rows = useMemo(() => {
-    const ends = results.flatMap((result) => {
-      const end = result.isFetchNextPageError ? null : result.data?.pages.at(-1)?.end
-      return end ? [end] : []
-    })
-    return results
-      .flatMap((result, index) =>
-        (result.data?.pages ?? []).flatMap((page) =>
-          page.sessions.map((session): ListedSession => ({ session, host: names[index] as Host })),
-        ),
-      )
-      .filter(
-        ({ session }) =>
-          // A kill shows its status before the list is patched.
-          (!status || session.status === status) &&
-          (!live || isLiveStatus(session.status)) &&
-          (!attention || sessionAttention(session) !== null) &&
-          ends.every((end) => compareSessions(sessionOrder(session), end) <= 0),
-      )
-      .sort((a, b) => compareSessions(sessionOrder(a.session), sessionOrder(b.session)))
-  }, [results, names, status, live, attention])
+    const from = results.map((result, index) => ({
+      host: names[index] as Host,
+      pages: result.data?.pages.map((page) => page.sessions) ?? [],
+    }))
+    const before = last.current?.keep === keep ? last.current : null
+    const next = (before && moveRows(before.rows, before.from, from, keep)) ?? sortRows(from, keep)
+    last.current = { keep, from, rows: next }
+    return next
+  }, [results, names, keep])
 
   const states = hostStates(names, results)
   const failed = (index: number) => {
@@ -260,14 +274,15 @@ export function useSessionPages(hosts: readonly Host[], filters: SessionPageFilt
   useEffect(() => {
     if (!settled) return
     const before = read.current.key === key ? read.current : { pages: 0, rows: 0 }
-    read.current = { key, pages, rows: rows.length }
-    const hidden = attention && pages > before.pages && rows.length <= before.rows
-    if (next.length === 0 || count >= READ_ON || !(rows.length === 0 || hidden)) return
+    read.current = { key, pages, rows: rows.count }
+    const hidden = attention && pages > before.pages && rows.count <= before.rows
+    if (next.length === 0 || count >= READ_ON || !(rows.count === 0 || hidden)) return
     setReadOn({ key, count: count + 1 })
     fetchNextPage()
-  }, [attention, settled, key, pages, rows.length])
+  }, [attention, settled, key, pages, rows.count])
 
   return {
+    /** In blocks, so that a view goes through the changed ones alone. */
     rows,
     ...states,
     errors: states.errors.filter(({ host }) => !results[names.indexOf(host)]?.isFetchNextPageError),
@@ -286,7 +301,7 @@ export function useSessionPages(hosts: readonly Host[], filters: SessionPageFilt
     pages,
     hasNextPage: next.length > 0,
     /** No row to show yet, and the app reads on by itself. */
-    isReadingOn: rows.length === 0 && next.length > 0 && (isFetching || count < READ_ON),
+    isReadingOn: rows.count === 0 && next.length > 0 && (isFetching || count < READ_ON),
     isFetching,
     isFetchingNextPage: next.some((result) => result.isFetchingNextPage),
     fetchNextPage: () => {
@@ -347,31 +362,40 @@ export function sessionQueryOptions(host: Host, id: string) {
 /**
  * Kill a session's agent process. Only meaningful while the session is live.
  *
- * Optimistic: the daemon stops the agent and marks the session `exited`,
- * which is the one status the client can know in advance, and a row that still
- * says "running" after a confirmed kill is the wrong thing to be looking at.
- * A refusal puts the previous row straight back. The session is the mutation's
- * variable rather than a binding of the hook — the sessions list kills the row
- * that was clicked — which is why this is not `useRowAction`.
+ * Optimistic: the daemon stops the agent and marks the session `exited`, which
+ * is the one status the client can know in advance, and a row that still says
+ * "running" after a confirmed kill is the wrong thing to be looking at. It is
+ * written as an event of the session would be, so each list and its total move
+ * once, whether the answer or the event comes first. A refusal puts the previous
+ * row back, unless an event wrote a newer one. The session is the mutation's
+ * variable rather than a binding of the hook, because the sessions list kills
+ * the row that was clicked. So this is not `useRowAction`.
  */
 export function useKillSession(host: Host) {
   const queryClient = useQueryClient()
-  return useMutation<SessionDto, Error, string, CacheSnapshot | undefined>({
+  const cached = (id: string) => queryClient.getQueryData<SessionDto>(qk.sessions.detail(host, id))
+  return useMutation<
+    SessionDto,
+    Error,
+    string,
+    { before: SessionDto; killed: SessionDto; written: SessionDto | undefined } | undefined
+  >({
     mutationFn: (id: string) =>
       unwrap(api(host).POST("/v1/sessions/{id}/kill", { params: { path: { id } } })),
-    onMutate: (id) =>
-      optimisticStatus(queryClient, qk.sessions, host, id, "exited" satisfies SessionStatus),
-    onError: (_error, _id, snapshot) => restoreCache(queryClient, snapshot),
-    onSuccess: (session) => cacheSession(queryClient, host, session, false),
-    // The flip stopped the reads under way. A list that waits for one reads again.
-    onSettled: () =>
-      queryClient.invalidateQueries(
-        {
-          queryKey: qk.sessions.lists(host),
-          predicate: ({ state }) => state.data === undefined || state.isInvalidated,
-        },
-        { cancelRefetch: false },
-      ),
+    onMutate: async (id) => {
+      // A read under way would put the older row back.
+      await queryClient.cancelQueries({ queryKey: qk.sessions.detail(host, id), exact: true })
+      const before = knownSession(queryClient, host, id)
+      if (!before) return undefined
+      const killed: SessionDto = { ...before, status: "exited" }
+      cacheSession(queryClient, host, killed)
+      return { before, killed, written: cached(id) }
+    },
+    onError: (_error, id, flip) => {
+      if (!flip || (cached(id) ?? flip.written) !== flip.written) return
+      cacheSession(queryClient, host, flip.before, { before: flip.killed })
+    },
+    onSuccess: (session) => cacheSession(queryClient, host, session),
   })
 }
 
@@ -387,7 +411,7 @@ export function useResumeSession(host: Host) {
   return useMutation({
     mutationFn: (id: string) =>
       unwrap(api(host).POST("/v1/sessions/{id}/resume", { params: { path: { id } } })),
-    onSuccess: (session) => cacheSession(queryClient, host, session, false),
+    onSuccess: (session) => cacheSession(queryClient, host, session),
   })
 }
 
@@ -397,6 +421,7 @@ export function useSwitchSession(host: Host) {
   return useMutation({
     mutationFn: ({ id, ...body }: SwitchSessionRequest & { id: string }) =>
       unwrap(api(host).POST("/v1/sessions/{id}/switch", { params: { path: { id } }, body })),
-    onSuccess: (session, { id }) => cacheSession(queryClient, host, session, session.id !== id),
+    onSuccess: (session, { id }) =>
+      cacheSession(queryClient, host, session, { created: session.id !== id }),
   })
 }

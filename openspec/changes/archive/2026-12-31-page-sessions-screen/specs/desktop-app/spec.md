@@ -108,6 +108,22 @@ of each one.
 - **WHEN** the reader scrolls a table with 600 loaded sessions
 - **THEN** each column keeps its place and its width
 
+#### Scenario: Many loaded sessions when the screen opens
+- **GIVEN** 600 sessions that the app loaded before
+- **WHEN** the reader opens the screen again
+- **THEN** the app mounts fewer than 120 rows until the table shows, and never all
+  of them
+
+### Requirement: Work of a session event
+The work of a session event on the Sessions screen SHALL NOT grow with the number
+of loaded sessions.
+
+#### Scenario: Five times as many sessions
+- **GIVEN** a table with 1,000 loaded sessions, and one with 5,000
+- **WHEN** a `session_updated` moves a session of each to the top
+- **THEN** the app looks at about as many sessions for the second table as for the
+  first one
+
 ### Requirement: Focused row outside the view
 The Sessions table SHALL keep the row that last had the focus mounted, wherever
 the reader scrolls.
@@ -118,9 +134,9 @@ the reader scrolls.
 - **THEN** that row still has the focus
 
 ### Requirement: Session action in the cached sessions lists
-The answer of a kill, a resume or a switch SHALL patch the cached sessions lists
-as an event does (see "Session event in the cached sessions lists"), with no new
-read of a loaded list.
+A kill, a resume and a switch SHALL patch the cached sessions lists as an event
+does (see "Session event in the cached sessions lists"), with no new read. A kill
+does it before the daemon answers, and takes it back when the daemon refuses.
 
 #### Scenario: A kill on the second page
 - **GIVEN** a table with 100 of 120 sessions
@@ -130,8 +146,21 @@ read of a loaded list.
 
 #### Scenario: A kill during the first read of a list
 - **GIVEN** a sessions list whose first read has no answer
-- **WHEN** the user kills a session, which stops that read
-- **THEN** the app reads the list again once the daemon answers the kill
+- **WHEN** the user kills a session, and then the read answers with it as `running`
+- **THEN** the list has the session as `exited`
+- **AND** the app has read the list once
+
+#### Scenario: The totals of a kill
+- **GIVEN** a list of the `running` sessions with a total of 7, a list of the
+  `exited` ones with a total of 3, and a running session that no loaded page holds
+- **WHEN** the user kills that session, and its answer and its event arrive in any
+  order
+- **THEN** the totals are 6 and 4
+
+#### Scenario: A kill that the daemon refuses
+- **GIVEN** the lists of the scenario before
+- **WHEN** the daemon refuses the kill
+- **THEN** the totals are 7 and 3 again
 
 ### Requirement: Sessions that need attention
 Under the filter **Needs attention**, the Sessions screen SHALL ask the daemon
@@ -227,7 +256,8 @@ change it.
 
 ### Requirement: Title of a session that moves during a read
 A session event during the read of a sessions list SHALL take the title of the
-session from the answer, because the event carries none.
+session from the answer, because the event carries none. Where the answer does not
+have the session, it takes the title that the app knew at the event.
 
 #### Scenario: A search that finds a session as it moves
 - **GIVEN** the first read of the search `parser`, and no title of the session
@@ -236,6 +266,13 @@ session from the answer, because the event carries none.
   the title `Build the Parser`
 - **THEN** the list has `s` as the event gives it, with that title
 - **AND** the total is the one of the answer
+
+#### Scenario: A session that starts to match during the read
+- **GIVEN** the first read of the `running` sessions of the search `parser`, and the
+  title `Build the Parser` of the ended session `s` in another list
+- **WHEN** a `session_updated` gives `s` the status `running`, and then the answer
+  has no `s`
+- **THEN** the list has `s`, and the total has it too
 
 ## MODIFIED Requirements
 

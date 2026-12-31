@@ -26,6 +26,10 @@ Known gaps:
 - An event of a session that the app never read cannot say whether the total of a
   paged sessions list had it (see "Total of a cached sessions list"). The total
   stays, and the next page that the app reads corrects it.
+- A next page whose total is as before cannot say whether the daemon counted before
+  the events of its read, or after them and after a change that no session event
+  tells, such as a new title of a task (see "Total after the read of a next sessions
+  page"). The app takes the first, and the next page that it reads corrects it.
 - The tests of `npm test` run in jsdom and measure no layout. These rules are
   out of this gap, because `npm run test:browser` proves them with real layout
   in Chromium and WebKit:
@@ -40,7 +44,7 @@ Known gaps:
     "Selection of transcript text", "Open step detail at the end of its step",
     "Text that Find searches" and "First open of a console"
   - the scroll of "Next page of the Sessions screen", "Mounted rows of the Sessions
-    table" and "Focused row outside the view"
+    table", "Work of a session event" and "Focused row outside the view"
   - the layout parts of "Two key zones of the console", "Cursor of the
     transcript", "Clear top of the transcript", "Previous and next prompt" and
     "Edit in two columns on a wide pane"
@@ -28338,6 +28342,22 @@ of each one.
 - **WHEN** the reader scrolls a table with 600 loaded sessions
 - **THEN** each column keeps its place and its width
 
+#### Scenario: Many loaded sessions when the screen opens
+- **GIVEN** 600 sessions that the app loaded before
+- **WHEN** the reader opens the screen again
+- **THEN** the app mounts fewer than 120 rows until the table shows, and never all
+  of them
+
+### Requirement: Work of a session event
+The work of a session event on the Sessions screen SHALL NOT grow with the number
+of loaded sessions.
+
+#### Scenario: Five times as many sessions
+- **GIVEN** a table with 1,000 loaded sessions, and one with 5,000
+- **WHEN** a `session_updated` moves a session of each to the top
+- **THEN** the app looks at about as many sessions for the second table as for the
+  first one
+
 ### Requirement: Focused row outside the view
 The Sessions table SHALL keep the row that last had the focus mounted, wherever
 the reader scrolls.
@@ -28348,9 +28368,9 @@ the reader scrolls.
 - **THEN** that row still has the focus
 
 ### Requirement: Session action in the cached sessions lists
-The answer of a kill, a resume or a switch SHALL patch the cached sessions lists
-as an event does (see "Session event in the cached sessions lists"), with no new
-read of a loaded list.
+A kill, a resume and a switch SHALL patch the cached sessions lists as an event
+does (see "Session event in the cached sessions lists"), with no new read. A kill
+does it before the daemon answers, and takes it back when the daemon refuses.
 
 #### Scenario: A kill on the second page
 - **GIVEN** a table with 100 of 120 sessions
@@ -28360,8 +28380,21 @@ read of a loaded list.
 
 #### Scenario: A kill during the first read of a list
 - **GIVEN** a sessions list whose first read has no answer
-- **WHEN** the user kills a session, which stops that read
-- **THEN** the app reads the list again once the daemon answers the kill
+- **WHEN** the user kills a session, and then the read answers with it as `running`
+- **THEN** the list has the session as `exited`
+- **AND** the app has read the list once
+
+#### Scenario: The totals of a kill
+- **GIVEN** a list of the `running` sessions with a total of 7, a list of the
+  `exited` ones with a total of 3, and a running session that no loaded page holds
+- **WHEN** the user kills that session, and its answer and its event arrive in any
+  order
+- **THEN** the totals are 6 and 4
+
+#### Scenario: A kill that the daemon refuses
+- **GIVEN** the lists of the scenario before
+- **WHEN** the daemon refuses the kill
+- **THEN** the totals are 7 and 3 again
 
 ### Requirement: Sessions that need attention
 Under the filter **Needs attention**, the Sessions screen SHALL ask the daemon
@@ -28457,7 +28490,8 @@ change it.
 
 ### Requirement: Title of a session that moves during a read
 A session event during the read of a sessions list SHALL take the title of the
-session from the answer, because the event carries none.
+session from the answer, because the event carries none. Where the answer does not
+have the session, it takes the title that the app knew at the event.
 
 #### Scenario: A search that finds a session as it moves
 - **GIVEN** the first read of the search `parser`, and no title of the session
@@ -28466,3 +28500,10 @@ session from the answer, because the event carries none.
   the title `Build the Parser`
 - **THEN** the list has `s` as the event gives it, with that title
 - **AND** the total is the one of the answer
+
+#### Scenario: A session that starts to match during the read
+- **GIVEN** the first read of the `running` sessions of the search `parser`, and the
+  title `Build the Parser` of the ended session `s` in another list
+- **WHEN** a `session_updated` gives `s` the status `running`, and then the answer
+  has no `s`
+- **THEN** the list has `s`, and the total has it too
