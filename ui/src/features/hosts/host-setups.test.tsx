@@ -11,6 +11,7 @@ import { act } from "react"
 import { afterEach, expect, it, vi } from "vitest"
 import type { components } from "@/api/schema"
 import { jsonResponse, renderScreen } from "@/test/harness"
+import { hostRow } from "@/test/host-row"
 import { BOX, forgetHosts, LOCAL, stubHosts } from "@/test/hosts"
 import { openRowMenu } from "@/test/row-menu"
 import { HostsPage } from "./hosts-page"
@@ -78,21 +79,18 @@ function stub(setups: HostSetup[], extra: Record<string, unknown> = {}) {
   )
 }
 
-function row(name: string): HTMLElement {
-  const found = screen
-    .getAllByRole("row")
-    .find((one) => within(one).queryAllByRole("cell")[0]?.textContent === name)
-  if (!found) throw new Error(`no row for ${name}`)
-  return found
-}
-
 it("shows a row for each saved setup that is not complete, with its state and Continue and Discard actions", async () => {
   stub([STOPPED, SAVED])
   renderScreen(<HostsPage />)
 
-  await waitFor(() => expect(row("builder")).toBeTruthy())
-  const builder = row("builder")
-  expect(within(builder).getByText("Setup failed")).toBeTruthy()
+  await waitFor(() => expect(hostRow("builder")).toBeTruthy())
+  const builder = hostRow("builder")
+  const pills = within(builder).getAllByRole("group")
+  expect(pills.map((pill) => pill.getAttribute("aria-label"))).toEqual(["Status: Setup failed"])
+  expect(pills[0]?.textContent).toBe("Setup failed")
+  const [host, , , , problem] = within(builder).getAllByRole("cell")
+  expect(host?.textContent).toBe("builderssh · ssh://me@builder")
+  expect(problem?.textContent).toBe("no lingering")
   const menu = await openRowMenu("builder setup")
   expect(menu.getAllByRole("menuitem").map((item) => item.textContent)).toEqual([
     "Continue setup",
@@ -104,7 +102,7 @@ it("offers no Discard setup while the setup runs", async () => {
   stub([{ ...STOPPED, state: "running" }])
   renderScreen(<HostsPage />)
 
-  await waitFor(() => expect(row("builder")).toBeTruthy())
+  await waitFor(() => expect(hostRow("builder")).toBeTruthy())
   const menu = await openRowMenu("builder setup")
   expect(menu.getByRole("menuitem", { name: "Continue setup" })).toBeTruthy()
   expect(menu.queryByRole("menuitem", { name: "Discard setup" })).toBeNull()
@@ -114,7 +112,7 @@ it("opens the Install step of the setup from Continue setup", async () => {
   stub([STOPPED], { "/v1/hosts/builder/setup": { ...STOPPED } })
   renderScreen(<HostsPage />)
 
-  await waitFor(() => expect(row("builder")).toBeTruthy())
+  await waitFor(() => expect(hostRow("builder")).toBeTruthy())
   await userEvent
     .setup({ delay: null })
     .click((await openRowMenu("builder setup")).getByRole("menuitem", { name: "Continue setup" }))
@@ -131,7 +129,7 @@ it("discards a stopped setup after a confirmation that says the remote files sta
   })
   renderScreen(<HostsPage />)
 
-  await waitFor(() => expect(row("builder")).toBeTruthy())
+  await waitFor(() => expect(hostRow("builder")).toBeTruthy())
   const user = userEvent.setup({ delay: null })
   await user.click(
     (await openRowMenu("builder setup")).getByRole("menuitem", { name: "Discard setup" }),
@@ -155,7 +153,7 @@ it("updates a machine with no name or SSH input, the programs of this machine an
   })
   renderScreen(<HostsPage />)
 
-  await waitFor(() => expect(row("box")).toBeTruthy())
+  await waitFor(() => expect(hostRow("box")).toBeTruthy())
   const user = userEvent.setup({ delay: null })
   await user.click((await openRowMenu("box")).getByRole("menuitem", { name: "Update" }))
 
@@ -202,7 +200,7 @@ it("sends tools alone when the programs are not selected, and says why it waits 
   const seen = stub([SAVED], { "/v1/hosts/box/update": UPDATE_DTO })
   renderScreen(<HostsPage />)
 
-  await waitFor(() => expect(row("box")).toBeTruthy())
+  await waitFor(() => expect(hostRow("box")).toBeTruthy())
   fireEvent.click((await openRowMenu("box")).getByRole("menuitem", { name: "Update" }))
   const dialog = await screen.findByRole("dialog", { name: "Update box" })
   fireEvent.click(within(dialog).getByRole("checkbox", { name: "Update the Ariadne programs" }))
@@ -238,7 +236,7 @@ it("lets a failed update change its selections and try again", async () => {
   })
   renderScreen(<HostsPage />)
 
-  await waitFor(() => expect(row("box")).toBeTruthy())
+  await waitFor(() => expect(hostRow("box")).toBeTruthy())
   const user = userEvent.setup({ delay: null })
   await user.click((await openRowMenu("box")).getByRole("menuitem", { name: "Update" }))
   const dialog = await screen.findByRole("dialog", { name: "Update box" })

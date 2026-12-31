@@ -21,16 +21,21 @@ import {
   ChevronDownIcon,
   CircleXIcon,
   CopyIcon,
+  PlugIcon,
+  PlugZapIcon,
+  PowerOffIcon,
   RadioTowerIcon,
   ServerIcon,
   SettingsIcon,
   TriangleAlertIcon,
+  UnplugIcon,
 } from "lucide-react"
 import { type ReactNode, useEffect, useId, useRef, useState } from "react"
 import { Link } from "react-router-dom"
 import { toast } from "sonner"
 
 import { type HostView, LOCAL_HOST, useHosts } from "@/api"
+import type { Mark } from "@/components/fact-pill"
 import { HostDot } from "@/components/host-dot"
 import { HostName } from "@/components/host-label"
 import { HostLoadLines, HostLoadMarks } from "@/components/host-load"
@@ -65,20 +70,26 @@ import { type HostStream, useHostStreamStore } from "@/stores/stream"
 /** The radio value of All; a host name is never empty. */
 const ALL = ""
 
-/** What a host's status reads as, and its dot, where a host select names it. */
-const STATUS_META: Record<HostView["status"], { label: string; dot: string }> = {
-  ready: { label: "ready", dot: "bg-status-done" },
-  connecting: { label: "connecting", dot: "bg-status-warn" },
-  down: { label: "down", dot: "bg-status-danger" },
+/** What a host's status reads as: its word, its icon and its tint. */
+const STATUS_MARKS: Record<HostView["status"] | "unreachable", Mark> = {
+  ready: { label: "ready", icon: PlugIcon, tone: "bg-status-done-soft text-status-done-fg" },
+  connecting: {
+    label: "connecting",
+    icon: PlugZapIcon,
+    tone: "bg-status-warn-soft text-status-warn-fg",
+  },
+  down: { label: "down", icon: PowerOffIcon, tone: "bg-status-danger-soft text-status-danger-fg" },
+  unreachable: { label: "not reachable", icon: UnplugIcon, tone: "bg-muted text-foreground/75" },
 }
 
 /**
- * What a named host reads as: a host the app cannot reach is "not reachable"
- * whatever its own status says, so a socket-path host never reads as ready.
+ * What a host reads as in the Hosts table: its own status, except that a
+ * `ready` host the app cannot reach is "not reachable", so a socket-path host
+ * never reads as ready.
  */
-export function hostStatus(host: HostView): { label: string; dot: string } {
-  if (host.url === null) return { label: "not reachable", dot: "bg-status-danger" }
-  return STATUS_META[host.status]
+export function hostStatus(host: HostView): Mark {
+  const { url, status } = host
+  return STATUS_MARKS[status === "ready" && url === null ? "unreachable" : status]
 }
 
 /** What the app's stream to a reachable host says while it is not connected. */

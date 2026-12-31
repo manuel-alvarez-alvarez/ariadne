@@ -1,15 +1,17 @@
 /**
  * The Hosts screen: every host of the settings daemon's `GET /v1/hosts`, with
- * the facts `ariadne host ls` prints — name, kind, status, endpoint and
- * error — and its load and hold (a Load column of three meters, a Held badge),
- * live through `host_updated`. A Sync column shows each named host's sync
- * state line (`HostSyncState`). The error of a host that answers is its last
- * sync error or its sync warnings.
+ * the facts `ariadne host ls` prints, live through `host_updated`.
+ *
+ * The table is five data columns wide and the row actions: Host (the icon and
+ * the name over the kind and the endpoint), State (the Status, Held and Sync
+ * pills), Load (three meters), Daemon (version and uptime) and Problem (the
+ * whole error). The facts are the pills of the Forge tables (`fact-pill.tsx`),
+ * and a narrow window folds the table as it folds those (`forge-table.tsx`).
+ * The error of a host that answers is its last sync error or its sync warnings.
  *
  * Each row's "Sync now" asks for a full push to a named host
  * and "View logs" opens the shell's logs drawer on
- * the row's host. The actions column is held against the trailing edge, so a
- * narrow window scrolls the facts under it.
+ * the row's host.
  *
  * Configured hosts and installed machines share this list. "Add machine"
  * opens one step-by-step dialog that installs Ariadne through SSH or connects
@@ -25,30 +27,37 @@
 
 import { useMutation } from "@tanstack/react-query"
 import {
+  CircleCheckIcon,
+  CircleXIcon,
+  HourglassIcon,
+  LoaderCircleIcon,
+  PauseIcon,
   PencilIcon,
   PlusIcon,
   RefreshCwIcon,
   ScrollTextIcon,
   Trash2Icon,
+  TriangleAlertIcon,
   UploadIcon,
 } from "lucide-react"
-import { useContext, useRef, useState } from "react"
+import { type ReactNode, useContext, useRef, useState } from "react"
 import { toast } from "sonner"
 
 import { api, type HostView, LOCAL_HOST, unwrap, useHosts } from "@/api"
 import { DataTable, TableEmpty } from "@/components/data-table"
+import { FactPill, type Mark } from "@/components/fact-pill"
 import { HostName } from "@/components/host-label"
 import { HostLoadCell } from "@/components/host-load"
 import { hostStatus } from "@/components/host-picker"
-import { HostSyncState } from "@/components/host-sync-state"
+import { HostSyncPill } from "@/components/host-sync-state"
 import { PageHeader } from "@/components/page-header"
 import { RowMenu, RowMenuItem } from "@/components/row-menu"
-import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { TableCell, TableRow } from "@/components/ui/table"
+import { LINE, NO_LINE, PillWord } from "@/features/forge/forge-table"
 import { OpenHostLogsContext } from "@/features/system/open-logs-context"
 import { useHostDaemon } from "@/hooks/use-host-daemon"
-import { describeError, formatDuration } from "@/lib/format"
+import { cn, describeError, formatDuration } from "@/lib/format"
 import { AddMachineDialog } from "./add-machine-dialog"
 import { DiscardSetupDialog } from "./discard-setup-dialog"
 import { HostFormDialog } from "./host-form-dialog"
@@ -57,14 +66,11 @@ import { RemoveHostDialog } from "./remove-host-dialog"
 import { UpdateMachineDialog } from "./update-machine-dialog"
 
 const COLUMNS = [
-  { header: "Name" },
-  { header: "Kind" },
-  { header: "Status" },
-  { header: "Sync" },
+  { header: "Host" },
+  { header: "State" },
   { header: "Load" },
-  { header: "Endpoint", className: "min-w-36" },
-  { header: "Error", className: "min-w-28" },
   { header: "Daemon" },
+  { header: "Problem" },
   {},
 ]
 
@@ -106,7 +112,7 @@ export function HostsPage() {
         }
       />
       <DataTable
-        pinnedEnd
+        fold
         keepRowsWhilePending
         loadingLabel={isPending ? "Loading hosts" : "Loading saved setups"}
         columns={COLUMNS}
@@ -222,6 +228,7 @@ function HostRow({
   const openLogs = useContext(OpenHostLogsContext)
   const trigger = useRef<HTMLButtonElement>(null)
   const { name, status } = host
+  const problem = host.unreachable ?? host.error ?? host.sync.error
   const reconnect = useMutation({
     mutationFn: () =>
       unwrap(api(LOCAL_HOST).POST("/v1/hosts/{name}/reconnect", { params: { path: { name } } })),
@@ -236,37 +243,31 @@ function HostRow({
   })
   return (
     <TableRow data-table-row>
-      <TableCell>
-        <HostName host={host.name} />
-      </TableCell>
-      <TableCell>{host.kind}</TableCell>
-      <TableCell>
-        <span className="flex flex-wrap items-center gap-1.5">
-          {hostStatus(host).label}
-          {host.held ? (
-            <Badge variant="destructive">
-              {host.held_reason ? `Held: ${host.held_reason}` : "Held"}
-            </Badge>
-          ) : null}
-        </span>
-      </TableCell>
-      <TableCell className="min-w-36 whitespace-normal">
-        {host.name === LOCAL_HOST ? "-" : <HostSyncState host={host} />}
-      </TableCell>
-      <TableCell>
+      <HostCell name={name} kind={host.kind} address={host.endpoint} />
+      <StateCell>
+        <StatePill word="Status">
+          <FactPill fact="Status" mark={hostStatus(host)} />
+        </StatePill>
+        {host.held ? (
+          <StatePill word="Hold">
+            <FactPill fact="Hold" mark={HELD_MARK} detail={host.held_reason ?? undefined} />
+          </StatePill>
+        ) : null}
+        {name === LOCAL_HOST ? null : (
+          <StatePill word="Sync">
+            <HostSyncPill host={host} />
+          </StatePill>
+        )}
+      </StateCell>
+      <LoadCell>
         <HostLoadCell load={host} />
-      </TableCell>
-      <TableCell className="font-mono break-all whitespace-normal">
-        {host.endpoint ?? "-"}
-      </TableCell>
-      <TableCell className="break-words whitespace-normal">
-        {host.unreachable ?? host.error ?? host.sync.error ?? "-"}
-      </TableCell>
-      <TableCell>
+      </LoadCell>
+      <DaemonCell last={!problem}>
         {host.url !== null && daemon
           ? `${daemon.version}${daemon.uptimeSecs === null ? "" : ` · up ${formatDuration(daemon.uptimeSecs)}`}`
           : "-"}
-      </TableCell>
+      </DaemonCell>
+      <ProblemCell problem={problem} />
       <TableCell className="text-right">
         <RowMenu name={name} triggerRef={trigger} busy={sync.isPending || reconnect.isPending}>
           {onUpdate ? (
@@ -309,6 +310,117 @@ function HostRow({
   )
 }
 
+/** The icon and the name of a host, over its kind and its address. */
+function HostCell({
+  name,
+  kind,
+  address,
+}: {
+  name: string
+  kind: string
+  address: string | null | undefined
+}) {
+  return (
+    <TableCell className={cn(LINE, "whitespace-normal @min-[60rem]/table:min-w-56")}>
+      <span className="flex min-w-0 flex-col gap-0.5">
+        <HostName host={name} className="font-medium" wrap />
+        <span className="text-xs text-muted-foreground [overflow-wrap:anywhere]">
+          {kind}
+          {address ? (
+            <>
+              {" · "}
+              <span className="font-mono">{address}</span>
+            </>
+          ) : null}
+        </span>
+      </span>
+    </TableCell>
+  )
+}
+
+/** The pills of a row. The least width holds the longest state whole in WebKit too. */
+function StateCell({ children }: { children: ReactNode }) {
+  return (
+    <TableCell className={cn(LINE, "whitespace-normal @min-[60rem]/table:min-w-40")}>
+      <span className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs @min-[60rem]/table:gap-x-1">
+        {children}
+      </span>
+    </TableCell>
+  )
+}
+
+/** A pill and the word before it, which wrap as one. */
+function StatePill({ word, children }: { word: string; children: ReactNode }) {
+  return (
+    <span className="flex min-w-0 items-center gap-1.5">
+      <PillWord folded>{word}</PillWord>
+      {children}
+    </span>
+  )
+}
+
+function LoadCell({ children }: { children: ReactNode }) {
+  return (
+    <TableCell className={LINE}>
+      <span className="flex items-center gap-1.5">
+        <PillWord folded className="text-xs">
+          Load
+        </PillWord>
+        {children}
+      </span>
+    </TableCell>
+  )
+}
+
+/** The daemon's facts. With no problem below, the folded cell shares its line with the menu. */
+function DaemonCell({ last, children }: { last: boolean; children: ReactNode }) {
+  return (
+    <TableCell
+      className={cn(
+        last ? "@max-[60rem]/table:col-span-2" : LINE,
+        "whitespace-normal @min-[60rem]/table:min-w-32",
+      )}
+    >
+      <span className="flex items-baseline gap-1.5">
+        <PillWord folded className="text-xs">
+          Daemon
+        </PillWord>
+        <span className="min-w-0 [overflow-wrap:anywhere]">{children}</span>
+      </span>
+    </TableCell>
+  )
+}
+
+/** The whole error. The folded one shares its line with the menu, which the keyboard meets last. */
+function ProblemCell({ problem }: { problem: string | null | undefined }) {
+  return (
+    <TableCell
+      className={cn(
+        problem ? "@max-[60rem]/table:col-span-2" : NO_LINE,
+        "whitespace-normal [overflow-wrap:anywhere] @min-[60rem]/table:min-w-40",
+      )}
+    >
+      {problem || <span className="text-muted-foreground">-</span>}
+    </TableCell>
+  )
+}
+
+/** A host that starts no new work. */
+const HELD_MARK: Mark = {
+  label: "Held",
+  icon: PauseIcon,
+  tone: "bg-status-danger-soft text-status-danger-fg",
+}
+
+/** The icon and the tint of each state of a saved operation. */
+const SETUP_MARKS: Record<HostSetup["state"], Omit<Mark, "label">> = {
+  pending: { icon: HourglassIcon, tone: "bg-muted text-foreground/75" },
+  running: { icon: LoaderCircleIcon, tone: "bg-status-active-soft text-status-active-fg" },
+  incomplete: { icon: TriangleAlertIcon, tone: "bg-status-warn-soft text-status-warn-fg" },
+  failed: { icon: CircleXIcon, tone: "bg-status-danger-soft text-status-danger-fg" },
+  complete: { icon: CircleCheckIcon, tone: "bg-status-done-soft text-status-done-fg" },
+}
+
 /** The state of a saved operation, as the row says it. */
 function stateLabel(setup: HostSetup): string {
   const noun = setup.operation === "update" ? "Update" : "Setup"
@@ -329,21 +441,22 @@ function SetupRow({
   onDiscard: OpenDialog
 }) {
   const trigger = useRef<HTMLButtonElement>(null)
+  const problem = setup.steps.find((step) => step.error && !step.skipped)?.error
   const stopped = setup.state === "incomplete" || setup.state === "failed"
   return (
     <TableRow data-table-row>
-      <TableCell>
-        <HostName host={setup.name} />
-      </TableCell>
-      <TableCell>ssh</TableCell>
-      <TableCell>{stateLabel(setup)}</TableCell>
-      <TableCell>-</TableCell>
-      <TableCell>-</TableCell>
-      <TableCell className="font-mono break-all whitespace-normal">{setup.ssh}</TableCell>
-      <TableCell className="break-words whitespace-normal">
-        {setup.steps.find((step) => step.error && !step.skipped)?.error ?? "-"}
-      </TableCell>
-      <TableCell>-</TableCell>
+      <HostCell name={setup.name} kind="ssh" address={setup.ssh} />
+      <StateCell>
+        <StatePill word="Status">
+          <FactPill
+            fact="Status"
+            mark={{ ...SETUP_MARKS[setup.state], label: stateLabel(setup) }}
+          />
+        </StatePill>
+      </StateCell>
+      <LoadCell>-</LoadCell>
+      <DaemonCell last={!problem}>-</DaemonCell>
+      <ProblemCell problem={problem} />
       <TableCell className="text-right">
         <RowMenu name={`${setup.name} ${setup.operation}`} triggerRef={trigger}>
           <RowMenuItem

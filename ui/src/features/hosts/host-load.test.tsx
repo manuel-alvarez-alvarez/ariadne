@@ -2,7 +2,7 @@
 
 /**
  * A host's load and hold on screen (spec 015, "Host load"): the Hosts table's
- * Load column and Held badge, and the host picker's dot and summary line.
+ * Load column and Held pill, and the host picker's dot and summary line.
  * The values are the daemon's `HostDto.stats`, `pressure` and `held`, live
  * through `host_updated`.
  */
@@ -15,6 +15,7 @@ import { HostPicker } from "@/components/host-picker"
 import { dispatchDomainEvent } from "@/events/dispatch"
 import { useSettingsStore } from "@/stores/settings"
 import { renderScreen } from "@/test/harness"
+import { hostRow } from "@/test/host-row"
 import { BOX, forgetHosts, LOCAL, loadedBox, PRESSURE_OK, STATS, stubHosts } from "@/test/hosts"
 import { HostsPage } from "./hosts-page"
 
@@ -39,11 +40,7 @@ function stub(hosts: HostDto[]) {
 async function rowOf(name: string): Promise<HTMLElement> {
   const table = await screen.findByRole("table")
   await waitFor(() => expect(within(table).getAllByRole("row").length).toBeGreaterThan(2))
-  const row = within(table)
-    .getAllByRole("row")
-    .find((one) => within(one).queryAllByRole("cell")[0]?.textContent === name)
-  if (!row) throw new Error(`no row for ${name}`)
-  return row
+  return hostRow(name)
 }
 
 /** The three meters of a Load cell, as [metric, level]. */
@@ -146,7 +143,7 @@ it("shows no meters and a muted No data for a host with null stats", async () =>
   expect(none.className).toContain("text-muted-foreground")
 })
 
-it("shows a red Held badge with the reason of a held host, and none otherwise", async () => {
+it("shows a red Held pill with the reason of a held host in its name and its hint, and none otherwise", async () => {
   stub([
     LOCAL,
     loaded({
@@ -158,12 +155,15 @@ it("shows a red Held badge with the reason of a held host, and none otherwise", 
   renderScreen(<HostsPage />)
 
   const row = await rowOf("box")
-  const badge = within(row).getByText("Held: memory 92 %")
-  expect(badge.className).toContain("text-destructive")
+  const pill = within(row).getByRole("group", { name: "Hold: Held, memory 92 %" })
+  expect(pill.textContent).toBe("Held")
+  expect(pill.className).toContain("bg-status-danger-soft")
+  act(() => pill.focus())
+  expect(await screen.findByText("Hold: Held, memory 92 %")).toBeTruthy()
   expect(within(await rowOf("local")).queryByText(/Held/)).toBeNull()
 })
 
-it("repaints the meters and the Held badge from host_updated, with no new read", async () => {
+it("repaints the meters and the Held pill from host_updated, with no new read", async () => {
   stub([LOCAL, loaded()])
   const { queryClient } = renderScreen(<HostsPage />)
   const row = await rowOf("box")
@@ -183,7 +183,7 @@ it("repaints the meters and the Held badge from host_updated, with no new read",
   })
 
   await waitFor(() => expect(meters(row)[1]).toEqual(["Memory", "hold"]))
-  expect(within(row).getByText("Held: memory 92 %")).toBeTruthy()
+  expect(within(row).getByRole("group", { name: "Hold: Held, memory 92 %" })).toBeTruthy()
   expect((row.querySelectorAll("[data-meter] > span")[1] as HTMLElement).style.width).toBe("92%")
 })
 

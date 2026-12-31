@@ -1524,18 +1524,8 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
     Each named host's row menu offers **Reconnect** in each status. It sends
     `POST /v1/hosts/{name}/reconnect` to the settings daemon and is disabled
     while the request runs. A request that fails shows its error in a toast.
-    The row shows each new status through `host_updated`. The Status
-    column shows the app's reach of the host, in the words of rule 55, and
-    the Error column its reason. For a host that the app reaches, the Error
-    column shows `error`, else `sync.error`: the last failure of the sync, or
-    its warnings. So it names each agent that a host is blocked on or failed
-    to install (043, rule 59). A Daemon column shows the version and the
-    uptime of each reachable host, from the last heartbeat of the app's
-    stream to it, and "-" before one arrives or for a host the app cannot
-    reach (rule 78).
-    A Sync column, after Status, shows the state line of rule 55
-    (`HostSyncState`) for each named host, live through `host_updated`. The
-    row of `local` and the row of a saved setup show "-".
+    The row shows each new status through `host_updated`. Rule 52c holds
+    the columns.
     The menu's **Sync now** sends `POST /v1/hosts/{name}/sync`, with no body,
     to the settings daemon, which starts a full sync (037). The menu trigger
     shows progress and the item is disabled while the request runs. A request
@@ -1543,8 +1533,7 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
     other than `ready`, the item is disabled and says "Sync now needs a
     ready host." with the status. **View logs** opens the daemon logs drawer
     (rule 71) with the row's host picked, including `local`.
-    The actions column stays at the table's trailing edge, so every row action
-    is in view in the narrowest window while the other columns scroll.
+    Every row action is in view in the narrowest window.
     The screen reads the hosts of `local` only, so the host picker
     does not change it. The settings dialog has no Hosts section.
     Its page header has one "Add machine" action, which opens the dialog of
@@ -1676,6 +1665,58 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
     `::lets a failed update change its selections and try again`,
     `::reads the saved setups again every second while an operation runs, and stops when it ends`,
     `ui/src/features/hosts/add-machine.test.tsx::shows the row of a setup that starts while the saved setups list was empty`).
+52c. The Hosts table has the columns Host, State, Load, Daemon and Problem,
+    and the row menu. Its facts are the pills of the Forge pull request table
+    (026): a tint, an icon and a word (`FactPill`). The accessible name and the
+    hint of each pill state its fact and its value, such as `Status: ready`.
+    - Host shows the icon and the name of the host. Below them it shows the
+      kind and the endpoint as muted text. A long name or endpoint wraps.
+    - State shows a Status pill for each host (`hostStatus`): "ready",
+      "connecting" or "down" from the host's status, and "not reachable" for a
+      `ready` host that the app cannot reach. Each has its own tint and icon.
+    - While the host is held, State shows a red Held pill. Its hint and its
+      accessible name give the reason, such as `Hold: Held, memory 92 %`.
+    - State shows a Sync pill for each named host (`HostSyncPill`), with the
+      states, the icons and the colours of the state line of rule 55. It shows
+      the state word alone: "In sync", "Warnings", "Syncing", "Restart
+      pending", "Waiting for host", "Not reachable" or "Sync failed". Its hint
+      adds the time of the last sync, the count of warnings and of problems,
+      and the retry countdown, which stays current while the hint is open.
+      The row of `local` and the row of a saved setup have no Sync pill.
+    - Load holds the meters of rule 119.
+    - Daemon shows the version and the uptime of each reachable host, from the
+      last heartbeat of the app's stream to it. It shows "-" before one arrives
+      and for a host the app cannot reach (rule 78).
+    - Problem shows the whole error as wrapped text: the reason why the app
+      cannot reach the host, else `error`, else `sync.error`, which is the last
+      failure of the sync or its warnings. So it names each agent that a host
+      is blocked on or failed to install (043, rule 59). A host with no error
+      shows a muted "-".
+    - The row of a saved setup or update shows its state as a pill, such as
+      "Setup failed", its SSH target below its name, and the error of its
+      failed step in Problem.
+    - From 60rem of table the columns lie side by side. Below 60rem the table
+      folds as the Forge tables do: it shows no headings, each row stacks its
+      cells in the order of the columns, and a word stands before each pill,
+      before the meters and before the daemon facts. Problem shares its line
+      with the row menu, which ends the row. A row with no error has no Problem
+      line, and its Daemon line holds the menu. The folded table does not
+      scroll sideways and cuts no content, down to 33.9rem.
+    (`ui/src/features/hosts/hosts-page.test.tsx::lists every host with its name, kind, status, endpoint and error, live through host_updated`,
+    `::shows a Status pill for each host, each state with its own tint and icon`,
+    `::shows the sync state of each named host as a pill with the state word alone, and none for local`,
+    `::adds the last sync, the counts and a current retry countdown to the hint of the Sync pill`,
+    `ui/src/features/hosts/host-load.test.tsx::shows a red Held pill with the reason of a held host in its name and its hint, and none otherwise`,
+    `ui/src/features/hosts/host-setups.test.tsx::shows a row for each saved setup that is not complete, with its state and Continue and Discard actions`,
+    in Chromium and WebKit,
+    `ui/src/features/hosts/hosts-page.browser.test.tsx::fits the columns side by side in 960 pixels, with the longest values`,
+    `::fits the columns side by side in 1300 pixels, with the longest values`,
+    `::folds each host row at the narrowest window, in the light theme, with a word before each fact and nothing scrolled or cut`,
+    `::folds each host row at the narrowest window, in the dark theme, with a word before each fact and nothing scrolled or cut`,
+    `::folds each host row at the narrowest board, in the light theme, with a word before each fact and nothing scrolled or cut`,
+    `::folds each host row at the narrowest board, in the dark theme, with a word before each fact and nothing scrolled or cut`,
+    `::folds each host row at one pixel under 60rem, in the light theme, with a word before each fact and nothing scrolled or cut`,
+    `::folds each host row at one pixel under 60rem, in the dark theme, with a word before each fact and nothing scrolled or cut`).
 53. `api(host)` is one host's typed client, and `eventStreamUrl(host, filters)`
     builds its stream URL. The app opens one domain stream per reachable host,
     and each event patches and invalidates the keys of the host it came from.
@@ -1706,10 +1747,9 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
     host. The pick is `hostFilter` in the settings store and persists. A pick
     the daemon no longer lists reads as All hosts in every host control. All
     hosts reads every reachable host; `useHostFilter()` returns the selected
-    names. A host the app cannot reach reads "not reachable" with its reason,
+    names. A host the app cannot reach reads "Not reachable" with its reason,
     whatever its own status says, so a host with a socket path never reads as
-    ready (`hostStatus`, which the Hosts screen and the host selects also
-    use).
+    ready. The Hosts table keeps that promise in its Status pill (rule 52c).
     - Each host row shows its name, its pressure dot and "Held" badge, one state line, the
       reason of a host the app cannot reach, the app's stream note, and the
       load line and held note of the "Host load" rules. The state line
@@ -1931,8 +1971,8 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
     repositories screens write `local`, and the host picker does not change
     where they write. While a named host is listed, each says in one note that
     it reads and writes settings through the settings daemon, and that Ariadne pushes them
-    to the other hosts. No screen shows the sync state or a sync problem of a
-    host: the host picker's drop down is the one place for both (rule 55).
+    to the other hosts. None of them shows the sync state or a sync problem of a
+    host: the host picker's drop down (rule 55) and the Hosts table (rule 52c) do.
     With only `local` listed, no screen shows the note. A skeleton stands for
     it while the hosts load
     (`ui/src/components/local-note.test.tsx::says it shows and writes local, and shows no sync of the named hosts`,
@@ -3504,7 +3544,7 @@ content blocks that are not text.
 119. The app shows each host's load and hold from the host row the daemon
     sends (`HostDto.stats`, `pressure`, `held` and `held_reason`, 037), with
     no read of its own: `host_updated` repaints it through `dispatch.ts`.
-    - The Hosts table has a Load column after Status. A host with stats shows
+    - The Hosts table has a Load column after State. A host with stats shows
       three slim meters, labelled "CPU", "Mem" and "Disk" (CPU, Memory and
       Disk used). While its `pressure` level is `ok` each meter has its own
       colour: blue CPU, violet Memory, teal Disk. At `warn` it turns amber,
@@ -3514,8 +3554,8 @@ content blocks that are not text.
       total, swap used, disk free and total, each byte count also in full,
       and the sample time. A host with
       `null` stats shows no meters and a muted "No data".
-    - The Status cell of a held host also shows a red "Held" badge with the
-      reason, for example "Held: memory 92 %".
+    - The State cell of a held host also shows a red "Held" pill, whose hint
+      and accessible name give the reason (rule 52c).
     - Every list of hosts in a dialog, a drawer or a popover shows a host in
       one format. The first line has its name, its pressure dot, which is one
       dot in the colour of the worst level, and a red "Held" badge while it
@@ -3546,8 +3586,8 @@ content blocks that are not text.
     `::gives CPU, Memory and Disk used three different colours while each is ok`,
     `::shows the values of a sample with at most one decimal and the full byte counts in a hover card`,
     `::shows no meters and a muted No data for a host with null stats`,
-    `::shows a red Held badge with the reason of a held host, and none otherwise`,
-    `::repaints the meters and the Held badge from host_updated, with no new read`,
+    `::shows a red Held pill with the reason of a held host in its name and its hint, and none otherwise`,
+    `::repaints the meters and the Held pill from host_updated, with no new read`,
     `::draws one pressure dot of the worst level and the summary line of each host in the host picker`,
     `::keeps a held host selectable in the host picker, with the note that new work waits`,
     `ui/src/features/new/new-dialog-hosts.test.tsx::shows the load of each host in the list, and keeps a held host selectable`,
@@ -3895,8 +3935,7 @@ content blocks that are not text.
       menu offers **Create goal**, which opens the New dialog on the issue (rule 148). Rows already
       shown keep their open menu or dialog opener when another host's read
       completes.
-    - Hosts scroll sideways with the menu pinned at the right edge. A Hosts
-      menu offers Update, Reconnect, Sync
+    - The Hosts table folds (rule 52c). A Hosts menu offers Update, Reconnect, Sync
       now, View logs, Edit and Remove where applicable. Saved setups and
       updates offer their Continue action and, for a stopped setup, Discard
       setup. When the first read
@@ -3908,7 +3947,7 @@ content blocks that are not text.
       Edit and Remove.
     - The models table of a gateway folds in the same way (042, rule 25c). It
       is in the section of the gateway (042, rule 23), which draws the border.
-    - Learned permissions and agent models also scroll sideways
+    - Learned permissions and agent models scroll sideways
       with their menus pinned. Learned
       permission menus offer Open and Remove. A pointer click, Enter or Space
       on a learned permission row still opens its detail. The model checkboxes
@@ -5872,9 +5911,9 @@ content blocks that are not text.
   the host picker shows only with a named host
   (`ui/src/features/hosts/hosts-page.test.tsx::shows no host picker while the daemon lists local alone`,
   `::shows the host picker for a named host that is down`);
-  the Hosts table shows the state line of each named host in its Sync column,
+  the Hosts table shows the sync state of each named host as a pill,
   and none for `local`
-  (`ui/src/features/hosts/hosts-page.test.tsx::shows the sync state line of each named host in its Sync column, and none for local`);
+  (`ui/src/features/hosts/hosts-page.test.tsx::shows the sync state of each named host as a pill with the state word alone, and none for local`);
   "Sync now" asks for a full sync, shows progress and a failure's error, and
   is disabled with its reason while the host is not ready
   (`ui/src/features/hosts/hosts-page.test.tsx::asks the daemon for a full sync of a host, and shows progress while the request runs`,
