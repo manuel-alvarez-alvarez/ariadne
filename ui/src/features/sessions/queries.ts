@@ -23,12 +23,11 @@ import {
   useMutation,
   useQueryClient,
 } from "@tanstack/react-query"
-import { useEffect, useMemo, useRef } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 
 import {
   api,
   type CacheSnapshot,
-  cacheRow,
   compareSessions,
   type Host,
   hostStates,
@@ -49,6 +48,7 @@ import {
   unwrap,
   useHostPages,
 } from "@/api"
+import { cacheSession } from "@/events/dispatch"
 
 import { isLiveStatus, sessionAttention } from "./session-display"
 
@@ -136,6 +136,12 @@ async function everyAriadneSession(
 /** How many sessions the screen reads and draws at a time. */
 const SCREEN_PAGE = 50
 
+/**
+ * How many pages in a row the screen reads on its own when they add no row. The
+ * daemon counts sessions that the screen hides, and there can be thousands.
+ */
+const READ_ON = 3
+
 /** A lower bound that every session is after. */
 const EPOCH = "1970-01-01T00:00:00Z"
 
@@ -143,10 +149,14 @@ const EPOCH = "1970-01-01T00:00:00Z"
  * The sessions of one host that the daemon filters, newest activity first, a
  * page at a time. {@link sessionsQueryOptions} reads every row; this reads the
  * pages that the reader gets to.
+ *
+ * `pages` bounds a new read of the whole list, after a gap in the stream, to its
+ * first page. The default reads each page again that the reader ever got to.
+ * The rows on screen stay until that page is there.
  */
 function sessionPagesQueryOptions(host: Host, filters: SessionPageFilters) {
   const { live, since, until, ...query } = filters
-  return infiniteQueryOptions({
+  const options = infiniteQueryOptions({
     queryKey: qk.sessions.pages(host, filters),
     queryFn: async ({ pageParam, signal }): Promise<SessionRowPage> => {
       const page = await unwrap(
@@ -179,6 +189,7 @@ function sessionPagesQueryOptions(host: Host, filters: SessionPageFilters) {
     initialPageParam: null as string | null,
     getNextPageParam: (page) => page.next_cursor,
   })
+  return { ...options, pages: 1 }
 }
 
 /** A session and the host that lists it. */
@@ -238,9 +249,12 @@ export function useSessionPages(hosts: readonly Host[], filters: SessionPageFilt
 
   // A page can hold only `waiting_user` rows, which are hidden, and events can
   // take every loaded row out of the filter. That must not look like the end of
-  // the list, so the next page is read until one adds a row.
-  const read = useRef({ key: "", pages: 0, rows: 0 })
+  // the list, so the next page is read until one adds a row, READ_ON times at
+  // most. Then the reader says whether to read on.
   const key = JSON.stringify([names, filters])
+  const [readOn, setReadOn] = useState({ key, count: 0 })
+  const count = readOn.key === key ? readOn.count : 0
+  const read = useRef({ key: "", pages: 0, rows: 0 })
   const settled = states.isSettled && !isFetching
   // biome-ignore lint/correctness/useExhaustiveDependencies: it runs for each page that lands
   useEffect(() => {
@@ -248,7 +262,9 @@ export function useSessionPages(hosts: readonly Host[], filters: SessionPageFilt
     const before = read.current.key === key ? read.current : { pages: 0, rows: 0 }
     read.current = { key, pages, rows: rows.length }
     const hidden = attention && pages > before.pages && rows.length <= before.rows
-    if (rows.length === 0 || hidden) fetchNextPage()
+    if (next.length === 0 || count >= READ_ON || !(rows.length === 0 || hidden)) return
+    setReadOn({ key, count: count + 1 })
+    fetchNextPage()
   }, [attention, settled, key, pages, rows.length])
 
   return {
@@ -269,9 +285,14 @@ export function useSessionPages(hosts: readonly Host[], filters: SessionPageFilt
     },
     pages,
     hasNextPage: next.length > 0,
+    /** No row to show yet, and the app reads on by itself. */
+    isReadingOn: rows.length === 0 && next.length > 0 && (isFetching || count < READ_ON),
     isFetching,
     isFetchingNextPage: next.some((result) => result.isFetchingNextPage),
-    fetchNextPage,
+    fetchNextPage: () => {
+      setReadOn({ key, count: 0 })
+      fetchNextPage()
+    },
   } satisfies MorePages & Record<string, unknown>
 }
 
@@ -341,7 +362,16 @@ export function useKillSession(host: Host) {
     onMutate: (id) =>
       optimisticStatus(queryClient, qk.sessions, host, id, "exited" satisfies SessionStatus),
     onError: (_error, _id, snapshot) => restoreCache(queryClient, snapshot),
-    onSuccess: (session) => cacheRow(queryClient, qk.sessions, host, session),
+    onSuccess: (session) => cacheSession(queryClient, host, session, false),
+    // The flip stopped the reads under way. A list that waits for one reads again.
+    onSettled: () =>
+      queryClient.invalidateQueries(
+        {
+          queryKey: qk.sessions.lists(host),
+          predicate: ({ state }) => state.data === undefined || state.isInvalidated,
+        },
+        { cancelRefetch: false },
+      ),
   })
 }
 
@@ -357,7 +387,7 @@ export function useResumeSession(host: Host) {
   return useMutation({
     mutationFn: (id: string) =>
       unwrap(api(host).POST("/v1/sessions/{id}/resume", { params: { path: { id } } })),
-    onSuccess: (session) => cacheRow(queryClient, qk.sessions, host, session),
+    onSuccess: (session) => cacheSession(queryClient, host, session, false),
   })
 }
 
@@ -367,6 +397,6 @@ export function useSwitchSession(host: Host) {
   return useMutation({
     mutationFn: ({ id, ...body }: SwitchSessionRequest & { id: string }) =>
       unwrap(api(host).POST("/v1/sessions/{id}/switch", { params: { path: { id } }, body })),
-    onSuccess: (session) => cacheRow(queryClient, qk.sessions, host, session),
+    onSuccess: (session, { id }) => cacheSession(queryClient, host, session, session.id !== id),
   })
 }

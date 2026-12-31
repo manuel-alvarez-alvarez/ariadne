@@ -494,7 +494,8 @@ every session as one array: the panels, the board and the palette read it.
 (`features/sessions/queries.ts`), which merges the hosts in one order and gives
 the total of the daemons, the hosts whose next page failed (`pageErrors`) and
 `retryPages`. It holds back a row that is older than the last page of a host with
-pages left. Both forms are under `qk.sessions.lists`. Put `MoreRows`
+pages left. When pages add no row, it reads three more on its own and then waits
+for the reader. A new read of such a list takes its first page alone (`pages: 1`). Both forms are under `qk.sessions.lists`. Put `MoreRows`
 (`components/more-rows.tsx`) at the end of a list with pages, as `MoreTasks` does.
 
 A task list holds short rows (`TaskRowDto`), newest first, 200 on a page. Read
@@ -612,9 +613,14 @@ cached sessions lists" and the requirements after it):
   (`compareSessions`). The `end` of the last page is where the next page starts:
   a session after it is left to its page. The total moves with the filter.
 - An event has no `title`. It comes from a cached list, else from the cached
-  task, goal or pull request.
+  task, goal or pull request. After a read it comes from the answer.
 - A list in a read takes the events after the read ends (`afterSessionRead`).
   Never start a read for an event: with agents at work it would not end.
+  `totalAfterRead` says which total holds then.
+- `patchWholeList` finds a row of a whole list by an index and by the order.
+  Do not go through a whole list for each event.
+- An action on a session writes its answer with `cacheSession`, not `cacheRow`: a
+  new read would take the reader back to the first page.
 - The patch writes the data alone, with `query.setState`, and keeps each other
   row the same object. So the error of a failed page stays, and a memoized row is
   not drawn again. Give a row of the Sessions screen the session itself and plain
@@ -1141,6 +1147,10 @@ row uses `OpenTableRow` for pointer, Enter and Space, and its first menu item
 is **Open**. A model's Rank and Available cells show values. Its menu changes
 availability or opens the Rank submenu, and the select-all checkbox, row
 checkboxes and bulk actions keep their places.
+The Sessions screen sets `windowed`: `WindowBody` (`src/components/window-body.tsx`)
+mounts only the rows near the window and the row that last had the focus. Give
+each column of such a table a width, and draw one `<tr>` for each row. jsdom has
+no layout, so there it mounts every row: prove the window in a browser test.
 Both sessions tables use `SessionRowMenu`. The table holds its
 `SessionRowDialogs`, so a dialog stays open when its row leaves the list. The
 items of the menu hold its reads, so a closed menu has none.

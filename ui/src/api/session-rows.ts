@@ -143,31 +143,52 @@ export function sessionTotal(list: Pick<SessionPages, "pages"> | undefined): num
   return list?.pages.at(-1)?.total ?? 0
 }
 
+/** Whether a loaded page holds the session. */
+export function holdsSession(list: Pick<SessionPages, "pages">, id: string): boolean {
+  return list.pages.some((page) => page.sessions.some((row) => row.id === id))
+}
+
+/**
+ * The total after a page that was read while events arrived. `before` is the
+ * total at the start of the read, `answered` that of the page, and the events
+ * added `joined` sessions to the list and took `left` out of it.
+ *
+ * The daemon counted at some moment among those events, so an answer that they
+ * explain has some of them, and all of them count. Any other answer has a change
+ * that no event told, and it is the newest count there is.
+ */
+export function totalAfterRead(
+  before: number,
+  answered: number,
+  { joined, left }: { joined: number; left: number },
+): number {
+  const explained = answered >= before - left && answered <= before + joined
+  return explained ? before + joined - left : answered
+}
+
 /**
  * The pages with a changed session written in, in the daemon's order, or taken
  * out where `belongs` says that the filters no longer hold it. A session whose
  * place is past the loaded pages is left to the page that holds it.
  *
- * `counted` says whether the total has a session that no loaded page holds.
  * Every row but the changed one stays the same object, so it is not drawn again.
  */
 export function patchSessionPages(
   list: SessionPages,
   session: SessionRowDto,
-  { belongs, counted, total }: { belongs: boolean; counted: boolean; total: number },
+  { belongs, total }: { belongs: boolean; total: number },
 ): SessionPages {
-  const held = list.pages.some((page) => page.sessions.some((row) => row.id === session.id))
+  const held = holdsSession(list, session.id)
   const order = sessionOrder(session)
   const end = list.pages.at(-1)?.end
   const loaded = belongs && (!end || compareSessions(order, end) <= 0)
-  const next = total + Number(belongs) - Number(held || counted)
-  if (!held && !loaded && next === sessionTotal(list)) return list
+  if (!held && !loaded && total === sessionTotal(list)) return list
 
   const pages = list.pages.map((page) => {
     const sessions = page.sessions.filter((row) => row.id !== session.id)
     return {
       ...page,
-      total: next,
+      total,
       sessions: sessions.length === page.sessions.length ? page.sessions : sessions,
     }
   })
@@ -181,4 +202,58 @@ export function patchSessionPages(
     }
   }
   return { ...list, pages }
+}
+
+// The rows of a whole list by id. A list of every session is long, so it is
+// gone through once after each read, and not for each event.
+const rowsById = new WeakMap<SessionRowDto[], Map<string, SessionRowDto>>()
+
+/** The row that a whole list holds for a session. */
+export function wholeListRow(list: SessionRowDto[], id: string): SessionRowDto | undefined {
+  let rows = rowsById.get(list)
+  if (!rows) {
+    rows = new Map(list.map((row) => [row.id, row]))
+    rowsById.set(list, rows)
+  }
+  return rows.get(id)
+}
+
+/**
+ * A whole list with a changed session written in, in the daemon's order, or
+ * taken out. The order finds both places, so the other rows are only copied.
+ */
+export function patchWholeList(
+  list: SessionRowDto[],
+  session: SessionRowDto,
+  belongs: boolean,
+): SessionRowDto[] {
+  const held = wholeListRow(list, session.id)
+  if (!held && !belongs) return list
+  const next = [...list]
+  if (held) {
+    const guess = placeOf(next, held)
+    next.splice(next[guess] === held ? guess : next.indexOf(held), 1)
+  }
+  if (belongs) next.splice(placeOf(next, session), 0, session)
+
+  const rows = rowsById.get(list) ?? new Map<string, SessionRowDto>()
+  rowsById.delete(list)
+  if (belongs) rows.set(session.id, session)
+  else rows.delete(session.id)
+  rowsById.set(next, rows)
+  return next
+}
+
+/** How many rows of an ordered list come before a session. */
+function placeOf(list: SessionRowDto[], session: SessionRowDto): number {
+  const order = sessionOrder(session)
+  let low = 0
+  let high = list.length
+  while (low < high) {
+    const middle = (low + high) >> 1
+    const row = list[middle]
+    if (row && compareSessions(sessionOrder(row), order) < 0) low = middle + 1
+    else high = middle
+  }
+  return low
 }

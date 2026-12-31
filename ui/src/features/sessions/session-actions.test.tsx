@@ -174,3 +174,31 @@ it("marks the menu while a resume is on its way", async () => {
 
   expect(await screen.findByText("Resuming session")).toBeTruthy()
 })
+
+it("reads a list again whose first read a kill stopped", async () => {
+  const user = userEvent.setup({ delay: null })
+  let reads = 0
+  daemonFetch.mockImplementation(async (input: Request | string | URL, init?: RequestInit) => {
+    const request = input instanceof Request ? input : new Request(input, init)
+    const { pathname } = new URL(request.url)
+    if (pathname.endsWith("/kill")) return jsonResponse({ ...SESSION, status: "exited" })
+    if (pathname !== "/v1/sessions") return jsonResponse([])
+    reads += 1
+    return reads === 1
+      ? new Promise<Response>(() => {})
+      : jsonResponse(aSessionPage([{ ...SESSION, status: "exited" }]))
+  })
+  renderScreen(
+    <>
+      <SessionActions host="local" session={{ ...SESSION, status: "running" }} />
+      <SessionsList host="local" filters={{}} onSelect={() => {}} />
+    </>,
+  )
+  await waitFor(() => expect(reads).toBe(1))
+
+  await user.click(await headerMenuItem("More session actions", "Kill session"))
+  await user.click(await screen.findByRole("button", { name: /^Kill/ }))
+
+  expect(await screen.findByText("Exited")).toBeTruthy()
+  expect(reads).toBe(2)
+})

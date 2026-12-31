@@ -11,11 +11,12 @@ import { MemoryRouter } from "react-router-dom"
 import { expect, it } from "vitest"
 import { userEvent as realInput } from "vitest/browser"
 
+import { createQueryClient, qk } from "@/api"
 import { DetailPanels } from "@/components/detail-panels"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { frames } from "@/test/browser-frames"
 import { daemonFetch } from "@/test/browser-setup"
-import { aSession, aSessionPage } from "@/test/fixtures"
+import { aSession, aSessionList, aSessionPage } from "@/test/fixtures"
 import { aSnapshot } from "@/test/trajectory"
 import { SessionsList } from "./sessions-list"
 import { SessionsPage } from "./sessions-page"
@@ -98,9 +99,9 @@ it("reads one more page each time the reader scrolls to the end of the Sessions 
     </QueryClientProvider>,
   )
   const main = screen.getByRole("main")
-  const drawn = () => main.querySelectorAll("tr[data-table-row]").length
+  const count = () => screen.queryByText(/ of 130 sessions$/)?.textContent
 
-  await expect.poll(drawn).toBe(50)
+  await expect.poll(count).toBe("50 of 130 sessions")
   await frames(5)
   expect(asked).toEqual([null])
 
@@ -109,14 +110,82 @@ it("reads one more page each time the reader scrolls to the end of the Sessions 
   expect(asked).toEqual([null])
 
   main.scrollTop = main.scrollHeight
-  await expect.poll(drawn).toBe(100)
+  await expect.poll(count).toBe("100 of 130 sessions")
   await frames(5)
   expect(asked).toEqual([null, "50"])
 
   main.scrollTop = main.scrollHeight
-  await expect.poll(drawn).toBe(130)
+  await expect.poll(count).toBe("130 of 130 sessions")
   expect(asked).toEqual([null, "50", "100"])
-  expect(screen.getByText("130 of 130 sessions")).toBeTruthy()
+})
+
+it("mounts the rows near the window alone, and keeps the row that has the focus", async () => {
+  const sessions = Array.from({ length: 600 }, (_, index) => ({
+    ...SESSION,
+    id: `01JMANY${String(index).padStart(19, "0")}`,
+    title: `Session ${index}`,
+    // The rows of the first draw are not the widest ones.
+    model: index < 200 ? "a:b" : "claude-agent-acp:claude-opus-with-a-long-name",
+    // Some rows are higher than others.
+    attention_reason: index % 7 === 0 ? ("agent_error" as const) : null,
+    last_activity_at: new Date(Date.UTC(2026, 10, 10) - index * 60_000).toISOString(),
+  }))
+  const pages = Array.from({ length: 12 }, (_, page) => sessions.slice(page * 50, page * 50 + 50))
+  daemonFetch.mockImplementation(async () => Response.json([]))
+  const client = createQueryClient()
+  client.setQueryData(qk.sessions.pages("local", {}), aSessionList(600, ...pages))
+  render(
+    <QueryClientProvider client={client}>
+      <TooltipProvider delay={0}>
+        <MemoryRouter initialEntries={["/sessions"]}>
+          <main style={{ height: "500px", overflowY: "auto" }}>
+            <SessionsPage />
+          </main>
+        </MemoryRouter>
+      </TooltipProvider>
+    </QueryClientProvider>,
+  )
+  const main = screen.getByRole("main")
+  await screen.findByText("600 of 600 sessions")
+  await frames()
+  const rows = () => [...main.querySelectorAll<HTMLElement>("tr[data-table-row]")]
+  const names = () => rows().map((row) => Number(row.getAttribute("aria-label")?.split(" ")[1]))
+  const first = rows()[0]
+  if (!first) throw new Error("no row")
+  first.focus()
+
+  /** The sessions whose rows the reader sees: one after another, with no hole. */
+  const seen = () => {
+    const box = main.getBoundingClientRect()
+    return rows()
+      .filter((row) => {
+        const { top, bottom } = row.getBoundingClientRect()
+        return bottom > box.top && top < box.bottom
+      })
+      .map((row) => Number(row.getAttribute("aria-label")?.split(" ")[1]))
+  }
+  const columns = () =>
+    [...main.querySelectorAll("th")].map((heading) => {
+      const { left, width } = heading.getBoundingClientRect()
+      return [Math.round(left), Math.round(width)]
+    })
+  const atFirst = columns()
+  for (const place of [0.5, 1, 0.3, 0]) {
+    main.scrollTop = main.scrollHeight * place
+    await frames(5)
+    const [from = -1, ...rest] = seen()
+    expect(rest).toEqual(rest.map((_, index) => from + index + 1))
+    expect(rest.length).toBeGreaterThan(4)
+    expect(rows().length).toBeLessThan(70)
+    expect(document.activeElement).toBe(first)
+    expect(columns()).toEqual(atFirst)
+  }
+  expect(names()[0]).toBe(0)
+  main.scrollTop = main.scrollHeight
+  await frames(5)
+  expect(names().at(-1)).toBe(599)
+  expect(rows().at(-1)?.ariaRowIndex).toBe("601")
+  expect(screen.getByRole("table", { name: "Sessions" }).ariaRowCount).toBe("601")
 })
 
 /** The menu moves focus in an animation frame, which a busy WebKit can delay past the default second. */

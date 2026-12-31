@@ -65,13 +65,73 @@ again.
 
 ### Requirement: Sessions page with no row to show
 When the loaded pages of the Sessions screen add no row, the app SHALL read the
-next page with no scroll and no press.
+next page with no scroll and no press, and stop after three such pages in a row.
+"Load more sessions" then reads on, with the same limit.
 
 #### Scenario: Two pages that show nothing
 - **GIVEN** the filter **Needs attention**, and 120 sessions of which only one on
   the third page has a reason that the screen shows
 - **WHEN** the reader opens the screen
 - **THEN** the app reads the three pages, and the table has that session
+
+#### Scenario: Many pages that show nothing
+- **GIVEN** the filter **Needs attention**, and 1,000 sessions that all have the
+  reason `waiting_user`
+- **WHEN** the reader opens the screen
+- **THEN** the app reads four pages and no fifth one
+- **AND** the table reads "No session to show in the pages read so far."
+- **AND** "Load more sessions" reads four more pages
+
+### Requirement: Sessions pages after a gap in the stream
+When the app reads a paged sessions list again after a gap in the stream, it
+SHALL read the first page alone. The loaded rows stay until that page is there.
+
+#### Scenario: A reconnect with three loaded pages
+- **GIVEN** the Sessions screen with 150 of 200 sessions in the table
+- **WHEN** the stream of the host connects again after a gap
+- **THEN** the app sends one `GET /v1/sessions`, with no cursor
+- **AND** the count then reads `50 of 200 sessions`
+
+### Requirement: Mounted rows of the Sessions table
+The Sessions table SHALL mount only the rows near the window, with a space in
+place of the others, so the number of its rows does not grow with the number of
+loaded sessions. A screen reader still gets the count of the rows and the place
+of each one.
+
+#### Scenario: A table of 600 sessions
+- **GIVEN** a table with 600 loaded sessions
+- **WHEN** the reader scrolls to its middle, its end and back
+- **THEN** the view has each session of that place, one after another
+- **AND** the table has fewer than 70 rows mounted at each place
+
+#### Scenario: The columns during a scroll
+- **WHEN** the reader scrolls a table with 600 loaded sessions
+- **THEN** each column keeps its place and its width
+
+### Requirement: Focused row outside the view
+The Sessions table SHALL keep the row that last had the focus mounted, wherever
+the reader scrolls.
+
+#### Scenario: A scroll away from the focused row
+- **GIVEN** the focus on the first of 600 rows
+- **WHEN** the reader scrolls to the end
+- **THEN** that row still has the focus
+
+### Requirement: Session action in the cached sessions lists
+The answer of a kill, a resume or a switch SHALL patch the cached sessions lists
+as an event does (see "Session event in the cached sessions lists"), with no new
+read of a loaded list.
+
+#### Scenario: A kill on the second page
+- **GIVEN** a table with 100 of 120 sessions
+- **WHEN** the user kills the session of row 81
+- **THEN** its row reads **Exited**, and the table keeps its 100 sessions
+- **AND** the app reads no sessions list
+
+#### Scenario: A kill during the first read of a list
+- **GIVEN** a sessions list whose first read has no answer
+- **WHEN** the user kills a session, which stops that read
+- **THEN** the app reads the list again once the daemon answers the kill
 
 ### Requirement: Sessions that need attention
 Under the filter **Needs attention**, the Sessions screen SHALL ask the daemon
@@ -147,6 +207,35 @@ adds to the filter or takes out of it.
   that is not loaded
 - **WHEN** a `session_updated` gives that session the newest activity
 - **THEN** it is the first row, and the total stays 9
+
+### Requirement: Total after the read of a next sessions page
+After the read of a next page, the total of a paged sessions list SHALL be the
+one of its answer, with each session that an event added or took out during the
+read counted once. An event that adds no session and takes none out does not
+change it.
+
+#### Scenario: Activity during the read
+- **GIVEN** a list with a total of 4, and the read of its next page
+- **WHEN** a session of the list gets active, and then the answer has a total of 5
+- **THEN** the total is 5
+
+#### Scenario: A new session during the read
+- **GIVEN** a list with a total of 4, and the read of its next page
+- **WHEN** a `session_created` adds a session, and then the answer has a total of
+  4 or of 5
+- **THEN** the total is 5
+
+### Requirement: Title of a session that moves during a read
+A session event during the read of a sessions list SHALL take the title of the
+session from the answer, because the event carries none.
+
+#### Scenario: A search that finds a session as it moves
+- **GIVEN** the first read of the search `parser`, and no title of the session
+  `s` in the app
+- **WHEN** a `session_updated` of `s` arrives, and then the answer has `s` with
+  the title `Build the Parser`
+- **THEN** the list has `s` as the event gives it, with that title
+- **AND** the total is the one of the answer
 
 ## MODIFIED Requirements
 

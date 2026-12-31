@@ -80,12 +80,12 @@ import { type SessionRowDialog, SessionRowDialogs, SessionRowMenu } from "./sess
 import { useSessionFilters } from "./use-session-filters"
 
 const SESSION_COLUMNS = [
-  { header: "Title", className: "min-w-56" },
-  { header: "Status" },
-  { header: "Work", className: "min-w-48" },
-  { header: "Agent" },
-  { header: "Tokens", alignRight: true },
-  { header: "Last activity", alignRight: true },
+  { header: "Title", className: "w-56" },
+  { header: "Status", className: "w-30" },
+  { header: "Work", className: "w-52" },
+  { header: "Agent", className: "w-36" },
+  { header: "Tokens", alignRight: true, className: "w-52" },
+  { header: "Last activity", alignRight: true, className: "w-26" },
   {},
 ]
 
@@ -405,7 +405,8 @@ export function SessionsPage() {
       <SessionsTable
         rows={rows}
         // With no row on the pages that are read, the next page is on its way.
-        pending={pending || (lists.rows.length === 0 && lists.hasNextPage)}
+        pending={pending || lists.isReadingOn}
+        more={lists.hasNextPage}
         failed={lists.errors.length + lists.pageErrors.length > 0}
         showHost={(row) => showHost || row.runHost === UNKNOWN_HOST || !selected.has(row.runHost)}
         work={work}
@@ -428,6 +429,7 @@ export function SessionsPage() {
 function SessionsTable({
   rows,
   pending,
+  more,
   failed,
   showHost,
   work,
@@ -437,6 +439,8 @@ function SessionsTable({
 }: {
   rows: SessionRow[]
   pending: boolean
+  /** Pages are left, so no row does not mean no session. */
+  more: boolean
   /** A read failed and says so beside the table, so no row means nothing. */
   failed: boolean
   /** Whether a row names the host its session runs on. */
@@ -453,12 +457,19 @@ function SessionsTable({
     <>
       <DataTable
         pinnedEnd
+        windowed
         keepRowsWhilePending
         label="Sessions"
         query={{ data: rows, isPending: pending }}
         errorTitle="Could not load sessions"
         columns={SESSION_COLUMNS}
-        empty={failed ? null : <TableEmpty title="No sessions found." />}
+        empty={
+          failed ? null : (
+            <TableEmpty
+              title={more ? "No session to show in the pages read so far." : "No sessions found."}
+            />
+          )
+        }
         rowKey={({ session, host }) => hostKey(host, session.id)}
         renderRow={(row) => {
           const { session, host } = row

@@ -11,6 +11,7 @@ import {
 import { ScrollableTable } from "@/components/scroll-edge"
 import { Skeleton } from "@/components/ui/skeleton"
 import { TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
+import { WindowBody } from "@/components/window-body"
 import { cn } from "@/lib/format"
 
 // Scope the list styles to DataTable so the table primitives can also serve
@@ -48,6 +49,9 @@ const PINNED_END = [
 /** Rows drawn while the list loads. Enough to read as a table, not as a page. */
 const PLACEHOLDER_ROWS = [0, 1, 2]
 
+/** One array for each draw with no answer, so the rows count as the same ones. */
+const NO_ROWS: never[] = []
+
 /** One column: its heading, and how wide the cell holding it may get. */
 interface DataColumn {
   /** Absent for the actions column, which is labelled for screen readers only. */
@@ -76,6 +80,7 @@ export function DataTable<T>({
   keepRowsWhilePending = false,
   pinnedEnd = false,
   fold = false,
+  windowed = false,
   host = LOCAL_HOST,
 }: {
   query: ListQuery<T>
@@ -95,6 +100,11 @@ export function DataTable<T>({
   pinnedEnd?: boolean
   /** Fold item rows (marked data-table-row) into a grid below 60rem. */
   fold?: boolean
+  /**
+   * Mount only the rows near the window, for a list with no bound. The table
+   * takes the widths of its columns from their headings: give each one a width.
+   */
+  windowed?: boolean
   /** The host the list is read from; its name goes on the error. */
   host?: Host
 }) {
@@ -113,12 +123,39 @@ export function DataTable<T>({
 
   // Keep data rows in the same child slot when the loading rows disappear.
   const rows = !query.isPending || keepRowsWhilePending ? query.data : undefined
+  const rest = query.isPending ? (
+    PLACEHOLDER_ROWS.map((row) => (
+      <TableRow key={row} data-table-loading className="hover:bg-transparent">
+        {columns.map((_column, index) => (
+          // biome-ignore lint/suspicious/noArrayIndexKey: placeholder cells have no identity
+          <TableCell key={index}>
+            <Skeleton
+              aria-label={row === 0 && index === 0 ? loadingLabel : undefined}
+              className="h-4 w-full"
+            />
+          </TableCell>
+        ))}
+      </TableRow>
+    ))
+  ) : !rows?.length && empty != null ? (
+    <TableRow className="hover:bg-transparent">
+      {/* The table's own frame is the box around the empty state. */}
+      <TableCell colSpan={columns.length} data-table-empty className="whitespace-normal">
+        {empty}
+      </TableCell>
+    </TableRow>
+  ) : null
   const table = (
     // A screen this narrow for its columns scrolls sideways, and says so:
     // macOS draws no scrollbar until something moves, so the fade at the edge
     // is the only sign that a column is cut short.
     <ScrollableTable
-      className={cn(FRAME, fold && FOLD, pinnedEnd && !fold && PINNED_END)}
+      className={cn(
+        FRAME,
+        fold && FOLD,
+        pinnedEnd && !fold && PINNED_END,
+        windowed && "[&_table]:table-fixed",
+      )}
       pinnedEnd={pinnedEnd && !fold}
       label={label}
     >
@@ -132,7 +169,7 @@ export function DataTable<T>({
               className={cn(
                 column.className,
                 column.alignRight && "text-right",
-                pinnedEnd && index === columns.length - 1 && "w-0 min-w-14",
+                pinnedEnd && index === columns.length - 1 && (windowed ? "w-14" : "w-0 min-w-14"),
               )}
             >
               {column.header ?? <span className="sr-only">Actions</span>}
@@ -140,33 +177,23 @@ export function DataTable<T>({
           ))}
         </TableRow>
       </TableHeader>
-      <TableBody>
-        {rows?.map((row) => (
-          <Fragment key={rowKey(row)}>{renderRow(row)}</Fragment>
-        ))}
-        {query.isPending ? (
-          PLACEHOLDER_ROWS.map((row) => (
-            <TableRow key={row} data-table-loading className="hover:bg-transparent">
-              {columns.map((_column, index) => (
-                // biome-ignore lint/suspicious/noArrayIndexKey: placeholder cells have no identity
-                <TableCell key={index}>
-                  <Skeleton
-                    aria-label={row === 0 && index === 0 ? loadingLabel : undefined}
-                    className="h-4 w-full"
-                  />
-                </TableCell>
-              ))}
-            </TableRow>
-          ))
-        ) : !rows?.length && empty != null ? (
-          <TableRow className="hover:bg-transparent">
-            {/* The table's own frame is the box around the empty state. */}
-            <TableCell colSpan={columns.length} data-table-empty className="whitespace-normal">
-              {empty}
-            </TableCell>
-          </TableRow>
-        ) : null}
-      </TableBody>
+      {windowed ? (
+        <WindowBody
+          rows={rows ?? NO_ROWS}
+          rowKey={rowKey}
+          renderRow={renderRow}
+          columns={columns.length}
+        >
+          {rest}
+        </WindowBody>
+      ) : (
+        <TableBody>
+          {rows?.map((row) => (
+            <Fragment key={rowKey(row)}>{renderRow(row)}</Fragment>
+          ))}
+          {rest}
+        </TableBody>
+      )}
     </ScrollableTable>
   )
 

@@ -9,7 +9,7 @@ for the change, and the delta has the behavior.
 **Goals:** the requests, the drawn rows and the work of an event do not grow with
 the number of sessions.
 
-**Non-Goals:** a virtual list, and a host filter in the daemon.
+**Non-Goals:** a virtual list library, and a host filter in the daemon.
 
 ## Decisions
 
@@ -28,6 +28,24 @@ the number of sessions.
   objects, a memoized row is not drawn again.
 - **`live` without `all`.** The daemon takes one status, and lists the three live
   ones when the request has no `all`. A `since` bound lifts its default week.
+
+- **A small window of rows, with no library.** `WindowBody` measures each row that
+  it mounts and puts a space in place of the others. The columns get fixed widths,
+  because the browser would size them by the mounted rows. A cap on the loaded
+  pages would be simpler, but the reader could not get to the older sessions.
+- **One page for each full read.** The query takes `pages: 1`, so a gap in the
+  stream does not read every page again. An action on a session then patches the
+  lists with its answer: a read would take the reader back to the first page.
+- **Three pages without a row.** The daemon cannot leave out `waiting_user`, so a
+  host with thousands of such sessions would be read to its end. After three pages
+  the reader decides.
+- **The total after a next page.** The daemon counts at some moment among the
+  events of the read. An answer between the old total and the one with every event
+  has some of them, so all of them count. Any other answer tells of a change with
+  no event, and it stays.
+- **An index of a whole list.** The board and the palette keep every session in one
+  array. Its rows by id are gone through once after a read and move along with each
+  patch, and the order finds the place of a row.
 
 ## Risks / Trade-offs
 

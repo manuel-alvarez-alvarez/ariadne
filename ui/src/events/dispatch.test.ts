@@ -812,6 +812,40 @@ describe("session events", () => {
     }
   }
 
+  it("goes through a whole list for its first event alone", () => {
+    const queryClient = new QueryClient()
+    let reads = 0
+    const rows = Array.from({ length: 500 }, (_, index) => {
+      const row = aSession({
+        id: `s${String(index).padStart(3, "0")}`,
+        last_activity_at: new Date(Date.UTC(2026, 10, 10) - index * 60_000).toISOString(),
+      })
+      const { id } = row
+      return Object.defineProperty(row, "id", {
+        enumerable: true,
+        get: () => {
+          reads += 1
+          return id
+        },
+      })
+    })
+    queryClient.setQueryData(qk.sessions.list("local", {}), rows)
+    const move = (index: number, at: string) =>
+      dispatch(queryClient, {
+        event: "session_updated",
+        data: aSession({ id: `s${index}`, last_activity_at: at }),
+      })
+
+    move(300, "2026-11-11T00:00:00Z")
+    reads = 0
+    move(400, "2026-11-12T00:00:00Z")
+    move(300, "2026-11-13T00:00:00Z")
+
+    expect(reads).toBeLessThan(50)
+    expect(ids(queryClient, {})?.slice(0, 3)).toEqual(["s300", "s400", "s000"])
+    expect(ids(queryClient, {})).toHaveLength(500)
+  })
+
   it("patches a list once its read ends, and starts no other read for the events in it", async () => {
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     const key = qk.sessions.list("local", {})
@@ -1000,6 +1034,66 @@ describe("session events", () => {
       await read.answer(aSessionList(8, [row("a", 20)]))
 
       expect(shown(queryClient, filters)).toEqual({ pages: [["a"]], total: 8 })
+    })
+
+    it("takes the title of a searched session from the answer of the read", async () => {
+      const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+      const filters = { q: "parser" }
+      const read = heldRead<SessionPages>(queryClient, qk.sessions.pages("local", filters))
+      const { title: _title, ...event } = SUBJECT
+
+      dispatch(queryClient, { event: "session_updated", data: { ...event, status: "exited" } })
+      await read.answer(aSessionList(1, [SUBJECT]))
+
+      const list = queryClient.getQueryData<SessionPages>(qk.sessions.pages("local", filters))
+      expect(list?.pages[0]?.sessions).toEqual([{ ...SUBJECT, status: "exited" }])
+      expect(list?.pages[0]?.total).toBe(1)
+    })
+
+    const RUNNING = { status: "running" } as const
+    const created: DomainEvent = { event: "session_created", data: row("new", 24) }
+    const active = update(row("b", 22))
+    const ended = update(row("a", 23, { status: "exited" }))
+    it.each<[string, DomainEvent[], number, number]>([
+      ["keeps an answer that has more, for an event that changes no membership", [active], 5, 5],
+      ["keeps an answer that has fewer, for an event that changes no membership", [active], 3, 3],
+      ["adds a new session that the answer does not have", [created, active], 4, 5],
+      ["does not add a new session that the answer has", [created, active], 5, 5],
+      ["takes out an ended session that the answer still has", [ended, active], 4, 3],
+      ["does not take out an ended session that the answer left out", [ended, active], 3, 3],
+      ["keeps an answer that has more than the events tell", [created], 7, 7],
+      ["counts one that came and one that went", [created, ended], 5, 4],
+    ])("after a next page, %s", async (_name, events, answered, total) => {
+      const [first, second] = aSessionList(
+        4,
+        [row("a", 20), row("b", 18)],
+        [row("c", 16), row("d", 14)],
+      ).pages
+      if (!first || !second) throw new Error("no pages")
+      const queryClient = client(RUNNING, { pages: [first], pageParams: [null] })
+      let answer: (page: SessionRowPage) => void = () => {}
+      const observer = new InfiniteQueryObserver<
+        SessionRowPage,
+        Error,
+        SessionPages,
+        QueryKey,
+        string | null
+      >(queryClient, {
+        queryKey: qk.sessions.pages("local", RUNNING),
+        queryFn: () => new Promise<SessionRowPage>((resolve) => (answer = resolve)),
+        initialPageParam: null,
+        getNextPageParam: (page) => page.next_cursor,
+        staleTime: Number.POSITIVE_INFINITY,
+      })
+      const stop = observer.subscribe(() => {})
+
+      const next = observer.fetchNextPage()
+      for (const event of events) dispatch(queryClient, event)
+      answer({ ...second, next_cursor: "more", total: answered })
+      await next
+
+      expect(shown(queryClient, RUNNING).total).toBe(total)
+      stop()
     })
 
     it("keeps the pages of a list whose next page is read, and reads that page once", async () => {

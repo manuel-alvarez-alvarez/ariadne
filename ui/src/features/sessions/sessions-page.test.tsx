@@ -7,7 +7,7 @@ import { beforeEach, expect, it, vi } from "vitest"
 
 import { qk, type SessionRowDto } from "@/api"
 import type { TokenFigure } from "@/components/token-figure"
-import { dispatchDomainEvent } from "@/events/dispatch"
+import { dispatchDomainEvent, invalidateEverything } from "@/events/dispatch"
 import { useSettingsStore } from "@/stores/settings"
 import { aSession, aSessionPage, aTask, aTokenUsage } from "@/test/fixtures"
 import { daemonFetch, errorResponse, jsonResponse, renderScreen } from "@/test/harness"
@@ -254,6 +254,97 @@ it("hides the sessions that only wait for the user, and reads past a page with n
   expect(asked.map((query) => query.get("cursor"))).toEqual([null, "50", "100"])
 })
 
+it("stops after three more pages that show nothing, and reads on when the reader asks", async () => {
+  const waiting = manySessions(1000).map((session) => ({
+    ...session,
+    attention_reason: "waiting_user" as const,
+  }))
+  const asked = stubSessions((query) => pageOf(waiting, query))
+  renderScreen(<SessionsPage />, { route: "/sessions?status=attention" })
+
+  await screen.findByText("No session to show in the pages read so far.")
+  expect(asked.map((query) => query.get("cursor"))).toEqual([null, "50", "100", "150"])
+  expect(screen.getByText("0 of 1000 sessions")).toBeTruthy()
+
+  await userEvent
+    .setup({ delay: null })
+    .click(screen.getByRole("button", { name: "Load more sessions" }))
+  await waitFor(() => expect(asked).toHaveLength(8))
+  await screen.findByText("No session to show in the pages read so far.")
+  expect(asked).toHaveLength(8)
+})
+
+it("reads one page after a gap in the stream, whatever was loaded before it", async () => {
+  const user = userEvent.setup({ delay: null })
+  const sessions = manySessions(200)
+  const asked = stubSessions((query) => pageOf(sessions, query))
+  const { queryClient } = renderScreen(<SessionsPage />, { route: "/sessions" })
+  for (const shown of [100, 150]) {
+    await user.click(await screen.findByRole("button", { name: "Load more sessions" }))
+    await screen.findByText(`${shown} of 200 sessions`)
+  }
+  asked.length = 0
+
+  act(() => invalidateEverything(queryClient, "local"))
+
+  await screen.findByText("50 of 200 sessions")
+  expect(asked.map((query) => query.get("cursor"))).toEqual([null])
+})
+
+it("keeps the loaded pages after a kill, and reads no list again", async () => {
+  const user = userEvent.setup({ delay: null })
+  const sessions = manySessions(120).map((session) => ({ ...session, status: "running" as const }))
+  const asked = stubSessions((query) => pageOf(sessions, query))
+  renderScreen(<SessionsPage />, { route: "/sessions" })
+  await user.click(await screen.findByRole("button", { name: "Load more sessions" }))
+  await screen.findByText("100 of 120 sessions")
+  const killed = sessions[80]
+  if (!killed) throw new Error("no session")
+  const pages = daemonFetch.getMockImplementation()
+  daemonFetch.mockImplementation(async (input: Request | string | URL, init?: RequestInit) => {
+    const request = input instanceof Request ? input : new Request(input, init)
+    if (request.method === "POST") return jsonResponse({ ...killed, status: "exited" })
+    return pages?.(input, init) ?? jsonResponse([])
+  })
+
+  await user.click((await openRowMenu(killed.id)).getByRole("menuitem", { name: "Kill" }))
+  await user.click(await screen.findByRole("button", { name: /^Kill/ }))
+
+  const row = screen.getByRole("row", { name: "Session 80", hidden: true })
+  await waitFor(() => expect(row.textContent).toContain("Exited"))
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull())
+  expect(screen.getByText("100 of 120 sessions")).toBeTruthy()
+  expect(asked).toHaveLength(2)
+})
+
+it("reads the title of the task of a session that an event added", async () => {
+  const { queryClient } = renderScreen(<SessionsPage />, { route: "/sessions" })
+  await screen.findByText("2 of 2 sessions")
+  const lists = daemonFetch.getMockImplementation()
+  const reads: string[] = []
+  daemonFetch.mockImplementation(async (input: Request | string | URL, init?: RequestInit) => {
+    const { pathname } = new URL(input instanceof Request ? input.url : input)
+    if (pathname !== "/v1/tasks/t1") return lists?.(input, init) ?? jsonResponse([])
+    reads.push(pathname)
+    return jsonResponse(aTask({ id: "t1", title: "Tune the cache" }))
+  })
+
+  act(() =>
+    dispatchDomainEvent(queryClient, "local", {
+      event: "session_created",
+      data: aSession({
+        id: "01JSESS0000000000000000003",
+        task_id: "t1",
+        last_activity_at: "2026-11-12T12:00:00Z",
+      }),
+    }),
+  )
+
+  expect(await screen.findByRole("row", { name: "Tune the cache" })).toBeTruthy()
+  expect(rowNames()[0]).toBe("Tune the cache")
+  expect(reads).toEqual(["/v1/tasks/t1"])
+})
+
 it("draws only the row of a session that an event moves", async () => {
   const sessions = manySessions(120)
   const asked = stubSessions((query) => pageOf(sessions, query))
@@ -296,6 +387,17 @@ it("starts no session of its own", async () => {
 })
 
 it("places the Sessions search, filters, clear button and count in the header", async () => {
+  const titled = [
+    { ...BUILD, title: "Build the parser" },
+    { ...DOCS, title: "Write the docs" },
+  ]
+  stubSessions((query) =>
+    jsonResponse(
+      aSessionPage(
+        titled.filter(({ title }) => title.toLowerCase().includes(query.get("q") ?? "")),
+      ),
+    ),
+  )
   renderScreen(
     <TestPageHeader>
       <SessionsPage />
@@ -310,5 +412,6 @@ it("places the Sessions search, filters, clear button and count in the header", 
   }
   expect(header.getByRole("button", { name: "Clear filters" })).toBeTruthy()
   expect(header.getByLabelText("Loading session count")).toBeTruthy()
-  expect(await header.findByText("2 of 2 sessions")).toBeTruthy()
+  expect(await header.findByText("1 of 1 sessions")).toBeTruthy()
+  expect(rowNames()).toEqual(["Build the parser"])
 })
