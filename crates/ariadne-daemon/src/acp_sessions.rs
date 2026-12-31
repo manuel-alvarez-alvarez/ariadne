@@ -1,16 +1,17 @@
 //! Session pages for Ariadne work.
-use crate::http::convert::session_entry_of;
+use crate::http::convert::session_entries;
 use anyhow::Result;
 use ariadne_api::sessions::{SessionEntryDto, SessionPageDto, SessionPageQuery};
 use ariadne_core::Seat;
 use ariadne_core::models::agent_of;
-use ariadne_store::{AgentSession, SessionFilter, Store, TaskFilter};
+use ariadne_store::{
+    AgentSession, SessionFilter, SessionKey, SessionPageFilter, SessionTitleFilter, Store,
+};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use chrono::{DateTime, TimeDelta, Utc};
 use serde::{Deserialize, Serialize};
 use std::cmp::Reverse;
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 /// How far back the listing looks when no bound of the caller's own says
 /// otherwise: a session nobody has touched in a week is history.
@@ -126,6 +127,30 @@ impl Filter {
             .is_none_or(|q| title.is_some_and(|title| title.to_lowercase().contains(q)))
     }
 
+    /// The same filters as the store applies them to its own rows. `live` has
+    /// the titles of the pull requests, which the store does not hold.
+    fn of_store(&self, live: &crate::forge::live::LivePulls) -> SessionPageFilter {
+        SessionPageFilter {
+            rows: SessionFilter {
+                goal_id: self.goal.clone(),
+                task_id: self.task.clone(),
+                pull_request_id: self.pull_request.clone(),
+                status: self.status,
+                live_only: self.live_only(),
+                attention_only: self.attention,
+            },
+            agent: self.agent.clone(),
+            seat: self.seat,
+            dir: self.dir.clone(),
+            since: self.since,
+            until: self.until,
+            title: self.q.as_ref().map(|q| SessionTitleFilter {
+                text: q.clone(),
+                pull_requests: live.titled(q),
+            }),
+        }
+    }
+
     /// The goal and the task whose far tasks the listing reads off their
     /// workers: none without a goal or task filter, and none for a pull
     /// request filter, which no far session matches.
@@ -161,58 +186,9 @@ impl Filter {
     }
 }
 
-/// The titles behind the Ariadne sessions: the task's own, the goal's for
-/// an orchestrator, or the PR review's title.
-struct Titles {
-    tasks: HashMap<String, String>,
-    goals: HashMap<String, String>,
-    pulls: HashMap<String, String>,
-}
-
-impl Titles {
-    async fn load(store: &Store, live: &crate::forge::live::LivePulls) -> Result<Self> {
-        let mut pulls = HashMap::new();
-        for row in store.list_pull_requests(Default::default()).await? {
-            if let Some(pull) = crate::forge::live::of_row(store, live, row).await? {
-                pulls.insert(pull.id, pull.title);
-            }
-        }
-        Ok(Self {
-            pulls,
-            tasks: store
-                .list_tasks(TaskFilter::default())
-                .await?
-                .into_iter()
-                .map(|task| (task.id, task.title))
-                .collect(),
-            goals: store
-                .list_goals(&[])
-                .await?
-                .into_iter()
-                .map(|goal| (goal.id, goal.title))
-                .collect(),
-        })
-    }
-
-    fn of(&self, session: &AgentSession) -> Option<String> {
-        session
-            .task_id
-            .as_ref()
-            .and_then(|id| self.tasks.get(id))
-            .or_else(|| session.goal_id.as_ref().and_then(|id| self.goals.get(id)))
-            .or_else(|| {
-                session
-                    .pull_request_id
-                    .as_ref()
-                    .and_then(|id| self.pulls.get(id))
-            })
-            .cloned()
-    }
-}
-
 /// The title `ariadne session ls` shows one session, read for that session
-/// alone: [`Titles::of`], and for a pull request session the request's title
-/// with its URL beside it, as the CLI sets it.
+/// alone: the title of its row, and for a pull request session the request's
+/// title with its URL beside it, as the CLI sets it.
 pub(crate) async fn title_of(
     state: &crate::http::AppState,
     session: &AgentSession,
@@ -242,9 +218,7 @@ pub(crate) async fn title_of(
 /// One row of the listing before the page is cut: what it takes to build the
 /// entry, once the page is known.
 enum Row {
-    /// Boxed: a session row dwarfs the reference beside it, and most of a
-    /// listing is rows the page leaves behind.
-    Ariadne(Box<AgentSession>, Option<String>),
+    Ariadne(Box<AgentSession>),
     /// A worker's row of a far task, already under its `far~` id (hosts).
     Far(Box<SessionEntryDto>),
 }
@@ -282,45 +256,20 @@ fn far_activity(entry: &SessionEntryDto) -> String {
         .unwrap_or_default()
 }
 
-/// The session rows: the rows the store narrows, and the filters it does not
-/// hold.
-async fn ariadne_rows(
-    store: &Store,
-    live: &crate::forge::live::LivePulls,
-    filter: &Filter,
-) -> Result<Vec<(SortKey, Row)>> {
-    let sessions = store
-        .list_sessions(SessionFilter {
-            goal_id: filter.goal.clone(),
-            task_id: filter.task.clone(),
-            pull_request_id: filter.pull_request.clone(),
-            status: filter.status,
-            live_only: filter.live_only(),
-            attention_only: filter.attention,
-        })
-        .await?;
-    let titles = Titles::load(store, live).await?;
-    let mut rows = Vec::new();
-    for session in sessions {
-        let title = titles.of(&session);
-        let agent_id = agent_of(&session.model).to_string();
-        let activity = activity_of(&session);
-        let kept = filter.matches_agent(&agent_id)
-            && filter.seat.is_none_or(|seat| session.seat() == Some(seat))
-            && filter.matches_dir(session.worktree_path.as_deref())
-            && filter.within(moment(&activity))
-            && filter.matches_title(title.as_deref());
-        if kept {
-            let key = sort_key(&activity, agent_id, session.id.clone());
-            rows.push((key, Row::Ariadne(Box::new(session), title)));
-        }
-    }
-    Ok(rows)
+/// A row of this daemon at its place in the listing.
+fn own_row(session: AgentSession) -> (SortKey, Row) {
+    let agent_id = agent_of(&session.model).to_string();
+    let key = sort_key(&activity_of(&session), agent_id, session.id.clone());
+    (key, Row::Ariadne(Box::new(session)))
 }
 
 /// One page of sessions, newest activity first, from just after the
 /// cursor's row. `far` holds the worker rows of the far tasks in the
 /// filter's scope, which sort and page with the local rows.
+///
+/// The store filters, sorts, counts and cuts the local rows, so no local row
+/// beyond the page is loaded. The first rows of the merged listing are among
+/// the first local rows and the far rows.
 ///
 /// The cursor is a keyset over the sort key, so a page cut from a newer
 /// listing continues from the same row rather than the same offset.
@@ -330,28 +279,52 @@ pub(crate) async fn page(
     filter: &Filter,
     far: Vec<SessionEntryDto>,
 ) -> Result<SessionPageDto> {
-    let mut rows = ariadne_rows(store, live, filter).await?;
-    rows.extend(far_rows(filter, far));
-    rows.sort_by(|left, right| left.0.cmp(&right.0));
-    let total = rows.len();
-    let start = match &filter.after {
-        Some(after) => rows.partition_point(|(key, _)| key <= after),
-        None => 0,
-    };
-    let page = &rows[start..];
-    let page = &page[..page.len().min(filter.limit)];
-    let next_cursor = (start + page.len() < total)
-        .then(|| page.last().map(|(key, row)| Cursor::of(key, row).encode()))
-        .flatten();
-    let mut sessions = Vec::with_capacity(page.len());
-    for (_, row) in page {
-        sessions.push(match row {
-            Row::Ariadne(session, title) => {
-                session_entry_of(store, (**session).clone(), title.clone()).await?
-            }
-            Row::Far(entry) => (**entry).clone(),
+    let after = filter
+        .after
+        .as_ref()
+        .map(|(activity, agent_id, id)| SessionKey {
+            activity: activity.0,
+            agent_id: agent_id.clone(),
+            id: id.clone(),
         });
+    let wanted = filter.of_store(live);
+    // One row past the page says whether another page follows.
+    let local = store
+        .session_page(&wanted, after.as_ref(), filter.limit + 1)
+        .await?;
+    let mut rows = far_rows(filter, far);
+    let total = local.total + rows.len();
+    if let Some(after) = &filter.after {
+        rows.retain(|(key, _)| key > after);
     }
+    rows.extend(local.sessions.into_iter().map(own_row));
+    rows.sort_by(|left, right| left.0.cmp(&right.0));
+    let more = rows.len() > filter.limit;
+    rows.truncate(filter.limit);
+    let next_cursor = rows
+        .last()
+        .filter(|_| more)
+        .map(|(key, row)| Cursor::of(key, row).encode());
+
+    let own = rows.iter().filter_map(|(_, row)| match row {
+        Row::Ariadne(session) => Some((**session).clone()),
+        Row::Far(_) => None,
+    });
+    // A row that `q` kept shows the title that `q` matched, though the
+    // request has another one since.
+    let pull_title = |id: &str| match &wanted.title {
+        Some(matched) => matched.pull_requests.get(id).cloned(),
+        None => live.title(id),
+    };
+    let daemon_id = store.daemon_id().await?;
+    let mut own = session_entries(own.collect(), &local.parts, &daemon_id, pull_title).into_iter();
+    let sessions = rows
+        .into_iter()
+        .filter_map(|(_, row)| match row {
+            Row::Ariadne(_) => own.next(),
+            Row::Far(entry) => Some(*entry),
+        })
+        .collect();
     Ok(SessionPageDto {
         sessions,
         next_cursor,
@@ -391,7 +364,7 @@ impl Cursor {
     fn of(key: &SortKey, row: &Row) -> Self {
         Self {
             last_activity_at: match row {
-                Row::Ariadne(session, _) => activity_of(session),
+                Row::Ariadne(session) => activity_of(session),
                 Row::Far(entry) => far_activity(entry),
             },
             agent_id: key.1.clone(),
