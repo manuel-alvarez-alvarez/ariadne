@@ -1064,9 +1064,7 @@ pub(crate) mod tests {
     /// `list_hosts` to `complete_goal`, the model rules, which name the
     /// column ranks, `local` and the ACP agents, and 950 for the form of the
     /// plan document (046), which the orchestrator writes from this text alone. The skill dropped all of it
-    /// to name no Ariadne word, and the orchestrator seat text is 200, so the
-    /// seat still pays less than the 1,750 its text once carried with the
-    /// playbook in it. The explainer seat's `explainer` supplement is 180: the
+    /// to name no Ariadne word. The explainer seat's `explainer` supplement is 180: the
     /// call that reads the diff with its two filters, and the call that
     /// submits. The total is 7,030, the nine caps with a sentence of
     /// room: it rose from 3,750 by 1,850 and 950 for the orchestrator, 50 for the reviewer's retry rule, 100 for

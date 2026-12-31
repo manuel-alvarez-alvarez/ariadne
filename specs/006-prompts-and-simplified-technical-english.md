@@ -310,10 +310,11 @@ they describe (003, 030) — what a skill is (017), and the switch itself
     taking the whole room. A supplement rides in the system prompt beside
     the seat text, so it is capped like one: each pair of skill and seat has
     a cap of its own, and one total holds them all (rule 21). The
-    orchestrator seat's `orchestration` supplement is capped at 1,850, and
-    the total at 6,080, the nine caps with a sentence of room: it holds every call and model rule the skill
-    dropped, and the seat still pays less than the 1,750 its seat text once
-    carried with the playbook in it. A pair with no
+    orchestrator seat's `orchestration` supplement is capped at 2,800, and
+    the total at 7,030, the nine caps with a sentence of room. The supplement
+    holds every call and model rule the skill dropped, and 950 of its cap is
+    for the form of the plan document (046): the orchestrator writes the
+    document from this text alone. A pair with no
     cap fails the test, so a new supplement argues its cap first.
 14. The handoff is a text built from a session's stored events for a
     session switched to another coding agent (021): no ACP agent can resume
@@ -718,7 +719,7 @@ they describe (003, 030) — what a skill is (017), and the switch itself
   owner
   (`defaults.rs::the_quiet_nudge_says_four_things_and_the_stop_rule_has_one_owner`).
   The orchestrator nudge does not say to ask an open question again. It
-  fits the conversation and the goal under way
+  fits the planning and the goal under way
   (`defaults.rs::the_orchestrator_nudge_fits_the_planning_and_the_goal_under_way`).
 - `coding` adds a new commit on a return and amends nothing, and no skill
   divides a task

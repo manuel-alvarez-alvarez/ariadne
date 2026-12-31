@@ -476,6 +476,12 @@ Out: what an agent is told to do with each tool — that is the seat's playbook
 - Rule 17: `create_task` offers `host`, sends the host it is given, and sends none
   where it is given none
   (`tools.rs::a_created_task_passes_its_host_to_the_daemon`).
+- Rules 4 and 14: `read_plan` reads the plan document of the goal and answers
+  its revision, author, approved revision, problems and text
+  (`tools.rs::the_plan_is_read_with_its_revision_and_its_problems`).
+  `write_plan` sends the text on its base revision, and answers the new
+  revision and each problem, an empty list too
+  (`tools.rs::the_plan_is_written_on_its_base_revision`).
 - Rule 14: `create_task` answers the host of the task
   (`tools.rs::a_created_task_answers_its_standing_and_its_staffing`).
 
