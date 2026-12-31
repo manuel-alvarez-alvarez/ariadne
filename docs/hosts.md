@@ -13,6 +13,30 @@ icon** to clear your choice. The desktop uses a laptop for `local` and a server
 for other hosts when the icon is unset or unavailable. The Hosts table, host
 pickers, host selects and error messages show the name beside the icon.
 
+## The Hosts screen
+
+The desktop Hosts screen shows one row for each host:
+
+| Column | What it shows |
+| --- | --- |
+| Host | The icon and the name, with the kind and the endpoint below. |
+| State | A pill for each fact. **Status** is `ready`, `connecting`, `down` or `not reachable`. **Held** shows only while the host takes no new work. **Sync** shows how the settings of this machine arrived, and `local` has none. |
+| Load | The CPU, the memory and the disk in use. Point at the meters for the exact values. |
+| Daemon | The version and the uptime of the Ariadne daemon on the host. |
+| Problem | The whole error of the host, or "-" with none. |
+
+Point at a pill, or move the keyboard focus to it, for more. The Held pill gives
+the reason. The Sync pill gives the time of the last sync, the count of warnings
+and problems, and the time to the next retry.
+
+A machine whose setup or update is not complete has a row of its own. Its State
+gives the state of the setup, and its Problem gives the error of the failed step.
+
+In a narrow window, each row stacks its facts, with a word before each one. The
+menu at the end of the row holds the actions of the host.
+
+## Hosts that cannot be reached
+
 When a host cannot be reached, the desktop marks its cached task progress as
 potentially stale. A worker task panel shows the saved source title and workflow.
 For a standalone task created without a title, a title set by its agent

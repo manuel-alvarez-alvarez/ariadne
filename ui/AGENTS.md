@@ -281,7 +281,7 @@ src/
     repositories/  the registered checkouts goals are created against, their
                    forge integration, and the webhook tunnel switch
                    the settings dialog shows
-    hosts/         the Hosts screen: the hosts table with its Sync column and
+    hosts/         the Hosts screen: the folding hosts table with its fact pills and
                    row actions ("Sync now", "View logs"), the edit and remove
                    dialogs, the "Update" dialog of a host row, the "Continue setup" and "Discard setup"
                    actions of a saved setup, and "Add machine": one
@@ -504,9 +504,10 @@ Which host a screen reads follows who owns what it shows:
 
 - The skills, workflows, learned permissions, AI settings and repositories are
   `local`'s and are pushed to every host (037). Their screens read and write
-  `local`, and `components/local-note.tsx` says so on them. No screen shows a
-  host's `HostDto.sync` state or problems: the host picker's drop down
-  (`components/host-picker.tsx`) is the one place for sync problems. The
+  `local`, and `components/local-note.tsx` says so on them. None of them shows a
+  host's `HostDto.sync` state or problems. The host picker's drop down
+  (`components/host-picker.tsx`) lists the sync problems, and the Hosts table
+  shows the state as a pill (`HostSyncPill`) and the error as text. The
   repositories table reads `sync.missing_repositories` for its checkout marks
   alone. The AI tab has a card per host: `local`'s holds the settings, and
   another host's shows only its own state and choice.
@@ -1084,11 +1085,12 @@ states. Choose folding or horizontal scrolling for the available space.
 Omit the last column's heading to give it the screen-reader label **Actions**.
 Put all row actions inside the menu, name the row in its trigger, and use the
 trigger ref as the final focus target for dialogs opened from the menu.
-Hosts, AI Gateways, expanded gateway models, Learned permissions, agent
+AI Gateways, expanded gateway models, Learned permissions, agent
 models and both sessions tables use horizontal scrolling with `pinnedEnd`.
-The two Forge tables and Repositories use `fold`. Draw a fact of a row there
-with `FactPill` (`src/components/fact-pill.tsx`), which names the fact and its
-value for a screen reader and in its hint.
+The two Forge tables, Repositories and Hosts use `fold`. Draw a fact of a row
+there with `FactPill` (`src/components/fact-pill.tsx`), which names the fact and
+its value for a screen reader and in its hint. The fold has no headings, so put
+a `PillWord` (`src/features/forge/forge-table.tsx`) before a fact that needs one.
 A gateway expands through **Show models** in its menu. An interactive detail
 row uses `OpenTableRow` for pointer, Enter and Space, and its first menu item
 is **Open**. A model's Rank and Available cells show values. Its menu changes
