@@ -275,7 +275,7 @@ src/
     sessions/      the sessions screen, the session panel and its console: the
                    turns of the daemon's trajectory
     plan-document/ the Plan tab of the orchestrator's session: the plan document
-                   of a goal (spec 046), its editor, and the drafts that stay
+                   of a goal (`plan-documents`), its editor, and the drafts that stay
                    while the tab is closed (`drafts.ts`). It is not the agent's
                    checklist, `sessions/trajectory/plan.tsx`
     models/        the pin picker, the model catalog and the agent summary
@@ -327,7 +327,7 @@ Put the tabs or the count of a screen in `PageHeaderLead`, which follows the
 title. Give the tabs `HEADER_TABS`. A part of the screen, such as an editor,
 adds its actions with `PageHeaderActions`. A labelled action that folds to its
 icon is a `HeaderButton`. Do not add a body row that holds only tabs, a count or
-Save and Discard (spec 015, rule 149).
+Save and Discard (`desktop-app`, "No row of tabs alone in a body").
 
 The header stays 3rem high. It measures the available space and the actual
 control widths, including when a pinned inspector reduces that space.
@@ -341,7 +341,8 @@ gaps and shows counts as badges on the icon buttons. The title must fit at
 each width from 36rem up.
 A screen mounted without the shell renders its controls in place. Use
 `PageHeaderContext` in screen tests and real layout in browser tests.
-See rule 2 and its acceptance criteria in [spec 015](../specs/015-desktop-app.md).
+See "Measure of the header space" and the requirements around it in
+[`desktop-app`](../openspec/specs/desktop-app/spec.md).
 
 `ui/src-tauri` is **excluded from the root cargo workspace** (see `exclude` in
 the repository's `Cargo.toml`), so `cargo build --workspace` never builds the
@@ -373,8 +374,8 @@ the dispatcher on `host_updated`. A screen that is not host-aware yet passes
 `"local"` explicitly.
 
 A new read that reaches `git` or the forge, or reads a full list, goes into
-`src/api/slow-reads.ts`, and its query passes `signal` to the call (spec 015,
-rule 140).
+`src/api/slow-reads.ts`, and its query passes `signal` to the call (`desktop-app`,
+"Routes of the slow reads").
 
 Paths, query parameters, bodies and responses are all typed from the generated
 schema. `unwrap` returns the response body and throws an `ApiError` carrying the
@@ -491,7 +492,7 @@ row does not have from `taskQueryOptions`. Its `partial` names the hosts with
 pages left: do not count their tasks or call their list empty. A view that hides
 the work of ended goals passes `live`, so no page holds only hidden tasks. Put `MoreTasks`
 at the end of a list, and call `useEveryTaskPage` only in a view that needs
-every task (spec 015, rule 57b).
+every task (`desktop-app`, "Pages of a task list").
 
 Sub-resources hang off their detail key: `["tasks", "detail", id, "transitions"]`,
 `… "diff"`, `… "tree"`, `… "file"`; a read narrowed to one `path` adds `{ path }`
@@ -512,7 +513,7 @@ host. A screen that reads the host pick runs `useHostLists` over
 Which host a screen reads follows who owns what it shows:
 
 - The skills, workflows, learned permissions, AI settings and repositories are
-  `local`'s and are pushed to every host (037). Their screens read and write
+  `local`'s and are pushed to every host (`hosts`). Their screens read and write
   `local`, and `components/local-note.tsx` says so on them. None of them shows a
   host's `HostDto.sync` state or problems. The host picker's drop down
   (`components/host-picker.tsx`) lists the sync problems, and the Hosts table
@@ -526,21 +527,21 @@ Which host a screen reads follows who owns what it shows:
   merges one infinite query per host.
 - The agents screen is both. A tab is one agent over every selected host, with
   `local` read beside them, because the agents' flags, ranks and availability are
-  `local`'s and are pushed (037). `ModelTable` merges each model into one row
+  `local`'s and are pushed (`hosts`). `ModelTable` merges each model into one row
   (`features/models/merge-models.ts`): `local`'s `rank` and `enabled` where
   `local` lists the model, else the host's, with the Efforts and Hosts columns
   and a filter bar over the rows. The Rank and Available cells show values,
   and the row menu changes them. The checkboxes select rows for a bulk change. Every write — `PUT /v1/agents/{id}`, `/v1/models/enabled`,
   `/v1/models/rank` and `/v1/models/batch` — goes to `local`, even for an agent
   or a model only a remote host offers. Until `local` answers, the flags, the
-  Rank and Available cells show a Skeleton and the row has no menu, never a host's value (rule 113). A model write patches every read host's
+  Rank and Available cells show a Skeleton and the row has no menu, never a host's value (`desktop-app`, "Skeleton until remote data resolves"). A model write patches every read host's
   `qk.models.list(host)` and refetches `local`'s alone; a host's list is read again when its sync ends. `RankingNote` shows `qk.models.ranking` of `local` beside Refresh, and the screen shows
   `LocalNote` and each host's ACP discovery status (`HostLabel` per host).
 - The logs drawer carries a host select of its own, which defaults to the
   picker. The dashboards screen follows the picker alone. Its iframe takes `host=` and its
   datasources use `/v1/hosts/{host}/` of the settings daemon.
 
-Show a host with `HostLabel` or `HostDot` (spec 015 rule 82). Both draw
+Show a host with `HostLabel` or `HostDot` (`desktop-app`, "Icon and name of a host"). Both draw
 the icon in the host's colour. The tooltip and accessible label give the name.
 Use `HostName` or `HostOption` wherever the name must also be visible, such as
 the Hosts table, host pickers, host selects and errors. Keep names as text in
@@ -550,16 +551,16 @@ Load each Lucide icon on demand. The picker and the first custom icon share a
 lazy index of names and loaders.
 
 A list of hosts in a dialog, a drawer or a popover shows each host's load and
-hold in one format (spec 015, rule 119). Use `HostSelect`
+hold in one format (`desktop-app`, "One format of a host in a list"). Use `HostSelect`
 (`components/host-select.tsx`) for a select over hosts, and `HostOption`
 (`components/host-option.tsx`) for a list that is no select. Do not write a host
 row by hand.
 
 A row or a panel shows the icon only where `useRowsShowHost()` or
-`usePanelShowsHost()` (`hooks/use-host-label.ts`) says so. Spec 015 rule 74
-defines when. The goals board and sessions screen also read
+`usePanelShowsHost()` (`hooks/use-host-label.ts`) says so. `desktop-app`,
+"Host on a row under All hosts" and the requirements after it, define when. The goals board and sessions screen also read
 `useHostSelection()` (`hooks/use-host-filter.ts`). `HostCoverage` shows absent
-hosts (rule 80).
+hosts (`desktop-app`, "Hosts that a screen does not show").
 
 ### The event stream
 
@@ -662,10 +663,9 @@ places until it is handled.
 ### The session console
 
 A session's console is drawn by the app, in React, from the daemon's
-trajectory (040), in the layout and the blocks of the terminal console (spec
-008, rules 41 to 57; spec 015, rules 21 to 23c, 25, 89 to 109 and 120 to
-127). From top
-to bottom it has the header, the transcript, the strip of subagent links, the
+trajectory (`trajectory`), in the layout and the blocks of the terminal console
+(`sessions-terminals-and-logs`; `desktop-app`, "Layout and blocks of the turn
+console"). From top to bottom it has the header, the transcript, the strip of subagent links, the
 plan line, the input and two status rows, and only the transcript scrolls.
 The daemon folds the events, so write no fold of events here. The session
 view mounts it in the session panel, a task, a goal and a pull request, with
@@ -700,7 +700,8 @@ no switch and no URL parameter. It lives in
 - `live-request.ts` names the live request, the one that takes the answer
   keys: the oldest pending permission, else the oldest open question,
   unless a click made another one live. `trajectory-console.tsx` applies the
-  guards of 008, rule 48 to a click and a key on it. While it is out of
+  guards of "First answer key of a hidden permission"
+  (`sessions-terminals-and-logs`) to a click and a key on it. While it is out of
   view, `status-slot.tsx` shows the waiting row in status row 1, under the
   input: it covers no transcript row and moves none. `REQUEST_OPTIONS` names
   the options of the open requests, and no button of the transcript region
@@ -712,7 +713,7 @@ no switch and no URL parameter. It lives in
   `turn-view.tsx`: a message step id, `<id>:output:<n>`, does not sort by time.
 - `step-detail.tsx` draws a step: its row (`step-row.tsx`), and the detail
   that the row opens in place, by the step's kind, from the detail route
-  (spec 015, rules 100 to 109). It reads a call's detail again at each new
+  (`desktop-app`, "Step detail under its row"). It reads a call's detail again at each new
   `detail_rev`, and with `raw=true` only behind `Raw`. `content-blocks.tsx`
   draws the content blocks that are not text. A subagent's row opens its tab
   through `lane-context.ts`. `status-slot.tsx` and `find-slot.tsx` are the
@@ -724,7 +725,7 @@ no switch and no URL parameter. It lives in
   hidden tab stays drawn and lets its box go, and puts its place back when
   it shows.
   The route answers `?subagent=<id>` with the main turn's header around the
-  lane's steps (040): `laneTurn` gives each turn the lane and drops the main
+  lane's steps (`trajectory`): `laneTurn` gives each turn the lane and drops the main
   header's prompt, answer, attention and notices. Write a lane fixture in that
   envelope, with the main lane in its header.
   `Jump to latest` does not show while its corner lies over an option of
@@ -734,13 +735,15 @@ no switch and no URL parameter. It lives in
   answers no option and opens no head row.
 - `step-row.tsx` draws a step row and the group row of consecutive read and
   search calls. `step-groups.ts` holds the group rule, which the terminal
-  console shares (008, rule 59), and `step-icons.tsx` the state and kind
-  icons. A state takes the board's icon and colour (spec 015, rule 112).
+  console shares (`sessions-terminals-and-logs`, "Group of read and search
+  steps"), and `step-icons.tsx` the state and kind
+  icons. A state takes the board's icon and colour
+  (`desktop-app`, "Icon and colour of a step state").
 - `plan.tsx` draws a plan line and its checklist, and `notices.tsx` the
   warning and compaction lines and the mark of an answered permission.
 - `trajectory-console.tsx` holds the pane: the stream, the regions, the tabs,
   the live request, the keys and the composer. `transcript-scroll.ts` moves
-  the transcript (spec 015, rules 96 to 96j and 99h). It is the only code
+  the transcript (`desktop-app`, "One writer of the transcript scroll offset"). It is the only code
   that writes the offset of a transcript box and the only owner of the
   follow state; call its operations, never the box's `scrollTop`: `follow`
   with its cause, `hold` the head of a block that opens or closes, `reveal`
@@ -775,7 +778,8 @@ no switch and no URL parameter. It lives in
   releases the real mouse on the edge of the box and moves the box between
   the two. A bare write of `scrollTop` in a test is the box's own move.
   `mountDocked` mounts the console in the real height chain of the session
-  panel. A green browser test is not proof of the Tauri window (rule 11):
+  panel. A green browser test is not proof of the Tauri window
+  (`desktop-app`, "Primary surface of the app"):
   check a scroll change there too.
 - `row-folds.ts` keeps the open groups, step details and folded questions in
   the view state, so a row that moves between lists, or a pane mounted again,
@@ -824,8 +828,8 @@ zone it gives the keys back to the input. ⌘Escape moves the
 keyboard to the panel's Close button or the modal's Collapse button. Ctrl-O
 has no handler in the browser and desktop console.
 
-The console has the terminal's keys in the form a browser gives them (spec
-015, rules 120 to 127). The pane claims them on its own element, so the
+The console has the terminal's keys in the form a browser gives them
+(`desktop-app`, "Two key zones of the console"). The pane claims them on its own element, so the
 shell's chords never hear them:
 
 - `console-keys.ts` lists every key by zone, and `keys-overlay.tsx` draws the
@@ -890,7 +894,7 @@ The pane defaults to an overlay. Explicit pinning reserves its width through
 `InspectorLayoutContext` in the shell without moving or remounting its content.
 Pinned mode removes the scrim and Tab trap; nested dialogs remain modal.
 
-Keep these pin rules (spec 015, "Behavior"). Each test path is under `src/`.
+Keep these pin rules (`desktop-app`). Each test path is under `src/`.
 
 - Keep the pin in the shell, in `InspectorLayoutContext`. Store it with
   `useInspectorPin` (`components/inspector-prefs.ts`). Clear it from the Unpin
@@ -933,7 +937,7 @@ Keep these pin rules (spec 015, "Behavior"). Each test path is under `src/`.
 The pane floats over the screen at the window's right edge by default, so `<main>` keeps
 its full width and layout behind it; the shell mounts `DetailPanels` outside
 its row, and a scrim's click closes it the same as the close button does. See
-spec 015 ("Behavior") for the exact width range, defaults and motion a change
+`desktop-app` for the exact width range, defaults and motion a change
 here must keep. `PanelSheet` owns close decisions and focus return, over
 `ui/docked-pane.tsx`, and opens a panel on its own first control, never on
 Pin, Expand or Close (`[data-pane-control]`). `PanelHeader` draws those three at
@@ -1021,7 +1025,7 @@ rows in `SHORTCUT_HELP` come from `NEW_KIND_SHORTCUTS`.
 
 Never write a filled value of the New dialog into its edits. A value that is
 derived stays valid when a list, the host or the kind changes, and an untouched
-dialog closes with no question (spec 015, rule 148).
+dialog closes with no question (`desktop-app`, "Edits through a change of kind").
 
 The palette (`src/features/command-palette/`) leads with **Needs attention** —
 the attention list's own rows (`features/goals/attention.ts`), which decide
@@ -1073,9 +1077,9 @@ render or a remount. A diff keeps its line tints and is not parsed.
 
 ### UI components
 
-Build each header and each facts block from the shared parts (spec 015, rules 149
-and 151). Each path is under
-`src/components/`.
+Build each header and each facts block from the shared parts (`desktop-app`, "One
+layout and action model for each header" and "One design of the facts blocks").
+Each path is under `src/components/`.
 
 | Part | Use |
 | --- | --- |
@@ -1085,7 +1089,7 @@ and 151). Each path is under
 | `OverlayHeader` (`ui/overlay-header.tsx`) | The header of each sheet and each dialog, with its Close. Put a control of the header in `actions`. `DialogContent` and `SheetContent` draw no Close. |
 | `EditorActions` (`editor-actions.tsx`) | Save, Discard and the overflow menu of a document editor, in the screen header. |
 | `HEADER_TITLE` (`title-style.ts`) | The style of a screen, pane, sheet or dialog title. The parts above set it. |
-| `FactList`, `Fact` (`fact-list.tsx`) | The facts block of a panel or a sheet (spec 015, rule 151). It has one design: pass no class, size or column count. Leave out a fact with no value, and draw no dash; a zero is a value. Set `wide` on a path, a branch, a key or a list, and pass each free text as `text`: over 40 characters it takes the full width. Draw an identifier and a path with `CopyableId`, a branch with `BranchValue` and a commit with `CommitValue` (`git-value.tsx`), a pull request with `PrLink`, a model with `ModelPin`, and give another link `FACT_LINK`. |
+| `FactList`, `Fact` (`fact-list.tsx`) | The facts block of a panel or a sheet (`desktop-app`, "One design of the facts blocks"). It has one design: pass no class, size or column count. Leave out a fact with no value, and draw no dash; a zero is a value. Set `wide` on a path, a branch, a key or a list, and pass each free text as `text`: over 40 characters it takes the full width. Draw an identifier and a path with `CopyableId`, a branch with `BranchValue` and a commit with `CommitValue` (`git-value.tsx`), a pull request with `PrLink`, a model with `ModelPin`, and give another link `FACT_LINK`. |
 | `SectionTitle` (`section-title.tsx`) | Each `h2` to `h4` inside a screen, a pane or a dialog. A bare heading fails `section-title.test.ts`. |
 
 In a test, open an overflow menu with `headerMenuItem` (`src/test/header-menu.ts`).
@@ -1172,7 +1176,8 @@ dashboard/
                          `dynamicImportPluginLoader`
     calendar-periods.ts   wraps the Prometheus query: a query marked
                          `calendarPeriods` asks one window for each local
-                         hour, six hours or day (036, rule 17)
+                         hour, six hours or day (`dashboards`, "Bar of each
+                         calendar period")
     test/setup.ts          its own daemon-fetch stub, parallel to `ui/`'s
   patches/                `patch-package` fix for a packaging bug (below)
   scripts/                its own copies of `check-unused.mjs` and
@@ -1246,7 +1251,7 @@ panel kind (stat, gauge, pie, bar, table, time series) formats its numbers
 through — stringifies a `NaN` query result as the literal `"NaN"`, straight
 off `Intl.NumberFormat`. Every panel's number, including one a user wrote
 their own dashboard's query to produce, must show Perses's own "No data"
-state instead (036). The components patch makes `formatValue` answer `"No data"`
+state instead (`dashboards`). The components patch makes `formatValue` answer `"No data"`
 for a `NaN` value before it reaches a unit formatter, so this holds for
 every dashboard the app opens, not only the shipped one.
 `src/format-value.test.ts` proves it through a deep import
@@ -1299,4 +1304,4 @@ Include audits, lint, unused checks, Rust builds, and Tauri formatting and compi
 Other branch pushes retain scoped checks. Only those pushes omit the slow test suites.
 Require GitHub CI on the current PR head before GitHub squash merges.
 
-Loading convention: follow spec 015, rule 113; show a Skeleton until remote data resolves, never a local default.
+Loading convention: follow `desktop-app`, "Skeleton until remote data resolves"; show a Skeleton until remote data resolves, never a local default.

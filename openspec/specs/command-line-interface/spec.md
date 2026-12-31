@@ -18,9 +18,8 @@ In scope:
 
 Out of scope:
 
-- the daemon endpoints behind the commands
-  ([[http-api-event-stream-and-usage]])
-- the MCP server that the same binary also serves ([[mcp-tool-surface]])
+- the daemon endpoints behind the commands (`http-api-event-stream-and-usage`)
+- the MCP server that the same binary also serves (`mcp-tool-surface`)
 
 Known gaps:
 
@@ -45,8 +44,8 @@ hidden command that the agents use, `mcp serve`. The entities and commands are:
 
 ```
 version, doctor, completions, daemon, agent, models, query, skill,
-workflow ([[workflows]]), pr ([[pull-requests]]), repo,
-forge ([[webhooks-and-tunnel]]), issue ([[issues-and-goals]]), permissions,
+workflow (workflows), pr (pull-requests), repo,
+forge (webhooks-and-tunnel), issue (issues-and-goals), permissions,
 goal, task, session, events, attention, attach
 ```
 
@@ -56,7 +55,7 @@ goal, task, session, events, attention, attach
 
 ### Requirement: No agent launch from the tree
 No command SHALL launch an agent or report on behalf of one: the ACP runtime of
-the daemon does both ([[acp-runtime]]).
+the daemon does both (`acp-runtime`).
 
 #### Scenario: A command that needs an agent
 - **WHEN** a command needs an agent
@@ -101,8 +100,9 @@ and fall back to the log file when the daemon does not answer.
 - **THEN** the command reads the log file
 
 ### Requirement: Worker update and maintenance commands
-The explicit worker update and maintenance commands SHALL follow [[hosts#70]],
-[[hosts#71]], [[hosts#72]], [[hosts#73]] and [[hosts#74]].
+The explicit worker update and maintenance commands SHALL follow "Update route",
+"Reuse of setup parts in updates", "Upgrade only in an explicit update",
+"Release after a successful update" and "Update commands" in `hosts`.
 
 #### Scenario: A worker update
 - **WHEN** a user runs a worker update command
@@ -111,7 +111,7 @@ The explicit worker update and maintenance commands SHALL follow [[hosts#70]],
 ### Requirement: Forge tunnel command
 `ariadne forge tunnel [on|off]` SHALL show the webhook tunnel or switch it. The
 tunnel, what it carries and what stays registered without it are those of
-[[webhooks-and-tunnel]].
+`webhooks-and-tunnel`.
 
 #### Scenario: No argument
 - **WHEN** a user runs `forge tunnel`
@@ -226,7 +226,7 @@ sent.
 ### Requirement: Agent id as typed
 An agent id SHALL be sent as typed: which agents exist is the registry of the
 daemon, and the daemon refuses one that it does not hold
-([[models-effort-and-pins]]).
+(`models-effort-and-pins`).
 
 #### Scenario: An unknown agent id
 - **WHEN** a user names an agent that the CLI does not know
@@ -264,8 +264,8 @@ on a model again or stop them.
 - **THEN** no agent can be staffed on it
 
 ### Requirement: Rank of a model
-`ariadne models rank` SHALL set or clear the rank of a model that the user gives,
-the own rank of the staffing ladder ([[models-effort-and-pins]]).
+`ariadne models rank` SHALL set or clear the rank of a model that the user
+gives, the own rank of the staffing ladder (`models-effort-and-pins`).
 
 #### Scenario: A rank
 - **WHEN** a user sets a rank
@@ -300,9 +300,9 @@ Every judgement about the work of a goal SHALL be possible from the CLI too.
 - **THEN** each judgement about its work has a command
 
 ### Requirement: Workflow of a new goal
-`goal create --workflow <name>` SHALL set the workflow that the tasks of the goal run
-through. It is fixed once the goal is created, and it is the default of the first
-repository where it is not given ([[workflows]]).
+`goal create --workflow <name>` SHALL set the workflow that the tasks of the
+goal run through. It is fixed once the goal is created, and it is the default of
+the first repository where it is not given (`workflows`).
 
 #### Scenario: A goal with no workflow flag
 - **WHEN** a user creates a goal with no `--workflow`
@@ -330,7 +330,7 @@ with every task under it, behind the usual confirmation.
 
 ### Requirement: No task messages command
 `task messages` SHALL NOT exist: it is gone with the agent messages
-([[posts-to-a-session]]).
+(`posts-to-a-session`).
 
 #### Scenario: The removed command
 - **WHEN** a user runs `task messages`
@@ -388,8 +388,8 @@ goes on in the same direction.
 - **THEN** it asks for the newest page and prints it oldest first
 
 ### Requirement: Narrowing of the events snapshot
-`--goal`, like `--task` and `--session`, SHALL narrow that snapshot at the daemon
-([[http-api-event-stream-and-usage]]).
+`--goal`, like `--task` and `--session`, SHALL narrow that snapshot at the
+daemon (`http-api-event-stream-and-usage`).
 
 #### Scenario: One goal
 - **WHEN** a user gives `--goal`
@@ -507,9 +507,9 @@ file of that shell.
 - **THEN** the startup file of the shell has the registration
 
 ### Requirement: Doctor on a daemon that does not start
-`ariadne doctor` SHALL answer why the daemon will not start, including a database
-written by a release whose migrations this one no longer ships. It names that
-database with the file to delete ([[install-service-and-release]]).
+`ariadne doctor` SHALL answer why the daemon will not start, including a
+database written by a release whose migrations this one no longer ships. It
+names that database with the file to delete (`install-service-and-release`).
 
 #### Scenario: A database from before the squash
 - **WHEN** the database is from before the squashed schema
@@ -525,7 +525,7 @@ is what decides.
 
 ### Requirement: Old git warning
 Git below 2.42 has no `worktree add --orphan` and so cannot start a task in a
-repository with no commits ([[repositories-branches-and-worktrees]]). `doctor`
+repository with no commits (`repositories-branches-and-worktrees`). `doctor`
 SHALL warn, naming that one case, on this PATH and on that of the daemon alike.
 
 #### Scenario: A git below the floor
@@ -558,8 +558,8 @@ whole document.
 
 ### Requirement: Doctor report of agents
 `doctor` SHALL report every installed and configured agent from the cached probe
-of the daemon, and each agent that is pinned and not installed
-([[agent-install#49]]).
+of the daemon, and each agent that is pinned and not installed (`agent-install`,
+"Doctor on pinned agents").
 
 #### Scenario: Every registry agent
 - **WHEN** a user runs `doctor`
@@ -712,8 +712,8 @@ The default output of `attention` SHALL keep its detailed section.
 - **THEN** it prints the detailed section
 
 ### Requirement: Items of attention
-The items of `attention` SHALL be those of [[needs-attention]], with no local goal,
-task or session fallback rows.
+The items of `attention` SHALL be those of `needs-attention`, with no local
+goal, task or session fallback rows.
 
 #### Scenario: An incomplete read in JSON
 - **WHEN** a read is incomplete and the format is JSON
@@ -866,7 +866,7 @@ configured agent is launched with, keyed by its registry id.
 
 ### Requirement: Install, upgrade and uninstall of agents
 `ariadne agent install|upgrade|uninstall` SHALL change what is installed
-([[agent-install#46]], [[agent-install#47]]).
+(`agent-install`, "Install command", "Columns of agent ls").
 
 #### Scenario: An install
 - **WHEN** a user installs an agent
@@ -937,7 +937,7 @@ The `seat` column of `session ls` SHALL read the task behind each row.
 
 ### Requirement: Filters and pages of the session list
 The filters and the paging of `session ls` SHALL follow
-[[http-api-event-stream-and-usage]].
+`http-api-event-stream-and-usage`.
 
 #### Scenario: Every flag
 - **WHEN** a user gives each session flag
@@ -1014,7 +1014,8 @@ A whole ID SHALL go to the daemon with no list read.
 - **THEN** the CLI reads no list
 
 ### Requirement: Far session id
-For a session, `far~TASK~SESSION` ([[hosts#105]]) SHALL also be a whole ID.
+For a session, `far~TASK~SESSION` (`hosts`, "Far session IDs") SHALL also be a
+whole ID.
 
 #### Scenario: A far session id
 - **WHEN** a user gives a far session ID
@@ -1032,16 +1033,15 @@ On a terminal, attach SHALL open the full-screen console with no flag, as these
 rules define it:
 
 ```
-[[sessions-terminals-and-logs#39]], [[sessions-terminals-and-logs#40]],
-[[sessions-terminals-and-logs#41]], [[sessions-terminals-and-logs#42]],
-[[sessions-terminals-and-logs#43]], [[sessions-terminals-and-logs#44]],
-[[sessions-terminals-and-logs#45]], [[sessions-terminals-and-logs#46]],
-[[sessions-terminals-and-logs#47]], [[sessions-terminals-and-logs#48]],
-[[sessions-terminals-and-logs#49]], [[sessions-terminals-and-logs#50]],
-[[sessions-terminals-and-logs#51]], [[sessions-terminals-and-logs#52]],
-[[sessions-terminals-and-logs#53]], [[sessions-terminals-and-logs#54]],
-[[sessions-terminals-and-logs#55]], [[sessions-terminals-and-logs#56]],
-[[sessions-terminals-and-logs#57]], [[sessions-terminals-and-logs#58]]
+sessions-terminals-and-logs, "Terminal modes of the console", "Stream of the
+  console", "Start time on a turn divider", "Content of a run handle", "Two
+  zones of the screen", "Enter in the input zone", "Cursor keys of the
+  transcript", "Wheel scroll of the transcript", "Redraw at a resize",
+  "Permission picker under its call", "Content of the input zone", "Printed
+  format on leaving", "Detail of an open call step", "Raw view of a call",
+  "Strip of subagent links", "Plan line above the input", "Notice rows of a
+  turn", "Permission mark on a call row", "Two status rows", "Line of a block
+  with no text"
 ```
 
 #### Scenario: A terminal on both ends
@@ -1049,10 +1049,10 @@ rules define it:
 - **THEN** the full-screen console opens
 
 ### Requirement: Line protocol when redirected
-With stdin or stdout redirected, attach SHALL be the plain line protocol over the
-trajectory stream ([[trajectory#45]]): one `kind · summary` line for each finished
-item, the numbered options of a permission that waits, and one prompt for each
-line read.
+With stdin or stdout redirected, attach SHALL be the plain line protocol over
+the trajectory stream (`trajectory`, "Frames of the trajectory stream"): one
+`kind · summary` line for each finished item, the numbered options of a
+permission that waits, and one prompt for each line read.
 
 #### Scenario: A piped console
 - **WHEN** the console is piped
@@ -1121,8 +1121,8 @@ never be ended this way.
 
 ### Requirement: Typed turns in the logs
 `session logs` and `task logs` SHALL print the typed turns of the trajectory
-routes ([[trajectory#41]], [[trajectory#42]], [[trajectory#43]],
-[[trajectory#44]]), with local times.
+routes (`trajectory`, "Snapshot route", "Page of older turns", "Subagent query
+of the trajectory", "Page of a turn's steps"), with local times.
 
 #### Scenario: A log
 - **WHEN** a user reads a log
@@ -1417,7 +1417,7 @@ row, behind the usual confirmation.
 
 ### Requirement: AI permission commands
 `ariadne permissions ai` SHALL manage the AI permission model behind the `ai`
-permission mode ([[the-ai-permission-mode]]).
+permission mode (`the-ai-permission-mode`).
 
 #### Scenario: Every verb
 - **WHEN** each `permissions ai` verb is parsed
@@ -1525,7 +1525,7 @@ An `ai_disabled` refusal, on `permissions` and on
 
 ### Requirement: Local writes of AI permission settings
 `enable`, `disable` and `set` SHALL be written on `local`, which syncs them to
-every host ([[hosts#28]]).
+every host (`hosts`, "AI permission settings push").
 
 #### Scenario: A set on a named host
 - **WHEN** a user runs `set` on a named host
@@ -1593,8 +1593,8 @@ and a warning with the reason for `unavailable`.
 - **THEN** the report does not fail
 
 ### Requirement: Model that doctor judges
-`doctor` SHALL judge the model in use ([[the-ai-permission-mode#4]]), and say when
-that is the default.
+`doctor` SHALL judge the model in use (`the-ai-permission-mode`, "Own selection
+in use", "Default decision model in use"), and say when that is the default.
 
 #### Scenario: The default model
 - **WHEN** the model in use is the default
@@ -1684,9 +1684,9 @@ tool call included.
 - **THEN** it has the new fields and the raw input
 
 ### Requirement: Scope command of a learned permission
-`scope <id> <all|repository>` SHALL send the chosen scope to
-`PUT /v1/permissions/learned/{id}`
-([[http-api-event-stream-and-usage#26]]) and print the updated row.
+`scope <id> <all|repository>` SHALL send the chosen scope to `PUT
+/v1/permissions/learned/{id}` (`http-api-event-stream-and-usage`, "Scope write
+of a learned permission") and print the updated row.
 
 #### Scenario: A widened row
 - **WHEN** a user gives the scope `all`
@@ -1732,8 +1732,8 @@ Every verb of `permissions learned` SHALL support JSON.
 ### Requirement: Query command
 `ariadne query EXPR [--at RFC3339|SPAN | --since RFC3339|SPAN [--step SPAN]]`
 SHALL evaluate a PromQL expression through the Prometheus API of the daemon
-([[telemetry-query-apis#18]], [[telemetry-query-apis#19]],
-[[telemetry-query-apis#20]]).
+(`telemetry-query-apis`, "Instant query of the command", "Table of a query
+result", "Removal of the stats command").
 
 #### Scenario: Instant and range flags
 - **WHEN** a user gives `--at`, or `--since` with `--step`
@@ -1759,7 +1759,7 @@ answer of the daemon whole.
 - **THEN** it does not parse
 
 ### Requirement: Workflow catalog commands
-`ariadne workflow` SHALL manage the workflow catalog ([[workflows]]) the way
+`ariadne workflow` SHALL manage the workflow catalog (`workflows`) the way
 `ariadne skill` manages skills.
 
 #### Scenario: Every verb
@@ -1860,8 +1860,8 @@ against `GET /v1/workflows`.
 - **THEN** the names come from the daemon
 
 ### Requirement: No landing flag
-There SHALL be no `--landing`: the own gates of a workflow decide how a task ends
-([[workflows]]).
+There SHALL be no `--landing`: the own gates of a workflow decide how a task
+ends (`workflows`).
 
 #### Scenario: A landing flag
 - **WHEN** a user gives `--landing`
@@ -1978,9 +1978,9 @@ beside the from and to statuses.
 - **THEN** the task runs again
 
 ### Requirement: Task diff
-`task diff` SHALL show the diff of the task branch against its base, or the diff of
-the request that a review or babysit task works on
-([[http-api-event-stream-and-usage]]).
+`task diff` SHALL show the diff of the task branch against its base, or the diff
+of the request that a review or babysit task works on
+(`http-api-event-stream-and-usage`).
 
 #### Scenario: A task branch
 - **WHEN** a user runs `task diff`
@@ -2003,9 +2003,9 @@ status, with failed and stalled task counts.
 - **THEN** its counts match its lane, with failed and stalled marks
 
 ### Requirement: Goal inspection
-`goal inspect` SHALL show the lane task summary, the workflow of the goal and, on
-one line for each column, its capability band, every rank that it lists
-([[workflows]]), and its gate.
+`goal inspect` SHALL show the lane task summary, the workflow of the goal and,
+on one line for each column, its capability band, every rank that it lists
+(`workflows`), and its gate.
 
 #### Scenario: A goal with a long value
 - **WHEN** a value wraps
@@ -2044,8 +2044,8 @@ is.
 - **THEN** the list has every column session
 
 ### Requirement: Six statuses of a filter
-A status filter SHALL take the six statuses of
-[[goal-and-task-lifecycle]] and no other word.
+A status filter SHALL take the six statuses of `goal-and-task-lifecycle` and no
+other word.
 
 #### Scenario: Another word
 - **WHEN** a status filter gets a word that is no status
@@ -2054,7 +2054,7 @@ A status filter SHALL take the six statuses of
 ### Requirement: Review of a request
 `pr review <repo> <number> --model AGENT:MODEL [--effort E] [--skill S]...
 [--attach]` SHALL ask Ariadne to review a request of your own
-([[reviewing-a-request]]).
+(`reviewing-a-request`).
 
 #### Scenario: An ask
 - **WHEN** a user asks for a review with a pin
@@ -2109,7 +2109,7 @@ DTO with `--format json`.
 
 ### Requirement: Review again
 `pr review <repo> <number> --again` SHALL post an empty body to the round route
-([[reviewing-a-request#8]]).
+(`reviewing-a-request`, "Answer of the round route").
 
 #### Scenario: Another round
 - **WHEN** a user gives `--again`
@@ -2168,7 +2168,7 @@ address: it SHALL be refused, and the refusal names `--endpoint`.
 
 ### Requirement: Host registry of the CLI
 The CLI SHALL read the host registry from `GET /v1/hosts` on the local daemon
-([[hosts#4]]).
+(`hosts`, "Host list route").
 
 #### Scenario: A named host
 - **WHEN** a command names a host
@@ -2269,14 +2269,14 @@ local only
 - **THEN** it is a read, and a tunnel switch is a synced setting
 
 ### Requirement: Synced settings that are local only
-These commands SHALL be local only, and `local` writes them and syncs them to every
-host ([[hosts#126]]):
+These commands SHALL be local only, and `local` writes them and syncs them to
+every host (`hosts`, "Refused synced-setting commands on a host"):
 
 ```
 forge tunnel on|off, models rank|enable|disable, dashboard set|rm|reset,
-agent install|upgrade|uninstall ([[agent-install#48]]),
+agent install|upgrade|uninstall (agent-install, "Local-only agent commands"),
 ai-gateway add|edit|rm, ai-gateway coding ls|add|rm,
-ai-gateway default GATEWAY MODEL, ai-gateway default --clear ([[ai-gateways]])
+ai-gateway default GATEWAY MODEL, ai-gateway default --clear (ai-gateways)
 ```
 
 #### Scenario: The default decision model
@@ -2648,8 +2648,9 @@ The local-only commands of this error SHALL be these:
 
 ```
 the skill, workflow and permissions writes of synced settings
-  ([[hosts#22]], [[hosts#23]], [[hosts#24]], [[hosts#25]],
-  [[hosts#26]], [[hosts#27]], [[hosts#28]])
+  (hosts, "Fields of the sync state", "Push on ready", "Push of local events",
+  "Failed push", "Forge repository match", "Learned permission push", "AI
+  permission settings push")
 host ls, which reads the registry of the local daemon
 daemon start, stop and restart
 completions install
@@ -2716,8 +2717,8 @@ the daemon of `--home` or `--endpoint`.
 - **THEN** the flag is no error
 
 ### Requirement: Query through the local daemon
-The local daemon serves a query of a host under `/v1/hosts/{host}` ([[hosts#20]]),
-so the CLI SHALL NOT fan it out.
+The local daemon serves a query of a host under `/v1/hosts/{host}` (`hosts`,
+"Query command on a host"), so the CLI SHALL NOT fan it out.
 
 #### Scenario: The route of a host
 - **WHEN** a query names a host
@@ -2962,7 +2963,7 @@ The global `--endpoint` before the subcommand SHALL still select the daemon.
 - **THEN** it is refused
 
 ### Requirement: Icon names of a host
-The daemon SHALL validate icon names ([[hosts#56]]).
+The daemon SHALL validate icon names (`hosts`, "Form of an icon name").
 
 #### Scenario: An unknown icon
 - **WHEN** a user gives an unknown icon name
@@ -3042,8 +3043,8 @@ A task with `host_unreachable` true SHALL show its host followed by
 - **THEN** the cell is marked
 
 ### Requirement: Task with no host yet
-A task with `host_pending` ([[hosts#133]]) SHALL show `not chosen` in the `HOST`
-column and as the host of `task inspect`.
+A task with `host_pending` (`hosts`, "Host pending flag") SHALL show `not
+chosen` in the `HOST` column and as the host of `task inspect`.
 
 #### Scenario: A pending task
 - **WHEN** the host is not chosen
@@ -3051,8 +3052,8 @@ column and as the host of `task inspect`.
 
 ### Requirement: All pages of the task list
 A command that needs all tasks SHALL read every page of `GET /v1/tasks`
-([[http-api-event-stream-and-usage]]) and put them oldest first: `task ls`,
-`task inspect` and each other command that takes an id prefix, the task counts of
+(`http-api-event-stream-and-usage`) and put them oldest first: `task ls`, `task
+inspect` and each other command that takes an id prefix, the task counts of
 `goal ls` and `goal inspect`, and the completion of a task id.
 
 #### Scenario: Two pages
@@ -3068,7 +3069,7 @@ No output SHALL say that the task list has pages, and no task is cut from it.
 
 ### Requirement: JSON of the task list
 `task ls --format json` SHALL print the short rows of the list
-([[http-api-event-stream-and-usage]]).
+(`http-api-event-stream-and-usage`).
 
 #### Scenario: A JSON list
 - **WHEN** a user lists tasks in JSON
@@ -3302,9 +3303,9 @@ the usage block, and the cost on each breakdown line.
 - **THEN** it shows the cost of the total and of each part
 
 ### Requirement: Spelling of a cost
-The CLI SHALL spell a cost as the desktop does ([[desktop-app#31a]]): `$1.42`,
-`<$0.01` below one cent, the units of the token counts from $1000, and `>$999T`
-past `$999T`.
+The CLI SHALL spell a cost as the desktop does (`desktop-app`, "Spelling of a
+cost"): `$1.42`, `<$0.01` below one cent, the units of the token counts from
+$1000, and `>$999T` past `$999T`.
 
 #### Scenario: Each range
 - **WHEN** costs of each range print
@@ -3327,8 +3328,7 @@ An empty cost SHALL print nothing: no line and no zero.
 
 ### Requirement: Cost fields in JSON
 The JSON output SHALL carry `cache_write_input_tokens`, `cost_usd` and
-`cost_estimated` in each `usage` object
-([[http-api-event-stream-and-usage]]).
+`cost_estimated` in each `usage` object (`http-api-event-stream-and-usage`).
 
 #### Scenario: Each command
 - **WHEN** a command prints usage in JSON
@@ -3343,7 +3343,7 @@ The JSON output SHALL carry `cache_write_input_tokens`, `cost_usd` and
 
 ### Requirement: Title from the description
 The daemon SHALL name work with no title from its description
-([[goal-and-task-lifecycle#27]]).
+(`goal-and-task-lifecycle`, "Title from an empty description").
 
 #### Scenario: An untitled task
 - **WHEN** a create has no title

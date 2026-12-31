@@ -1,7 +1,10 @@
 # .github/AGENTS.md
 
 Conventions for changing CI and the release automation. Commit-message and
-history rules live in the root [`AGENTS.md`](../AGENTS.md).
+history rules live in the root [`AGENTS.md`](../AGENTS.md). The required behavior of a
+release is in the
+[`install-service-and-release`](../openspec/specs/install-service-and-release/spec.md)
+capability.
 
 ## The workflows
 

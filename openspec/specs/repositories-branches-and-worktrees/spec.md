@@ -16,10 +16,10 @@ In scope:
 
 Out of scope:
 
-- how a task ends in it ([[workflows]])
+- how a task ends in it (`workflows`)
 - what an agent is briefed with in its worktree
-  ([[prompts-and-simplified-technical-english]])
-- the forge its remote is on and the integration with it ([[forge-integration]])
+  (`prompts-and-simplified-technical-english`)
+- the forge its remote is on and the integration with it (`forge-integration`)
 
 ## Requirements
 
@@ -59,7 +59,7 @@ The default workflow of a repository registered without one SHALL be
 
 ### Requirement: Workflow of a goal with none named
 A goal that leaves its workflow out SHALL take the default of its first
-repository ([[workflows]]).
+repository (`workflows`).
 
 #### Scenario: A goal with no workflow
 - **WHEN** a goal is created with no workflow
@@ -154,7 +154,7 @@ Branch names SHALL carry no `ariadne/` prefix.
 - **THEN** its name has no `ariadne/` prefix
 
 ### Requirement: One branch for every column
-Every column of a task SHALL work on the task's one branch ([[workflows]]).
+Every column of a task SHALL work on the task's one branch (`workflows`).
 
 #### Scenario: Several columns
 - **GIVEN** a task with several columns
@@ -175,9 +175,9 @@ task branch.
 - **THEN** each step succeeds
 
 ### Requirement: Columns in the task worktree
-Every column's agent SHALL work in the task worktree in turn ([[workflows]]):
-the develop column commits there, the review column reads and runs the suite
-there, and the merge column lands from there.
+Every column's agent SHALL work in the task worktree in turn (`workflows`): the
+develop column commits there, the review column reads and runs the suite there,
+and the merge column lands from there.
 
 #### Scenario: The turns of the columns
 - **WHEN** a task walks its columns
@@ -212,8 +212,8 @@ first parent either.
 - **THEN** it is read against the empty tree
 
 ### Requirement: Git version for an orphan branch
-Cutting an orphan branch SHALL need git 2.42, which is the floor that
-`ariadne doctor` warns below ([[command-line-interface#17]]).
+Cutting an orphan branch SHALL need git 2.42, which is the floor that `ariadne
+doctor` warns below (`command-line-interface`, "Old git warning").
 
 #### Scenario: An older git
 - **GIVEN** git older than 2.42
@@ -222,7 +222,7 @@ Cutting an orphan branch SHALL need git 2.42, which is the floor that
 
 ### Requirement: Base of a linked goal branch
 A linked goal SHALL branch from the fetched remote base
-([[goal-and-task-lifecycle#16]]).
+(`goal-and-task-lifecycle`, "Base of a linked task branch").
 
 #### Scenario: A linked task
 - **WHEN** a task of a linked goal starts
@@ -249,9 +249,10 @@ expose a half-written `commondir` entry to another worktree operation.
 - **THEN** no operation sees a half-written entry
 
 ### Requirement: Branch of a task on upstream branches
-A task that starts on its upstream branches ([[goal-and-task-lifecycle#10]])
-SHALL have its branch cut from the repository base, with each unfinished
-upstream task branch then merged into it, in the task's worktree.
+A task that starts on its upstream branches (`goal-and-task-lifecycle`, "Branch
+of a stacked task") SHALL have its branch cut from the repository base, with
+each unfinished upstream task branch then merged into it, in the task's
+worktree.
 
 #### Scenario: An upstream in review
 - **GIVEN** a task that starts on the branch of an unfinished upstream that
@@ -261,7 +262,7 @@ upstream task branch then merged into it, in the task's worktree.
 
 ### Requirement: Base merge before the request
 Before the request of a task on upstream branches opens, the daemon SHALL merge
-the base branch into it ([[workflows#10]]).
+the base branch into it (`workflows`, "Base merge after the dependencies").
 
 #### Scenario: The request column
 - **GIVEN** a task on upstream branches whose upstreams finished
@@ -294,8 +295,8 @@ conflicts, so a later start cuts it again.
 - **THEN** no branch is left behind
 
 ### Requirement: Worktree of a review session
-A review session on a pull request ([[reviewing-a-request]]) SHALL get a
-detached, read-only worktree pinned at the request's head.
+A review session on a pull request (`reviewing-a-request`) SHALL get a detached,
+read-only worktree pinned at the request's head.
 
 #### Scenario: A review session
 - **WHEN** a review session starts on a pull request
@@ -483,7 +484,7 @@ wake the watch.
 ### Requirement: Permission mode of a repository
 The permission mode, `auto`, `ask`, `learn` or `ai`, SHALL say how every ACP
 session that works in the repository answers its permission requests
-([[acp-runtime]]).
+(`acp-runtime`).
 
 #### Scenario: An unknown mode
 - **WHEN** a repository is given a mode that the daemon does not know
@@ -526,7 +527,7 @@ configuration.
 
 ### Requirement: AI mode with the model off
 `ai` SHALL be refused while the AI permission model is off, on registration and
-on an edit alike, with 409 `ai_disabled` ([[the-ai-permission-mode]]): the mode
+on an edit alike, with 409 `ai_disabled` (`the-ai-permission-mode`): the mode
 asks the model, and a model that is off answers nothing.
 
 #### Scenario: The model off

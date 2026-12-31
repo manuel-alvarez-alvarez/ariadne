@@ -14,9 +14,9 @@ author/reviewer/landing pipeline.
 In scope:
 
 - the syntax of the workflow document
-- the catalog rules that it follows ([[skills-and-staffed-agents#5]],
-  [[skills-and-staffed-agents#6]], [[skills-and-staffed-agents#7]],
-  [[skills-and-staffed-agents#8]], [[skills-and-staffed-agents#9]])
+- the catalog rules that it follows (`skills-and-staffed-agents`, "Home of a
+  shipped document", "Seeding by name", "Built-in that the catalog no longer
+  holds", "Reset of a shipped skill", "Delete of a skill in use")
 - the `merge` skill
 - the daemon routes over the catalog
 - goal snapshots, column staffing, step moves and their gates
@@ -27,11 +27,11 @@ In scope:
 Out of scope:
 
 - the transition table that the step moves sit inside
-  ([[goal-and-task-lifecycle]])
-- the orchestrator that writes and staffs the tasks ([[planning-a-goal]])
-- the channel that the agents talk on ([[posts-to-a-session]])
-- what the forge holds of a request ([[pull-requests]])
-- the CLI ([[command-line-interface]]) and the desktop ([[desktop-app]])
+  (`goal-and-task-lifecycle`)
+- the orchestrator that writes and staffs the tasks (`planning-a-goal`)
+- the channel that the agents talk on (`posts-to-a-session`)
+- what the forge holds of a request (`pull-requests`)
+- the CLI (`command-line-interface`) and the desktop (`desktop-app`)
 
 ## Requirements
 
@@ -263,17 +263,17 @@ steps   each with its id, title, description, skills, capability band
 ### Requirement: Spelling of the request gate
 The document SHALL spell the fourth gate word with a hyphen, `request-merged`,
 like every other kebab-case word in it, and the wire SHALL spell the same gate
-`request_merged`, like every other wire enum ([[models-effort-and-pins]]).
+`request_merged`, like every other wire enum (`models-effort-and-pins`).
 
 #### Scenario: One gate in two places
 - **WHEN** a column has `gate: request-merged`
 - **THEN** the wire gives its gate as `request_merged`
 
 ### Requirement: Storage of a workflow
-A workflow SHALL be stored the way a skill is ([[skills-and-staffed-agents#5]],
-[[skills-and-staffed-agents#6]], [[skills-and-staffed-agents#7]],
-[[skills-and-staffed-agents#8]]): a `NULL` document while it runs on the text
-that Ariadne ships.
+A workflow SHALL be stored the way a skill is (`skills-and-staffed-agents`,
+"Home of a shipped document", "Seeding by name", "Built-in that the catalog no
+longer holds", "Reset of a shipped skill"): a `NULL` document while it runs on
+the text that Ariadne ships.
 
 #### Scenario: A shipped workflow
 - **WHEN** nobody wrote over a shipped workflow
@@ -664,7 +664,7 @@ The merge agent SHALL never force-push any branch or remote, including with
 
 ### Requirement: No skill merges a request
 No skill SHALL merge a request. A human merges it, or GitHub does when
-auto-merge is on ([[pull-requests#17a]]).
+auto-merge is on (`pull-requests`, "Auto-merge request").
 
 #### Scenario: The shipped skills
 - **WHEN** a reader checks the shipped skills
@@ -672,9 +672,10 @@ auto-merge is on ([[pull-requests#17a]]).
 
 ### Requirement: Text rules of the merge skill
 The `merge` skill SHALL obey the STE rules
-([[prompts-and-simplified-technical-english#11]]) and the size caps
-([[prompts-and-simplified-technical-english#13]]) and the tests of the shipped
-skills, the same as every other skill in the catalog.
+(`prompts-and-simplified-technical-english`, "Simplified Technical English of
+shipped texts") and the size caps (`prompts-and-simplified-technical-english`,
+"Size caps of skill documents") and the tests of the shipped skills, the same as
+every other skill in the catalog.
 
 #### Scenario: The shipped skill tests
 - **WHEN** the tests of the shipped skills run
@@ -682,7 +683,7 @@ skills, the same as every other skill in the catalog.
 
 ### Requirement: Workflow routes
 The daemon SHALL expose the catalog at `/v1/workflows`, mirroring the skill
-routes ([[skills-and-staffed-agents]]) and their error codes.
+routes (`skills-and-staffed-agents`) and their error codes.
 
 #### Scenario: A round trip
 - **WHEN** a client uses every route of the catalog that has a skill counterpart
@@ -811,7 +812,7 @@ whole `WorkflowDto` the way a skill event does.
 ### Requirement: Preview of the desktop editor
 The desktop's workflow editor and its New workflow dialog SHALL write a draft
 against the `parse` route for their live preview and their error marks. The UI
-rules for both are in [[desktop-app]], not here.
+rules for both are in `desktop-app`, not here.
 
 #### Scenario: A draft in the editor
 - **WHEN** the user types a draft in the editor or the New workflow dialog
@@ -911,15 +912,17 @@ Empty skills of an agent SHALL inherit the skills of its column.
 
 ### Requirement: Skills that a step agent can load
 A step agent SHALL be able to load `pr-babysit`, and `orchestration`,
-`pr-reviewer` and `explainer` are refused ([[skills-and-staffed-agents#10]]).
+`pr-reviewer` and `explainer` are refused (`skills-and-staffed-agents`, "Refused
+skills of a task agent").
 
 #### Scenario: A refused skill
 - **WHEN** a staffing names `orchestration` for a column agent
 - **THEN** it is refused
 
 ### Requirement: Task of a goal in planning
-A goal in `planning` SHALL take no task ([[planning-a-goal#11]]). A column that
-nobody staffs is a problem of its plan document ([[plan-documents]]).
+A goal in `planning` SHALL take no task (`planning-a-goal`, "No task on a goal
+in planning"). A column that nobody staffs is a problem of its plan document
+(`plan-documents`).
 
 #### Scenario: A create in planning
 - **WHEN** a client creates a task on a goal in `planning`
@@ -1022,7 +1025,7 @@ An entry of `GET /v1/sessions` SHALL carry the same `step`.
 
 ### Requirement: Shared branch and worktree
 All columns SHALL share the branch and worktree of the task
-([[repositories-branches-and-worktrees]]).
+(`repositories-branches-and-worktrees`).
 
 #### Scenario: A walk of the columns
 - **WHEN** a task moves from `develop` to `review`
@@ -1039,7 +1042,7 @@ and `TaskDto.step` is the column it is on.
 
 ### Requirement: Work of the current column
 Only the agent of the current column SHALL receive work or watchdog attention
-([[scheduler-attention-and-watchdogs#5]]).
+(`scheduler-attention-and-watchdogs`, "Agent of the current column").
 
 #### Scenario: A quiet agent of another column
 - **WHEN** only the current column runs
@@ -1119,7 +1122,7 @@ transition (`TransitionDto.from_step`, `to_step`).
 
 ### Requirement: Move that reaches a status
 A move that reaches a status, `finished` or `failed`, SHALL be a transition of
-the table ([[goal-and-task-lifecycle#5]]), by the actor `agent`.
+the table (`goal-and-task-lifecycle`, "Transition table"), by the actor `agent`.
 
 #### Scenario: The last column completes
 - **WHEN** a task finishes by a step call
@@ -1128,7 +1131,8 @@ the table ([[goal-and-task-lifecycle#5]]), by the actor `agent`.
 ### Requirement: Reports of the step calls
 The `reason` of `complete_step` SHALL be the column report, and that of
 `fail_step` the return report, each owned by the description of that tool
-([[mcp-tool-surface#4]]).
+(`mcp-tool-surface`, "Owner of the column report", "Owner of the return
+report").
 
 #### Scenario: The tool descriptions
 - **WHEN** an agent reads the two tools
@@ -1321,7 +1325,8 @@ A nudge of a task SHALL go to the current column alone.
 The transition of each entry SHALL own its delivery mark. The runtime claims the
 mark right before it writes the prompt and releases an unwritten claim, so a
 queued prompt counts only once written and repeated passes queue it once
-([[scheduler-attention-and-watchdogs#6]], [[posts-to-a-session]]).
+(`scheduler-attention-and-watchdogs`, "Delivery mark of a step entry",
+`posts-to-a-session`).
 
 #### Scenario: A failed hand-off
 - **WHEN** the prompt channel is closed at the hand-off
@@ -1359,7 +1364,8 @@ pass that the move wakes, which reads the task afresh.
 
 ### Requirement: Stop rule of the columns
 The stop rule of the agent seat text
-([[prompts-and-simplified-technical-english#5]]) SHALL bind every column alike.
+(`prompts-and-simplified-technical-english`, "Owner of the stop rule") SHALL
+bind every column alike.
 
 #### Scenario: The agent seat text
 - **WHEN** a column agent reads its seat text
@@ -1374,7 +1380,7 @@ No skill SHALL name its own limit on an attempt.
 
 ### Requirement: Failure of a task by a step agent
 Any step agent SHALL be able to fail the task with `fail_task`
-([[goal-and-task-lifecycle#6]]).
+(`goal-and-task-lifecycle`, "Who fails a task").
 
 #### Scenario: A later column
 - **WHEN** the review agent calls `fail_task`
@@ -1393,7 +1399,7 @@ of its agent where one exists on the pin that the agent still has.
 ### Requirement: Retry after a changed pin
 On a retry, an agent whose model or effort an edit moved SHALL get a fresh
 session on the new pin, and the old session stays as history
-([[models-effort-and-pins#11]]).
+(`models-effort-and-pins`, "New session on an edited pin").
 
 #### Scenario: An edit before the retry
 - **WHEN** an edit changes the model of the agent and the task is retried
@@ -1479,7 +1485,8 @@ exit.
 
 ### Requirement: Workflow in the orchestrator briefing
 The orchestrator briefing SHALL name the workflow and one line per column: its
-id, title, skills, capability band and gate ([[planning-a-goal#1]]).
+id, title, skills, capability band and gate (`planning-a-goal`, "Content of the
+orchestrator briefing").
 
 #### Scenario: A briefing
 - **WHEN** an orchestrator is briefed
@@ -1495,7 +1502,7 @@ The briefing line of a column with a `session:` key SHALL end with
 
 ### Requirement: Task tool texts
 The texts of `create_task` and `update_task` SHALL tell the orchestrator the
-same about session columns ([[mcp-tool-surface]]).
+same about session columns (`mcp-tool-surface`).
 
 #### Scenario: The tool texts
 - **WHEN** the orchestrator reads `create_task`
@@ -1575,7 +1582,7 @@ A database on a schema that this release does not ship, the replaced
 author/reviewer/landing pipeline included, SHALL be refused at open with the
 pre-squash message, which names the file to delete. Shipped migrations never
 change, so such a database is recreated rather than edited
-([[install-service-and-release#9]]).
+(`install-service-and-release`, "No edit of a shipped migration").
 
 #### Scenario: An old pipeline database
 - **WHEN** the daemon opens it
@@ -1615,7 +1622,7 @@ reading its news.
 
 ### Requirement: News to the column agent
 The news of the request SHALL go to the agent of the `pr` column
-([[pull-requests]]): its session is the `session_id` of the request DTO, and the
+(`pull-requests`): its session is the `session_id` of the request DTO, and the
 tools of the request accept that session.
 
 #### Scenario: A new comment
@@ -1624,7 +1631,8 @@ tools of the request accept that session.
 
 ### Requirement: Quiet wait on the forge
 The idle agent of a `pr` column whose request is open SHALL wait on the forge
-without a quiet nudge ([[scheduler-attention-and-watchdogs#41]]).
+without a quiet nudge (`scheduler-attention-and-watchdogs`, "Idle agent of an
+open request").
 
 #### Scenario: An idle agent with an open request
 - **WHEN** the agent is quiet
@@ -1632,15 +1640,16 @@ without a quiet nudge ([[scheduler-attention-and-watchdogs#41]]).
 
 ### Requirement: No check on its own
 The session rules of its seat SHALL say never to check the request on its own
-([[prompts-and-simplified-technical-english#5]]).
+(`prompts-and-simplified-technical-english`, "Owner of never polling a
+request").
 
 #### Scenario: The seat text
 - **WHEN** the agent reads its session rules
 - **THEN** they say not to check the request on its own
 
 ### Requirement: Readiness from forge evidence
-The daemon SHALL decide readiness from forge evidence alone
-([[pull-requests#CLI and desktop: 27]]).
+The daemon SHALL decide readiness from forge evidence alone (`pull-requests`,
+"Draft marked ready from evidence").
 
 #### Scenario: A request with passed checks
 - **WHEN** the current forge evidence is read
@@ -1740,7 +1749,7 @@ and no further fix. The supplement of each seat names `escalate_comment` for it.
 
 ### Requirement: Comment on the conversation
 The agent of the `pr` column SHALL answer a comment of the other side on the
-conversation once ([[pull-requests#16]]).
+conversation once (`pull-requests`, "Conversation replies of the column agent").
 
 #### Scenario: A conversation comment
 - **WHEN** the other side writes on the conversation
@@ -1785,9 +1794,9 @@ reason.
 
 ### Requirement: List of failed checks
 The agent of the `pr` column SHALL work from the one list of failed checks that
-the news carries at the final rollup ([[pull-requests#12]]), reproduce each at
-the head, and fix every failure that the request's own change causes in one
-batch.
+the news carries at the final rollup (`pull-requests`, "Failed checks and final
+states at once"), reproduce each at the head, and fix every failure that the
+request's own change causes in one batch.
 
 #### Scenario: Two failures of its own
 - **WHEN** the news lists two failed checks that the change caused
@@ -1797,7 +1806,7 @@ batch.
 Any other failure, such as of the base, a flaky test or the forge, SHALL be
 fixed by nobody here: the task's agent posts it to the orchestrator once through
 `post_to_session`, and a keeper asks the user once
-([[babysitting-a-request-by-hand]]).
+(`babysitting-a-request-by-hand`).
 
 #### Scenario: A flaky test
 - **WHEN** a check fails for a cause that is not the change
@@ -1871,7 +1880,7 @@ and the checks of the forge run on the head.
 After a merge, the agent that keeps the request SHALL push only when the update
 fast-forwards, `HEAD:<head>`, the head branch of the request, on either seat. A
 keeper's briefing spells that command with its remote
-([[babysitting-a-request-by-hand#4]]).
+(`babysitting-a-request-by-hand`, "Push target of a keeper").
 
 #### Scenario: A merged base
 - **WHEN** a merge update fast-forwards
@@ -1931,7 +1940,7 @@ The agent of the `pr` column SHALL read the head again after its fixes.
 
 ### Requirement: Ready mark of a checked draft
 The daemon SHALL mark a checked draft ready for review from current forge
-evidence ([[pull-requests#CLI and desktop: 27]]).
+evidence (`pull-requests`, "Draft marked ready from evidence").
 
 #### Scenario: A draft with passed checks
 - **WHEN** the current forge evidence says that the draft is ready
@@ -2006,7 +2015,8 @@ usual.
 ### Requirement: Base merge after the dependencies
 Once every dependency finished, the daemon SHALL merge the base branch into the
 branch of a task that started on its upstream branches
-([[goal-and-task-lifecycle#10]]), before the column's agent gets its briefing.
+(`goal-and-task-lifecycle`, "Start on the upstream branches"), before the
+column's agent gets its briefing.
 
 #### Scenario: An upstream finished
 - **GIVEN** a task that started on its upstream branches
@@ -2091,8 +2101,9 @@ since no catalog row has it.
 - **THEN** it is refused
 
 ### Requirement: Start and end of an operation task
-The task of an operation SHALL be started and ended by [[reviewing-a-request]],
-for a babysit as for a review ([[babysitting-a-request-by-hand#7b]]).
+The task of an operation SHALL be started and ended by `reviewing-a-request`,
+for a babysit as for a review (`babysitting-a-request-by-hand`, "Lifecycle of
+the babysit task").
 
 #### Scenario: A babysit task
 - **WHEN** a babysit operation ends
@@ -2155,8 +2166,8 @@ worker task.
 
 ### Requirement: Staffing of an incomplete draft
 An incomplete draft MAY receive staffing before authorization
-([[goal-and-task-lifecycle#22]]), and SHALL NOT be required to have it when the
-draft is made.
+(`goal-and-task-lifecycle`, "Remote worker draft"), and SHALL NOT be required to
+have it when the draft is made.
 
 #### Scenario: A draft with no staffing
 - **WHEN** staffing comes to a draft before its authorization
@@ -2189,7 +2200,7 @@ Every column of a worker task SHALL share the worktree of the task.
 
 ### Requirement: Base of a remote branch
 Remote branches SHALL start at the fetched remote base
-([[goal-and-task-lifecycle#16]]).
+(`goal-and-task-lifecycle`, "Base of a linked task branch").
 
 #### Scenario: A new remote task
 - **WHEN** the worker creates the branch
@@ -2267,7 +2278,7 @@ ordinary goal.
 
 ### Requirement: Task with no workflow
 A goal-less task on any ready host MAY have no workflow, and SHALL then behave
-as [[goal-and-task-lifecycle#26]] says.
+as "Optional workflow" in `goal-and-task-lifecycle` says.
 
 #### Scenario: Finish of a task with no workflow
 - **WHEN** its agent calls `complete_step`
@@ -2367,8 +2378,9 @@ session of that agent and start no other session.
 
 ### Requirement: Dead shared session
 Where the shared agent has no live process, the daemon SHALL resume or replace
-its conversation by the rules of any column agent
-([[models-effort-and-pins#11]], [[scheduler-attention-and-watchdogs#23]]).
+its conversation by the rules of any column agent (`models-effort-and-pins`,
+"New session on an edited pin", `scheduler-attention-and-watchdogs`, "Resume of
+a column agent").
 
 #### Scenario: A dead shared session
 - **WHEN** the scheduler finds it dead while the task is in the shared column
@@ -2425,7 +2437,7 @@ A workflow with no `session:` key SHALL run as before, with no shared session.
 - **THEN** each column has its own agent and session
 
 ### Requirement: Explainer beside the columns
-An explainer ([[explanations]]) SHALL run beside the columns of a task and work
+An explainer (`explanations`) SHALL run beside the columns of a task and work
 none of them.
 
 #### Scenario: A task with nobody on its first column
@@ -2433,7 +2445,8 @@ none of them.
 - **THEN** an explainer runs and acts on no task
 
 ### Requirement: Model of an explainer
-An explainer SHALL run on the model that the user picks ([[explanations#5]]).
+An explainer SHALL run on the model that the user picks (`explanations`, "Pick
+of the model and the effort").
 
 #### Scenario: A chosen model
 - **WHEN** the user picks a model for an explanation

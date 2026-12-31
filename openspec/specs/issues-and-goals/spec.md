@@ -9,10 +9,10 @@ In scope:
 
 Out of scope:
 
-- forge detection and enablement ([[forge-integration]])
-- goal planning ([[planning-a-goal]])
+- forge detection and enablement (`forge-integration`)
+- goal planning (`planning-a-goal`)
 - the landing procedure
-- the CLI and desktop conventions ([[command-line-interface]], [[desktop-app]])
+- the CLI and desktop conventions (`command-line-interface`, `desktop-app`)
 
 ## Requirements
 
@@ -180,8 +180,9 @@ filters.
 - **THEN** the toggle is one button at their height
 
 ### Requirement: Order of an issue row
-A row SHALL read in one order: Issue, Labels, Assignees, Updated, then the shared
-row menu ([[desktop-app#138]]), which offers Create goal.
+A row SHALL read in one order: Issue, Labels, Assignees, Updated, then the
+shared row menu (`desktop-app`, "Row menu of an application table"), which
+offers Create goal.
 
 #### Scenario: A wide row
 - **WHEN** a wide issue row renders, in Chromium and in WebKit
@@ -195,7 +196,7 @@ row menu ([[desktop-app#138]]), which offers Create goal.
 ### Requirement: Issue cell
 Issue SHALL show the title, a link to the issue named by its number and title.
 Under it, one muted line shows the number, the repository and the dot of each
-host that lists it ([[desktop-app#74]]).
+host that lists it (`desktop-app`, "Host on a row under All hosts").
 
 #### Scenario: An issue on two hosts
 - **WHEN** two hosts list one issue
@@ -239,7 +240,7 @@ A row with no label or no assignee SHALL leave that cell empty.
 - **THEN** its labels cell is empty
 
 ### Requirement: Look of the Issues table
-The table SHALL have the look of the Pull requests table ([[pull-requests]]): one
+The table SHALL have the look of the Pull requests table (`pull-requests`): one
 heading cell, one cell inset, one title style over a line of facts, and an empty
 state with an icon.
 
@@ -270,8 +271,9 @@ A row with no label SHALL take no line for it.
 - **THEN** it has no labels line
 
 ### Requirement: Narrowest Forge width
-Down to the 33.9rem the Forge screen has beside a pinned pane
-([[desktop-app#2]]), nothing SHALL scroll sideways and no cell leaves its row.
+Down to the 33.9rem the Forge screen has beside a pinned pane (`desktop-app`,
+"Narrowest board of the app"), nothing SHALL scroll sideways and no cell leaves
+its row.
 
 #### Scenario: The narrowest width
 - **WHEN** the rows fold at the narrowest Forge width, with a login with no break
@@ -279,7 +281,8 @@ Down to the 33.9rem the Forge screen has beside a pinned pane
 - **THEN** nothing scrolls sideways and no cell is outside its row
 
 ### Requirement: Issues read by a repository fetch
-Each repository fetch ([[pull-requests#6]]) SHALL read the open issues too.
+Each repository fetch (`pull-requests`, "Open issues read by each fetch") SHALL
+read the open issues too.
 
 #### Scenario: A fetch
 - **WHEN** a repository is fetched
@@ -287,8 +290,7 @@ Each repository fetch ([[pull-requests#6]]) SHALL read the open issues too.
 
 ### Requirement: Event of moved issues
 A fetch SHALL publish `issues_changed` with the repository id where the issues
-moved since that fetch worker's last read
-([[http-api-event-stream-and-usage]]).
+moved since that fetch worker's last read (`http-api-event-stream-and-usage`).
 
 #### Scenario: Moved and unmoved issues
 - **WHEN** a fetch reads the open issues
@@ -296,7 +298,7 @@ moved since that fetch worker's last read
 
 ### Requirement: Webhook of an issue event
 A webhook delivery of an issue event SHALL wake that fetch
-([[webhooks-and-tunnel]]).
+(`webhooks-and-tunnel`).
 
 #### Scenario: An issue delivery
 - **WHEN** an issue event is delivered
@@ -321,7 +323,7 @@ labels or assignees, kept in the URL.
 
 ### Requirement: When Refresh shows
 Refresh SHALL be offered only while a repository in view polls or its webhook is
-down ([[pull-requests]]).
+down (`pull-requests`).
 
 #### Scenario: All webhooks up
 - **WHEN** no repository in view polls or has its webhook down
@@ -336,8 +338,8 @@ Refresh SHALL read the issues from the forge again.
 
 ### Requirement: Create goal from an issue
 Create goal in an issue's row menu SHALL open the New dialog on Goal
-([[desktop-app#146]], [[desktop-app#148]]) with the issue's body, repository and
-host.
+(`desktop-app`, "Kinds of the New dialog", "Title and URL of an issue in a
+create") with the issue's body, repository and host.
 
 #### Scenario: A chosen issue
 - **WHEN** Create goal is chosen on an issue

@@ -152,7 +152,7 @@ above the limit.
 
 Waiting work starts in one order: first the next column of a task under way,
 then new tasks. In each group, the oldest starts first. The rules are in
-[the scheduler spec](../specs/009-scheduler-attention-and-watchdogs.md).
+[`scheduler-attention-and-watchdogs`](../openspec/specs/scheduler-attention-and-watchdogs/spec.md).
 
 The local daemon pushes its limits to each host with the other settings
 below. So one set of limits applies to every machine, and each machine holds
@@ -174,7 +174,7 @@ The new daemon reconnects and stores output collected during the stop.
 Reconnect keeps each running session's place, even when this setting changes.
 Resume starts a new process and selects its place again.
 The installer does not install tmux or herdr.
-See [the ACP runtime spec](../specs/021-acp-runtime.md) for the lifecycle rules.
+See [`acp-runtime`](../openspec/specs/acp-runtime/spec.md) for the lifecycle rules.
 
 Hosts live in the settings daemon database. Add them on the app's Hosts screen or through `POST /v1/hosts`.
 Each named host has an endpoint, an optional SSH remote address, and optional colour and icon overrides.
@@ -183,7 +183,7 @@ Set `color` or `icon` to null to clear that override. The `local` host accepts b
 Use a lowercase Lucide name such as `cloud` or `hard-drive` for `icon`. Names can be up to 64 characters.
 The daemon keeps hosts after restart and starts their connections automatically.
 Old `[hosts]` tables cause a configuration error. Remove them and add each host again.
-See [Hosts](../specs/037-hosts.md) for accepted addresses and API errors.
+See [`hosts`](../openspec/specs/hosts/spec.md) for accepted addresses and API errors.
 
 To provision a new worker, use [SSH worker setup](cli.md#install-an-ssh-worker) from the CLI or Desktop Settings.
 The settings daemon stores setup progress in `worker-setup.json` under its home.
@@ -370,7 +370,8 @@ host clones it and registers it. You do not do a manual step:
 The repository stays under `sync.missing_repositories` until its registration
 is complete. A local repository with no forge remote stays there, and the host
 stays `in_sync`. The sync never deletes a checkout or a registration on a host.
-The rules are in [spec 037, rule 119](../specs/037-hosts.md).
+The rules are in "Clone of a missing repository" and the requirements
+after it in [`hosts`](../openspec/specs/hosts/spec.md).
 
 `GET /v1/hosts` shows the push on each host's `sync`:
 
@@ -387,7 +388,7 @@ A host that has `GET /v1/sync/digest` gets only the items that differ from
 the source, and a setting that someone changes on the host by hand gets the
 source value again within 60 seconds. A host that has no digest gets every
 item when it becomes `ready`. The rules are in
-[spec 041, part B](../specs/041-daemon-link.md).
+[`daemon-link`](../openspec/specs/daemon-link/spec.md).
 
 The daemon also sends portable configuration from its `config.toml` and explicit agent flags.
 This includes `[host_limits]`, `host_agent_limit` and `ai_failure_diagnosis`.
@@ -424,7 +425,7 @@ Process replacement supports macOS and Linux, including workers started directly
 Installed services keep their supervision. Open event streams do not delay the restart.
 
 `local` is always `in_sync`. Each change of `sync` publishes one
-`host_updated` event. See [Hosts](../specs/037-hosts.md).
+`host_updated` event. See [`hosts`](../openspec/specs/hosts/spec.md).
 
 An `[[acp_agents]]` entry adds an ACP agent that the registry does not name,
 or replaces one that it does name, command and all, by reusing its id. Ariadne
@@ -545,12 +546,12 @@ has, and tries again one day later. To stop the download, set
 `ARIADNE_PRICE_FETCH=off` in the environment of the daemon.
 
 `GET /v1/prices` gives the table, in USD for each million tokens. See
-[spec 045](../specs/045-model-prices.md).
+[`model-prices`](../openspec/specs/model-prices/spec.md).
 
 The API gives the cost of each session, task and goal as `usage.cost_usd`. It is
 the cost that the agent reports, or a cost from the tokens and these prices. A
 later price does not change a stored cost. See
-[spec 012](../specs/012-http-api-events-and-usage.md).
+[`http-api-event-stream-and-usage`](../openspec/specs/http-api-event-stream-and-usage/spec.md).
 
 ### Where the cost shows
 
@@ -588,8 +589,9 @@ This release squashed the earlier migrations into one shipped migration: a
 database written by an earlier release records migrations this one no longer
 ships and cannot be opened. There is no upgrade from it, and that loss of
 history is accepted. From here on, shipped migrations never change, with no
-exception, and a schema change ships as a new migration file — see [Install,
-service and release](../specs/016-install-service-and-release.md), rule 9.
+exception, and a schema change ships as a new migration file — see "No
+edit of a shipped migration" in
+[`install-service-and-release`](../openspec/specs/install-service-and-release/spec.md).
 
 Delete the old database (with its `-wal` and `-shm` files) and the daemon
 writes a fresh one on its next start; `ariadned` and `ariadne doctor` both say

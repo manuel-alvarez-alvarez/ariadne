@@ -5,8 +5,8 @@
 What a goal and a task are, the states they move through, and who may move them.
 Every other spec assumes this vocabulary.
 
-Every goal runs on a workflow. [[workflows]] settles the columns, the staffing
-and the step moves inside `in_progress`.
+Every goal runs on a workflow. `workflows` settles the columns, the staffing and
+the step moves inside `in_progress`.
 
 In scope:
 
@@ -20,10 +20,10 @@ In scope:
 
 Out of scope:
 
-- how each state is worked: planning ([[planning-a-goal]]) and the columns of
-  the workflow ([[workflows]])
-- how sessions are started for it ([[sessions-terminals-and-logs]],
-  [[scheduler-attention-and-watchdogs]])
+- how each state is worked: planning (`planning-a-goal`) and the columns of the
+  workflow (`workflows`)
+- how sessions are started for it (`sessions-terminals-and-logs`,
+  `scheduler-attention-and-watchdogs`)
 
 ## Requirements
 
@@ -58,7 +58,7 @@ running.
 
 ### Requirement: Approval of the plan makes the goal active
 The user's approval of the plan document SHALL move the goal to `active`
-([[planning-a-goal]], [[plan-documents]]).
+(`planning-a-goal`, `plan-documents`).
 
 #### Scenario: An approved plan
 - **GIVEN** a `planning` goal with a plan document
@@ -67,7 +67,7 @@ The user's approval of the plan document SHALL move the goal to `active`
 
 ### Requirement: Approval of the plan starts the tasks
 The user's approval of the plan document SHALL start every task at once
-([[planning-a-goal]], [[plan-documents]]).
+(`planning-a-goal`, `plan-documents`).
 
 #### Scenario: The tasks of an approved plan
 - **WHEN** the user approves the plan document
@@ -75,7 +75,7 @@ The user's approval of the plan document SHALL start every task at once
 
 ### Requirement: Completion of a goal
 A goal SHALL be `completed` when its orchestrator or the user says so, with
-`complete_goal` ([[planning-a-goal]]).
+`complete_goal` (`planning-a-goal`).
 
 #### Scenario: A completion
 - **GIVEN** an `active` goal whose tasks are all terminal
@@ -160,7 +160,7 @@ A `failed` task SHALL be retryable.
 
 ### Requirement: Status of a task on its columns
 A task SHALL be `in_progress` from its first column to its last. The column that
-it is on SHALL be the task's `step`, not a status ([[workflows]]).
+it is on SHALL be the task's `step`, not a status (`workflows`).
 
 #### Scenario: A task on a middle column
 - **GIVEN** a task on a column of its workflow
@@ -243,7 +243,7 @@ An agent or the daemon SHALL move a task `in_progress → finished` through
 
 ### Requirement: Finish of a merged request
 The daemon SHALL move a task `in_progress → finished` once a merged request's
-column is last and its agent fell quiet ([[workflows]]).
+column is last and its agent fell quiet (`workflows`).
 
 #### Scenario: A merged request
 - **GIVEN** a last column whose request is merged
@@ -253,7 +253,7 @@ column is last and its agent fell quiet ([[workflows]]).
 ### Requirement: Retry of a failed task
 The user, the orchestrator or the daemon SHALL move a task `failed → ready`,
 which is a retry. The daemon's retry is the automatic retry
-([[scheduler-attention-and-watchdogs#50]]).
+(`scheduler-attention-and-watchdogs`, "Automatic retry").
 
 #### Scenario: A retry
 - **GIVEN** a `failed` task whose dependencies finished, with every column
@@ -265,7 +265,7 @@ which is a retry. The daemon's retry is the automatic retry
 The user and the orchestrator SHALL be able to cancel a task, above the
 transition table. The orchestrator can both cancel and retry, because the daemon
 wakes it when a task fails, and retrying or giving up is the answer that it is
-woken for ([[planning-a-goal]]).
+woken for (`planning-a-goal`).
 
 #### Scenario: A cancellation by the orchestrator
 - **GIVEN** a task that is not `finished` or `cancelled`
@@ -380,8 +380,8 @@ A failed dependency that waits for an automatic retry is the exception (see
 
 ### Requirement: Dependency that waits for a retry
 A failed dependency that waits for an automatic retry
-([[scheduler-attention-and-watchdogs#50]]) SHALL NOT fail the task that waits on
-it: the task waits until the retries are spent.
+(`scheduler-attention-and-watchdogs`, "Automatic retry") SHALL NOT fail the task
+that waits on it: the task waits until the retries are spent.
 
 #### Scenario: A scheduled retry
 - **GIVEN** a failed dependency with an automatic retry due
@@ -390,7 +390,7 @@ it: the task waits until the retries are spent.
 
 ### Requirement: Start on the upstream branches
 Where each dependency's workflow ends in a `request-merged` column
-([[workflows]]), a task SHALL NOT wait for `finished`. It becomes `ready` when
+(`workflows`), a task SHALL NOT wait for `finished`. It becomes `ready` when
 each unfinished dependency is in that last column, so it passed its review, and
 none failed or was cancelled.
 
@@ -409,7 +409,8 @@ none failed or was cancelled.
 ### Requirement: Branch of a stacked task
 A task that starts on its upstream branches SHALL have a branch that the daemon
 cuts from the base, with each unfinished dependency branch merged into it
-([[repositories-branches-and-worktrees#7]]).
+(`repositories-branches-and-worktrees`, "Branch of a task on upstream
+branches").
 
 #### Scenario: A stacked branch
 - **GIVEN** a task that starts on its upstream branches
@@ -476,7 +477,8 @@ when a dependency fails or is cancelled.
 
 ### Requirement: Request column of a stacked task
 The request column of a task that started on its upstream branches SHALL wait
-until every dependency finished ([[workflows#10]]).
+until every dependency finished (`workflows`, "Request column that waits for
+dependencies").
 
 #### Scenario: An unfinished upstream
 - **GIVEN** a stacked task whose upstream is not `finished`
@@ -492,7 +494,7 @@ name each upstream by title and branch.
 - **THEN** the reason names each upstream by title and branch
 
 ### Requirement: Stacked upstreams of a task
-`TaskDto.stacked_on` ([[http-api-event-stream-and-usage]]) SHALL list the ids of
+`TaskDto.stacked_on` (`http-api-event-stream-and-usage`) SHALL list the ids of
 the dependencies that the task first started on and that have not finished.
 
 #### Scenario: The unfinished upstreams
@@ -566,8 +568,8 @@ A task that moved to this daemon and then starts stacked SHALL have the same
 
 ### Requirement: No numbers about the plan
 A goal SHALL carry no numbers about its plan. The orchestrator and the user
-settle how many tasks it takes ([[planning-a-goal]]); the columns of the goal's
-workflow settle how each task is checked ([[workflows]]). A cap written down
+settle how many tasks it takes (`planning-a-goal`); the columns of the goal's
+workflow settle how each task is checked (`workflows`). A cap written down
 before that could only refuse a plan they had agreed.
 
 #### Scenario: A large plan
@@ -584,8 +586,8 @@ A retry SHALL put a failed task back on its first column.
 
 ### Requirement: Retry with an unstaffed column
 The daemon SHALL refuse the retry of a task with a column that nobody staffs,
-and name the column ([[workflows]]). The orchestrator staffs it with
-`update_task` first.
+and name the column (`workflows`). The orchestrator staffs it with `update_task`
+first.
 
 #### Scenario: An unstaffed column
 - **GIVEN** a failed task with a column that nobody staffs
@@ -642,7 +644,7 @@ OpenAPI SHALL describe the `linked` object on the request and the response.
 - **THEN** it describes the link on creation and inspection
 
 ### Requirement: No planning for a linked goal
-A linked goal SHALL skip planning ([[planning-a-goal#17]]).
+A linked goal SHALL skip planning (`planning-a-goal`, "Start of a linked goal").
 
 #### Scenario: A new linked goal
 - **WHEN** a linked goal is created
@@ -828,8 +830,9 @@ on the goal's own daemon.
 
 ### Requirement: Far task on a named host
 A `host` name other than `local` on `CreateTaskRequest` SHALL create a far task
-on that host ([[hosts#95]], [[hosts#96]], [[hosts#97]], [[hosts#98]],
-[[hosts#99]], [[hosts#100]]).
+on that host (`hosts`, "Host check before a far task", "Records of legacy
+mirrors", "Free legacy far task", "Event stream of a ready host", "Last known
+state", "Stream on the next ready").
 
 #### Scenario: A named host
 - **WHEN** a create names a host
@@ -837,8 +840,9 @@ on that host ([[hosts#95]], [[hosts#96]], [[hosts#97]], [[hosts#98]],
 
 ### Requirement: Task with no host
 An omitted `host` SHALL leave the choice to the daemon: it places the task when
-the task can start ([[hosts#128]], [[hosts#129]], [[hosts#130]], [[hosts#131]],
-[[hosts#132]], [[hosts#133]], [[hosts#134]]).
+the task can start (`hosts`, "Placement of a task with no host", "Eligible
+host", "Ranking of eligible hosts", "Active tasks of a host", "Create that no
+host can run", "Host pending flag", "Inputs of a placement").
 
 #### Scenario: A placed task
 - **WHEN** a task with no host can start
@@ -853,9 +857,10 @@ A task with an `origin_task_id` and no host SHALL stay on its daemon.
 - **THEN** it stays on its daemon
 
 ### Requirement: Move of a task
-A move SHALL change the host of a task later ([[hosts#135]], [[hosts#136]],
-[[hosts#137]], [[hosts#138]], [[hosts#139]], [[hosts#140]], [[hosts#141]],
-[[hosts#142]]).
+A move SHALL change the host of a task later (`hosts`, "Move route", "Movable
+tasks", "Checks of the new host", "Worker draft of a move", "Mark of a move off
+a worker", "Swap of the owner", "Move back to an earlier worker", "move_task
+tool").
 
 #### Scenario: A move to a far host
 - **GIVEN** a local task
@@ -872,7 +877,7 @@ name of its host.
 
 ### Requirement: Unreachable host of a far task
 `TaskDto.host_unreachable` SHALL be true while the host of a far task is not
-`ready` ([[hosts#99]]). It is always false for a `local` task.
+`ready` (`hosts`, "Unreachable flag"). It is always false for a `local` task.
 
 #### Scenario: A ready host
 - **GIVEN** a far task whose host is `ready`
@@ -880,7 +885,7 @@ name of its host.
 
 ### Requirement: Pending host of a task
 `TaskDto.host_pending` SHALL be true, and `host` `local`, while the daemon has
-still to choose the host ([[hosts#133]]).
+still to choose the host (`hosts`, "Host pending flag").
 
 #### Scenario: A task not yet placed
 - **GIVEN** a task that the daemon has not placed
@@ -905,8 +910,8 @@ merged, on any host.
 - **THEN** it goes to its host
 
 ### Requirement: Merge of a far task
-A far task SHALL count as merged when its host reports it `finished`
-([[hosts#98]]).
+A far task SHALL count as merged when its host reports it `finished` (`hosts`,
+"Finished far task").
 
 #### Scenario: A finished report
 - **WHEN** the host of a far task reports it `finished`
@@ -933,8 +938,8 @@ dependency").
 
 ### Requirement: Cancelled far task
 A far task cancelled here, or in a goal that ended (see "Completion of a goal",
-"Task statuses"), SHALL keep that state whatever its host reports
-([[hosts#98]]).
+"Task statuses"), SHALL keep that state whatever its host reports (`hosts`,
+"Final far task").
 
 #### Scenario: A late report
 - **GIVEN** a far task cancelled here
@@ -1113,7 +1118,7 @@ dependencies for remote execution.
 
 ### Requirement: Recovery of a fenced dependency
 Fenced dependency recovery SHALL use a source-only `failed -> pending` exception
-([[http-api-event-stream-and-usage]]).
+(`http-api-event-stream-and-usage`).
 
 #### Scenario: A recovery
 - **WHEN** the source recovers a fenced dependency failure
@@ -1144,9 +1149,11 @@ Existing local tasks and linked goals SHALL retain their records and behavior.
 - **AND** legacy deletion works
 
 ### Requirement: Source references for remote tasks
-New remote tasks SHALL use source references ([[hosts#102]], [[hosts#103]],
-[[hosts#104]], [[hosts#105]], [[hosts#106]], [[hosts#107]], [[hosts#108]],
-[[hosts#109]], [[hosts#110]]).
+New remote tasks SHALL use source references (`hosts`, "Protocol of new remote
+tasks", "Conditions of an authorization", "Failure request for a failed
+dependency", "Referenced tasks in source views", "Worker resolution by daemon
+ID", "Freshness of references", "No stored agent messages", "Cancel intent",
+"Usage of referenced tasks").
 
 #### Scenario: A new remote task
 - **WHEN** a remote task is created
@@ -1154,7 +1161,7 @@ New remote tasks SHALL use source references ([[hosts#102]], [[hosts#103]],
 
 ### Requirement: Dependency failure on a worker
 Workers SHALL record dependency failure and recovery through the
-source-controlled protocol ([[http-api-event-stream-and-usage]]).
+source-controlled protocol (`http-api-event-stream-and-usage`).
 
 #### Scenario: A failure and a retry
 - **WHEN** a dependency fails and the task is retried
@@ -1176,7 +1183,7 @@ goals").
 
 ### Requirement: Upgrade that drops the messages
 A database of the release before the removal of the stored messages SHALL
-upgrade in place. It loses its table of messages ([[posts-to-a-session]]) and no
+upgrade in place. It loses its table of messages (`posts-to-a-session`) and no
 other row.
 
 #### Scenario: A populated database
@@ -1236,7 +1243,8 @@ A task without a goal whose `host` is `local` SHALL run on this daemon.
 - **THEN** the task runs here
 
 ### Requirement: Far task without a goal
-A task without a goal on a ready far host SHALL follow [[hosts#111]].
+A task without a goal on a ready far host SHALL follow "Goal-less create on a
+host" in `hosts`.
 
 #### Scenario: A ready far host
 - **WHEN** a create names a ready far host
@@ -1248,9 +1256,10 @@ A task without a goal on a ready far host SHALL follow [[hosts#111]].
 - **AND** it accepts cancel and retry
 
 ### Requirement: Placement of a task without a goal
-A task without a goal and with no `host` SHALL be placed by the daemon
-([[hosts#128]], [[hosts#129]], [[hosts#130]], [[hosts#131]], [[hosts#132]],
-[[hosts#133]], [[hosts#134]]).
+A task without a goal and with no `host` SHALL be placed by the daemon (`hosts`,
+"Placement of a task with no host", "Eligible host", "Ranking of eligible
+hosts", "Active tasks of a host", "Create that no host can run", "Host pending
+flag", "Inputs of a placement").
 
 #### Scenario: No host
 - **WHEN** a create names no host
@@ -1404,14 +1413,16 @@ Retry and cancel SHALL work on a task with no workflow.
 
 ### Requirement: Instructions of an agent with no workflow
 What the agent of a task with no workflow loads and is told SHALL follow
-[[prompts-and-simplified-technical-english#20]].
+"Briefing of a task with no workflow" and "Skills of a task with no workflow" in
+`prompts-and-simplified-technical-english`.
 
 #### Scenario: A launch
 - **WHEN** the agent of a task with no workflow starts
 - **THEN** it loads and is told what that rule states
 
 ### Requirement: Workflow of a goal task
-A task of a goal SHALL still require a workflow ([[workflows#13]]).
+A task of a goal SHALL still require a workflow (`workflows`, "Rules of a goal
+task").
 
 #### Scenario: A goal task
 - **WHEN** a task of a goal is created
@@ -1457,7 +1468,7 @@ A title SHALL have stored provenance.
 
 ### Requirement: Replacement of a supplied title
 When the daemon supplied the title, its owning agent MAY replace it once
-([[http-api-event-stream-and-usage]]), and SHALL NOT be required to do it.
+(`http-api-event-stream-and-usage`), and SHALL NOT be required to do it.
 
 #### Scenario: A provisional goal title
 - **GIVEN** a goal with a title from the daemon

@@ -13,7 +13,7 @@ The index alone installs nothing. `ariadne agent install <id>` downloads the
 version that the index names into `<ariadne home>/agents/<id>/<version>/`, and
 an installed agent keeps its version until `ariadne agent upgrade <id>`. An
 agent of the index on the daemon's `PATH` is not registered. See
-[spec 043](../../../specs/043-agent-install.md).
+[`agent-install`](../../../openspec/specs/agent-install/spec.md).
 
 Refresh it by fetching that URL again and committing the file as it arrived.
 Update this date and `SHIPPED_INDEX_DATE` in `src/acp_discovery.rs` together.

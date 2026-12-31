@@ -18,10 +18,10 @@ In scope:
 
 Out of scope:
 
-- the CLI that consumes this ([[command-line-interface]])
-- the desktop app that consumes it ([[desktop-app]])
-- the ACP runtime that reports the agent events ([[acp-runtime]])
-- the price table ([[model-prices]])
+- the CLI that consumes this (`command-line-interface`)
+- the desktop app that consumes it (`desktop-app`)
+- the ACP runtime that reports the agent events (`acp-runtime`)
+- the price table (`model-prices`)
 
 Known gaps:
 
@@ -134,10 +134,10 @@ The unix socket SHALL have the same Origin check as TCP.
 
 ### Requirement: Host of a request on the unix socket
 The unix socket SHALL accept a missing Host, a loopback Host, or a hex-encoded
-absolute socket path, optionally suffixed with `:0`. An SSH forward
-([[hosts]]) puts the socket of a worker on a loopback port where the desktop app
-calls it. The socket client of the CLI sends no Origin and a Host that encodes
-the socket path.
+absolute socket path, optionally suffixed with `:0`. An SSH forward (`hosts`)
+puts the socket of a worker on a loopback port where the desktop app calls it.
+The socket client of the CLI sends no Origin and a Host that encodes the socket
+path.
 
 #### Scenario: The socket client of the CLI
 - **WHEN** the real socket client calls the router of the socket
@@ -188,11 +188,11 @@ daemon.
 - **THEN** the daemon serves its own OpenAPI document
 
 ### Requirement: Forge webhook ingress
-The separate forge webhook ingress SHALL follow [[webhooks-and-tunnel]].
+The separate forge webhook ingress SHALL follow `webhooks-and-tunnel`.
 
 #### Scenario: A delivery from a forge
 - **WHEN** a forge sends a webhook to the separate ingress
-- **THEN** the ingress treats it as [[webhooks-and-tunnel]] says
+- **THEN** the ingress treats it as `webhooks-and-tunnel` says
 
 ### Requirement: Refusal envelope
 A refusal SHALL be an envelope with a machine-readable code and one sentence that
@@ -204,7 +204,7 @@ a person can act on.
 
 ### Requirement: Sentence of a refused transition
 Where a transition was refused, the sentence of the refusal SHALL be the own
-explanation of the state machine ([[goal-and-task-lifecycle]]).
+explanation of the state machine (`goal-and-task-lifecycle`).
 
 #### Scenario: A refused transition
 - **WHEN** the state machine refuses a transition
@@ -246,7 +246,7 @@ A response DTO SHALL NOT deny a field.
 
 ### Requirement: Workflow of a goal answer
 `GoalDto` SHALL carry the workflow of the goal with the columns that the goal
-snapshotted ([[workflows]]).
+snapshotted (`workflows`).
 
 #### Scenario: A new goal
 - **WHEN** a goal is created
@@ -278,10 +278,10 @@ The task requests and `TaskDto` SHALL NOT carry a landing.
 - **THEN** it has nothing of a landing
 
 ### Requirement: Form of a merge commit in a request
-A `merge_commit` of a request, on `POST /v1/tasks/{id}/transitions` and on
-`POST /v1/tasks/{id}/step/complete` alike, SHALL be a hex sha of 7 to 64
-characters, else it gets 422 `invalid_request`. A later call hands it to git as
-the commit that a `merged` or `request-merged` gate verifies ([[workflows]]).
+A `merge_commit` of a request, on `POST /v1/tasks/{id}/transitions` and on `POST
+/v1/tasks/{id}/step/complete` alike, SHALL be a hex sha of 7 to 64 characters,
+else it gets 422 `invalid_request`. A later call hands it to git as the commit
+that a `merged` or `request-merged` gate verifies (`workflows`).
 
 #### Scenario: A bad merge commit on a step
 - **WHEN** a step completion carries a `merge_commit` that starts with `-` or has
@@ -301,7 +301,7 @@ the commit that a `merged` or `request-merged` gate verifies ([[workflows]]).
 - **THEN** `TaskDto.pr_url` is that request
 
 ### Requirement: Request URL of a task with an operation
-A task with an `operation` ([[reviewing-a-request]]) that opened no request SHALL
+A task with an `operation` (`reviewing-a-request`) that opened no request SHALL
 carry its associated request URL in `TaskDto.pr_url`.
 
 #### Scenario: A review task
@@ -318,9 +318,10 @@ daemon changes.
 - **THEN** the stored `pr_url` of the task is null
 
 ### Requirement: Stacked dependencies of a task
-`TaskDto.stacked_on` SHALL be a list of the ids of the dependencies that the task
-started on before they finished ([[goal-and-task-lifecycle#10]]) and that have
-not finished. It is empty for every other task.
+`TaskDto.stacked_on` SHALL be a list of the ids of the dependencies that the
+task started on before they finished (`goal-and-task-lifecycle`, "Stacked
+upstreams of a task") and that have not finished. It is empty for every other
+task.
 
 #### Scenario: A stacked start
 - **WHEN** a task starts on dependencies that have not finished
@@ -396,7 +397,7 @@ The stream of a client that lags SHALL close.
 
 ### Requirement: Posts of a source daemon
 A stream that names a `source` daemon SHALL also carry the `source_post` frames
-of that source ([[posts-to-a-session#15]]).
+of that source (`posts-to-a-session`, "source_post frame").
 
 #### Scenario: A stream with a source
 - **WHEN** a client opens the stream with a `source` daemon
@@ -429,7 +430,7 @@ every route, event stream and terminal WebSocket.
 ### Requirement: Session events on the stream
 The stream SHALL also carry session events: launches, ingested agent events,
 attention raised and cleared, and a head of a task branch that moves
-([[repositories-branches-and-worktrees]]).
+(`repositories-branches-and-worktrees`).
 
 #### Scenario: A launched session
 - **WHEN** the launcher starts a session
@@ -472,7 +473,7 @@ resume and its switch.
 ### Requirement: Switch route of a session
 `POST /v1/sessions/{id}/switch` SHALL take the body `SwitchSessionRequest` and
 answer the new `SessionDto` with `switched_from`
-([[sessions-terminals-and-logs]]).
+(`sessions-terminals-and-logs`).
 
 #### Scenario: The route in OpenAPI
 - **WHEN** a client reads the OpenAPI document
@@ -483,17 +484,17 @@ answer the new `SessionDto` with `switched_from`
 A session SHALL be read and driven over HTTP through its console input, cancel,
 file paths and queue: `/v1/sessions/{id}/console/input`, `/console/cancel`,
 `/console/files` and `/console/queue/{message_id}`
-([[sessions-terminals-and-logs]], [[acp-runtime]]).
+(`sessions-terminals-and-logs`, `acp-runtime`).
 
 #### Scenario: A cancel
 - **WHEN** a client posts to `/v1/sessions/{id}/console/cancel`
 - **THEN** the daemon drives the console of that session
 
 ### Requirement: Trajectory routes of a session
-A session SHALL be read over HTTP through its trajectory:
-`GET /v1/sessions/{id}/trajectory`, `/trajectory/stream`,
+A session SHALL be read over HTTP through its trajectory: `GET
+/v1/sessions/{id}/trajectory`, `/trajectory/stream`,
 `/trajectory/turns/{turn_id}/steps`, `/trajectory/items/{item_id}` and
-`/trajectory/blobs/{event_id}/{index}` ([[trajectory]]).
+`/trajectory/blobs/{event_id}/{index}` (`trajectory`).
 
 #### Scenario: The snapshot and its stream
 - **WHEN** a client follows the trajectory stream
@@ -509,7 +510,7 @@ A session SHALL be read over HTTP through its trajectory:
   every trajectory type
 
 ### Requirement: Terminal WebSocket of a session
-The one WebSocket, `/console/terminal` ([[sessions-terminals-and-logs]]), SHALL
+The one WebSocket, `/console/terminal` (`sessions-terminals-and-logs`), SHALL
 serve the full-screen console drawn as terminal bytes for an emulator. It reads
 the keys, mouse and size of the emulator.
 
@@ -549,7 +550,7 @@ the daemon is the one reporter, and it ingests in process.
 
 ### Requirement: Far sessions in the session listing
 A `goal` or `task` filter SHALL also list the worker sessions of far tasks
-([[hosts#105]]).
+(`hosts`, "Worker sessions in a filtered list").
 
 #### Scenario: A goal with a far task
 - **WHEN** a client lists the sessions of a goal or a task that has a far task
@@ -582,7 +583,7 @@ task, goal or request.
 
 ### Requirement: Column of a session entry
 The entry of an agent SHALL also carry `step`, the workflow column of that agent
-([[workflows]]).
+(`workflows`).
 
 #### Scenario: The session of an agent
 - **WHEN** the page has the session of an agent of a column
@@ -599,7 +600,8 @@ of its far task.
 ### Requirement: Daemon of a session and a task
 Each session entry, each `SessionDto` and each `TaskDto` SHALL carry
 `host_daemon_id`: the durable ID of the daemon that runs it, the own ID of this
-daemon, or the ID of the worker for a far task ([[hosts#105]]).
+daemon, or the ID of the worker for a far task (`hosts`, "Daemon ID of far
+rows").
 
 #### Scenario: A far row and a local row
 - **WHEN** a client lists a far task and a local task
@@ -818,8 +820,8 @@ The `usage` of a task row SHALL be the total alone.
 
 ### Requirement: Operation of a task row
 `operation` SHALL be `review` or `babysit` on the task of a pull request
-operation ([[reviewing-a-request]], [[babysitting-a-request-by-hand]]). The row
-of an ordinary task has no such field.
+operation (`reviewing-a-request`, `babysitting-a-request-by-hand`). The row of
+an ordinary task has no such field.
 
 #### Scenario: A review task and an ordinary task
 - **WHEN** a list has a review task, a babysit task and an ordinary task
@@ -986,18 +988,19 @@ A `permission_request` and a `session.error` SHALL NOT read as liveness.
 - **THEN** it does not read as liveness
 
 ### Requirement: Events that move nothing
-An event that matches nothing SHALL be recorded and move nothing: `agent_thought`,
-`agent_message`, `user_message`, `plan`, a stored `tool_call_update` and
-`tool_call_abandoned` ([[acp-runtime#7]]).
+An event that matches nothing SHALL be recorded and move nothing:
+`agent_thought`, `agent_message`, `user_message`, `plan`, a stored
+`tool_call_update` and `tool_call_abandoned` (`acp-runtime`, "No status change
+from progress or abandonment").
 
 #### Scenario: A plan event
 - **WHEN** a `plan` event is ingested
 - **THEN** it is recorded, and the session does not move
 
 ### Requirement: Live-only console events
-The live-only console events ([[acp-runtime]]) SHALL never be ingested:
-`agent_message_chunk`, `agent_thought_chunk`, and a `tool_call_update` inside its
-interval.
+The live-only console events (`acp-runtime`) SHALL never be ingested:
+`agent_message_chunk`, `agent_thought_chunk`, and a `tool_call_update` inside
+its interval.
 
 #### Scenario: A chunk of a message
 - **WHEN** the runtime sends an `agent_message_chunk`
@@ -1005,7 +1008,7 @@ interval.
 
 ### Requirement: Reach of the live-only events
 A live-only console event SHALL reach the trajectory of the session alone
-([[trajectory]]). Neither `GET /v1/events` nor `/v1/events/stream` carries one.
+(`trajectory`). Neither `GET /v1/events` nor `/v1/events/stream` carries one.
 
 #### Scenario: The listing and the domain stream
 - **WHEN** a session streams chunks
@@ -1025,7 +1028,7 @@ carries everything that the status implies.
 The status write SHALL be guarded against the row that it touches, not the row
 that the ingestion started on. A kill that lands during the ingestion keeps its
 retirement, and a relaunch keeps the `starting` of its new launch, against a
-status that was decided before it ([[sessions-terminals-and-logs]]).
+status that was decided before it (`sessions-terminals-and-logs`).
 
 #### Scenario: A kill during an ingestion
 - **WHEN** a kill retires the session before the status write
@@ -1073,7 +1076,7 @@ still follows them.
 
 ### Requirement: Events of the current launch
 An event SHALL be believed only where it comes from the launch that the session
-is on ([[sessions-terminals-and-logs]]): a relaunched agent shares its session id
+is on (`sessions-terminals-and-logs`): a relaunched agent shares its session id
 with the process that it replaced, whose exit is still to report. On a resumed
 conversation it also shares its internal id.
 
@@ -1084,15 +1087,16 @@ conversation it also shares its internal id.
 ### Requirement: Report of an earlier launch
 A report from the launch before SHALL be recorded and change nothing but the
 usage that it carries (see "Usage of each session and source"). The turn that a
-relaunch cancelled reports what it spent only then ([[acp-runtime]]).
+relaunch cancelled reports what it spent only then (`acp-runtime`).
 
 #### Scenario: A relaunch over a running turn
 - **WHEN** the old launch reports after a relaunch over its running turn
 - **THEN** the report changes nothing, and what it spent is kept
 
 ### Requirement: Session end of an earlier launch
-The `session_end` of the launch before SHALL NOT be recorded: the session did not
-end, and a console closes on a `session_end` ([[sessions-terminals-and-logs]]).
+The `session_end` of the launch before SHALL NOT be recorded: the session did
+not end, and a console closes on a `session_end`
+(`sessions-terminals-and-logs`).
 
 #### Scenario: A late exit of a replaced process
 - **WHEN** the replaced process reports its `session_end`
@@ -1133,9 +1137,9 @@ A `tool_call_update`, which carries only the call under `acp`, SHALL read its
 
 ### Requirement: Summary of the words of an agent
 Where the payload carries the words of the agent, the summary SHALL show them
-verbatim: the prompt that began the turn, its `text` alone where the event carries
-it beside the whole `prompt` ([[acp-runtime]]), the message or thought of a turn,
-whole or as one chunk, or the message of a `session.error`.
+verbatim: the prompt that began the turn, its `text` alone where the event
+carries it beside the whole `prompt` (`acp-runtime`), the message or thought of
+a turn, whole or as one chunk, or the message of a `session.error`.
 
 #### Scenario: A message of an agent
 - **WHEN** an event carries a message of the agent
@@ -1143,8 +1147,8 @@ whole or as one chunk, or the message of a `session.error`.
 
 ### Requirement: Summary of a permission reply
 A `permission.replied` SHALL read as who answered and, where the AI permission
-model had a part, why it did not decide ([[the-ai-permission-mode]]), in
-these forms:
+model had a part, why it did not decide (`the-ai-permission-mode`), in these
+forms:
 
 ```
 AI allowed · allow 99%, deny 0% · danger 1% (allow up to 5%, deny from 65%)
@@ -1309,7 +1313,7 @@ The `usage` of each session, task and goal SHALL have the fields of this table:
 
 ### Requirement: Computed cost of a source
 In the cost of a source, fresh input, cache reads, cache writes and output SHALL
-each take their own price ([[model-prices]]). Fresh input is the input less the
+each take their own price (`model-prices`). Fresh input is the input less the
 two cache counters, so no token is counted two times.
 
 #### Scenario: Each kind of token
@@ -1856,7 +1860,7 @@ The input of an Antigravity request SHALL be `input_tokens` +
 
 ### Requirement: Price of an Antigravity request
 Each Antigravity request SHALL take the price of its own `model`
-([[model-prices#17]]).
+(`model-prices`, "Effort at the end of an antigravity model").
 
 #### Scenario: A model with an effort
 - **WHEN** the model of a transcript has an effort in its name
@@ -2052,7 +2056,7 @@ prompt response for the rest of its life. An Antigravity launch keeps its reader
 ### Requirement: Usage of one prompt response
 The fallback SHALL take the well-formed `_meta.quota.token_count` of a prompt
 response, or its `usage` where quota is absent or malformed, as what that one
-turn spent ([[acp-runtime]]).
+turn spent (`acp-runtime`).
 
 #### Scenario: A response with quota and usage
 - **WHEN** a response has both
@@ -2109,7 +2113,7 @@ price of the model of the session.
 
 ### Requirement: Price on an AI gateway
 A session on an AI gateway SHALL take no price of the table for any model
-([[model-prices#24]]).
+(`model-prices`, "Price of a gateway model").
 
 #### Scenario: A session on a gateway
 - **WHEN** a session runs on an AI gateway
@@ -2141,7 +2145,7 @@ included.
 
 ### Requirement: Flags of an unknown agent
 `PUT /v1/agents/{id}` SHALL refuse by name an agent that is not installed or
-configured here or on a `ready` host ([[hosts#127]]).
+configured here or on a `ready` host (`hosts`, "Agent id that no daemon lists").
 
 #### Scenario: An unknown agent
 - **WHEN** a client puts flags for an unknown agent
@@ -2155,19 +2159,19 @@ A launch SHALL pass the flags after the command of the agent.
 - **THEN** the launch takes its flags from the configuration
 
 ### Requirement: Log of the daemon
-The account of the own log of the daemon SHALL be [[telemetry]]: the telemetry
+The account of the own log of the daemon SHALL be `telemetry`: the telemetry
 store that it is read from, and its snapshot and stream routes.
 
 #### Scenario: A client that reads the log
 - **WHEN** a client reads the log of the daemon
-- **THEN** it uses the snapshot and stream routes of [[telemetry]]
+- **THEN** it uses the snapshot and stream routes of `telemetry`
 
 ### Requirement: Doctor report
 `doctor` SHALL report the environment that the daemon runs in: its own paths,
 every installed and configured agent with what discovery made of it, each agent
-that is pinned and not installed ([[agent-install#49]]), the tools that a session
-and a published task need (`git`, `gh`), and a worktree root that it cannot
-write.
+that is pinned and not installed (`agent-install`, "Doctor on pinned agents"),
+the tools that a session and a published task need (`git`, `gh`), and a worktree
+root that it cannot write.
 
 #### Scenario: A report of the agents
 - **WHEN** a user runs `doctor`
@@ -2185,8 +2189,8 @@ write.
 ### Requirement: ACP agent listing
 `GET /v1/acp-agents` SHALL serve the cached ACP registry: the installed and
 configured agents, then the agents of the index that are not installed
-([[agent-install#38]], [[agent-install#39]], [[agent-install#40]],
-[[agent-install#41]]).
+(`agent-install`, "Order of the agent list", "not_installed status", "New fields
+of AcpAgentDto", "Fields of AgentOperationDto").
 
 #### Scenario: An installed agent and a user agent
 - **WHEN** an index agent is installed and a user agent is configured
@@ -2272,10 +2276,11 @@ first URL: a hop to `http` is refused, not silently taken.
 
 ### Requirement: Index entry that names a shell
 An index entry SHALL be refused by id, logged, and not installable
-([[agent-install#4]]) when a word of its command names a shell interpreter (`sh`,
-`bash`, `zsh`, `dash`, `fish`, `cmd`, `powershell`, `pwsh`), compared without case
-since `SH` can name the file `sh`, or is a flag shaped like `-c`, bundled short
-options included, as `-lc` bundles `-l` with it.
+(`agent-install`, "Refused program of an entry") when a word of its command
+names a shell interpreter (`sh`, `bash`, `zsh`, `dash`, `fish`, `cmd`,
+`powershell`, `pwsh`), compared without case since `SH` can name the file `sh`,
+or is a flag shaped like `-c`, bundled short options included, as `-lc` bundles
+`-l` with it.
 
 #### Scenario: A shell behind a launcher
 - **WHEN** an entry names a shell directly, behind a launcher such as `env`, or in
@@ -2427,8 +2432,8 @@ waits behind that lock.
 
 ### Requirement: Events of a far task
 On a source daemon, `session=far~TASK_ID~WORKER_SESSION_ID`, or a `task` that
-names a far task with no `session`, SHALL be read from the worker
-([[hosts#105]]).
+names a far task with no `session`, SHALL be read from the worker (`hosts`,
+"Events of a far session").
 
 #### Scenario: A far session and a far task
 - **WHEN** a client reads the events of a far session or a far task
@@ -2452,9 +2457,9 @@ Each `session_id` of an event of a far task SHALL answer under its `far~` id.
 - **THEN** its `session_id` is the `far~` id
 
 ### Requirement: AI permission status route
-`GET /v1/permissions/ai` SHALL answer the settings of the AI permission model, the
-model that the `ai` permission mode answers with ([[the-ai-permission-mode]]), and
-whether it can answer, as an `AiPermissionsStatusDto`.
+`GET /v1/permissions/ai` SHALL answer the settings of the AI permission model,
+the model that the `ai` permission mode answers with (`the-ai-permission-mode`),
+and whether it can answer, as an `AiPermissionsStatusDto`.
 
 #### Scenario: The routes and types in OpenAPI
 - **WHEN** a client reads the OpenAPI document
@@ -2493,8 +2498,8 @@ stream carries none.
 - **THEN** it gets no `ai_permissions_updated` event
 
 ### Requirement: Routes of the learned permissions
-Learned permissions ([[acp-runtime#9]]) SHALL be exposed under
-`/v1/permissions/learned` for list, get and delete.
+Learned permissions (`acp-runtime`, "Learned permission row") SHALL be exposed
+under `/v1/permissions/learned` for list, get and delete.
 
 #### Scenario: A read and a delete
 - **WHEN** a client lists, gets and deletes learned permissions
@@ -2523,7 +2528,8 @@ writes one.
 
 ### Requirement: Push of a learned row
 `POST /v1/permissions/learned` SHALL take a whole row, as a daemon that syncs to
-this one pushes a decision that was made there ([[the-ai-permission-mode#21]]).
+this one pushes a decision that was made there (`the-ai-permission-mode`,
+"Recorded learned row").
 
 #### Scenario: A pushed decision
 - **WHEN** a syncing daemon posts a whole row
@@ -2696,7 +2702,7 @@ accepts no more work.
 
 ### Requirement: Routes of agent questions
 Two routes SHALL serve the questions that an agent asks with its own tool
-([[acp-runtime#21]]).
+(`acp-runtime`, "Question of an agent").
 
 #### Scenario: A question of an agent
 - **WHEN** an agent asks a question in any permission mode
@@ -2780,7 +2786,7 @@ way as the route.
 ### Requirement: Event of changed pull requests
 `pull_requests_changed` SHALL carry `{repository_id}`: the repository whose
 requests moved, on the forge since its fetch last read them, or in what Ariadne
-keeps of them ([[pull-requests]]).
+keeps of them (`pull-requests`).
 
 #### Scenario: A request that moves
 - **WHEN** a request of a repository moves
@@ -2811,7 +2817,7 @@ NOT store them.
 ### Requirement: Event of the forge settings
 `forge_settings_updated` SHALL carry the complete `ForgeTunnelDto`: the tunnel
 switch, its state, URL, bound listener address, `since` and `error`
-([[webhooks-and-tunnel]]).
+(`webhooks-and-tunnel`).
 
 #### Scenario: A switch write
 - **WHEN** a user writes the switch
@@ -2834,7 +2840,7 @@ tunnel state change.
 
 ### Requirement: Event of a host
 `host_updated` SHALL carry the complete `HostDto`: `name`, `kind`, `endpoint`,
-`status`, `error` and `remote` ([[hosts]]).
+`status`, `error` and `remote` (`hosts`).
 
 #### Scenario: A host event
 - **WHEN** a host changes
@@ -2864,7 +2870,7 @@ of a host changes.
 
 ### Requirement: Event of a written AI gateway
 `ai_gateway_updated` SHALL carry the complete `AiGatewayDto` of a created or
-changed gateway, with `api_key_set` ([[ai-gateways]]).
+changed gateway, with `api_key_set` (`ai-gateways`).
 
 #### Scenario: A new gateway
 - **WHEN** a gateway is created
@@ -2892,8 +2898,8 @@ The AI gateway events SHALL have no goal or task routing scope.
 - **THEN** it gets no AI gateway event
 
 ### Requirement: Event of an explanation
-`explanation_updated` SHALL carry the complete `ExplanationDto`, with its `steps`
-once it is `done` ([[explanations]]).
+`explanation_updated` SHALL carry the complete `ExplanationDto`, with its
+`steps` once it is `done` (`explanations`).
 
 #### Scenario: A finished explanation
 - **WHEN** an explanation is `done`
@@ -2901,7 +2907,8 @@ once it is `done` ([[explanations]]).
 
 ### Requirement: Publication of the explanation event
 The daemon SHALL publish `explanation_updated` on the start and on the end of an
-explanation, and where a start answers a kept one ([[explanations#23]]).
+explanation, and where a start answers a kept one (`explanations`, "Event of a
+kept start").
 
 #### Scenario: A start
 - **WHEN** a user starts an explanation
@@ -2927,7 +2934,7 @@ The explanation event of a pull request SHALL have no goal or task scope.
 
 ### Requirement: Event of a plan document
 `plan_document_updated` SHALL carry the complete `PlanDocumentDto` of the
-revision that was saved or approved ([[plan-documents]]).
+revision that was saved or approved (`plan-documents`).
 
 #### Scenario: A saved revision
 - **WHEN** a revision is saved
@@ -2942,7 +2949,7 @@ revision that was saved or approved ([[plan-documents]]).
 
 ### Requirement: Event of changed issues
 `issues_changed` SHALL carry `{repository_id}`: the repository whose open issues
-moved on its forge since its fetch last read them ([[issues-and-goals]]).
+moved on its forge since its fetch last read them (`issues-and-goals`).
 
 #### Scenario: A moved issue
 - **WHEN** an open issue of a repository moves
@@ -2970,8 +2977,8 @@ The daemon SHALL NOT store the issues.
 - **THEN** it gets no `issues_changed`
 
 ### Requirement: Remote task protocol route
-`GET /v1/remote-tasks/protocol` SHALL return
-`{protocol: "remote-tasks-v1", daemon_id}` ([[hosts#101]]).
+`GET /v1/remote-tasks/protocol` SHALL return `{protocol: "remote-tasks-v1",
+daemon_id}` (`hosts`, "Remote task protocol").
 
 #### Scenario: A source that asks a worker
 - **WHEN** a source daemon reads the protocol of a worker
@@ -3043,8 +3050,8 @@ task.
   answer
 
 ### Requirement: Refused authorization
-A stale or cancelled authorization SHALL return 409
-([[goal-and-task-lifecycle#22]]).
+A stale or cancelled authorization SHALL return 409 (`goal-and-task-lifecycle`,
+"Authorization after a cancellation").
 
 #### Scenario: A stale revision
 - **WHEN** a source authorizes a stale revision
@@ -3275,9 +3282,11 @@ retries SHALL remain unchanged.
 - **THEN** the permissions are those of before the dependency controls
 
 ### Requirement: References of remote tasks
-Source routes SHALL project new remote tasks through references ([[hosts#102]],
-[[hosts#103]], [[hosts#104]], [[hosts#105]], [[hosts#106]], [[hosts#107]],
-[[hosts#108]], [[hosts#109]], [[hosts#110]]).
+Source routes SHALL project new remote tasks through references (`hosts`,
+"Protocol of new remote tasks", "Conditions of an authorization", "Failure
+request for a failed dependency", "Referenced tasks in source views", "Worker
+resolution by daemon ID", "Freshness of references", "No stored agent messages",
+"Cancel intent", "Usage of referenced tasks").
 
 #### Scenario: A new remote task on the source
 - **WHEN** a client reads a new remote task on the source
@@ -3341,7 +3350,7 @@ Each task read route SHALL read a head commit against a base.
 
 ### Requirement: Range of an unmerged task
 Before the merge, the head SHALL be the task branch, and the base the base of
-[[goal-and-task-lifecycle#16]].
+"Gate and diff of a linked task" in `goal-and-task-lifecycle`.
 
 #### Scenario: An open task
 - **WHEN** a client reads a task before its merge
@@ -3357,7 +3366,7 @@ parent.
 
 ### Requirement: Range on an unborn base
 Where the head has no earlier commit, the base SHALL be the empty tree of Git
-([[repositories-branches-and-worktrees#7]]).
+(`repositories-branches-and-worktrees`, "Orphan branch on an unborn base").
 
 #### Scenario: A branch on an unborn base
 - **WHEN** a task branch is on an unborn base
@@ -3371,8 +3380,8 @@ A task with no branch and no merge commit SHALL answer 409.
 - **THEN** the answer is 409
 
 ### Requirement: Reads of a review or babysit task
-The task of a review or a babysit ([[reviewing-a-request]],
-[[babysitting-a-request-by-hand]]) has no branch of its own. It SHALL read the
+The task of a review or a babysit (`reviewing-a-request`,
+`babysitting-a-request-by-hand`) has no branch of its own. It SHALL read the
 change of its request.
 
 #### Scenario: A review task
@@ -3384,9 +3393,9 @@ change of its request.
 - **THEN** it gets the change of its request
 
 ### Requirement: Reads of a kept request
-While Ariadne has a row of the request, the reads SHALL be those of
-[[reviewing-a-request#12]] and [[reviewing-a-request#12a]] for a call with no
-session. They refuse no session.
+While Ariadne has a row of the request, the reads SHALL be those of "Diff route
+of a request" and "Tree route of a request" in `reviewing-a-request` for a call
+with no session. They refuse no session.
 
 #### Scenario: A call with a session
 - **WHEN** a session reads the task of a kept request
@@ -3417,8 +3426,8 @@ commit.
 - **THEN** the change is against the first parent of the merge commit
 
 ### Requirement: Unknown range of a request
-A range that is not known SHALL answer the range error of
-[[reviewing-a-request#12]].
+A range that is not known SHALL answer the range error of "Range error" in
+`reviewing-a-request`.
 
 #### Scenario: A request with no known range
 - **WHEN** the row went and the range is not known
@@ -3432,16 +3441,16 @@ A range that is not known SHALL answer the range error of
 - **THEN** it gets a unified diff as text
 
 ### Requirement: Options of the task diff
-The task diff SHALL take `stat` and `path`, as
-`GET /v1/pull-requests/{id}/diff` does ([[reviewing-a-request]]).
+The task diff SHALL take `stat` and `path`, as `GET /v1/pull-requests/{id}/diff`
+does (`reviewing-a-request`).
 
 #### Scenario: A stat of one path
 - **WHEN** a client sends `stat` and `path`
 - **THEN** the diff takes them
 
 ### Requirement: Diff of an explainer
-An `explainer` session SHALL get the diff of the two commits that its explanation
-started on ([[explanations#12]]).
+An `explainer` session SHALL get the diff of the two commits that its
+explanation started on (`explanations`, "Diff of the pinned commits").
 
 #### Scenario: A commit after the start
 - **WHEN** a commit is made after the explanation started
@@ -3582,7 +3591,7 @@ be required to send one.
 
 ### Requirement: Title of a creation response
 The response of a creation SHALL always have `title`. The rules for a missing
-title are in [[goal-and-task-lifecycle]].
+title are in `goal-and-task-lifecycle`.
 
 #### Scenario: A response
 - **WHEN** a goal or a task is created

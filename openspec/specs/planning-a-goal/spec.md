@@ -4,10 +4,10 @@
 
 How a goal becomes a plan of tasks, and what the orchestrator does for the rest
 of that goal. It is the one agent type Ariadne defines
-([[skills-and-staffed-agents]]), the one seat that talks to the user, and the
-one that outlives its own hand-off.
+(`skills-and-staffed-agents`), the one seat that talks to the user, and the one
+that outlives its own hand-off.
 
-Every goal runs on a workflow ([[workflows]]). The orchestrator plans the tasks;
+Every goal runs on a workflow (`workflows`). The orchestrator plans the tasks;
 the workflow's columns say how each task is built, checked and landed.
 
 In scope:
@@ -20,12 +20,11 @@ In scope:
 
 Out of scope:
 
-- the columns and their gates ([[workflows]])
-- the model catalog that the sizing reads ([[models-effort-and-pins]])
-- the skills that the staffing names ([[skills-and-staffed-agents]])
-- the shapes of the MCP tools ([[mcp-tool-surface]])
-- the format, the check and the approval of the plan document
-  ([[plan-documents]])
+- the columns and their gates (`workflows`)
+- the model catalog that the sizing reads (`models-effort-and-pins`)
+- the skills that the staffing names (`skills-and-staffed-agents`)
+- the shapes of the MCP tools (`mcp-tool-surface`)
+- the format, the check and the approval of the plan document (`plan-documents`)
 
 ## Requirements
 
@@ -57,7 +56,7 @@ id, title, skills, capability band, and description.
 
 ### Requirement: Workflow of a goal in planning
 The workflow of a goal SHALL be chosen when the goal is created, or taken from
-the default of its first repository ([[workflows]]).
+the default of its first repository (`workflows`).
 
 #### Scenario: No workflow named
 - **GIVEN** a goal created with no workflow
@@ -82,7 +81,8 @@ conversation settles.
 
 ### Requirement: Title instruction for a named goal
 If the daemon named the goal, the first orchestrator turn SHALL include the
-title instruction of [[prompts-and-simplified-technical-english#22]].
+title instruction of "Title request on the first turn" in
+`prompts-and-simplified-technical-english`.
 
 #### Scenario: A provisional title
 - **GIVEN** a goal that the daemon named
@@ -106,7 +106,7 @@ about the goal is open.
 
 ### Requirement: Question tool
 The orchestrator SHALL ask the user with the question tool of its own client
-([[mcp-tool-surface]]).
+(`mcp-tool-surface`).
 
 #### Scenario: A question
 - **WHEN** the orchestrator asks the user
@@ -167,7 +167,7 @@ and end with one direct question that a "yes" answers with the recommendation.
   one direct question
 
 ### Requirement: Owner of the question rules
-How to ask SHALL belong to the session rules ([[mcp-tool-surface]]). Asking one
+How to ask SHALL belong to the session rules (`mcp-tool-surface`). Asking one
 question at a time, with these parts, belongs to the playbook. So does what to
 do when a turn starts while a question has no answer (see "Turn while a question
 is open").
@@ -224,7 +224,7 @@ split them apart.
 
 ### Requirement: Language of a ticket
 Each ticket SHALL be written in Simplified Technical English
-([[prompts-and-simplified-technical-english]]).
+(`prompts-and-simplified-technical-english`).
 
 #### Scenario: A ticket
 - **WHEN** the orchestrator writes a ticket
@@ -380,7 +380,8 @@ plan, not once per task.
 
 ### Requirement: One agent for each column
 The orchestrator SHALL staff one agent on every column of each task
-([[workflows]]), but none on a column with `session:` ([[workflows#15]]).
+(`workflows`), but none on a column with `session:` (`workflows`, "No agent for
+a session column").
 
 #### Scenario: The columns of a task
 - **WHEN** the orchestrator staffs a task
@@ -388,8 +389,8 @@ The orchestrator SHALL staff one agent on every column of each task
 
 ### Requirement: One model for each agent
 The orchestrator SHALL give every agent one model from the catalog
-([[models-effort-and-pins]]). A model is required, so no agent is staffed
-without one.
+(`models-effort-and-pins`). A model is required, so no agent is staffed without
+one.
 
 #### Scenario: A staffed agent
 - **WHEN** the orchestrator staffs an agent
@@ -403,10 +404,10 @@ A column's agent SHALL run on the column's skills unless the task names others.
 - **THEN** the agent runs on the column's skills
 
 ### Requirement: Brief of an agent
-An agent SHALL get a brief ([[skills-and-staffed-agents#12]]) for what it alone
-needs and the ticket does not say, such as sources, a work order, or what to
-judge, and none where the ticket says everything. Every column reads the ticket,
-so a hint for one agent has nowhere else to go.
+An agent SHALL get a brief (`skills-and-staffed-agents`, "Effort and brief of a
+staffing") for what it alone needs and the ticket does not say, such as sources,
+a work order, or what to judge, and none where the ticket says everything. Every
+column reads the ticket, so a hint for one agent has nowhere else to go.
 
 #### Scenario: A ticket that says everything
 - **GIVEN** a ticket that says everything an agent needs
@@ -415,7 +416,7 @@ so a hint for one agent has nowhere else to go.
 
 ### Requirement: Rank of a column's model
 For each column the orchestrator SHALL take a model at one of the ranks in the
-column's capability band ([[workflows]]). A band that names more than one rank
+column's capability band (`workflows`). A band that names more than one rank
 lets it pick any rank in it.
 
 #### Scenario: A band of two ranks
@@ -457,8 +458,8 @@ effort that finish the work.
 
 ### Requirement: Different agents for coding and review
 A task's coding and review columns SHALL take models of different ACP agents
-([[models-effort-and-pins#12]]) where an eligible one stands at one of the
-review column's ranks.
+(`models-effort-and-pins`, "Agents of the registry") where an eligible one
+stands at one of the review column's ranks.
 
 #### Scenario: An eligible second agent
 - **GIVEN** an eligible model of another ACP agent at a review rank
@@ -527,7 +528,7 @@ the plan document and changes it there.
 
 ### Requirement: No question about what a column settles
 The orchestrator SHALL NOT ask about what a column settles. Whether a task is
-reviewed, and how it lands, follow from the goal's workflow ([[workflows]]).
+reviewed, and how it lands, follow from the goal's workflow (`workflows`).
 
 #### Scenario: No reviewer question
 - **WHEN** the orchestrator staffs a task
@@ -535,7 +536,7 @@ reviewed, and how it lands, follow from the goal's workflow ([[workflows]]).
 
 ### Requirement: Complete plan document
 After the last answer the orchestrator SHALL write the complete plan document
-([[plan-documents]]): the summary, each decision with its reason, and each task
+(`plan-documents`): the summary, each decision with its reason, and each task
 with its ticket, its agents, its models and its dependencies.
 
 #### Scenario: The last answer
@@ -595,10 +596,10 @@ with `spec-writing` on its develop column.
 
 ### Requirement: Only start of a plan
 The user's approval of one revision of the plan document SHALL be the only start
-of a plan ([[plan-documents#45]], [[plan-documents#46]], [[plan-documents#47]],
-[[plan-documents#48]], [[plan-documents#49]], [[plan-documents#50]],
-[[plan-documents#51]], [[plan-documents#52]], [[plan-documents#53]],
-[[plan-documents#54]]).
+of a plan (`plan-documents`, "Approval of a revision", "Only the user approves",
+"Refused approval", "Check at the approval", "One write for an approval", "Task
+from a plan", "Draft on the worker of a far host", "Approval as the only start
+of a plan", "Record of the approved revision", "News of the start").
 
 #### Scenario: No approval
 - **WHEN** the plan document is written and not approved
@@ -627,7 +628,7 @@ The approval of the plan document SHALL start every task.
 
 ### Requirement: End of plan mode at an approval
 The approval of the plan document SHALL end the plan mode that the orchestrator
-planned in ([[acp-runtime#22]]).
+planned in (`acp-runtime`, "Mode after the approval").
 
 #### Scenario: The approval
 - **GIVEN** an orchestrator in plan mode
@@ -736,7 +737,7 @@ it delegated.
 
 ### Requirement: Posts from the agents
 Any agent SHALL be able to post to the orchestrator about anything that it needs
-to know, and the post arrives as a turn ([[posts-to-a-session]]).
+to know, and the post arrives as a turn (`posts-to-a-session`).
 
 #### Scenario: A post
 - **WHEN** an agent posts to the orchestrator
@@ -752,7 +753,7 @@ The orchestrator SHALL act on what it is told or post back.
 ### Requirement: Tools of an answer
 The orchestrator SHALL answer a wake with `list_tasks`, and then with
 `retry_task`, `cancel_task`, `update_task`, `switch_session`
-([[mcp-tool-surface]]) or nothing at all.
+(`mcp-tool-surface`) or nothing at all.
 
 #### Scenario: A wake
 - **WHEN** the orchestrator is woken
@@ -772,7 +773,8 @@ For each failed task the orchestrator SHALL retry, rewrite or cancel it.
 
 ### Requirement: Retry with an unstaffed column
 A retry of a task with a column that nobody staffs SHALL be refused by the
-column's name ([[goal-and-task-lifecycle#12]]), and `retry_task` says so.
+column's name (`goal-and-task-lifecycle`, "Retry with an unstaffed column"), and
+`retry_task` says so.
 
 #### Scenario: An unstaffed column
 - **WHEN** `retry_task` names a task with an unstaffed column
@@ -890,7 +892,7 @@ goal whose plan is approved.
 
 ### Requirement: Plan mode
 The orchestrator SHALL plan in the plan mode of its agent, where the agent has
-one ([[acp-runtime#22]]).
+one (`acp-runtime`, "Plan mode of a planning orchestrator").
 
 #### Scenario: An agent with plan mode
 - **GIVEN** an orchestrator whose agent has a plan mode
@@ -917,9 +919,10 @@ permission answer carries no reason, so the briefing carries the instruction.
 
 ### Requirement: Permission for the Ariadne tools
 While the goal is in planning, the daemon SHALL allow the request for a tool of
-Ariadne's server in every repository permission mode ([[acp-runtime#9]]). Claude
-Code asks permission for each MCP tool that is not read-only, and an allow rule
-or a `PreToolUse` hook does not change that.
+Ariadne's server in every repository permission mode (`acp-runtime`, "Ariadne
+tool of a planning orchestrator"). Claude Code asks permission for each MCP tool
+that is not read-only, and an allow rule or a `PreToolUse` hook does not change
+that.
 
 #### Scenario: Every permission mode
 - **GIVEN** a planning orchestrator
@@ -938,7 +941,7 @@ the approval.
 
 ### Requirement: No Ariadne word in the skill
 The `orchestration` skill SHALL name no Ariadne word
-([[skills-and-staffed-agents#16]]).
+(`skills-and-staffed-agents`, "No Ariadne word in a shipped skill").
 
 #### Scenario: The skill text
 - **WHEN** the `orchestration` skill is read
@@ -956,7 +959,8 @@ a ticket, write the whole plan document, and run the plan to its end.
 ### Requirement: Owner of each Ariadne rule
 Each Ariadne rule that the skill held SHALL have one owner: the orchestrator
 seat text or the orchestrator seat's `orchestration` supplement
-([[prompts-and-simplified-technical-english#21]]).
+(`prompts-and-simplified-technical-english`, "Supplement of a skill and a
+seat").
 
 #### Scenario: One owner
 - **WHEN** the seat text and the supplement are read
@@ -964,7 +968,8 @@ seat text or the orchestrator seat's `orchestration` supplement
 
 ### Requirement: Three rules of the seat text
 The orchestrator seat text SHALL keep its three rules (see "No code by the
-orchestrator", [[prompts-and-simplified-technical-english#5]]).
+orchestrator", `prompts-and-simplified-technical-english`, "Owner of the
+planning rules").
 
 #### Scenario: The seat text
 - **WHEN** the seat text is read
@@ -1013,10 +1018,10 @@ review columns.
 - **THEN** it keeps each choice within its column's ranks
 
 ### Requirement: Review of an edited document
-When the user sends an edited plan document back for review
-([[plan-documents#57]], [[plan-documents#58]], [[plan-documents#59]],
-[[plan-documents#60]], [[plan-documents#61]]), the `orchestration` skill SHALL
-keep the user's edits and repair only what those edits broke.
+When the user sends an edited plan document back for review (`plan-documents`,
+"Send back for review", "Refused send back", "Content of a send back", "Event of
+a review that starts", "End of a review"), the `orchestration` skill SHALL keep
+the user's edits and repair only what those edits broke.
 
 #### Scenario: An edited plan
 - **WHEN** the user sends an edited plan back

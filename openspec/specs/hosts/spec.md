@@ -25,18 +25,19 @@ Out of scope:
 - a reverse forward from the far daemon
 - a reconnect of every host in one request
 - any write from a host back to this daemon
-- the CLI selection, which follows [[command-line-interface#43]],
-  [[command-line-interface#44]], [[command-line-interface#45]],
-  [[command-line-interface#46]], [[command-line-interface#47]],
-  [[command-line-interface#48]], [[command-line-interface#49]] and
-  [[command-line-interface#50]]
+- the CLI selection, which follows "Host selection", "Endpoint of local", "Kind
+  of each command path", "List on all hosts", "Local-only command with a host",
+  "Host-owned writes on a named host", "Query on a host" and "Host list columns"
+  in `command-line-interface`
 - the transports and the event stream, which belong to
-  [[http-api-event-stream-and-usage]]
+  `http-api-event-stream-and-usage`
 - the reading of the hosts by the desktop app, with the host picker, the Hosts
-  screen and one stream for each host: it belongs to [[desktop-app#51]],
-  [[desktop-app#52]], [[desktop-app#53]], [[desktop-app#54]],
-  [[desktop-app#55]], [[desktop-app#56]], [[desktop-app#57]],
-  [[desktop-app#58]], [[desktop-app#59]] and [[desktop-app#60]]
+  screen and one stream for each host: it belongs to "Hosts that the app reads",
+  "Hosts screen", "Typed client of a host", "Host in every query key", "Host
+  picker in the settings", "Host param beside a panel param", "List query of
+  each selected host", "Goals board of the selected hosts", "Hosts that the
+  attention surfaces read" and "Host of the task panel requests" in
+  `desktop-app`
 
 ## Requirements
 
@@ -625,7 +626,7 @@ apply.
 - **THEN** the forward uses that configuration
 
 ### Requirement: Host selection of the CLI
-CLI host selection SHALL follow [[command-line-interface]].
+CLI host selection SHALL follow `command-line-interface`.
 
 #### Scenario: A hosts file of the client
 - **GIVEN** a client configuration with the hosts `zeta` and then `alpha`
@@ -880,7 +881,7 @@ The OpenAPI document SHALL carry the reconnect route.
 - **THEN** it has the reconnect route
 
 ### Requirement: Query routes under a host
-Every Prometheus and Loki route of [[telemetry-query-apis]] SHALL also be served
+Every Prometheus and Loki route of `telemetry-query-apis` SHALL also be served
 under `/v1/hosts/{host}/<same path>`, with the same methods and parameters.
 `{host}` is a host name or `all`.
 
@@ -1089,24 +1090,25 @@ i64, "to_ms": i64}` and answer `{"series": [{"labels", "points": [[ms, value]],
 
 ### Requirement: Samples and rollups of a series
 The series data answer SHALL give each series that a selector names, with its
-raw samples and the rollups of the hours with none
-([[telemetry-query-apis#13]]).
+raw samples and the rollups of the hours with none (`telemetry-query-apis`,
+"Retention of rollups and quarters").
 
 #### Scenario: Hours with no raw samples
 - **WHEN** a named series has hours with rollups only
 - **THEN** the answer has the points and those rollups
 
 ### Requirement: Money mark of a series
-`money` SHALL mark a counter in USD ([[telemetry-query-apis#11]]).
+`money` SHALL mark a counter in USD (`telemetry-query-apis`, "Charges of a USD
+counter").
 
 #### Scenario: A cost counter
 - **WHEN** a series is a counter in USD
 - **THEN** `money` marks it
 
 ### Requirement: Quarter rows of a series
-A counter with quarter rows ([[telemetry#4b]]) SHALL also have `quartered`: the
-rows that `xincrease` reads in place of `rollups`, each quarter with its `width`
-in ms.
+A counter with quarter rows (`telemetry`, "Quarter rows of expired counter
+samples") SHALL also have `quartered`: the rows that `xincrease` reads in place
+of `rollups`, each quarter with its `width` in ms.
 
 #### Scenario: A counter with quarter rows
 - **WHEN** a named counter has quarter rows
@@ -1121,7 +1123,7 @@ A rollup with no `width` SHALL be an hour.
 
 ### Requirement: No quarter rows
 A daemon with no quarter rows SHALL send no `quartered`, so `xincrease` reads
-its hours ([[telemetry-query-apis#11a]]).
+its hours (`telemetry-query-apis`, "Hour with no quarter row").
 
 #### Scenario: A series with no quarter rows
 - **WHEN** a daemon sends such a series
@@ -1392,7 +1394,7 @@ every dashboard
 the tunnel switch
 every AI gateway
 the default decision model
-the set of installed agents ([[agent-install#58]])
+the set of installed agents (agent-install, "Order of the set push")
 the AI permission settings
 the portable configuration
 ```
@@ -1525,7 +1527,7 @@ gateway push route").
 
 ### Requirement: Push of the installed agents on a change
 An `acp_agent_updated` event SHALL push the set of installed agents when it
-changes ([[agent-install#58]]).
+changes (`agent-install`, "Set push on a record change").
 
 #### Scenario: A new installed agent
 - **WHEN** `acp_agent_updated` changes the set of installed agents
@@ -1698,7 +1700,8 @@ For each match the daemon SHALL send `PUT /v1/repositories/{id}` with the local
 
 ### Requirement: Webhook settings of a matched repository
 The repository push SHALL also send the forge `webhook` switch and
-`poll_interval_minutes` where they differ ([[webhooks-and-tunnel#22]]).
+`poll_interval_minutes` where they differ (`webhooks-and-tunnel`, "Switch and
+interval fields").
 
 #### Scenario: A changed poll interval
 - **WHEN** the local webhook switch or poll interval differs
@@ -1861,7 +1864,7 @@ A host that is on SHALL be `unavailable` where the model cannot answer there.
 
 ### Requirement: Refused enable on a host that is off
 A host that is off and cannot reach the model SHALL refuse `enabled: true` with
-a 422 ([[the-ai-permission-mode#9]]).
+a 422 (`the-ai-permission-mode`, "Refused enable").
 
 #### Scenario: An unreachable model
 - **WHEN** a host that is off cannot reach the model
@@ -2064,7 +2067,8 @@ A `forge_settings_updated` event that changes no switch SHALL push nothing.
 - **THEN** no push is sent
 
 ### Requirement: Own tunnel of a host
-The host SHALL then open or close its own tunnel ([[webhooks-and-tunnel#18]]).
+The host SHALL then open or close its own tunnel (`webhooks-and-tunnel`, "Switch
+off", "Switch on").
 
 #### Scenario: A switch push
 - **WHEN** the host takes the switch
@@ -2135,7 +2139,8 @@ stay the settings of the host.
 
 ### Requirement: Refused synced-setting commands on a host
 The CLI SHALL refuse each command of this list with `--host NAME` or `--host
-all`: `local` writes them and syncs them ([[command-line-interface#45]]).
+all`: `local` writes them and syncs them (`command-line-interface`, "Synced
+settings that are local only").
 
 ```
 models rank
@@ -2187,7 +2192,7 @@ agent that only a host knows.
 ### Requirement: Agent flags of a host
 `PUT /v1/agents/{id}` SHALL store the flags when the local registry or a `ready`
 host's `GET /v1/acp-agents` lists the id with a status other than
-`not_installed` ([[agent-install#44]]).
+`not_installed` (`agent-install`, "Agents that lists and pins know").
 
 #### Scenario: An agent only a ready host lists
 - **WHEN** the user writes its flags on `local`
@@ -2218,7 +2223,7 @@ push for the agent route.
 - **THEN** the configuration push starts at once
 
 ### Requirement: AI gateway push route
-Each AI gateway ([[ai-gateways]]) SHALL be pushed with `PUT
+Each AI gateway (`ai-gateways`) SHALL be pushed with `PUT
 /v1/ai-gateways/{name}`, with its `base_url` and its `api_key`.
 
 #### Scenario: A local gateway
@@ -2335,7 +2340,7 @@ The source SHALL send the current decision model pair on
 
 ### Requirement: Digest of the decision model
 The digest SHALL cover the decision model pair and the clear value
-([[daemon-link#33]]).
+(`daemon-link`, "Digest of the decision model item").
 
 #### Scenario: A drift of the default
 - **WHEN** the default of the host drifts
@@ -2343,7 +2348,7 @@ The digest SHALL cover the decision model pair and the clear value
 
 ### Requirement: Digest without a decision model
 A supported digest without `decision_model` SHALL skip the decision model item
-([[daemon-link#34]]).
+(`daemon-link`, "Digest with no decision model key").
 
 #### Scenario: A host with an older digest
 - **WHEN** the digest of the host predates the default
@@ -2648,7 +2653,8 @@ A release source SHALL contain `kind: release`, `repository`, and an explicit
 
 ### Requirement: Tools of a setup request
 The optional `tools` of a setup request SHALL select the agents that the worker
-is prepared for ([[agent-install#62]]) and GitHub tooling.
+is prepared for (`agent-install`, "Selected agents of setup") and GitHub
+tooling.
 
 #### Scenario: Selected tools
 - **WHEN** a request selects an agent and GitHub
@@ -3004,7 +3010,7 @@ A missing item SHALL be installed.
 
 ### Requirement: No ACP agent package in setup
 Setup SHALL install no ACP agent package. The sync installs the agents
-([[agent-install#61]]).
+(`agent-install`, "Sync installs the agents").
 
 #### Scenario: A selected agent
 - **WHEN** setup prepares an agent
@@ -3329,7 +3335,7 @@ with systemd user services.
 
 ### Requirement: Relay processes of a new Linux service
 New Linux service definitions SHALL preserve relay processes on daemon stop
-([[install-service-and-release#12]]).
+(`install-service-and-release`, "Kill mode of the systemd unit").
 
 #### Scenario: A daemon stop
 - **WHEN** a new Linux service stops
@@ -3528,7 +3534,7 @@ The process of the service SHALL be the `MainPID` of systemd or the pid in
 
 ### Requirement: Pid of the health answer
 The health step SHALL pass only when the daemon that answers reports the pid of
-the service ([[install-service-and-release#21]]).
+the service (`install-service-and-release`, "Pid in health").
 
 #### Scenario: A daemon outside the service answers
 - **WHEN** the answering daemon is not the service process
@@ -3805,7 +3811,7 @@ A failed or incomplete result SHALL exit unsuccessfully.
 
 ### Requirement: Install from the Add machine dialog
 The Desktop Hosts screen SHALL install a worker through the install method of
-its "Add machine" dialog ([[desktop-app#52a]]).
+its "Add machine" dialog (`desktop-app`, "Add machine dialog").
 
 #### Scenario: An install
 - **WHEN** the user takes the install method of "Add machine"
@@ -3849,7 +3855,8 @@ request.
 
 ### Requirement: Tools that selections install
 Tool selections SHALL install Git and optional `gh`, plus what each selected
-agent needs ([[agent-install#62]]): its runtime and its provider CLI.
+agent needs (`agent-install`, "Install of what an agent lacks"): its runtime and
+its provider CLI.
 
 #### Scenario: A selected agent
 - **WHEN** the user selects an agent
@@ -4264,9 +4271,8 @@ Host configuration, colours and icons SHALL never enter catalog sync.
 
 ### Requirement: Host add command
 `ariadne host add` SHALL call the host creation route (see "Host creation
-route") on the local daemon ([[command-line-interface#52]],
-[[command-line-interface#54]], [[command-line-interface#56]],
-[[command-line-interface#57]]).
+route") on the local daemon (`command-line-interface`, "Host add", "Colors of a
+host", "Daemon errors of host commands", "Daemon of host writes").
 
 #### Scenario: An add
 - **WHEN** the user runs `ariadne host add`
@@ -4274,9 +4280,8 @@ route") on the local daemon ([[command-line-interface#52]],
 
 ### Requirement: Host edit command
 `ariadne host edit` SHALL call the host change route (see "Host change route")
-on the local daemon ([[command-line-interface#53]],
-[[command-line-interface#54]], [[command-line-interface#56]],
-[[command-line-interface#57]]).
+on the local daemon (`command-line-interface`, "Host edit", "Colors of a host",
+"Daemon errors of host commands", "Daemon of host writes").
 
 #### Scenario: An edit
 - **WHEN** the user edits one field, or gives `null`
@@ -4284,8 +4289,8 @@ on the local daemon ([[command-line-interface#53]],
 
 ### Requirement: Host rm command
 `ariadne host rm` SHALL call the host removal route (see "Host removal route")
-on the local daemon ([[command-line-interface#55]],
-[[command-line-interface#56]], [[command-line-interface#57]]).
+on the local daemon (`command-line-interface`, "Host removal", "Daemon errors of
+host commands", "Daemon of host writes").
 
 #### Scenario: A removal
 - **WHEN** the user runs `ariadne host rm`
@@ -4545,7 +4550,8 @@ of the worker.
 
 ### Requirement: Skipped custom agents apart from registry agents
 `skipped_agents` is about custom agents. The host SHALL report a registry agent
-apart from it ([[agent-install#56]], [[agent-install#59]]).
+apart from it (`agent-install`, "Status route of a set", "Status in the host
+sync").
 
 #### Scenario: A registry agent that does not install
 - **WHEN** the host cannot use a registry agent
@@ -4801,7 +4807,7 @@ written, or until the launch fails.
 
 ### Requirement: Session row and the drain
 The session row SHALL NOT decide the drain: it reads `running` from the start of
-the agent on ([[scheduler-attention-and-watchdogs#11]]).
+the agent on (`scheduler-attention-and-watchdogs`, "Turn in flight").
 
 #### Scenario: A running row between turns
 - **WHEN** a session row reads `running` and no turn is owed
@@ -4897,7 +4903,7 @@ CLI and desktop SHALL expose the state and error.
 
 ### Requirement: Sync problems on the desktop
 On the desktop, the hosts drop down SHALL be the one place for sync problems
-([[desktop-app#65]]).
+(`desktop-app`, "No sync on the screens that write local").
 
 #### Scenario: A failure
 - **WHEN** a host has a sync failure
@@ -5178,7 +5184,7 @@ npm SHALL reinstall the provider CLIs of the selected agents in the user prefix.
 
 ### Requirement: Agent packages of an earlier setup
 An update SHALL upgrade and remove no ACP agent package that an earlier setup
-installed ([[agent-install#64]]).
+installed (`agent-install`, "Agent packages of an earlier setup").
 
 #### Scenario: An earlier agent package
 - **WHEN** an update runs
@@ -5305,7 +5311,8 @@ SHALL use the local daemon.
 
 ### Requirement: Update button on the desktop
 Each host row of the Desktop Hosts screen with a saved setup SHALL offer
-"Update", with independent program and tool selections ([[desktop-app#52b]]).
+"Update", with independent program and tool selections (`desktop-app`, "Machine
+actions in a host row").
 
 #### Scenario: Tools alone
 - **WHEN** the user selects tools and not programs
@@ -5388,8 +5395,8 @@ Direct endpoints SHALL provide manual upgrade guidance.
 - **THEN** Ariadne shows manual guidance
 
 ### Requirement: Release selection
-Release selection SHALL follow [[install-service-and-release#22]],
-[[install-service-and-release#23]] and [[install-service-and-release#24]].
+Release selection SHALL follow "Update check report", "Update install" and
+"Staging before replacement" in `install-service-and-release`.
 
 #### Scenario: A newer release
 - **WHEN** a release upgrade selects a version
@@ -5725,8 +5732,8 @@ The JSON output of the saved setup commands SHALL use the route DTOs.
 - **THEN** it is one of these values
 
 ### Requirement: Item of an agent group
-For an agent, the item of a group SHALL be its preparation
-([[agent-install#62]]), not the agent.
+For an agent, the item of a group SHALL be its preparation (`agent-install`,
+"Kind of the preparation"), not the agent.
 
 #### Scenario: An agent
 - **WHEN** an inspection groups an agent
@@ -5757,7 +5764,7 @@ No manual action SHALL contain a credential value or provider command output.
 
 ### Requirement: Agents of an inspection
 `InspectionDto.agents` SHALL list the agents that are installed on this daemon,
-then its custom entries ([[agent-install#63]]).
+then its custom entries (`agent-install`, "Agents of an inspection").
 
 #### Scenario: Installed and custom agents
 - **WHEN** a client inspects a machine
@@ -5956,7 +5963,7 @@ them.
 
 ### Requirement: Agent plan item
 The item of an agent SHALL be `tool:<agent>`, with the title `Prepare <name>`
-([[agent-install#62]]).
+(`agent-install`, "Title of the preparation step").
 
 #### Scenario: A selected agent
 - **WHEN** a request selects an agent
@@ -6105,8 +6112,8 @@ Each manual item SHALL print its reason and its command.
 
 ### Requirement: Host check before a far task
 `POST /v1/goals/{id}/tasks` with a `host` other than `local`
-([[goal-and-task-lifecycle#17]]) SHALL check the host before it creates the far
-task.
+(`goal-and-task-lifecycle`, "Far task on a named host") SHALL check the host
+before it creates the far task.
 
 #### Scenario: A far create
 - **WHEN** a client creates a task with a far host
@@ -6162,8 +6169,8 @@ orchestrator, and the message names the model and the host.
 - **THEN** the answer is `400`
 
 ### Requirement: User choice of a disabled model
-A disabled model SHALL stay the choice of the user
-([[models-effort-and-pins#19]]): a request with no session header takes it.
+A disabled model SHALL stay the choice of the user (`models-effort-and-pins`,
+"Manual pin of a turned-off model"): a request with no session header takes it.
 
 #### Scenario: The user
 - **WHEN** a request with no session header names a turned-off model
@@ -6209,7 +6216,7 @@ The daemon of the goal SHALL never start an agent for a far task.
 ### Requirement: Free legacy far task
 A legacy far task SHALL be free to start when it is `pending`, it has not gone
 to its host, its goal is `active`, and every task in its `depends_on` has merged
-([[goal-and-task-lifecycle#19]]).
+(`goal-and-task-lifecycle`, "Start after a far dependency").
 
 #### Scenario: A dependency that is not merged
 - **WHEN** a far or local dependency has not merged
@@ -6229,7 +6236,8 @@ its host.
 
 ### Requirement: Repeated send
 A send whose answer was lost SHALL make no second goal or task when it is sent
-again ([[goal-and-task-lifecycle#14]], [[goal-and-task-lifecycle#15]]).
+again (`goal-and-task-lifecycle`, "Repeated create of a linked goal", "One task
+for each origin task").
 
 #### Scenario: A lost answer
 - **WHEN** the answer of the host is lost and the daemon sends again
@@ -6245,8 +6253,8 @@ far task, in whatever goal and status.
 
 ### Requirement: Read of a found task
 The answer of that question is a page of short rows
-([[http-api-event-stream-and-usage]]), so `GET /v1/tasks/{id}` SHALL then read
-the whole task.
+(`http-api-event-stream-and-usage`), so `GET /v1/tasks/{id}` SHALL then read the
+whole task.
 
 #### Scenario: A found row
 - **WHEN** the page has the task
@@ -6331,8 +6339,8 @@ refused the task: <message>`.
 
 ### Requirement: Ended linked goal
 A linked goal that ended on the host SHALL be such a refusal, also when it ends
-between the two creates ([[goal-and-task-lifecycle#14]],
-[[goal-and-task-lifecycle#15]]).
+between the two creates (`goal-and-task-lifecycle`, "Create after an ended
+linked goal", "New task in an ended linked goal").
 
 #### Scenario: A lost goal answer after the goal ended
 - **WHEN** the linked goal ended before the retry
@@ -6422,7 +6430,7 @@ A far task that the host reports `finished` SHALL have merged.
 ### Requirement: Final far task
 A far task whose state is final here SHALL never be written: one that is
 `finished` or `cancelled`, and one whose goal is over
-([[goal-and-task-lifecycle#3]], [[goal-and-task-lifecycle#4]]).
+(`goal-and-task-lifecycle`, "Completion of a goal", "Terminal task statuses").
 
 #### Scenario: A cancelled far task
 - **WHEN** the host reports another state for it
@@ -6543,7 +6551,7 @@ A database SHALL retain its daemon ID across restarts.
 
 ### Requirement: Protocol of new remote tasks
 New remote creation and execution SHALL use the worker draft protocol
-([[http-api-event-stream-and-usage]]), independently of legacy linked goals.
+(`http-api-event-stream-and-usage`), independently of legacy linked goals.
 
 #### Scenario: A new far task
 - **WHEN** a source creates one
@@ -6589,7 +6597,8 @@ worker write.
 
 ### Requirement: Draft record of a plan approval
 The approval of a plan document SHALL record the draft in the place of the
-reservation before the first worker write ([[plan-documents#51]]).
+reservation before the first worker write (`plan-documents`, "Record of a
+draft").
 
 #### Scenario: An approval
 - **WHEN** the user approves a plan with a far task
@@ -6679,7 +6688,7 @@ worker draft revision.
 
 ### Requirement: Owner of a dependency failure
 The worker SHALL own the failure, reason, and audit under the dependency control
-contract ([[http-api-event-stream-and-usage]]).
+contract (`http-api-event-stream-and-usage`).
 
 #### Scenario: A recorded failure
 - **WHEN** the worker takes the request
@@ -6817,7 +6826,7 @@ daemon has `local`.
 
 ### Requirement: Daemon ID of own rows
 A row of this daemon SHALL have its own ID in `host_daemon_id`, which a
-`TaskRowDto` leaves out ([[http-api-event-stream-and-usage]]).
+`TaskRowDto` leaves out (`http-api-event-stream-and-usage`).
 
 #### Scenario: A local task row
 - **WHEN** a client reads the task list
@@ -7057,7 +7066,7 @@ Source and worker agents SHALL relay no message.
 - **THEN** no agent relays a stored message
 
 ### Requirement: Posts across hosts
-Posts between source and worker agents SHALL follow [[posts-to-a-session]].
+Posts between source and worker agents SHALL follow `posts-to-a-session`.
 
 #### Scenario: A post across hosts
 - **WHEN** an agent posts to a session on another host
@@ -7553,10 +7562,9 @@ its status does not change.
 
 ### Requirement: Held host
 A host that is held SHALL start no new task and no next column
-([[scheduler-attention-and-watchdogs#46]],
-[[scheduler-attention-and-watchdogs#47]],
-[[scheduler-attention-and-watchdogs#48]],
-[[scheduler-attention-and-watchdogs#49]]).
+(`scheduler-attention-and-watchdogs`, "No new task on a held host", "Reason of a
+task on a held host", "Budget and watchdog of a held task", "Full pass at a hold
+change").
 
 #### Scenario: A new task
 - **WHEN** the host is held
@@ -7568,7 +7576,7 @@ A host that is held SHALL start no new task and no next column
 
 ### Requirement: Held review and babysit sessions
 A held host SHALL also start no session of a review or babysit operation
-([[reviewing-a-request]], [[babysitting-a-request-by-hand]]).
+(`reviewing-a-request`, `babysitting-a-request-by-hand`).
 
 #### Scenario: A held host with a keeper
 - **WHEN** the host is held
@@ -7583,7 +7591,7 @@ Each worker SHALL apply its own hold to the work it starts.
 
 ### Requirement: One start at a time after a lift
 After a lift, the waiting work SHALL start one agent at a time
-([[scheduler-attention-and-watchdogs#53]]).
+(`scheduler-attention-and-watchdogs`, "One agent start at a time").
 
 #### Scenario: Several waiting tasks
 - **WHEN** a hold lifts
@@ -7591,7 +7599,7 @@ After a lift, the waiting work SHALL start one agent at a time
 
 ### Requirement: Agent limit of a host
 The settings key `host_agent_limit` SHALL be the most agents at work on one host
-([[scheduler-attention-and-watchdogs#54]]).
+(`scheduler-attention-and-watchdogs`, "No start at the limit").
 
 #### Scenario: A limit in the settings file
 - **WHEN** the file sets `host_agent_limit`
@@ -7708,7 +7716,7 @@ local repository that has a forge remote and no match.
 
 ### Requirement: URL of a clone
 The local daemon SHALL read the URL of the forge remote as the forge is read
-([[forge-integration#3]]): the first configured URL.
+(`forge-integration`, "URL that the daemon reads"): the first configured URL.
 
 #### Scenario: Several URLs
 - **WHEN** a remote has several URLs
@@ -7748,8 +7756,8 @@ The host SHALL run the clone with its own Git, for an `ssh` host and for a
 
 ### Requirement: Refused clone URL
 The host SHALL refuse with `400`, before any clone, a URL that does not name the
-forge repository of the request over the network ([[forge-integration#3]]):
-another repository, a local path or a `file://` URL.
+forge repository of the request over the network (`forge-integration`, "URL
+forms"): another repository, a local path or a `file://` URL.
 
 #### Scenario: A local path
 - **WHEN** a request has a local path as its URL
@@ -7758,8 +7766,8 @@ another repository, a local path or a `file://` URL.
 ### Requirement: Clone from a signed-out forge
 A forge host other than `github.com` needs `gh` signed in to it on the host, or
 the clone route SHALL answer `409` with the code `forge_signed_out`. Without
-that sign-in, each later read of the forge ([[forge-integration]]) would drop
-the forge of the checkout, and no repository could pair with it.
+that sign-in, each later read of the forge (`forge-integration`) would drop the
+forge of the checkout, and no repository could pair with it.
 
 #### Scenario: A signed-out enterprise host
 - **WHEN** `gh` is not signed in to the forge host
@@ -8299,7 +8307,7 @@ clones what is still missing.
 ### Requirement: list_hosts tool
 The orchestrator seat SHALL have the MCP tool `list_hosts`. It takes no
 parameter and gives, for each host in the order of `GET /v1/hosts`, the fields
-that [[mcp-tool-surface]] names.
+that `mcp-tool-surface` names.
 
 #### Scenario: A call
 - **WHEN** the orchestrator calls `list_hosts`
@@ -8314,8 +8322,8 @@ No other seat SHALL have `list_hosts`.
 
 ### Requirement: Supplement about list_hosts
 The `orchestration` supplement of the orchestrator seat
-([[prompts-and-simplified-technical-english#21]]) SHALL tell the orchestrator to
-call `list_hosts` once for the goal.
+(`prompts-and-simplified-technical-english`, "Calls of the orchestration
+phases") SHALL tell the orchestrator to call `list_hosts` once for the goal.
 
 #### Scenario: The supplement
 - **WHEN** an orchestrator reads its skill
@@ -8437,8 +8445,8 @@ host").
 
 ### Requirement: Task with an origin task
 A create with `origin_task_id` takes no host but `local`
-([[goal-and-task-lifecycle#15]]), so it SHALL NOT be placed: it stays on the
-daemon that gets it.
+(`goal-and-task-lifecycle`, "Origin task on another host"), so it SHALL NOT be
+placed: it stays on the daemon that gets it.
 
 #### Scenario: A linked goal
 - **WHEN** a linked goal gets a task with `origin_task_id` and tasks without it
@@ -8485,8 +8493,8 @@ is tried.
 
 ### Requirement: Task on the branches of unfinished upstreams
 A task that starts on the branches of its unfinished upstreams
-([[goal-and-task-lifecycle#10]]) SHALL be placed on `local` only, where those
-branches are.
+(`goal-and-task-lifecycle`, "Start on the upstream branches") SHALL be placed on
+`local` only, where those branches are.
 
 #### Scenario: A stacked task
 - **WHEN** a task starts on an upstream branch
@@ -8764,7 +8772,7 @@ A daemon in maintenance SHALL place no new task.
 
 ### Requirement: Host pending flag
 `TaskDto.host_pending` SHALL be true while the task has no host, and `host` is
-then `local` ([[goal-and-task-lifecycle#18]]).
+then `local` (`goal-and-task-lifecycle`, "Pending host of a task").
 
 #### Scenario: No host yet
 - **WHEN** a task has no host
@@ -8969,8 +8977,8 @@ Every refusal of a move SHALL have another code than `move_pending`.
 ### Requirement: Worker draft of a move
 A move to a far host SHALL send a worker draft with `moved` in
 `CreateRemoteTaskRequest`: a new move id, the start column
-([[scheduler-attention-and-watchdogs#51]]), the branch of the task and the
-daemon ID of the worker that the endpoint named.
+(`scheduler-attention-and-watchdogs`, "Start of a moved task"), the branch of
+the task and the daemon ID of the worker that the endpoint named.
 
 #### Scenario: A move
 - **WHEN** the daemon sends the draft
@@ -9518,15 +9526,14 @@ goal.
 
 ### Requirement: Start of a moved task
 On the new host, the task SHALL start by the start column rule
-([[scheduler-attention-and-watchdogs#51]]).
+(`scheduler-attention-and-watchdogs`, "Start of a moved task").
 
 #### Scenario: A moved task
 - **WHEN** a moved task starts on its new host
 - **THEN** it starts at the column of the start column rule
 
 ### Requirement: move_task tool
-The orchestrator seat SHALL have the MCP tool `move_task`
-([[mcp-tool-surface]]).
+The orchestrator seat SHALL have the MCP tool `move_task` (`mcp-tool-surface`).
 
 #### Scenario: A move by the tool
 - **WHEN** the orchestrator calls `move_task`
@@ -9622,8 +9629,8 @@ appeared as `at`, and `attempts` 0.
 - **THEN** no warning is listed and `last_in_sync_at` does not change
 
 ### Requirement: Blocked agents as problems
-Each `blocked` agent ([[agent-install#59]]) SHALL be such a warning problem too,
-with the item `agent ID` and the cause as `message`.
+Each `blocked` agent (`agent-install`, "Blocked agent in the sync") SHALL be
+such a warning problem too, with the item `agent ID` and the cause as `message`.
 
 #### Scenario: A blocked agent
 - **WHEN** an agent is `blocked`

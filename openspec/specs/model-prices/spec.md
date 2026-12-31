@@ -15,7 +15,7 @@ In scope:
 Out of scope:
 
 - the cost of a session, a task or a goal, and the stored token usage
-  ([[http-api-event-stream-and-usage]])
+  (`http-api-event-stream-and-usage`)
 - the CLI, the desktop app and the metrics
 - a second price source
 
@@ -329,7 +329,7 @@ No other agent SHALL have a price.
 
 ### Requirement: Claude aliases
 The claude aliases `opus`, `sonnet`, `haiku` and `fable` SHALL be the model that
-this daemon's claude-acp names on its model option ([[agent-launch]]): the name
+this daemon's claude-acp names on its model option (`agent-launch`): the name
 `Opus 5.6` is `claude-opus-5-6`.
 
 #### Scenario: An alias
@@ -374,7 +374,8 @@ aliases", "Default claude alias").
 - **THEN** it keeps their names
 
 ### Requirement: Catalog without names
-A kept catalog without names SHALL be read again ([[agent-launch#3]]).
+A kept catalog without names SHALL be read again (`agent-launch`, "Repaired
+catalog").
 
 #### Scenario: An old catalog
 - **WHEN** a kept catalog has no names
@@ -397,7 +398,7 @@ The antigravity preset `gemini-pro-orchestrator-neon` SHALL take the price of
 - **THEN** it takes the price of `gemini-4-neon`
 
 ### Requirement: Price of a gateway model
-A model of an AI gateway ([[ai-gateways]]) SHALL have no price.
+A model of an AI gateway (`ai-gateways`) SHALL have no price.
 
 #### Scenario: A gateway model
 - **WHEN** a lookup names a gateway model

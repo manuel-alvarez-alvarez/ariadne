@@ -2,7 +2,8 @@
 
 Compares three ways of deciding, from a session's recent events alone, whether a coding agent
 is making useful progress, stuck in a loop, correctly waiting on a person, or under-evidenced:
-the daemon's current quiet watchdog (`scheduler/quiet.rs`, specs 009/008/018), a simplistic
+the daemon's current quiet watchdog (`scheduler/quiet.rs`, the capability
+`scheduler-attention-and-watchdogs`), a simplistic
 repetition rule, and a local Kev-4B model. See [`report.md`](report.md) for the findings and
 [`results.json`](results.json) for the numbers behind them.
 

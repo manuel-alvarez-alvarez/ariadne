@@ -164,4 +164,4 @@ means the host's own machine there. For a gateway that every host must reach, gi
 works from each one. See [what this daemon pushes to each
 host](configuration.md#what-this-daemon-pushes-to-each-host).
 
-The rules are in [the AI gateways specification](../specs/042-ai-gateways.md).
+The rules are in [`ai-gateways`](../openspec/specs/ai-gateways/spec.md).

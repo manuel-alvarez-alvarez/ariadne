@@ -18,9 +18,9 @@ In scope:
 
 Out of scope:
 
-- ACP process ownership ([[acp-runtime]])
-- task transitions ([[goal-and-task-lifecycle]])
-- prompt wording ([[prompts-and-simplified-technical-english]])
+- ACP process ownership (`acp-runtime`)
+- task transitions (`goal-and-task-lifecycle`)
+- prompt wording (`prompts-and-simplified-technical-english`)
 
 ## Requirements
 
@@ -76,7 +76,8 @@ A goal SHALL reuse one orchestrator session.
 
 ### Requirement: Session of a column with session
 A column with `session:` has no agent and no session of its own: it SHALL run in
-the session of the agent of the column it names ([[workflows#15]]).
+the session of the agent of the column it names (`workflows`, "Column with a
+session key").
 
 #### Scenario: A shared column
 - **GIVEN** a column with `session:`
@@ -139,8 +140,8 @@ Resume SHALL use the repository checkout when the session's worktree is absent.
 - **THEN** it revives in the repository checkout
 
 ### Requirement: Place and cleanup of a resume
-Place selection and old-process cleanup of a resume SHALL follow
-[[acp-runtime#17]].
+Place selection and old-process cleanup of a resume SHALL follow "Selection on a
+resume" in `acp-runtime`.
 
 #### Scenario: A resume with an old pane
 - **GIVEN** a session with an old relay
@@ -195,7 +196,7 @@ The OpenAPI document SHALL list neither of the two removed routes.
 - **THEN** it lists neither route
 
 ### Requirement: Read of the turns of a session
-A session's turns SHALL be read through the trajectory ([[trajectory]]).
+A session's turns SHALL be read through the trajectory (`trajectory`).
 
 #### Scenario: A client read
 - **WHEN** a client reads a session's turns
@@ -203,7 +204,7 @@ A session's turns SHALL be read through the trajectory ([[trajectory]]).
 
 ### Requirement: Read of the stored events of a session
 A session's stored events SHALL be read through `GET /v1/events`
-([[http-api-event-stream-and-usage]]).
+(`http-api-event-stream-and-usage`).
 
 #### Scenario: Events
 - **WHEN** a client reads a session's events
@@ -237,7 +238,7 @@ queue.
 
 ### Requirement: Console input sent now
 `now` SHALL deliver the text to the turn that runs, or cancel that turn and send
-the text next ([[acp-runtime#28]]).
+the text next (`acp-runtime`, "Input sent now during a turn").
 
 #### Scenario: A steering agent
 - **GIVEN** a running turn on a steering agent
@@ -250,8 +251,8 @@ the text next ([[acp-runtime#28]]).
 - **THEN** the turn is interrupted and the text goes next
 
 ### Requirement: Way of a send now in the trajectory
-The `send_now` of the trajectory's session ([[trajectory#33]]) SHALL say which
-way `now` goes: `steer` or `interrupt`.
+The `send_now` of the trajectory's session (`trajectory`, "Send now of the
+session") SHALL say which way `now` goes: `steer` or `interrupt`.
 
 #### Scenario: A steering agent
 - **GIVEN** a steering agent
@@ -302,7 +303,8 @@ and can name a directory.
 - **THEN** it is accepted
 
 ### Requirement: What the agent gets of an attachment
-The agent SHALL get an attachment as [[acp-runtime#29]] says.
+The agent SHALL get an attachment as "Order of the attachment blocks" in
+`acp-runtime` says.
 
 #### Scenario: An image
 - **WHEN** an image is attached
@@ -372,7 +374,7 @@ input route").
 
 ### Requirement: Body limit of console input
 The body of the console input request SHALL be able to hold 10 MiB, also through
-the source of a far task ([[hosts]]).
+the source of a far task (`hosts`).
 
 #### Scenario: A large body through the source
 - **GIVEN** a session of a far task
@@ -436,7 +438,7 @@ A session with no running agent SHALL get `409` from the files route.
 - **THEN** the answer is `409`
 
 ### Requirement: Files route of a far task
-The worker SHALL answer the files route for a session of a far task ([[hosts]]).
+The worker SHALL answer the files route for a session of a far task (`hosts`).
 
 #### Scenario: A worker session
 - **GIVEN** a session of a far task
@@ -660,14 +662,14 @@ The console SHALL obey each `mouse` message as it obeys its own wheel and clicks
 
 ### Requirement: Stream of the desktop console
 The desktop console SHALL read the trajectory stream, rather than the terminal
-WebSocket ([[desktop-app]]).
+WebSocket (`desktop-app`).
 
 #### Scenario: The desktop console
 - **WHEN** the desktop console runs a session
 - **THEN** it opens no terminal WebSocket
 
 ### Requirement: Desktop console routes
-The desktop console SHALL post to the input and cancel routes ([[desktop-app]]).
+The desktop console SHALL post to the input and cancel routes (`desktop-app`).
 
 #### Scenario: A prompt
 - **WHEN** the user sends a prompt
@@ -717,7 +719,7 @@ A cross-agent switch SHALL leave the old session exited.
 
 ### Requirement: Switch of a gateway model
 A switch to or from a model of an AI gateway SHALL start a new conversation and
-leave the old session exited ([[ai-gateways#42]]).
+leave the old session exited (`ai-gateways`, "Switch of a gateway model").
 
 #### Scenario: A gateway model
 - **WHEN** a session is switched to a gateway model
@@ -750,7 +752,7 @@ SHALL refuse switching.
 - **THEN** it is refused
 
 ### Requirement: Daemon log in the telemetry
-The daemon's own log SHALL be read as [[telemetry]] gives it: from the telemetry
+The daemon's own log SHALL be read as `telemetry` gives it: from the telemetry
 store, through its snapshot and stream routes.
 
 #### Scenario: The log
@@ -759,7 +761,8 @@ store, through its snapshot and stream routes.
 
 ### Requirement: Cancel of a subagent turn by its id
 `POST /v1/sessions/{id}/console/cancel` SHALL take an optional body,
-`{"subagent_id"}`. Named, it cancels that subagent's turn ([[acp-runtime#16]]).
+`{"subagent_id"}`. Named, it cancels that subagent's turn (`acp-runtime`,
+"Cancel of a subagent").
 
 #### Scenario: A named subagent
 - **GIVEN** a running cancellable subagent
@@ -888,8 +891,8 @@ item") SHALL select the next live item.
 - **THEN** the oldest open one is live
 
 ### Requirement: Desktop forms of the open questions
-The desktop console SHALL draw the form of every open question
-([[desktop-app#89c]]).
+The desktop console SHALL draw the form of every open question (`desktop-app`,
+"Form of each open question").
 
 #### Scenario: Two open questions
 - **WHEN** the desktop console draws them
@@ -897,7 +900,7 @@ The desktop console SHALL draw the form of every open question
 
 ### Requirement: Answer keys of the desktop forms
 In the desktop console, the live question SHALL be only the one that takes the
-answer keys ([[desktop-app#89c]]).
+answer keys (`desktop-app`, "Live question of the turn console").
 
 #### Scenario: The keys
 - **GIVEN** two open questions
@@ -1284,8 +1287,8 @@ Without a terminal on both ends, `attach` SHALL print the line protocol.
 - **THEN** the CLI knows no such flag
 
 ### Requirement: Stream of the console
-The console SHALL read the trajectory stream ([[trajectory]]) and draw the
-client view of the trajectory.
+The console SHALL read the trajectory stream (`trajectory`) and draw the client
+view of the trajectory.
 
 #### Scenario: A session
 - **WHEN** the console opens
@@ -1737,7 +1740,7 @@ Ctrl-O SHALL toggle the newest run in the active lane.
 - **THEN** the newest run opens, and a second press closes it
 
 ### Requirement: Read of an open run
-An open run SHALL read its steps through the steps route ([[trajectory]]),
+An open run SHALL read its steps through the steps route (`trajectory`),
 starting at its `before` cursor.
 
 #### Scenario: A run before a message
@@ -1796,8 +1799,8 @@ newest run when the console has read the older run that holds it.
 - **THEN** the newest run does not take it
 
 ### Requirement: Late tool by its place
-A late tool SHALL go in its original run by its `place` ([[trajectory#59]]),
-before any read.
+A late tool SHALL go in its original run by its `place` (`trajectory`, "Place of
+a step"), before any read.
 
 #### Scenario: An unread old run
 - **GIVEN** an old run that is not read
@@ -2495,8 +2498,8 @@ In the terminal console, the waiting row SHALL be a row above the input.
 
 ### Requirement: Waiting row in the desktop console
 The desktop console SHALL show the waiting row in row 1 of its status rows,
-under the input, and not over the transcript ([[desktop-app#89d]],
-[[desktop-app#99b]]).
+under the input, and not over the transcript (`desktop-app`, "Waiting row of the
+live request", "Waiting row in status row 1").
 
 #### Scenario: Desktop
 - **WHEN** the desktop console has a hidden live item
@@ -2803,8 +2806,8 @@ the queued prompts and Ctrl-C.
 
 ### Requirement: Prompt history past a truncated trajectory
 On a truncated trajectory, the host SHALL read the prompt history through the
-pages of older turns of the trajectory ([[trajectory]]), at most four pages of
-50 turns.
+pages of older turns of the trajectory (`trajectory`), at most four pages of 50
+turns.
 
 #### Scenario: A long session
 - **GIVEN** a truncated trajectory
@@ -2841,7 +2844,8 @@ transcript").
 
 ### Requirement: Row of a daemon queued message
 A message of the daemon's queue SHALL show as a `○ queued` row above the input
-box, also in a console that did not send it ([[acp-runtime#30]]).
+box, also in a console that did not send it (`acp-runtime`, "Queued entries in a
+console").
 
 #### Scenario: Another console
 - **GIVEN** a message queued by one console
@@ -2977,7 +2981,7 @@ A session that ended before the attach SHALL leave after its snapshot.
 
 ### Requirement: Detail of an open call step
 An open tool call step SHALL read its detail from the detail route
-([[trajectory]]) and show it by its kind.
+(`trajectory`) and show it by its kind.
 
 #### Scenario: An open call
 - **WHEN** a step opens
@@ -3413,8 +3417,8 @@ The steps of a subagent tab SHALL NOT name their lane.
 - **THEN** no step names the subagent
 
 ### Requirement: Read of a subagent's steps
-The console SHALL read a subagent's steps with `subagent=<id>`
-([[trajectory#44]]).
+The console SHALL read a subagent's steps with `subagent=<id>` (`trajectory`,
+"Steps of a subagent").
 
 #### Scenario: A read
 - **WHEN** a tab opens
@@ -3571,7 +3575,7 @@ The wheel elsewhere than over the open checklist SHALL scroll the transcript.
 
 ### Requirement: Notice rows of a turn
 A turn SHALL show a row for each warning note and each compaction in its
-`notices` field ([[trajectory#16]]), open or folded.
+`notices` field (`trajectory`, "Notices of a turn"), open or folded.
 
 #### Scenario: A folded turn
 - **WHEN** a folded turn has a warning and a compaction
@@ -3725,7 +3729,8 @@ The terminal console SHALL print the host as `on <host>`.
 - **THEN** it reads `on <host>`
 
 ### Requirement: Host in the desktop console
-The desktop console SHALL show the host icon ([[desktop-app#82]]).
+The desktop console SHALL show the host icon (`desktop-app`, "Host icon in the
+console status row").
 
 #### Scenario: Desktop
 - **WHEN** the desktop draws row 2
@@ -3780,15 +3785,15 @@ The cache share SHALL be `0.0%` with no input.
 
 ### Requirement: Cost on row 2
 The cost SHALL be the `usage.cost_usd` of the session
-([[http-api-event-stream-and-usage]]), not the total that the agent reports.
+(`http-api-event-stream-and-usage`), not the total that the agent reports.
 
 #### Scenario: A cost
 - **WHEN** the session has a cost
 - **THEN** row 2 shows the session's cost
 
 ### Requirement: Spelling of the cost
-The console SHALL spell the cost as [[command-line-interface#68]] gives it, as
-`~$1.42 est.` for an estimate.
+The console SHALL spell the cost as "Mark of an estimated cost" in
+`command-line-interface` gives it, as `~$1.42 est.` for an estimate.
 
 #### Scenario: An estimate
 - **WHEN** the cost is an estimate
@@ -3895,8 +3900,8 @@ The state word SHALL be one of `starting`, `idle`, `thinking`, `running <N tools
 ### Requirement: Running tools in the state word
 The console SHALL derive `thinking` and `running <N tools · title>` from the
 tool calls of the running turn that have not ended, as the web status row does
-([[desktop-app#99b]]): `running 2 tools · Run the tests`, and `running 1 tool ·
-Run the tests` for one.
+(`desktop-app`, "State word while calls run"): `running 2 tools · Run the
+tests`, and `running 1 tool · Run the tests` for one.
 
 #### Scenario: One tool
 - **WHEN** one call runs
@@ -3966,7 +3971,7 @@ failed fact, the clock, the state word and the mark.
 - **THEN** `? keys` drops after the context and before the subagent count
 
 ### Requirement: Source of the model and the context
-The model and the context SHALL come from the session state ([[trajectory]]).
+The model and the context SHALL come from the session state (`trajectory`).
 
 #### Scenario: A change
 - **WHEN** the session state changes
@@ -4786,7 +4791,7 @@ The client of the terminal route SHALL select text itself.
 
 ### Requirement: Explainer session
 An `explainer` session SHALL belong to one explanation of a task or a pull
-request ([[explanations]]).
+request (`explanations`).
 
 #### Scenario: An explanation
 - **WHEN** an explainer starts
@@ -4854,7 +4859,7 @@ runs and permits cancel.
 
 ### Requirement: Picker of modes and options
 `Ctrl-G` SHALL open a picker of the mode and the config options of the session
-([[acp-runtime#27]]), over the screen.
+(`acp-runtime`, "Change of a live session setting"), over the screen.
 
 #### Scenario: Ctrl-G
 - **WHEN** the user presses `Ctrl-G`
@@ -4936,9 +4941,9 @@ A value SHALL show as current when the agent confirms it.
 - **THEN** the old value shows as current
 
 ### Requirement: Login view
-While the session state holds a `login` ([[acp-runtime#26]]), the console SHALL
-show the login view at the end of the transcript, in `main` and in a subagent
-tab.
+While the session state holds a `login` (`acp-runtime`, "Login in the session
+state"), the console SHALL show the login view at the end of the transcript, in
+`main` and in a subagent tab.
 
 #### Scenario: A waiting session
 - **WHEN** the state holds `login`
@@ -4963,7 +4968,7 @@ then the reason of the newest `session.login_required` event since the last
 
 ### Requirement: Read of the login reason
 The console SHALL read the reason from `GET /v1/events`
-([[http-api-event-stream-and-usage]]) about each second while the view shows.
+(`http-api-event-stream-and-usage`) about each second while the view shows.
 
 #### Scenario: A shown view
 - **WHEN** a second passes
@@ -5208,8 +5213,8 @@ show none of it.
 - **THEN** no part of it shows
 
 ### Requirement: Steered message in the transcript
-A `message` step with the `source` `console` ([[trajectory#15]]) SHALL draw as a
-user message at its place in the turn.
+A `message` step with the `source` `console` (`trajectory`, "Step of a user
+message") SHALL draw as a user message at its place in the turn.
 
 #### Scenario: A steered message
 - **WHEN** the agent takes a message into its turn
@@ -5231,8 +5236,8 @@ The key list SHALL name Ctrl-S.
 - **THEN** it names Ctrl-S
 
 ### Requirement: List of the queued messages
-The console SHALL list the queued messages of the user ([[acp-runtime#31]])
-above the input box, in order, one row each.
+The console SHALL list the queued messages of the user (`acp-runtime`, "Change
+of a queued message") above the input box, in order, one row each.
 
 #### Scenario: Three messages
 - **WHEN** three messages are queued
@@ -5642,7 +5647,7 @@ A queued message that the user takes back SHALL bring no attachment.
 - **THEN** the draft gets its text alone
 
 ### Requirement: Stored relay frame
-The daemon SHALL store each output frame of a relay ([[agent-relay]]).
+The daemon SHALL store each output frame of a relay (`agent-relay`).
 
 #### Scenario: A frame
 - **WHEN** a relay frame arrives

@@ -17,9 +17,8 @@ In scope:
 
 Out of scope:
 
-- what the daemon does once it runs
-  ([[scheduler-attention-and-watchdogs]],
-  [[http-api-event-stream-and-usage]])
+- what the daemon does once it runs (`scheduler-attention-and-watchdogs`,
+  `http-api-event-stream-and-usage`)
 
 Known gaps:
 
@@ -35,9 +34,10 @@ Known gaps:
 ## Requirements
 
 ### Requirement: SSH worker setup
-SSH worker setup SHALL follow [[hosts#43]], [[hosts#44]], [[hosts#45]],
-[[hosts#46]], [[hosts#46a]], [[hosts#47]], [[hosts#48]], [[hosts#49]] and
-[[hosts#50]].
+SSH worker setup SHALL follow "Content of a skill push", "Escaping symbolic
+link", "Start of a worker setup", "Fields of a setup request", "Archive of a
+source build", "Probe before a transfer", "Install place of the binaries",
+"Progress states" and "Storage of setup operations" in `hosts`.
 
 #### Scenario: A new SSH worker
 - **WHEN** a user sets up a worker over SSH
@@ -153,10 +153,10 @@ source build, from `ui/src-tauri/icons/`.
 - **THEN** the entry and the icon of the tarball are there
 
 ### Requirement: Window class of the GNOME entry
-The GNOME entry SHALL name the window that it belongs to (`StartupWMClass`, the own
-basename of the installed app) ([[desktop-app]]). Without it the icon is right in
-the app grid and generic in the dash: the grid reads the entry, the dash has only
-the window.
+The GNOME entry SHALL name the window that it belongs to (`StartupWMClass`, the
+own basename of the installed app) (`desktop-app`). Without it the icon is right
+in the app grid and generic in the dash: the grid reads the entry, the dash has
+only the window.
 
 #### Scenario: A running app
 - **WHEN** the installed app runs
@@ -247,7 +247,8 @@ method.
 - **THEN** the worker builds its commit
 
 ### Requirement: Version of worker setup
-Worker setup SHALL default to the version of this daemon ([[hosts#46]]).
+Worker setup SHALL default to the version of this daemon (`hosts`, "Default
+source of a setup").
 
 #### Scenario: A release daemon
 - **WHEN** a release daemon sets up a worker
@@ -263,7 +264,8 @@ edits, and its own tree as the checkout.
 
 ### Requirement: Packed commit of worker setup
 Worker setup SHALL set `ARIADNE_SOURCE_COMMIT` when it builds a packed commit,
-which has no Git directory ([[hosts#46a]]).
+which has no Git directory (`hosts`, "Build directory and commit of a source
+build").
 
 #### Scenario: A packed commit
 - **WHEN** worker setup builds a packed commit
@@ -715,7 +717,7 @@ The schema SHALL be one squashed init migration, `0001`.
 #### Scenario: A fresh database
 - **WHEN** a fresh database is created
 - **THEN** it is seeded with every shipped skill on its own text
-  ([[skills-and-staffed-agents]])
+  (`skills-and-staffed-agents`)
 
 #### Scenario: A reopen
 - **WHEN** the database is opened again
@@ -723,7 +725,7 @@ The schema SHALL be one squashed init migration, `0001`.
 
 #### Scenario: Agent flags
 - **WHEN** nobody set flags for an agent
-- **THEN** it is listed and launched with none ([[agent-launch]])
+- **THEN** it is listed and launched with none (`agent-launch`)
 
 ### Requirement: Refusal of an unknown database
 A database whose migration history records a version or a checksum that this
@@ -760,8 +762,8 @@ deleted, and the guard has no exception.
 - **THEN** the guard fails
 
 ### Requirement: Doctor on a refused database
-`ariadne doctor` is the only thing still running when a database is refused, and it
-SHALL explain the refusal ([[command-line-interface]]).
+`ariadne doctor` is the only thing still running when a database is refused, and
+it SHALL explain the refusal (`command-line-interface`).
 
 #### Scenario: A refused database
 - **WHEN** the daemon does not start on its database
@@ -805,7 +807,7 @@ weight as the user's own session.
 
 ### Requirement: Kill mode of the systemd unit
 The systemd unit SHALL use `KillMode=process`, so that a daemon stop leaves tmux
-relays running ([[acp-runtime#18]]).
+relays running (`acp-runtime`, "Daemon stop with a relay").
 
 #### Scenario: A daemon stop
 - **WHEN** the Linux service stops the daemon
@@ -1252,8 +1254,10 @@ A cache hit SHALL never skip a build, test, lint or audit step.
 - **THEN** all checks run
 
 ### Requirement: Maintenance lifecycle of portable workers
-Portable worker configuration SHALL use the maintenance lifecycle of [[hosts#64]],
-[[hosts#65]], [[hosts#66]], [[hosts#67]], [[hosts#68]] and [[hosts#69]].
+Portable worker configuration SHALL use the maintenance lifecycle of "Portable
+settings push", "Skipped custom agents apart from registry agents", "File of
+accepted settings", "Snapshot of admitted tasks", "Pending restart state" and
+"Detection of configuration changes" in `hosts`.
 
 #### Scenario: A changed worker configuration
 - **WHEN** a worker takes a new configuration
@@ -1676,14 +1680,14 @@ checked, and then `ariadne daemon maintenance --active false` run.
 - **THEN** the user releases maintenance by that command
 
 ### Requirement: Updates of SSH hosts
-Named SSH hosts SHALL use the worker flow of [[hosts]].
+Named SSH hosts SHALL use the worker flow of `hosts`.
 
 #### Scenario: A named host
 - **WHEN** a user updates a named SSH host
 - **THEN** the worker flow runs
 
 ### Requirement: Updates from the desktop app
-The desktop app SHALL use [[desktop-app]] for its updates.
+The desktop app SHALL use `desktop-app` for its updates.
 
 #### Scenario: An update in the app
 - **WHEN** a user updates from the desktop app
@@ -1748,8 +1752,9 @@ The `--no-ui` option and the WebKitGTK requirement SHALL still apply.
 - **THEN** no app is installed
 
 ### Requirement: Explicit worker updates
-Explicit program updates of a worker SHALL use [[hosts#70]], [[hosts#71]],
-[[hosts#72]], [[hosts#73]] and [[hosts#74]].
+Explicit program updates of a worker SHALL use "Update route", "Reuse of setup
+parts in updates", "Upgrade only in an explicit update", "Release after a
+successful update" and "Update commands" in `hosts`.
 
 #### Scenario: A worker update
 - **WHEN** a user updates a worker
@@ -1812,7 +1817,8 @@ passes its health check.
 - **THEN** scheduling resumes
 
 ### Requirement: Runtimes of a set-up worker
-SSH worker setup SHALL follow [[hosts#53]], [[hosts#54]] and [[hosts#55]] for the
+SSH worker setup SHALL follow "Tools that selections install", "Credential
+references" and "GitHub authentication of selected tooling" in `hosts` for the
 runtimes and provider CLIs of the selected agents, and for credentials.
 
 #### Scenario: Selected credentials
@@ -1820,8 +1826,8 @@ runtimes and provider CLIs of the selected agents, and for credentials.
 - **THEN** they do not enter the progress, and a retry skips the copy
 
 ### Requirement: No ACP agent package in setup
-SSH worker setup SHALL NOT install an ACP agent package
-([[agent-install#61]]).
+SSH worker setup SHALL NOT install an ACP agent package (`agent-install`, "No
+ACP agent package in setup").
 
 #### Scenario: A set-up worker
 - **WHEN** setup runs
@@ -1842,7 +1848,7 @@ Worker setup SHALL report administrator prerequisites without privileged command
 - **THEN** setup reports it and runs no install command
 
 ### Requirement: Repository population of setup
-The population of the selected repositories SHALL follow [[hosts]] and use the Git
+The population of the selected repositories SHALL follow `hosts` and use the Git
 authentication of the worker.
 
 #### Scenario: A selected repository

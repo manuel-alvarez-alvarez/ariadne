@@ -16,7 +16,7 @@ In scope:
 
 Out of scope:
 
-- the endpoints of the daemon ([[http-api-event-stream-and-usage]])
+- the endpoints of the daemon (`http-api-event-stream-and-usage`)
 
 Known gaps:
 
@@ -71,7 +71,7 @@ The daemon SHALL allow the Tauri origins and the Vite origins by default.
 
 ### Requirement: Other browser origins
 A browser origin that is no Tauri origin and no Vite origin SHALL need an entry
-in `tcp_allowed_origins` ([[http-api-event-stream-and-usage]]).
+in `tcp_allowed_origins` (`http-api-event-stream-and-usage`).
 
 #### Scenario: An origin with no entry
 - **GIVEN** a daemon with no `tcp_allowed_origins`
@@ -80,8 +80,8 @@ in `tcp_allowed_origins` ([[http-api-event-stream-and-usage]]).
 
 ### Requirement: Same actions in the app and the CLI
 Every user-facing action SHALL exist in the app and in the CLI alike
-([[command-line-interface]]). A feature that lands in one is not finished until
-it is in the other.
+(`command-line-interface`). A feature that lands in one is not finished until it
+is in the other.
 
 #### Scenario: An action in one of the two
 - **GIVEN** a new user-facing action that the CLI has
@@ -396,7 +396,7 @@ in the screen header.
 - **THEN** the screen header shows **Save** and **Discard**
 
 ### Requirement: Detail pane
-The details of a goal, a task, a session and a pull request ([[pull-requests]])
+The details of a goal, a task, a session and a pull request (`pull-requests`)
 SHALL occupy one pane that floats over the screen at its right edge.
 
 #### Scenario: An open goal
@@ -1227,7 +1227,7 @@ their launch flags and the models that each one may be staffed on.
 
 ### Requirement: Contents of the Permissions screen
 The Permissions screen SHALL show the settings of the AI permission model, which
-is behind the permission mode `ai` ([[the-ai-permission-mode]]).
+is behind the permission mode `ai` (`the-ai-permission-mode`).
 
 #### Scenario: The settings of the AI permission model
 - **WHEN** the user opens the AI tab of the Permissions screen
@@ -1385,7 +1385,7 @@ in the combobox.
 
 ### Requirement: Reset of a shipped skill
 The skill editor SHALL offer a reset, and never a delete, for a shipped skill
-([[skills-and-staffed-agents]]).
+(`skills-and-staffed-agents`).
 
 #### Scenario: The menu of a shipped skill
 - **WHEN** the user opens the menu of the shipped skill `coding`
@@ -1393,7 +1393,7 @@ The skill editor SHALL offer a reset, and never a delete, for a shipped skill
 
 ### Requirement: Delete of an own skill
 The skill editor SHALL offer a delete, and never a reset, for a skill of the
-user ([[skills-and-staffed-agents]]).
+user (`skills-and-staffed-agents`).
 
 #### Scenario: The menu of an own skill
 - **WHEN** the user opens the menu of a skill that the user wrote
@@ -1839,7 +1839,7 @@ The app SHALL connect the event stream again after the connection is lost.
 - **THEN** the app connects to the stream again
 
 ### Requirement: Fat events in the cached queries
-The app SHALL apply a fat event ([[http-api-event-stream-and-usage]]) to the
+The app SHALL apply a fat event (`http-api-event-stream-and-usage`) to the
 cached queries directly, and SHALL NOT start a new read for it.
 
 #### Scenario: An event that carries a changed task
@@ -2016,8 +2016,8 @@ value `null` is the local host.
 ### Requirement: Characters of an `open_console` argument
 `open_console` SHALL refuse an empty `id` or `host`, and an `id` or `host` with
 a character outside `A-Z`, `a-z`, `0-9`, `.`, `_` and `-`. An `id` can also have
-`~`, because the session of a far task has the id `far~TASK~SESSION`
-([[hosts#105]]).
+`~`, because the session of a far task has the id `far~TASK~SESSION` (`hosts`,
+"Far session IDs").
 
 #### Scenario: Characters that a shell reads
 - **WHEN** the `id` is `a;b`, `a$b` or `a b`
@@ -2480,7 +2480,7 @@ no equivalent setting.
 On Linux the shell SHALL tell GTK its own application id (`enableGTKAppId`), so
 that the identifier `dev.ariadne.ui` becomes the identifier of the window. By
 it, a desktop shell matches the window on screen to the entry that the installer
-wrote for it ([[install-service-and-release]]). Thus the window gets the icon of
+wrote for it (`install-service-and-release`). Thus the window gets the icon of
 the app and not a generic one.
 
 #### Scenario: The icon of the window
@@ -2524,7 +2524,7 @@ A contributor SHALL check the app with `npm test`, `npm run typecheck`,
 
 ### Requirement: Model of a goal before the submit
 A goal SHALL name a concrete `<agent>:<model>` before its form can submit, where
-`<agent>` is a registry agent id ([[models-effort-and-pins]]).
+`<agent>` is a registry agent id (`models-effort-and-pins`).
 
 #### Scenario: A goal with no model
 - **GIVEN** a goal form with no model
@@ -2534,7 +2534,7 @@ A goal SHALL name a concrete `<agent>:<model>` before its form can submit, where
 ### Requirement: Model of each staffing row before the submit
 On a task of a goal that a workflow runs, the staffing row of each column SHALL
 name a concrete `<agent>:<model>` before the form can submit, where `<agent>` is
-a registry agent id ([[models-effort-and-pins]]).
+a registry agent id (`models-effort-and-pins`).
 
 #### Scenario: One row with no model
 - **GIVEN** a task form with a row for `Build` that has a model, and a row for
@@ -2573,7 +2573,7 @@ The model picker SHALL be one popover of three columns: agent, model and effort.
 
 ### Requirement: Search box and Show disabled switch
 A search box and a **Show disabled** switch SHALL sit above the columns of the
-model picker ([[models-effort-and-pins]]).
+model picker (`models-effort-and-pins`).
 
 #### Scenario: The controls above the columns
 - **WHEN** the user opens the model picker
@@ -2923,7 +2923,7 @@ gives it.
 ### Requirement: Effort of a model that is not listed
 A model that the catalog does not list SHALL take a free-text effort, because
 the daemon takes any effort that is not blank for such a model
-([[models-effort-and-pins]]).
+(`models-effort-and-pins`).
 
 #### Scenario: A model of a known agent
 - **GIVEN** the pin `codex-acp:gpt-5.9-unreleased`, which the catalog does not
@@ -3563,8 +3563,8 @@ a stepped task is a separate section (see "Workflow section of the task panel").
 
 ### Requirement: Console of every session
 Every session SHALL be shown in its console, which draws the session from the
-trajectory of the daemon ([[trajectory]]) as turns. What a turn shows has its
-own requirements. The first one of each group is in this list:
+trajectory of the daemon (`trajectory`) as turns. What a turn shows has its own
+requirements. The first one of each group is in this list:
 
 ```
 "Trajectory stream of the turn console"
@@ -4139,7 +4139,7 @@ The plus menu SHALL have no global fold action.
 
 ### Requirement: Answer of a form elicitation
 A question that the agent asks with its own tool, an ACP form elicitation
-([[acp-runtime]]), SHALL be answered from its form.
+(`acp-runtime`), SHALL be answered from its form.
 
 #### Scenario: A question with two fields
 - **GIVEN** an open question of the agent with a choice field and a text field
@@ -4164,7 +4164,7 @@ The console SHALL draw the form of each open question in its transcript message.
 
 ### Requirement: Fields of a form in the transcript
 The transcript SHALL draw every field of the form that a question step carries
-([[trajectory#13]]).
+(`trajectory`, "Form of a question step").
 
 #### Scenario: A form with each kind of field
 - **GIVEN** a form with a choice field with descriptions, a multi-select field,
@@ -4672,7 +4672,7 @@ queue the message.
 
 ### Requirement: Send-now chord during a turn
 During a turn, ⌘Enter or Ctrl+Enter SHALL send the draft now: the post carries
-`delivery: "now"` ([[sessions-terminals-and-logs#12]]).
+`delivery: "now"` (`sessions-terminals-and-logs`, "Console input sent now").
 
 #### Scenario: Ctrl+Enter with a draft
 - **GIVEN** a turn that runs and the draft `use tabs`
@@ -4914,9 +4914,9 @@ SHALL queue the message.
 - **THEN** the new post has the same text and no `delivery`
 
 ### Requirement: Message sent into the running turn
-A message sent into the running turn ([[acp-runtime#28]]) SHALL show as a `User`
-message at its place in the turn, where the agent took it, and never as a
-message of the agent.
+A message sent into the running turn (`acp-runtime`, "Message that the turn
+takes") SHALL show as a `User` message at its place in the turn, where the agent
+took it, and never as a message of the agent.
 
 #### Scenario: A message between two messages of the agent
 - **GIVEN** a turn with the message `Working.` of the agent
@@ -4962,8 +4962,8 @@ one.
 - **THEN** the input shows `Fix the bug`
 
 ### Requirement: List of the queued messages
-The queued messages of the user ([[acp-runtime#31]]) SHALL show in a list over
-the composer, in order.
+The queued messages of the user (`acp-runtime`, "Change of a queued message")
+SHALL show in a list over the composer, in order.
 
 #### Scenario: Two queued messages
 - **GIVEN** a session with the queued messages `first` and `second`
@@ -5097,7 +5097,7 @@ queue.
 ### Requirement: Attachments of a message
 A message SHALL be able to carry attachments: images, and paths of the working
 directory of the session. The post of the message (see "Prompt of the message
-box") has them as `attachments` ([[http-api-event-stream-and-usage]]).
+box") has them as `attachments` (`http-api-event-stream-and-usage`).
 
 #### Scenario: A message with a path
 - **GIVEN** the draft `read @src/main.py` with that path attached
@@ -5708,11 +5708,12 @@ The tab of a session SHALL be in the URL (`?tab=`). The tab of the console is
 
 ### Requirement: Plan tab of an orchestrator session
 The session of the orchestrator of a goal SHALL have a third tab, Plan, with the
-plan document of the goal ([[plan-documents#37]], [[plan-documents#38]],
-[[plan-documents#39]], [[plan-documents#40]], [[plan-documents#41]],
-[[plan-documents#42]], [[plan-documents#43]], [[plan-documents#44]],
-[[plan-documents#55]], [[plan-documents#56]], [[plan-documents#62]],
-[[plan-documents#63]], [[plan-documents#64]]).
+plan document of the goal (`plan-documents`, "Plan tab of the orchestrator
+session", "Facts in the Plan tab", "Edit button", "Save from the Plan tab",
+"Save by a different author", "Draft with edits when the document changes",
+"Draft behind another tab or screen", "Scroll inside the pane", "Approve
+button", "Plan tab after the approval", "Send back button", "Review state in the
+Plan tab", "Changes view").
 
 #### Scenario: The session of an orchestrator
 - **WHEN** the user opens the session of the orchestrator of a goal
@@ -5999,7 +6000,8 @@ window.
 ### Requirement: Tabs of the agents screen
 The agents screen SHALL have one tab for each agent of the selected hosts, named
 by its agent id: every agent that `GET /v1/agents` or `GET /v1/acp-agents`
-reports on any of them. [[agent-install#50]] says which agents have no tab.
+reports on any of them. "No tab for a missing agent" in `agent-install` says
+which agents have no tab.
 
 #### Scenario: Three agents
 - **GIVEN** a daemon with the agents `claude-agent-acp`, `codex-acp` and
@@ -6086,7 +6088,7 @@ switcher chip for each host.
 
 ### Requirement: Read of local on the agents screen
 The agents screen SHALL read `local` beside the selected hosts, because `local`
-owns the flags, the rank and the availability of every model ([[hosts]]).
+owns the flags, the rank and the availability of every model (`hosts`).
 
 #### Scenario: Another host is picked
 - **GIVEN** the host pick `box`
@@ -6204,7 +6206,7 @@ Refresh in the header of the agents screen SHALL call
 
 ### Requirement: Work of an agent refresh
 The refresh call SHALL download the index and probe the agents again
-([[agent-install#42]]).
+(`agent-install`, "Refresh of the index").
 
 #### Scenario: A new version of an agent program
 - **GIVEN** an agent whose program changed after the last probe
@@ -6243,10 +6245,11 @@ A failed refresh call SHALL be toasted.
 - **AND** the tabs still show what the daemons last listed
 
 ### Requirement: Note of a ranking that runs
-The ranking that `local` starts ([[models-effort-and-pins#17a]]) goes on after
-the refresh. While it runs, a note beside Refresh SHALL say
-"Ranking models: N of M", where N is the number of questions that ended. The
-note comes from `GET /v1/models/ranking` of `local` and `model_ranking_updated`.
+The ranking that `local` starts (`models-effort-and-pins`, "Refresh without
+waiting for the ranking") goes on after the refresh. While it runs, a note
+beside Refresh SHALL say "Ranking models: N of M", where N is the number of
+questions that ended. The note comes from `GET /v1/models/ranking` of `local`
+and `model_ranking_updated`.
 
 #### Scenario: One of three questions
 - **GIVEN** a ranking of 3 models with 1 ranked and none failed
@@ -6340,7 +6343,7 @@ capability (`no_efforts`, `no_restart_resume`).
 
 ### Requirement: Version and operation in a discovery line
 A discovery line of an agent SHALL also have the installed version and the
-operation of its host ([[agent-install#52]]).
+operation of its host (`agent-install`, "Version on each host").
 
 #### Scenario: A host that upgrades the agent
 - **GIVEN** a host with an installed agent and an upgrade that runs
@@ -6854,7 +6857,7 @@ A cost SHALL show beside the token figure in these places:
 
 ### Requirement: Source of the cost figure
 The cost SHALL be the `cost_usd` of the `usage` object of the token figure
-([[http-api-event-stream-and-usage]]).
+(`http-api-event-stream-and-usage`).
 
 #### Scenario: A usage with a cost
 - **GIVEN** a `usage` object with `cost_usd` 1.42
@@ -6862,9 +6865,9 @@ The cost SHALL be the `cost_usd` of the `usage` object of the token figure
 - **THEN** the figure is followed by `$1.42`
 
 ### Requirement: Spelling of a cost
-The app SHALL spell a cost as the CLI does ([[command-line-interface#68]]):
-`$1.42`, `<$0.01` below one cent, and from $1000 the units of the token counts,
-such as `$1.2k`.
+The app SHALL spell a cost as the CLI does (`command-line-interface`, "Spelling
+of a cost"): `$1.42`, `<$0.01` below one cent, and from $1000 the units of the
+token counts, such as `$1.2k`.
 
 #### Scenario: A cost below one cent
 - **WHEN** the app shows a cost of 0.9 cents
@@ -7225,7 +7228,7 @@ select side by side, across the width of the card.
   heading Model
 
 ### Requirement: Options of the Gateway select
-The Gateway select SHALL offer each AI gateway ([[ai-gateways]]).
+The Gateway select SHALL offer each AI gateway (`ai-gateways`).
 
 #### Scenario: Two gateways
 - **GIVEN** the AI gateways `omlx` and `spare`
@@ -7516,9 +7519,9 @@ screen.
 - **THEN** the allow input shows 0.2000
 
 ### Requirement: AI settings event
-The `ai_permissions_updated` event ([[http-api-event-stream-and-usage]],
-[[the-ai-permission-mode]]) SHALL replace the same cached row that a write of
-the AI card replaces, since the row has no list beside it.
+The `ai_permissions_updated` event (`http-api-event-stream-and-usage`,
+`the-ai-permission-mode`) SHALL replace the same cached row that a write of the
+AI card replaces, since the row has no list beside it.
 
 #### Scenario: A model that becomes ready
 - **GIVEN** an AI card that shows `unavailable`
@@ -8137,8 +8140,8 @@ The danger of a test result SHALL also be a marker of the range control
 
 ### Requirement: Label of a test result
 The app SHALL work out the label of a test result from its danger and the
-thresholds that show now ([[the-ai-permission-mode]]), and never take the label
-of the response. At or under allow is `allow`, at or over deny is `deny`, and
+thresholds that show now (`the-ai-permission-mode`), and never take the label of
+the response. At or under allow is `allow`, at or over deny is `deny`, and
 between is `ask`. A threshold that is dragged or typed after the test gives the
 same score a new label with no second call.
 
@@ -8196,7 +8199,7 @@ The title of the Dashboards screen SHALL be `Dashboards`.
 - **THEN** the header has the title `Dashboards`
 
 ### Requirement: Dashboards in the sidebar
-Dashboards SHALL be the last screen in the sidebar ([[metrics]]).
+Dashboards SHALL be the last screen in the sidebar (`metrics`).
 
 #### Scenario: The end of the sidebar
 - **WHEN** the user reads the sidebar from top to bottom
@@ -8418,8 +8421,8 @@ of the daemon, which serves at its root the standard Prometheus API under
 
 ### Requirement: Load of a dashboard in the iframe
 The page inside the iframe SHALL load `GET /v1/dashboards/{name}` and render the
-document in the view mode or the edit mode of Perses, as [[dashboards#10]]
-decides.
+document in the view mode or the edit mode of Perses, as "View mode of a
+dashboard" in `dashboards` decides.
 
 #### Scenario: An open of the page
 - **WHEN** the page opens with the `dashboard` `custom`
@@ -8706,7 +8709,7 @@ attention flag, or one of its tasks failed.
 ### Requirement: Stalled task in the order of the groups
 A stalled task alone SHALL lift neither its goal nor itself in the order of the
 groups, because Ariadne still tries to recover it
-([[scheduler-attention-and-watchdogs]]). `State` and `None` do count it (see
+(`scheduler-attention-and-watchdogs`). `State` and `None` do count it (see
 "Needs you section").
 
 #### Scenario: A goal with a stalled task
@@ -9150,7 +9153,7 @@ or say "none staffed".
 ### Requirement: Read of the whole task behind a card or a row
 The card and the board row SHALL read the whole task from `GET /v1/tasks/{id}`
 when the pointer or the focus first comes to them. The short row does not have
-the agents ([[http-api-event-stream-and-usage]]), except the one agent of a task
+the agents (`http-api-event-stream-and-usage`), except the one agent of a task
 with no workflow.
 
 #### Scenario: A pointer on a card
@@ -9245,8 +9248,8 @@ The hidden hints of a task card SHALL still name its request.
 - **THEN** the description says that the task has a pull request
 
 ### Requirement: Request of a review or babysit card
-A review or babysit task SHALL show the request of its goal through its
-`pr_url` ([[http-api-event-stream-and-usage#Behavior: 3]]).
+A review or babysit task SHALL show the request of its goal through its `pr_url`
+(`http-api-event-stream-and-usage`, "Request URL of a task").
 
 #### Scenario: A review that opened no request
 - **GIVEN** a review task of the request 7
@@ -9821,7 +9824,7 @@ A row SHALL show the step id of its session where the app cannot read the task.
 
 ### Requirement: Column on the Sessions screen
 The Sessions screen SHALL take the column of a session from the `step` of its
-session row ([[http-api-event-stream-and-usage]]).
+session row (`http-api-event-stream-and-usage`).
 
 #### Scenario: A session row with a step
 - **GIVEN** a session row whose `step` is `review`
@@ -10323,9 +10326,9 @@ panel, as the Sessions tab does.
 - **THEN** the session `orch` opens over the panel of the goal
 
 ### Requirement: Open plan button of the planning guide
-The planning guide SHALL have an `Open plan` button beside the
-`Open orchestrator conversation` button, which opens the same session on its
-Plan tab ([[plan-documents]]).
+The planning guide SHALL have an `Open plan` button beside the `Open
+orchestrator conversation` button, which opens the same session on its Plan tab
+(`plan-documents`).
 
 #### Scenario: A click on the plan button
 - **GIVEN** a planning guide with the session `orch`
@@ -10343,7 +10346,7 @@ The planning guide SHALL create no task.
 ### Requirement: New task only on an active goal
 New task SHALL show only on an active goal, in the header, in the empty task
 list and in the command palette. A goal in planning takes its tasks from the
-plan document ([[planning-a-goal#11]]).
+plan document (`planning-a-goal`, "No task on a goal in planning").
 
 #### Scenario: The panel of a goal in planning
 - **GIVEN** a goal in planning with no task
@@ -10374,7 +10377,8 @@ The search over goal titles SHALL stay in the URL as `q`, beside the status.
 
 ### Requirement: More pull request actions menu
 The request panel SHALL show the menu `More pull request actions` on an open
-request ([[reviewing-a-request#8]], see "Actions of a panel in the pane").
+request (`reviewing-a-request`, "Round on a user ask", see "Actions of a
+panel in the pane").
 
 #### Scenario: An open request with no work
 - **GIVEN** an open request that nobody reviews and nobody keeps
@@ -10407,8 +10411,8 @@ The menu `More pull request actions` SHALL offer **Stop review** with
 
 ### Requirement: Babysit actions of the request menu
 The babysit actions of the menu `More pull request actions` SHALL be those that
-[[babysitting-a-request-by-hand#16]] and [[babysitting-a-request-by-hand#17]]
-state.
+"Babysit actions in the panel menu" and "Babysit actions by request state" in
+`babysitting-a-request-by-hand` state.
 
 #### Scenario: A request that a babysit keeps
 - **GIVEN** an open request with a babysit that runs
@@ -10500,7 +10504,7 @@ read no number from the URL.
 
 ### Requirement: Hosts that the app reads
 The app SHALL read every host of `GET /v1/hosts` of the settings daemon
-([[hosts]]).
+(`hosts`).
 
 #### Scenario: A daemon with one named host
 - **GIVEN** a settings daemon that lists `local` and `box`
@@ -10657,7 +10661,7 @@ A reconnect request that fails SHALL show its error in a toast.
 
 ### Requirement: Sync now action of a host
 **Sync now** in the row menu of a host SHALL send `POST /v1/hosts/{name}/sync`,
-with no body, to the settings daemon, which starts a full sync ([[hosts]]).
+with no body, to the settings daemon, which starts a full sync (`hosts`).
 
 #### Scenario: A sync of box
 - **WHEN** the user picks `Sync now` in the row menu of `box`
@@ -11025,7 +11029,7 @@ never asks for a password.
 
 ### Requirement: Inspection of the new machine
 Next on the Connect step SHALL send `POST /v1/hosts/{name}/setup/inspect`
-([[hosts#75]]).
+(`hosts`, "Inspection route").
 
 #### Scenario: A named machine
 - **GIVEN** the name `builder` and the SSH address `ssh://me@builder`
@@ -11082,8 +11086,8 @@ checkbox and its group. The groups are:
   `brew install goose`
 
 ### Requirement: Group of an agent in the Select step
-For an agent, the group SHALL be about what the agent needs
-([[agent-install#62]]). Setup installs no agent.
+For an agent, the group SHALL be about what the agent needs (`agent-install`,
+"Install of what an agent lacks"). Setup installs no agent.
 
 #### Scenario: Two agents
 - **GIVEN** an inspection where Ariadne installs what Codex needs, and the new
@@ -11241,7 +11245,8 @@ copy control, and `Check again`.
 
 ### Requirement: Skip control of a failed setup step
 A stopped setup SHALL also show `Skip` beside the manual instructions of each
-failed step that the daemon lets the user skip ([[hosts#49]]).
+failed step that the daemon lets the user skip (`hosts`, "Skip of a failed
+step").
 
 #### Scenario: A failed tool
 - **GIVEN** a stopped setup whose step `Install GitHub CLI` failed
@@ -11395,7 +11400,7 @@ and open the update dialog on its progress.
 
 ### Requirement: No discard of an update
 `Discard setup` SHALL never appear for an update, which the daemon keeps
-([[hosts#80]]).
+(`hosts`, "Update records stay").
 
 #### Scenario: A failed update in the table
 - **WHEN** the user opens the menu of an update that is `failed`
@@ -11493,8 +11498,8 @@ The saved selection of the setup SHALL start selected in `Agents and tools`.
 - **THEN** `Codex` and `GitHub CLI` are selected, and `Claude` is not
 
 ### Requirement: Selected agents of an update
-The update SHALL prepare the machine for each selected agent
-([[agent-install#62]], [[agent-install#64]]).
+The update SHALL prepare the machine for each selected agent (`agent-install`,
+"Selected agents of setup", "Upgrades of an update").
 
 #### Scenario: One selected agent
 - **GIVEN** the update dialog of `box` with only `Codex` and GitHub CLI selected
@@ -11565,7 +11570,7 @@ and the row menu.
 
 ### Requirement: Pills of the Hosts table
 The facts of the Hosts table SHALL be the pills of the Forge pull request table:
-a tint, an icon and a word ([[pull-requests]]).
+a tint, an icon and a word (`pull-requests`).
 
 #### Scenario: A ready host
 - **WHEN** the table shows a host with the status `ready`
@@ -11738,7 +11743,8 @@ the app cannot reach (see "Stream state of each named host").
 The Problem column SHALL show the whole error as wrapped text: the reason why
 the app cannot reach the host, else `error`, else `sync.error`, which is the
 last failure of the sync or its warnings. It thus names each agent that a host
-is blocked on or failed to install ([[agent-install#59]]).
+is blocked on or failed to install (`agent-install`, "Failed agents in the sync
+error").
 
 #### Scenario: A ready host with a socket path
 - **GIVEN** a host with the status `ready`, no error and the endpoint
@@ -12454,7 +12460,7 @@ warning or with a sync that is not `in_sync`, in amber.
 ### Requirement: Pending sync on the host picker trigger
 The trigger SHALL show the `pending` sync of a reachable host, in the count and
 in the state icon, only once it has lasted three seconds. Each push makes its
-host `pending` for a moment ([[hosts#24]]).
+host `pending` for a moment (`hosts`, "Pending sync during a push").
 
 #### Scenario: A pending sync of three seconds
 - **GIVEN** the picked reachable host `busy`, which becomes `pending`
@@ -12740,7 +12746,7 @@ ones too, and each opens.
 
 ### Requirement: Pages of a task list
 The app SHALL read each task list in pages of 200 short rows
-([[http-api-event-stream-and-usage]]).
+(`http-api-event-stream-and-usage`).
 
 #### Scenario: A list of 450 tasks
 - **GIVEN** one host with 450 tasks
@@ -12836,8 +12842,8 @@ A change of view SHALL drop a press of "Load more tasks" that still waits.
 
 ### Requirement: Tasks of the Active view
 The Active view SHALL read the `live` tasks alone
-([[http-api-event-stream-and-usage]]). So an old task of an active goal is on
-the first pages, and "Load more tasks" never stands there for the tasks of ended
+(`http-api-event-stream-and-usage`). So an old task of an active goal is on the
+first pages, and "Load more tasks" never stands there for the tasks of ended
 goals, which that view hides.
 
 #### Scenario: An old task and an ended goal with 650 tasks
@@ -13225,11 +13231,11 @@ reload.
 - **THEN** the row shows the choices of the question with no reload
 
 ### Requirement: Permission in an attention row
-The attention row of a session that waits for a permission
-([[needs-attention#11a]]) SHALL show the oldest pending permission of that
-session: the tool, its subject, the question, one button for each option, and
-the subagent that asked. The app reads it from
-`GET /v1/sessions/{id}/trajectory` on the host of the item.
+The attention row of a session that waits for a permission (`needs-attention`,
+"Answer of a permission in place") SHALL show the oldest pending permission of
+that session: the tool, its subject, the question, one button for each option,
+and the subagent that asked. The app reads it from `GET
+/v1/sessions/{id}/trajectory` on the host of the item.
 
 #### Scenario: Two pending permissions
 - **GIVEN** a session with an older permission to run `make build` with "Bash",
@@ -13839,7 +13845,7 @@ because each host asks the gateway itself.
 
 ### Requirement: Settings on the AI card of local
 Only the AI card of `local` SHALL have the switch, the selects, the thresholds
-and the test panel. `local` syncs them ([[hosts#28]]).
+and the test panel. `local` syncs them (`hosts`, "AI permission settings push").
 
 #### Scenario: Controls with two hosts
 - **GIVEN** the hosts `local` and `box`
@@ -13969,7 +13975,7 @@ The forge tunnel switch SHALL be the switch of `local`.
 ### Requirement: Columns of the repositories table
 The repositories table SHALL keep the columns Repository, Forge, Setup, Hosts
 and Description. A different spec holds the cells of the first three
-([[forge-integration#15]]).
+(`forge-integration`, "Repository column", "Forge column", "Setup column").
 
 #### Scenario: The headings
 - **GIVEN** a named host
@@ -13978,7 +13984,7 @@ and Description. A different spec holds the cells of the first three
 
 ### Requirement: Facts of the repositories table
 The facts of the repositories table SHALL be the pills of the Forge pull request
-table ([[pull-requests]]): a tint, an icon and a word.
+table (`pull-requests`): a tint, an icon and a word.
 
 #### Scenario: A repository with a workflow and a permission mode
 - **WHEN** the table shows a repository with a forge, a webhook, a workflow and
@@ -14219,8 +14225,8 @@ result among those hosts.
 
 ### Requirement: Session links of a merged request
 The Ariadne work cell of a pull request SHALL have one link for each host for
-each session on the request ([[pull-requests#CLI and desktop]]), each to the
-session panel on that host.
+each session on the request (`pull-requests`, "Link of the Ariadne work cell"),
+each to the session panel on that host.
 
 #### Scenario: A task session on each host
 - **GIVEN** a request with the task session `session-local` on `local` and
@@ -14650,7 +14656,8 @@ The dashboard iframe SHALL take `host=` beside `daemon=`.
 ### Requirement: Datasources of the dashboard iframe
 The Prometheus and Loki datasources of the iframe SHALL use `/v1/hosts/{host}/`
 of the settings daemon, with `all` for the combined view. A different spec says
-which panels of the shipped dashboard name the host ([[dashboards#16]]).
+which panels of the shipped dashboard name the host (`dashboards`, "Series of
+each host").
 
 #### Scenario: One host and all hosts
 - **WHEN** the iframe opens with `host=box`
@@ -14674,8 +14681,7 @@ app names `local` explicitly in each such read.
 ### Requirement: Host on a row under All hosts
 A row SHALL show its host when the pick is All hosts and `GET /v1/hosts` lists a
 named host. A row of `local` then shows the icon of `local`. The rows of the two
-Forge tables follow the same requirement ([[pull-requests]],
-[[issues-and-goals]]).
+Forge tables follow the same requirement (`pull-requests`, `issues-and-goals`).
 
 #### Scenario: The task rows of two goals
 - **GIVEN** a goal with a task on `local` and a goal with a task on `box`
@@ -15179,7 +15185,7 @@ and the effort.
 ### Requirement: Repositories after a host change
 A change of host in the New dialog on Goal SHALL keep the picked repositories.
 Each one becomes the checkout of the new host for the same forge repository
-([[hosts#26]]).
+(`hosts`, "Forge repository match").
 
 #### Scenario: A checkout on box
 - **GIVEN** the picked repository `/src/widgets` on `local`, and the same forge
@@ -15646,7 +15652,7 @@ Settings").
 
 ### Requirement: Content of the Webhook tunnel section
 The Webhook tunnel section SHALL hold the switch and the state of the tunnel
-([[webhooks-and-tunnel#20]]).
+(`webhooks-and-tunnel`, "Tunnel in the settings dialog").
 
 #### Scenario: A tunnel that is up
 - **GIVEN** a tunnel that is on and up
@@ -15783,8 +15789,8 @@ this machine as the target.
 - **THEN** the list shows `This machine` as the target
 
 ### Requirement: Selection of a release in the app
-The selection of a release SHALL follow [[install-service-and-release#22]],
-[[install-service-and-release#23]] and [[install-service-and-release#24]].
+The selection of a release SHALL follow "Update check report", "Update install"
+and "Staging before replacement" in `install-service-and-release`.
 
 #### Scenario: A newer stable release
 - **GIVEN** a target with an older version than the last stable release
@@ -15792,8 +15798,8 @@ The selection of a release SHALL follow [[install-service-and-release#22]],
 - **THEN** the app offers that stable release
 
 ### Requirement: Installation of a release in the app
-The installation of a release SHALL follow [[install-service-and-release#22]],
-[[install-service-and-release#23]] and [[install-service-and-release#24]].
+The installation of a release SHALL follow "Update check report", "Update
+install" and "Staging before replacement" in `install-service-and-release`.
 
 #### Scenario: An install from the Updates section
 - **WHEN** the user installs the offered release from the Updates section
@@ -16125,7 +16131,7 @@ workflow, because these stay those of `local`.
 
 ### Requirement: New task on a host with no checkout of its repository
 The daemon SHALL refuse a host with no checkout of the repository before it
-creates the task ([[hosts#95]]).
+creates the task (`hosts`, "Far task on a host with no checkout").
 
 #### Scenario: A repository that the host lacks
 - **GIVEN** a repository `acme/gadgets` that the host `far` has no checkout of
@@ -16201,15 +16207,13 @@ The session console SHALL draw the turns in the layout and the blocks of the
 terminal console. These rules define them:
 
 ```
-[[sessions-terminals-and-logs#41]], [[sessions-terminals-and-logs#42]],
-[[sessions-terminals-and-logs#43]], [[sessions-terminals-and-logs#44]],
-[[sessions-terminals-and-logs#45]], [[sessions-terminals-and-logs#46]],
-[[sessions-terminals-and-logs#47]], [[sessions-terminals-and-logs#48]],
-[[sessions-terminals-and-logs#49]], [[sessions-terminals-and-logs#50]],
-[[sessions-terminals-and-logs#51]], [[sessions-terminals-and-logs#52]],
-[[sessions-terminals-and-logs#53]], [[sessions-terminals-and-logs#54]],
-[[sessions-terminals-and-logs#55]], [[sessions-terminals-and-logs#56]],
-[[sessions-terminals-and-logs#57]]
+sessions-terminals-and-logs, "Start time on a turn divider", "Content of a run
+  handle", "Two zones of the screen", "Enter in the input zone", "Cursor keys of
+  the transcript", "Wheel scroll of the transcript", "Redraw at a resize",
+  "Permission picker under its call", "Content of the input zone", "Printed
+  format on leaving", "Detail of an open call step", "Raw view of a call",
+  "Strip of subagent links", "Plan line above the input", "Notice rows of a
+  turn", "Permission mark on a call row", "Two status rows"
 ```
 
 #### Scenario: One turn in the two consoles
@@ -16419,7 +16423,7 @@ blocks of the main transcript.
 ### Requirement: Route of a subagent lane
 The trajectory route SHALL answer `?subagent=<id>` with the header of the main
 turn, which is its lane, prompt, answer, attention, notices and activity, around
-the steps, the segments and the shown steps of the lane ([[trajectory]]).
+the steps, the segments and the shown steps of the lane (`trajectory`).
 
 #### Scenario: A read of one lane
 - **GIVEN** a main turn with the prompt `Fix the bug` and a subagent with one
@@ -16532,9 +16536,9 @@ The input of the turn console SHALL always send to the session.
 - **THEN** the console posts `Carry on` to the input of the session
 
 ### Requirement: Live request of the turn console
-One request of the turn console SHALL be live, as
-[[sessions-terminals-and-logs#38]] states: the oldest pending permission, else
-the oldest open question.
+One request of the turn console SHALL be live, as "Default live item" in
+`sessions-terminals-and-logs` states: the oldest pending permission, else the
+oldest open question.
 
 #### Scenario: A permission and an older question
 - **GIVEN** an open question and a pending permission that came after it
@@ -16647,7 +16651,7 @@ of the subagent where the permission has one, else main.
 
 ### Requirement: Lane that the daemon gives a permission
 The daemon SHALL put a permission in the main lane, with the subagent that asked
-it ([[trajectory]]).
+it (`trajectory`).
 
 #### Scenario: A permission that a subagent asked
 - **WHEN** a subagent asks a permission
@@ -16797,8 +16801,9 @@ alone shows is not in view.
 - **THEN** the waiting row goes away
 
 ### Requirement: Guards of a permission answer
-The guards of [[sessions-terminals-and-logs#48]] SHALL hold for an answer by a
-click, by a key or by the input.
+The guards of "First answer key of a hidden permission" in
+`sessions-terminals-and-logs` SHALL hold for an answer by a click, by a key or
+by the input.
 
 #### Scenario: A key and a click with the call out of view
 - **GIVEN** a live permission whose call is out of view
@@ -17123,8 +17128,9 @@ terminal console for a picker whose bar cannot show the whole call.
 - **THEN** the call takes as many rows as it needs, and none of it is cut
 
 ### Requirement: Key of each transcript item
-Each block that the cursor of [[sessions-terminals-and-logs#45]] selects SHALL
-have one key in the DOM, its `data-item`:
+Each block that the cursor of "Cursor keys of the transcript" in
+`sessions-terminals-and-logs` selects SHALL have one key in the DOM, its
+`data-item`:
 
 ```
 brief:<turn>
@@ -17156,8 +17162,8 @@ The key of each transcript item SHALL be stable: a stream update keeps it.
 - **THEN** each item of the turn has the same `data-item` as before
 
 ### Requirement: Form of a turn in the turn console
-A turn SHALL show as [[sessions-terminals-and-logs#41]],
-[[sessions-terminals-and-logs#42]] and [[sessions-terminals-and-logs#59]] state.
+A turn SHALL show as "Start time on a turn divider", "Content of a run handle"
+and "Tool step row" in `sessions-terminals-and-logs` state.
 
 #### Scenario: Two blocks of a turn
 - **GIVEN** a turn with a prompt, a run and a message
@@ -17166,9 +17172,10 @@ A turn SHALL show as [[sessions-terminals-and-logs#41]],
 
 ### Requirement: Divider of a turn in the turn console
 Each turn SHALL start with a divider. It shows the start of the turn as the
-local time of day, `HH:MM`, its duration once it ended, and `✗ failed`,
-`⊘ cancelled` or `⊘ interrupted` where it did not end well, in the forms that
-[[sessions-terminals-and-logs#41]] gives.
+local time of day, `HH:MM`, its duration once it ended, and `✗ failed`, `⊘
+cancelled` or `⊘ interrupted` where it did not end well, in the forms that
+"Duration on a turn divider" and "Bad end on a turn divider" in
+`sessions-terminals-and-logs` gives.
 
 #### Scenario: A completed turn
 - **GIVEN** a completed turn of 1 minute and 4 seconds
@@ -18016,8 +18023,8 @@ A sent prompt SHALL show `queued` until a newer console turn holds its text.
 
 ### Requirement: Prompt text that ends the queued mark
 The text that a turn holds SHALL be the `text` of its prompt as it was submitted
-([[trajectory]]), which leaves out the seat brief, else the content of the
-prompt where a daemon sends no `text`.
+(`trajectory`), which leaves out the seat brief, else the content of the prompt
+where a daemon sends no `text`.
 
 #### Scenario: A turn whose content starts with the seat brief
 - **GIVEN** the user sent `Start the task`
@@ -18065,7 +18072,7 @@ A message of the daemon's queue SHALL show in the list of queued messages (see
 
 ### Requirement: Daemon queue message in the place of a sent prompt
 A message of the daemon's queue SHALL take the place of the sent prompt of the
-same text ([[acp-runtime#30]]).
+same text (`acp-runtime`, "Queued messages held by the daemon").
 
 #### Scenario: The daemon queues a sent prompt
 - **GIVEN** the user sent `Add a test`, and the transcript shows it with
@@ -18959,7 +18966,7 @@ and keep the view of the reader.
 
 ### Requirement: Source of the live state
 The data of the live state SHALL come from the session state, the plans, and the
-`note` and `compaction` steps of the trajectory ([[trajectory]]).
+`note` and `compaction` steps of the trajectory (`trajectory`).
 
 #### Scenario: A change of the session state
 - **GIVEN** a console that shows the model `opus`
@@ -18968,7 +18975,7 @@ The data of the live state SHALL come from the session state, the plans, and the
 
 ### Requirement: Plan line above the input
 While a plan has an open entry, one plan line SHALL show above the input, under
-the strip of links ([[sessions-terminals-and-logs#54]]).
+the strip of links (`sessions-terminals-and-logs`, "Plan line above the input").
 
 #### Scenario: A plan with one entry in progress
 - **GIVEN** a plan with one `completed`, one `in_progress` and one `pending`
@@ -19097,8 +19104,8 @@ characters.
 - **THEN** the computed font of its first paragraph is not a monospace font
 
 ### Requirement: Status rows under the input
-Two status rows SHALL show under the input, with the facts of
-[[sessions-terminals-and-logs#57]].
+Two status rows SHALL show under the input, with the facts of "Two status rows"
+in `sessions-terminals-and-logs`.
 
 #### Scenario: A session with a running turn
 - **WHEN** the console shows a session with a running turn
@@ -19182,7 +19189,7 @@ where there is one.
 
 ### Requirement: Same state text in the terminal console
 The terminal console SHALL say the same text for the state of a running turn
-([[sessions-terminals-and-logs#57]]).
+(`sessions-terminals-and-logs`, "Same text in both consoles").
 
 #### Scenario: One turn in the two consoles
 - **GIVEN** a running turn with two running calls, the newest with the title
@@ -19257,8 +19264,8 @@ of the row.
 - **AND** the session tokens show after it, in row 2
 
 ### Requirement: Keys control of status row 1
-Row 1 SHALL show `? keys` at its right edge ([[sessions-terminals-and-logs#57]],
-[[sessions-terminals-and-logs#60]]).
+Row 1 SHALL show `? keys` at its right edge (`sessions-terminals-and-logs`,
+"Keys hint of row 1").
 
 #### Scenario: A row with no other fact
 - **GIVEN** an idle session with no subagent
@@ -19502,7 +19509,7 @@ A compaction SHALL always show as a line of its turn, whatever the fold.
 
 ### Requirement: Source of the warnings and the compactions
 The console SHALL take the warning notes and the compactions from the `notices`
-field of the turn ([[trajectory]]). It reads no page of steps to find them.
+field of the turn (`trajectory`). It reads no page of steps to find them.
 
 #### Scenario: A closed turn of a snapshot
 - **GIVEN** a snapshot with an ended turn that has no steps, and a warning and a
@@ -19625,7 +19632,7 @@ decider.
 
 ### Requirement: Kept permissions of a session
 The daemon keeps a permission in the main lane, and the route of the lane of a
-subagent sends no permission ([[trajectory]]). So the console SHALL keep each
+subagent sends no permission (`trajectory`). So the console SHALL keep each
 permission that the session showed with the session.
 
 #### Scenario: A snapshot that no longer has the permission
@@ -20040,7 +20047,7 @@ Until the block that held the place is drawn, the scroll offset SHALL hold.
 
 ### Requirement: Place of the subagent strip
 A strip of links to the subagents SHALL show under the transcript, above the
-plan line ([[sessions-terminals-and-logs#53]]).
+plan line (`sessions-terminals-and-logs`, "Place of the strip").
 
 #### Scenario: A session with a subagent
 - **GIVEN** a session whose newest turn has a subagent
@@ -20197,7 +20204,8 @@ grows with its content, and only the transcript scrolls.
 
 ### Requirement: Lines of a long output
 In a detail, an output SHALL show only its last 12 lines when it is longer, as
-in the terminal console ([[sessions-terminals-and-logs#51]]).
+in the terminal console (`sessions-terminals-and-logs`, "Kept lines of a folded
+output").
 
 #### Scenario: An output of 40 lines
 - **GIVEN** a command with 40 lines of output
@@ -20207,7 +20215,8 @@ in the terminal console ([[sessions-terminals-and-logs#51]]).
 ### Requirement: Lines of any other long text
 In a detail, any text other than an output, a diff, a file and the raw JSON
 included, SHALL show only its first 24 lines when it is longer, as in the
-terminal console ([[sessions-terminals-and-logs#51]]).
+terminal console (`sessions-terminals-and-logs`, "Kept lines of a folded diff,
+file or JSON").
 
 #### Scenario: A file of 30 lines
 - **GIVEN** a call that read a file of 30 lines
@@ -20447,7 +20456,7 @@ with a link.
 
 ### Requirement: Link of a block with bytes
 A block with bytes SHALL link to its `blob` path on the daemon of the host
-([[trajectory]]).
+(`trajectory`).
 
 #### Scenario: A sound with a blob path
 - **GIVEN** an audio block with a `blob` path in a session of a host
@@ -20480,7 +20489,7 @@ The console SHALL keep the live version of each step of the lane of a subagent
 ### Requirement: Summary row of a subagent
 In a transcript, a subagent step SHALL be one summary row: its state, the
 subagent mark `↳`, its title, its task, its step count and its time
-([[sessions-terminals-and-logs#53]]).
+(`sessions-terminals-and-logs`, "Summary row of a subagent").
 
 #### Scenario: A subagent with four steps
 - **GIVEN** a subagent with the title `Explore the tests`, the task
@@ -20617,7 +20626,8 @@ On the Agent activity tab, the pane body SHALL scroll.
 - **THEN** the session view does not clip its content, and the pane body scrolls
 
 ### Requirement: Height of the Plan tab
-The Plan tab SHALL fill the pane as the console does ([[plan-documents#44]]).
+The Plan tab SHALL fill the pane as the console does (`plan-documents`, "Scroll
+inside the pane").
 
 #### Scenario: A plan document in the pane
 - **GIVEN** an orchestrator session with a long plan document
@@ -20966,7 +20976,7 @@ are. Step rows, turn lines and turn headers show icons by their own design (see
 
 ### Requirement: Row design of the turn console
 The turn console SHALL show its rows with the design of the terminal console
-([[sessions-terminals-and-logs#59]]): icons, groups and line counts.
+(`sessions-terminals-and-logs`, "Tool step row"): icons, groups and line counts.
 
 #### Scenario: A run with reads and an edit
 - **GIVEN** a run with two reads and an edit with a count of lines
@@ -21142,8 +21152,8 @@ diff colours, when the step carries one.
 ### Requirement: Tail of a tool step row
 A tool step row SHALL end with its tail, in one column at the right edge: the
 mark of an answered permission (see "Mark of an answered permission"), the diff
-counts, then the step count and the duration
-([[sessions-terminals-and-logs#59]]).
+counts, then the step count and the duration (`sessions-terminals-and-logs`,
+"Tail column of a row").
 
 #### Scenario: An edit that a person allowed
 - **GIVEN** an edit with line counts, whose permission the user answered
@@ -21799,7 +21809,7 @@ history does.
 
 ### Requirement: Source of the load and the hold of a host
 The app SHALL show the load and the hold of each host from the host row that the
-daemon sends (`stats`, `pressure`, `held` and `held_reason`, [[hosts]]), with no
+daemon sends (`stats`, `pressure`, `held` and `held_reason`, `hosts`), with no
 read of its own.
 
 #### Scenario: A host with a sample
@@ -22057,8 +22067,8 @@ The reason of a failed or cancelled task SHALL stay in the hint of its badge.
 - **THEN** the hint of its badge has the reason, and the card has no line for it
 
 ### Requirement: Two key zones of the console
-The console SHALL have the two zones of [[sessions-terminals-and-logs#43]]: the
-input and the transcript.
+The console SHALL have the two zones of "Two zones of the screen" in
+`sessions-terminals-and-logs`: the input and the transcript.
 
 #### Scenario: A key in each zone
 - **GIVEN** an idle session whose console has two turns
@@ -22157,8 +22167,8 @@ composition").
 
 ### Requirement: Cursor of the transcript
 In the transcript, a cursor SHALL move through the items with a stable key (see
-"Key of each transcript item"), as [[sessions-terminals-and-logs#45]] states:
-Up, Down, `j` and `k` move it.
+"Key of each transcript item"), as "Cursor keys of the transcript" in
+`sessions-terminals-and-logs` states: Up, Down, `j` and `k` move it.
 
 #### Scenario: Two turns with a run
 - **GIVEN** a transcript with a first prompt and its reply, then a second
@@ -22820,9 +22830,9 @@ The new host of a moved task SHALL show through `task_updated`.
 - **THEN** the task shows the host `box`
 
 ### Requirement: Stacked on badge
-A task whose `stacked_on` ([[http-api-event-stream-and-usage]]) is not empty
-SHALL show a badge "Stacked on <upstream title>" on its board card and in its
-panel header.
+A task whose `stacked_on` (`http-api-event-stream-and-usage`) is not empty SHALL
+show a badge "Stacked on <upstream title>" on its board card and in its panel
+header.
 
 #### Scenario: One upstream
 - **GIVEN** a task stacked on the task "Lay the schema"
@@ -23475,7 +23485,7 @@ words of the daemon, the empty state of a branch that does not exist yet.
 
 ### Requirement: Change of a review or babysit task
 The worktree browser of a review or babysit task SHALL show the change of its
-request ([[http-api-event-stream-and-usage]]).
+request (`http-api-event-stream-and-usage`).
 
 #### Scenario: A review task
 - **GIVEN** a review task of a pull request
@@ -23499,7 +23509,8 @@ of the panel beside it.
 
 ### Requirement: Other refusal of a worktree read
 Any other refusal of a read of the worktree browser, as the range error of
-[[reviewing-a-request#12]], SHALL show the reason of the daemon with a retry.
+"Range error" in `reviewing-a-request`, SHALL show the reason of the daemon with
+a retry.
 
 #### Scenario: A range that the daemon cannot tell
 - **GIVEN** a pull request whose tree answers `502` with a reason
@@ -23607,7 +23618,7 @@ The cache keys of the worktree reads SHALL be `tasks.tree`, `tasks.file` and
 
 ### Requirement: One control for the explanation
 The toolbar of the worktree browser SHALL have one control for the explanation
-of the change ([[explanations]]), for a task and for a pull request.
+of the change (`explanations`), for a task and for a pull request.
 
 #### Scenario: A task and a pull request
 - **WHEN** the user opens the Diff tab of a task, or of a pull request
@@ -24130,7 +24141,8 @@ explanation.
 
 ### Requirement: Read of the default decision model
 The models table of the AI Gateways screen SHALL read the default decision model
-from `local` when the screen opens ([[ai-gateways#28]]).
+from `local` when the screen opens (`ai-gateways`, "Read of the default decision
+model").
 
 #### Scenario: Open the screen
 - **WHEN** the user opens the AI Gateways screen
@@ -24147,7 +24159,8 @@ Enter, Space or its first menu item, **Open**.
 
 ### Requirement: Decision model that is not the default
 Once the default selection loads, a decision model that is not the default SHALL
-offer **Set as default** and read **Not default** ([[ai-gateways#25]]).
+offer **Set as default** and read **Not default** (`ai-gateways`, "Values of the
+default pill").
 
 #### Scenario: No default
 - **GIVEN** no default decision model
@@ -24173,7 +24186,7 @@ The row that matches both fields of the default selection SHALL read
 
 ### Requirement: Default pill of a gateway header
 The header of the gateway that has the default decision model SHALL have the
-**Default** pill ([[ai-gateways#23]]).
+**Default** pill (`ai-gateways`, "Default pill").
 
 #### Scenario: Two gateways
 - **GIVEN** the default `d3-ultra` of the gateway `office`
@@ -24194,7 +24207,7 @@ nulls to `local`.
 
 ### Requirement: Event of the default decision model
 The desktop SHALL update the default selection on `decision_model_updated`
-([[ai-gateways#30]]).
+(`ai-gateways`, "decision_model_updated event").
 
 #### Scenario: Another gateway gets the default
 - **GIVEN** no default decision model
@@ -24209,7 +24222,8 @@ The desktop SHALL update the default selection on `decision_model_updated`
 
 ### Requirement: Coding models in the gateway models table
 The models table of a gateway SHALL select, by its row menu, the coding models
-of the gateway ([[ai-gateways#25a]], [[ai-gateways#25b]]).
+of the gateway (`ai-gateways`, "Coding control of a chat model", "Coding model
+in the table").
 
 #### Scenario: Add a coding model
 - **GIVEN** a chat model that is not a coding model
@@ -24284,8 +24298,8 @@ place.
 
 ### Requirement: Mode and options in the plus menu
 The plus menu of the console (see "Search of the plus menu") SHALL change the
-mode and the config options of a live session ([[acp-runtime#27]]), such as the
-model and the effort.
+mode and the config options of a live session (`acp-runtime`, "Change of a live
+session setting"), such as the model and the effort.
 
 #### Scenario: Change the effort
 - **GIVEN** a live session whose option `effort-id` has the value `low`
@@ -24395,9 +24409,9 @@ The plus menu of an ended session SHALL list neither the mode nor an option.
 - **THEN** it has no `Mode` and no option
 
 ### Requirement: Login card of the console
-A session that waits for a login ([[acp-runtime#26]]) SHALL show a login card
-above the input of its console, while the session is live and its session state
-has a `login`.
+A session that waits for a login (`acp-runtime`, "Login in the session state")
+SHALL show a login card above the input of its console, while the session is
+live and its session state has a `login`.
 
 #### Scenario: A live session that waits
 - **GIVEN** a live session whose state has a `login`
@@ -24515,7 +24529,8 @@ The blocked banner of a login wait SHALL show on each tab of the session.
 
 ### Requirement: Login wait in the attention list
 The attention list SHALL show the console item of a login wait
-([[needs-attention#11b]]), with a link to the console.
+(`needs-attention`, "Item of a session that waits for login"), with a link to
+the console.
 
 #### Scenario: Open the attention list
 - **GIVEN** a session that waits for a login
@@ -24768,7 +24783,7 @@ The menus of the Repositories table SHALL offer Edit and Remove.
 
 ### Requirement: Fold of the gateway models table
 The models table of a gateway SHALL fold in the same way as the other folding
-tables ([[ai-gateways#25c]]).
+tables (`ai-gateways`, "Folded models table").
 
 #### Scenario: A narrow table in each theme
 - **WHEN** the models table of a gateway is narrower than 60rem
@@ -24777,7 +24792,7 @@ tables ([[ai-gateways#25c]]).
 
 ### Requirement: Border of the gateway models table
 The models table of a gateway SHALL be in the section of the gateway
-([[ai-gateways#23]]), which draws the border.
+(`ai-gateways`, "Place of the models table"), which draws the border.
 
 #### Scenario: The section of a gateway
 - **WHEN** the section of a gateway shows with its models
@@ -24985,7 +25000,7 @@ Markdown, the oldest first.
 
 ### Requirement: Side of a review thread
 The line of a review thread SHALL be of the `side` of the comment
-([[pull-requests#10]]).
+(`pull-requests`, "Place of a review comment").
 
 #### Scenario: Line 11 of each side
 - **GIVEN** a diff where line 11 is `gone` on the old side and `added line` on
@@ -25326,7 +25341,7 @@ effort, skills and session link of its agent, or say "none staffed" (see
 
 ### Requirement: Task with no workflow on the board
 A task with no workflow SHALL show the model of its one agent
-([[http-api-event-stream-and-usage]]) in place of the marks.
+(`http-api-event-stream-and-usage`) in place of the marks.
 
 #### Scenario: One agent
 - **GIVEN** a task with no workflow, whose agent has `codex-acp:o3`
@@ -26168,7 +26183,7 @@ The dependency mark SHALL take no tab stop.
 
 ### Requirement: Review or babysit row under its original task
 A review or babysit row of the goals board SHALL stand under its original task.
-Such a row is a task with an `operation` ([[http-api-event-stream-and-usage]]).
+Such a row is a task with an `operation` (`http-api-event-stream-and-usage`).
 
 #### Scenario: Review of a request that a task opened
 - **GIVEN** the task `Dense`, which opened a pull request, and a review task of
@@ -26508,7 +26523,7 @@ button of the goals board").
 
 ### Requirement: No title field in the New dialog
 The New dialog SHALL have no title field, because the daemon names the work
-([[http-api-event-stream-and-usage]]).
+(`http-api-event-stream-and-usage`).
 
 #### Scenario: Fields of an open dialog
 - **WHEN** the New dialog opens
@@ -27358,7 +27373,7 @@ No heading of the Pull requests table SHALL group other headings.
 
 ### Requirement: Cells of a request row
 A row of the Pull requests table SHALL have one cell under each heading.
-[[pull-requests]] says what each value means.
+`pull-requests` says what each value means.
 
 #### Scenario: Request with checks and a review
 - **WHEN** the table shows a request
@@ -27810,7 +27825,8 @@ threshold`, `Deny threshold`, `Cap`, `Risk tags`.
 ### Requirement: Facts of the AI gateway model sheet
 The AI gateway model sheet SHALL show these facts, in this order: `Model ID`,
 `Gateway`, `Type`, `Decision model`, `Coding model`, `Context window`, `Owner`,
-`Created`, then the section `Other fields` ([[ai-gateways#26]]).
+`Created`, then the section `Other fields` (`ai-gateways`, "Fields of the side
+panel").
 
 #### Scenario: Decision model of a gateway
 - **GIVEN** the decision model `d3-ultra` of the gateway `omlx`, with a context
@@ -27940,7 +27956,7 @@ selects it.
 
 ### Requirement: Placement of a step in its run
 The desktop SHALL order the steps of a turn and select their run by the `place`
-that the daemon gives each step ([[trajectory#59]]).
+that the daemon gives each step (`trajectory`, "Place of a step").
 
 #### Scenario: A late tool of an older run
 - **GIVEN** a turn with a run, a message with the place 3 and a newest run, and

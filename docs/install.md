@@ -87,7 +87,7 @@ The AI permission mode does not need to be on.
 
 These three commands run on `local`. Each host then gets [the same
 agents](hosts.md#the-agents-of-a-host). The complete rules are in
-[Agent install](../specs/043-agent-install.md).
+[`agent-install`](../openspec/specs/agent-install/spec.md).
 
 ### Add an agent the registry does not name
 
@@ -184,7 +184,7 @@ Its TCP connection is off by default; set `tcp_listen` in
 `~/.ariadne/config.toml` before connecting the app. See
 [Configuration](configuration.md).
 
-Desktop Settings shows the saved daemon address and the live connection state. Saving an address starts a connection attempt. If it fails, start the daemon, check `tcp_listen`, and select Retry connection. The connection status opens daemon logs. See the [desktop specification](../specs/015-desktop-app.md#connection-recovery).
+Desktop Settings shows the saved daemon address and the live connection state. Saving an address starts a connection attempt. If it fails, start the daemon, check `tcp_listen`, and select Retry connection. The connection status opens daemon logs. See "Live connection status in Settings" in [`desktop-app`](../openspec/specs/desktop-app/spec.md).
 
 ## Removing Ariadne
 

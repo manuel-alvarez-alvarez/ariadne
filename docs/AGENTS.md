@@ -15,9 +15,11 @@ reads lives here; nothing outside `docs/` is a page of the manual.
 - A new page adds a row to both [`README.md`](README.md)'s table and the
   root [`README.md`](../README.md)'s Documentation table — the two must list
   the same pages.
-- A rule belongs in a spec, with the test that proves it; a page here
-  explains the rule for a reader and links the spec rather than restating its
-  acceptance criteria.
+- A rule belongs in a capability under
+  [`openspec/specs/`](../openspec/specs); a page here explains the rule for a
+  reader and links the capability by its name, such as
+  [`hosts`](../openspec/specs/hosts/spec.md), rather than restating its
+  requirements. Name one requirement by its title, and never by a number.
 - Update the page in the same commit as the flag, key or command it
   documents. A page written later describes what the author remembers, not
   what landed.

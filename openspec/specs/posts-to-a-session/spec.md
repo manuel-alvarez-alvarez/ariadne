@@ -12,14 +12,15 @@ In scope:
 - what the recipient reads
 - each refusal
 - posts between the source orchestrator and the agent of a worker-protocol task
-  on another host ([[hosts#101]])
+  on another host (`hosts`, "Remote task protocol")
 
 Out of scope:
 
 - the stored message channel and its relay across hosts, which are gone
-  ([[posts-to-a-session]])
-- a forward for legacy mirror tasks ([[hosts#96]], [[hosts#97]], [[hosts#98]],
-  [[hosts#99]], [[hosts#100]])
+  (`posts-to-a-session`)
+- a forward for legacy mirror tasks (`hosts`, "Records of legacy mirrors", "Free
+  legacy far task", "Event stream of a ready host", "Last known state", "Stream
+  on the next ready")
 - questions to the user across hosts
 - the session rules, prompts and skills
 
@@ -51,14 +52,14 @@ The daemon SHALL queue a post as a prompt in the session of its recipient.
 
 ### Requirement: No stored message of a post
 The daemon SHALL write no row for a post. Ariadne stores no agent message
-([[posts-to-a-session]]).
+(`posts-to-a-session`).
 
 #### Scenario: A post
 - **WHEN** a post is delivered
 - **THEN** no row is written
 
 ### Requirement: post_to_session tool
-The MCP tool of a post SHALL be `post_to_session` ([[mcp-tool-surface]]).
+The MCP tool of a post SHALL be `post_to_session` (`mcp-tool-surface`).
 
 #### Scenario: The tool
 - **WHEN** a session lists its tools
@@ -122,8 +123,8 @@ id and the task title.
 
 ### Requirement: Fenced body of a post
 The prompt SHALL fence the body as data
-([[prompts-and-simplified-technical-english#18]],
-[[prompts-and-simplified-technical-english#19]]).
+(`prompts-and-simplified-technical-english`, "Fence of outside values", "Plain
+task text").
 
 #### Scenario: A body
 - **WHEN** a post arrives
@@ -229,7 +230,7 @@ Each refusal of a post SHALL be a bad request.
 
 ### Requirement: Refusal as bad parameters
 The tool SHALL return a refusal of a post as bad parameters with the sentence of
-the daemon ([[mcp-tool-surface#7]]).
+the daemon (`mcp-tool-surface`, "Refusal of the daemon").
 
 #### Scenario: A refused post
 - **WHEN** the daemon refuses a post
@@ -302,7 +303,8 @@ the sentence of the worker.
 
 ### Requirement: Event stream of a ready host
 The source SHALL open the event stream of each `ready` host with `source` set to
-its persistent daemon ID ([[http-api-event-stream-and-usage#Behavior: 5]]).
+its persistent daemon ID (`http-api-event-stream-and-usage`, "Posts of a source
+daemon").
 
 #### Scenario: A ready host
 - **WHEN** a host is `ready`
@@ -343,7 +345,8 @@ of the source goal as the next turn.
 
 ### Requirement: Prompt of a source_post
 The prompt of a `source_post` SHALL name the column of the sender, and the id
-and the title of the task as the source goal knows it ([[hosts#105]]).
+and the title of the task as the source goal knows it (`hosts`, "Referenced
+tasks in source views").
 
 #### Scenario: A frame
 - **WHEN** the source queues it

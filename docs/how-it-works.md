@@ -67,7 +67,8 @@ text and before the skill index. The supplement names the tools and calls
 that the plain words of the skill stand for in Ariadne. You cannot edit a
 supplement: `ariadne skill set` and `ariadne skill reset` change the skill
 only, and an edited shipped skill still gets the supplement of its name.
-[Spec 006, rule 21](../specs/006-prompts-and-simplified-technical-english.md)
+"Supplement of a skill and a seat" in
+[`prompts-and-simplified-technical-english`](../openspec/specs/prompts-and-simplified-technical-english/spec.md)
 has the rule and its limits.
 
 A skill you make needs no Ariadne word. It gets the rules of the seat and no
@@ -105,7 +106,7 @@ To change how explanations are written, edit the skill `explainer` with
 If you had a skill of your own called `explainer`, Ariadne moves it to the
 first free name of `explainer-custom`, `explainer-custom-2` and so on. Your
 tasks and workflows then use that name, and `ariadne skill ls` lists it.
-[Spec 044](../specs/044-explanations.md) has the rules.
+The rules are in [`explanations`](../openspec/specs/explanations/spec.md).
 
 ## The plan document
 
@@ -165,7 +166,7 @@ Brief: Read the store first.
 Model: codex-acp:gpt-5.5
 ```
 
-[Spec 046](../specs/046-plan-documents.md) has the format and the rules.
+The format and the rules are in [`plan-documents`](../openspec/specs/plan-documents/spec.md).
 
 ## Sessions and attention
 
@@ -182,9 +183,9 @@ for a blocker only a person can clear: a model's quota with no automatic
 switch left, a task failed on a machine's own descriptor limit, or a forge
 CLI missing from the daemon's PATH. Automatic recovery still trying — a
 model switch about to run, a forge poll about to retry — raises nothing
-there; only recovery that has spent its options does. See [Scheduler,
-attention and watchdogs](../specs/009-scheduler-attention-and-watchdogs.md)
-for the rules, and [Needs attention](../specs/031-needs-attention.md) for
+there; only recovery that has spent its options does. See
+[`scheduler-attention-and-watchdogs`](../openspec/specs/scheduler-attention-and-watchdogs/spec.md)
+for the rules, and [`needs-attention`](../openspec/specs/needs-attention/spec.md) for
 the item shape and the producers that fill it.
 
 When an agent needs a human decision, it asks with the question tool of
@@ -207,8 +208,8 @@ number, check several with Space, or type the answer of a text field in the
 box. Enter takes a field, and the last Enter sends the answer. Esc declines
 the question. Text you type on a choice field is a prompt, and it waits for
 the turn to end. `ariadne session logs <session-id>` shows the question and
-its answer. See [ACP runtime](../specs/021-acp-runtime.md) rule 21 for the
-rules.
+its answer. See "Question of an agent" in
+[`acp-runtime`](../openspec/specs/acp-runtime/spec.md) for the rules.
 
 `attach` revives an ended Ariadne session before it opens the console.
 The session keeps its work and conversation. [Resuming a
@@ -239,7 +240,8 @@ Its own pull request column waits until every dependency has merged. Then
 the base branch is merged into its branch, and its pull request shows only
 its own change. If the dependency branches conflict, or a dependency fails
 or is cancelled, the task fails with the reason. See
-[spec 001](../specs/001-goal-and-task-lifecycle.md), rule 10.
+"Dependencies gate a task" in
+[`goal-and-task-lifecycle`](../openspec/specs/goal-and-task-lifecycle/spec.md).
 
 Any column's agent can fail the task with a reason instead of moving it.
 Ariadne keeps that reason with the task so the orchestrator and user can
@@ -272,7 +274,8 @@ titles.
 A review or babysit of a pull request stands under the task that opened the
 request. A line joins the two, with **Tree** on or off. Under
 **Group by status**, the two can be in different sections. The row then has a
-mark that links to that task ([rule 145](../specs/015-desktop-app.md)).
+mark that links to that task ("Original task mark" in
+[`desktop-app`](../openspec/specs/desktop-app/spec.md)).
 
 - The Workflow column shows one mark for each step. A check is a step that is
   done, a filled mark is the current step, and a ring is a step still ahead.
@@ -297,8 +300,8 @@ Under Goal, goals and tasks that need you come first, then the work that runs, t
 finished work. The **New** menu in the header creates a goal or a task with
 no goal. The Active filter hides finished and cancelled tasks. All, Finished,
 and custom filters show all tasks in matching goals. The heading counts the
-shown task rows; goal progress counts include hidden tasks. See [the desktop
-specification](../specs/015-desktop-app.md).
+shown task rows; goal progress counts include hidden tasks. See
+[`desktop-app`](../openspec/specs/desktop-app/spec.md).
 
 ## Dismiss an attention reminder
 
@@ -319,9 +322,9 @@ Separate causes keep separate dismissals, even when they concern the same pull r
 For example, a keeper failure does not restore a dismissed reviewer recovery reminder.
 Dead sessions lose their questions and permission reminders.
 Recovery blockers link to the active work or settings that can address them.
-See [Needs attention](../specs/031-needs-attention.md) for the shared contract.
+See [`needs-attention`](../openspec/specs/needs-attention/spec.md) for the shared contract.
 
 ## Search desktop goals
 
 Use Goals to search goal titles and filter by status. The URL carries the title search.
-See the [desktop specification](../specs/015-desktop-app.md) for the behavior contract.
+See [`desktop-app`](../openspec/specs/desktop-app/spec.md) for the behavior contract.

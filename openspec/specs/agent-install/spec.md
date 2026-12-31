@@ -8,13 +8,14 @@ and uninstall. The source daemon sends its installed set to each host.
 
 Terms:
 
-- The **index** is the ACP registry index that [[agent-launch#3]] selects.
+- The **index** is the ACP registry index that "Default registry URL" in
+  `agent-launch` selects.
 - An **entry** is one agent object of the index.
 - A **custom entry** is one `[[acp_agents]]` table of `config.toml`.
 - An **installed agent** is a registry agent with a record (see "Record of
   installed agents").
 - The **version directory** is `<ariadne home>/agents/<id>/<version>/`.
-- The **source** and the **host** are the two daemons of [[daemon-link]].
+- The **source** and the **host** are the two daemons of `daemon-link`.
 - An **operation** is one install, upgrade or uninstall that runs.
 
 In scope:
@@ -30,11 +31,10 @@ In scope:
 
 Out of scope:
 
-- the probe, the capabilities and the catalog of an agent: [[agent-launch]]
-- the process of a session: [[acp-runtime]]. The relay that keeps it:
-  [[agent-relay]]
-- the order and the retry of the other host pushes: [[hosts]] and
-  [[daemon-link]]
+- the probe, the capabilities and the catalog of an agent: `agent-launch`
+- the process of a session: `acp-runtime`. The relay that keeps it:
+  `agent-relay`
+- the order and the retry of the other host pushes: `hosts` and `daemon-link`
 - a consent file, a quarantine list, a setting for the order of the kinds, and
   Windows. Ariadne has none of them.
 - the cancel of an operation by the user, and the choice of a version by the
@@ -64,7 +64,7 @@ A program on `PATH` SHALL never become a registry agent.
 - **THEN** it does not become a registry agent
 
 ### Requirement: Custom entry as an agent
-A custom entry SHALL stay an agent, as [[agent-launch]] states.
+A custom entry SHALL stay an agent, as `agent-launch` states.
 
 #### Scenario: A custom entry
 - **WHEN** `config.toml` has a `[[acp_agents]]` table
@@ -120,8 +120,9 @@ Unknown keys of an entry SHALL be ignored.
 - **THEN** the key is ignored
 
 ### Requirement: Refused program of an entry
-The refusal of shells and of `env -S` ([[http-api-event-stream-and-usage#20]])
-SHALL apply to the program and the arguments of an entry.
+The refusal of shells and of `env -S` (`http-api-event-stream-and-usage`, "Index
+entry that names a shell") SHALL apply to the program and the arguments of an
+entry.
 
 #### Scenario: A shell
 - **WHEN** an entry names a shell
@@ -584,7 +585,7 @@ program from one.
 ### Requirement: Start of an installed program
 Each start of an installed agent, at a probe or at a launch, SHALL run the
 program of the record in its version directory, with the arguments of the entry,
-then the flags of the user ([[agent-launch#8]]).
+then the flags of the user (`agent-launch`, "Command of a launch").
 
 #### Scenario: A launch
 - **WHEN** a session launches an installed agent
@@ -625,8 +626,8 @@ The process SHALL get the `env` of the target or of the package.
 - **THEN** the agent sees it
 
 ### Requirement: Variables that Ariadne sets
-A variable that Ariadne sets itself ([[agent-launch#10]]) SHALL replace one of
-the same name.
+A variable that Ariadne sets itself (`agent-launch`, "Session context in the
+environment") SHALL replace one of the same name.
 
 #### Scenario: A clash
 - **WHEN** the entry and Ariadne set one variable
@@ -779,8 +780,8 @@ No operation that starts during the stop SHALL be able to hold it.
 
 ### Requirement: Probe at the end of an install
 An install SHALL end with a probe that has 60 seconds. The first start of a
-program can unpack files, which takes more than the five seconds of
-[[agent-launch#3]].
+program can unpack files, which takes more than the five seconds of "Time limit
+of a probe" in `agent-launch`.
 
 #### Scenario: A slow first start
 - **WHEN** the program takes more than five seconds
@@ -1065,8 +1066,7 @@ the operation.
 
 ### Requirement: Order of the agent list
 `GET /v1/acp-agents` SHALL list each installed agent and each custom entry in
-the order of [[agent-launch]], then each other entry of the index in index
-order.
+the order of `agent-launch`, then each other entry of the index in index order.
 
 #### Scenario: Installed, custom and available
 - **WHEN** a client reads the list
@@ -1187,7 +1187,7 @@ are higher.
 - **THEN** `1.10.0` is newer
 
 ### Requirement: Refresh of the index
-A refresh SHALL download the index ([[agent-launch#3]]).
+A refresh SHALL download the index (`agent-launch`, "Refresh download").
 
 #### Scenario: A refresh
 - **WHEN** the user refreshes
@@ -1216,7 +1216,7 @@ A refresh SHALL install nothing.
 
 ### Requirement: Ranking after a refresh
 On `local`, a refresh SHALL then rank the unranked models
-([[models-effort-and-pins#17a]]).
+(`models-effort-and-pins`, "Ranking after a refresh").
 
 #### Scenario: Unranked models
 - **WHEN** a refresh on `local` ends
@@ -1336,7 +1336,7 @@ A failure of an install or upgrade command SHALL exit unsuccessfully.
 
 ### Requirement: Local-only agent commands
 The three agent operation commands SHALL be local only
-([[command-line-interface#45]]).
+(`command-line-interface`, "Synced settings that are local only").
 
 #### Scenario: A local command
 - **WHEN** the user runs one with no `--host`
@@ -1480,8 +1480,8 @@ A failed operation SHALL show its `error`.
 - **THEN** the page shows the error
 
 ### Requirement: Version on each host
-The header line of each host ([[desktop-app#30a]]) SHALL show the version on
-that host.
+The header line of each host (`desktop-app`, "Version and operation in a
+discovery line") SHALL show the version on that host.
 
 #### Scenario: Two hosts
 - **WHEN** two hosts have different versions
@@ -1779,7 +1779,7 @@ version, also while the host stops the old operation.
 
 ### Requirement: Order of the set push
 The source SHALL push the set after the AI gateways and before the AI permission
-settings ([[hosts#23]]).
+settings (`hosts`, "Push on ready").
 
 #### Scenario: The full push
 - **WHEN** the full push runs
@@ -1793,8 +1793,8 @@ The source SHALL push the set after each change of its records.
 - **THEN** it pushes the set
 
 ### Requirement: Digest item of the set
-The digest item `acp_agents` ([[daemon-link#33]]) SHALL cover the ids and
-versions of the last accepted set.
+The digest item `acp_agents` (`daemon-link`, "Set that the host digests") SHALL
+cover the ids and versions of the last accepted set.
 
 #### Scenario: A drifted digest
 - **WHEN** the host's set differs
@@ -1845,17 +1845,17 @@ and the item `agent <id>`.
 - **THEN** the host is `failed` with the problem `agent <id>`
 
 ### Requirement: Retry of a failed agent
-The set of a failed agent SHALL be pushed again as a failed push is
-([[hosts#25]]).
+The set of a failed agent SHALL be pushed again as a failed push is (`hosts`,
+"Retry of a failed push").
 
 #### Scenario: A failed agent
 - **WHEN** the backoff ends
 - **THEN** the set is pushed again
 
 ### Requirement: Set push while an agent fails
-Each full push ([[hosts#23]]) SHALL send the set again while an agent is failed,
-also where the digest does not differ. So a sync request ([[hosts#144]]) tries
-the agent again at once.
+Each full push (`hosts`, "Push on ready") SHALL send the set again while an
+agent is failed, also where the digest does not differ. So a sync request
+(`hosts`, "Full push of a sync request") tries the agent again at once.
 
 #### Scenario: A sync request
 - **WHEN** the user asks for a sync with a failed agent
@@ -2075,7 +2075,7 @@ custom entries.
 
 ### Requirement: on_this_machine
 `on_this_machine` SHALL keep its meaning: it is true when the agent registry of
-the daemon reports the agent ready ([[hosts#83]]).
+the daemon reports the agent ready (`hosts`, "Agent on this machine").
 
 #### Scenario: A ready agent
 - **GIVEN** the agent registry of the daemon reports an agent ready
@@ -2121,9 +2121,9 @@ it is: no upgrade and no removal.
 - **THEN** the package stays as it is
 
 ### Requirement: The set is not a portable setting
-The set SHALL NOT be a portable setting ([[hosts#64]], [[hosts#66]] do not name
-it), because `PortableConfigDto` refuses an unknown field, so a new field would
-stop every setting of an older host.
+The set SHALL NOT be a portable setting (`hosts`, "Portable fields", "File of
+accepted settings" do not name it), because `PortableConfigDto` refuses an
+unknown field, so a new field would stop every setting of an older host.
 
 #### Scenario: An older host
 - **WHEN** the source pushes its portable settings

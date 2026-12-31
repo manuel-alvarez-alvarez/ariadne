@@ -6,7 +6,7 @@ Can Kev improve advisory diagnosis after the current structured signals and exha
 
 ## Method
 
-The baseline reproduces `exhausted_reason` in `crates/ariadne-daemon/src/acp.rs` and `default_exhausted_patterns` in `crates/ariadne-daemon/src/config.rs`. The scheduler switches only sessions already marked exhausted, as specified in `specs/009-scheduler-attention-and-watchdogs.md` rule 36. ACP rule 14 in `specs/021-acp-runtime.md` defines the structured fields and text patterns.
+The baseline reproduces `exhausted_reason` in `crates/ariadne-daemon/src/acp.rs` and `default_exhausted_patterns` in `crates/ariadne-daemon/src/config.rs`. The scheduler switches only sessions already marked exhausted, as "Switch of an exhausted session" in the capability `scheduler-attention-and-watchdogs` specifies. "Exhausted prompt" in the capability `acp-runtime` defines the structured fields and text patterns.
 
 The frozen corpus contains 125 synthetic cases: 80 development and 45 reserved evaluation cases. It covers quota exhaustion, temporary failures, authentication or configuration failures, task errors, and insufficient evidence. It includes quoted errors, negation, unrelated quota mentions, unfamiliar exhaustion wording, and conflicting evidence. No private transcript appears in the repository.
 

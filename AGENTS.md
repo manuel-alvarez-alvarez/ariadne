@@ -28,18 +28,120 @@ is a file an agent may never see.
   configuring and running Ariadne, and how a goal becomes a landed change.
   [`README.md`](README.md) is the front page over it: the pitch, the demos, a
   quick start, the top-level tree and the links.
+- [`openspec/`](openspec/specs) — what each subsystem does, as it stands: one
+  capability in each folder of `openspec/specs/`, and one open change in each
+  folder of `openspec/changes/`. It has no `AGENTS.md`. Its conventions are in
+  [The work loop](#the-work-loop) and
+  [Writing OpenSpec text](#writing-openspec-text) below, and in
+  [`openspec/config.yaml`](openspec/config.yaml). Read the capability of the
+  area you are changing.
 - [`scripts/AGENTS.md`](scripts/AGENTS.md) — the installer and uninstaller,
   their shared step output, and the tests that drive them.
-- [`specs/AGENTS.md`](specs/AGENTS.md) — what each subsystem does, as it
-  stands, with every acceptance criterion tied to the test that proves it.
-  Read the spec of the area you are changing, and change it in the same
-  commit as the code.
 - [`ui/AGENTS.md`](ui/AGENTS.md) — Ariadne Desktop under `ui/`: its layout, how
   it calls the daemon, query keys, the event stream, routes, keyboard chords,
   the shadcn setup, and the npm commands that check it.
 
 Before changing anything, read the surrounding code and match its style,
 naming and tooling.
+
+## The work loop
+
+[OpenSpec](https://github.com/Fission-AI/OpenSpec) is the one source of what
+Ariadne does. `openspec/specs/` says what the system does now. An open change
+in `openspec/changes/` says what it will do, before the code exists. Never edit
+a requirement in `openspec/specs/` by hand to change a behavior: the archive
+writes it.
+
+Each behavior change goes through this loop. A refactor, a page edit, or a fix
+that makes the code do what its capability already says changes no requirement,
+and needs no change folder.
+
+Three generated skills run the loop, and the steps below give the same work as
+commands. The pinned CLI writes no command files, so these are skills:
+
+- `/openspec-propose` does steps 1 to 3.
+- `/openspec-apply-change` does step 5.
+- `/openspec-archive-change` does step 6. Archive with the command of step 6,
+  so that the CLI writes the delta.
+
+Where your agent has no such skill, use the steps alone, or generate the skills
+with `scripts/openspec-tools.sh` (see [Checks](#checks)). The skills name the CLI
+`openspec`. Call it only as `scripts/openspec.sh`. Run each command from the
+root of the worktree. `<name>` is the change, in kebab case, such as
+`add-host-notes`.
+
+1. Read what exists. The first command lists the capabilities, the second
+   shows one, and the third lists the open changes:
+
+   ```sh
+   scripts/openspec.sh list --specs
+   scripts/openspec.sh show <capability> --type spec
+   scripts/openspec.sh list
+   ```
+
+2. Create the change folder, `openspec/changes/<name>/`:
+
+   ```sh
+   scripts/openspec.sh new change <name>
+   ```
+
+3. Write its artifacts in this order. Before each one, print its instructions:
+
+   ```sh
+   scripts/openspec.sh instructions <artifact> --change <name>
+   ```
+
+   | Artifact | File | What it holds |
+   | --- | --- | --- |
+   | `proposal` | `proposal.md` | Why the change is needed, what changes, and the capabilities it touches |
+   | `specs` | `specs/<capability>/spec.md` | The delta: the requirements that the change adds, modifies, removes or renames |
+   | `design` | `design.md` | How to build it. Write it only where [`openspec/config.yaml`](openspec/config.yaml) asks for a design |
+   | `tasks` | `tasks.md` | The checklist of the work, with the test or command that proves each item |
+
+   `scripts/openspec.sh status --change <name>` shows what is left. It still
+   lists `design` where the change needs none.
+
+4. Validate the change, and correct what the command refuses:
+
+   ```sh
+   scripts/openspec.sh validate <name> --strict
+   ```
+
+5. Apply the change. Print the open items, write the code and its tests, and
+   set each finished item to `- [x]` in `tasks.md` in the same commit:
+
+   ```sh
+   scripts/openspec.sh instructions apply --change <name>
+   ```
+
+   Where the work shows that the plan is wrong, correct the artifacts first.
+   Then validate again.
+
+6. Archive the change when each item of `tasks.md` is `- [x]`. Read the list
+   first, because `--yes` archives a change with open items too:
+
+   ```sh
+   scripts/openspec.sh archive <name> --yes
+   scripts/openspec.sh validate --all --strict
+   ```
+
+   The archive writes the delta into `openspec/specs/` and moves the folder to
+   `openspec/changes/archive/<date>-<name>/`. Commit both. It does not change
+   the `## Purpose` of a capability that exists: edit that text by hand, in the
+   same commit, where the scope or a known gap changed.
+
+### The loop in an Ariadne goal
+
+A goal with more than one task shares one change folder:
+
+1. The first task writes the change: steps 1 to 4. It lands the change folder
+   and no code.
+2. Each later task depends on the first one and applies its part of `tasks.md`:
+   step 5. It names the change in its brief, and it does not archive.
+3. The last task depends on every other task and archives the change: step 6.
+   It can also apply the last items.
+
+A task that works alone does all six steps in one pull request.
 
 ## Writing OpenSpec text
 
@@ -52,6 +154,27 @@ well. Simplified Technical English does not apply to this text. This holds also
 where the instructions of an agent ask for it in all text. Do not reject or
 rewrite an OpenSpec text only because it breaks a rule of Simplified Technical
 English.
+
+[`openspec/config.yaml`](openspec/config.yaml) has the rules for each artifact,
+and the `instructions` command prints them. These rules apply too:
+
+- Give each subsystem one capability, in a folder with a kebab-case name.
+- Say what is in scope and what is out of scope in the `## Purpose` of a
+  capability. Name there each known gap that is unbuilt on purpose.
+- State a behavior in exactly one capability. Where another one needs it, cite
+  it and do not say it again.
+- Cite a requirement by its title: `(see "Far session IDs")` in the same
+  capability, and `` (`hosts`, "Far session IDs") `` from any other file. Cite a
+  whole capability by its name. Never cite a number.
+- When you rename or remove a requirement, change each text that cites it in
+  the same pull request.
+- Land the delta and its code in the same pull request or the same goal. A
+  capability that disagrees with its tests is a bug in one of the two.
+- Name the tests in `tasks.md`, and not in a capability. Each test that a
+  finished item names exists in the tree.
+- To remove a whole capability, remove each of its requirements in a change
+  with `retire_capabilities: true` in its `.openspec.yaml`. The archived change
+  then says what replaced it.
 
 ## Processes you leave behind
 
@@ -117,7 +240,7 @@ runs the scoped checks; main pushes and CI run every suite.
 | Files under `ui/` or `ui/dashboard/` | `npx vitest run <paths>`, `npx biome check <paths>` and `npm run typecheck`, from that package ([`ui/AGENTS.md`](ui/AGENTS.md)) |
 | `.githooks/` or `scripts/` | The matching `scripts/tests/` cases and `shellcheck` ([`scripts/AGENTS.md`](scripts/AGENTS.md)) |
 | Files under `openspec/` | `scripts/openspec.sh validate --all --strict` |
-| Only docs or specs | No test run; every test a spec cites exists ([`specs/AGENTS.md`](specs/AGENTS.md)) |
+| Only docs | No test run; every relative link resolves ([`docs/AGENTS.md`](docs/AGENTS.md)) |
 
 A test the change did not touch that fails: run it alone once. If it passes,
 name it in the report with the revision and both outcomes, as
@@ -162,8 +285,8 @@ Mark a breaking change with `!` before the colon (`feat!: …`) or a
 The scope is optional but encouraged, and it is one of the repository's area
 names: `api`, `bench`, `cli`, `client`, `codex`, `console`, `core`, `daemon`,
 `docs`, `doctor`, `forge`, `install`, `mcp`, `opencode`, `prompts`, `scripts`,
-`specs`, `stats`, `store`, `ui`, `workflows`. A spec's `areas:` field under
-`specs/` uses the same names.
+`specs`, `stats`, `store`, `ui`, `workflows`. The scope of a commit that changes
+only `openspec/` is `specs`.
 
 Dependency maintenance also accepts `chore(deps): subject`, including
 Dependabot updates. The `deps` scope is reserved for `chore`.

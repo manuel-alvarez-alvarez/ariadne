@@ -8,18 +8,18 @@ daemon's own error.
 In scope:
 
 - `ai_failure_diagnosis`
-- the classifier that reads a failed turn's error through the AI permission model,
-  the model in use of [[the-ai-permission-mode#4]]
+- the classifier that reads a failed turn's error through the AI permission
+  model, the model in use of "Own selection in use" and "Default decision model
+  in use" in `the-ai-permission-mode`
 - the `session.diagnosis` event it may produce
 - showing that event's category beside the `session.error` it is about, in the
   console, the CLI and the desktop app
 
 Out of scope:
 
-- what makes a prompt exhausted ([[acp-runtime#14]])
-- the switch a scheduler starts from it
-  ([[scheduler-attention-and-watchdogs]])
-- which gateway and model answer ([[the-ai-permission-mode]], [[ai-gateways]])
+- what makes a prompt exhausted (`acp-runtime`, "Exhausted prompt")
+- the switch a scheduler starts from it (`scheduler-attention-and-watchdogs`)
+- which gateway and model answer (`the-ai-permission-mode`, `ai-gateways`)
 - progress detection or any other automatic recovery policy
 
 Known gaps:
@@ -53,8 +53,8 @@ automatic recovery policy.
 - **THEN** progress detection and recovery act as without it
 
 ### Requirement: Setting of the diagnosis
-`ai_failure_diagnosis` (`config.toml`, default `false`, and portable:
-[[hosts#64]]) SHALL turn the feature on.
+`ai_failure_diagnosis` (`config.toml`, default `false`, and portable: `hosts`,
+"Live failure diagnosis") SHALL turn the feature on.
 
 #### Scenario: Default
 - **WHEN** `config.toml` does not set it
@@ -66,7 +66,7 @@ automatic recovery policy.
 
 ### Requirement: Feature off
 With `ai_failure_diagnosis` off, nothing in this spec SHALL run: the ACP runtime
-behaves exactly as [[acp-runtime]] describes alone.
+behaves exactly as `acp-runtime` describes alone.
 
 #### Scenario: Disabled
 - **GIVEN** the feature is off
@@ -76,7 +76,8 @@ behaves exactly as [[acp-runtime]] describes alone.
 ### Requirement: Failure considered after its error
 On a failed prompt, the daemon SHALL consider it for a diagnosis once the
 `session.error` payload is built, recorded and published, `exhausted` and
-`exhausted_reason` included, exactly as [[acp-runtime#14]] sets them.
+`exhausted_reason` included, exactly as "Exhausted fields of a session error" in
+`acp-runtime` sets them.
 
 #### Scenario: A failed prompt
 - **WHEN** a prompt fails
@@ -97,7 +98,7 @@ own end, or about the `exhausted_reason` decision, waits on it.
 
 ### Requirement: Conditions of a diagnosis
 A diagnosis SHALL be considered only when the AI permission model is on and the
-gateway of its model in use exists ([[the-ai-permission-mode]]).
+gateway of its model in use exists (`the-ai-permission-mode`).
 
 #### Scenario: No model
 - **GIVEN** no selected model
@@ -228,7 +229,7 @@ model identity SHALL be kept and the probabilities not.
 ### Requirement: Diagnosis event
 A diagnosis that validates SHALL be recorded as a `session.diagnosis` event,
 through the same ingestion every agent event takes
-([[http-api-event-stream-and-usage]]).
+(`http-api-event-stream-and-usage`).
 
 #### Scenario: A valid answer
 - **WHEN** a diagnosis validates
@@ -273,8 +274,8 @@ not a word from the agent.
 
 ### Requirement: Diagnosis of a replaced launch
 A `session.diagnosis` from a launch a session has moved past SHALL still be
-recorded, exactly as any other event is
-([[http-api-event-stream-and-usage#12]]).
+recorded, exactly as any other event is (`http-api-event-stream-and-usage`,
+"Report of an earlier launch").
 
 #### Scenario: A replaced launch
 - **WHEN** a late diagnosis of an old launch arrives

@@ -3,7 +3,7 @@
 ## Purpose
 
 Perses's and Grafana's standard Prometheus and Loki plugins read the daemon's
-metrics and logs through two query APIs over the telemetry store ([[telemetry]]).
+metrics and logs through two query APIs over the telemetry store (`telemetry`).
 `ariadne query <expr>` prints the answer of a PromQL expression.
 
 In scope:
@@ -16,10 +16,10 @@ In scope:
 
 Out of scope:
 
-- the same routes on another host or on all hosts ([[hosts]])
-- recording metrics (the exporter belongs to [[telemetry]])
-- the stats ledger and `/v1/stats/*` ([[metrics]])
-- the dashboards that call these routes ([[desktop-app]], [[dashboards]])
+- the same routes on another host or on all hosts (`hosts`)
+- recording metrics (the exporter belongs to `telemetry`)
+- the stats ledger and `/v1/stats/*` (`metrics`)
+- the dashboards that call these routes (`desktop-app`, `dashboards`)
 
 ## Requirements
 
@@ -243,8 +243,9 @@ A log query SHALL read the last hour by default, newest first, at most 100 lines
 - **THEN** it reads the last hour, newest first, at most 100 lines
 
 ### Requirement: Routes under a host
-Every route SHALL also be served under `/v1/hosts/{host}/` ([[hosts#16]],
-[[hosts#17]], [[hosts#18]], [[hosts#19]]).
+Every route SHALL also be served under `/v1/hosts/{host}/` (`hosts`, "Query
+routes under a host", "Forward of a query to a host", "Shape of an all answer",
+"Skip of a failed host").
 
 #### Scenario: A host route
 - **WHEN** a query route is called under a host
@@ -259,7 +260,7 @@ Both routers SHALL serve every route.
 
 ### Requirement: CORS of the TCP router
 The TCP router SHALL add CORS for the origins it allows
-([[http-api-event-stream-and-usage]]).
+(`http-api-event-stream-and-usage`).
 
 #### Scenario: An allowed origin
 - **WHEN** an allowed origin calls a query on the TCP router
@@ -291,8 +292,9 @@ A counter SHALL add `_total` after the unit. `ariadne.tokens` reads
 
 ### Requirement: Names of a histogram
 A histogram is stored as `_bucket` series with an `le` label beside `_sum` and
-`_count` ([[telemetry]]), and the unit SHALL go before that suffix, which is kept:
-`ariadne.task.lead_time` in seconds reads `ariadne_task_lead_time_seconds_bucket`.
+`_count` (`telemetry`), and the unit SHALL go before that suffix, which is kept:
+`ariadne.task.lead_time` in seconds reads
+`ariadne_task_lead_time_seconds_bucket`.
 
 #### Scenario: A histogram with a unit
 - **WHEN** a histogram with a unit is translated
@@ -326,7 +328,8 @@ Every series SHALL carry `service` and `job`, both its resource's `service.name`
 
 ### Requirement: Source of the service labels
 The query routes SHALL read the service name from the reserved label key
-`__resource_service_name__` alone ([[telemetry#6]]); the key is not shown.
+`__resource_service_name__` alone (`telemetry`, "Service read from the reserved
+key"); the key is not shown.
 
 #### Scenario: The reserved key
 - **WHEN** a series has attributes named `service` and `job`
@@ -470,9 +473,10 @@ answer.
 - **THEN** there is no answer
 
 ### Requirement: Charges past the raw retention
-Past the raw retention, all that a rolled-up hour charged SHALL count at the end of
-that hour: the rise into its first value, and its `rise` ([[telemetry#4]]), also
-over a reset. This holds at each minute the window starts at.
+Past the raw retention, all that a rolled-up hour charged SHALL count at the end
+of that hour: the rise into its first value, and its `rise` (`telemetry`, "Rise
+kept in the hourly row"), also over a reset. This holds at each minute the
+window starts at.
 
 #### Scenario: A rolled-up hour
 - **WHEN** a USD counter is read from a rolled-up hour
@@ -538,8 +542,9 @@ answer.
 
 ### Requirement: xincrease over quarter rows
 Past the raw retention, `xincrease` SHALL read the quarter rows of a rolled-up
-hour ([[telemetry#4b]]), so a window that starts and ends at a quarter of an hour
-stays exact. The first of them starts from the hour's first value.
+hour (`telemetry`, "Quarter rows of expired counter samples"), so a window that
+starts and ends at a quarter of an hour stays exact. The first of them starts
+from the hour's first value.
 
 #### Scenario: A rolled-up hour with a rise
 - **WHEN** `xincrease` reads a rolled-up hour that has its `rise`
@@ -575,8 +580,8 @@ Each step SHALL be evaluated over that one read.
 
 ### Requirement: Sample of each export
 The read SHALL give one sample for each export, also where the store wrote none
-([[telemetry#3d]]). So a missing sample means "no change" to each query and
-dashboard.
+(`telemetry`, "Query as from every export"). So a missing sample means "no
+change" to each query and dashboard.
 
 #### Scenario: An unchanged series
 - **WHEN** a query reads an unchanged series
@@ -658,11 +663,11 @@ as ` key=value`.
 
 ### Requirement: Same rendering as the log route
 A diagnostic field that a `tracing` event carries SHALL read in a Loki line the
-same way it reads in `/v1/logs` ([[telemetry#7]]).
+same way it reads in `/v1/logs` (`telemetry`, "Fields of a log line").
 
 ```
 Such as a native skill collision's `name`, `shared_path`, `native_path`,
-`entry_kind` and `outcome` ([[skills-and-staffed-agents]]).
+`entry_kind` and `outcome` (skills-and-staffed-agents).
 ```
 
 #### Scenario: A diagnostic line
@@ -767,7 +772,7 @@ adds `TIME` first, and prints one row per point, by time. A scalar prints one
 - **THEN** one value is printed
 
 ### Requirement: Table flags of the query command
-The table flags of [[command-line-interface]] SHALL apply, and `-q` prints the
+The table flags of `command-line-interface` SHALL apply, and `-q` prints the
 first column.
 
 #### Scenario: A listing command
@@ -789,7 +794,8 @@ A daemon error SHALL print its `error` sentence.
 - **THEN** the command prints the error sentence
 
 ### Requirement: Host of the query command
-`ariadne query --host NAME|all` SHALL read another host or all ([[hosts#20]]).
+`ariadne query --host NAME|all` SHALL read another host or all (`hosts`, "Query
+command on a host").
 
 #### Scenario: All hosts
 - **WHEN** `ariadne query --host all` runs
@@ -797,7 +803,7 @@ A daemon error SHALL print its `error` sentence.
 
 ### Requirement: Removal of the stats command
 `ariadne stats` SHALL be removed, and the CLI no longer reads `/v1/stats/*`
-([[metrics]]).
+(`metrics`).
 
 #### Scenario: The command tree
 - **WHEN** the command tree is read

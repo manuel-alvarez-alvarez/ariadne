@@ -400,4 +400,4 @@ from the new gateway. Every
 control sends its change as you make it, and a refusal shows in a toast. Each
 other host has a card with its own state.
 
-The rules are in [the `ai` permission mode specification](../specs/022-ai-permission-mode.md).
+The rules are in [`the-ai-permission-mode`](../openspec/specs/the-ai-permission-mode/spec.md).

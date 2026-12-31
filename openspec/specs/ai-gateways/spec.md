@@ -19,8 +19,8 @@ In scope:
 Out of scope:
 
 - what a decision model is used for
-- the order of the host pushes, which is in [[hosts]] ([[hosts#23]],
-  [[hosts#Sync: 145]], [[hosts#146]])
+- the order of the host pushes, which is in `hosts` (`hosts`, "Push on ready",
+  "Order of the AI gateway push", "Decision model on the initial sync")
 
 Known gaps:
 
@@ -120,8 +120,8 @@ on every route but the `PUT`.
 - **THEN** the answer is `404 unknown_ai_gateway`
 
 ### Requirement: Name of a gateway
-A gateway name SHALL follow the host name rule ([[hosts#3]]): letters, digits,
-`-` and `_`, and neither `local` nor `all`.
+A gateway name SHALL follow the host name rule (`hosts`, "Characters of a host
+name"): letters, digits, `-` and `_`, and neither `local` nor `all`.
 
 #### Scenario: A bad name
 - **WHEN** a client creates a gateway with the name `local` or `all`
@@ -305,8 +305,8 @@ The model read SHALL end after 3 seconds.
 
 ### Requirement: Digest item of a gateway
 The digest item `ai_gateway:<name>` SHALL cover `base_url` and `api_key`, on
-`local` and on the host ([[daemon-link#33]]). A key that differs is a drift. The
-push is stated in [[hosts#Sync: 145]].
+`local` and on the host (`daemon-link`, "Digest of an AI gateway"). A key that
+differs is a drift. The push is stated in "AI gateway push route" in `hosts`.
 
 #### Scenario: A changed key on the host
 - **WHEN** the key of a gateway differs on the host
@@ -362,7 +362,7 @@ push is stated in [[hosts#Sync: 145]].
 
 ### Requirement: Local-only gateway writes
 `add`, `edit` and `rm` SHALL run on `local` only, because `local` syncs them
-([[command-line-interface#45]]).
+(`command-line-interface`, "Synced settings that are local only").
 
 #### Scenario: A named host
 - **WHEN** the user runs `ai-gateway add` with `--host`
@@ -773,8 +773,8 @@ The coding selection (see "Coding control of a chat model") SHALL read
 - **THEN** its pill reads **Not used**
 
 ### Requirement: Values of the default pill
-The default selection ([[desktop-app#134]]) SHALL read **Default** or **Not
-default**.
+The default selection (`desktop-app`, "Row of the default decision model") SHALL
+read **Default** or **Not default**.
 
 #### Scenario: A decision model that is not the default
 - **WHEN** a decision model is not the default
@@ -828,7 +828,8 @@ A click on the model row, or the keyboard at its ID, SHALL open the side panel.
 - **THEN** the side panel opens
 
 ### Requirement: Independent default action
-The default action SHALL work independently ([[desktop-app#134]]).
+The default action SHALL work independently (`desktop-app`, "Writes of the
+default decision model").
 
 #### Scenario: A default change
 - **WHEN** the user sets a model as the default
@@ -837,7 +838,7 @@ The default action SHALL work independently ([[desktop-app#134]]).
 ### Requirement: Fields of the side panel
 The panel SHALL show the ID, the gateway, the type, whether it is a decision
 model, whether it is a coding model, the context window, the owner and
-`created`, in the design of [[desktop-app#151]].
+`created`, in the design of "One design of the facts blocks" in `desktop-app`.
 
 #### Scenario: A model
 - **WHEN** its panel opens
@@ -954,10 +955,10 @@ From 60rem of table the columns SHALL lie side by side.
 - **THEN** they fit side by side
 
 ### Requirement: Folded models table
-Below 60rem the table SHALL fold as the Forge tables do ([[desktop-app#138]]):
-it shows no headings, and each row stacks its cells with the model ID first. A
-word stands before each value: **Type**, **Context**, **Owner** and **Ariadne**.
-The menu ends the last line.
+Below 60rem the table SHALL fold as the Forge tables do (`desktop-app`, "Fold of
+the Forge tables"): it shows no headings, and each row stacks its cells with the
+model ID first. A word stands before each value: **Type**, **Context**,
+**Owner** and **Ariadne**. The menu ends the last line.
 
 #### Scenario: A narrow table
 - **WHEN** the table is below 60rem
@@ -1065,7 +1066,7 @@ A failed model listing SHALL give a 502.
 ### Requirement: decision_model_updated event
 Every successful write of the default SHALL publish `decision_model_updated`
 with the two fields, including when a write repeats the stored choice or clears
-it. The host pushes follow [[hosts#146]].
+it. The host pushes follow "Decision model on a change" in `hosts`.
 
 #### Scenario: A repeated write
 - **WHEN** a client puts the stored choice again
@@ -1098,8 +1099,8 @@ there is no default.
 - **THEN** it reports that there is none
 
 ### Requirement: Local-only default writes
-Only `local` SHALL accept CLI writes of the default
-([[command-line-interface#45]]).
+Only `local` SHALL accept CLI writes of the default (`command-line-interface`,
+"Synced settings that are local only").
 
 #### Scenario: A named host
 - **WHEN** the user sets the default with `--host`
@@ -1114,7 +1115,8 @@ the default.
 - **THEN** the default row has a mark
 
 ### Requirement: Desktop controls of the default
-The desktop controls of the default SHALL follow [[desktop-app#134]].
+The desktop controls of the default SHALL follow "Writes of the default decision
+model" in `desktop-app`.
 
 #### Scenario: A control
 - **WHEN** the user sets the default on the desktop
@@ -1207,8 +1209,8 @@ A write that only takes models away or moves them SHALL NOT read the gateway.
 - **THEN** the list is stored with no read
 
 ### Requirement: Sender of a synced write
-Only a daemon that pushes its list to a host SHALL send `synced: true`
-([[hosts#145a]]).
+Only a daemon that pushes its list to a host SHALL send `synced: true` (`hosts`,
+"Coding models push").
 
 #### Scenario: A host push
 - **WHEN** the source pushes its coding models
@@ -1250,7 +1252,7 @@ All three coding commands SHALL run on `local` only.
 ### Requirement: Catalog row of a coding model
 The catalog of `claude-acp` SHALL have the row `claude-acp:<gateway>/<model>`
 for each coding model that the gateway of this daemon lists as a chat model
-([[models-effort-and-pins#16a]]).
+(`models-effort-and-pins`, "Rows of gateway models").
 
 #### Scenario: A selected model
 - **WHEN** the gateway lists a coding model as a chat model
@@ -1350,7 +1352,8 @@ A session with such a pin SHALL start `claude-acp` with the environment that
 
 ### Requirement: No model option on a gateway session
 The daemon SHALL NOT send the model or an effort as a configuration option to a
-gateway session ([[acp-runtime#3]]).
+gateway session (`acp-runtime`, "Model of a gateway session from its
+environment").
 
 #### Scenario: A launch
 - **WHEN** a gateway session starts
@@ -1388,8 +1391,8 @@ not list the chat model, or gives it a context window below 49,152 tokens.
 
 ### Requirement: Switch of a gateway model
 A switch to a gateway model, from one, or between two SHALL start a new session
-with the handoff of [[sessions-terminals-and-logs#25]]. The environment of a
-running agent cannot change.
+with the handoff of "Cross-agent switch" in `sessions-terminals-and-logs`. The
+environment of a running agent cannot change.
 
 #### Scenario: A switch
 - **WHEN** the user switches to a gateway model

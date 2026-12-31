@@ -733,7 +733,7 @@ edit with its old and new lines side by side. Click an image to see it at
 full size, and press Escape to close it. Your place in the transcript stays
 where it was. See the keys in
 [Ariadne Desktop](../ui/README.md#keyboard) and the rules in
-[spec 015](../specs/015-desktop-app.md).
+[`desktop-app`](../openspec/specs/desktop-app/spec.md).
 
 A plan with an open entry shows as one line above the input; click it to open
 its checklist. A long checklist shows a part of its entries, with a row that
@@ -748,7 +748,8 @@ appears, with `New output` once more has arrived; click it to follow the live
 output again. Find, Expand and the `+` menu stay in the console. Ctrl-O has
 no action in the browser or desktop console; it still works in the terminal
 console. Drafts, open turns and your place remain when you expand the
-console or change tabs. See [spec 015](../specs/015-desktop-app.md).
+console or change tabs. See
+[`desktop-app`](../openspec/specs/desktop-app/spec.md).
 
 Code wraps inside the conversation. A code block shows its language when it
 has one, colors comments, strings, numbers and keywords for the common
@@ -938,7 +939,8 @@ after the fetch ends, so a following `pr ls` can still show the previous
 list.
 
 `ariadne pr review <repo> <number> --model AGENT:MODEL [--effort E] [--skill
-S]... [--attach]` asks Ariadne to review a request of your own (029):
+S]... [--attach]` asks Ariadne to review a request of your own
+([`reviewing-a-request`](../openspec/specs/reviewing-a-request/spec.md)):
 `--model` is required with neither `--stop` nor `--again`, since there is no repository
 setting to fall back to, and the model must be ranked `balanced`,
 `frontier` or `flagship`, the band of the [fixed `review` column](workflows.md#pull-request-reviews-and-babysits).
@@ -955,7 +957,8 @@ The round runs when the session becomes idle.
 
 `ariadne pr babysit <repo> <number> --model AGENT:MODEL [--effort E]
 [--skill S]... [--attach]` asks Ariadne to keep an open request that
-no task opened (032), the same way `pr review` asks for a review:
+no task opened
+([`babysitting-a-request-by-hand`](../openspec/specs/babysitting-a-request-by-hand/spec.md)), the same way `pr review` asks for a review:
 `--model` is required with neither `--stop` nor `--again`, and the model must be ranked `balanced`,
 `frontier` or `flagship`, the band of the [fixed `babysit`
 column](workflows.md#pull-request-reviews-and-babysits). The ask makes one task with
@@ -1258,7 +1261,7 @@ For example, remove an unsupported tool or select another verified release.
 Retries preserve unchanged completed steps and rerun work affected by changed selections.
 Running operations refuse selection changes until they finish.
 
-See [the host specification](../specs/037-hosts.md#explicit-worker-updates) for the update contract.
+See "Update route" and the requirements after it in [`hosts`](../openspec/specs/hosts/spec.md) for the update contract.
 
 ## Install an SSH worker
 
@@ -1315,7 +1318,7 @@ See [the host specification](../specs/037-hosts.md#explicit-worker-updates) for 
    - A retry uses a completed build of the same commit again.
 
    Inspection reports the method, version, tag, commit, and uncommitted status in `binaries`.
-   See [the host specification](../specs/037-hosts.md#ssh-worker-setup) for the full rules.
+   See [`hosts`](../openspec/specs/hosts/spec.md) for the full rules.
 
    The source daemon machine runs the settings daemon.
    Both `cli` and `daemon` paths refer to files on that machine.
@@ -1449,7 +1452,7 @@ A failed tool other than Git, a credential copy or a sign-in check also has **Sk
 A skipped step keeps its instructions, and **Continue setup** goes on without it, so the machine can connect.
 Install the skipped item by hand later, or select it again in an update.
 Agent installation, credential transfer, and repository cloning are separate operations.
-See [the setup contract](../specs/037-hosts.md#ssh-worker-setup).
+See "Start of a worker setup" and the requirements after it in [`hosts`](../openspec/specs/hosts/spec.md).
 
 ## Selecting a host
 
@@ -1576,7 +1579,7 @@ When the old host has not answered yet, the move reports that it is pending and 
 
 A successful `ariadne task retry` prints the returned task status. For a remote
 task, the source can still report `failed` while delivery is queued; the status
-changes when the worker acknowledges recovery. See [the API contract](../specs/012-http-api-events-and-usage.md).
+changes when the worker acknowledges recovery. See [`http-api-event-stream-and-usage`](../openspec/specs/http-api-event-stream-and-usage/spec.md).
 
 To wake an existing keeper immediately, run `ariadne pr babysit <repo> <number> --again`.
 This works on requests a task keeps. It sends untold news or asks the keeper to read the request again.
@@ -1601,4 +1604,4 @@ An upgrade leaves each running relay on its existing code until its session stop
 Future daemon integration must use the versioned greeting to preserve compatibility with older relays.
 
 Integrators can use the socket and journal contracts in
-[spec 038](../specs/038-agent-relay.md).
+[`agent-relay`](../openspec/specs/agent-relay/spec.md).

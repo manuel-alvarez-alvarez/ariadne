@@ -18,15 +18,16 @@ In scope:
 
 Out of scope:
 
-- how a client shows an explanation ([[desktop-app#133]])
-- the tree and file routes ([[http-api-event-stream-and-usage]])
+- how a client shows an explanation (`desktop-app`, "One control for the
+  explanation")
+- the tree and file routes (`http-api-event-stream-and-usage`)
 - forge comments
 
 Known gaps:
 
-- The source does not read an explanation again after a lost stream that does not
-  resume ([[daemon-link#8]]). A client shows the end of that explanation at its
-  next read.
+- The source does not read an explanation again after a lost stream that does
+  not resume (`daemon-link`, "No resume"). A client shows the end of that
+  explanation at its next read.
 - The daemon does not end an explainer that hangs inside its turn. The user can
   kill the session.
 
@@ -199,7 +200,7 @@ A start that cannot cut the worktree SHALL leave no worktree.
 
 ### Requirement: Task with no change
 A start for a task with no branch and no merge commit SHALL answer `409`
-([[http-api-event-stream-and-usage]]).
+(`http-api-event-stream-and-usage`).
 
 #### Scenario: No change
 - **WHEN** the task has no change
@@ -207,7 +208,7 @@ A start for a task with no branch and no merge commit SHALL answer `409`
 
 ### Requirement: Task with no known range
 A start for a review or babysit task whose range is not known
-([[reviewing-a-request#12]]) SHALL answer `409` with the reason.
+(`reviewing-a-request`, "Range error") SHALL answer `409` with the reason.
 
 #### Scenario: A review task
 - **GIVEN** a review task whose range is not known
@@ -221,7 +222,7 @@ A start for a review or babysit task whose range is not known
 
 ### Requirement: Worktree of a request explainer
 The explainer of a request SHALL run in the request's `pr-<id>` worktree
-([[reviewing-a-request]]).
+(`reviewing-a-request`).
 
 #### Scenario: A request under review
 - **GIVEN** a request with a `pr-<id>` worktree
@@ -257,8 +258,8 @@ then cuts a detached worktree at that head, as it does for a task.
 - **THEN** it is explained in a worktree cut at its head
 
 ### Requirement: Failed fetch, range or cut of a request
-A start that cannot fetch the head, tell the range ([[reviewing-a-request#12]]),
-or cut the worktree, SHALL answer `409` with the reason.
+A start that cannot fetch the head, tell the range (`reviewing-a-request`,
+"Range error"), or cut the worktree, SHALL answer `409` with the reason.
 
 #### Scenario: A base that cannot be had
 - **WHEN** the base cannot be fetched, or there is no common commit
@@ -333,7 +334,7 @@ The answer of a refused pick SHALL be `422` for a body with no `model`, and
 
 ### Requirement: Model that the catalog does not list
 The daemon SHALL hand an installed agent a model that its catalog does not list,
-as for any other pin ([[models-effort-and-pins]]).
+as for any other pin (`models-effort-and-pins`).
 
 #### Scenario: An unlisted model
 - **WHEN** a start names it for an installed agent
@@ -381,7 +382,8 @@ SHALL be removed.
 
 ### Requirement: No fallback model
 For an explainer, the daemon SHALL NOT fall back to the agent's own model
-([[acp-runtime#3]]). So a kept explanation always ran on the pick of its key.
+(`acp-runtime`, "Explainer pin that does not land"). So a kept explanation
+always ran on the pick of its key.
 
 #### Scenario: A kept one
 - **WHEN** a kept explanation is read
@@ -389,7 +391,7 @@ For an explainer, the daemon SHALL NOT fall back to the agent's own model
 
 ### Requirement: Model of an AI gateway
 For a model of an AI gateway, the daemon sees no refusal or other value from an
-agent, so the gateway SHALL list the model ([[ai-gateways]]).
+agent, so the gateway SHALL list the model (`ai-gateways`).
 
 #### Scenario: A gateway model
 - **WHEN** a start names a gateway model
@@ -420,8 +422,8 @@ the head.
 - **THEN** its head and merge base are pinned
 
 ### Requirement: Change of a task
-The change of a task SHALL be the change that
-[[http-api-event-stream-and-usage#Task read routes: 1]] gives.
+The change of a task SHALL be the change that "Range of an unmerged task" in
+`http-api-event-stream-and-usage` gives.
 
 #### Scenario: A task
 - **WHEN** a task is explained
@@ -437,7 +439,7 @@ to its own head for a cut (see "Cut worktree of a request").
 
 ### Requirement: Base of a request
 The base of a request SHALL be the one of its diff read, with the shared fetch
-([[pull-requests#The fetch of the base branch: 27]]).
+(`pull-requests`, "One shared fetch of the base").
 
 #### Scenario: A recent fetch
 - **WHEN** a request is started soon after a read
@@ -552,7 +554,8 @@ An edit of the `explainer` skill SHALL reach the next start.
 
 ### Requirement: Reset of the explainer skill
 A reset of the `explainer` skill SHALL restore the shipped text
-([[skills-and-staffed-agents#5]], [[skills-and-staffed-agents#8]]).
+(`skills-and-staffed-agents`, "Reset of a shipped document", "Reset of a shipped
+skill").
 
 #### Scenario: A reset
 - **WHEN** the skill is reset
@@ -575,7 +578,7 @@ picked, and when it ends.
 
 ### Requirement: Supplement of the explainer seat
 The supplement of the seat SHALL name `get_diff` and `submit_explanation`
-([[prompts-and-simplified-technical-english#21]]).
+(`prompts-and-simplified-technical-english`, "Calls of an explainer").
 
 #### Scenario: The supplement
 - **GIVEN** the `explainer` skill and seat
@@ -613,7 +616,7 @@ the rest.
 
 ### Requirement: Fenced fields of a request
 In the explainer briefing, the title, URL and body of a request SHALL be fenced
-([[prompts-and-simplified-technical-english#18]]).
+(`prompts-and-simplified-technical-english`, "Values that are fenced").
 
 #### Scenario: A request
 - **WHEN** a request is briefed
@@ -629,7 +632,7 @@ task, which hold forge values, SHALL be fenced.
 
 ### Requirement: Tools of the explainer
 The MCP tools of the explainer SHALL be `get_diff` and `submit_explanation`
-([[mcp-tool-surface#4]]), and no other.
+(`mcp-tool-surface`, "Two tools of the explainer seat"), and no other.
 
 #### Scenario: The tools
 - **WHEN** the explainer lists its tools
@@ -885,7 +888,7 @@ The read routes SHALL answer `404` where there is no explanation.
 
 ### Requirement: Session id of a far explanation
 For a task on another host, the start and the read SHALL answer `session_id` as
-the `far~` id of [[hosts#105]].
+the `far~` id of "Far session IDs" in `hosts`.
 
 #### Scenario: A far task
 - **WHEN** the source answers a start
@@ -900,7 +903,7 @@ The `far~` id SHALL open the session at the source.
 
 ### Requirement: Explanation update event
 Each change of an explanation SHALL emit `explanation_updated` with the
-`ExplanationDto` ([[http-api-event-stream-and-usage]]).
+`ExplanationDto` (`http-api-event-stream-and-usage`).
 
 #### Scenario: A change
 - **WHEN** an explanation changes
@@ -995,7 +998,7 @@ explanation SHALL read with an empty `model`.
 
 ### Requirement: Step name in the OpenAPI document
 The OpenAPI document SHALL name the step `ExplanationStepDto`, because `StepDto`
-there is a trajectory step ([[trajectory]]).
+there is a trajectory step (`trajectory`).
 
 #### Scenario: The document
 - **WHEN** the OpenAPI document is read
@@ -1097,7 +1100,7 @@ The shipped skill `explainer` SHALL say how to write the walkthrough.
 
 ### Requirement: Template of the explainer skill
 The shipped `explainer` skill SHALL follow the skill template
-([[skills-and-staffed-agents#16]]).
+(`skills-and-staffed-agents`, "Template of a shipped skill").
 
 #### Scenario: Every skill
 - **WHEN** the shipped skills are checked

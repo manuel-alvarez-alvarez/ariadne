@@ -4,13 +4,13 @@
 
 The daemon drives each agent over ACP version 1. The daemon owns a direct child
 or connects to a relay in a detached multiplexer pane. The relay command and the
-socket protocol follow [[agent-relay]].
+socket protocol follow `agent-relay`.
 
 The wire follows the typed v1 schema of the Agent Client Protocol. An adapter
 lets the protocol run over direct pipes and relay streams.
 
 The daemon asks for no compaction. An agent compacts its own conversation near
-the context limit and carries on ([[agent-launch#18]]).
+the context limit and carries on (`agent-launch`, "No compaction request").
 
 In scope:
 
@@ -25,23 +25,22 @@ In scope:
 
 Out of scope:
 
-- the registry, discovery, and what a launch is made of ([[agent-launch]])
-- which model is pinned ([[models-effort-and-pins]])
-- what the session is briefed with
-  ([[prompts-and-simplified-technical-english]])
-- the console a person reads and types into ([[sessions-terminals-and-logs]])
+- the registry, discovery, and what a launch is made of (`agent-launch`)
+- which model is pinned (`models-effort-and-pins`)
+- what the session is briefed with (`prompts-and-simplified-technical-english`)
+- the console a person reads and types into (`sessions-terminals-and-logs`)
 - the sweep that retires a row whose agent is gone
-  ([[scheduler-attention-and-watchdogs]])
+  (`scheduler-attention-and-watchdogs`)
 - the optional advisory diagnosis a `session.error` may later carry beside it,
   which reads what "Exhausted prompt" already decided and never changes it
-  ([[advisory-failure-diagnosis]])
+  (`advisory-failure-diagnosis`)
 
 Known gaps:
 
 - An agent on another protocol version (see "Refusal of another protocol
   version") is refused only at discovery, not at launch: discovery rejects it
-  ([[agent-launch]]), and no pin can name a model of a rejected agent
-  ([[models-effort-and-pins]]), so no test launches one.
+  (`agent-launch`), and no pin can name a model of a rejected agent
+  (`models-effort-and-pins`), so no test launches one.
 - Discovery rejects an agent with no model option the same way, so the fallback
   of "Launch pin that does not land" for a missing option is proven only by the
   refused pin, which takes the same path.
@@ -187,9 +186,9 @@ place".
 - **THEN** it runs in the selected place
 
 ### Requirement: Direct child process
-A direct child SHALL run the registry command the launch names
-([[agent-launch]]), with the launch's environment, in the seat's working
-directory, on piped stdio, as the leader of a process group of its own.
+A direct child SHALL run the registry command the launch names (`agent-launch`),
+with the launch's environment, in the seat's working directory, on piped stdio,
+as the leader of a process group of its own.
 
 #### Scenario: A column agent on stdio
 - **GIVEN** a launch of a column agent with no multiplexer
@@ -279,7 +278,7 @@ mode (see "Order of the plan mode call").
 
 ### Requirement: Model of a gateway session from its environment
 A session on a model of an AI gateway SHALL take its model from its environment
-([[ai-gateways#40]]).
+(`ai-gateways`, "Environment of a gateway session").
 
 #### Scenario: A gateway model
 - **WHEN** a session on a gateway model launches
@@ -287,7 +286,7 @@ A session on a model of an AI gateway SHALL take its model from its environment
 
 ### Requirement: No options on a gateway model
 A session on a model of an AI gateway SHALL get neither the model option nor the
-effort option ([[ai-gateways#40]]).
+effort option (`ai-gateways`, "No model option on a gateway session").
 
 #### Scenario: A gateway model
 - **WHEN** a session on a gateway model launches
@@ -382,7 +381,8 @@ smaller context window.
 
 ### Requirement: Explainer pin that does not land
 For an explainer, a launch pin that does not land SHALL end its launch with the
-reason, before the first prompt ([[explanations#5]]).
+reason, before the first prompt (`explanations`, "Pick that the agent does not
+take").
 
 #### Scenario: A refused explainer pick
 - **GIVEN** an explainer whose agent does not take the pick
@@ -452,7 +452,7 @@ For each agent that does not advertise `systemPrompt`, the first prompt of a
 launch and the first after a model switch SHALL carry the system prompt and a
 blank line ahead of that text, unless it is a command (see "Command sent
 alone"), so a resumed or loaded session gets it again
-([[prompts-and-simplified-technical-english#2]]).
+(`prompts-and-simplified-technical-english`, "System prompt on a relaunch").
 
 #### Scenario: The first turn and a switch
 - **GIVEN** an agent that takes no system prompt
@@ -509,7 +509,7 @@ alone as `text`, the whole prompt as its ACP content blocks in `content` (see
 
 ### Requirement: Source of a submitted prompt
 The `source` of `user_prompt_submit` SHALL be `console` for console input
-([[sessions-terminals-and-logs]]) and `daemon` for everything the daemon itself
+(`sessions-terminals-and-logs`) and `daemon` for everything the daemon itself
 says.
 
 #### Scenario: A daemon nudge
@@ -565,12 +565,12 @@ A request's session SHALL wait for its next news after a same-agent switch.
 - **THEN** it waits for the next news of the request
 
 ### Requirement: First daemon prompt left out of a handoff
-The handoff of a model switch ([[prompts-and-simplified-technical-english#14]],
-[[prompts-and-simplified-technical-english#15]]) SHALL leave out the session's
-first daemon prompt, which the new session reads in full in its own briefing,
-unless that prompt holds the handoff of an earlier switch, as the first prompt
-of a switched session does: that prompt stays whole, past the daemon prompt
-fold.
+The handoff of a model switch (`prompts-and-simplified-technical-english`,
+"Handoff of a switched session", "Events left out of the handoff") SHALL leave
+out the session's first daemon prompt, which the new session reads in full in
+its own briefing, unless that prompt holds the handoff of an earlier switch, as
+the first prompt of a switched session does: that prompt stays whole, past the
+daemon prompt fold.
 
 #### Scenario: A first switch
 - **WHEN** a session switches its model
@@ -609,7 +609,7 @@ The handoff SHALL cut the last `session.error` to its first line.
 
 ### Requirement: Agent events on the ingestion path
 What the agent does SHALL become agent events on the ingestion path
-([[http-api-event-stream-and-usage]]):
+(`http-api-event-stream-and-usage`):
 
 ```
 session_start, with the agent's own session id
@@ -630,7 +630,7 @@ session_end
 - **THEN** its events are in the store
 
 ### Requirement: Launch id on each event
-Every event SHALL carry the launch id ([[agent-launch]]).
+Every event SHALL carry the launch id (`agent-launch`).
 
 #### Scenario: An event of a launch
 - **WHEN** the runtime reports an event
@@ -646,8 +646,9 @@ The agent's session id SHALL be recorded on the row.
 ### Requirement: Usage on the stop event
 The `stop` event SHALL carry `ariadne_usage` with the launch id as its source:
 the launch's totals read from the agent's own transcript, a Codex rollout or a
-Claude Code transcript ([[http-api-event-stream-and-usage#16]]), or else from
-the prompt responses (see "Usage from the prompt responses").
+Claude Code transcript (`http-api-event-stream-and-usage`, "Usage from the
+transcript"), or else from the prompt responses (see "Usage from the prompt
+responses").
 
 #### Scenario: A Codex session
 - **GIVEN** a Codex session with a rollout
@@ -725,7 +726,7 @@ totals.
 ### Requirement: Model figures in the usage report
 The usage report SHALL also have the tokens and the price of each model, and the
 last cost that the agent reported in the turn
-([[http-api-event-stream-and-usage#14]]).
+(`http-api-event-stream-and-usage`, "Models and cost of a stop report").
 
 #### Scenario: A turn with a reported cost
 - **GIVEN** an agent that reports a cost in a turn
@@ -752,7 +753,7 @@ of a session").
 
 ### Requirement: USD cost of a usage update
 A `cost` in USD SHALL also go to the store at once, as the cost of the launch
-([[http-api-event-stream-and-usage#15]]).
+(`http-api-event-stream-and-usage`, "Reported cost").
 
 #### Scenario: A Claude cost
 - **GIVEN** a running turn of Claude
@@ -771,7 +772,7 @@ replay.
 
 ### Requirement: Live command list
 An `available_commands_update` SHALL go live to the trajectory alone
-([[trajectory]]) as `available_commands_update` with `{session_id,
+(`trajectory`) as `available_commands_update` with `{session_id,
 available_commands}`; each command is the ACP JSON the agent sent.
 
 #### Scenario: A trajectory follower
@@ -924,7 +925,7 @@ Text that arrives between turns SHALL NOT be stored.
 
 ### Requirement: Live chunks of a run
 While the turn runs, each chunk SHALL go live to the session's trajectory alone
-([[trajectory]]), as `agent_message_chunk` and `agent_thought_chunk`, each
+(`trajectory`), as `agent_message_chunk` and `agent_thought_chunk`, each
 `{session_id, item_id, text}`, with the `item_id` that the run's stored whole
 carries.
 
@@ -992,7 +993,7 @@ unless it falls behind the live buffer.
 
 ### Requirement: Trajectory stream behind the live buffer
 A trajectory stream that falls behind the live buffer SHALL get a `resync`,
-which is the end of the stream ([[http-api-event-stream-and-usage]]).
+which is the end of the stream (`http-api-event-stream-and-usage`).
 
 #### Scenario: A lagged client
 - **GIVEN** a trajectory client that falls behind the live buffer
@@ -1339,7 +1340,7 @@ status or attention.
 
 ### Requirement: No activity stamp from progress or abandonment
 Neither `tool_call_update` nor `tool_call_abandoned` SHALL stamp the activity
-clock a stall is measured from ([[scheduler-attention-and-watchdogs]]).
+clock a stall is measured from (`scheduler-attention-and-watchdogs`).
 
 #### Scenario: The activity clock
 - **WHEN** a `tool_call_update` or a `tool_call_abandoned` is stored
@@ -1439,9 +1440,9 @@ A cancel of a running turn SHALL answer every open permission request
 
 ### Requirement: Cancelled-turn note
 The first daemon prompt after a turn that ended `cancelled` SHALL start with the
-cancelled-turn note ([[prompts-and-simplified-technical-english#8]]): the calls
-were stopped, and nobody refused them, although an agent reads a `cancelled`
-answer as the user refusing the call.
+cancelled-turn note (`prompts-and-simplified-technical-english`, "Scheduler
+notices as constants"): the calls were stopped, and nobody refused them,
+although an agent reads a `cancelled` answer as the user refusing the call.
 
 #### Scenario: The prompt after a cancel
 - **GIVEN** a turn that ended `cancelled`
@@ -1467,8 +1468,8 @@ A slash command SHALL carry no cancelled-turn note.
 
 ### Requirement: Permission mode of a session
 The ACP permission mode SHALL be the repository's
-([[repositories-branches-and-worktrees]]), read at launch: a task's sessions
-take its repository's, an orchestrator its goal's first repository's, and a PR
+(`repositories-branches-and-worktrees`), read at launch: a task's sessions take
+its repository's, an orchestrator its goal's first repository's, and a PR
 session its request's repository's.
 
 #### Scenario: An orchestrator of a goal with two repositories
@@ -1594,8 +1595,8 @@ The tool name of a permission request SHALL be `toolCall.name`, else
 While the goal is in `planning`, the daemon SHALL answer the orchestrator's
 permission request for a tool of Ariadne's MCP server with the agent's allowing
 option (the choice of a console answer), in `auto`, `ask`, `learn` and `ai`. In
-plan mode, an Ariadne tool call is such a permission request
-([[planning-a-goal#18]]).
+plan mode, an Ariadne tool call is such a permission request (`planning-a-goal`,
+"Permission for the Ariadne tools").
 
 #### Scenario: Every permission mode
 - **GIVEN** a planning orchestrator in any permission mode
@@ -1780,7 +1781,7 @@ An orchestrator SHALL have no branch for its key.
 
 ### Requirement: Branch of a column agent for its key
 A column agent's branch SHALL be its task's, shared by every column of the task
-([[workflows]]).
+(`workflows`).
 
 #### Scenario: Two columns
 - **WHEN** agents of two columns of one task ask
@@ -1898,10 +1899,10 @@ The level of a learned row SHALL be `once`, `command` or `family`, and the scope
 
 ### Requirement: Content of a learned row
 Each learned row SHALL keep the key, the level, the family, the request's
-derived risk tags ([[the-ai-permission-mode]]) in the order of the derivation,
-the scope, the whole `toolCall` with its `rawInput` keys sorted, the `options`,
-the selected option, the `target` and the model `output`. `target` is the
-permission mode at the time of the decision.
+derived risk tags (`the-ai-permission-mode`) in the order of the derivation, the
+scope, the whole `toolCall` with its `rawInput` keys sorted, the `options`, the
+selected option, the `target` and the model `output`. `target` is the permission
+mode at the time of the decision.
 
 #### Scenario: A choice in ask
 - **GIVEN** a console choice in `ask`
@@ -2032,8 +2033,9 @@ be among the row's tags for the row to answer.
 
 ### Requirement: Change of the scope of a row
 A person MAY widen the scope of a row to `all`, or narrow it back, with `PUT
-/v1/permissions/learned/{id}` ([[http-api-event-stream-and-usage#26]]). The
-change SHALL keep its key, its level and everything else about it.
+/v1/permissions/learned/{id}` (`http-api-event-stream-and-usage`, "Scope write
+of a learned permission"). The change SHALL keep its key, its level and
+everything else about it.
 
 #### Scenario: A widened row
 - **GIVEN** a choice of one repository that a second repository asks again
@@ -2074,9 +2076,8 @@ The AI permission model SHALL read the raw input, not the key.
 - **THEN** it receives the raw input
 
 ### Requirement: AI decision before the learned rows
-In `ai`, the AI permission model SHALL decide first
-([[the-ai-permission-mode]]), then `learn` handles every answer that is not a
-confident allow or deny.
+In `ai`, the AI permission model SHALL decide first (`the-ai-permission-mode`),
+then `learn` handles every answer that is not a confident allow or deny.
 
 #### Scenario: A confident allow
 - **WHEN** the model allows with confidence
@@ -2122,9 +2123,9 @@ asks for `now` leaves that order (see "Input sent now during a turn").
 - **THEN** the nudge arrives at the agent as a `session/prompt`
 
 ### Requirement: Console input delivery
-Console input ([[sessions-terminals-and-logs]]) SHALL arrive the same way,
-except that a pending permission question takes it as the answer (see "Ask
-mode"): only a person's input selects a console choice.
+Console input (`sessions-terminals-and-logs`) SHALL arrive the same way, except
+that a pending permission question takes it as the answer (see "Ask mode"): only
+a person's input selects a console choice.
 
 #### Scenario: Input during a turn
 - **GIVEN** a running turn
@@ -2143,7 +2144,7 @@ mode"): only a person's input selects a console choice.
 
 ### Requirement: Step briefing of a column with a session
 The step briefing of a column with `session:` SHALL go to the session of the
-agent of the column it names ([[workflows#15]]).
+agent of the column it names (`workflows`, "Entry into a session column").
 
 #### Scenario: A shared session
 - **GIVEN** a column with `session:`
@@ -2637,7 +2638,8 @@ A child's event SHALL never set the row's agent session id.
 A child the agent announced MAY be cancelled by its own session id,
 independently of the parent's own turn. The cancel SHALL be ACP
 `session/cancel`, sent with the child's id rather than read off the parent's
-running turn ([[sessions-terminals-and-logs#36]]).
+running turn (`sessions-terminals-and-logs`, "Cancel of a subagent turn by its
+id").
 
 #### Scenario: A cancel after the parent's turn
 - **GIVEN** a cancellable child and a parent turn that has ended
@@ -2952,7 +2954,7 @@ A failed session reconnect SHALL log its reason.
 
 ### Requirement: Row of a failed reconnect
 A failed session reconnect SHALL leave the row for the liveness sweep
-([[scheduler-attention-and-watchdogs#20]]).
+(`scheduler-attention-and-watchdogs`, "Liveness sweep after the reconnects").
 
 #### Scenario: A stale socket
 - **GIVEN** a session whose relay socket is stale
@@ -3208,11 +3210,11 @@ The daemon SHALL NOT use the herdr agent-state detection.
 
 ### Requirement: Question of an agent
 The runtime SHALL take the question that an agent asks the user with its own
-question tool through ACP `elicitation/create`. The routes are in
-[[http-api-event-stream-and-usage#29]], the attention item in
-[[needs-attention#18]], the watchdog in
-[[scheduler-attention-and-watchdogs#45]], and the console in
-[[sessions-terminals-and-logs#38]].
+question tool through ACP `elicitation/create`. The routes are in "Routes of
+agent questions" in `http-api-event-stream-and-usage`, the attention item in
+"Item for an open question" in `needs-attention`, the watchdog in "Agent that
+waits on a question" in `scheduler-attention-and-watchdogs`, and the console in
+"One question for each form step" in `sessions-terminals-and-logs`.
 
 ```
 claude-agent-acp   AskUserQuestion
@@ -3285,7 +3287,8 @@ No permission mode SHALL answer a question.
   of its request
 
 ### Requirement: Console form input
-Console form input SHALL follow [[sessions-terminals-and-logs#38]].
+Console form input SHALL follow "One question for each form step" in
+`sessions-terminals-and-logs`.
 
 #### Scenario: A form answer
 - **GIVEN** an open question
@@ -3368,8 +3371,8 @@ On a reconnect the event of an open question SHALL NOT be stored twice.
 
 ### Requirement: Codex question feature
 Every codex-acp process SHALL run with the Codex feature
-`default_mode_request_user_input` on ([[agent-launch#10]]), so Codex asks in its
-default mode too.
+`default_mode_request_user_input` on (`agent-launch`, "Codex question feature"),
+so Codex asks in its default mode too.
 
 #### Scenario: A Codex question
 - **GIVEN** a codex-acp session in its default mode
@@ -3475,10 +3478,10 @@ reason.
 - **THEN** the event says why
 
 ### Requirement: Mode after the approval
-When the user approves the plan document ([[plan-documents#52]]), the daemon
-SHALL set the live session back to the mode it ran in before `plan`. Where that
-mode is unknown or is `plan`, it uses `default`, else the first offered mode
-that is not `plan`.
+When the user approves the plan document (`plan-documents`, "Approval as the
+only start of a plan"), the daemon SHALL set the live session back to the mode
+it ran in before `plan`. Where that mode is unknown or is `plan`, it uses
+`default`, else the first offered mode that is not `plan`.
 
 #### Scenario: An approval
 - **GIVEN** an orchestrator that was in `code` before `plan`
@@ -3557,7 +3560,7 @@ A relay turn file that an earlier release wrote SHALL still load.
 
 ### Requirement: Unknown delivery or prompt kind
 A delivery or a prompt kind that this build does not know, such as an agent
-message ([[posts-to-a-session]]), SHALL load as none. The turn keeps its prompt
+message (`posts-to-a-session`), SHALL load as none. The turn keeps its prompt
 and has nothing to claim.
 
 #### Scenario: A known delivery
@@ -3950,7 +3953,8 @@ Discovery SHALL leave the agent available if its catalog request needs login.
 - **THEN** the agent stays available
 
 ### Requirement: Login attention
-The runtime SHALL raise the attention item of a login ([[needs-attention#11b]]).
+The runtime SHALL raise the attention item of a login (`needs-attention`, "Item
+of a session that waits for login").
 
 #### Scenario: A wait for login
 - **WHEN** a session starts to wait for login
@@ -4112,7 +4116,7 @@ Only the user SHALL call `POST /v1/sessions/{id}/config`: an agent session gets
 
 ### Requirement: Terminal choice of an agent session
 The console of `GET /v1/sessions/{id}/console/terminal` SHALL refuse the choice
-of an agent session too, also through the source of a far task ([[hosts]]).
+of an agent session too, also through the source of a far task (`hosts`).
 
 #### Scenario: A choice through the terminal
 - **GIVEN** an agent session on the terminal
@@ -4257,7 +4261,7 @@ went with the old daemon.
 - **THEN** the choice is dropped
 
 ### Requirement: Pins after a choice
-A choice SHALL change no pin and no staffing ([[models-effort-and-pins]]). The
+A choice SHALL change no pin and no staffing (`models-effort-and-pins`). The
 next launch runs on the pin.
 
 #### Scenario: A chosen model
@@ -4283,9 +4287,9 @@ A new model SHALL read the seat brief again, as after a switch.
 - **THEN** its next prompt carries the seat brief
 
 ### Requirement: Input sent now during a turn
-Console input with `delivery: "now"` ([[sessions-terminals-and-logs#12]]) SHALL
-reach a turn that runs. The adapters take it through the extension
-`_session/steering`.
+Console input with `delivery: "now"` (`sessions-terminals-and-logs`, "Console
+input sent now") SHALL reach a turn that runs. The adapters take it through the
+extension `_session/steering`.
 
 #### Scenario: A steering agent
 - **GIVEN** a running turn on an agent that steers
@@ -4546,8 +4550,9 @@ A step briefing, a post, news and a scheduler nudge SHALL never steer.
 - **THEN** it does not steer
 
 ### Requirement: Attachments of console input
-Console input MAY carry `attachments` ([[sessions-terminals-and-logs#12a]]).
-Each one SHALL go to the agent as an ACP content block that the agent supports.
+Console input MAY carry `attachments` (`sessions-terminals-and-logs`,
+"Attachments of a console input"). Each one SHALL go to the agent as an ACP
+content block that the agent supports.
 
 #### Scenario: An attachment
 - **GIVEN** console input with an attachment
@@ -4905,7 +4910,7 @@ holds, SHALL refuse a removal, a move and a send with `409`.
 
 ### Requirement: Followers of the queue
 Each change SHALL reach the followers of the trajectory as a new `queued` of the
-session ([[trajectory]]).
+session (`trajectory`).
 
 #### Scenario: A follower
 - **GIVEN** an open trajectory stream

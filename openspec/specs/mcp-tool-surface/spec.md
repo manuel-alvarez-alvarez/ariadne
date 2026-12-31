@@ -16,15 +16,15 @@ In scope:
 Out of scope:
 
 - what an agent is told to do with each tool: that is the playbook of the seat
-  ([[planning-a-goal]], [[workflows]]) or the skill of the column
-  ([[skills-and-staffed-agents]])
+  (`planning-a-goal`, `workflows`) or the skill of the column
+  (`skills-and-staffed-agents`)
 
 ## Requirements
 
 ### Requirement: Spawn of the MCP server
 `ariadne mcp serve` SHALL be spawned by the agent, which the ACP runtime of the
 daemon hands it as an MCP server on `session/new`, `session/load` and
-`session/resume` ([[acp-runtime]]).
+`session/resume` (`acp-runtime`).
 
 #### Scenario: A launch
 - **WHEN** an agent is launched
@@ -48,16 +48,16 @@ daemon enforces the scoping itself.
 - **THEN** the call carries the session header
 
 ### Requirement: Request sessions
-A review session ([[reviewing-a-request]]) or a keeper session
-([[babysitting-a-request-by-hand]]) SHALL carry `ARIADNE_PULL_REQUEST_ID` in
-place of a goal and a task, and tools act on that request.
+A review session (`reviewing-a-request`) or a keeper session
+(`babysitting-a-request-by-hand`) SHALL carry `ARIADNE_PULL_REQUEST_ID` in place
+of a goal and a task, and tools act on that request.
 
 #### Scenario: A review session
 - **WHEN** a review session starts
 - **THEN** its MCP server is told the request
 
 ### Requirement: Explainer sessions
-An explainer session ([[explanations]]) SHALL carry `ARIADNE_EXPLANATION_ID`
+An explainer session (`explanations`) SHALL carry `ARIADNE_EXPLANATION_ID`
 beside the id of its task or its request.
 
 #### Scenario: An explainer
@@ -82,15 +82,16 @@ request id.
 
 ### Requirement: Session rules of every seat
 The instructions SHALL carry the session rules that hold for every seat alike
-([[prompts-and-simplified-technical-english]]).
+(`prompts-and-simplified-technical-english`).
 
 #### Scenario: How Ariadne is reached
 - **WHEN** a session starts
 - **THEN** it is told how Ariadne is reached
 
 ### Requirement: Block of the plain words of a skill
-The reviewer and keeper seats SHALL also get one block that ties the plain words of
-a skill ([[prompts-and-simplified-technical-english#21]]).
+The reviewer and keeper seats SHALL also get one block that ties the plain words
+of a skill (`prompts-and-simplified-technical-english`, "Every plain word
+tied").
 
 #### Scenario: A reviewer
 - **WHEN** a reviewer session starts
@@ -98,8 +99,8 @@ a skill ([[prompts-and-simplified-technical-english#21]]).
 
 ### Requirement: Order of the instructions
 After the session rules SHALL come the own text of the seat, picked by the seat,
-then the supplement of each skill that the session loads, then the index of those
-skills ([[prompts-and-simplified-technical-english]]).
+then the supplement of each skill that the session loads, then the index of
+those skills (`prompts-and-simplified-technical-english`).
 
 #### Scenario: The order
 - **WHEN** the instructions of a seat are read
@@ -108,7 +109,8 @@ skills ([[prompts-and-simplified-technical-english]]).
 
 ### Requirement: Supplements from the launcher
 The launcher SHALL hand the server the skill supplements as
-`ARIADNE_SKILL_SUPPLEMENTS` ([[prompts-and-simplified-technical-english#21]]).
+`ARIADNE_SKILL_SUPPLEMENTS` (`prompts-and-simplified-technical-english`,
+"Supplements of the MCP server").
 
 #### Scenario: A review column
 - **WHEN** the agent of a review column is launched
@@ -116,7 +118,7 @@ The launcher SHALL hand the server the skill supplements as
 
 ### Requirement: Skill index from the launcher
 The launcher SHALL hand the server the index of the skills as
-`ARIADNE_SKILL_INDEX` ([[prompts-and-simplified-technical-english]]).
+`ARIADNE_SKILL_INDEX` (`prompts-and-simplified-technical-english`).
 
 #### Scenario: A launch with skills
 - **WHEN** a session with skills is launched
@@ -292,7 +294,7 @@ conversation tool.
 
 ### Requirement: Conversation routes stay
 The routes, tables and views behind the conversation tools SHALL stay
-([[posts-to-a-session]], [[needs-attention]]).
+(`posts-to-a-session`, `needs-attention`).
 
 #### Scenario: A client of the routes
 - **WHEN** the tools are removed
@@ -320,7 +322,7 @@ request keeper and explainer.
 
 ### Requirement: Tools of the orchestrator seat
 The orchestrator seat SHALL list these tools, `post_to_session` among them
-([[posts-to-a-session]]):
+(`posts-to-a-session`):
 
 ```
 get_task, create_task, update_task, list_models, list_hosts, list_skills,
@@ -337,8 +339,9 @@ switch_session, complete_goal, post_to_session
 - **THEN** it has `post_to_session`
 
 ### Requirement: Staffing of create_task
-`create_task` SHALL staff the task with `agents`, one per column of the workflow of
-the goal and none for a column with `session:` ([[workflows#15]]).
+`create_task` SHALL staff the task with `agents`, one per column of the workflow
+of the goal and none for a column with `session:` (`workflows`, "No agent for a
+session column").
 
 #### Scenario: A workflow task
 - **WHEN** a task is created on a workflow
@@ -354,7 +357,7 @@ wants them.
 - **THEN** the created task is pinned to what it named
 
 ### Requirement: Model of every agent
-Every agent SHALL name its model ([[models-effort-and-pins]]).
+Every agent SHALL name its model (`models-effort-and-pins`).
 
 #### Scenario: An agent without a model
 - **WHEN** an agent of a task names no model
@@ -392,8 +395,9 @@ stays legal for the effort alone.
 
 ### Requirement: Fields of a listed model
 Each listed model SHALL have its `agent_id`, its efforts and the user-set `rank`
-that the staffing ladder reads, with `rank_meaning` beside it, the sentence of that
-rank ([[models-effort-and-pins#17]]); neither field where the user set no rank.
+that the staffing ladder reads, with `rank_meaning` beside it, the sentence of
+that rank (`models-effort-and-pins`, "Use of the rank sentence"); neither field
+where the user set no rank.
 
 #### Scenario: Efforts
 - **WHEN** the catalog reaches the orchestrator
@@ -406,14 +410,15 @@ rank ([[models-effort-and-pins#17]]); neither field where the user set no rank.
 
 ### Requirement: Narrowing of list_models
 `list_models` SHALL narrow to one `agent_id` on request
-([[models-effort-and-pins]]).
+(`models-effort-and-pins`).
 
 #### Scenario: One agent
 - **WHEN** a caller gives an `agent_id`
 - **THEN** only the models of that agent are listed
 
 ### Requirement: Models of a host
-With a `host`, `list_models` SHALL give the models of that host ([[hosts#91]]).
+With a `host`, `list_models` SHALL give the models of that host (`hosts`,
+"list_models with a host").
 
 #### Scenario: A host
 - **WHEN** a caller gives a `host`
@@ -455,7 +460,7 @@ exception to the compact results (see "Left-out empty fields").
 
 ### Requirement: Plan document tools
 `read_plan` and `write_plan` SHALL act on the plan document of the goal
-([[plan-documents]]); `write_plan` takes the whole `text` and its `base_revision`.
+(`plan-documents`); `write_plan` takes the whole `text` and its `base_revision`.
 
 #### Scenario: A read
 - **WHEN** the plan is read
@@ -470,8 +475,9 @@ exception to the compact results (see "Left-out empty fields").
 `POST /v1/tasks/{id}/move` with these rules:
 
 ```
-[[hosts#135]] [[hosts#136]] [[hosts#137]] [[hosts#138]]
-[[hosts#139]] [[hosts#140]] [[hosts#141]] [[hosts#142]]
+hosts, "Move route", "Movable tasks", "Checks of the new host", "Worker draft of
+  a move", "Mark of a move off a worker", "Swap of the owner", "Move back to an
+  earlier worker", "move_task tool"
 ```
 
 #### Scenario: A move
@@ -511,8 +517,8 @@ and a resume, and a switch on the same agent keeps the conversation.
 
 ### Requirement: Supervision tools
 The orchestrator SHALL supervise the goal, once the plan is under way
-([[planning-a-goal]]), with `list_tasks`, `retry_task`, `cancel_task`, `move_task`,
-`switch_session` and `complete_goal`.
+(`planning-a-goal`), with `list_tasks`, `retry_task`, `cancel_task`,
+`move_task`, `switch_session` and `complete_goal`.
 
 #### Scenario: A plan under way
 - **WHEN** the tasks of a goal run
@@ -520,7 +526,7 @@ The orchestrator SHALL supervise the goal, once the plan is under way
 
 ### Requirement: Tools of the agent seat
 The agent seat SHALL list these tools, `post_to_session` among them
-([[posts-to-a-session]]):
+(`posts-to-a-session`):
 
 ```
 get_task, complete_step, fail_step, fail_task, get_diff, open_pull_request,
@@ -545,9 +551,9 @@ The agent seat SHALL have twelve tools.
 - **THEN** there are twelve
 
 ### Requirement: open_pull_request
-`open_pull_request` SHALL take a title and a body; the daemon runs the own CLI of
-the forge and answers the URL that it opened, rather than the agent
-([[workflows]]).
+`open_pull_request` SHALL take a title and a body; the daemon runs the own CLI
+of the forge and answers the URL that it opened, rather than the agent
+(`workflows`).
 
 #### Scenario: Words of the description
 - **WHEN** the description is read
@@ -611,7 +617,7 @@ name the task and the column.
 - **THEN** its body goes to the fail route
 
 ### Requirement: End of the turn after a step call
-`complete_step`, `fail_step` and `fail_task` SHALL end the turn ([[workflows]]).
+`complete_step`, `fail_step` and `fail_task` SHALL end the turn (`workflows`).
 
 #### Scenario: A step call
 - **WHEN** an agent calls one of them
@@ -638,18 +644,19 @@ fix wanted.
   nothing is left to land and asks for the base commit that holds the work
 
 ### Requirement: No restated report fields
-No skill SHALL restate a field of either report; `coding` names the report by its
-name alone, and so does the `code-review` supplement of the agent seat, which maps
-the return of the work by the skill to `fail_step`
-([[prompts-and-simplified-technical-english#21]]).
+No skill SHALL restate a field of either report; `coding` names the report by
+its name alone, and so does the `code-review` supplement of the agent seat,
+which maps the return of the work by the skill to `fail_step`
+(`prompts-and-simplified-technical-english`, "Calls of code-review for a column
+agent").
 
 #### Scenario: The skills
 - **WHEN** the skills are read
 - **THEN** none restates a report field
 
 ### Requirement: Live request reads
-Nothing that the forge holds SHALL be stored, so each request read is the current
-forge state ([[pull-requests]]).
+Nothing that the forge holds SHALL be stored, so each request read is the
+current forge state (`pull-requests`).
 
 #### Scenario: A later read
 - **WHEN** the forge changed
@@ -717,7 +724,7 @@ No agent tool SHALL resolve a thread.
 
 ### Requirement: Tools of the pull request reviewer seat
 A session with `ARIADNE_PULL_REQUEST_ID` set and seat `reviewer`
-([[reviewing-a-request]]) SHALL list these tools:
+(`reviewing-a-request`) SHALL list these tools:
 
 ```
 get_pull_request, get_diff, list_comments, get_comment, reply_comment,
@@ -794,8 +801,8 @@ a push fixed it.
 ### Requirement: No task or message tool of the reviewer
 The pull request reviewer seat SHALL have no task tool and no message tool: the
 task that a review operation gives the session is that of the daemon
-([[reviewing-a-request#10b]]), so the session has no step or task to write to, and
-the user reaches it through its console.
+(`reviewing-a-request`, "Session of a review task"), so the session has no step
+or task to write to, and the user reaches it through its console.
 
 #### Scenario: The listing
 - **WHEN** the reviewer lists its tools
@@ -827,7 +834,7 @@ accepts from the own sessions of the request alone.
 
 ### Requirement: Tools of the pull request keeper seat
 A session with `ARIADNE_PULL_REQUEST_ID` set and seat `keeper`
-([[babysitting-a-request-by-hand]]), on a request of the user's own asked for by
+(`babysitting-a-request-by-hand`), on a request of the user's own asked for by
 hand, SHALL list these tools:
 
 ```
@@ -864,9 +871,9 @@ reviewer seat alone.
 - **THEN** it has no resolve or review tool
 
 ### Requirement: Tools of the explainer seat
-A session of seat `explainer` ([[explanations]]), on a task or on a request, SHALL
-list `get_diff` and `submit_explanation` (`steps`, each a `title`, a `body` and its
-`anchors` of `path`, `start_line`, `end_line` and `side`).
+A session of seat `explainer` (`explanations`), on a task or on a request, SHALL
+list `get_diff` and `submit_explanation` (`steps`, each a `title`, a `body` and
+its `anchors` of `path`, `start_line`, `end_line` and `side`).
 
 #### Scenario: An explanation
 - **WHEN** the explainer reads its change and submits
@@ -888,7 +895,7 @@ The supplement of the explainer SHALL name both of its tools.
 
 ### Requirement: Explanation skill left out of list_skills
 `list_skills` SHALL never list the skill of the explainer
-([[skills-and-staffed-agents#10]]).
+(`skills-and-staffed-agents`, "Skills that list_skills leaves out").
 
 #### Scenario: The catalog
 - **WHEN** the skill catalog is read
@@ -910,9 +917,10 @@ forwarded.
 - **THEN** it is refused by name
 
 ### Requirement: STE of refusals
-The wording of that refusal, and the own refusal or built result string of a tool,
-SHALL hold to the two readable STE rules
-([[prompts-and-simplified-technical-english#11]]).
+The wording of that refusal, and the own refusal or built result string of a
+tool, SHALL hold to the two readable STE rules
+(`prompts-and-simplified-technical-english`, "Simplified Technical English of
+shipped texts").
 
 #### Scenario: The strings
 - **WHEN** each refusal and result string is read
@@ -983,10 +991,11 @@ available through the API and CLI, but are not a task staffing choice.
 - **THEN** `pr-babysit` is in it
 
 ### Requirement: Skill with no document
-`list_skills` SHALL leave out a skill with no document, shipped, written, or blank
-space only: the row of a dropped skill stays for the old staffing that still names
-it ([[skills-and-staffed-agents#7]]) and reads as empty, and the catalog never
-offers it as a fresh choice.
+`list_skills` SHALL leave out a skill with no document, shipped, written, or
+blank space only: the row of a dropped skill stays for the old staffing that
+still names it (`skills-and-staffed-agents`, "Staffing of an ended goal on a
+dropped skill") and reads as empty, and the catalog never offers it as a fresh
+choice.
 
 #### Scenario: An empty document
 - **WHEN** a skill has no document or one of blank space only
@@ -1001,14 +1010,14 @@ A skill with a document, shipped or written, SHALL still list.
 
 ### Requirement: Route of read_messages
 The route behind `read_messages` SHALL NOT exist: it is gone
-([[posts-to-a-session]]).
+(`posts-to-a-session`).
 
 #### Scenario: A client of the route
 - **WHEN** a client calls the route that was behind `read_messages`
 - **THEN** there is no such route
 
 ### Requirement: Writes between seats
-`post_to_session` SHALL write between the seats ([[posts-to-a-session]]).
+`post_to_session` SHALL write between the seats (`posts-to-a-session`).
 
 #### Scenario: A post
 - **WHEN** a seat writes to another seat
@@ -1026,7 +1035,7 @@ and then refuses it.
 
 ### Requirement: No readiness tools
 Readiness and draft promotion SHALL have no seat tools: the daemon owns both
-([[pull-requests#CLI and desktop: 27]]).
+(`pull-requests`, "No draft mark tool").
 
 #### Scenario: A seat listing
 - **WHEN** any seat lists its tools
@@ -1277,9 +1286,9 @@ words.
 - **THEN** it names the comment and a reason
 
 ### Requirement: Call of escalate_comment
-`escalate_comment` SHALL post the trimmed reason to
-`POST /v1/pull-requests/{id}/comments/{comment_id}/escalate`
-([[pull-requests#15]]).
+`escalate_comment` SHALL post the trimmed reason to `POST
+/v1/pull-requests/{id}/comments/{comment_id}/escalate` (`pull-requests`,
+"Escalation tool").
 
 #### Scenario: A reason
 - **WHEN** a caller gives a reason with spaces around it
@@ -1324,15 +1333,16 @@ opened.
 
 ### Requirement: Refusal of other comments
 The daemon SHALL refuse the escalation of any other comment by the reviewer
-([[pull-requests#15]], [[reviewing-a-request#11]]).
+(`pull-requests`, "Escalation of another comment by a reviewer",
+`reviewing-a-request`, "Other comments refused to a review session").
 
 #### Scenario: A foreign comment
 - **WHEN** the reviewer escalates a thread that it did not open
 - **THEN** the daemon refuses
 
 ### Requirement: Escalation in Needs attention
-The user SHALL see the escalated thread in Needs attention
-([[needs-attention#17]]).
+The user SHALL see the escalated thread in Needs attention (`needs-attention`,
+"Item for an escalated thread").
 
 #### Scenario: An escalation
 - **WHEN** a thread is escalated
@@ -1348,7 +1358,7 @@ host.
 
 ### Requirement: Host sent to the daemon
 `create_task` SHALL send that host as the `host` field of the create request
-([[goal-and-task-lifecycle#17]]).
+(`goal-and-task-lifecycle`, "Far task on a named host").
 
 #### Scenario: A given host
 - **WHEN** a host is given
@@ -1360,8 +1370,9 @@ start, and the answer gives no host name until then. The placement follows these
 rules:
 
 ```
-[[hosts#128]] [[hosts#129]] [[hosts#130]] [[hosts#131]]
-[[hosts#132]] [[hosts#133]] [[hosts#134]]
+hosts, "Placement of a task with no host", "Eligible host", "Ranking of eligible
+  hosts", "Active tasks of a host", "Create that no host can run", "Host pending
+  flag", "Inputs of a placement"
 ```
 
 #### Scenario: No host
@@ -1369,14 +1380,16 @@ rules:
 - **THEN** none is sent
 
 ### Requirement: Refusal of a named host
-The daemon SHALL refuse a named host that cannot run the task ([[hosts#95]]).
+The daemon SHALL refuse a named host that cannot run the task (`hosts`, "Host
+check before a far task").
 
 #### Scenario: A host that cannot run the task
 - **WHEN** the named host cannot run it
 - **THEN** the create is refused
 
 ### Requirement: Refusal when no host can run
-The daemon SHALL refuse a create that no host can run ([[hosts#132]]).
+The daemon SHALL refuse a create that no host can run (`hosts`, "Create that no
+host can run").
 
 #### Scenario: No eligible host
 - **WHEN** no host can run the task
@@ -1413,7 +1426,8 @@ A task still held by its dependencies SHALL be changed on the daemon of the goal
 
 ### Requirement: Linked goals
 Linked goals SHALL close with their origin goal, including after a host returns
-([[goal-and-task-lifecycle#20]], [[goal-and-task-lifecycle#21]]).
+(`goal-and-task-lifecycle`, "Write to a sent far task", "Ending for a down
+host").
 
 #### Scenario: A returned host
 - **WHEN** the origin goal ended while a host was away
@@ -1421,7 +1435,7 @@ Linked goals SHALL close with their origin goal, including after a host returns
 
 ### Requirement: Columns of a remote task
 `get_task` of a remote task SHALL read its saved workflow columns from the task
-context ([[http-api-event-stream-and-usage]]), and requires no worker goal.
+context (`http-api-event-stream-and-usage`), and requires no worker goal.
 
 #### Scenario: A remote task
 - **WHEN** a remote task is read
@@ -1439,8 +1453,10 @@ Existing source MCP task tools SHALL also operate through references for new rem
 tasks, by these rules:
 
 ```
-[[hosts#102]] [[hosts#103]] [[hosts#104]] [[hosts#105]] [[hosts#106]]
-[[hosts#107]] [[hosts#108]] [[hosts#109]] [[hosts#110]]
+hosts, "Protocol of new remote tasks", "Conditions of an authorization",
+  "Failure request for a failed dependency", "Referenced tasks in source views",
+  "Worker resolution by daemon ID", "Freshness of references", "No stored agent
+  messages", "Cancel intent", "Usage of referenced tasks"
 ```
 
 #### Scenario: A source tool
@@ -1503,8 +1519,8 @@ goal tasks.
 - **THEN** it creates a task of the goal
 
 ### Requirement: Task with no workflow
-The agent of a task with no workflow SHALL call `complete_step` and `fail_step` with
-no column ([[goal-and-task-lifecycle#26]]).
+The agent of a task with no workflow SHALL call `complete_step` and `fail_step`
+with no column (`goal-and-task-lifecycle`, "Optional workflow").
 
 #### Scenario: A finish
 - **WHEN** the agent of such a task calls `complete_step`
@@ -1530,7 +1546,7 @@ The orchestrator and task agent seats SHALL offer `set_title`.
 
 ### Requirement: Route of set_title
 `set_title` SHALL call the corresponding title route
-([[http-api-event-stream-and-usage]]) and return the ID and title of the item.
+(`http-api-event-stream-and-usage`) and return the ID and title of the item.
 
 #### Scenario: The answer
 - **WHEN** the title is set
