@@ -12002,7 +12002,8 @@ except a list that is in a read or marked stale (see "Task list in a read or
 marked stale").
 
 #### Scenario: A task with a new title
-- **GIVEN** three cached task lists on the screen, none in a read or marked stale
+- **GIVEN** three cached task lists on the screen, none in a read or marked
+  stale
 - **WHEN** a `task_updated` gives a task the title `Renamed`
 - **THEN** each list shows `Renamed`
 - **AND** the app sends no `GET /v1/tasks`
@@ -12036,7 +12037,8 @@ marked stale, in place of each change to its rows: the event adds no row,
 changes none and takes none out.
 
 #### Scenario: A stale list that no screen shows
-- **GIVEN** a cached task list that is marked stale after a gap in the stream
+- **GIVEN** a cached task list that no screen shows, marked stale after a gap in
+  the stream
 - **WHEN** a `task_updated` arrives
 - **THEN** the list keeps its mark, and its next use reads it again
 
@@ -12045,11 +12047,19 @@ changes none and takes none out.
 - **WHEN** a `task_updated` arrives and the read ends with the older row
 - **THEN** the list stays marked, so the older row does not stay
 
-#### Scenario: A task that leaves a stale list
-- **GIVEN** a cached list of the `ready` tasks with the task `01B`, marked stale
+#### Scenario: A task that leaves a stale list that no screen shows
+- **GIVEN** a cached list of the `ready` tasks with the task `01B`, marked stale,
+  that no screen shows
 - **WHEN** a `task_updated` gives `01B` the status `in_progress`
-- **THEN** the event does not take the row out, and the app reads the list again
-  at its next use
+- **THEN** the event does not take the row out
+- **AND** the list keeps its mark, and its next use reads it again
+
+#### Scenario: A task that leaves a stale list on the screen
+- **GIVEN** a list of the `ready` tasks with the task `01B`, marked stale, that a
+  screen shows
+- **WHEN** a `task_updated` gives `01B` the status `in_progress`
+- **THEN** the event does not take the row out
+- **AND** the app reads the list again without a wait for its next use
 
 ### Requirement: Task list read that a screen waits for
 A task event SHALL NOT cancel a read of a task list that a screen waits for. The
@@ -18312,14 +18322,15 @@ and space) and touch.
 - **THEN** the follow stops
 
 #### Scenario: The scroll bar
-- **GIVEN** a view that follows, in a headless browser, which draws no scroll bar
+- **GIVEN** a view that follows, in a headless browser, which draws no scroll
+  bar
 - **WHEN** the real mouse is pressed on the edge of the box, the box moves up by
   one pixel, and the mouse is released
 - **THEN** the follow stops, and the next output does not move the view
 
 #### Scenario: A touch
-- **GIVEN** a view that follows, in Chromium alone, because only its driver gives
-  a native touch scroll
+- **GIVEN** a view that follows, in Chromium alone, because only its driver
+  gives a native touch scroll
 - **WHEN** the reader scrolls the view up by touch
 - **THEN** the follow stops
 
