@@ -192,8 +192,10 @@ Brief: <text>
 51. A task that names a far host is a draft on its worker (037, rules 102 to 105).
     The daemon sends each draft before the write of rule 49, and records it before it
     sends it. A worker that refuses one refuses the approval. The daemon then revokes the
-    drafts of the approval, also after a stop (037, rule 138). A lost answer is no refusal:
-    the plan starts, and the follower of the host sends the same draft again.
+    drafts of the approval, also after a stop (037, rule 138). Where a worker answers that
+    the draft does not name, the approval is refused, and that worker gets the revoke. A
+    lost answer is no refusal: the plan starts, and the follower of the host sends the
+    same draft again.
 52. The start is the one of `finalize_plan` (003, rule 10). The scheduler starts each
     task, and each live orchestrator session of the goal leaves plan mode (021, rule 22).
     A task that was in the goal before starts too. Where it has a column with no agent, the
@@ -308,6 +310,7 @@ Brief: <text>
   `crates/ariadne-daemon/tests/it/plan_approval.rs::a_far_task_is_what_a_task_creation_makes_on_that_host`,
   `crates/ariadne-daemon/tests/it/plan_approval.rs::a_plan_that_a_worker_refuses_creates_nothing`,
   `crates/ariadne-daemon/tests/it/plan_approval.rs::a_save_during_an_approval_refuses_it`,
+  `crates/ariadne-daemon/tests/it/plan_approval.rs::a_draft_that_another_worker_took_is_revoked_there`,
   `crates/ariadne-daemon/tests/it/plan_approval.rs::a_lost_answer_of_a_worker_starts_the_plan`.
 - The start is the one of `finalize_plan` (rule 52):
   `crates/ariadne-daemon/tests/it/plan_approval.rs::an_approval_starts_the_tasks_and_tells_the_orchestrator`,
