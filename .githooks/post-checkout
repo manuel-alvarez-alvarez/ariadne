@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+# Generate the OpenSpec tool files of a checkout that lacks them, so a new
+# worktree has them with no other command. A checkout never fails for them.
+# Run by hand: scripts/openspec-tools.sh
+[ "${3:-1}" = 1 ] || exit 0
+# git gives a hook its own repository variables: drop them.
+while IFS= read -r git_var; do
+    unset "$git_var"
+done <<VARS
+$(git rev-parse --local-env-vars)
+VARS
+
+# `git worktree add` runs the hook file of the checkout that it starts from, in
+# the new worktree: take the worktree from the working directory, not from $0.
+root="$(git rev-parse --show-toplevel)" || exit 0
+# A commit from before this hook has no tool files to generate.
+[ -x "$root/scripts/openspec-tools.sh" ] || exit 0
+
+# Stop what is left of a process group, with KILL for what ignores TERM.
+stop_group() {
+    kill -TERM -- "-$1" 2>/dev/null || return 0
+    for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+        kill -0 -- "-$1" 2>/dev/null || return 0
+        sleep 0.1
+    done
+    kill -KILL -- "-$1" 2>/dev/null
+}
+
+# A stalled npm registry must not hold the checkout, so the generation has a
+# deadline. Job control gives it, and the watchdog, a process group each: one
+# signal then reaches every process under it.
+set -m
+"$root/scripts/openspec-tools.sh" --if-stale < /dev/null > /dev/null 2>&1 &
+job=$!
+(
+    sleep "${OPENSPEC_TOOLS_TIMEOUT:-30}"
+    kill -TERM -- "-$job"
+    sleep 2
+    kill -KILL -- "-$job"
+) < /dev/null > /dev/null 2>&1 &
+watchdog=$!
+set +m
+# The groups do not get the signals of the terminal: pass a stop on.
+trap 'stop_group "$watchdog"; stop_group "$job"; exit 0' HUP INT TERM
+
+status=0
+wait "$job" 2>/dev/null || status=$?
+stop_group "$watchdog"
+# The script can end at the deadline while a process under it goes on.
+stop_group "$job"
+if [ "$status" != 0 ]; then
+    printf 'OpenSpec tool files not generated. Run by hand: scripts/openspec-tools.sh\n' >&2
+fi
+exit 0
