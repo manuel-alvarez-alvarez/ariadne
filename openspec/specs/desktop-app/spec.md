@@ -18936,6 +18936,17 @@ which the console sets around the form.
 - **THEN** the marker of the form has the colour of `--question-fg` that the
   console sets
 
+### Requirement: Mount points of the console header and the status rows
+The status rows and the find control of the turn console SHALL be named mount
+points, each in a file of its own.
+
+#### Scenario: A console that mounts both
+- **WHEN** the turn console mounts
+- **THEN** it mounts the status rows under the input (see "Status rows under the
+  input")
+- **AND** it mounts the find control apart from them, in its header row (see
+  "Find control of the console")
+
 ### Requirement: Live state outside the activity fold
 The console SHALL show the live state of the session outside the activity fold,
 and keep the view of the reader.
@@ -18953,17 +18964,6 @@ The data of the live state SHALL come from the session state, the plans, and the
 - **GIVEN** a console that shows the model `opus`
 - **WHEN** the stream brings a session state with the model `sonnet`
 - **THEN** the console shows `sonnet`, and not `opus`
-
-### Requirement: Mount points of the console header and the status rows
-The status rows and the find control of the turn console SHALL be named mount
-points, each in a file of its own.
-
-#### Scenario: A console that mounts both
-- **WHEN** the turn console mounts
-- **THEN** it mounts the status rows under the input (see "Status rows under the
-  input")
-- **AND** it mounts the find control apart from them, in its header row (see
-  "Find control of the console")
 
 ### Requirement: Plan line above the input
 While a plan has an open entry, one plan line SHALL show above the input, under
