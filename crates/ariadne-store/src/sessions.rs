@@ -56,6 +56,19 @@ pub struct SessionFilter {
     pub attention_only: bool,
 }
 
+impl SessionFilter {
+    /// The session rows that the filter keeps.
+    pub(crate) fn rows(self) -> Filtered {
+        Filtered::new("agent_sessions")
+            .maybe(" AND goal_id = ?", self.goal_id)
+            .maybe(" AND task_id = ?", self.task_id)
+            .maybe(" AND pull_request_id = ?", self.pull_request_id)
+            .maybe(" AND status = ?", self.status.map(|s| s.as_str()))
+            .flag(LIVE_STATUSES, self.live_only)
+            .flag(" AND attention_reason IS NOT NULL", self.attention_only)
+    }
+}
+
 /// A relay output and the daemon's processing checkpoint.
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct RelayOutput {
@@ -294,15 +307,7 @@ impl Store {
     }
 
     pub async fn list_sessions(&self, filter: SessionFilter) -> Result<Vec<AgentSession>> {
-        Filtered::new("agent_sessions")
-            .maybe(" AND goal_id = ?", filter.goal_id)
-            .maybe(" AND task_id = ?", filter.task_id)
-            .maybe(" AND pull_request_id = ?", filter.pull_request_id)
-            .maybe(" AND status = ?", filter.status.map(|s| s.as_str()))
-            .flag(LIVE_STATUSES, filter.live_only)
-            .flag(" AND attention_reason IS NOT NULL", filter.attention_only)
-            .fetch(self, " ORDER BY id", &[])
-            .await
+        filter.rows().fetch(self, " ORDER BY id", &[]).await
     }
 
     /// Move a session to `status`, but only while it is still live, only

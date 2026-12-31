@@ -300,6 +300,27 @@ impl LivePulls {
             .cloned()
     }
 
+    /// The title of a request, as the last read found it.
+    pub(crate) fn title(&self, id: &str) -> Option<String> {
+        let rows = self
+            .rows
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        rows.get(id).map(|live| live.pull.title.clone())
+    }
+
+    /// The ids of the requests whose title holds `text`, in any case. `text`
+    /// is in lower case.
+    pub(crate) fn titled(&self, text: &str) -> Vec<String> {
+        self.rows
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .iter()
+            .filter(|(_, live)| live.pull.title.to_lowercase().contains(text))
+            .map(|(id, _)| id.clone())
+            .collect()
+    }
+
     pub fn set(&self, id: &str, live: Live) {
         self.rows
             .write()

@@ -1711,6 +1711,54 @@ async fn pages_and_total_cover_the_merged_local_and_far_rows() {
     assert_eq!(walked.len(), 3);
 }
 
+/// Far and local rows take their places in one order by their activity, page
+/// by page, and the filters keep far rows as they keep local ones.
+#[tokio::test]
+async fn far_rows_stand_between_local_rows_in_the_order_of_their_activity() {
+    let l = listed().await;
+    let local = &l.p.local;
+    let source_goal = local.store.get_goal(&l.goal.id).await.unwrap();
+    let mut own = vec![l.orchestrator.clone()];
+    for _ in 0..2 {
+        own.push(local.orchestrator_session(&source_goal).await.id);
+    }
+    let worker_id = |alias: &str| alias.rsplit('~').next().unwrap().to_owned();
+    let mut expected = Vec::new();
+    for (h, id, alias) in [
+        (local, own[0].clone(), &own[0]),
+        (&l.p.far, worker_id(&l.live), &l.live),
+        (local, own[1].clone(), &own[1]),
+        (&l.p.far, worker_id(&l.ended), &l.ended),
+        (local, own[2].clone(), &own[2]),
+    ] {
+        let session = h.store.get_session(&id).await.unwrap();
+        expected.push(alias.clone());
+        h.backdate(&["last_activity_at"], &session, expected.len() as i64 * 60)
+            .await;
+    }
+
+    for limit in [1, 2, 5] {
+        let mut walked = Vec::new();
+        let mut cursor = String::new();
+        loop {
+            let query = format!("goal={}&all=true&limit={limit}{cursor}", l.goal.id);
+            let page = sessions(local, &query).await;
+            assert_eq!(page.total, 5);
+            walked.extend(page.sessions.into_iter().map(|row| row.id));
+            match page.next_cursor {
+                Some(next) => cursor = format!("&cursor={next}"),
+                None => break,
+            }
+        }
+        assert_eq!(walked, expected, "limit {limit}");
+    }
+
+    let agents = sessions(local, &format!("goal={}&all=true&seat=agent", l.goal.id)).await;
+    let ids: Vec<&String> = agents.sessions.iter().map(|row| &row.id).collect();
+    assert_eq!(ids, [&l.live, &l.ended]);
+    assert_eq!(agents.total, 2);
+}
+
 #[tokio::test]
 async fn a_worker_that_does_not_answer_keeps_the_local_rows_and_names_its_host() {
     let l = listed().await;

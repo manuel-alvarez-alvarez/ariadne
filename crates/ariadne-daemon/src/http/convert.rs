@@ -447,15 +447,40 @@ pub(crate) async fn session_dto_of(
     Ok(dto)
 }
 
+/// The rows of a page of the session listing, in the order given. The store
+/// reads what they all need at once ([`Store::session_page_parts`]), so the
+/// number of queries stays the same whatever the number of sessions.
+pub(crate) async fn session_entries_of(
+    store: &Store,
+    live: &crate::forge::live::LivePulls,
+    sessions: Vec<store::AgentSession>,
+) -> Result<Vec<SessionEntryDto>, StoreError> {
+    let parts = store.session_page_parts(&sessions).await?;
+    let daemon_id = store.daemon_id().await?;
+    let of = |titles: &HashMap<String, String>, id: &Option<String>| {
+        id.as_ref().and_then(|id| titles.get(id)).cloned()
+    };
+    Ok(sessions
+        .into_iter()
+        .map(|session| {
+            // The task's own title, the goal's for an orchestrator, or the
+            // title of the request.
+            let title = of(&parts.task_titles, &session.task_id)
+                .or_else(|| of(&parts.goal_titles, &session.goal_id))
+                .or_else(|| live.title(session.pull_request_id.as_ref()?));
+            let usage = parts.usage.get(&session.id).copied().unwrap_or_default();
+            let step = of(&parts.steps, &session.task_agent_id);
+            let mut dto = session_dto(session, usage.into(), step);
+            dto.host_daemon_id = daemon_id.clone();
+            session_entry(dto, title)
+        })
+        .collect())
+}
+
 /// One row of the session listing: the session as its own endpoint answers
 /// it, under the title of the work behind it, which the row does not hold.
-pub(crate) async fn session_entry_of(
-    store: &Store,
-    session: store::AgentSession,
-    title: Option<String>,
-) -> Result<SessionEntryDto, StoreError> {
-    let session = session_dto_of(store, session).await?;
-    Ok(SessionEntryDto {
+fn session_entry(session: SessionDto, title: Option<String>) -> SessionEntryDto {
+    SessionEntryDto {
         agent_id: agent_of(&session.model).to_string(),
         title,
         working_directory: session.worktree_path,
@@ -480,7 +505,7 @@ pub(crate) async fn session_entry_of(
         pull_request_id: session.pull_request_id,
         host: ariadne_api::tasks::LOCAL_HOST.into(),
         host_daemon_id: session.host_daemon_id,
-    })
+    }
 }
 
 /// [`goal_dto`] with everything it needs loaded: the repositories the goal
