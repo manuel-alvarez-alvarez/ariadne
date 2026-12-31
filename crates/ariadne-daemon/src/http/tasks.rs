@@ -521,11 +521,16 @@ pub(super) async fn list(
         .filter(|_| more)
         .map(|task| ListCursor::of(task).encode());
     let daemon_id = state.store.daemon_id().await?;
+    let mut activity = state.store.task_session_activity(&tasks).await?;
     Ok(Json(TaskPageDto {
         tasks: task_dtos_of(&state.store, tasks)
             .await?
             .into_iter()
-            .map(|task| TaskRowDto::of(task, &daemon_id))
+            .map(|task| {
+                let mut row = TaskRowDto::of(task, &daemon_id);
+                row.last_activity_at = activity.remove(&row.id);
+                row
+            })
             .collect(),
         daemon_id,
         next_cursor,

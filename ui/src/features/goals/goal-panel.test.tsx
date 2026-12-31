@@ -5,7 +5,16 @@ import { expect, it } from "vitest"
 
 import { type GoalDto, qk } from "@/api"
 import { factLabels, factsOf, isWide } from "@/test/facts"
-import { aGoal, aRepository, aSession, aSessionPage, aTaskPage, GOAL_ID } from "@/test/fixtures"
+import {
+  aGoal,
+  aRepository,
+  aSession,
+  aSessionPage,
+  aTask,
+  aTaskPage,
+  aTaskRow,
+  GOAL_ID,
+} from "@/test/fixtures"
 import { daemonFetch, jsonResponse, renderScreen } from "@/test/harness"
 import { GoalPanel } from "./goal-panel"
 
@@ -45,6 +54,57 @@ it("leads from planning to the plan document, and takes no task", async () => {
   expect(params.get("goal")).toBe(GOAL_ID)
   expect(params.get("session")).toBe("orch")
   expect(params.get("tab")).toBe("plan")
+})
+
+it("shows task row activity and requests only flagged sessions for its task badges", async () => {
+  const goal = aGoal({ id: GOAL_ID, status: "active" })
+  const task = aTask({ id: "task", goal_id: goal.id, updated_at: "2026-03-01T10:00:00Z" })
+  const at = "2026-03-01T10:04:00Z"
+  const taskPage = aTaskPage([task], { tasks: [{ ...aTaskRow(task), last_activity_at: at }] })
+  const session = aSession({
+    id: "flagged",
+    task_id: task.id,
+    goal_id: goal.id,
+    attention_reason: "waiting_permission",
+  })
+  const reads: URLSearchParams[] = []
+  daemonFetch.mockImplementation(async (input) => {
+    const url = new URL(input instanceof Request ? input.url : input)
+    if (url.pathname === `/v1/goals/${GOAL_ID}`) return jsonResponse(goal)
+    if (url.pathname === "/v1/tasks") return jsonResponse(taskPage)
+    if (url.pathname === "/v1/sessions") {
+      reads.push(url.searchParams)
+      return jsonResponse(aSessionPage(url.searchParams.has("attention") ? [session] : []))
+    }
+    if (url.pathname === "/v1/attention") {
+      return jsonResponse({
+        complete: true,
+        items: [
+          {
+            id: "permission",
+            occurrence: "one",
+            producer: "agent_request",
+            reason: "unknown",
+            summary: "Permission",
+            required_action: "Open the session",
+            since: at,
+            affected: [{ kind: "session", id: session.id, label: session.id }],
+            target: { kind: "console", session_id: session.id },
+          },
+        ],
+      })
+    }
+    return jsonResponse([])
+  })
+  renderScreen(<GoalPanel host="local" goalId={goal.id} onClose={() => {}} />)
+
+  const badge = await screen.findByText("Waiting for permission")
+  const card = badge.closest("a")
+  expect(card?.querySelector("time")?.getAttribute("datetime")).toBe(at)
+  expect(reads.some((params) => params.get("attention") === "true")).toBe(true)
+  expect(
+    reads.every((params) => params.get("attention") === "true" || params.get("goal") === goal.id),
+  ).toBe(true)
 })
 
 function openGoal(overrides: Partial<GoalDto>) {

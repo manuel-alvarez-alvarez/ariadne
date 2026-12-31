@@ -9170,6 +9170,13 @@
           "label"
         ],
         "properties": {
+          "goal_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The goal of a session subject that works on no task."
+          },
           "id": {
             "type": "string"
           },
@@ -9179,6 +9186,13 @@
           "label": {
             "type": "string",
             "description": "What to call it where there is room for one word more than the id —\na task's title, a session's model."
+          },
+          "task_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The task a session subject works on."
           }
         }
       },
@@ -17924,6 +17938,13 @@
           },
           "id": {
             "type": "string"
+          },
+          "last_activity_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The latest RFC 3339 activity of a session of this task, ended sessions included."
           },
           "operation": {
             "oneOf": [

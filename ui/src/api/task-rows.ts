@@ -59,6 +59,38 @@ export function taskPage(answer: TaskPageDto | TaskDto[]): TaskPageDto {
   }
 }
 
+/** The latest thing that happened to a task: its own change or session activity. */
+export function taskActivity(task: TaskRowDto): string {
+  return latestActivity(task.updated_at, task.last_activity_at) ?? task.updated_at
+}
+
+export function latestActivity(
+  before: string | null | undefined,
+  after: string | null | undefined,
+): string | null | undefined {
+  return after && (!before || Date.parse(after) > Date.parse(before)) ? after : before
+}
+
+/** Advance the activity of a loaded row without changing its place or total. */
+export function patchTaskActivity(
+  list: TaskPages,
+  activity: ReadonlyMap<string, string>,
+): TaskPages {
+  let changed = false
+  const pages = list.pages.map((page) => {
+    let touched = false
+    const tasks = page.tasks.map((row) => {
+      const latest = latestActivity(row.last_activity_at, activity.get(row.id))
+      if (latest === row.last_activity_at) return row
+      touched = true
+      return { ...row, last_activity_at: latest }
+    })
+    changed ||= touched
+    return touched ? { ...page, tasks } : page
+  })
+  return changed ? { ...list, pages } : list
+}
+
 /** The daemon's order of a task list. */
 function newestFirst(a: TaskRowDto, b: TaskRowDto): number {
   return a.id < b.id ? 1 : a.id > b.id ? -1 : 0
@@ -93,7 +125,18 @@ export function patchTaskPages(list: TaskPages, row: TaskRowDto, belongs: boolea
       pages: list.pages.map((page) => ({
         ...page,
         total: belongs ? page.total : page.total - 1,
-        tasks: page.tasks.flatMap((one) => (one.id !== row.id ? [one] : belongs ? [row] : [])),
+        tasks: page.tasks.flatMap((one) =>
+          one.id !== row.id
+            ? [one]
+            : belongs
+              ? [
+                  {
+                    ...row,
+                    last_activity_at: latestActivity(one.last_activity_at, row.last_activity_at),
+                  },
+                ]
+              : [],
+        ),
       })),
     }
   }

@@ -31,7 +31,7 @@ import {
 } from "react"
 import { Link } from "react-router-dom"
 
-import type { GoalDto, Host, HostRow, TaskRowDto } from "@/api"
+import { type GoalDto, type Host, type HostRow, type TaskRowDto, taskActivity } from "@/api"
 import { RefreshWarning } from "@/components/error-state"
 import { HeaderToggle } from "@/components/header-toggle"
 import { HostName } from "@/components/host-label"
@@ -71,7 +71,7 @@ import {
   withoutWorkerCopies,
 } from "@/features/tasks/source-host"
 import { stepTitle, type TrackStep } from "@/features/tasks/steps"
-import { rowNamesHost, TaskRow, taskActivity } from "@/features/tasks/task-row"
+import { rowNamesHost, TaskRow } from "@/features/tasks/task-row"
 import { LEVEL_REM, TreeLines, type TreePlace } from "@/features/tasks/tree-lines"
 import { cn, formatAbsolute, plural } from "@/lib/format"
 import { paths } from "@/routes/paths"
@@ -237,8 +237,7 @@ export function GoalBoard({
       ),
     [allGoals, byGoal, selected],
   )
-  // Which rows — and which goals — are asking for a person, off the sessions
-  // query the attention strip above the board already holds.
+  // Which rows and goals are asking for a person.
   const attentionByHost = useBoardAttention(hosts)
   const attention = (host: Host) => attentionByHost.get(host) ?? NO_BOARD_ATTENTION
   // The hosts whose tasks are not all on screen: failed with no last read, not
@@ -328,7 +327,7 @@ export function GoalBoard({
       return {
         ...row,
         flagged: own.byTask.has(row.task.id),
-        activity: taskActivity(row.task, own.lastActivity.get(row.task.id)),
+        activity: taskActivity(row.task),
       }
     })
 
@@ -600,7 +599,6 @@ function BoardRows({
           task={task}
           steps={steps}
           attention={own.byTask.get(task.id)}
-          lastActivityAt={own.lastActivity.get(task.id)}
           goal={namesGoal ? goal : undefined}
           inset={inset}
           place={place}

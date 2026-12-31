@@ -231,6 +231,8 @@ mod tests {
                     kind,
                     id: id.into(),
                     label: id.into(),
+                    task_id: None,
+                    goal_id: None,
                 })
                 .collect(),
             target: AttentionTarget::Settings {

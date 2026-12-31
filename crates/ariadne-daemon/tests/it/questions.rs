@@ -339,6 +339,10 @@ async fn an_open_question_is_one_attention_item_until_it_closes() {
     assert_eq!(items.len(), 1, "{:?}", list.items);
     assert_eq!(items[0].id, format!("question:{}", question.id));
     assert_eq!(
+        serde_json::to_value(&items[0].affected[0]).unwrap()["task_id"],
+        cast.task.id
+    );
+    assert_eq!(
         serde_json::to_value(&items[0].target).unwrap(),
         json!({"kind": "console", "session_id": session.id})
     );

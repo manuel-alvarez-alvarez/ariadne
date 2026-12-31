@@ -39,6 +39,7 @@ interface TaskFilters extends PageFilters {
 }
 
 interface SessionFilters extends PageFilters {
+  attention?: boolean
   goal?: string
   task?: string
   status?: SessionStatus
@@ -132,6 +133,8 @@ export const qk = {
     list: (host: Host, filters?: TaskFilters) => [host, "tasks", "list", filters ?? {}] as const,
     details: (host: Host) => [host, "tasks", "detail"] as const,
     detail: (host: Host, id: string) => [host, "tasks", "detail", id] as const,
+    /** Latest activity relayed for a far task whose sessions are stored on its worker. */
+    farActivity: (host: Host, id: string) => [host, "tasks", "detail", id, "farActivity"] as const,
     transitions: (host: Host, id: string) => [host, "tasks", "detail", id, "transitions"] as const,
     /** The branch diff: whole, or narrowed to one `path` (`?path=`). */
     diff: (host: Host, id: string, path?: string) =>
