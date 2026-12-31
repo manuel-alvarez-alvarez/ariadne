@@ -184,11 +184,10 @@ async fn an_idle_worker_restarts_with_an_open_event_stream() {
     )
     .unwrap();
     let daemon = Daemon(
-        crate::common::daemon::command(env!("CARGO_BIN_EXE_ariadned"))
+        crate::common::daemon::command(env!("CARGO_BIN_EXE_ariadned"), dir.path())
             .arg("--home")
             .arg(&home)
             .env("PATH", "/usr/bin:/bin")
-            .env("HOME", dir.path())
             .env_remove("RUST_LOG")
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
@@ -377,11 +376,10 @@ async fn a_failed_process_replacement_keeps_the_worker_available_and_can_retry()
     let binary = dir.path().join("ariadned");
     std::fs::copy(env!("CARGO_BIN_EXE_ariadned"), &binary).unwrap();
     let _daemon = Daemon(
-        crate::common::daemon::command(&binary)
+        crate::common::daemon::command(&binary, dir.path())
             .arg("--home")
             .arg(&home)
             .env("PATH", "/usr/bin:/bin")
-            .env("HOME", dir.path())
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
             .spawn()
@@ -614,11 +612,10 @@ async fn installing_a_missing_command_makes_the_next_push_accept_the_agent() {
     let log = std::fs::File::create(&log_path).unwrap();
     let paths = std::env::join_paths([bin.clone(), "/usr/bin".into(), "/bin".into()]).unwrap();
     let _daemon = Daemon(
-        crate::common::daemon::command(env!("CARGO_BIN_EXE_ariadned"))
+        crate::common::daemon::command(env!("CARGO_BIN_EXE_ariadned"), dir.path())
             .arg("--home")
             .arg(&home)
             .env("PATH", paths)
-            .env("HOME", dir.path())
             .env("RUST_LOG", "warn")
             .stdout(log)
             .stderr(std::process::Stdio::null())
@@ -678,11 +675,10 @@ async fn scoped_npx_package_arguments_remain_portable() {
     ])
     .unwrap();
     let _daemon = Daemon(
-        crate::common::daemon::command(env!("CARGO_BIN_EXE_ariadned"))
+        crate::common::daemon::command(env!("CARGO_BIN_EXE_ariadned"), dir.path())
             .arg("--home")
             .arg(&home)
             .env("PATH", paths)
-            .env("HOME", dir.path())
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
             .spawn()

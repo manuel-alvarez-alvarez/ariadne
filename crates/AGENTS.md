@@ -109,7 +109,10 @@ to avoid rebuilding `common` and relinking the daemon for every file.
 
 A test starts an `ariadned` daemon through `tests/it/common/daemon.rs`:
 `Daemon::spawn`, or `daemon::command` for a command of its own. Both set
-`ARIADNE_PRICE_FETCH=off`. Only the test of the price fetch uses
+`ARIADNE_PRICE_FETCH=off` and give the daemon a temporary `HOME`, so it
+touches no skill of the user who runs the tests ([spec
+017](../specs/017-skills-and-staffed-agents.md), rule 15). Only the test of
+the price fetch uses
 `Daemon::spawn_fetching`, with a proxy of its own, so no request leaves the
 machine ([spec 045](../specs/045-model-prices.md), rule 15). A `relay` or
 `--help` run starts no daemon and needs neither.
