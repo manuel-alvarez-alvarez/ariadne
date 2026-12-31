@@ -29,11 +29,16 @@ Known gaps:
 - The tests of `npm test` run in jsdom and measure no layout. These rules are
   out of this gap, because `npm run test:browser` proves them with real layout
   in Chromium and WebKit:
-  - the scroll rules, from "Trajectory stream of the turn console" to "Guards of
-    a permission answer", from "One writer of the transcript scroll offset" to
-    "Open step detail at the end of its step", "Text that Find searches", and
-    from "First open of a console" to "Scroll offset before the held block is
-    drawn"
+  - the scroll rules, whose main requirements are "Trajectory stream of the turn
+    console", "Order of the regions of the turn console", "One scroll box of the
+    turn console", "Tabs of the transcript region", "Live request of the turn
+    console", "Lane of a request", "Guards of a permission answer", "Pages of
+    older turns", "One writer of the transcript scroll offset", "Scroll up that
+    stops the follow", "Causes that stop the follow", "Causes that resume the
+    follow", "Held block at the top edge", "Send of a prompt moves the view to
+    the end", "Head of a block that opens or closes", "Jump to latest",
+    "Selection of transcript text", "Open step detail at the end of its step",
+    "Text that Find searches" and "First open of a console"
   - the layout parts of "Two key zones of the console", "Cursor of the
     transcript", "Clear top of the transcript", "Previous and next prompt" and
     "Edit in two columns on a wide pane"
@@ -3356,8 +3361,8 @@ task.
 ### Requirement: Shared header of the panels
 The goal, task and session panels, and the session drill-downs in the goal panel
 and in the task panel, SHALL share one header component. It has an optional
-breadcrumb row, the title row and a dense meta row, in this order. The title row has the
-title first, and then its controls (see "Title row of a panel").
+breadcrumb row, the title row and a dense meta row, in this order. The title row
+has the title first, and then its controls (see "Title row of a panel").
 
 #### Scenario: A task under a goal
 - **WHEN** the user opens a task from the panel of its goal
@@ -3559,8 +3564,63 @@ a stepped task is a separate section (see "Workflow section of the task panel").
 ### Requirement: Console of every session
 Every session SHALL be shown in its console, which draws the session from the
 trajectory of the daemon ([[trajectory]]) as turns. What a turn shows has its
-own requirements (see "Order of the regions of the turn console" to "Colours of
-the console").
+own requirements. The first one of each group is in this list:
+
+```
+"Trajectory stream of the turn console"
+"Order of the regions of the turn console"
+"One scroll box of the turn console"
+"Tabs of the transcript region"
+"Live request of the turn console"
+"Lane of a request"
+"Guards of a permission answer"
+"Key of each transcript item"
+"Form of a turn in the turn console"
+"Markdown of a message in the turn console"
+"Run handle of the turn console"
+"Closed run in the turn console"
+"Missing message or question of a turn"
+"Pending permission in the transcript"
+"Open question that always shows"
+"Question in the order of its turn"
+"Composer of the turn console"
+"Pages of older turns"
+"Reconnection of the trajectory stream"
+"One writer of the transcript scroll offset"
+"Scroll up that stops the follow"
+"Causes that stop the follow"
+"Causes that resume the follow"
+"Held block at the top edge"
+"Send of a prompt moves the view to the end"
+"Head of a block that opens or closes"
+"Jump to latest"
+"Selection of transcript text"
+"Open step detail at the end of its step"
+"Colours of the console"
+"Mount points of the console header and the status rows"
+"Plan line above the input"
+"Status rows under the input"
+"Warning note in its turn"
+"Count of the notices that a turn leaves out"
+"Mark of an answered permission"
+"Subtitle of the console"
+"Text that Find searches"
+"Kept view state of a session console"
+"First open of a console"
+"Place of the subagent strip"
+"Step row as a disclosure"
+"Detail of a tool call by its type"
+"Raw control before the content"
+"Raw as a toggle"
+"Image block"
+"New detail of an open tool call"
+"Summary row of a subagent"
+"No full view of a step"
+"No drawer of a step"
+"Scroll of the Console tab"
+"Long line of an activity payload"
+"Escape in a subagent tab"
+```
 
 #### Scenario: A session with one turn
 - **GIVEN** a session whose trajectory has one turn
@@ -3616,7 +3676,8 @@ The daemon SHALL fold the events of a session, and the console folds none.
 - **THEN** it shows the one step that the daemon made of them
 
 ### Requirement: Markdown of a typed prompt
-The prompt of a person SHALL be Markdown, drawn as a message is.
+The prompt of a person SHALL be Markdown, drawn by the same renderer as a
+message.
 
 #### Scenario: A prompt with a heading
 - **WHEN** a person sends a prompt with the line `# Plan`
@@ -5432,7 +5493,8 @@ app.
   the dark theme
 
 ### Requirement: Colour scheme of code and task diffs
-The code of the console and the task diff viewer SHALL share one colour scheme.
+The code of the console and the task diff viewer SHALL share one highlighter, so
+they share one colour scheme.
 
 #### Scenario: One line in two places
 - **GIVEN** a line of code in a console block and in the task diff viewer
@@ -6638,7 +6700,8 @@ for a model that only a remote host offers.
 
 ### Requirement: Answer of a model write in the lists
 The app SHALL write each answer of a model write into the cached model list of
-every host that it read, so that a control does not flicker back.
+every host that it read, so that a control does not flicker back. A rank, Turn
+on and Turn off use the same query key of the model list.
 
 #### Scenario: A rank for a model of another host
 - **GIVEN** a model that only `box` offers, with no rank
@@ -8847,9 +8910,10 @@ The goal line of a folded goal SHALL keep the attention badge.
 - **THEN** its goal line has the badge "Waiting for permission"
 
 ### Requirement: Content of an attention block
-An attention block of the board SHALL be the same row that the attention popover
-and the attention drawer show: the reason, the summary, the required action, the
-age, the affected links, the target link and Dismiss.
+An attention block of the board SHALL be the row of the attention drawer, one
+component that the board shares with the popover and the drawer: the reason, the
+summary, the required action, the age, the affected links, the target link and
+Dismiss.
 
 #### Scenario: An item with two sessions
 - **GIVEN** an attention item about two sessions, with the console as its target
@@ -9138,7 +9202,7 @@ narrow card where they do not.
 
 ### Requirement: Token figure of a task card
 The token figure of a task card SHALL be `↑input share ↓output`, including zero,
-in the same form as on a goal line and at every width.
+drawn by the same token figure component as on a goal line, at every width.
 
 #### Scenario: A task with no spend
 - **GIVEN** a task with zero input tokens and zero output tokens
@@ -9818,8 +9882,8 @@ The app SHALL read the task of the task chip of the Sessions screen from
 
 ### Requirement: Transition reason as Markdown
 The History tab of the task panel SHALL draw the reason of each transition as
-Markdown, as the app draws descriptions. A reason that an agent wrote with
-lists, code or links thus reads as it does in each other place.
+Markdown, through the same renderer as descriptions. A reason that an agent
+wrote with lists, code or links thus reads as it does in each other place.
 
 #### Scenario: A reason with a list, code and a link
 - **GIVEN** a transition whose reason has a list with the items
@@ -11905,7 +11969,8 @@ page that its id belongs to, except a list that is in a read or marked stale
 
 ### Requirement: Task that left the filter of a list
 `task_updated` SHALL take the task out of each cached task list whose filter it
-left.
+left, except a list that is in a read or marked stale (see "Task list in a read
+or marked stale").
 
 #### Scenario: A task that starts
 - **GIVEN** a cached list of the `ready` tasks with the task `01B`
@@ -11932,10 +11997,12 @@ is left, because the page of the task brings it.
 - **THEN** the loaded pages do not change
 
 ### Requirement: No read for a task event
-`task_updated` SHALL read no task list to write its row.
+`task_updated` SHALL read no task list to write its row or to take it out,
+except a list that is in a read or marked stale (see "Task list in a read or
+marked stale").
 
 #### Scenario: A task with a new title
-- **GIVEN** three cached task lists on the screen
+- **GIVEN** three cached task lists on the screen, none in a read or marked stale
 - **WHEN** a `task_updated` gives a task the title `Renamed`
 - **THEN** each list shows `Renamed`
 - **AND** the app sends no `GET /v1/tasks`
@@ -11965,7 +12032,8 @@ the task back in the `live` lists.
 
 ### Requirement: Task list in a read or marked stale
 A task event SHALL cause a new read of a task list that is in a read, or that is
-marked stale, in place of the change to its rows.
+marked stale, in place of each change to its rows: the event adds no row,
+changes none and takes none out.
 
 #### Scenario: A stale list that no screen shows
 - **GIVEN** a cached task list that is marked stale after a gap in the stream
@@ -11976,6 +12044,12 @@ marked stale, in place of the change to its rows.
 - **GIVEN** a cached task list in a read that no screen waits for
 - **WHEN** a `task_updated` arrives and the read ends with the older row
 - **THEN** the list stays marked, so the older row does not stay
+
+#### Scenario: A task that leaves a stale list
+- **GIVEN** a cached list of the `ready` tasks with the task `01B`, marked stale
+- **WHEN** a `task_updated` gives `01B` the status `in_progress`
+- **THEN** the event does not take the row out, and the app reads the list again
+  at its next use
 
 ### Requirement: Task list read that a screen waits for
 A task event SHALL NOT cancel a read of a task list that a screen waits for. The
@@ -16344,8 +16418,8 @@ the steps, the segments and the shown steps of the lane ([[trajectory]]).
   the subagent
 
 ### Requirement: Lane of a subagent tab
-A subagent tab SHALL read and draw the lane of its subagent, and each turn of
-the tab takes that lane.
+A subagent tab SHALL read the lane of its subagent and draw it with the same
+turn renderer as the main transcript. Each turn of the tab takes that lane.
 
 #### Scenario: Two subagents of one turn
 - **GIVEN** a turn that started two subagents
@@ -18972,8 +19046,8 @@ a later version replaces its text or a `plan_removed` removes it.
 - **THEN** no plan shows above the input
 
 ### Requirement: Text of an open markdown plan
-A click on the line of a `markdown` plan SHALL open it to its text, rendered as
-a message is.
+A click on the line of a `markdown` plan SHALL open it to its text, drawn by the
+same Markdown renderer as a message.
 
 #### Scenario: A click on the line
 - **GIVEN** a closed `markdown` plan with a heading and the paragraph
@@ -19003,6 +19077,12 @@ characters.
 - **WHEN** the user opens a `markdown` plan with a long paragraph
 - **THEN** the paragraph is in the prose font, and wraps at 100 characters at
   most
+
+#### Scenario: The computed font of a long plan in a real browser
+- **GIVEN** a console in a real browser, with a `markdown` plan of a heading and
+  twenty paragraphs
+- **WHEN** the user opens the plan
+- **THEN** the computed font of its first paragraph is not a monospace font
 
 ### Requirement: Status rows under the input
 Two status rows SHALL show under the input, with the facts of
