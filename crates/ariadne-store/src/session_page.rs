@@ -354,6 +354,9 @@ mod tests {
                         "Z ",
                         " Z",
                         "UTC",
+                        "Z\0",
+                        "Z\0 and more",
+                        "\0Z",
                     ] {
                         texts.push(format!("{date}{time}{fraction}{zone}"));
                     }
@@ -406,7 +409,7 @@ mod tests {
     /// [`Path::starts_with`] puts it in, and in no other.
     #[tokio::test]
     async fn a_directory_holds_the_paths_that_start_with_its_parts() {
-        let parts = ["/", ".", "a", "a.", "..", "/a"];
+        let parts = ["/", ".", "a", "a.", "..", "/a", "\0"];
         let mut paths = vec![String::new()];
         let mut last = paths.clone();
         for _ in 0..5 {

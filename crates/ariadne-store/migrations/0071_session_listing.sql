@@ -22,11 +22,14 @@ ALTER TABLE agent_sessions ADD COLUMN activity_fraction TEXT
 -- of one moment: the UTC minutes from a base that keeps each year positive,
 -- the seconds, and the fraction to the nanosecond with no zeros at its end.
 -- The seconds stand apart because a leap second is 60. A text that is no
--- RFC 3339 time is the empty key, which sorts as the oldest. The daemon writes
--- the same key for a bound and a cursor (`session_page::activity_key`).
+-- RFC 3339 time is the empty key, which sorts as the oldest. The functions here
+-- read a text up to its first NUL, so a text that holds one is refused first.
+-- The daemon writes the same key for a bound and a cursor
+-- (`session_page::activity_key`).
 ALTER TABLE agent_sessions ADD COLUMN activity_key TEXT NOT NULL
     GENERATED ALWAYS AS (
-        CASE WHEN activity_at GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9][Tt ][0-9][0-9]:[0-9][0-9]:[0-9][0-9]*'
+        CASE WHEN instr(activity_at, char(0)) = 0
+              AND activity_at GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9][Tt ][0-9][0-9]:[0-9][0-9]:[0-9][0-9]*'
               AND COALESCE(date(substr(activity_at, 1, 10), '+0 days'), '')
                   = substr(activity_at, 1, 10)
               AND substr(activity_at, 12, 2) <= '23'
@@ -50,11 +53,13 @@ ALTER TABLE agent_sessions ADD COLUMN activity_key TEXT NOT NULL
     ) VIRTUAL;
 
 -- The registry agent of the model: what stands before its first colon, or the
--- whole of it where it has none.
+-- whole of it where it has none. Cut as bytes, which a NUL does not end.
 ALTER TABLE agent_sessions ADD COLUMN agent_key TEXT NOT NULL
     GENERATED ALWAYS AS (
         CASE instr(model, ':') WHEN 0 THEN model
-                               ELSE substr(model, 1, instr(model, ':') - 1) END
+                               ELSE CAST(substr(CAST(model AS BLOB), 1,
+                                                instr(CAST(model AS BLOB), x'3a') - 1)
+                                         AS TEXT) END
     ) VIRTUAL;
 
 -- The order of the listing: of every session, of the live ones (the default

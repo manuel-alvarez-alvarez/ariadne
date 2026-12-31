@@ -463,6 +463,7 @@ async fn every_form_of_a_time_places_its_row_by_its_moment() {
         ("bad-fraction", "2026-03-01T00:00:00.Z"),
         ("bad-hour", "2026-03-01T24:00:00Z"),
         ("bad-second", "2026-03-01T00:00:61Z"),
+        ("bad-tail", "2026-03-01T00:00:00Z\0 and more"),
         ("bad-zone", "2026-03-01T00:00:00+24:00"),
     ];
     for (id, at) in ordered {
@@ -824,6 +825,7 @@ async fn the_agent_is_what_the_model_names_before_its_first_colon() {
         ("b", "one:x:y"),
         ("c", "one"),
         ("d", "one-more:x"),
+        ("e", "one\0:x"),
     ] {
         raw_session(&h, &goal, id, None, "2026-01-01T00:00:00Z").await;
         sqlx::query("UPDATE agent_sessions SET model = ? WHERE id = ?")
@@ -834,7 +836,10 @@ async fn the_agent_is_what_the_model_names_before_its_first_colon() {
             .unwrap();
     }
 
-    assert_eq!(walk(&h, "all=true&limit=1").await.0, ["b", "c", "d", "a"]);
+    assert_eq!(
+        walk(&h, "all=true&limit=1").await.0,
+        ["b", "c", "e", "d", "a"]
+    );
     assert_eq!(
         listing_ids(&h, "all=true&agent=one".into()).await,
         ["b", "c"]

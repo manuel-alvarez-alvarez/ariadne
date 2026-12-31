@@ -13,6 +13,11 @@ for any mix of filters, so a count visits an index entry of each row that it
 counts. It loads none of them. The default page counts live sessions alone, from
 one index: about 5 ms for 100,000 of them.
 
+Nor an index for each mix of filters. `agent`, `seat`, `dir`, `attention` and `q`
+are checked along the index of the order, so a page that few sessions match
+visits the entries between them. It loads only the sessions that match. Each
+more index would cost every write of the activity.
+
 ## Decisions
 
 - **Virtual generated columns for the activity and the agent.** The text of a time
