@@ -176,7 +176,14 @@ export function buildPaletteEntries({
         label: of ? `${seat} · ${of}` : seat,
         detail: shortId(session.id),
         host: session.host,
-        keywords: [session.id, session.status, session.model, ...hostWords(session.host)],
+        // Its title, which the daemon matches and the row can leave out.
+        keywords: [
+          session.id,
+          session.status,
+          session.model,
+          session.title ?? "",
+          ...hostWords(session.host),
+        ],
         target: {
           kind: "session",
           host: session.host,

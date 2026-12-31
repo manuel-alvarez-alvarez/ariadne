@@ -14,7 +14,7 @@ import {
   sessionOrder,
   useHostPages,
 } from "@/api"
-import { sessionPagesQueryOptions } from "@/features/sessions/queries"
+import { SESSION_PAGE, sessionPagesQueryOptions } from "@/features/sessions/queries"
 import { useReachableHosts } from "@/hooks/use-host-filter"
 
 /** How long the text has to rest before the daemons are asked for it. */
@@ -51,21 +51,26 @@ export function usePaletteSessions(query: string): {
     sessionPagesQueryOptions(host, { q }),
   )
 
+  const isCurrent = q === query
+
   const sessions = useMemo(
     () =>
       names.flatMap((host) => {
         const rows = new Map<string, SessionRowDto>()
-        const answers = [matches[asked.indexOf(host)], newest[names.indexOf(host)]]
-        for (const page of answers.flatMap((answer) => answer?.data?.pages ?? [])) {
-          for (const session of page.sessions) rows.set(session.id, session)
+        // The matches of an earlier text are not matches of this one.
+        const match = isCurrent ? matches[asked.indexOf(host)] : undefined
+        for (const answer of [match, newest[names.indexOf(host)]]) {
+          // The Sessions screen shares these lists, and may have read further.
+          const page = answer?.data?.pages[0]?.sessions.slice(0, SESSION_PAGE) ?? []
+          for (const session of page) rows.set(session.id, session)
         }
         return [...rows.values()]
           .sort((a, b) => compareSessions(sessionOrder(a), sessionOrder(b)))
           .map((session) => ({ ...session, host }))
       }),
-    [names, newest, asked, matches],
+    [names, newest, asked, matches, isCurrent],
   )
 
   const isPending = [...newest, ...matches].some((result) => result.isPending)
-  return { sessions, isSearching: query !== q || isPending }
+  return { sessions, isSearching: !isCurrent || isPending }
 }

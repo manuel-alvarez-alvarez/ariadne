@@ -140,8 +140,8 @@ async function everyAriadneSession(
 
 const everySession = () => true
 
-/** How many sessions the screen reads at a time. */
-const SCREEN_PAGE = 50
+/** How many sessions the screen and the palette read at a time. */
+export const SESSION_PAGE = 50
 
 /**
  * How many pages in a row the screen reads on its own when they add no row. The
@@ -176,7 +176,7 @@ export function sessionPagesQueryOptions(host: Host, filters: SessionPageFilters
               all: live ? undefined : true,
               since: since ?? (live && !until ? EPOCH : undefined),
               until,
-              limit: SCREEN_PAGE,
+              limit: SESSION_PAGE,
               cursor: pageParam ?? undefined,
             },
           },
