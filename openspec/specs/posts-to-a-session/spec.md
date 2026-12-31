@@ -31,9 +31,19 @@ Known gaps:
 
 ## Requirements
 
+### Requirement: Post
+A **post** SHALL be text for the live session of one recipient.
+
+#### Scenario: A post
+- **WHEN** a sender posts
+- **THEN** the text is for the live session of that recipient alone
+
+#### Scenario: The orchestrator
+- **WHEN** the orchestrator sends a post and receives one
+- **THEN** both posts arrive
+
 ### Requirement: Post as a queued prompt
-A **post** SHALL be text for the live session of one recipient. The daemon
-queues it as a prompt in that session.
+The daemon SHALL queue a post as a prompt in the session of its recipient.
 
 #### Scenario: A post to a live session
 - **WHEN** a sender posts to a live session
@@ -55,12 +65,14 @@ The MCP tool of a post SHALL be `post_to_session` ([[mcp-tool-surface]]).
 - **THEN** the post tool is `post_to_session`
 
 ### Requirement: Seats that list the post tool
-The orchestrator seat and the agent seat SHALL list `post_to_session`. The
-reviewer and keeper seats do not.
+The orchestrator seat and the agent seat SHALL list `post_to_session`.
 
 #### Scenario: An agent seat
 - **WHEN** an agent seat lists its tools
 - **THEN** it has `post_to_session`
+
+### Requirement: Seats without the post tool
+The reviewer and keeper seats SHALL NOT list `post_to_session`.
 
 #### Scenario: A reviewer seat
 - **WHEN** a reviewer or keeper seat lists its tools
@@ -138,9 +150,17 @@ A post SHALL never answer a pending permission or a pending question of the
 recipient.
 
 #### Scenario: A pending permission
-- **WHEN** the recipient waits for a permission
+- **GIVEN** the recipient waits for a permission
+- **WHEN** a post arrives
 - **THEN** the permission stays pending and the post waits behind the blocked
   turn
+- **AND** the post arrives after the console answer
+
+#### Scenario: A pending question
+- **GIVEN** the recipient waits for the answer to its own question
+- **WHEN** a post arrives
+- **THEN** the question stays open
+- **AND** the post arrives once, after the answer
 
 ### Requirement: Post and the attention of the recipient
 A post SHALL NOT clear the attention of the recipient.
@@ -186,17 +206,30 @@ A refusal for a wrong address SHALL name each address that works: the
 orchestrator and the current column, each only while its session is live. It
 says so where none works, and never names an address that cannot receive.
 
-#### Scenario: A live column
-- **WHEN** the current column has no live orchestrator beside it
-- **THEN** the refusal names the column alone
+#### Scenario: A column with no live session
+- **WHEN** a post goes to a column with no live session while the orchestrator
+  has one
+- **THEN** the refusal names `orchestrator` as the address that works
+
+#### Scenario: An orchestrator with no live session
+- **WHEN** a post goes to an orchestrator with no live session while the current
+  column has one
+- **THEN** the refusal names that column as the address that works
 
 #### Scenario: No address
 - **WHEN** no address works
 - **THEN** the refusal says so
 
+### Requirement: Refusal as a bad request
+Each refusal of a wrong address SHALL be a bad request.
+
+#### Scenario: A refused post
+- **WHEN** the daemon refuses a wrong address
+- **THEN** the answer is a bad request
+
 ### Requirement: Refusal as bad parameters
-Each refusal of a wrong address SHALL be a bad request, and the tool returns it
-as bad parameters with the sentence of the daemon ([[mcp-tool-surface#7]]).
+The tool SHALL return a refusal of a wrong address as bad parameters with the
+sentence of the daemon ([[mcp-tool-surface#7]]).
 
 #### Scenario: A refused post
 - **WHEN** the daemon refuses a wrong address
@@ -243,9 +276,9 @@ say so.
 - **THEN** the source refuses the post with its reason
 
 ### Requirement: Rules of a post on the worker
-The worker SHALL apply "Post as a queued prompt" through "No stored message of a
-post" to that post, and "Sender in the prompt" through "Refusal as bad
-parameters", with the source orchestrator as the sender.
+The worker SHALL apply "Post" through "No stored message of a post" to that
+post, and "Sender in the prompt" through "Refusal as bad parameters", with the
+source orchestrator as the sender.
 
 #### Scenario: A refused column
 - **WHEN** the column is not current, not staffed or not live
@@ -347,14 +380,16 @@ post notice" tells the sender.
 - **WHEN** the source goal has no live orchestrator session
 - **THEN** the frame is dropped
 
-### Requirement: Posts of a legacy mirror task
-A legacy mirror task SHALL refuse each post in the two directions: the source
-refuses a post to it, and its host refuses a post of its agent to
-`orchestrator`.
+### Requirement: Post to a legacy mirror task
+The source SHALL refuse a post to a legacy mirror task.
 
 #### Scenario: To the mirror
 - **WHEN** a post goes to a legacy mirror task
 - **THEN** the source refuses it
+
+### Requirement: Post from a legacy mirror task
+The host of a legacy mirror task SHALL refuse a post of its agent to
+`orchestrator`.
 
 #### Scenario: From the mirror
 - **WHEN** its agent posts to `orchestrator`
@@ -448,10 +483,13 @@ permission request that waits for an answer.
 #### Scenario: A held question
 - **WHEN** the recipient is held by its own question
 - **THEN** `waits_on` is `question`
+- **AND** the sender is told not to post it again
+- **AND** the post arrives once, after the answer
 
 #### Scenario: A held permission
 - **WHEN** a permission request waits
 - **THEN** `waits_on` is `permission`
+- **AND** the post arrives after the answer to the permission
 
 ### Requirement: note of a receipt
 `note` SHALL say the same in one sentence, and for a post that waits it tells

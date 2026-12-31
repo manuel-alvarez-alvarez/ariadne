@@ -29,13 +29,13 @@ Known gaps:
 
 ## Requirements
 
-### Requirement: Fields of a gateway row
-A gateway SHALL be a row of `ai_gateways`: `name` (the key), `base_url`,
-`api_key` (or none), `coding_models`, `created_at` and `updated_at`.
+### Requirement: Fields of a gateway record
+A gateway SHALL be a stored record: `name` (the key), `base_url`, `api_key` (or
+none), `coding_models`, `created_at` and `updated_at`.
 
 #### Scenario: A stored gateway
 - **WHEN** the daemon opens its database again
-- **THEN** the gateway row is still there
+- **THEN** the gateway record is still there
 
 ### Requirement: List of the gateways
 `GET /v1/ai-gateways` SHALL list the gateways by name.
@@ -52,7 +52,14 @@ A gateway SHALL be a row of `ai_gateways`: `name` (the key), `base_url`,
 - **THEN** the answer is that gateway
 
 ### Requirement: Create of a gateway
-`POST /v1/ai-gateways` SHALL create one gateway and answer `201`.
+`POST /v1/ai-gateways` SHALL create one gateway.
+
+#### Scenario: A new gateway
+- **WHEN** a client posts it
+- **THEN** the gateway is created
+
+### Requirement: Answer of a create
+A create of a gateway SHALL answer `201`.
 
 #### Scenario: A new gateway
 - **WHEN** a client posts it
@@ -67,15 +74,27 @@ A create with a name that exists SHALL be a `409`.
 
 ### Requirement: Replace of a gateway
 `PUT /v1/ai-gateways/{name}` SHALL write the address and the key, and add the
-row where no gateway has the name. It answers `200` in both cases.
+row where no gateway has the name.
 
 #### Scenario: A change
 - **WHEN** a client puts a gateway that exists
-- **THEN** the address and the key are written and the answer is `200`
+- **THEN** the address and the key are written
 
 #### Scenario: A new name
 - **WHEN** a client puts a name that no gateway has
-- **THEN** the row is added and the answer is `200`
+- **THEN** the row is added
+
+### Requirement: Answer of a replace
+A `PUT` of a gateway SHALL answer `200`, for a gateway that exists and for a new
+one.
+
+#### Scenario: A change
+- **WHEN** a client puts a gateway that exists
+- **THEN** the answer is `200`
+
+#### Scenario: A new name
+- **WHEN** a client puts a name that no gateway has
+- **THEN** the answer is `200`
 
 ### Requirement: Coding models through a replace
 A `PUT` of a gateway SHALL keep its coding models (see "Coding models of a
@@ -143,6 +162,10 @@ Every create, update and delete SHALL publish `ai_gateway_updated` or
 #### Scenario: A change
 - **WHEN** a gateway is created, updated or deleted
 - **THEN** the event carries the gateway, without its key
+
+#### Scenario: A frame on the CLI
+- **WHEN** the CLI prints an AI gateway event
+- **THEN** it names the gateway
 
 ### Requirement: Gateways in OpenAPI
 The OpenAPI document SHALL carry the routes, the DTOs and both event kinds.
@@ -274,7 +297,7 @@ A redirect of a model read SHALL be a refusal: the daemon does not follow it.
 - **THEN** the answer is `502` and the redirect is not followed
 
 ### Requirement: Time limit of a model read
-The model read SHALL end after `Timeouts::ai_gateway_models`, 3 seconds.
+The model read SHALL end after 3 seconds.
 
 #### Scenario: A hanging gateway
 - **WHEN** the gateway hangs
@@ -345,21 +368,35 @@ push is stated in [[hosts#Sync: 145]].
 - **WHEN** the user runs `ai-gateway add` with `--host`
 - **THEN** the CLI refuses
 
-### Requirement: Desktop on ai_gateway_updated
-`ai_gateway_updated` SHALL patch the gateway in the desktop app, and read the
-gateway lists, its models and the model catalog again.
+### Requirement: Desktop patch of an updated gateway
+`ai_gateway_updated` SHALL patch the gateway in the desktop app.
 
 #### Scenario: An update
 - **WHEN** the event arrives
-- **THEN** the gateway is patched and its models are read again
+- **THEN** the gateway is patched
 
-### Requirement: Desktop on ai_gateway_deleted
-`ai_gateway_deleted` SHALL drop the gateway and its models, and read the gateway
-lists and the catalog again.
+### Requirement: Desktop reads after an updated gateway
+`ai_gateway_updated` SHALL read the gateway lists, the models of the gateway and
+the model catalog again in the desktop app.
+
+#### Scenario: An update
+- **WHEN** the event arrives
+- **THEN** its models are read again
+
+### Requirement: Desktop drop of a deleted gateway
+`ai_gateway_deleted` SHALL drop the gateway and its models in the desktop app.
 
 #### Scenario: A delete
 - **WHEN** the event arrives
 - **THEN** the gateway and its models are dropped
+
+### Requirement: Desktop reads after a deleted gateway
+`ai_gateway_deleted` SHALL read the gateway lists and the model catalog again in
+the desktop app.
+
+#### Scenario: A delete
+- **WHEN** the event arrives
+- **THEN** the lists and the catalog are read again
 
 ### Requirement: Catalog read after a gateway write
 A write of the coding models and a removal SHALL read the catalog again too.
@@ -381,6 +418,14 @@ The page SHALL add, edit and remove the gateways.
 #### Scenario: A removal
 - **WHEN** the user removes a gateway after a confirmation
 - **THEN** it is removed
+
+#### Scenario: A created gateway
+- **WHEN** the user adds a gateway
+- **THEN** it is cached and the list is read again
+
+#### Scenario: A replaced gateway
+- **WHEN** the user replaces a gateway with no key in the request
+- **THEN** its models are read again
 
 ### Requirement: No key on the page
 The AI Gateways page SHALL never show a key.
@@ -444,14 +489,21 @@ header, and inside no other table.
 - **WHEN** the page shows a gateway
 - **THEN** its table follows the header
 
-### Requirement: Section of a silent gateway
+### Requirement: Count of a silent gateway
 Where a gateway does not answer (see "Unreachable gateway"), **Models** SHALL
-read **Not answering** in place of the count. The section shows the reason, with
-a Retry.
+read **Not answering** in place of the count.
 
 #### Scenario: A silent gateway
 - **WHEN** the gateway does not answer
-- **THEN** the section says **Not answering**, the reason and a Retry
+- **THEN** **Models** reads **Not answering**
+
+### Requirement: Reason of a silent gateway
+The section of a gateway that does not answer SHALL show the reason, with a
+Retry.
+
+#### Scenario: A silent gateway
+- **WHEN** the gateway does not answer
+- **THEN** the section says the reason and has a Retry
 
 ### Requirement: Section of a failed model read
 Where the read of the models fails for another reason, **Models** SHALL read
@@ -461,13 +513,33 @@ Where the read of the models fails for another reason, **Models** SHALL read
 - **WHEN** the daemon, not the gateway, fails
 - **THEN** **Models** reads **Not loaded**
 
+### Requirement: Open section at the start
+A section SHALL start open.
+
+#### Scenario: A first view
+- **WHEN** the page shows a gateway
+- **THEN** its section is open
+
 ### Requirement: Folding of a section
-A section SHALL start open. The chevron in its header folds and opens it, and
-`aria-expanded` gives its state. A folded section keeps its header.
+The chevron in the header of a section SHALL fold and open it.
 
 #### Scenario: A fold
 - **WHEN** the user presses the chevron
-- **THEN** the section folds, keeps its header, and `aria-expanded` is false
+- **THEN** the section folds
+
+### Requirement: State of a section chevron
+`aria-expanded` of the chevron SHALL give the state of its section.
+
+#### Scenario: A folded section
+- **WHEN** the user folds a section
+- **THEN** `aria-expanded` is false
+
+### Requirement: Header of a folded section
+A folded section SHALL keep its header.
+
+#### Scenario: A folded section
+- **WHEN** the user folds a section
+- **THEN** its header stays
 
 ### Requirement: Model read on each opening
 Each opening of a section SHALL read the models again.
@@ -546,16 +618,26 @@ whole page.
 - **WHEN** the screen is 33.9rem wide
 - **THEN** long names, URLs and reasons wrap
 
+#### Scenario: The reason and its Retry
+- **WHEN** a long reason shows on the narrowest screen
+- **THEN** it stays clear of its Retry
+
 ### Requirement: Long default model ID
-A pill SHALL cut a long default model ID short, and its hint holds it whole.
+A pill SHALL cut a long default model ID short.
 
 #### Scenario: A long ID
 - **WHEN** the default model ID is long
-- **THEN** the pill cuts it and the hint holds it
+- **THEN** the pill cuts it
+
+### Requirement: Hint of a cut model ID
+The hint of a pill that cuts a default model ID SHALL hold the ID whole.
+
+#### Scenario: A long ID
+- **WHEN** the default model ID is long
+- **THEN** the hint holds it whole
 
 ### Requirement: No sideways scroll of the page
-At 33.9rem, the table SHALL fold (see "Folded models table"). The page never
-scrolls sideways.
+The AI Gateways page SHALL never scroll sideways.
 
 #### Scenario: A narrow screen
 - **WHEN** the screen is 33.9rem wide
@@ -567,6 +649,10 @@ An add or an edit SHALL show a refusal at the field it names.
 #### Scenario: A taken name
 - **WHEN** the name is taken
 - **THEN** the refusal shows under the name field
+
+#### Scenario: A 400 that names a field
+- **WHEN** the daemon answers a `400` that names a field
+- **THEN** the refusal shows under that field
 
 ### Requirement: Name through an edit
 An edit SHALL keep the name.
@@ -582,9 +668,15 @@ An edit SHALL write nothing when nothing changes.
 - **WHEN** the user saves an unchanged gateway
 - **THEN** nothing is written
 
-### Requirement: Fields that an edit sends
-An edit SHALL always send `base_url`, which the `PUT` requires, and send
-`api_key` only for a new key or `""` to clear it.
+### Requirement: Base URL of an edit
+An edit SHALL always send `base_url`, which the `PUT` requires.
+
+#### Scenario: A new key alone
+- **WHEN** the user changes the key alone
+- **THEN** the edit sends `base_url`
+
+### Requirement: Key of an edit
+An edit SHALL send `api_key` only for a new key, or `""` to clear it.
 
 #### Scenario: A cleared key
 - **WHEN** the user clears the key
@@ -593,6 +685,14 @@ An edit SHALL always send `base_url`, which the `PUT` requires, and send
 #### Scenario: Only a new URL
 - **WHEN** the user changes the base URL alone
 - **THEN** the edit sends no `api_key`
+
+#### Scenario: No key to clear
+- **WHEN** the user edits a gateway with no key
+- **THEN** the page offers no Clear key
+
+#### Scenario: A new gateway with an empty key
+- **WHEN** the user adds a gateway with an empty key
+- **THEN** the request has no `api_key`
 
 ### Requirement: Columns of the models table
 The models of a gateway SHALL be a table with the columns **Model**, **Type**,
@@ -633,8 +733,7 @@ The Model cell SHALL hold the ID alone. A long ID wraps inside its cell.
 
 ### Requirement: Type pill
 Type SHALL be a pill. It reads **Decision** for a decision model and **Chat**
-for a chat model (see "Chat models and their coding control"). A model of
-another kind shows its raw type.
+for a chat model (see "Chat model"). A model of another kind shows its raw type.
 
 #### Scenario: A decision model
 - **WHEN** a model is a decision model
@@ -665,22 +764,35 @@ row whose menu offers both shows both. A row whose menu offers neither shows
 - **WHEN** the menu of a row offers neither
 - **THEN** the row shows `—`
 
-### Requirement: Values of the use pills
-The coding selection (see "Chat models and their coding control") SHALL read
-**Coding** or **Not used**. The default selection ([[desktop-app#134]]) reads
-**Default** or **Not default**.
+### Requirement: Values of the coding pill
+The coding selection (see "Coding control of a chat model") SHALL read
+**Coding** or **Not used**.
 
 #### Scenario: A model not selected
 - **WHEN** a chat model is not a coding model
 - **THEN** its pill reads **Not used**
 
+### Requirement: Values of the default pill
+The default selection ([[desktop-app#134]]) SHALL read **Default** or **Not
+default**.
+
+#### Scenario: A decision model that is not the default
+- **WHEN** a decision model is not the default
+- **THEN** its pill reads **Not default**
+
 ### Requirement: Tint of a selected value
-A selected value, **Coding** or **Default**, SHALL have a tint. A value that is
-not selected is muted.
+A selected value, **Coding** or **Default**, SHALL have a tint.
 
 #### Scenario: A selected value
 - **WHEN** a model is a coding model
 - **THEN** its pill has a tint
+
+### Requirement: Muted value
+A value that is not selected SHALL be muted.
+
+#### Scenario: A value not selected
+- **WHEN** a model is not a coding model
+- **THEN** its pill is muted
 
 ### Requirement: Icons of the use values
 Each of the four use values SHALL have its own icon.
@@ -747,16 +859,33 @@ A field with no value SHALL NOT show.
 - **THEN** the panel leaves it out
 
 ### Requirement: Escape of the side panel
-Escape SHALL close the panel and give the focus back to the model.
+Escape SHALL close the panel.
 
 #### Scenario: Escape
 - **WHEN** the user presses Escape
-- **THEN** the panel closes and the model has the focus
+- **THEN** the panel closes
 
-### Requirement: Chat models and their coding control
-A chat model SHALL be one whose `model_type` is `llm`, `vlm` or none. The menu
-of each chat model row has **Use for coding** or **Remove from coding**, and no
-other menu has either.
+### Requirement: Focus after the side panel
+Escape on the side panel SHALL give the focus back to the model.
+
+#### Scenario: Escape
+- **WHEN** the user presses Escape
+- **THEN** the model has the focus
+
+#### Scenario: A panel opened from the menu
+- **WHEN** the user closes a panel that the menu of a folded row opened
+- **THEN** the focus goes back to the menu
+
+### Requirement: Chat model
+A chat model SHALL be one whose `model_type` is `llm`, `vlm` or none.
+
+#### Scenario: A model with no type
+- **WHEN** a model has no type
+- **THEN** it is a chat model
+
+### Requirement: Coding control of a chat model
+The menu of each chat model row SHALL have **Use for coding** or **Remove from
+coding**, and no other menu has either.
 
 #### Scenario: A chat model
 - **WHEN** the user opens its menu
@@ -807,7 +936,7 @@ The side panel SHALL say whether the model is a coding model.
 
 ### Requirement: Live coding marks
 `ai_gateway_updated` SHALL update the row and the side panel with no reload (see
-"Desktop on ai_gateway_updated").
+"Desktop patch of an updated gateway").
 
 #### Scenario: An event
 - **WHEN** the coding models change
@@ -819,6 +948,10 @@ From 60rem of table the columns SHALL lie side by side.
 #### Scenario: A wide table
 - **WHEN** the table is 60rem or more
 - **THEN** the columns are side by side
+
+#### Scenario: The longest values
+- **WHEN** the columns hold the longest values
+- **THEN** they fit side by side
 
 ### Requirement: Folded models table
 Below 60rem the table SHALL fold as the Forge tables do ([[desktop-app#138]]):
@@ -837,12 +970,20 @@ The row and then its menu SHALL be the tab stops of a folded row.
 - **WHEN** the user tabs through a folded table
 - **THEN** each row and then its menu take the focus
 
+#### Scenario: Each control
+- **WHEN** the user walks the page with the keyboard
+- **THEN** each control is reached in order
+
 ### Requirement: No sideways scroll of the table
 The table SHALL NOT scroll sideways down to a width of 33.9rem.
 
 #### Scenario: The narrowest width
 - **WHEN** the width is 33.9rem
 - **THEN** the table does not scroll sideways
+
+#### Scenario: The coding controls
+- **WHEN** the screen is the narrowest one
+- **THEN** the coding controls of a model stay inside it
 
 ### Requirement: Default decision model pair
 The store SHALL hold one pair of the default decision model, a gateway name and
@@ -882,6 +1023,11 @@ string, or both are null.
 Two nulls in the `PUT` SHALL clear the pair.
 
 #### Scenario: A clear
+- **WHEN** a client puts two nulls
+- **THEN** the pair is cleared
+
+#### Scenario: After a gateway deletion
+- **GIVEN** the gateway of the default is deleted
 - **WHEN** a client puts two nulls
 - **THEN** the pair is cleared
 
@@ -996,6 +1142,10 @@ Every `AiGatewayDto` SHALL carry the list as `coding_models`, in stored order.
 - **WHEN** a client reads a gateway
 - **THEN** `coding_models` is in stored order
 
+#### Scenario: The document
+- **WHEN** a client reads the OpenAPI document
+- **THEN** it has `coding_models`
+
 ### Requirement: Write of the coding models
 `PUT /v1/ai-gateways/{name}/coding-models` with `{"models": [...]}` SHALL write
 the whole list, without its duplicates.
@@ -1030,6 +1180,10 @@ The gateway MUST list each model that is new to the list as a chat model: a
 - **WHEN** a new id is not a chat model
 - **THEN** the answer is `400` and names it
 
+#### Scenario: One read
+- **WHEN** a write adds two models
+- **THEN** the daemon reads the gateway one time
+
 ### Requirement: Silent gateway at a coding write
 A gateway that does not answer at a write of the coding models SHALL give the
 `502` of "Unreachable gateway".
@@ -1060,9 +1214,20 @@ Only a daemon that pushes its list to a host SHALL send `synced: true`
 - **WHEN** the source pushes its coding models
 - **THEN** the body has `synced: true`
 
+#### Scenario: A drift on the host
+- **WHEN** the coding models of the host differ
+- **THEN** the digest finds it and the source repairs it
+
 ### Requirement: ai-gateway coding commands
 `ariadne ai-gateway coding` SHALL have `ls NAME`, `add NAME MODEL...` and `rm
-NAME MODEL...`. Each one prints the list after its change.
+NAME MODEL...`.
+
+#### Scenario: An add
+- **WHEN** the user runs `coding add`
+- **THEN** the list changes
+
+### Requirement: Output of the coding commands
+Each coding command SHALL print the list after its change.
 
 #### Scenario: An add
 - **WHEN** the user runs `coding add`
@@ -1099,14 +1264,17 @@ agents.
 - **WHEN** the user refreshes the agents
 - **THEN** the gateways are read
 
-### Requirement: Catalog after a coding write
-A write of the coding models that adds a model SHALL use the list that the check
-of the new model read (see "New coding model check"). Another write keeps the
-rows of the models that stay.
+### Requirement: Catalog after an added coding model
+A write of the coding models that adds a model SHALL use, for the catalog, the
+list that the check of the new model read (see "New coding model check").
 
 #### Scenario: An add
 - **WHEN** a write adds a model
 - **THEN** the catalog uses the list that the check read
+
+### Requirement: Catalog rows after another coding write
+A write of the coding models that adds no model SHALL keep the catalog rows of
+the models that stay.
 
 #### Scenario: A removal
 - **WHEN** a write removes a model
@@ -1121,11 +1289,18 @@ answer.
 - **THEN** the host reads its gateway after it answers
 
 ### Requirement: Silent gateway in the catalog
-A gateway that does not answer SHALL give no row, and the refresh succeeds.
+A gateway that does not answer SHALL give no catalog row.
 
 #### Scenario: A silent gateway
 - **WHEN** a refresh meets a silent gateway
-- **THEN** the refresh succeeds with no row for it
+- **THEN** it has no row for it
+
+### Requirement: Refresh with a silent gateway
+The refresh SHALL succeed where a gateway does not answer.
+
+#### Scenario: A silent gateway
+- **WHEN** a refresh meets a silent gateway
+- **THEN** the refresh succeeds
 
 ### Requirement: Pin on a gateway
 A pin SHALL be on a gateway where its agent can run on one, a stored gateway has
@@ -1220,6 +1395,10 @@ running agent cannot change.
 - **WHEN** the user switches to a gateway model
 - **THEN** a new session starts with the handoff
 
+#### Scenario: From a gateway model
+- **WHEN** the user switches from a gateway model
+- **THEN** the session lands on the new model
+
 ### Requirement: Gateway read before the old agent stops
 The daemon SHALL read the new gateway before it stops the old agent, so a
 refused switch leaves the session as it is.
@@ -1255,12 +1434,14 @@ the log lines.
 
 ### Requirement: Cleaned permission request
 A permission request SHALL be cleaned before the daemon judges it. The learned
-choice, its event and its push to the hosts therefore have `[key]` too, and a
-later request of the same call still matches the choice.
+choice, its event and its push to the hosts therefore have `[key]` too.
 
 #### Scenario: A request with the key
 - **WHEN** a request has the key
 - **THEN** the learned choice has `[key]`
+
+### Requirement: Match of a cleaned choice
+A later request of the same call SHALL still match the cleaned choice.
 
 #### Scenario: A later request
 - **WHEN** the same call comes again

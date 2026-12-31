@@ -77,11 +77,15 @@ A model with no cost SHALL NOT be in the table.
 A cost SHALL be malformed where it is not an object, where input or output is
 absent, or where a value is not a number of zero or more.
 
-#### Scenario: No output
+#### Scenario: Not an object
+- **WHEN** a cost is not an object
+- **THEN** it is malformed
+
+#### Scenario: No output value
 - **WHEN** a cost has no output value
 - **THEN** it is malformed
 
-#### Scenario: A negative value
+#### Scenario: Below zero
 - **WHEN** a value is below zero
 - **THEN** the cost is malformed
 
@@ -93,8 +97,9 @@ An explicit `null` cost or price SHALL be malformed, not absent.
 - **THEN** it is malformed
 
 ### Requirement: Snapshot in the binary
-The daemon binary SHALL carry a snapshot. It holds the time it was taken and,
-for each model, only the cost fields of a price (see "Values of a price").
+The daemon binary SHALL carry a snapshot,
+`crates/ariadne-daemon/models-dev/prices.json`. It holds the time it was taken
+and, for each model, only the cost fields of a price (see "Values of a price").
 
 #### Scenario: The shipped snapshot
 - **WHEN** the daemon reads its snapshot
@@ -109,14 +114,14 @@ again from models.dev.
 - **THEN** it writes the shipped form
 
 ### Requirement: Prices without a network
-A new daemon, and a daemon with no network, SHALL give the prices of the
-snapshot.
+The daemon SHALL give the prices of the snapshot where it is new, and where it
+has no network.
 
 #### Scenario: A new daemon
 - **WHEN** a new daemon gives its prices
 - **THEN** they are those of the snapshot
 
-#### Scenario: No network
+#### Scenario: A failed first fetch
 - **WHEN** the fetch fails on a new daemon
 - **THEN** the daemon gives the prices of the snapshot
 
@@ -148,27 +153,31 @@ keeps. So a restart within a day of a fetch, good or failed, does not fetch.
 - **THEN** it does not fetch
 
 ### Requirement: Request of the price fetch
-The request of the price fetch SHALL name the published file and carry no data
-of the user.
+The request of the price fetch SHALL name the published file.
 
-#### Scenario: A fetch
+#### Scenario: A request
 - **WHEN** the daemon asks models.dev
-- **THEN** the request names the file and has no user data
+- **THEN** the request names the file
 
-### Requirement: Failed price fetch
-A fetch that fails SHALL keep the last table and record a warning.
+### Requirement: No user data in the price fetch
+The request of the price fetch SHALL carry no data of the user.
+
+#### Scenario: A request
+- **WHEN** the daemon asks models.dev
+- **THEN** the request has no user data
+
+### Requirement: Last table after a failed fetch
+A fetch that fails, or that gives a document that is not JSON, that has a
+malformed model or cost, or in which one provider has no price, SHALL keep the
+last table.
 
 #### Scenario: A failed fetch
 - **WHEN** a fetch fails
-- **THEN** the table stays and a warning is recorded
-
-### Requirement: Bad price document
-A document that is not JSON, that has a malformed model or cost, or in which one
-provider has no price, SHALL keep the last table and record a warning.
+- **THEN** the table stays
 
 #### Scenario: Not JSON
 - **WHEN** the document is not JSON
-- **THEN** the table stays and a warning is recorded
+- **THEN** the table stays
 
 #### Scenario: A malformed cost
 - **WHEN** a model has a malformed cost
@@ -177,6 +186,19 @@ provider has no price, SHALL keep the last table and record a warning.
 #### Scenario: An empty provider
 - **WHEN** one provider has no price
 - **THEN** the table stays
+
+### Requirement: Warning of a failed fetch
+A fetch that fails, or that gives a document that is not JSON, that has a
+malformed model or cost, or in which one provider has no price, SHALL record a
+warning.
+
+#### Scenario: A failed fetch
+- **WHEN** a fetch fails
+- **THEN** a warning is recorded
+
+#### Scenario: A bad document
+- **WHEN** the document is not JSON
+- **THEN** a warning is recorded
 
 ### Requirement: Fetched row over the snapshot
 A fetched row SHALL go over the snapshot row of the same model.
@@ -225,7 +247,14 @@ variable unset and a proxy of the test, so no request leaves the machine.
 - **THEN** the request goes to the proxy of the test
 
 ### Requirement: Runs that start no daemon
-A `relay` or `--help` run SHALL start no daemon and fetch nothing.
+A `relay` or `--help` run SHALL start no daemon.
+
+#### Scenario: A help run
+- **WHEN** a user runs the daemon with `--help`
+- **THEN** no daemon starts
+
+### Requirement: No fetch without a daemon
+A `relay` or `--help` run SHALL fetch nothing.
 
 #### Scenario: A help run
 - **WHEN** a user runs the daemon with `--help`
@@ -270,13 +299,26 @@ effort at its end: `-minimal`, `-low`, `-medium` or `-high`.
   list it
 - **THEN** it takes the price of the name without it
 
-### Requirement: Providers of each agent
-`claude-acp` SHALL read `anthropic`, `codex-acp` SHALL read `openai`, and
+### Requirement: Provider of claude-acp
+`claude-acp` SHALL read `anthropic`.
+
+#### Scenario: A claude lookup
+- **WHEN** a lookup names `claude-acp`
+- **THEN** it reads the models of `anthropic`
+
+### Requirement: Provider of codex-acp
+`codex-acp` SHALL read `openai`.
+
+#### Scenario: A codex lookup
+- **WHEN** a lookup names `codex-acp`
+- **THEN** it reads the models of `openai`
+
+### Requirement: Providers of antigravity-acp
 `antigravity-acp` SHALL read `google`, then `anthropic`.
 
-#### Scenario: Each agent
-- **WHEN** a lookup names one of the three agents
-- **THEN** it reads the providers of that agent
+#### Scenario: An antigravity lookup
+- **WHEN** a lookup names `antigravity-acp`
+- **THEN** it reads the models of `google` first and those of `anthropic` second
 
 ### Requirement: Agent with no price
 No other agent SHALL have a price.
@@ -338,26 +380,31 @@ A kept catalog without names SHALL be read again ([[agent-launch#3]]).
 - **WHEN** a kept catalog has no names
 - **THEN** the daemon reads it again
 
-### Requirement: Antigravity presets
-The antigravity presets `gemini-pro-orchestrator` and
-`gemini-pro-orchestrator-neon` SHALL take the price of `gemini-4-carbon` and
-`gemini-4-neon`, the models that their names give.
+### Requirement: Price of the gemini-4-carbon preset
+The antigravity preset `gemini-pro-orchestrator` SHALL take the price of
+`gemini-4-carbon`, the model that its name gives.
 
-#### Scenario: A preset
+#### Scenario: The preset
 - **WHEN** a lookup names `gemini-pro-orchestrator`
 - **THEN** it takes the price of `gemini-4-carbon`
 
-#### Scenario: The neon preset
+### Requirement: Price of the gemini-4-neon preset
+The antigravity preset `gemini-pro-orchestrator-neon` SHALL take the price of
+`gemini-4-neon`, the model that its name gives.
+
+#### Scenario: The preset
 - **WHEN** a lookup names `gemini-pro-orchestrator-neon`
 - **THEN** it takes the price of `gemini-4-neon`
 
-### Requirement: Gateway and local models
-A model of an AI gateway ([[ai-gateways]]) and a local model SHALL have no
-price.
+### Requirement: Price of a gateway model
+A model of an AI gateway ([[ai-gateways]]) SHALL have no price.
 
 #### Scenario: A gateway model
 - **WHEN** a lookup names a gateway model
 - **THEN** it gives none
+
+### Requirement: Price of a local model
+A local model SHALL have no price.
 
 #### Scenario: A local model
 - **WHEN** a lookup names a local model

@@ -11,7 +11,7 @@ Terms:
 - The **index** is the ACP registry index that [[agent-launch#3]] selects.
 - An **entry** is one agent object of the index.
 - A **custom entry** is one `[[acp_agents]]` table of `config.toml`.
-- An **installed agent** is a registry agent with a record (see "Table of
+- An **installed agent** is a registry agent with a record (see "Record of
   installed agents").
 - The **version directory** is `<ariadne home>/agents/<id>/<version>/`.
 - The **source** and the **host** are the two daemons of [[daemon-link]].
@@ -50,12 +50,18 @@ A registry agent SHALL exist only when Ariadne installed it.
 - **THEN** it is not an agent
 
 ### Requirement: No search of PATH for registry agents
-No rule SHALL search `PATH` for a registry agent, and a program on `PATH` never
-becomes one.
+No rule SHALL search `PATH` for a registry agent.
 
 #### Scenario: A program on the PATH
 - **WHEN** the daemon looks for its agents
 - **THEN** it reads no `PATH` for a registry agent
+
+### Requirement: Program on PATH as a registry agent
+A program on `PATH` SHALL never become a registry agent.
+
+#### Scenario: A program on the PATH
+- **WHEN** a registry program is on `PATH`
+- **THEN** it does not become a registry agent
 
 ### Requirement: Custom entry as an agent
 A custom entry SHALL stay an agent, as [[agent-launch]] states.
@@ -100,11 +106,18 @@ Ariadne SHALL skip a second entry with the same `id`.
 - **THEN** the second one is skipped
 
 ### Requirement: Other entries of the index
-Each other entry SHALL load, and unknown keys are ignored.
+Each other entry SHALL load.
+
+#### Scenario: A good entry
+- **WHEN** an entry has a safe id and version and no earlier entry has its id
+- **THEN** it loads
+
+### Requirement: Unknown keys of an entry
+Unknown keys of an entry SHALL be ignored.
 
 #### Scenario: An unknown key
 - **WHEN** an entry has a key that Ariadne does not know
-- **THEN** it loads
+- **THEN** the key is ignored
 
 ### Requirement: Refused program of an entry
 The refusal of shells and of `env -S` ([[http-api-event-stream-and-usage#20]])
@@ -122,11 +135,17 @@ A refused entry SHALL NOT be installable.
 - **THEN** the install is refused
 
 ### Requirement: Agent that left the index
-An installed agent that leaves the index SHALL stay installed and start from its
-record.
+An installed agent that leaves the index SHALL stay installed.
 
 #### Scenario: A removed entry
 - **WHEN** the index no longer has an installed agent
+- **THEN** it stays installed
+
+### Requirement: Start of an agent that left the index
+An installed agent that leaves the index SHALL start from its record.
+
+#### Scenario: A removed entry
+- **WHEN** the user starts an installed agent that left the index
 - **THEN** it still starts
 
 ### Requirement: Choice of a kind
@@ -252,13 +271,21 @@ names and that no live session uses.
 - **THEN** the start removes it
 
 ### Requirement: HTTPS downloads
-Ariadne SHALL download the `archive` of the target over HTTPS only, and check
-each redirect in the same way. 37 of the 150 targets of the shipped index have
-no checksum, so the transport is their only protection.
+Ariadne SHALL download the `archive` of the target over HTTPS only. 37 of the
+150 targets of the shipped index have no checksum, so the transport is their
+only protection.
 
 #### Scenario: A plain HTTP archive
 - **WHEN** the archive URL is `http://`
 - **THEN** the download is refused
+
+### Requirement: Check of each redirect
+Ariadne SHALL check each redirect of a download in the same way as its first
+URL.
+
+#### Scenario: A redirect to HTTP
+- **WHEN** a redirect points at plain HTTP
+- **THEN** the redirect is refused
 
 ### Requirement: Redirect to another scheme
 A redirect to another scheme SHALL fail with the cause `download needs HTTPS`.
@@ -290,8 +317,7 @@ fault.
 
 ### Requirement: Stalled download
 A download SHALL fail with the cause `download stopped` when no byte arrives for
-30 seconds (`Timeouts::agent_download_stall`). A dead connection must not hold
-the operation.
+30 seconds. A dead connection must not hold the operation.
 
 #### Scenario: A silent server
 - **WHEN** no byte arrives for 30 seconds
@@ -397,12 +423,20 @@ The hole of a sparse item SHALL count in full.
 - **THEN** the hole counts in full
 
 ### Requirement: Memory limits of an archive
-Three things SHALL have a limit of 16 MiB each, with the cause `archive is too
-large`: the headers and names of one tar item, the directory of a zip archive,
-and the paths of all links. Ariadne holds them in memory.
+An archive SHALL fail with the cause `archive is too large` where one of these
+passes its limit of 16 MiB: the headers and names of one tar item, the directory
+of a zip archive, or the paths of all links. Ariadne holds them in memory.
 
 #### Scenario: A large zip directory
 - **WHEN** the zip directory is over 16 MiB
+- **THEN** the cause is `archive is too large`
+
+#### Scenario: Large tar headers
+- **WHEN** the headers and names of one tar item are over 16 MiB
+- **THEN** the cause is `archive is too large`
+
+#### Scenario: Long link paths
+- **WHEN** the paths of all links are over 16 MiB
 - **THEN** the cause is `archive is too large`
 
 ### Requirement: Program of a target
@@ -434,13 +468,19 @@ The program SHALL get the execute permission.
 - **WHEN** the program has no execute bit
 - **THEN** it gets it
 
-### Requirement: Package runners
-An `npx` package SHALL install with `npm`, and a `uvx` package with `uv`, into
-the version directory alone.
+### Requirement: Runner of an npx package
+An `npx` package SHALL install with `npm`, into the version directory alone.
 
 #### Scenario: An npx package
 - **WHEN** an `npx` entry is installed
 - **THEN** `npm` installs it into the version directory
+
+### Requirement: Runner of a uvx package
+A `uvx` package SHALL install with `uv`, into the version directory alone.
+
+#### Scenario: A uvx package
+- **WHEN** a `uvx` entry is installed
+- **THEN** `uv` installs it into the version directory
 
 ### Requirement: No change to global packages
 Ariadne SHALL change no global prefix and no uv tool of the user.
@@ -456,6 +496,10 @@ install fails with the cause `<package> names no exact version`.
 #### Scenario: A range
 - **WHEN** a package names no exact version
 - **THEN** the install fails with that cause
+
+#### Scenario: An exact version
+- **WHEN** a package names `name@1.2.3`
+- **THEN** it installs into the version directory
 
 ### Requirement: Search for a runner
 The runner SHALL be found on the daemon's `PATH`.
@@ -511,9 +555,9 @@ No table in Ariadne SHALL name the program.
 - **THEN** its program comes from the package alone
 
 ### Requirement: Time limit of a runner
-The runner SHALL have 10 minutes (`Timeouts::agent_package_install`), then its
-process group ends and the cause is `<runner> ran out of time`. A package can
-have a hundred dependencies, and a stopped registry must not hold the operation.
+The runner SHALL have 10 minutes, then its process group ends and the cause is
+`<runner> ran out of time`. A package can have a hundred dependencies, and a
+stopped registry must not hold the operation.
 
 #### Scenario: A runner past its limit
 - **WHEN** the runner passes 10 minutes
@@ -535,20 +579,33 @@ program from one.
 - **THEN** the script runs
 
 ### Requirement: Start of an installed program
-A probe and a launch SHALL start the program of the record in its version
-directory, with the arguments of the entry, then the flags of the user
-([[agent-launch#8]]).
+Each start of an installed agent, at a probe or at a launch, SHALL run the
+program of the record in its version directory, with the arguments of the entry,
+then the flags of the user ([[agent-launch#8]]).
 
 #### Scenario: A launch
 - **WHEN** a session launches an installed agent
 - **THEN** it starts the program with the arguments and then the flags
 
-### Requirement: No download at a launch
-A probe and a launch SHALL need no download and start no package runner.
+#### Scenario: A probe
+- **WHEN** the daemon probes an installed agent
+- **THEN** it starts the same program with the arguments and the flags
+
+### Requirement: No download at a start
+A start of an installed agent, at a probe or at a launch, SHALL need no
+download.
 
 #### Scenario: No network
 - **WHEN** a launch runs with no network
 - **THEN** it starts
+
+### Requirement: No package runner at a start
+A start of an installed agent, at a probe or at a launch, SHALL start no package
+runner.
+
+#### Scenario: A package agent
+- **WHEN** an installed `npx` agent launches
+- **THEN** no package runner starts
 
 ### Requirement: Interpreter of a program
 A program that has an interpreter, such as Node.js, SHALL need it on `PATH`.
@@ -589,27 +646,45 @@ with `the files of <id> <version> are missing; run "ariadne agent install
 - **WHEN** the program of a record is gone
 - **THEN** the agent is `rejected` with that reason, and an install restores it
 
-### Requirement: Table of installed agents
-The table `installed_agents` SHALL have one row for each installed agent:
+### Requirement: Record of installed agents
+The daemon SHALL store one record for each installed agent, with the columns of
+this table:
 
-| Column | Content | | --- | --- | | `id` | the registry id, the key | |
-`version` | the version of the entry | | `kind` | `binary`, `npx` or `uvx` | |
-`entry` | the JSON of the entry, with the distributions of all platforms | |
-`program` | the program path, relative to the version directory | | `args` |
-JSON array of the arguments | | `env` | JSON object of the environment | |
-`installed_at` | RFC 3339 time |
+```
+| Column | Content |
+| --- | --- |
+| `id` | the registry id, the key |
+| `version` | the version of the entry |
+| `kind` | `binary`, `npx` or `uvx` |
+| `entry` | the JSON of the entry, with the distributions of all platforms |
+| `program` | the program path, relative to the version directory |
+| `args` | JSON array of the arguments |
+| `env` | JSON object of the environment |
+| `installed_at` | RFC 3339 time |
+```
 
 #### Scenario: A reopened database
 - **WHEN** the daemon opens its database again
 - **THEN** each installed agent record is still there
 
 ### Requirement: Agent version of a session
-The session row SHALL get the nullable column `agent_version`: the version that
-its process runs. Each launch writes it.
+A session SHALL have the nullable field `agent_version`: the version that its
+process runs.
 
 #### Scenario: A launch
 - **WHEN** a session launches an installed agent
 - **THEN** `agent_version` is its version
+
+#### Scenario: A reopened database
+- **WHEN** the daemon opens its database again
+- **THEN** the session still has its `agent_version`
+
+### Requirement: Write of the agent version
+Each launch SHALL write `agent_version`.
+
+#### Scenario: A launch after an upgrade
+- **WHEN** a session launches again after an upgrade
+- **THEN** the launch writes the new version
 
 ### Requirement: Agent version of a custom entry
 `agent_version` SHALL be null for a custom entry.
@@ -618,14 +693,17 @@ its process runs. Each launch writes it.
 - **WHEN** a session launches a custom entry
 - **THEN** `agent_version` is null
 
-### Requirement: Table of the synced set
-The table `synced_agent_set` SHALL have at most one row, on a host: `id` (always
-1), `agents` (the JSON of the last accepted set, see "Set route of a host") and
-`accepted_at`.
+### Requirement: Record of the synced set
+A host SHALL store at most one accepted set: `id` (always 1), `agents` (the JSON
+of the last accepted set, see "Set route of a host") and `accepted_at`.
 
 #### Scenario: A second set
 - **WHEN** a host accepts another set
-- **THEN** the one row has the new set
+- **THEN** the one record has the new set
+
+#### Scenario: A reopened database
+- **WHEN** the daemon opens its database again
+- **THEN** the accepted set is still there
 
 ### Requirement: Operation on a user command
 An operation SHALL start only on a user command: an install, upgrade or
@@ -665,16 +743,28 @@ Operations of different agents SHALL run at the same time.
 - **THEN** both operations run together
 
 ### Requirement: Operations at a daemon stop
-A daemon that stops SHALL end its operations, and the next start does not
-continue them.
+A daemon that stops SHALL end its operations.
 
 #### Scenario: A stop during an install
 - **WHEN** the daemon stops
-- **THEN** the operation ends and does not resume
+- **THEN** the operation ends
+
+### Requirement: No resumed operation
+The next start of a daemon SHALL NOT continue an operation that its stop ended.
+
+#### Scenario: A start after a stop
+- **WHEN** the daemon starts after a stop during an install
+- **THEN** the operation does not continue
 
 ### Requirement: Wait of a stop for operations
-The stop SHALL wait for the operations, and no operation that starts during the
-stop can hold it.
+The stop SHALL wait for the operations.
+
+#### Scenario: A stop during an operation
+- **WHEN** the daemon stops while an operation runs
+- **THEN** the stop waits for it
+
+### Requirement: Operation that starts during a stop
+No operation that starts during the stop SHALL be able to hold it.
 
 #### Scenario: A stop while a command starts
 - **WHEN** an operation starts as the daemon stops
@@ -685,9 +775,9 @@ stop can hold it.
 - **THEN** the stop ends
 
 ### Requirement: Probe at the end of an install
-An install SHALL end with a probe that has 60 seconds
-(`Timeouts::agent_install_probe`). The first start of a program can unpack
-files, which takes more than the five seconds of [[agent-launch#3]].
+An install SHALL end with a probe that has 60 seconds. The first start of a
+program can unpack files, which takes more than the five seconds of
+[[agent-launch#3]].
 
 #### Scenario: A slow first start
 - **WHEN** the program takes more than five seconds
@@ -701,12 +791,19 @@ The record of an install SHALL be written before this probe.
 - **THEN** the record exists
 
 ### Requirement: Rejected first probe
-An agent whose first probe is rejected SHALL stay installed, and the list shows
-the reason. Many agents are rejected until the user signs in.
+An agent whose first probe is rejected SHALL stay installed. Many agents are
+rejected until the user signs in.
 
 #### Scenario: No sign-in
 - **WHEN** the first probe is rejected
-- **THEN** the agent stays installed and the list shows why
+- **THEN** the agent stays installed
+
+### Requirement: Reason of a rejected first probe
+The list SHALL show the reason of a rejected first probe.
+
+#### Scenario: No sign-in
+- **WHEN** the first probe is rejected
+- **THEN** the list shows why
 
 ### Requirement: Stop during the install probe
 An install whose daemon stops during this probe SHALL stay installed, for the
@@ -738,20 +835,40 @@ version 1, so an agent without a sign-in can upgrade.
 - **THEN** the upgrade passes
 
 ### Requirement: Record of a passed upgrade
-A pass SHALL replace the record in one write. The next launch or resume uses the
-new version.
+A pass SHALL replace the record in one write.
 
 #### Scenario: A passed upgrade
 - **WHEN** the probe passes
-- **THEN** the record names the new version and the next launch uses it
+- **THEN** the record names the new version
+
+### Requirement: Version after a passed upgrade
+The next launch or resume after a pass SHALL use the new version.
+
+#### Scenario: A resume
+- **WHEN** a session resumes after a passed upgrade
+- **THEN** it uses the new version
 
 ### Requirement: Failed upgrade probe
-A failure SHALL remove the new version directory, keep the record, and fail the
-operation with the reason of the probe.
+A failure of the upgrade probe SHALL remove the new version directory.
 
 #### Scenario: A failed probe
 - **WHEN** the new version fails its probe
-- **THEN** the old version stays and the operation fails with the reason
+- **THEN** its directory is removed
+
+### Requirement: Record after a failed upgrade
+A failure of the upgrade probe SHALL keep the record.
+
+#### Scenario: A failed probe
+- **WHEN** the new version fails its probe
+- **THEN** the old version stays
+
+### Requirement: Operation of a failed upgrade
+A failure of the upgrade probe SHALL fail the operation with the reason of the
+probe.
+
+#### Scenario: A failed probe
+- **WHEN** the new version fails its probe
+- **THEN** the operation fails with the reason
 
 ### Requirement: Session through an upgrade
 A running session SHALL keep its process through an upgrade.
@@ -759,6 +876,10 @@ A running session SHALL keep its process through an upgrade.
 #### Scenario: A live session
 - **WHEN** its agent is upgraded
 - **THEN** its process goes on
+
+#### Scenario: Its directory
+- **WHEN** its agent is upgraded while it runs
+- **THEN** its version directory stays
 
 ### Requirement: Removal of an old version directory
 Ariadne SHALL delete an old version directory when no live session has its
@@ -777,20 +898,35 @@ directory that goes.
 - **THEN** one runs after the other
 
 ### Requirement: Install route
-`POST /v1/acp-agents/{id}/install` SHALL have no body. It answers `202` with the
-`AcpAgentDto` when the operation starts.
+`POST /v1/acp-agents/{id}/install` SHALL have no body.
 
 #### Scenario: A new install
 - **WHEN** a client posts an install
+- **THEN** the request has no body
+
+### Requirement: Answer of the install route
+The install route SHALL answer `202` with the `AcpAgentDto` when the operation
+starts.
+
+#### Scenario: A new install
+- **WHEN** a client posts an install and the operation starts
 - **THEN** the answer is `202` with the agent
 
 ### Requirement: Install of an installed version
 Where the version of the index is installed and its program exists, the install
-route SHALL answer `200` and do nothing.
+route SHALL answer `200`.
 
 #### Scenario: Already installed
 - **WHEN** the current version is installed
 - **THEN** the answer is `200`
+
+### Requirement: No work for an installed version
+Where the version of the index is installed and its program exists, the install
+route SHALL do nothing.
+
+#### Scenario: Already installed
+- **WHEN** the current version is installed
+- **THEN** no operation starts
 
 ### Requirement: Install of missing files
 Where the files are missing, the install route SHALL install the version of the
@@ -801,8 +937,14 @@ record again.
 - **THEN** the install restores that version
 
 ### Requirement: Upgrade route
-`POST /v1/acp-agents/{id}/upgrade` SHALL have no body, and answer `202` with the
-`AcpAgentDto`.
+`POST /v1/acp-agents/{id}/upgrade` SHALL have no body.
+
+#### Scenario: An upgrade
+- **WHEN** a client posts an upgrade
+- **THEN** the request has no body
+
+### Requirement: Answer of the upgrade route
+The upgrade route SHALL answer `202` with the `AcpAgentDto`.
 
 #### Scenario: An upgrade
 - **WHEN** a client posts an upgrade
@@ -810,11 +952,18 @@ record again.
 
 ### Requirement: Uninstall route
 `DELETE /v1/acp-agents/{id}/install` SHALL remove the record, the kept catalog
-and the version directories, and answer `200` with the `AcpAgentDto`.
+and the version directories.
 
 #### Scenario: An uninstall
 - **WHEN** a client deletes the install
 - **THEN** the record and directories are gone
+
+### Requirement: Answer of the uninstall route
+The uninstall route SHALL answer `200` with the `AcpAgentDto`.
+
+#### Scenario: An uninstall
+- **WHEN** a client deletes the install
+- **THEN** the answer is `200` with the agent
 
 ### Requirement: Settings after an uninstall
 The flags, the pins and the model settings of an uninstalled agent SHALL stay.
@@ -930,12 +1079,19 @@ order.
 - **THEN** the answer is the same kind of list
 
 ### Requirement: not_installed status
-`AcpAgentStatus` SHALL get the value `not_installed`. Such an agent has an empty
-`command`, no capability, no degradation and a null `rejection_reason`.
+`AcpAgentStatus` SHALL get the value `not_installed`.
+
+#### Scenario: An available agent
+- **WHEN** a client reads an agent that is not installed
+- **THEN** its status is `not_installed`
+
+### Requirement: Fields of an agent that is not installed
+An agent with the status `not_installed` SHALL have an empty `command`, no
+capability, no degradation and a null `rejection_reason`.
 
 #### Scenario: An available agent
 - **WHEN** a client reads it
-- **THEN** its status is `not_installed` with these empty values
+- **THEN** it has these empty values
 
 ### Requirement: New fields of AcpAgentDto
 `AcpAgentDto` SHALL get the fields of this table:
@@ -976,24 +1132,29 @@ A custom entry SHALL have null in `kind`, `index_version`, `install` and
 - **THEN** it has these fields
 
 ### Requirement: Bytes of an operation
-The bytes SHALL be null outside an archive download, and `total_bytes` is null
-where the server gives no length.
+The bytes of an operation SHALL be null outside an archive download.
 
 #### Scenario: A probing operation
 - **WHEN** the phase is `probing`
 - **THEN** the bytes are null
 
+### Requirement: Total bytes with no length
+`total_bytes` SHALL be null where the server gives no length.
+
 #### Scenario: No length
 - **WHEN** the server gives no length
 - **THEN** `total_bytes` is null
 
-### Requirement: Operation after success or failure
-A success SHALL clear `operation`. A failure stays until the next operation of
-the agent or the next daemon start.
+### Requirement: Operation after a success
+A success SHALL clear `operation`.
 
 #### Scenario: A success
 - **WHEN** an operation succeeds
 - **THEN** `operation` is null
+
+### Requirement: Operation after a failure
+A failure SHALL stay in `operation` until the next operation of the agent or the
+next daemon start.
 
 #### Scenario: A failure
 - **WHEN** an operation fails
@@ -1023,12 +1184,25 @@ are higher.
 - **THEN** `1.10.0` is newer
 
 ### Requirement: Refresh of the index
-A refresh SHALL download the index ([[agent-launch#3]]), set `upgrade_version`,
-and probe the installed agents and the custom entries.
+A refresh SHALL download the index ([[agent-launch#3]]).
+
+#### Scenario: A refresh
+- **WHEN** the user refreshes
+- **THEN** the index is downloaded
+
+### Requirement: Upgrade version at a refresh
+A refresh SHALL set `upgrade_version`.
 
 #### Scenario: A newer version
 - **WHEN** a refresh finds a newer version
 - **THEN** `upgrade_version` marks it
+
+### Requirement: Probes of a refresh
+A refresh SHALL probe the installed agents and the custom entries.
+
+#### Scenario: A refresh
+- **WHEN** the user refreshes
+- **THEN** each installed agent and custom entry is probed
 
 ### Requirement: No install in a refresh
 A refresh SHALL install nothing.
@@ -1085,9 +1259,22 @@ agent install.
 - **WHEN** a client reads the OpenAPI document
 - **THEN** it has them
 
-### Requirement: Agent operation commands
-`ariadne agent install <id>`, `ariadne agent upgrade <id>` and `ariadne agent
-uninstall <id>` SHALL call the install, upgrade and uninstall routes.
+### Requirement: Install command
+`ariadne agent install <id>` SHALL call the install route.
+
+#### Scenario: An install
+- **WHEN** the user runs `ariadne agent install <id>`
+- **THEN** the CLI calls the install route
+
+### Requirement: Upgrade command
+`ariadne agent upgrade <id>` SHALL call the upgrade route.
+
+#### Scenario: An upgrade
+- **WHEN** the user runs `ariadne agent upgrade <id>`
+- **THEN** the CLI calls the upgrade route
+
+### Requirement: Uninstall command
+`ariadne agent uninstall <id>` SHALL call the uninstall route.
 
 #### Scenario: An uninstall
 - **WHEN** the user runs `ariadne agent uninstall <id>`
@@ -1108,13 +1295,19 @@ a terminal.
 - **WHEN** a download runs
 - **THEN** the command shows the phase and bytes
 
-### Requirement: Failed agent command
-A failure of an install or upgrade command SHALL print the cause and exit
-unsuccessfully.
+### Requirement: Cause of a failed agent command
+A failure of an install or upgrade command SHALL print the cause.
 
 #### Scenario: A failed operation
 - **WHEN** the operation fails
-- **THEN** the CLI prints the cause and exits with a failure
+- **THEN** the CLI prints the cause
+
+### Requirement: Exit of a failed agent command
+A failure of an install or upgrade command SHALL exit unsuccessfully.
+
+#### Scenario: A failed operation
+- **WHEN** the operation fails
+- **THEN** the CLI exits with a failure
 
 ### Requirement: Columns of agent ls
 `ariadne agent ls` SHALL add the columns `version` and `upgrade`.
@@ -1170,8 +1363,14 @@ With no ready agent, `ariadne doctor` SHALL name `ariadne agent ls --available`.
 - **THEN** doctor names the command
 
 ### Requirement: Tabs of the Agents page
-An installed agent and a custom entry SHALL have a tab. An agent that each
-selected host reports as `not_installed` has none.
+An installed agent and a custom entry SHALL have a tab.
+
+#### Scenario: An installed agent
+- **WHEN** the Agents page opens
+- **THEN** each installed agent and custom entry has a tab
+
+### Requirement: No tab for a missing agent
+An agent that each selected host reports as `not_installed` SHALL have no tab.
 
 #### Scenario: An available agent
 - **WHEN** every selected host reports it `not_installed`
@@ -1198,12 +1397,18 @@ text search over id, name and description, and Install on each row.
 - **THEN** the dialog stays open
 
 ### Requirement: Row with no kind
-A row of the dialog with a null `kind` SHALL have a disabled Install and say
-why.
+A row of the dialog with a null `kind` SHALL have a disabled Install.
 
 #### Scenario: No build
 - **WHEN** a row has no kind
-- **THEN** Install is disabled with the reason
+- **THEN** Install is disabled
+
+### Requirement: Reason of a disabled Install
+A row of the dialog with a null `kind` SHALL say why its Install is disabled.
+
+#### Scenario: No build
+- **WHEN** a row has no kind
+- **THEN** the row gives the reason
 
 ### Requirement: Tab of an installed agent
 A tab of an installed agent SHALL show its version and kind, Uninstall, and
@@ -1247,16 +1452,22 @@ A tab whose agent has an `upgrade_version` on `local` SHALL be marked "update".
 - **THEN** a refresh also refreshes `local`
 
 ### Requirement: Running operation on the page
-A running operation SHALL show its phase and its bytes, and disable the controls
-of that agent.
+A running operation SHALL show its phase and its bytes.
 
 #### Scenario: A running install
 - **WHEN** an install runs
-- **THEN** the tab shows the phase and bytes and disables its controls
+- **THEN** the tab shows the phase and bytes
 
 #### Scenario: Two hosts in one operation
 - **WHEN** the operation of `local` joins a selected host
 - **THEN** the page names both hosts
+
+### Requirement: Controls during an operation
+A running operation SHALL disable the controls of its agent.
+
+#### Scenario: A running install
+- **WHEN** an install runs
+- **THEN** the controls of the agent are disabled
 
 ### Requirement: Failed operation on the page
 A failed operation SHALL show its `error`.
@@ -1274,8 +1485,7 @@ that host.
 - **THEN** each header shows its version
 
 ### Requirement: Agent events on the page
-`acp_agent_updated` SHALL patch the agent of its host, and read the flags and
-the models again when `operation` is null.
+`acp_agent_updated` SHALL patch the agent of its host.
 
 #### Scenario: An event
 - **WHEN** an `acp_agent_updated` event arrives
@@ -1284,6 +1494,14 @@ the models again when `operation` is null.
 #### Scenario: An uninstalled agent out of the index
 - **WHEN** the event is of an uninstalled agent that left the index
 - **THEN** the page drops it
+
+### Requirement: Flags and models after an operation
+When `operation` is null, `acp_agent_updated` SHALL also read the flags and the
+models again.
+
+#### Scenario: An ended operation
+- **WHEN** an event with a null `operation` arrives
+- **THEN** the flags and the models are read again
 
 ### Requirement: Set route of a host
 `PUT /v1/acp-agents/installed` SHALL take `AgentSetDto`: `{agents: [{id,
@@ -1317,8 +1535,7 @@ The host SHALL check the whole set before it saves anything.
 - **THEN** nothing changes
 
 ### Requirement: Refused set
-The host SHALL answer `400`, name the agent and change nothing in each of these
-cases:
+The host SHALL answer `400` and name the agent in each of these cases:
 
 ```
 An id or a version does not match the pattern of an index entry.
@@ -1339,14 +1556,34 @@ The refusal of shells and of env -S refuses the entry.
 - **WHEN** `entry.id` is not `id`
 - **THEN** the set is refused
 
+### Requirement: No change by a refused set
+A refused set SHALL change nothing on the host.
+
+#### Scenario: A duplicate id
+- **WHEN** two agents have the same id
+- **THEN** nothing changes
+
 ### Requirement: Accepted set
-Else the host SHALL save the set (see "Table of the synced set"), answer `202`
-with `AgentSetStatusDto`, and work in the background. A long download must not
-hold the later pushes.
+Else the host SHALL save the set (see "Record of the synced set").
+
+#### Scenario: A good set
+- **WHEN** the set passes the checks
+- **THEN** the host saves it
+
+### Requirement: Answer of an accepted set
+The host SHALL answer an accepted set with `202` and `AgentSetStatusDto`. A long
+download must not hold the later pushes.
 
 #### Scenario: A good set
 - **WHEN** the set passes the checks
 - **THEN** the answer is `202` at once
+
+### Requirement: Work of an accepted set
+The host SHALL do the work of an accepted set in the background.
+
+#### Scenario: A long download
+- **WHEN** a set needs a long download
+- **THEN** the answer does not wait for it
 
 ### Requirement: Equal registry agents
 The host SHALL make its registry agents equal to the set.
@@ -1416,9 +1653,16 @@ A daemon with no saved set SHALL answer an empty list.
 - **WHEN** a daemon saved no set
 - **THEN** the list is empty
 
-### Requirement: Retry of a blocked agent
-The host SHALL look for the missing runner of a `blocked` agent at each
-`host_check`, and install the agent when the runner is there.
+### Requirement: Search for a missing runner
+The host SHALL look for the missing runner of a `blocked` agent at each host
+check.
+
+#### Scenario: A blocked agent
+- **WHEN** a host check comes
+- **THEN** the host looks for the runner
+
+### Requirement: Install of a blocked agent
+The host SHALL install a `blocked` agent when its missing runner is there.
 
 #### Scenario: A runner appears
 - **WHEN** the user installs `uv` on the host
@@ -1484,12 +1728,18 @@ The write of a record SHALL check the saved set under the lock of the save.
 - **THEN** it checks the saved set under the same lock
 
 ### Requirement: Late result of an old set
-A result for a version that the set does not have SHALL write no record, and its
-version directory goes.
+A result for a version that the set does not have SHALL write no record.
 
 #### Scenario: A late install
 - **WHEN** an install of an old version ends late
-- **THEN** no record is written and the directory is removed
+- **THEN** no record is written
+
+### Requirement: Directory of a late result
+The version directory of a result that the set does not have SHALL be removed.
+
+#### Scenario: A late install
+- **WHEN** an install of an old version ends late
+- **THEN** its directory is removed
 
 ### Requirement: Removal that a new set ends
 A removal that waits SHALL end where the new set has the agent. The versions are
@@ -1522,17 +1772,20 @@ version, also while the host stops the old operation.
 - **WHEN** the host still stops the old operation
 - **THEN** the status says `pending` at the new version
 
-### Requirement: Time of the set push
+### Requirement: Order of the set push
 The source SHALL push the set after the AI gateways and before the AI permission
-settings ([[hosts#23]]), and after each change of its records.
-
-#### Scenario: A record change
-- **WHEN** the source installs an agent
-- **THEN** it pushes the set
+settings ([[hosts#23]]).
 
 #### Scenario: The full push
 - **WHEN** the full push runs
 - **THEN** the set goes after the gateways and before the AI permission settings
+
+### Requirement: Set push on a record change
+The source SHALL push the set after each change of its records.
+
+#### Scenario: A record change
+- **WHEN** the source installs an agent
+- **THEN** it pushes the set
 
 ### Requirement: Digest item of the set
 The digest item `acp_agents` ([[daemon-link#33]]) SHALL cover the ids and
@@ -1557,12 +1810,12 @@ The empty set SHALL be a set.
 - **THEN** it pushes an empty set and the host saves it
 
 ### Requirement: Status read of the source
-The source SHALL read the status with each digest read, and at each `host_check`
+The source SHALL read the status with each digest read, and at each host check
 while an agent is `pending`.
 
 #### Scenario: A pending agent
 - **WHEN** an agent is `pending`
-- **THEN** the source reads the status at each `host_check`
+- **THEN** the source reads the status at each host check
 
 ### Requirement: Status in the host sync
 The `HostDto.sync` of the host SHALL show the agent status.
@@ -1658,8 +1911,8 @@ For a host that answers `404` to the set `PUT`, the other pushes SHALL continue.
 
 ### Requirement: Managed host
 A host SHALL be managed while a source read its digest or pushed a set in the
-last 5 minutes (`Timeouts::agent_managed`). The source reads the digest each 60
-seconds, so this is five missed reads.
+last 5 minutes. The source reads the digest each 60 seconds, so this is five
+missed reads.
 
 #### Scenario: A live source
 - **WHEN** the source read the digest a minute ago
@@ -1697,12 +1950,19 @@ A host that is not managed SHALL own its agents.
 
 ### Requirement: Deletion of the saved set
 When a host that is not managed starts an operation or an uninstall, it SHALL
-first delete its saved set, and stop the work of that set as a new set does (see
-"Running operation that a new set stops").
+first delete its saved set.
 
 #### Scenario: A local change
 - **WHEN** the user installs an agent on an unmanaged host
 - **THEN** the saved set is deleted first
+
+### Requirement: Work of a deleted set
+A host that deletes its saved set SHALL stop the work of that set as a new set
+does (see "Running operation that a new set stops").
+
+#### Scenario: Work under way
+- **WHEN** the user starts an operation while the work of the set runs
+- **THEN** that work stops
 
 ### Requirement: Requests that keep the set
 A refused request, and an install that does nothing, SHALL keep the set.
@@ -1728,12 +1988,18 @@ The digest of a host with a deleted set SHALL have no item `acp_agents`.
 
 ### Requirement: Source push after a local change
 When the source connects again, its first digest read finds no item, and the
-source SHALL push its set, also where the set did not change. The versions of
-the source then win.
+source SHALL push its set, also where the set did not change.
 
 #### Scenario: An unchanged source
 - **WHEN** the source connects after a local change
-- **THEN** it restores its set
+- **THEN** it pushes its set
+
+### Requirement: Source versions after a local change
+After that push, the versions of the source SHALL win.
+
+#### Scenario: A local change of a version
+- **WHEN** the source connects after a local change
+- **THEN** the host takes the versions of the source
 
 ### Requirement: No ACP agent package in setup
 Host setup and host update SHALL install no ACP agent package.
@@ -1803,11 +2069,13 @@ custom entries.
 - **THEN** the installed agents come before the custom entries
 
 ### Requirement: on_this_machine
-`on_this_machine` SHALL keep its meaning.
+`on_this_machine` SHALL keep its meaning: it is true when the agent registry of
+the daemon reports the agent ready ([[hosts#83]]).
 
-#### Scenario: An agent of this daemon
+#### Scenario: A ready agent
+- **GIVEN** the agent registry of the daemon reports an agent ready
 - **WHEN** a client reads the inspection
-- **THEN** `on_this_machine` means what it did
+- **THEN** its `on_this_machine` is true
 
 ### Requirement: Agent already present
 An agent SHALL be `already_present` when nothing that its preparation installs
@@ -1840,8 +2108,8 @@ An update SHALL upgrade the selected runtimes and provider CLIs as before.
 - **THEN** its provider CLI is upgraded
 
 ### Requirement: Agent packages of an earlier setup
-An update SHALL upgrade and remove no ACP agent package that an earlier setup
-installed.
+An update SHALL leave each ACP agent package that an earlier setup installed as
+it is: no upgrade and no removal.
 
 #### Scenario: An earlier package
 - **WHEN** an update runs

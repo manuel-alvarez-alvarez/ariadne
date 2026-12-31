@@ -2,11 +2,9 @@
 
 ## Purpose
 
-The relay owns one agent's stdio independently of daemon connections.
-
 In scope:
 
-- the relay
+- the relay of one agent's stdio
 
 Out of scope:
 
@@ -22,6 +20,13 @@ Known gaps:
 - Frame size and journal retention limits are not implemented.
 
 ## Requirements
+
+### Requirement: Ownership of the agent stdio
+The relay SHALL own one agent's stdio independently of daemon connections.
+
+#### Scenario: No daemon
+- **WHEN** no daemon is connected to a relay
+- **THEN** the relay keeps the stdio of its agent
 
 ### Requirement: Relay command
 The relay SHALL start as `ariadned relay --session ID --agent NAME --task ID
@@ -41,12 +46,18 @@ telemetry, or database startup.
 - **THEN** no daemon configuration, telemetry or database starts
 
 ### Requirement: Child process of the relay
-The relay SHALL start exactly one child, with inherited environment and working
-directory.
+The relay SHALL start exactly one child.
 
 #### Scenario: A start
 - **WHEN** the relay starts
-- **THEN** one child runs with the environment and directory of the relay
+- **THEN** one child runs
+
+### Requirement: Environment and directory of the child
+The child SHALL start with the inherited environment and working directory.
+
+#### Scenario: A start
+- **WHEN** the relay starts its child
+- **THEN** the child has the environment and directory of the relay
 
 ### Requirement: Pipes of the child
 The relay SHALL pipe stdin, stdout, and stderr of the child.
@@ -69,17 +80,26 @@ No shell SHALL interpret the command arguments.
 - **WHEN** an argument has a shell character
 - **THEN** the program gets it unchanged
 
-### Requirement: Exit codes of the relay
-Clap errors SHALL exit 2, relay failures exit 1, and completed relay operations
-exit 0.
+### Requirement: Exit code of a Clap error
+Clap errors SHALL exit 2.
 
 #### Scenario: A bad argument
 - **WHEN** a caller gives a bad argument
 - **THEN** the command exits 2
 
-#### Scenario: A failure
+### Requirement: Exit code of a relay failure
+Relay failures SHALL exit 1.
+
+#### Scenario: A failed relay
 - **WHEN** the relay fails
 - **THEN** it exits 1
+
+### Requirement: Exit code of a completed operation
+Completed relay operations SHALL exit 0.
+
+#### Scenario: A completed operation
+- **WHEN** a relay operation completes
+- **THEN** the relay exits 0
 
 ### Requirement: Agent failure as an exit frame
 An agent failure SHALL be an exit frame, rather than a relay failure.
@@ -111,21 +131,34 @@ underscores.
 - **WHEN** the ID has a slash
 - **THEN** the relay refuses it
 
-### Requirement: Modes of the relay files
-The relay SHALL create the relay directory with mode 0700 and the journal with
-mode 0600. The socket's parent directory restricts access to the home owner.
+### Requirement: Mode of the relay directory
+The relay SHALL create the relay directory with mode 0700. The socket's parent
+directory restricts access to the home owner.
 
-#### Scenario: A new session
+#### Scenario: The directory
 - **WHEN** the relay creates its files
-- **THEN** the directory has 0700 and the journal 0600
+- **THEN** the directory has 0700
+
+### Requirement: Mode of the journal
+The relay SHALL create the journal with mode 0600.
+
+#### Scenario: The journal
+- **WHEN** the relay creates its files
+- **THEN** the journal has 0600
 
 ### Requirement: No overwrite of session files
-The relay SHALL never overwrite existing session files or unlink an occupied
-socket.
+The relay SHALL never overwrite existing session files.
 
-#### Scenario: An existing session
+#### Scenario: A second relay
 - **WHEN** a second relay takes the same ID
 - **THEN** it fails and the files stay
+
+### Requirement: No unlink of an occupied socket
+The relay SHALL never unlink an occupied socket.
+
+#### Scenario: An occupied socket
+- **WHEN** a relay starts while another relay holds the socket of its ID
+- **THEN** the socket stays
 
 ### Requirement: Framing of the socket
 The socket SHALL use UTF-8 JSON objects separated by newlines in both
@@ -169,11 +202,18 @@ advertised version.
 - **THEN** the client disconnects with no acknowledgment
 
 ### Requirement: Greeting outside the journal
-The greeting SHALL NOT be journaled or acknowledged.
+The greeting SHALL NOT be journaled.
 
 #### Scenario: A connection
 - **WHEN** the relay sends the greeting
 - **THEN** the journal does not have it
+
+### Requirement: No acknowledgment of the greeting
+The greeting SHALL NOT be acknowledged.
+
+#### Scenario: A client with the greeting
+- **WHEN** a client gets the greeting
+- **THEN** it sends no acknowledgment for it
 
 ### Requirement: Agent transport
 The agent transport SHALL remain ACP JSON lines.
@@ -190,13 +230,19 @@ unterminated final line also becomes a frame.
 - **WHEN** the output ends with no newline
 - **THEN** that line becomes a frame
 
-### Requirement: Content of an output frame
-The relay SHALL remove the line terminator and preserve the other contents of a
-line without parsing ACP.
+### Requirement: Line terminator of an output frame
+The relay SHALL remove the line terminator of a line.
 
 #### Scenario: A line
 - **WHEN** the agent writes a line
-- **THEN** the frame data is the line without its terminator
+- **THEN** the frame data does not have its terminator
+
+### Requirement: Content of an output frame
+The relay SHALL preserve the other contents of a line without parsing ACP.
+
+#### Scenario: A line
+- **WHEN** the agent writes a line
+- **THEN** the frame data is the line as written
 
 ### Requirement: Sequence of output frames
 Output frames SHALL have increasing `seq` values starting at 1.
@@ -205,13 +251,19 @@ Output frames SHALL have increasing `seq` values starting at 1.
 - **WHEN** the agent writes its first line
 - **THEN** its `seq` is 1
 
-### Requirement: Order of output frames
-Stdout order and stderr order SHALL each match their source pipe. Across pipes,
-order follows observation by the relay.
+### Requirement: Order within one pipe
+Stdout order and stderr order SHALL each match their source pipe.
 
-#### Scenario: Two lines of one pipe
+#### Scenario: Two lines
 - **WHEN** the agent writes two lines to stdout
 - **THEN** the frames keep their order
+
+### Requirement: Order across the pipes
+Across pipes, the order of output frames SHALL follow observation by the relay.
+
+#### Scenario: Both pipes
+- **WHEN** the relay observes a stderr line before a stdout line
+- **THEN** the stderr frame has the lower `seq`
 
 ### Requirement: Form of an output frame
 An output frame SHALL have the form
@@ -222,11 +274,18 @@ An output frame SHALL have the form
 - **THEN** the frame has that form
 
 ### Requirement: Stderr frames
-Stderr SHALL use `"stream":"stderr"` and never enter agent stdin.
+Stderr SHALL use `"stream":"stderr"`.
 
-#### Scenario: A stderr line
+#### Scenario: A line on stderr
 - **WHEN** the agent writes to stderr
 - **THEN** the frame has the stream `stderr`
+
+### Requirement: Stderr outside agent stdin
+Stderr SHALL never enter agent stdin.
+
+#### Scenario: A line on stderr
+- **WHEN** the agent writes to stderr
+- **THEN** agent stdin does not get it
 
 ### Requirement: Journal before delivery
 The relay SHALL append every output frame to the journal and synchronize it
@@ -331,14 +390,29 @@ skip a frame.
 - **WHEN** a client disconnects before it acknowledges
 - **THEN** the next connection gets the frames again
 
-### Requirement: Replacement of a connection
+### Requirement: Drain of the previous connection
 A new connection SHALL drain available complete frames from the previous
-connection before it takes ownership. It then closes the previous handler and
-reports acceptance in its greeting.
+connection before it takes ownership.
 
-#### Scenario: A second connection
+#### Scenario: A new client
+- **GIVEN** the previous connection has complete frames available
 - **WHEN** a new client connects
-- **THEN** it takes ownership and the old handler closes
+- **THEN** the relay takes those frames before the new connection takes
+  ownership
+
+### Requirement: Close of the previous handler
+After the drain, a new connection SHALL close the previous handler.
+
+#### Scenario: A new client
+- **WHEN** a new client connects
+- **THEN** the old handler closes
+
+### Requirement: Report of acceptance
+A new connection SHALL report acceptance in its greeting.
+
+#### Scenario: A new client
+- **WHEN** a new client connects
+- **THEN** its greeting reports acceptance
 
 ### Requirement: Malformed connection
 Malformed frames, invalid cursors, or invalid acknowledgments SHALL close that
@@ -416,12 +490,18 @@ The relay SHALL advance `last_input_seq` only after successful persistence.
 - **THEN** `last_input_seq` stays
 
 ### Requirement: Full or closed stdin queue
-A full or closed stdin queue SHALL close the connection without accepting that
-input.
+A full or closed stdin queue SHALL close the connection.
 
 #### Scenario: A full queue
 - **WHEN** the queue is full
-- **THEN** the connection closes and the input is not accepted
+- **THEN** the connection closes
+
+### Requirement: Input at a full or closed queue
+A full or closed stdin queue SHALL NOT accept the input.
+
+#### Scenario: A full queue
+- **WHEN** the queue is full and an input arrives
+- **THEN** the input is not accepted
 
 ### Requirement: Retry of a rejected input
 The next greeting SHALL exclude rejected input, so the daemon can retry it
@@ -461,12 +541,20 @@ Permission requests SHALL remain journaled like any stdout message.
 - **WHEN** the agent asks for a permission while no daemon is connected
 - **THEN** the next connection replays the request
 
-### Requirement: Disconnection of a daemon
-Disconnection SHALL never close agent stdin or supply a permission answer.
+### Requirement: Agent stdin after a disconnection
+Disconnection SHALL never close agent stdin.
 
-#### Scenario: A pending permission
+#### Scenario: A lost daemon
 - **WHEN** the daemon disconnects
-- **THEN** stdin stays open and no answer is made
+- **THEN** stdin stays open
+
+### Requirement: Permission answer after a disconnection
+Disconnection SHALL never supply a permission answer.
+
+#### Scenario: A lost daemon
+- **GIVEN** a permission request waits
+- **WHEN** the daemon disconnects
+- **THEN** no answer is made
 
 ### Requirement: Detection of agent exit
 The relay SHALL detect agent exit without reaping the agent.
@@ -484,12 +572,18 @@ when descendants have redirected output.
 - **THEN** the descendant is killed
 
 ### Requirement: Reap after the kill
-The relay SHALL reap the direct child after the kill, then disarm process group
-cleanup.
+The relay SHALL reap the direct child after the kill.
 
-#### Scenario: An exit
+#### Scenario: A killed group
 - **WHEN** the group is killed
-- **THEN** the relay reaps the child and disarms the cleanup
+- **THEN** the relay reaps the child
+
+### Requirement: Disarm of the group cleanup
+The relay SHALL disarm process group cleanup after it reaps the child.
+
+#### Scenario: A reaped child
+- **WHEN** the relay reaped the child
+- **THEN** the cleanup of the process group is disarmed
 
 ### Requirement: No kill after the reap
 The relay SHALL send no kill after that reap, including during terminal
@@ -521,11 +615,17 @@ A signal exit SHALL have `code:null` and the numeric Unix `signal`.
 - **WHEN** a signal ends the agent
 - **THEN** `code` is null and `signal` is its number
 
-### Requirement: Exited state
-The relay SHALL stop agent execution immediately and retain the socket in the
-`exited` state.
+### Requirement: Stop of agent execution
+The relay SHALL stop agent execution immediately.
 
-#### Scenario: An exit with no daemon
+#### Scenario: An exit
+- **WHEN** the agent exits
+- **THEN** agent execution stops at once
+
+### Requirement: Exited state
+The relay SHALL retain the socket in the `exited` state.
+
+#### Scenario: No daemon
 - **WHEN** the agent exits with no daemon connected
 - **THEN** the socket stays in the `exited` state
 
@@ -539,13 +639,19 @@ status.
 - **THEN** it gets the outstanding output and the exit frame
 - **AND** after its acknowledgment the relay exits 0
 
-### Requirement: Files after the exit
-The relay SHALL remove the socket when it exits, and retain the completed
-journal for inspection.
+### Requirement: Socket after the exit
+The relay SHALL remove the socket when it exits.
 
-#### Scenario: A completed relay
+#### Scenario: After the exit frame
 - **WHEN** the relay exits after the exit frame
-- **THEN** the socket is gone and the journal stays
+- **THEN** the socket is gone
+
+### Requirement: Journal after the exit
+The relay SHALL retain the completed journal for inspection.
+
+#### Scenario: After the exit frame
+- **WHEN** the relay exits after the exit frame
+- **THEN** the journal stays
 
 ### Requirement: Stop frame
 The relay SHALL accept `{"type":"stop"}` with or without replay in every
@@ -564,12 +670,19 @@ first.
 - **THEN** the full process group is killed
 
 ### Requirement: Reap after a stop kill
-At a stop, the relay SHALL reap the direct child after the kill, then disarm
-process group cleanup.
+At a stop, the relay SHALL reap the direct child after the kill.
 
 #### Scenario: A stop
-- **WHEN** the group is killed
+- **WHEN** the group is killed at a stop
 - **THEN** the relay reaps the child
+
+### Requirement: Disarm of the cleanup at a stop
+At a stop, the relay SHALL disarm process group cleanup after it reaps the
+child.
+
+#### Scenario: A stop
+- **WHEN** the relay reaped the child at a stop
+- **THEN** the cleanup of the process group is disarmed
 
 ### Requirement: Stop of a reaped agent
 If the relay already reaped the agent, it SHALL send no further kill.
@@ -579,11 +692,18 @@ If the relay already reaped the agent, it SHALL send no further kill.
 - **THEN** no kill is sent and the descendants stay stopped
 
 ### Requirement: Files at a stop
-At a stop, the relay SHALL remove the socket and journal, then exit 0.
+At a stop, the relay SHALL remove the socket and journal.
 
 #### Scenario: A stop
 - **WHEN** the relay stops
-- **THEN** both files are gone and it exits 0
+- **THEN** both files are gone
+
+### Requirement: Exit code of a stop
+After a stop removed its files, the relay SHALL exit 0.
+
+#### Scenario: A stop
+- **WHEN** the relay stops
+- **THEN** it exits 0
 
 ### Requirement: Ctrl-C of the relay
 Ctrl-C SHALL use the same stop behavior.
@@ -592,12 +712,18 @@ Ctrl-C SHALL use the same stop behavior.
 - **WHEN** the user presses Ctrl-C
 - **THEN** the relay stops as for a stop frame
 
-### Requirement: Interrupt listener
-The relay SHALL register its interrupt listener before readiness and retain it
-across transport loop iterations.
+### Requirement: Interrupt listener before readiness
+The relay SHALL register its interrupt listener before readiness.
 
 #### Scenario: An early interrupt
 - **WHEN** Ctrl-C comes as soon as the relay is ready
+- **THEN** the relay stops
+
+### Requirement: Retention of the interrupt listener
+The relay SHALL retain its interrupt listener across transport loop iterations.
+
+#### Scenario: A late interrupt
+- **WHEN** Ctrl-C comes after the transport loop ran many times
 - **THEN** the relay stops
 
 ### Requirement: Status line
@@ -637,8 +763,14 @@ The status SHALL require no daemon or terminal escape support.
 - **THEN** the status is printed
 
 ### Requirement: Status thread
-A thread of its own SHALL write the status. A full or closed stdout never stops
-the transport.
+A thread of its own SHALL write the status.
+
+#### Scenario: A slow reader
+- **WHEN** the reader of stdout does not read
+- **THEN** the transport goes on, as another thread writes the status
+
+### Requirement: Transport with a full or closed stdout
+A full or closed stdout SHALL never stop the transport.
 
 #### Scenario: A closed pipe
 - **WHEN** the status pipe is closed

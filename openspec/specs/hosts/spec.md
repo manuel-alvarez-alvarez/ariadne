@@ -57,8 +57,15 @@ The settings daemon database SHALL store the colour and icon for `local` too.
 - **THEN** `local` keeps the colour
 
 ### Requirement: Additive host migration
-The database migration for the hosts SHALL be additive and SHALL preserve
-existing data.
+The database migration for the hosts SHALL be additive.
+
+#### Scenario: An older database
+- **GIVEN** a database with data from before the migration
+- **WHEN** the daemon opens it
+- **THEN** the migration only adds to the database
+
+### Requirement: Data through the host migration
+The database migration for the hosts SHALL preserve existing data.
 
 #### Scenario: An older database
 - **GIVEN** a database with data from before the migration
@@ -161,16 +168,15 @@ API validation errors SHALL name the invalid field.
 - **THEN** the error names the field `endpoint`
 
 ### Requirement: Characters of a host name
-A host name SHALL contain only letters, digits, `-`, and `_`, and SHALL NOT be
-empty.
+A host name SHALL be a non-empty name of only letters, digits, `-`, and `_`.
 
 #### Scenario: A name with a space
-- **WHEN** the user adds a host with the name `a b`
-- **THEN** the host is refused
+- **WHEN** a client adds a host with the name `a b`
+- **THEN** the add is refused
 
 #### Scenario: An empty name
-- **WHEN** the user adds a host with an empty name
-- **THEN** the host is refused
+- **WHEN** a client adds a host with an empty name
+- **THEN** the add is refused
 
 ### Requirement: Reserved host names
 The names `local` and `all` SHALL be reserved.
@@ -194,13 +200,21 @@ A host SHALL NOT be renamed.
 - **THEN** the answer lists only `local`
 
 ### Requirement: Order of the host list
-The first row of the host list SHALL be `local`, and the other rows SHALL follow
-in database insertion order.
+The first row of the host list SHALL be `local`.
 
 #### Scenario: Stored hosts
 - **GIVEN** the hosts `zeta` and then `alpha` were added
 - **WHEN** a client reads `GET /v1/hosts`
-- **THEN** the order is `local`, `zeta`, `alpha`
+- **THEN** the first row is `local`
+
+### Requirement: Order of the other hosts
+The rows of the host list after `local` SHALL follow in database insertion
+order.
+
+#### Scenario: Stored hosts
+- **GIVEN** the hosts `zeta` and then `alpha` were added
+- **WHEN** a client reads `GET /v1/hosts`
+- **THEN** the other rows are `zeta`, then `alpha`
 
 ### Requirement: Position after a reconnect
 A reconnect of a host SHALL preserve its position in the list, before and after
@@ -263,16 +277,19 @@ health check (see "Health check of a ready host").
 
 ### Requirement: Event for a runtime change
 Runtime changes of status, endpoint, error, sync, stats, pressure, or hold SHALL
-also publish `host_updated`. Each change of status, and each change of the host
-by a reconnect, SHALL publish one `host_updated`.
-
-#### Scenario: A forward that comes up
-- **WHEN** an `ssh` host goes from `connecting` to `ready`
-- **THEN** one `host_updated` carries the change
+also publish `host_updated`.
 
 #### Scenario: A sync change
 - **WHEN** the sync of a host changes
 - **THEN** one `host_updated` is published for the change
+
+### Requirement: One event for each change of status
+Each change of status, and each change of the host by a reconnect, SHALL publish
+one `host_updated`.
+
+#### Scenario: A forward that comes up
+- **WHEN** an `ssh` host goes from `connecting` to `ready`
+- **THEN** one `host_updated` carries the change
 
 ### Requirement: Event for a removed host
 A removal of a host SHALL publish `host_deleted` with the full removed
@@ -377,8 +394,8 @@ For a host saved without a `remote`, the stored `remote` SHALL stay empty and
 
 ### Requirement: Failed far home lookup
 A far home call that fails, prints an empty or a non-absolute path, or runs past
-`ssh_home` SHALL make the host `down` with the error `the far home lookup
-failed: <reason>`, plus the last stderr line of SSH if any.
+its limit SHALL make the host `down` with the error `the far home lookup failed:
+<reason>`, plus the last stderr line of SSH if any.
 
 #### Scenario: A call that fails
 - **WHEN** the home call fails and SSH writes a stderr line
@@ -393,7 +410,7 @@ failed: <reason>`, plus the last stderr line of SSH if any.
 - **THEN** the host is `down`
 
 #### Scenario: A call past its bound
-- **WHEN** the home call runs past `ssh_home`
+- **WHEN** the home call runs past its limit
 - **THEN** the host is `down`
 
 #### Scenario: A long stderr line
@@ -414,7 +431,7 @@ The process of the far home call SHALL end with the call, also on a reconnect
 and on an idle restart of the daemon, as the process of a forward does.
 
 #### Scenario: A call past its bound
-- **WHEN** the home call runs past `ssh_home`
+- **WHEN** the home call runs past its limit
 - **THEN** its process ends
 
 #### Scenario: A reconnect during the call
@@ -440,33 +457,33 @@ The host SHALL be `connecting` while the forward process starts.
 - **THEN** the host is `connecting`
 
 ### Requirement: Health probe of a new forward
-The daemon SHALL probe `GET /v1/health` through the port every
-`ssh_probe_interval`, each probe bounded by `ssh_probe`.
+The daemon SHALL probe `GET /v1/health` through the port at each probe interval,
+each probe bounded by the probe limit.
 
 #### Scenario: A far daemon that is slow to answer
 - **WHEN** the far daemon does not answer yet
-- **THEN** the daemon probes again after `ssh_probe_interval`
+- **THEN** the daemon probes again after the probe interval
 
 ### Requirement: Ready forward
-On the first good answer through a new forward, the host SHALL be `ready` and
-its `endpoint` SHALL be `http://127.0.0.1:<port>`.
+On the first good answer through a new forward, the host SHALL be `ready`, with
+the `endpoint` `http://127.0.0.1:<port>`.
 
-#### Scenario: A good first answer
-- **WHEN** the far daemon answers through the forward
-- **THEN** the host is `ready` with the loopback endpoint
+#### Scenario: A first good answer
+- **WHEN** a new forward gives its first good answer
+- **THEN** the host is `ready` with that endpoint
 
 ### Requirement: Kill of an unanswered forward
-When no good answer comes in `host_connect`, the daemon SHALL kill the forward
-process.
+When no good answer comes in the connect limit, the daemon SHALL kill the
+forward process.
 
 #### Scenario: No answer in time
-- **WHEN** no good answer comes in `host_connect`
+- **WHEN** no good answer comes in the connect limit
 - **THEN** the daemon kills the process
 
 ### Requirement: Error of an unanswered forward
-When no good answer comes in `host_connect`, the host SHALL be `down` with the
-error `the far daemon does not answer through the forward: <reason>`, followed
-by `: <line>` when SSH wrote a last stderr line.
+When no good answer comes in the connect limit, the host SHALL be `down` with
+the error `the far daemon does not answer through the forward: <reason>`,
+followed by `: <line>` when SSH wrote a last stderr line.
 
 #### Scenario: A far daemon that does not answer
 - **WHEN** no good answer comes and SSH wrote a last line
@@ -494,8 +511,7 @@ includes reconnect requests.
 - **THEN** the host reports only `down`
 
 ### Requirement: Deadline of a cleanup attempt
-Each cleanup attempt SHALL have a five-second deadline
-(`Timeouts::ssh_forward_end`).
+Each cleanup attempt SHALL have a five-second deadline.
 
 #### Scenario: A group that stays
 - **WHEN** the group of a forward is still there after five seconds
@@ -510,8 +526,7 @@ polling without an error until the cleanup deadline.
 - **THEN** the daemon polls on and reports no error before the deadline
 
 ### Requirement: Poll of a process group
-The daemon SHALL poll for the disappearance of the group every ten milliseconds
-(`ssh_forward_poll`).
+The daemon SHALL poll for the disappearance of the group every ten milliseconds.
 
 #### Scenario: A group that ends
 - **WHEN** the group disappears
@@ -548,17 +563,17 @@ The daemon SHALL block the replacement forward until the old group disappears.
 - **THEN** no new forward starts
 
 ### Requirement: Status of an exited forward
-When the forward process exits, the host SHALL be `down`, `endpoint` SHALL be
-null and `error` SHALL be the last non-empty stderr line of the process, else
-its exit status.
+When the forward process exits, the host SHALL be `down`, with a null `endpoint`
+and, as `error`, the last non-empty stderr line of the process, else its exit
+status.
 
 #### Scenario: An exit with a stderr line
-- **WHEN** the forward exits after SSH wrote a line
-- **THEN** the host is `down` and `error` is that line
+- **WHEN** the forward process exits after a stderr line
+- **THEN** the host is `down`, `endpoint` is null and `error` is that line
 
-#### Scenario: An exit with no line
-- **WHEN** the forward exits with no stderr line
-- **THEN** `error` is the exit status
+#### Scenario: An exit with no stderr line
+- **WHEN** the forward process exits and wrote no stderr line
+- **THEN** `error` is its exit status
 
 ### Requirement: No guard diagnostics in SSH stderr
 Guard and lifetime-watcher diagnostics SHALL NOT enter the SSH stderr pipe.
@@ -568,12 +583,12 @@ Guard and lifetime-watcher diagnostics SHALL NOT enter the SSH stderr pipe.
 - **THEN** the error holds the stderr of SSH with no guard diagnostics
 
 ### Requirement: Restart of an exited forward
-The daemon SHALL start an exited forward again after `ssh_retry`, doubled after
-each exit up to 60 seconds and reset by a `ready`.
+The daemon SHALL start an exited forward again after the forward retry delay,
+doubled after each exit up to 60 seconds and reset by a `ready`.
 
 #### Scenario: An exit
 - **WHEN** the forward exits
-- **THEN** the daemon starts it again after `ssh_retry`
+- **THEN** the daemon starts it again after the forward retry delay
 
 #### Scenario: Several exits
 - **WHEN** the forward exits again and again
@@ -634,12 +649,12 @@ CLI host selection SHALL follow [[command-line-interface]].
 - **THEN** the client refuses it
 
 ### Requirement: Health check of a ready host
-The daemon SHALL check `GET /v1/health` of each `ready` host every `host_check`,
-`ssh` and `direct` alike, each check bounded by `ssh_probe`.
+The daemon SHALL check `GET /v1/health` of each `ready` host every host check,
+`ssh` and `direct` alike, each check bounded by the probe limit.
 
 #### Scenario: A ready host
 - **WHEN** a host is `ready`
-- **THEN** the daemon checks its health every `host_check`
+- **THEN** the daemon checks its health every host check
 
 ### Requirement: Good health answer
 A good answer of a health check SHALL be a success with `status` `ok`.
@@ -649,11 +664,11 @@ A good answer of a health check SHALL be a success with `status` `ok`.
 - **THEN** it is not a good answer
 
 ### Requirement: Unanswered ready host
-A `ready` host with no good answer for `host_unanswered` SHALL be `down`, and
-`error` SHALL be `<endpoint> has not answered for <host_unanswered>: <reason>`.
+A `ready` host with no good answer for the unanswered limit SHALL be `down`, and
+`error` SHALL be `<endpoint> has not answered for <unanswered limit>: <reason>`.
 
 #### Scenario: A direct host that stops
-- **WHEN** a `ready` `direct` host gives no good answer for `host_unanswered`
+- **WHEN** a `ready` `direct` host gives no good answer for the unanswered limit
 - **THEN** it is `down` with that error
 
 ### Requirement: Kill of an unanswered ssh forward
@@ -681,11 +696,11 @@ A `direct` host that is `down` for no answer SHALL keep its configured
 - **THEN** its `endpoint` is the configured one
 
 ### Requirement: Check interval of a connecting direct host
-The daemon SHALL check a `connecting` `direct` host every `ssh_probe_interval`.
+The daemon SHALL check a `connecting` `direct` host at each probe interval.
 
 #### Scenario: A connecting direct host
 - **WHEN** a `direct` host is `connecting`
-- **THEN** the daemon checks it every `ssh_probe_interval`
+- **THEN** the daemon checks it at each probe interval
 
 ### Requirement: First good answer of a direct host
 The first good answer of a `direct` host SHALL make it `ready`.
@@ -695,16 +710,16 @@ The first good answer of a `direct` host SHALL make it `ready`.
 - **THEN** it is `ready`
 
 ### Requirement: Direct host that does not answer
-A `direct` host with no good answer in `host_connect` SHALL be `down`, and
+A `direct` host with no good answer in the connect limit SHALL be `down`, and
 `error` SHALL be `<endpoint> does not answer: <reason>`.
 
 #### Scenario: No answer in time
-- **WHEN** a `direct` host gives no good answer in `host_connect`
+- **WHEN** a `direct` host gives no good answer in the connect limit
 - **THEN** it is `down` with that error
 
 ### Requirement: Check of a direct host that is down
-The daemon SHALL go on to check a `direct` host that is `down`, every
-`host_check`.
+The daemon SHALL go on to check a `direct` host that is `down`, every host
+check.
 
 #### Scenario: A down direct host
 - **WHEN** a `direct` host is `down`
@@ -762,14 +777,14 @@ On a reconnect, a `down` `ssh` host SHALL start a new forward at once.
 - **THEN** a new forward starts at once
 
 ### Requirement: Backoff after a reconnect
-On a reconnect of a `down` `ssh` host, its backoff SHALL go back to `ssh_retry`,
-so a forward that then exits waits `ssh_retry` (see "Restart of an exited
-forward").
+On a reconnect of a `down` `ssh` host, its backoff SHALL go back to the forward
+retry delay, so a forward that then exits waits the forward retry delay (see
+"Restart of an exited forward").
 
 #### Scenario: An exit after a reconnect
 - **GIVEN** a `down` host with a long backoff
 - **WHEN** the user reconnects it and the new forward exits
-- **THEN** the next wait is `ssh_retry`
+- **THEN** the next wait is the forward retry delay
 
 ### Requirement: Kill of a connecting try on reconnect
 On a reconnect, a `connecting` `ssh` host SHALL lose its current try: the daemon
@@ -837,13 +852,15 @@ On a reconnect, a `direct` host SHALL take one health check at once.
 - **THEN** the daemon checks its health once at once
 
 ### Requirement: Status after a reconnect of a direct host
-The status of a reconnected `direct` host SHALL follow the answer: a good answer
-makes it `ready`, and a failed one makes it `down` with the error `<endpoint>
-does not answer: <reason>`.
+A good answer to the check of a reconnected `direct` host SHALL make it `ready`.
 
 #### Scenario: A good answer
 - **WHEN** the check of a reconnected `direct` host is good
 - **THEN** the host is `ready`
+
+### Requirement: Failed check after a reconnect of a direct host
+A failed answer to the check of a reconnected `direct` host SHALL make it `down`
+with the error `<endpoint> does not answer: <reason>`.
 
 #### Scenario: A failed answer
 - **WHEN** the check fails
@@ -976,9 +993,15 @@ itself, and from each ready remote host with `POST /v1/telemetry/series-data`.
 - **THEN** `local` reads them, and no later one
 
 ### Requirement: Host label on a series
-`local` SHALL put a `host` label on each series. An attribute already named
-`host` becomes `exported_host`, with another `exported_` added while that key is
-taken.
+`local` SHALL put a `host` label on each series.
+
+#### Scenario: A series of a host
+- **WHEN** `local` loads the series of a host
+- **THEN** each series has the label `host`
+
+### Requirement: Attribute that is already named host
+An attribute of a series that is already named `host` SHALL become
+`exported_host`, with another `exported_` added while that key is taken.
 
 #### Scenario: A series with its own host attribute
 - **WHEN** a series has an attribute `host`
@@ -1021,8 +1044,14 @@ A scalar SHALL stay a scalar.
 - **THEN** the result is a scalar
 
 ### Requirement: Hosts that a matcher picks
-A `host` matcher SHALL pick the hosts that a selector reads, and a host that no
-selector takes SHALL get no request.
+A `host` matcher SHALL pick the hosts that a selector reads.
+
+#### Scenario: A matcher on one host
+- **WHEN** a selector matches one `host` only
+- **THEN** the selector reads that host
+
+### Requirement: Host that no selector takes
+A host that no selector takes SHALL get no request.
 
 #### Scenario: A matcher on one host
 - **WHEN** a selector matches one `host` only
@@ -1030,11 +1059,18 @@ selector takes SHALL get no request.
 
 ### Requirement: Host matchers in the request to a host
 The request to a host SHALL leave out the matchers on `host` and on its
-`exported_` names, and the evaluation SHALL apply them.
+`exported_` names.
 
 #### Scenario: A host matcher
 - **WHEN** a selector has a `host` matcher
-- **THEN** the request to the host has no such matcher and the result obeys it
+- **THEN** the request to the host has no such matcher
+
+### Requirement: Evaluation of host matchers
+The evaluation SHALL apply the matchers on `host` and on its `exported_` names.
+
+#### Scenario: A host matcher
+- **WHEN** a selector has a `host` matcher
+- **THEN** the result obeys the matcher
 
 ### Requirement: Series data route
 `POST /v1/telemetry/series-data` SHALL take `{"selectors": string[], "from_ms":
@@ -1064,11 +1100,18 @@ raw samples and the rollups of the hours with none
 ### Requirement: Quarter rows of a series
 A counter with quarter rows ([[telemetry#4b]]) SHALL also have `quartered`: the
 rows that `xincrease` reads in place of `rollups`, each quarter with its `width`
-in ms. A rollup with no `width` is an hour.
+in ms.
 
 #### Scenario: A counter with quarter rows
 - **WHEN** a named counter has quarter rows
 - **THEN** its entry has `quartered` with the width of each quarter
+
+### Requirement: Rollup with no width
+A rollup with no `width` SHALL be an hour.
+
+#### Scenario: An hour rollup
+- **WHEN** a row of a counter has no `width`
+- **THEN** it counts as an hour
 
 ### Requirement: No quarter rows
 A daemon with no quarter rows SHALL send no `quartered`, so `xincrease` reads
@@ -1091,15 +1134,15 @@ A value SHALL be a JSON number that reads back as the same `f64`. An infinity or
 - **THEN** it is the string `"+Inf"` or `"-Inf"`
 
 ### Requirement: Refused series data request
-A bad selector SHALL answer `400`, and so SHALL a selector with a bound before
-the year 0 or after the year 9999.
+A selector that is bad, or that has a bound before the year 0 or after the year
+9999, SHALL answer `400`.
 
 #### Scenario: A bad selector
-- **WHEN** a request has a selector that does not parse
+- **WHEN** a client posts a bad selector
 - **THEN** the answer is `400`
 
 #### Scenario: A bound out of range
-- **WHEN** a bound is after the year 9999
+- **WHEN** a selector has a bound after the year 9999
 - **THEN** the answer is `400`
 
 ### Requirement: Series data route not in OpenAPI
@@ -1155,26 +1198,45 @@ hosts.
 - **THEN** each metric is there one time from the union
 
 ### Requirement: Index stats on all
-`index/stats` on `all` SHALL keep its flat fields, with no envelope, and SHALL
-sum them.
+`index/stats` on `all` SHALL keep its flat fields, with no envelope.
 
 #### Scenario: Stats of two hosts
 - **WHEN** a client asks `index/stats` on `all`
-- **THEN** the answer is flat and each field is the sum
+- **THEN** the answer is flat
 
-### Requirement: Healthy and parse requests on all
-`-/healthy` and `parse_query` on `all` SHALL answer as the first host does.
+### Requirement: Sum of index stats on all
+`index/stats` on `all` SHALL sum its fields over the hosts.
+
+#### Scenario: Stats of two hosts
+- **WHEN** a client asks `index/stats` on `all`
+- **THEN** each field is the sum
+
+### Requirement: Health request on all
+`-/healthy` on `all` SHALL answer as the first host does.
+
+#### Scenario: A health request
+- **WHEN** a client asks `-/healthy` on `all`
+- **THEN** the answer is that of the first host
+
+### Requirement: Parse query request on all
+`parse_query` on `all` SHALL answer as the first host does.
 
 #### Scenario: A parse request
 - **WHEN** a client asks `parse_query` on `all`
 - **THEN** the answer is that of the first host
 
-### Requirement: Warnings on parse and stats requests
-`parse_query` and `index/stats` on `all` SHALL carry `warnings` like any other
-request.
+### Requirement: Warnings on parse query requests
+`parse_query` on `all` SHALL carry `warnings` like any other request.
 
 #### Scenario: A parsed query with a failed host
 - **WHEN** a client asks `parse_query` on `all` and one host fails
+- **THEN** the answer keeps the warnings
+
+### Requirement: Warnings on index stats requests
+`index/stats` on `all` SHALL carry `warnings` like any other request.
+
+#### Scenario: A failed host
+- **WHEN** a client asks `index/stats` on `all` and one host fails
 - **THEN** the answer keeps the warnings
 
 ### Requirement: Skip of a failed host
@@ -1215,13 +1277,16 @@ A PromQL query on `all` SHALL always have the answer of `local`.
 - **THEN** the answer has the series of `local`
 
 ### Requirement: Answer when no host answered
-For a request that is not a PromQL query, when no host answered: a `4xx` answer
-of a host SHALL be returned as it came, so a bad query is a `400`; otherwise the
-answer is `502`.
+For a request that is not a PromQL query, when no host answered, a `4xx` answer
+of a host SHALL be returned as it came, so a bad query is a `400`.
 
 #### Scenario: Every host refuses the query
 - **WHEN** every host answers `400`
 - **THEN** the answer is that `400`
+
+### Requirement: Answer with no 4xx when no host answered
+For a request that is not a PromQL query, when no host answered and no host gave
+a `4xx` answer, the answer SHALL be `502`.
 
 #### Scenario: No host answers
 - **WHEN** no host can be reached
@@ -1415,11 +1480,18 @@ full push.
 - **THEN** the daemon pushes it to the host
 
 ### Requirement: Push of a deleted item
-A deleted skill or workflow SHALL be pushed with `DELETE`. A 404 counts as done.
+A deleted skill or workflow SHALL be pushed with `DELETE`.
 
 #### Scenario: A deleted skill
 - **WHEN** a skill is deleted on `local`
 - **THEN** the daemon removes it from the host
+
+### Requirement: Delete of a skill or workflow that the host lacks
+A `404` on the push of a deleted skill or workflow SHALL count as done.
+
+#### Scenario: A missing item
+- **WHEN** the host answers `404` to the delete
+- **THEN** the push is done
 
 ### Requirement: Push of a repository event
 Any repository event SHALL be pushed with the repository push (see "Forge
@@ -1488,12 +1560,12 @@ A failed push SHALL hold back no other one: the later pushes run.
 - **THEN** the other repositories still take their settings
 
 ### Requirement: Retry of a failed push
-The failed pushes SHALL be tried again, each on its own, after
-`host_sync_retry`.
+The failed pushes SHALL be tried again, each on its own, after the sync retry
+delay.
 
 #### Scenario: Two failed pushes
 - **WHEN** two pushes failed
-- **THEN** each one is tried again after `host_sync_retry`
+- **THEN** each one is tried again after the sync retry delay
 
 #### Scenario: A failed skill and file scans
 - **WHEN** a skill push failed and a scan of supporting files runs
@@ -1668,8 +1740,15 @@ host repository that its repository matches (see "Forge repository match").
 - **THEN** it reaches the host
 
 ### Requirement: Row that the learned route writes
-The learned permission route SHALL write the whole row. A row with the same
-repository, tool name, level and key keeps its id and `created_at`.
+The learned permission route SHALL write the whole row.
+
+#### Scenario: A written row
+- **WHEN** the route writes a row
+- **THEN** the host has every field of it
+
+### Requirement: Id of an existing learned row
+A row with the same repository, tool name, level and key SHALL keep its id and
+`created_at` through the learned permission route.
 
 #### Scenario: A second write
 - **WHEN** the route gets a row that exists
@@ -1698,12 +1777,20 @@ A row whose repository has no match SHALL NOT be pushed.
 - **THEN** the daemon does not push it
 
 ### Requirement: Count of skipped permissions
-A row that has no match SHALL be counted in `skipped_permissions`, and recounted
-on each push of a repository or a learned permission.
+A learned permission row that has no match SHALL be counted in
+`skipped_permissions`.
 
 #### Scenario: A permission without a checkout
 - **WHEN** a permission has no checkout on the host
 - **THEN** `skipped_permissions` counts it
+
+### Requirement: Recount of skipped permissions
+The rows with no match SHALL be recounted on each push of a repository or a
+learned permission.
+
+#### Scenario: A later repository push
+- **WHEN** a push adds the checkout that a skipped row needs
+- **THEN** `skipped_permissions` counts it no more
 
 ### Requirement: Sync state with skipped permissions
 A skipped learned permission SHALL leave the sync `state` as it is.
@@ -1775,8 +1862,14 @@ a 422 ([[the-ai-permission-mode#9]]).
 - **THEN** it answers 422 to `enabled: true`
 
 ### Requirement: Refused AI settings as a problem
-A refused AI permission push is a failed push, and its reason SHALL be a problem
-of the host.
+A refused AI permission push SHALL be a failed push.
+
+#### Scenario: A refusal
+- **WHEN** the host refuses the choice
+- **THEN** the push counts as failed
+
+### Requirement: Problem of a refused AI permission push
+The reason of a refused AI permission push SHALL be a problem of the host.
 
 #### Scenario: A refusal
 - **WHEN** the host refuses the choice
@@ -1900,7 +1993,7 @@ A successful `PUT /v1/models/enabled`, `PUT /v1/models/rank` or `PUT
 wait for the next host check.
 
 #### Scenario: A long host check
-- **GIVEN** `host_check` is very long
+- **GIVEN** the host check interval is very long
 - **WHEN** the user ranks, turns off or batch-updates a model on `local`
 - **THEN** the write reaches the host at once
 
@@ -1921,11 +2014,18 @@ A shipped dashboard whose document is the default SHALL be pushed as `POST
 - **THEN** the daemon sends the reset
 
 ### Requirement: Deleted dashboard push
-A deleted dashboard SHALL be pushed as `DELETE`. A 404 counts as done.
+A deleted dashboard SHALL be pushed as `DELETE`.
 
 #### Scenario: A deletion
 - **WHEN** a dashboard is deleted on `local`
 - **THEN** the daemon removes it from the host
+
+### Requirement: Delete of a dashboard that the host lacks
+A `404` on the push of a deleted dashboard SHALL count as done.
+
+#### Scenario: A missing dashboard
+- **WHEN** the host answers `404` to the delete
+- **THEN** the push is done
 
 ### Requirement: Pending dashboard deletion
 A deleted dashboard SHALL stay pending across a recovery, as deletions do (see
@@ -2064,13 +2164,19 @@ agent that only a host knows.
 - **THEN** the write is accepted
 
 ### Requirement: Model id of a host
-`PUT /v1/models/enabled`, `PUT /v1/models/rank` and `PUT /v1/models/batch` SHALL
-store the id: the first two when a `ready` host's `GET /v1/models` lists it; the
-batch takes any valid id.
+`PUT /v1/models/enabled` and `PUT /v1/models/rank` SHALL store an id when the
+`GET /v1/models` of a `ready` host lists it.
 
 #### Scenario: A rank for a host model
 - **WHEN** only a `ready` host lists the id
 - **THEN** `local` stores the rank
+
+### Requirement: Ids of the model batch route
+`PUT /v1/models/batch` SHALL store any valid id.
+
+#### Scenario: An unlisted id
+- **WHEN** a batch names a valid id that no host lists
+- **THEN** `local` stores it
 
 ### Requirement: Agent flags of a host
 `PUT /v1/agents/{id}` SHALL store the flags when the local registry or a `ready`
@@ -2125,11 +2231,18 @@ A gateway with no key SHALL send an empty key, which clears the key of the host.
 - **THEN** the host has no key after the push
 
 ### Requirement: Deleted gateway push
-A deleted gateway SHALL be pushed as `DELETE`. A 404 counts as done.
+A deleted gateway SHALL be pushed as `DELETE`.
 
 #### Scenario: A deletion
 - **WHEN** a gateway is deleted on `local`
 - **THEN** the daemon removes it from the host
+
+### Requirement: Delete of a gateway that the host lacks
+A `404` on the push of a deleted gateway SHALL count as done.
+
+#### Scenario: A missing gateway
+- **WHEN** the host answers `404` to the delete
+- **THEN** the push is done
 
 ### Requirement: Pending gateway deletion
 A deleted gateway SHALL stay pending across a recovery, as deletions do (see
@@ -2272,11 +2385,18 @@ The paths of supporting files SHALL stay within the destination skill directory.
 - **THEN** the worker skill is preserved
 
 ### Requirement: Layout and modes of supporting files
-Nested paths and executable bits SHALL survive the transfer.
+Nested paths SHALL survive the transfer.
 
 #### Scenario: A nested executable
 - **WHEN** a skill has a nested executable file
-- **THEN** the worker has the same layout and bit
+- **THEN** the worker has the same layout
+
+### Requirement: Executable bits through a transfer
+Executable bits SHALL survive the transfer.
+
+#### Scenario: A nested executable
+- **WHEN** a skill has a nested executable file
+- **THEN** the worker has the same bit
 
 ### Requirement: Skills with matching names
 A worker skill with a matching name SHALL take the source contents.
@@ -2293,7 +2413,7 @@ Skills that only the worker has SHALL remain unchanged.
 - **THEN** the worker-only skill does not change
 
 ### Requirement: Check of supporting files
-The daemon SHALL check the supporting files at each `host_check`, including file
+The daemon SHALL check the supporting files at each host check, including file
 removals.
 
 #### Scenario: A removed file
@@ -2491,12 +2611,18 @@ Passwords in URLs SHALL be refused.
 - **THEN** it is refused
 
 ### Requirement: No credential values in setup
-No credential values SHALL be accepted or returned. Values are never request
-fields.
+No credential values SHALL be accepted. Values are never request fields.
 
 #### Scenario: A value in a request
 - **WHEN** a request holds a credential value
 - **THEN** it is rejected before an operation is persisted
+
+### Requirement: No credential values in an answer
+No credential values SHALL be returned.
+
+#### Scenario: A setup answer
+- **WHEN** a client reads a setup
+- **THEN** it holds no credential value
 
 ### Requirement: Fields of a local source
 A local source SHALL contain `kind: local`, `cli`, and `daemon`. Both paths
@@ -2580,12 +2706,20 @@ checkout or the commit is missing.
 - **THEN** `validate` fails and nothing is transferred
 
 ### Requirement: Reason of a missing checkout or commit
-The reason of that refusal SHALL name the missing checkout or commit, and its
-manual action carries that reason.
+The reason of a refusal for a missing checkout or commit SHALL name the missing
+checkout or commit.
 
 #### Scenario: A missing commit
 - **WHEN** `validate` refuses for a missing commit
-- **THEN** the reason and the manual action name it
+- **THEN** the reason names it
+
+### Requirement: Manual action of a missing checkout or commit
+The manual action of a refusal for a missing checkout or commit SHALL carry its
+reason.
+
+#### Scenario: A missing commit
+- **WHEN** `validate` refuses for a missing commit
+- **THEN** the manual action names it
 
 ### Requirement: Review of a build with uncommitted edits
 When the build of the daemon had uncommitted edits, review SHALL say that the
@@ -2701,8 +2835,8 @@ The Linux compiler packages SHALL include the C library headers:
 - **THEN** it names `build-essential`
 
 ### Requirement: Cargo presence
-Inspection, the prerequisite check, and `rust` SHALL treat Cargo as present only
-when `cargo --version` succeeds.
+Cargo SHALL count as present, at inspection, at the prerequisite check and in
+`rust`, only when `cargo --version` succeeds.
 
 #### Scenario: A Cargo that does not run
 - **WHEN** `cargo --version` fails
@@ -2776,11 +2910,11 @@ again.
 - **THEN** `install` puts the programs where transferred programs go
 
 ### Requirement: Bound of a source build
-`Timeouts::worker_source_build` SHALL bound the source transfer, the Rust
-installation, and the build.
+A time limit SHALL bound the source transfer, the Rust installation, and the
+build.
 
 #### Scenario: A build that runs too long
-- **WHEN** the build runs past `Timeouts::worker_source_build`
+- **WHEN** the build runs past its time limit
 - **THEN** it is ended
 
 ### Requirement: Network access of a source build
@@ -2903,7 +3037,15 @@ does not own, with or without Homebrew, and install none beside it.
 
 ### Requirement: Command on the PATH after an upgrade
 After an update upgrades or installs a tool, its command MUST run on the PATH,
-whatever Homebrew reported; if it does not, the step names the missing runtime.
+whatever Homebrew reported.
+
+#### Scenario: A runtime that Homebrew did not provide
+- **WHEN** Homebrew reports success and the command does not run
+- **THEN** the command runs on the PATH, or the step does not succeed
+
+### Requirement: Step with a command that does not run
+If a command does not run on the PATH after an update upgraded or installed it,
+the step SHALL name the missing runtime.
 
 #### Scenario: A runtime that Homebrew did not provide
 - **WHEN** Homebrew reports success and the command does not run
@@ -2934,12 +3076,15 @@ Setup SHALL use one runtime presence check.
 
 ### Requirement: Order of a runtime install
 Setup SHALL install a missing Node.js or uv, for an agent step that needs it,
-with a user-owned Homebrew first. Without one, setup installs it into the home
-of the worker user, with no administrator command.
+with a user-owned Homebrew first.
 
 #### Scenario: A worker with Homebrew
 - **WHEN** the worker has a user-owned Homebrew and no Node.js
 - **THEN** Homebrew installs Node.js and nothing is downloaded
+
+### Requirement: Runtime install with no Homebrew
+Without a user-owned Homebrew, setup SHALL install a missing Node.js or uv into
+the home of the worker user, with no administrator command.
 
 #### Scenario: A worker without Homebrew
 - **WHEN** the worker has no Homebrew
@@ -3002,8 +3147,7 @@ To install uv into the home, setup SHALL download the standalone installer from
 - **THEN** the step names astral.sh
 
 ### Requirement: Bound of a runtime install
-`Timeouts::worker_runtime_install` SHALL bound each runtime download and
-install.
+A time limit SHALL bound each runtime download and install.
 
 #### Scenario: A slow install
 - **WHEN** a runtime install runs past the bound
@@ -3276,12 +3420,19 @@ SHALL remain unchanged through retries.
 - **WHEN** setup is retried on a worker with a service definition
 - **THEN** the definition does not change
 
-### Requirement: Worker configuration and data
-Configuration and worker data SHALL remain intact.
+### Requirement: Configuration of a worker
+Configuration of a worker SHALL remain intact.
 
 #### Scenario: A setup of a worker with data
 - **WHEN** setup runs
-- **THEN** its configuration and data stay
+- **THEN** its configuration stays
+
+### Requirement: Data of a worker
+Worker data SHALL remain intact.
+
+#### Scenario: A setup of a worker with data
+- **WHEN** setup runs
+- **THEN** its data stays
 
 ### Requirement: Inspection of missing prerequisites
 Inspection SHALL report missing Git, tar, user services, and Linux lingering
@@ -3402,12 +3553,19 @@ and SHALL NOT be required to skip one.
 - **THEN** the daemon accepts the skip
 
 ### Requirement: Skip route
-`POST /v1/hosts/{name}/setup/steps/{step}/skip` SHALL mark the step `skipped`
-and return the full `SetupDto`.
+`POST /v1/hosts/{name}/setup/steps/{step}/skip` SHALL mark the step `skipped`.
 
 #### Scenario: A skip
 - **WHEN** a client posts a skip of a failed tool step
-- **THEN** the step is `skipped` and the answer is the `SetupDto`
+- **THEN** the step is `skipped`
+
+### Requirement: Answer of the skip route
+`POST /v1/hosts/{name}/setup/steps/{step}/skip` SHALL return the full
+`SetupDto`.
+
+#### Scenario: A skip
+- **WHEN** a client posts a skip of a failed tool step
+- **THEN** the answer is the `SetupDto`
 
 ### Requirement: Target of a skip
 The skip route SHALL act on an update of the machine that is not `complete`,
@@ -3474,12 +3632,18 @@ authentication checks.
 - **THEN** the check does not run again
 
 ### Requirement: Completion with skipped steps
-Setup SHALL go on to registration when its only failed steps are skipped, and
-then ends `complete`.
+Setup SHALL go on to registration when its only failed steps are skipped.
 
 #### Scenario: Every failed step skipped
 - **WHEN** the user skips the failed tool and sign-in steps
-- **THEN** setup registers the machine and ends `complete`
+- **THEN** setup registers the machine
+
+### Requirement: End state with skipped steps
+A setup whose only failed steps are skipped SHALL end `complete`.
+
+#### Scenario: Every failed step skipped
+- **WHEN** the user skips the failed tool and sign-in steps
+- **THEN** setup ends `complete`
 
 #### Scenario: An update
 - **WHEN** the user skips the failed step of an update
@@ -3558,11 +3722,18 @@ A retry SHALL preserve completed package installations.
 - **THEN** they are not installed again
 
 ### Requirement: Service restart and health on a retry
-A retry SHALL restart the service and check health.
+A retry SHALL restart the service.
 
 #### Scenario: A retry
 - **WHEN** a setup is retried
-- **THEN** the service restarts and the health is checked
+- **THEN** the service restarts
+
+### Requirement: Health check of a retry
+A retry SHALL check health.
+
+#### Scenario: A retry
+- **WHEN** a setup is retried
+- **THEN** the health is checked
 
 ### Requirement: Concurrent repeated requests
 Concurrent repeats of a request SHALL return the existing operation.
@@ -3728,12 +3899,18 @@ administrator commands.
 - **THEN** Homebrew installs it
 
 ### Requirement: No installation path
-Without those installation paths, progress SHALL report the prerequisite and
-remain incomplete.
+Without those installation paths, progress SHALL report the prerequisite.
 
 #### Scenario: No Homebrew for Git
 - **WHEN** Git is missing and there is no Homebrew
-- **THEN** progress reports it and stays incomplete
+- **THEN** progress reports it
+
+### Requirement: Setup with no installation path
+Without those installation paths, the setup SHALL remain incomplete.
+
+#### Scenario: No Homebrew for Git
+- **WHEN** Git is missing and there is no Homebrew
+- **THEN** the setup stays incomplete
 
 ### Requirement: Credential references
 Credential references SHALL accept `codex`, `github`, `claude`, `opencode`, and
@@ -3751,12 +3928,25 @@ Unknown references SHALL be refused before persistence.
 - **THEN** it is refused and no operation is saved
 
 ### Requirement: Supported credential transfers
-Only selected `codex` and `github` transfers SHALL be supported. The Codex
-transfer carries its file credentials, and the GitHub transfer carries tokens.
+Only selected `codex` and `github` transfers SHALL be supported.
 
 #### Scenario: The sign-in list
 - **WHEN** a client reads `sign_ins`
 - **THEN** only `codex` and `github` have `copy_supported`
+
+### Requirement: Content of the Codex transfer
+The Codex transfer SHALL carry its file credentials.
+
+#### Scenario: A Codex transfer
+- **WHEN** setup copies the Codex credential
+- **THEN** the transfer carries its credential files
+
+### Requirement: Content of the GitHub transfer
+The GitHub transfer SHALL carry tokens.
+
+#### Scenario: A GitHub transfer
+- **WHEN** setup copies the GitHub credential
+- **THEN** the transfer carries the token
 
 ### Requirement: Codex credential transfer
 Codex SHALL use `.codex/auth.json` of the source native home, transferred
@@ -3822,8 +4012,15 @@ provider authentication status.
 - **THEN** the check fails
 
 ### Requirement: Unsupported authentication checks
-Other agent authentication checks SHALL remain unsupported and leave setup
-incomplete with worker login guidance.
+Other agent authentication checks SHALL remain unsupported.
+
+#### Scenario: Another agent
+- **WHEN** setup selects an agent with no sign-in check
+- **THEN** the check of that agent is unsupported
+
+### Requirement: Setup with an unsupported authentication check
+An unsupported agent authentication check SHALL leave setup incomplete with
+worker login guidance.
 
 #### Scenario: Another agent
 - **WHEN** setup selects an agent with no sign-in check
@@ -3903,12 +4100,19 @@ return 201 with the full `HostDto`.
 - **WHEN** a client posts a name and an endpoint
 - **THEN** the answer is 201 with the `HostDto`
 
-### Requirement: Start of a new host
-The daemon SHALL persist and start a new host immediately.
+### Requirement: Storage of a new host
+The daemon SHALL persist a new host immediately.
 
 #### Scenario: A new host
 - **WHEN** a client adds a host
-- **THEN** it is stored and its connection starts
+- **THEN** it is stored
+
+### Requirement: Start of an added host
+The daemon SHALL start a new host immediately.
+
+#### Scenario: A new host
+- **WHEN** a client adds a host
+- **THEN** its connection starts
 
 ### Requirement: Invalid host request
 Invalid names or addresses SHALL return 400 with the field named.
@@ -4038,12 +4242,25 @@ stream.
 - **THEN** the UI does not remove the host
 
 ### Requirement: Removal of a host in the UI
-A deletion SHALL remove the cached host row, close its stream and drop the
-cached data of that host.
+A deletion SHALL remove the cached host row.
 
 #### Scenario: A deletion on local
 - **WHEN** `local` reports `host_deleted`
-- **THEN** the UI closes the stream of the host and removes its cache
+- **THEN** the UI removes the row of the host
+
+### Requirement: Stream of a deleted host
+A deletion of a host SHALL close its stream.
+
+#### Scenario: A deletion on local
+- **WHEN** `local` reports `host_deleted`
+- **THEN** the UI closes the stream of the host
+
+### Requirement: Cached data of a deleted host
+A deletion of a host SHALL drop the cached data of that host.
+
+#### Scenario: A deletion on local
+- **WHEN** `local` reports `host_deleted`
+- **THEN** the UI removes its cache
 
 ### Requirement: No sync of host configuration
 Host configuration, colours and icons SHALL never enter catalog sync.
@@ -4097,12 +4314,18 @@ probed worker home.
 - **THEN** it resolves against the home of the worker
 
 ### Requirement: Proposed destination in Desktop
-Desktop SHALL propose `~/workspace/<repository>` and permit each destination to
-change.
+Desktop SHALL propose `~/workspace/<repository>` as the destination.
 
 #### Scenario: A selection in the dialog
 - **WHEN** the user selects a repository
-- **THEN** Desktop proposes its destination and lets the user edit it
+- **THEN** Desktop proposes its destination
+
+### Requirement: Change of a proposed destination
+Desktop SHALL permit each destination to change.
+
+#### Scenario: A selection in the dialog
+- **WHEN** the user selects a repository
+- **THEN** Desktop lets the user edit it
 
 ### Requirement: Content of a setup clone
 Setup SHALL clone Git remote history without source edits or untracked files.
@@ -4228,13 +4451,19 @@ for settings and learned permissions.
 
 ### Requirement: Later repository through the sync
 The sync SHALL register later repositories with its clone of a missing
-repository (see "Clone of a missing repository"). A local repository created
-while the host is `ready` reaches it through the push of local events, with no
-restart.
+repository (see "Clone of a missing repository").
 
 #### Scenario: A new local repository
 - **WHEN** a repository is created while the host is `ready`
-- **THEN** the host clones and registers it with no restart
+- **THEN** the sync clones and registers it
+
+### Requirement: Repository created while a host is ready
+A local repository created while the host is `ready` SHALL reach it through the
+push of local events, with no restart.
+
+#### Scenario: A new local repository
+- **WHEN** a repository is created while the host is `ready`
+- **THEN** the host gets it with no restart
 
 ### Requirement: No move of existing checkouts
 Movement of existing checkouts SHALL remain outside scope.
@@ -4302,11 +4531,14 @@ Source defaults SHALL participate in the portable settings.
 - **THEN** the worker gets the default of the source
 
 ### Requirement: Worker-only agents and flags
-Worker-only agents and flag entries SHALL remain.
+Worker-only agents SHALL remain.
 
 #### Scenario: A worker-only agent
 - **WHEN** the source pushes its settings
 - **THEN** the agent that only the worker has stays
+
+### Requirement: Worker-only flag entries
+Worker-only flag entries SHALL remain.
 
 #### Scenario: A worker-only flag list
 - **WHEN** the worker has a flag list that the source lacks
@@ -4379,11 +4611,18 @@ The source SHALL copy the report of skipped agents to the host sync.
 - **THEN** the sync of the host shows it
 
 ### Requirement: Accept of an installed command
-A later push SHALL accept an installed command and clear the report.
+A later push SHALL accept an installed command.
 
 #### Scenario: The command is installed
 - **WHEN** the user installs the command and a push runs
-- **THEN** the agent is accepted and the report is empty
+- **THEN** the agent is accepted
+
+### Requirement: Clear of a skipped agent report
+A later push that accepts an installed command SHALL clear the report.
+
+#### Scenario: The command is installed
+- **WHEN** the user installs the command and a push runs
+- **THEN** the report is empty
 
 ### Requirement: Explicit paths in commands
 Explicit filesystem paths in commands or arguments SHALL require a worker
@@ -4438,19 +4677,32 @@ or a change of worker locations.
 - **THEN** the settings are back and `config.toml` is unchanged
 
 ### Requirement: Live update of policies
-Cleanup policies, model switching, logging, and retention SHALL update live.
+Cleanup policies SHALL update live.
 
 #### Scenario: A new cleanup policy
 - **WHEN** the source changes a cleanup policy
 - **THEN** the worker applies it with no restart
 
+### Requirement: Live update of model switching
+Model switching SHALL update live.
+
+#### Scenario: A switching change
+- **WHEN** the source changes `exhausted_patterns`
+- **THEN** a running runtime classifies errors with them
+
+### Requirement: Live update of logging
+Logging SHALL update live.
+
 #### Scenario: A new logging filter
 - **WHEN** the source changes `log_filter`
 - **THEN** the filter changes with no restart
 
-#### Scenario: New exhausted patterns
-- **WHEN** the source changes `exhausted_patterns`
-- **THEN** a running runtime classifies errors with them
+### Requirement: Live update of retention
+Retention SHALL update live.
+
+#### Scenario: A retention change
+- **WHEN** the source changes a retention setting
+- **THEN** the worker applies it with no restart
 
 ### Requirement: Cutoffs of retention jobs
 Existing retention jobs SHALL use the updated cutoffs on their next pass.
@@ -4467,10 +4719,17 @@ Existing retention jobs SHALL use the updated cutoffs on their next pass.
 - **THEN** it wins over the pushed filter
 
 ### Requirement: Registry changes and restarts
-Registry additions and index changes SHALL require an idle restart.
+Registry additions SHALL require an idle restart.
 
 #### Scenario: A new registry entry
 - **WHEN** a push adds a registry agent
+- **THEN** the worker restarts when it is idle
+
+### Requirement: Index changes and restarts
+Index changes SHALL require an idle restart.
+
+#### Scenario: An index change
+- **WHEN** a push changes the registry index
 - **THEN** the worker restarts when it is idle
 
 ### Requirement: Snapshot of admitted tasks
@@ -4692,8 +4951,14 @@ or 404 for an unknown update.
 - **THEN** the answer is 404
 
 ### Requirement: Sections of an update request
-`UpdateRequest` SHALL accept optional source and tools selections. At least one
-section is required.
+`UpdateRequest` SHALL accept optional source and tools selections.
+
+#### Scenario: One section
+- **WHEN** a request has only the tools selection
+- **THEN** it is accepted
+
+### Requirement: Required section of an update request
+`UpdateRequest` MUST have at least one of the source and tools sections.
 
 #### Scenario: An empty request
 - **WHEN** a request has neither section
@@ -4826,8 +5091,15 @@ An explicit `daemon` source on a source daemon SHALL use the source build (see
 - **THEN** the build ends before maintenance is held
 
 ### Requirement: Drain before an update install
-Before installation, the worker SHALL close admission and wait for admitted
-tasks and active sessions.
+Before installation, the worker SHALL close admission.
+
+#### Scenario: A busy worker
+- **WHEN** an update reaches installation
+- **THEN** the worker admits no new work
+
+### Requirement: Wait before an update install
+Before installation, the worker SHALL wait for admitted tasks and active
+sessions.
 
 #### Scenario: A busy worker
 - **WHEN** an update reaches installation
@@ -4841,8 +5113,14 @@ tasks and active sessions.
 - **THEN** it shows the hold and the drain
 
 ### Requirement: Maintenance hold
-`POST /v1/maintenance` with `active` true SHALL acquire this hold and report
-ready after draining.
+`POST /v1/maintenance` with `active` true SHALL acquire this hold.
+
+#### Scenario: A drain
+- **WHEN** a client posts `active` true on a busy worker
+- **THEN** the worker takes the hold
+
+### Requirement: Ready report of a maintenance hold
+`POST /v1/maintenance` with `active` true SHALL report ready after draining.
 
 #### Scenario: A drain
 - **WHEN** a client posts `active` true on a busy worker
@@ -5045,12 +5323,18 @@ Each host row of the Desktop Hosts screen with a saved setup SHALL offer
 - **THEN** Desktop says why it waits
 
 ### Requirement: Saved settings of a desktop update
-The desktop update SHALL use the saved SSH settings and permit revised
-selections after failure.
+The desktop update SHALL use the saved SSH settings.
 
 #### Scenario: No name or SSH input
 - **WHEN** the user updates a machine
 - **THEN** Desktop asks no name and no SSH address
+
+### Requirement: Revised selections after a failed desktop update
+The desktop update SHALL permit revised selections after failure.
+
+#### Scenario: A failed update
+- **WHEN** an update of the user failed
+- **THEN** the user can change the selections and apply them
 
 ### Requirement: Steps in both interfaces
 Both interfaces SHALL show individual steps and retained failures.
@@ -5083,19 +5367,32 @@ binary prefix, and answering process of the target before a transfer.
 - **THEN** the upgrade stops before transfer or maintenance
 
 ### Requirement: Replacement of release binaries
-A release upgrade SHALL replace binaries at the reported managed prefix and
-restart the existing service.
+A release upgrade SHALL replace binaries at the reported managed prefix.
 
 #### Scenario: A managed prefix
 - **WHEN** an upgrade runs
-- **THEN** the binaries at that prefix are replaced and the service restarts
+- **THEN** the binaries at that prefix are replaced
+
+### Requirement: Service restart of a release upgrade
+A release upgrade SHALL restart the existing service.
+
+#### Scenario: A managed prefix
+- **WHEN** an upgrade runs
+- **THEN** the service restarts
 
 ### Requirement: Direct endpoints
-Direct endpoints SHALL provide version checks and manual upgrade guidance.
+Direct endpoints SHALL provide version checks.
 
 #### Scenario: A direct host
 - **WHEN** a user upgrades a `direct` host
-- **THEN** Ariadne shows its version and manual guidance
+- **THEN** Ariadne shows its version
+
+### Requirement: Upgrade guidance of a direct host
+Direct endpoints SHALL provide manual upgrade guidance.
+
+#### Scenario: A direct host
+- **WHEN** a user upgrades a `direct` host
+- **THEN** Ariadne shows manual guidance
 
 ### Requirement: Release selection
 Release selection SHALL follow [[install-service-and-release#22]],
@@ -5182,12 +5479,19 @@ preserved machine settings, and prerequisites.
   actions
 
 ### Requirement: Executable compatibility in a review
-Local executable compatibility SHALL appear before application. Release
-verification is as in setup (see "Verification of a release asset").
+Local executable compatibility SHALL appear before application.
 
 #### Scenario: A local source
 - **WHEN** a review checks local binaries
 - **THEN** it shows their compatibility before setup
+
+### Requirement: Release verification of a review
+Release verification of a review SHALL be as in setup (see "Verification of a
+release asset").
+
+#### Scenario: A release source
+- **WHEN** a review checks a release source
+- **THEN** the release is verified as in setup
 
 ### Requirement: No secrets in inspection and review
 Credential values and provider command output SHALL never enter inspection or
@@ -5221,11 +5525,18 @@ A failed selection SHALL keep its error.
 - **THEN** its step keeps the error
 
 ### Requirement: Completion with a failed selection
-A failed selection SHALL prevent setup completion and initial host registration.
+A failed selection SHALL prevent setup completion.
 
 #### Scenario: A failed tool
 - **WHEN** a selected tool fails
-- **THEN** the setup is not complete and the host is not registered
+- **THEN** the setup is not complete
+
+### Requirement: Registration after a failed selection
+A failed selection SHALL prevent initial host registration.
+
+#### Scenario: A failed tool
+- **WHEN** a selected tool fails
+- **THEN** the host is not registered
 
 ### Requirement: Git check without tool selections
 Requests without tool selections SHALL check worker Git without an install of
@@ -5342,11 +5653,18 @@ state `incomplete` or `failed`, and return `204`.
 - **THEN** the answer is `204` and the record is gone
 
 ### Requirement: No worker change on a discard
-A discard SHALL contact no worker and leave every worker file untouched.
+A discard SHALL contact no worker.
 
 #### Scenario: A discard
 - **WHEN** a client discards a setup
 - **THEN** the worker is not contacted
+
+### Requirement: Worker files at a discard
+A discard SHALL leave every worker file untouched.
+
+#### Scenario: A discard
+- **WHEN** a client discards a setup
+- **THEN** the worker files are unchanged
 
 ### Requirement: Discard of an active or complete setup
 A discard of a setup in state `pending`, `running` or `complete` SHALL return
@@ -5489,16 +5807,28 @@ Homebrew, or `curl` for the user-home install of a runtime.
 - **THEN** the agent is `ariadne_installs`
 
 ### Requirement: Missing provider CLI alone
-For a missing provider CLI alone, Node.js and npm SHALL also be sufficient. The
-probe prints only fixed package markers.
+For a missing provider CLI alone, Node.js and npm SHALL also be sufficient.
 
 #### Scenario: Node and npm with no CLI
 - **WHEN** the worker has Node.js and npm and lacks only the provider CLI
 - **THEN** the agent is `ariadne_installs`
 
+### Requirement: Output of the presence probe
+The presence probe SHALL print only fixed package markers.
+
+#### Scenario: A probe
+- **WHEN** setup probes an npm package of the worker
+- **THEN** the probe prints only its fixed markers
+
 ### Requirement: Manual agent
-An agent with no kind for the worker, and a configured command, SHALL be
-`manual`.
+An agent with no kind for the worker SHALL be `manual`.
+
+#### Scenario: An agent with no kind
+- **WHEN** an agent has no kind for the worker
+- **THEN** it is `manual`
+
+### Requirement: Group of a configured command
+A configured command SHALL be `manual`.
 
 #### Scenario: A configured command
 - **WHEN** an agent has a configured command
@@ -5704,11 +6034,17 @@ Updates always install, so their steps SHALL never be `already_present`.
 
 ### Requirement: Manual action of a plan item and its step
 `SetupStep.manual` SHALL equal the `manual` of the plan item with the same id.
-`validate` uses the `install` item.
 
 #### Scenario: A step that waits for manual work
 - **WHEN** a step fails that the plan marked manual
 - **THEN** it says what its plan item says
+
+### Requirement: Plan item of the validate step
+The `validate` step SHALL use the `install` item.
+
+#### Scenario: A failed validate step
+- **WHEN** `validate` fails
+- **THEN** its manual action is that of the `install` item
 
 ### Requirement: Failed validation of a release source
 A failed `validate` step of a release source SHALL have no manual action.
@@ -5932,12 +6268,18 @@ page.
 - **THEN** the daemon reads it
 
 ### Requirement: Record of a found task
-A task found on the host SHALL be recorded, with the goal it is in, and the send
-ends.
+A task found on the host SHALL be recorded, with the goal it is in.
 
 #### Scenario: A found task
 - **WHEN** the question finds the task
-- **THEN** it is recorded and nothing more is sent
+- **THEN** it is recorded
+
+### Requirement: End of a send at a found task
+A send SHALL end when the task is found on the host.
+
+#### Scenario: A found task
+- **WHEN** the question finds the task
+- **THEN** nothing more is sent
 
 ### Requirement: Linked goal on the host
 `POST /v1/goals` with `linked: { origin_goal_id }` SHALL give the workflow,
@@ -5956,8 +6298,14 @@ The model of the linked goal SHALL be the one of the first agent of the task.
 - **THEN** its model is the model of the first agent of the task
 
 ### Requirement: One linked goal for each host
-The host SHALL have one linked goal for the goal, and a repository set up on the
-host since the first send joins it.
+The host SHALL have one linked goal for the goal.
+
+#### Scenario: Two tasks of a goal
+- **WHEN** two tasks of one goal go to one host
+- **THEN** they are in one linked goal
+
+### Requirement: Later repository of a linked goal
+A repository set up on the host since the first send SHALL join the linked goal.
 
 #### Scenario: A repository set up later
 - **WHEN** a later send needs a repository set up since the first one
@@ -6002,11 +6350,11 @@ between the two creates ([[goal-and-task-lifecycle#14]],
 - **THEN** the far task fails
 
 ### Requirement: Retry on a host that does not answer
-A host that does not answer SHALL get the task again after `far_retry`.
+A host that does not answer SHALL get the task again after the far retry delay.
 
 #### Scenario: No answer
 - **WHEN** the host does not answer a send
-- **THEN** the daemon sends again after `far_retry`
+- **THEN** the daemon sends again after the far retry delay
 
 ### Requirement: Send bound to the ready state
 Each of these send requests SHALL run only while the host stays in the `ready`
@@ -6017,12 +6365,27 @@ that the send started in.
 - **THEN** no more request of the send runs
 
 ### Requirement: End of a send when the host leaves
-A host that leaves that `ready` SHALL end the send at once: the request is
-dropped, nothing that it answers is written, and the far task is not failed.
+A host that leaves that `ready` SHALL end the send at once, and the request is
+dropped.
 
 #### Scenario: A send under way
 - **WHEN** the host leaves during the send
-- **THEN** the send writes nothing and the task stays `pending`
+- **THEN** the request is dropped
+
+### Requirement: Answer of a dropped send
+Nothing that the dropped request of an ended send answers SHALL be written.
+
+#### Scenario: A send under way
+- **WHEN** the host leaves during the send
+- **THEN** the send writes nothing
+
+### Requirement: Far task of a dropped send
+The far task of a send that ended because the host left `ready` SHALL NOT be
+failed.
+
+#### Scenario: A send under way
+- **WHEN** the host leaves during the send
+- **THEN** the task stays `pending`
 
 ### Requirement: Send again on the next ready
 The send SHALL start again on the next `ready` of the host.
@@ -6098,11 +6461,11 @@ unreachable flag: each call to the host runs only while the host stays in its
 - **THEN** the flag does not wait for it
 
 ### Requirement: Bound of a call to the host
-Each call to the host SHALL wait `far_call` at most for the headers of its
-answer.
+Each call to the host SHALL wait the far call limit at most for the headers of
+its answer.
 
 #### Scenario: A slow host
-- **WHEN** a call gets no headers within `far_call`
+- **WHEN** a call gets no headers within the far call limit
 - **THEN** the call ends
 
 ### Requirement: Lost event stream
@@ -6114,11 +6477,12 @@ A lost event stream of a `ready` host SHALL be the same as a host that leaves
 - **THEN** its far tasks are `host_unreachable`
 
 ### Requirement: Reopen of the event stream
-The daemon of the goal SHALL open a lost event stream again after `far_retry`.
+The daemon of the goal SHALL open a lost event stream again after the far retry
+delay.
 
 #### Scenario: A dropped stream
 - **WHEN** the stream ends
-- **THEN** it opens again after `far_retry`
+- **THEN** it opens again after the far retry delay
 
 ### Requirement: Stream on the next ready
 On the next `ready`, the daemon of the goal SHALL open the event stream of the
@@ -6164,8 +6528,7 @@ clear no `host_unreachable`.
 
 ### Requirement: Remote task protocol
 `GET /v1/remote-tasks/protocol` SHALL explicitly publish `remote-tasks-v1`
-support and the durable daemon ID of the worker. New remote creation uses this
-worker protocol.
+support and the durable daemon ID of the worker.
 
 #### Scenario: A remote draft
 - **WHEN** a client reads the protocol and makes a draft
@@ -6185,8 +6548,8 @@ A database SHALL retain its daemon ID across restarts.
 - **WHEN** the daemon restarts
 - **THEN** it publishes the same ID
 
-### Requirement: Independence of legacy linked goals
-New remote execution SHALL use the worker draft protocol
+### Requirement: Protocol of new remote tasks
+New remote creation and execution SHALL use the worker draft protocol
 ([[http-api-event-stream-and-usage]]), independently of legacy linked goals.
 
 #### Scenario: A new far task
@@ -6563,8 +6926,15 @@ The source SHALL read the hosts at the same time.
 - **THEN** both are read at once
 
 ### Requirement: Bound of a host read
-Each host SHALL have `far_call` to send all its answers, bodies included. A host
-that fails a read or passes that limit gives no rows.
+Each host SHALL have the far call limit to send all its answers, bodies
+included.
+
+#### Scenario: A read within the limit
+- **WHEN** a worker sends its whole answer within the limit
+- **THEN** its rows are in the list
+
+### Requirement: Rows of a failed or slow host
+A host that fails a read or passes the far call limit SHALL give no rows.
 
 #### Scenario: A stalled answer body
 - **WHEN** a worker stalls its answer body
@@ -6760,11 +7130,18 @@ Worker sessions SHALL create no source session rows.
 - **THEN** the source stores no session row for it
 
 ### Requirement: Existing usage
-Existing local and legacy usage SHALL remain unchanged.
+Existing local usage SHALL remain unchanged.
 
 #### Scenario: A local task
 - **WHEN** the goal usage is read
-- **THEN** local and legacy usage count as before
+- **THEN** local usage counts as before
+
+### Requirement: Existing legacy usage
+Existing legacy usage SHALL remain unchanged.
+
+#### Scenario: A local task
+- **WHEN** the goal usage is read
+- **THEN** legacy usage counts as before
 
 ### Requirement: Goal-less create on a host
 `POST /v1/tasks` SHALL accept a ready host for goal-less work, with or without a
@@ -6782,7 +7159,14 @@ The existing host checks SHALL refuse unavailable hosts and name the cause.
 - **THEN** it is refused with the cause
 
 ### Requirement: Authorization of goal-less work
-The source SHALL reserve a reference and authorize its worker draft without goal
+The source SHALL reserve a reference without goal planning.
+
+#### Scenario: A goal-less task
+- **WHEN** the source creates it
+- **THEN** the source holds a reference with no plan
+
+### Requirement: Authorization of a goal-less draft
+The source SHALL authorize the worker draft of a goal-less task without goal
 planning.
 
 #### Scenario: A goal-less task
@@ -6828,15 +7212,18 @@ reference cache.
 - **THEN** the source shows its status, step and reason
 
 ### Requirement: Controls of goal-less tasks
-Source cancel and retry SHALL use the existing worker controls.
+Source cancel SHALL use the existing worker controls.
 
 #### Scenario: A cancel
 - **WHEN** the user cancels a goal-less far task
-- **THEN** the worker control takes it, and a retry works
+- **THEN** the worker control takes it
+
+### Requirement: Retry of a goal-less task
+Source retry SHALL use the existing worker controls.
 
 #### Scenario: Columns and gates
 - **WHEN** a goal-less remote task has columns
-- **THEN** it keeps their gates and can retry
+- **THEN** they keep their gates and can retry
 
 ### Requirement: Rules of goal tasks
 Goal tasks SHALL retain their rules.
@@ -6854,11 +7241,11 @@ refreshes.
 - **THEN** no goal is reconciled
 
 ### Requirement: Load sample
-Each daemon SHALL sample its own machine at each `host_check`, off the async
+Each daemon SHALL sample its own machine at each host check, off the async
 runtime.
 
 #### Scenario: A running daemon
-- **WHEN** `host_check` passes
+- **WHEN** the host check interval passes
 - **THEN** the daemon takes a new sample
 
 ### Requirement: Fields of HostStatsDto
@@ -6905,12 +7292,18 @@ After a sample that fails, the next check SHALL sample again.
 - **THEN** it has the latest `stats` and `pressure`
 
 ### Requirement: Load before the first sample
-`stats` and `pressure` SHALL both be null before the first sample, and absent
-from a daemon of an older version.
+`stats` and `pressure` SHALL both be null before the first sample.
 
 #### Scenario: No sample yet
 - **WHEN** a daemon has no sample
 - **THEN** both are null and nothing is held
+
+### Requirement: Load of a daemon of an older version
+`stats` and `pressure` SHALL be absent from a daemon of an older version.
+
+#### Scenario: An older daemon
+- **WHEN** a client reads `GET /v1/health` of an older daemon
+- **THEN** it has no `stats` and no `pressure`
 
 ### Requirement: Host limits section
 The settings file SHALL hold one global `[host_limits]` section with
@@ -6936,12 +7329,20 @@ A level that the table of a metric does not name SHALL NOT be checked.
 - **THEN** no hold level is checked for it
 
 ### Requirement: Invalid limit level
-A level that is not a finite number of zero or more SHALL refuse the start and
-the push, and name the key.
+A level that is not a finite number of zero or more SHALL refuse the start, and
+name the key.
 
 #### Scenario: A negative level
 - **WHEN** the settings file has a negative level
 - **THEN** the daemon refuses to start and names the key
+
+### Requirement: Invalid limit level in a push
+A level that is not a finite number of zero or more SHALL refuse the push, and
+name the key.
+
+#### Scenario: A bad push
+- **WHEN** a push has a negative level
+- **THEN** it is refused and the answer names the key
 
 ### Requirement: Default limits
 The default levels SHALL be these. The load has no default level: on macOS it
@@ -7075,7 +7476,7 @@ Each hold other than the CPU hold SHALL start on one sample.
 
 ### Requirement: Settle time of a hold
 A metric at `hold` SHALL stay at `hold` until it has been below its hold level
-for `Timeouts::host_hold_settle` (60 seconds).
+for a settle time of 60 seconds.
 
 #### Scenario: A short drop
 - **WHEN** a metric falls below its hold level for 10 seconds
@@ -7256,12 +7657,19 @@ key.
 - **THEN** it accepts it
 
 ### Requirement: Older worker and a set agent limit
-A worker of an older version SHALL refuse a set limit, and the host shows
-`failed`, as for the limits of the host.
+A worker of an older version SHALL refuse a set limit, as for the limits of the
+host.
 
 #### Scenario: A set limit on an older worker
 - **WHEN** it gets the field
-- **THEN** it refuses and the host shows `failed`
+- **THEN** it refuses the field
+
+### Requirement: Sync state after a refused agent limit
+The host of a worker that refuses a set limit SHALL show `failed`.
+
+#### Scenario: A set limit on an older worker
+- **WHEN** it gets the field
+- **THEN** the host shows `failed`
 
 ### Requirement: Push without the agent limit
 A push without the `host_agent_limit` field SHALL give the default.
@@ -7272,12 +7680,14 @@ A push without the `host_agent_limit` field SHALL give the default.
 
 ### Requirement: Load columns of host ls
 `ariadne host ls` SHALL have the columns `cpu`, `load`, `memory`, `swap`,
-`disk`, `pressure` (the worst level) and `held` (the hold reason). A host with
-no stats shows `-` in each.
+`disk`, `pressure` (the worst level) and `held` (the hold reason).
 
 #### Scenario: A held host
 - **WHEN** the user runs `ariadne host ls`
 - **THEN** the row shows the stats, the worst level and the hold reason
+
+### Requirement: Load columns of a host with no stats
+A host with no stats SHALL show `-` in each load column of `ariadne host ls`.
 
 #### Scenario: No stats
 - **WHEN** a host has no stats
@@ -7354,14 +7764,21 @@ another repository, a local path or a `file://` URL.
 
 ### Requirement: Clone from a signed-out forge
 A forge host other than `github.com` needs `gh` signed in to it on the host, or
-the clone route SHALL answer `409` with the code `forge_signed_out` and clone
-nothing. Without that sign-in, each later read of the forge
-([[forge-integration]]) would drop the forge of the checkout, and no repository
-could pair with it.
+the clone route SHALL answer `409` with the code `forge_signed_out`. Without
+that sign-in, each later read of the forge ([[forge-integration]]) would drop
+the forge of the checkout, and no repository could pair with it.
 
 #### Scenario: A signed-out enterprise host
 - **WHEN** `gh` is not signed in to the forge host
-- **THEN** the answer is `409` `forge_signed_out` and nothing is cloned
+- **THEN** the answer is `409` `forge_signed_out`
+
+### Requirement: No clone from a signed-out forge
+The clone route SHALL clone nothing for a forge host other than `github.com`
+with no `gh` sign-in on the host.
+
+#### Scenario: A signed-out enterprise host
+- **WHEN** `gh` is not signed in to the forge host
+- **THEN** nothing is cloned
 
 ### Requirement: Clone destination
 The destination of a clone SHALL be `~/workspace/<name>` in the home of the host
@@ -7376,12 +7793,18 @@ user. `<name>` is the forge repository name.
 - **THEN** it is refused
 
 ### Requirement: Workspace as a real directory
-`~/workspace` MUST be a real directory. A symbolic link answers `409`, and
-nothing is written through it.
+`~/workspace` MUST be a real directory. A symbolic link answers `409`.
 
 #### Scenario: A link
 - **WHEN** `~/workspace` is a symbolic link
-- **THEN** the push fails and nothing is written through the link
+- **THEN** the push fails with `409`
+
+### Requirement: No write through a workspace link
+Nothing SHALL be written through a `~/workspace` that is a symbolic link.
+
+#### Scenario: A link
+- **WHEN** `~/workspace` is a symbolic link
+- **THEN** nothing is written through the link
 
 ### Requirement: Workspace held by descriptor
 The host SHALL open `~/workspace` once, and each later step acts on that
@@ -7400,16 +7823,30 @@ Git SHALL clone into a private staging directory of its own under the
 - **THEN** nothing is in the workspace yet
 
 ### Requirement: Staging root
-`run/clones` MUST be a real directory, or the clone fails with `502` and writes
-nothing in the workspace.
+`run/clones` MUST be a real directory, or the clone fails with `502`.
 
 #### Scenario: A staging root that cannot hold the clone
 - **WHEN** `run/clones` is not a real directory
-- **THEN** the answer is `502` and nothing is written
+- **THEN** the answer is `502`
+
+### Requirement: Workspace at a bad staging root
+A clone whose `run/clones` is not a real directory SHALL write nothing in the
+workspace.
+
+#### Scenario: A staging root that cannot hold the clone
+- **WHEN** `run/clones` is not a real directory
+- **THEN** nothing is written
 
 ### Requirement: Descriptor of the staging directory
-The attempt SHALL hold its staging directory open, and write its own files
-through that descriptor.
+The attempt SHALL hold its staging directory open.
+
+#### Scenario: An attempt
+- **WHEN** an attempt runs
+- **THEN** its staging directory is open
+
+### Requirement: Writes into the staging directory
+The attempt SHALL write its own files through the open descriptor of its staging
+directory.
 
 #### Scenario: An attempt
 - **WHEN** it writes a file in its staging directory
@@ -7433,17 +7870,29 @@ workspace, through descriptors only.
 - **THEN** the clone is copied through descriptors
 
 ### Requirement: Links and modes of a copy
-In that copy no link SHALL be followed, a link is copied as a link, and each
-file and directory takes the exact mode of its source, so Git sees a clean
-checkout.
+In that copy no link SHALL be followed, and a link is copied as a link.
 
 #### Scenario: A copied clone
 - **WHEN** a clone is copied
-- **THEN** links and modes are the same and Git status is clean
+- **THEN** links are the same
+
+### Requirement: Modes of a copy
+In that copy each file and directory SHALL take the exact mode of its source, so
+Git sees a clean checkout.
+
+#### Scenario: A copied clone
+- **WHEN** a clone is copied
+- **THEN** modes are the same and Git status is clean
 
 ### Requirement: Publication of a copy
-The copy SHALL then be published as a renamed clone is, and its staging
-directory goes in each case.
+The copy SHALL then be published as a renamed clone is.
+
+#### Scenario: A copy
+- **WHEN** the copy is complete
+- **THEN** it is published as a renamed clone is
+
+### Requirement: Staging directory of a copy
+The staging directory of a copy SHALL go in each case.
 
 #### Scenario: A failed publication
 - **WHEN** the publication of a copy fails
@@ -7475,13 +7924,19 @@ directory before the rename, after a copy, and after the rename.
 - **THEN** the clone is not published
 
 ### Requirement: Changed workspace path
-A changed workspace path SHALL answer `409`, and nothing is published or
-registered. This also covers a path that names another directory once the clone
-ends.
+A changed workspace path SHALL answer `409`. This also covers a path that names
+another directory once the clone ends.
 
 #### Scenario: Another directory at the end
 - **WHEN** the workspace path names another directory once the clone ends
-- **THEN** the answer is `409` and nothing is published
+- **THEN** the answer is `409`
+
+### Requirement: No publication to a changed path
+Nothing SHALL be published or registered where the workspace path changed.
+
+#### Scenario: Another directory at the end
+- **WHEN** the workspace path names another directory once the clone ends
+- **THEN** nothing is published
 
 ### Requirement: Staging slot
 A staging directory SHALL be a slot `.<name>.ariadne-clone-<n>`: in
@@ -7509,16 +7964,36 @@ empty `checkout` directory and an empty `keys` directory.
 - **THEN** the attempt takes the next one
 
 ### Requirement: Creation and lock of a slot
-An attempt SHALL make the slot and its two directories where they are absent,
-hold the lock until it ends, and hold both directories open.
+An attempt SHALL make the slot and its two directories where they are absent.
 
 #### Scenario: A new slot
 - **WHEN** no slot exists
 - **THEN** the attempt makes it with `checkout` and `keys`
 
+### Requirement: Lock of a slot
+An attempt SHALL hold the lock of its slot until it ends.
+
+#### Scenario: A running attempt
+- **WHEN** an attempt runs
+- **THEN** it holds the lock of its slot
+
+### Requirement: Open directories of a slot
+An attempt SHALL hold both directories of its slot open.
+
+#### Scenario: A running attempt
+- **WHEN** an attempt runs
+- **THEN** `checkout` and `keys` are open
+
 ### Requirement: Files of an attempt
-Git SHALL clone into that `checkout`. The `known_hosts` lines go to
-`keys/known_hosts`, a new file that the attempt makes with `O_EXCL`.
+Git SHALL clone into that `checkout`.
+
+#### Scenario: A clone
+- **WHEN** an attempt runs Git
+- **THEN** Git clones into the `checkout` of the slot
+
+### Requirement: Known hosts file of an attempt
+The `known_hosts` lines SHALL go to `keys/known_hosts`, a new file that the
+attempt makes with `O_EXCL`.
 
 #### Scenario: A key file that exists
 - **WHEN** `keys/known_hosts` exists already
@@ -7549,11 +8024,18 @@ No name of the slot SHALL be removed, and no other entry of it is touched.
 
 ### Requirement: Slot with other content
 A slot with anything else in it, such as what an ended daemon or another process
-left, SHALL stay as it is, and a later attempt takes another slot.
+left, SHALL stay as it is.
 
 #### Scenario: A dirty slot
 - **WHEN** a slot holds other content
-- **THEN** the attempt takes another slot and leaves it
+- **THEN** the attempt leaves it
+
+### Requirement: Next slot for an attempt
+An attempt that finds a slot with other content SHALL take another slot.
+
+#### Scenario: A dirty slot
+- **WHEN** a slot holds other content
+- **THEN** the attempt takes another slot
 
 ### Requirement: Publication of its own checkout
 Publication SHALL rename `checkout` only while that name still names the
@@ -7580,8 +8062,7 @@ Content that appeared at the destination meanwhile SHALL answer `409`.
 - **THEN** the answer is `409` and it is not replaced
 
 ### Requirement: Process group of a clone
-Git SHALL run in a process group of its own, bounded by
-`Timeouts::repository_clone`.
+Git SHALL run in a process group of its own, with a time limit.
 
 #### Scenario: A clone that runs too long
 - **WHEN** the clone runs past its bound
@@ -7596,12 +8077,18 @@ request is cut off.
 - **THEN** the processes end and the staging goes
 
 ### Requirement: Wait for the clone group
-The leader of the group SHALL be reaped, and the attempt waits
-`Timeouts::repository_clone_end` for the group to be gone, once.
+The leader of the group SHALL be reaped.
 
 #### Scenario: An ended clone
 - **WHEN** the clone ends
-- **THEN** the leader is reaped before the attempt goes on
+- **THEN** the leader is reaped
+
+### Requirement: Wait for the group of a clone
+The attempt SHALL wait a bounded time for the group to be gone, once.
+
+#### Scenario: An ended clone
+- **WHEN** the clone ends
+- **THEN** the attempt waits for the group once before it goes on
 
 ### Requirement: Group held through the wait
 The attempt SHALL keep the group until that wait is over, so a request cut off
@@ -7612,12 +8099,19 @@ during the wait still ends the group before the staging directory goes.
 - **THEN** the group ends before the staging directory goes
 
 ### Requirement: Clone group that stays
-A group still there after the wait SHALL fail the attempt, the error says so
-after any timeout, and the staging directory stays.
+A group still there after the wait SHALL fail the attempt, and the error says so
+after any timeout.
 
 #### Scenario: A group that does not end
 - **WHEN** the group is still there
-- **THEN** the attempt fails and the staging directory stays
+- **THEN** the attempt fails and its error says so
+
+### Requirement: Staging directory of a group that stays
+The staging directory SHALL stay where a group is still there after the wait.
+
+#### Scenario: A group that does not end
+- **WHEN** the group is still there
+- **THEN** the staging directory stays
 
 ### Requirement: SSH command of a clone
 The default SSH command of the clone SHALL be the `ssh_bin` of the daemon with
@@ -7646,11 +8140,19 @@ A `GIT_SSH_COMMAND` of the host daemon SHALL be kept as it is.
 
 ### Requirement: Existing checkout at the destination
 A destination that holds a checkout of the same forge repository SHALL be
-registered. Nothing is cloned there.
+registered.
 
 #### Scenario: A checkout of the repository
 - **WHEN** the destination holds a checkout of the same repository
-- **THEN** it is registered and not cloned
+- **THEN** it is registered
+
+### Requirement: No clone over an existing checkout
+Nothing SHALL be cloned at a destination that holds a checkout of the same forge
+repository.
+
+#### Scenario: A checkout of the repository
+- **WHEN** the destination holds a checkout of the same repository
+- **THEN** nothing is cloned there
 
 ### Requirement: Remote of an existing checkout
 The remote that names the forge repository of an existing checkout MUST be the
@@ -7665,13 +8167,18 @@ remote the forge is read from: `origin`, else the only remote.
 - **THEN** the checkout is not taken
 
 ### Requirement: Other content at the destination
-A destination that holds other content SHALL answer `409`. Nothing in that
-directory changes.
+A destination that holds other content SHALL answer `409`.
 
 #### Scenario: Other content
 - **WHEN** the destination holds other files
-- **THEN** the answer is `409`, the directory is unchanged and other clones
-  still run
+- **THEN** the answer is `409` and other clones still run
+
+### Requirement: Content of a refused destination
+Nothing in a destination that holds other content SHALL change.
+
+#### Scenario: Other content
+- **WHEN** the destination holds other files
+- **THEN** the directory is unchanged
 
 ### Requirement: Answer of a failed clone
 A failed clone SHALL answer `502` and name its cause as a setup clone does (see
@@ -7690,8 +8197,14 @@ clone names the repository.
 - **THEN** the checkout keeps its forge
 
 ### Requirement: Registration of a clone
-The host SHALL register the checkout on the base branch with that forge, and
-answer `201` with the `RepositoryDto`.
+The host SHALL register the checkout on the base branch with that forge.
+
+#### Scenario: A new clone
+- **WHEN** the clone is published
+- **THEN** the repository is registered
+
+### Requirement: Answer of a new clone
+The host SHALL answer `201` with the `RepositoryDto` after it registers a clone.
 
 #### Scenario: A new clone
 - **WHEN** the clone is published
@@ -7699,7 +8212,15 @@ answer `201` with the `RepositoryDto`.
 
 ### Requirement: Clone of a registered checkout
 A checkout that the host already registered on that branch SHALL read its forge
-again and answer `200`.
+again.
+
+#### Scenario: A second clone request
+- **WHEN** the checkout is registered
+- **THEN** the host reads its forge again
+
+### Requirement: Answer for a registered checkout
+The clone route SHALL answer `200` for a checkout that the host already
+registered on that branch.
 
 #### Scenario: A second clone request
 - **WHEN** the checkout is registered
@@ -7707,8 +8228,15 @@ again and answer `200`.
 
 ### Requirement: Pairing of a new checkout
 The new checkout SHALL then pair by the repository match (see "Forge repository
-match"), and take its settings and learned permissions (see "Learned permission
-push").
+match").
+
+#### Scenario: A cloned repository
+- **WHEN** the clone is registered
+- **THEN** the checkout pairs with the local repository
+
+### Requirement: Settings of a new checkout
+The new checkout SHALL take its settings and learned permissions (see "Learned
+permission push").
 
 #### Scenario: A cloned repository
 - **WHEN** the clone is registered
@@ -7916,13 +8444,19 @@ daemon that gets it.
 - **THEN** each task is placed but the one with `origin_task_id`
 
 ### Requirement: Order of placements
-One task SHALL be placed at a time, the oldest first, and each placement lasts
-until the task has its host, so tasks that can start together count each other
-and spread over the free hosts.
+One task SHALL be placed at a time, the oldest first, so tasks that can start
+together count each other and spread over the free hosts.
 
 #### Scenario: Creates that arrive together
 - **WHEN** several tasks can start together
 - **THEN** they spread over the hosts
+
+### Requirement: Duration of a placement
+Each placement SHALL last until the task has its host.
+
+#### Scenario: A placement
+- **WHEN** a placement runs
+- **THEN** no other placement starts until the task has its host
 
 ### Requirement: Placement on local
 A task that the placement puts on `local` SHALL start as any other local task.
@@ -8005,12 +8539,18 @@ An edit and a placement SHALL run one at a time.
 - **THEN** it waits for the placement
 
 ### Requirement: Edit during the send to a far host
-An edit that waits while the task goes to a far host SHALL answer `409` and
-change neither copy.
+An edit that waits while the task goes to a far host SHALL answer `409`.
 
 #### Scenario: An edit that meets the send
 - **WHEN** the task goes to a far host
-- **THEN** the edit answers `409` and no copy changes alone
+- **THEN** the edit answers `409`
+
+### Requirement: Copies under an edit during a send
+An edit that waits while the task goes to a far host SHALL change neither copy.
+
+#### Scenario: An edit that meets the send
+- **WHEN** the task goes to a far host
+- **THEN** no copy changes
 
 ### Requirement: Other edits of a waiting task
 Each other edit of a task with no host SHALL make the daemon look at the hosts
@@ -8060,11 +8600,18 @@ For a task with title provenance, a far host MUST also list `task-titles-v1`
 - **THEN** it gets only titled tasks
 
 ### Requirement: Repositories and models of local
-`local` SHALL hold its own repositories, and list the models of its own catalog.
+`local` SHALL hold its own repositories.
 
 #### Scenario: Local
 - **WHEN** the daemon checks `local`
-- **THEN** it takes its own repositories and catalog
+- **THEN** it takes its own repositories
+
+### Requirement: Model list of local
+`local` SHALL list the models of its own catalog.
+
+#### Scenario: Local
+- **WHEN** the daemon checks `local`
+- **THEN** it takes its own catalog
 
 ### Requirement: Model that no catalog lists
 A model written by hand that no catalog lists SHALL run only on a pinned host.
@@ -8144,12 +8691,19 @@ SHALL NOT be active.
 - **THEN** it does not count
 
 ### Requirement: Create that no host can run
-A create that no host could ever run SHALL answer `409` and make no task: a host
-is left out for each reason of eligibility but its hold.
+A create that no host could ever run SHALL answer `409`: a host is left out for
+each reason of eligibility but its hold.
 
 #### Scenario: No host for the task
 - **WHEN** no host could ever run the task
-- **THEN** the answer is `409` and no task is made
+- **THEN** the answer is `409`
+
+### Requirement: No task from a create that no host can run
+A create that no host could ever run SHALL make no task.
+
+#### Scenario: No host for the task
+- **WHEN** no host could ever run the task
+- **THEN** no task is made
 
 ### Requirement: Message of a refused create
 The message of that refusal SHALL give each host and the reason.
@@ -8296,8 +8850,15 @@ An orchestrator session SHALL move only a task of its own goal.
 - **THEN** it is refused
 
 ### Requirement: One move or placement at a time
-Moves and placements SHALL run one at a time, and each move reads the task under
-that lock.
+Moves and placements SHALL run one at a time.
+
+#### Scenario: Two moves
+- **WHEN** two moves arrive together
+- **THEN** the second runs after the first ends
+
+### Requirement: Read of a task under the move lock
+Each move SHALL read the task under the lock that lets moves and placements run
+one at a time.
 
 #### Scenario: Two moves
 - **WHEN** two moves arrive together
@@ -8415,12 +8976,26 @@ daemon ID of the worker that the endpoint named.
 - **THEN** it has a move id, the start column, the branch and the worker ID
 
 ### Requirement: Draft for another worker
-Another worker SHALL refuse the draft with `409` and make no copy, and the
-source takes the draft only where its answer names that worker as owner.
+Another worker SHALL refuse the draft of a move with `409`.
+
+#### Scenario: Another worker behind the endpoint
+- **WHEN** another daemon gets the draft
+- **THEN** it answers `409`
+
+### Requirement: No copy on another worker
+Another worker SHALL make no copy of the draft of a move.
 
 #### Scenario: Another worker behind the endpoint
 - **WHEN** another daemon gets the draft
 - **THEN** it makes no copy
+
+### Requirement: Owner of an accepted draft
+The source SHALL take the draft of a move only where its answer names the worker
+of the move as owner.
+
+#### Scenario: An answer of another owner
+- **WHEN** the answer to a draft names another owner
+- **THEN** the source does not take the draft
 
 ### Requirement: Branch of a draft
 The branch of a draft SHALL be the stored one; a create that its worker has not
@@ -8449,8 +9024,14 @@ The source SHALL record the draft before it sends it.
 - **THEN** the record lets the draft be revoked
 
 ### Requirement: Draft of an unfinished move
-A move that does not finish SHALL give the record up, and the follower of the
-host revokes the draft.
+A move that does not finish SHALL give the record of its draft up.
+
+#### Scenario: A draft whose answer is lost
+- **WHEN** the move cannot finish
+- **THEN** the record is given up
+
+### Requirement: Revoke of an unfinished draft
+The follower of the host SHALL revoke the draft of a move that does not finish.
 
 #### Scenario: A draft whose answer is lost
 - **WHEN** the move cannot finish
@@ -8488,8 +9069,21 @@ authorization state as the mark finds it.
 - **THEN** its copy on the host is cancelled
 
 ### Requirement: Reference while marked
-While a reference is marked as moving, no worker answer SHALL be cached on it,
-no authorization is claimed for it, and its controls answer `409`.
+While a reference is marked as moving, no worker answer SHALL be cached on it.
+
+#### Scenario: A late answer
+- **WHEN** a worker answers about a moving task
+- **THEN** the reference does not take the answer
+
+### Requirement: Authorization of a moving reference
+While a reference is marked as moving, no authorization SHALL be claimed for it.
+
+#### Scenario: A moving task
+- **WHEN** the scheduler looks at a moving task
+- **THEN** it claims no authorization for it
+
+### Requirement: Controls of a moving reference
+While a reference is marked as moving, its controls SHALL answer `409`.
 
 #### Scenario: A control during a move
 - **WHEN** a user controls a moving task
@@ -8511,12 +9105,18 @@ move that revokes it, and the `updated_at` of the copy as the source read it.
 - **THEN** it has these four values
 
 ### Requirement: Revoke by another worker
-Another worker behind the endpoint SHALL answer a revoke with `409`, and the
-source takes an answer only from the worker it named.
+Another worker behind the endpoint SHALL answer a revoke with `409`.
 
 #### Scenario: A revoke for another worker
 - **WHEN** another daemon gets the revoke
 - **THEN** it answers `409`
+
+### Requirement: Worker of a revoke answer
+The source SHALL take an answer to a revoke only from the worker it named.
+
+#### Scenario: An answer of another worker
+- **WHEN** another worker answers the revoke
+- **THEN** the source does not take the answer
 
 ### Requirement: First revoke answered by another worker
 The answer of another worker SHALL refuse the first revoke of a move.
@@ -8535,23 +9135,38 @@ for the named worker.
 
 ### Requirement: Cancel of the copy on the worker
 In one write the worker SHALL cancel the copy, so the copy never starts after
-this, and the same revoke again answers the same.
+this.
 
 #### Scenario: An authorization under way
 - **WHEN** an authorization of the copy is under way at the revoke
 - **THEN** the revoked copy never starts
+
+### Requirement: Repeated revoke
+The same revoke again SHALL answer the same.
 
 #### Scenario: A second revoke
 - **WHEN** the same revoke arrives again
 - **THEN** the answer is the same
 
 ### Requirement: Copy that refuses the revoke
-The worker SHALL leave the copy as it is, and the move is refused, where the
-copy started, has a running agent, ended, or changed since that `updated_at`.
+The worker SHALL leave the copy as it is where the copy started, has a running
+agent, ended, or changed since that `updated_at`.
 
 #### Scenario: A started copy
 - **WHEN** the copy started on its worker
-- **THEN** it is not revoked and does not move
+- **THEN** it is not revoked
+
+#### Scenario: A lost changed answer
+- **WHEN** the answer about a change is lost
+- **THEN** the worker keeps the change
+
+### Requirement: Move of a copy that cannot be revoked
+The move SHALL be refused where the copy started, has a running agent, ended, or
+changed since that `updated_at`.
+
+#### Scenario: A started copy
+- **WHEN** the copy started on its worker
+- **THEN** it does not move
 
 #### Scenario: A change during the move
 - **WHEN** the copy changed on the worker
@@ -8559,7 +9174,7 @@ copy started, has a running agent, ended, or changed since that `updated_at`.
 
 #### Scenario: A lost changed answer
 - **WHEN** the answer about a change is lost
-- **THEN** the move ends and keeps the change
+- **THEN** the move ends
 
 ### Requirement: Move of an authorized copy
 A copy with authorization, or whose authorization the source claimed, SHALL move
@@ -8611,12 +9226,19 @@ the endpoint.
 - **THEN** no request is sent
 
 ### Requirement: Record for an old worker
-The record of a copy on a worker without `task-moves-v1` SHALL stay, and the
-copy, which has no authorization, cannot start.
+The record of a copy on a worker without `task-moves-v1` SHALL stay.
 
-#### Scenario: An older worker
-- **WHEN** the follower cannot revoke
+#### Scenario: A record for an older worker
+- **WHEN** the worker of a recorded copy does not list `task-moves-v1`
 - **THEN** the record stays
+
+### Requirement: Unauthorized copy on an old worker
+The copy on a worker without `task-moves-v1`, which has no authorization, SHALL
+NOT be able to start.
+
+#### Scenario: A copy on an older worker
+- **WHEN** the source holds a record for a copy on an older worker
+- **THEN** the copy does not start
 
 ### Requirement: Upgrade of an old worker
 Once the worker lists `task-moves-v1`, the named revoke SHALL cancel the copy.
@@ -8625,13 +9247,19 @@ Once the worker lists `task-moves-v1`, the named revoke SHALL cancel the copy.
 - **WHEN** the worker lists `task-moves-v1` later
 - **THEN** the revoke cancels the copy
 
-### Requirement: One host runs the task
-Until then the copy SHALL stay on the older worker, and no two hosts run the
-task.
+### Requirement: Copy on an older worker until the upgrade
+Until the older worker lists `task-moves-v1`, the copy SHALL stay on it.
 
-#### Scenario: A moved task
-- **WHEN** the old copy stays on an older worker
-- **THEN** only the new owner can run the task
+#### Scenario: Before the upgrade
+- **WHEN** the older worker still does not list `task-moves-v1`
+- **THEN** it still has the copy
+
+### Requirement: One host runs the task
+Until the named revoke cancels the copy, no two hosts SHALL run the task.
+
+#### Scenario: A moved task with an older copy
+- **WHEN** the task moved off an older worker
+- **THEN** the old copy and the new one do not both run
 
 ### Requirement: Wake of the followers
 Each record of a copy to revoke SHALL wake the followers of the hosts when it is
@@ -8642,8 +9270,8 @@ due.
 - **THEN** the followers wake
 
 ### Requirement: Retry of a follower revoke
-A follower whose revoke fails, or whose record stays, SHALL try again after
-`far_retry`, on a link that stays open too.
+A follower whose revoke fails, or whose record stays, SHALL try again after the
+far retry delay, on a link that stays open too.
 
 #### Scenario: A failed cleanup
 - **WHEN** the first cleanup of a draft fails
@@ -8651,7 +9279,14 @@ A follower whose revoke fails, or whose record stays, SHALL try again after
 
 ### Requirement: Unanswered revoke
 A revoke that went out and got no answer SHALL leave the move waiting, whatever
-the authorization of the copy: the move answers `409` with the code
+the authorization of the copy.
+
+#### Scenario: A lost revoke answer
+- **WHEN** the revoke goes out and no answer comes
+- **THEN** the move waits
+
+### Requirement: Answer of a waiting move
+A move that waits for the answer to its revoke SHALL answer `409` with the code
 `move_pending` and the reason.
 
 #### Scenario: A lost revoke answer
@@ -8659,7 +9294,14 @@ the authorization of the copy: the move answers `409` with the code
 - **THEN** the answer is `409` `move_pending`
 
 ### Requirement: Task of a waiting move
-The task of a waiting move SHALL keep its mark and take no change.
+The task of a waiting move SHALL keep its mark.
+
+#### Scenario: A waiting move
+- **WHEN** a move waits for its revoke answer
+- **THEN** the task stays marked as moving
+
+### Requirement: Changes of a waiting task
+The task of a waiting move SHALL take no change.
 
 #### Scenario: A waiting move
 - **WHEN** a user edits the task
@@ -8682,12 +9324,19 @@ A move of a source reference that a daemon stop ended SHALL wait the same way.
 
 ### Requirement: Refused create after a move
 A create whose send the old worker refuses after its task moved SHALL keep the
-task. The source removes only the unacknowledged reservation of that host and
-worker.
+task.
 
 #### Scenario: A late refusal
 - **WHEN** the old worker refuses a create after the move
 - **THEN** the moved task stays
+
+### Requirement: Reservation of a refused create after a move
+The source SHALL remove only the unacknowledged reservation of that host and
+worker for a create that the old worker refuses after its task moved.
+
+#### Scenario: A late refusal
+- **WHEN** the old worker refuses a create after the move
+- **THEN** only the reservation of the old host is removed
 
 ### Requirement: Record of revoked copies on the worker
 The worker SHALL record each copy that a source revoked, by its move id, also a
@@ -8728,11 +9377,19 @@ status or a worker answer.
 
 ### Requirement: Local to remote swap
 In a move from local to remote, a source reference SHALL replace the local task
-record. The sessions, transitions and posts of the local record go.
+record.
 
 #### Scenario: A local task moves away
 - **WHEN** the move ends
-- **THEN** the task has a reference and no local sessions
+- **THEN** the task has a reference
+
+### Requirement: Local records after a move to a host
+In a move from local to remote, the sessions, transitions and posts of the local
+record SHALL go.
+
+#### Scenario: A local task moves away
+- **WHEN** the move ends
+- **THEN** the task has no local sessions
 
 ### Requirement: Remote to local swap
 In a move from remote to local, a local task with the same id SHALL replace the
@@ -8775,20 +9432,34 @@ worker.
 - **THEN** the mark ends and the old worker keeps the task
 
 ### Requirement: Refused swap
-A swap that a cancel or a deleted goal refuses SHALL end the move too, and give
-its draft up; nothing waits on that refusal.
+A swap that a cancel or a deleted goal refuses SHALL end the move too.
 
 #### Scenario: A goal deleted during the move
 - **WHEN** the goal is deleted during the move
-- **THEN** the move ends and gives its draft up
+- **THEN** the move ends
+
+### Requirement: Draft of a refused swap
+A swap that a cancel or a deleted goal refuses SHALL give its draft up; nothing
+waits on that refusal.
+
+#### Scenario: A goal deleted during the move
+- **WHEN** the goal is deleted during the move
+- **THEN** the draft is given up
 
 ### Requirement: Cached answers after a move
 From then on, the source SHALL cache only answers about the copy of the move id
-of the reference, and its authorization names that move id.
+of the reference.
 
 #### Scenario: An answer of an older copy
 - **WHEN** an answer names another move id
 - **THEN** the source does not cache it
+
+### Requirement: Move id of an authorization
+From then on, the authorization of a reference SHALL name its move id.
+
+#### Scenario: An authorization after a move
+- **WHEN** the source authorizes a moved task
+- **THEN** the authorization names the move id of the reference
 
 ### Requirement: Move back to an earlier worker
 A move back to a worker that held the task before SHALL revoke the old copy
@@ -8834,8 +9505,7 @@ A copy in any other status SHALL answer `409`.
 
 ### Requirement: Status on the new host
 On the new host, the task SHALL be `pending` in its goal, or `ready` with no
-goal, and it starts by the start column rule
-([[scheduler-attention-and-watchdogs#51]]).
+goal.
 
 #### Scenario: A goal task
 - **WHEN** it arrives on the new host
@@ -8844,6 +9514,14 @@ goal, and it starts by the start column rule
 #### Scenario: A task with no goal
 - **WHEN** it arrives
 - **THEN** it is `ready`
+
+### Requirement: Start of a moved task
+On the new host, the task SHALL start by the start column rule
+([[scheduler-attention-and-watchdogs#51]]).
+
+#### Scenario: A moved task
+- **WHEN** a moved task starts on its new host
+- **THEN** it starts at the column of the start column rule
 
 ### Requirement: move_task tool
 The orchestrator seat SHALL have the MCP tool `move_task`
@@ -8990,17 +9668,27 @@ tool `list_hosts` do not change.
 - **THEN** `error` has the reason of the last failure
 
 ### Requirement: Sync request
-`POST /v1/hosts/{name}/sync` SHALL take no body. For a `ready` host it stops the
-push under way, starts the full push at once and puts the retry wait back to
-`host_sync_retry`.
+`POST /v1/hosts/{name}/sync` SHALL take no body.
+
+#### Scenario: A request
+- **WHEN** a client posts the sync request with no body
+- **THEN** the daemon takes it
+
+### Requirement: Full push of a sync request
+For a `ready` host, a sync request SHALL stop the push under way and start the
+full push at once.
 
 #### Scenario: A push at once
 - **WHEN** the user asks for a sync
 - **THEN** everything is pushed at once
 
+### Requirement: Retry wait of a sync request
+For a `ready` host, a sync request SHALL put the retry wait back to the sync
+retry delay.
+
 #### Scenario: A reset backoff
 - **WHEN** a host has a long retry wait and gets a sync request
-- **THEN** the wait is `host_sync_retry` again
+- **THEN** the wait is the sync retry delay again
 
 ### Requirement: Answer of a sync request
 The sync route SHALL answer `202` with the `HostDto` once that push has started.
@@ -9010,17 +9698,22 @@ The sync route SHALL answer `202` with the `HostDto` once that push has started.
 - **THEN** the answer is `202` with the `HostDto`
 
 ### Requirement: Refusals of a sync request
-The name `local` SHALL answer `400`, an unknown name `404`, and a host that is
-not `ready` `409` with the code `host_not_ready` and a message that names its
-status, each in the error envelope.
+A sync request for the name `local` SHALL answer `400` in the error envelope.
 
 #### Scenario: Local
 - **WHEN** a client syncs `local`
 - **THEN** the answer is `400`
 
+### Requirement: Sync request for an unknown host
+A sync request for an unknown name SHALL answer `404` in the error envelope.
+
 #### Scenario: An unknown name
 - **WHEN** a client syncs an unknown name
 - **THEN** the answer is `404`
+
+### Requirement: Sync request for a host that is not ready
+A sync request for a host that is not `ready` SHALL answer `409` with the code
+`host_not_ready` and a message that names its status, in the error envelope.
 
 #### Scenario: A host that is not ready
 - **WHEN** a client syncs a `down` host
@@ -9065,9 +9758,16 @@ can then skip the naming instruction.
 - **THEN** its naming session is preserved
 
 ### Requirement: Title replacement by the worker
-The worker SHALL own title replacement. Its `task_updated` event updates the
-source reference and publishes the change on the source daemon too.
+The worker SHALL own title replacement.
 
 #### Scenario: A title from the worker agent
 - **WHEN** the worker agent gives a title
-- **THEN** both daemons have it and the branch does not change
+- **THEN** the branch does not change
+
+### Requirement: Title update on the source
+The `task_updated` event of the worker SHALL update the source reference and
+publish the change on the source daemon too.
+
+#### Scenario: A title from the worker agent
+- **WHEN** the worker agent gives a title
+- **THEN** both daemons have the title

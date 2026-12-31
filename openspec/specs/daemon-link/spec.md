@@ -7,13 +7,13 @@ stream from each host, targeted requests to each host, pushes of only the
 changed setting, a digest that finds drift, and a read-only fleet state on each
 host.
 
-In scope: the link between the local daemon (the **source**) and each configured
-host daemon (the **host**). The spec has three parts. Each part is built by its
-own task, and no part uses code that another part adds:
+In scope:
 
-- Part A, stream and dispatch
-- Part B, pushes and drift repair
-- Part C, fleet state
+- the link between the local daemon (the **source**) and each configured host
+  daemon (the **host**)
+- part A, stream and dispatch
+- part B, pushes and drift repair
+- part C, fleet state
 
 Out of scope:
 
@@ -39,6 +39,14 @@ Known gaps:
 
 ## Requirements
 
+### Requirement: Parts built apart
+Each part of the link SHALL be built by its own task, with no code that another
+part adds.
+
+#### Scenario: One part built
+- **WHEN** a task builds one part of the link
+- **THEN** the part uses no code that another part adds
+
 ### Requirement: Parts that work alone
 Each part of the link SHALL work where the other two are absent, on the source
 and on the host (see "Part A alone", "Connection pool of a host", "Part C
@@ -57,46 +65,190 @@ Each part of the link SHALL find out by itself whether the host has it (see
 - **THEN** each part decides for itself
 
 ### Requirement: Star topology of the link
-The topology SHALL be a star. The source talks to each host. Hosts do not talk
-to each other.
+The topology SHALL be a star: the source talks to each host.
+
+#### Scenario: Two hosts
+- **WHEN** the source has two hosts
+- **THEN** it talks to each one
+
+### Requirement: No talk between hosts
+Hosts SHALL NOT talk to each other.
 
 #### Scenario: Two hosts
 - **WHEN** the source has two hosts
 - **THEN** neither host talks to the other
 
 ### Requirement: One-way sync of the link
-The sync SHALL go one way. The source pushes, and its value wins. Nothing is
-read back from a host into a source setting ([[hosts#29]]).
+The sync SHALL go one way: the source pushes.
+
+#### Scenario: A push
+- **WHEN** a pushed setting changes on the source
+- **THEN** the source pushes it to the host
+
+### Requirement: Value of the source
+In the sync, the value of the source SHALL win.
 
 #### Scenario: A changed value on a host
 - **WHEN** a host holds another value of a pushed setting
-- **THEN** the source value wins and the source takes nothing back
+- **THEN** the source value wins
+
+### Requirement: No read back from a host
+Nothing SHALL be read back from a host into a source setting ([[hosts#29]]).
+
+#### Scenario: A changed value on a host
+- **WHEN** a host holds another value of a pushed setting
+- **THEN** the source setting stays
 
 ### Requirement: Carrier of the link
-SSH SHALL be the carrier of an `ssh` host ([[hosts#12]]). A `direct` host keeps
-its endpoint.
+SSH SHALL be the carrier of an `ssh` host ([[hosts#12]]).
+
+#### Scenario: An ssh host
+- **WHEN** the host is `ssh`
+- **THEN** the link goes over SSH
+
+### Requirement: Endpoint of a direct host
+A `direct` host SHALL keep its endpoint.
 
 #### Scenario: A direct host
 - **WHEN** the host is `direct`
 - **THEN** the link goes to its endpoint
 
 ### Requirement: No new credential for the link
-The link SHALL add no credential. Access to the socket of the host through the
-carrier is the only access, as before.
+The link SHALL add no credential.
 
-#### Scenario: A link to a host
+#### Scenario: A link
 - **WHEN** the source links to a host
 - **THEN** it uses no new credential
 
-### Requirement: Lagged link stream
-A link stream that lags SHALL get `resync` and close, as before
-([[http-api-event-stream-and-usage#Behavior: 5]]). What the source does next is
-the cursor and resume behavior (see "Host ring", "Batched read when not
-resumed").
+### Requirement: Access through the carrier
+Access to the socket of the host through the carrier SHALL be the only access,
+as before.
 
-#### Scenario: A slow reader
+#### Scenario: A link
+- **WHEN** the source reaches a host
+- **THEN** it reaches the socket of the host through the carrier alone
+
+### Requirement: Replaced rule toward other hosts
+Toward a host to which a replacement of this spec does not apply, the replaced
+rule of [[hosts]] SHALL hold.
+
+#### Scenario: An older host
+- **WHEN** the host has neither part A nor the digest
+- **THEN** the source keeps the health check and the full push toward it
+
+### Requirement: Replacements in the source alone
+A replacement that changes only the source SHALL apply toward every host, also
+an older one (see "No agreement for the source-side behavior").
+
+#### Scenario: An older host
+- **WHEN** the host has no digest and one repository is updated
+- **THEN** the source pushes only that repository
+
+### Requirement: Replacement of the health check
+Toward a host with part A, for a `ready` host with an open link stream, the
+behavior of "No health check with an open link stream" and "Silent link stream"
+SHALL replace the health check of [[hosts#30]].
+
+#### Scenario: Open link stream
+- **GIVEN** a `ready` host with part A and an open link stream
+- **WHEN** a host check comes
+- **THEN** no health check is sent, and silence of the stream alone makes the
+  host `down`
+
+### Requirement: Replacement of the load source
+Toward a host with part A, the link stream (see "Load from the link stream")
+SHALL replace the last good health answer of [[hosts#116]] as the source of the
+`stats` and `pressure` of another host.
+
+#### Scenario: A host with part A
+- **WHEN** the source shows the load of the host
+- **THEN** the `stats` and `pressure` come from the link stream
+
+### Requirement: Replacement of the followed stream
+Toward a host with part A, the filtered link stream (see "Open of the link
+stream", "Frames of a link stream") SHALL replace the follow of `GET
+/v1/events/stream` of [[hosts#98]].
+
+#### Scenario: A host with part A
+- **WHEN** the source follows the host
+- **THEN** it follows the filtered link stream
+
+### Requirement: Replacement of the reads after a reconnect
+Toward a host with part A, a replay, else one batched read (see "Replay after a
+resume", "Batched read when not resumed") SHALL replace the read again of each
+far task of [[hosts#100]].
+
+#### Scenario: A reconnect
+- **WHEN** the stream of a host with part A opens again
+- **THEN** the source takes a replay or one batched read, not one read of each
+  far task
+
+### Requirement: Replacement of the worker read
+Toward a host with part A, the replay or the batched read SHALL be the read of
+the worker that [[hosts#107]] asks before `host_unreachable` clears.
+
+#### Scenario: A reconnect
+- **WHEN** the replay or the batched read is applied
+- **THEN** `host_unreachable` clears with no other read of the worker
+
+### Requirement: Replacement of the full push
+Toward a host with the digest, "Digest read before the push" and "Push of the
+found items only" SHALL replace the full push on each `ready` of [[hosts#23]].
+
+#### Scenario: A ready host with the digest
+- **WHEN** it becomes `ready`
+- **THEN** only the items whose digests differ are pushed
+
+### Requirement: Replacement of the push after a recovery
+Toward a host with the digest, the digest read on the next `ready` (see "Digest
+read before the push") SHALL replace the push of [[hosts#23]] that [[hosts#25]]
+starts again.
+
+#### Scenario: A recovery
+- **WHEN** a host with a failed push is `ready` again
+- **THEN** the source reads the digest first
+
+### Requirement: Replacement of the push on a repository event
+Toward every host, "Push of an updated repository" and "Events that pair again"
+SHALL replace the push on any repository event of [[hosts#24]].
+
+#### Scenario: One updated repository
+- **WHEN** one repository is updated
+- **THEN** only that repository is pushed, and each repository whose pair moved
+
+### Requirement: Replacement of the supporting file check
+Toward every host, one scan from file stamps (see "One scan for each daemon",
+"Queue of a changed skill") SHALL replace the check of the supporting files of
+[[hosts#43]] at each host check.
+
+#### Scenario: Two hosts
+- **WHEN** a host check comes
+- **THEN** one check runs for the daemon, from file stamps
+
+### Requirement: Replacement of the configuration detection
+Toward every host, a stamp check of `config.toml` and a push on each agent-flag
+write (see "Queue of a changed config file", "Queue of an agent flag write")
+SHALL replace the detection of [[hosts#69]] at host checks.
+
+#### Scenario: A changed flag
+- **WHEN** an agent flag is written
+- **THEN** the configuration push is queued with no wait for a host check
+
+### Requirement: Resync on a lagged link stream
+A link stream that lags SHALL get `resync`, as before
+([[http-api-event-stream-and-usage#Behavior: 5]]).
+
+#### Scenario: A lag
 - **WHEN** a link stream lags off the bus
-- **THEN** it gets `resync` and closes
+- **THEN** it gets `resync`
+
+### Requirement: Close of a lagged link stream
+A link stream that lags SHALL close, as before. What the source does next is the
+cursor and resume behavior (see "Host ring", "Batched read when not resumed").
+
+#### Scenario: A lag
+- **WHEN** a link stream lags off the bus
+- **THEN** it closes
 
 ### Requirement: Capability of part A
 `GET /v1/remote-tasks/protocol` SHALL list `link-stream-v1` in `capabilities` on
@@ -222,12 +374,18 @@ a replay sends both (see "Replay after a resume").
 - **THEN** the resume sends the task frame
 
 ### Requirement: Task write from a frame
-The source SHALL write the task from the frame, and sends no `GET
-/v1/tasks/{id}` for a frame.
+The source SHALL write the task from the frame.
 
 #### Scenario: A task frame
 - **WHEN** the source gets a task frame
-- **THEN** it writes the task with no read
+- **THEN** it writes the task
+
+### Requirement: No task read for a frame
+The source SHALL send no `GET /v1/tasks/{id}` for a frame.
+
+#### Scenario: A task frame
+- **WHEN** the source gets a task frame
+- **THEN** it reads nothing from the host
 
 ### Requirement: Ring positions
 Each ring entry SHALL have a position `<boot>-<seq>`. `boot` is a ULID that the
@@ -297,12 +455,19 @@ The host SHALL follow the ring before it reads it.
 ### Requirement: Replay after a resume
 After the `heartbeat`, when `after` names the current `boot` of the host and the
 ring still holds the entry after it, the host SHALL send each later entry that a
-link stream passes, in order, then `link` with `{"resumed": true, "cursor":
+link stream passes, in order.
+
+#### Scenario: A cursor in the ring
+- **WHEN** the source reconnects with a cursor in the ring
+- **THEN** it gets the missed frames in order
+
+### Requirement: Link frame of a resume
+After the replay, the host SHALL send `link` with `{"resumed": true, "cursor":
 <position>}`.
 
-#### Scenario: A reconnect from a held cursor
-- **WHEN** the source reconnects with a cursor in the ring
-- **THEN** it gets the missed frames and `resumed` true
+#### Scenario: A cursor in the ring
+- **WHEN** the replay ends
+- **THEN** the host sends `link` with `resumed` true
 
 ### Requirement: No resume
 Else the host SHALL send `link` with `{"resumed": false, "cursor": <position>}`.
@@ -330,13 +495,19 @@ The host SHALL then send each newer entry that a link stream passes, live.
 - **WHEN** an entry arrives after the replay
 - **THEN** the host sends it live
 
-### Requirement: No duplicate or gap between replay and live
-The host SHALL send no position twice, and leave out none between the replay and
-the live entries.
+### Requirement: No duplicate between replay and live
+The host SHALL send no position twice between the replay and the live entries.
 
-#### Scenario: A change during the replay
+#### Scenario: Entries during a replay
 - **WHEN** entries arrive while the replay runs
-- **THEN** each one arrives once
+- **THEN** no one arrives two times
+
+### Requirement: No gap between replay and live
+The host SHALL leave out no position between the replay and the live entries.
+
+#### Scenario: Entries during a replay
+- **WHEN** entries arrive while the replay runs
+- **THEN** each one arrives
 
 ### Requirement: No cursor on the opening heartbeat
 The opening `heartbeat` SHALL carry no `cursor`.
@@ -344,6 +515,10 @@ The opening `heartbeat` SHALL carry no `cursor`.
 #### Scenario: An open
 - **WHEN** the host sends the opening `heartbeat`
 - **THEN** it has no `cursor`
+
+#### Scenario: Cursor at the opening
+- **WHEN** the source gets the opening `heartbeat`
+- **THEN** its cursor does not move
 
 ### Requirement: No source_post in the ring
 The ring SHALL never hold a `source_post`. A post is sent one time at most
@@ -400,12 +575,19 @@ The OpenAPI document SHALL carry the batched read route.
 - **THEN** it has `POST /v1/remote-tasks/read`
 
 ### Requirement: Frames during the batched read
-The source SHALL keep the frames that arrive during the batched read, and apply
-them after the answer, in order.
+The source SHALL keep the frames that arrive during the batched read.
 
-#### Scenario: A change during the read
+#### Scenario: A frame during the read
 - **WHEN** a frame arrives during the read
-- **THEN** it is applied after the answer
+- **THEN** the source keeps it
+
+### Requirement: Kept frames after the batched read
+The source SHALL apply the kept frames after the answer of the batched read, in
+order.
+
+#### Scenario: A frame during the read
+- **WHEN** the answer of the read is applied
+- **THEN** the kept frames are applied after it, in order
 
 ### Requirement: Older snapshot after the batched read
 A snapshot older than the one the source holds SHALL write nothing
@@ -471,6 +653,10 @@ fall out of the ring.
 - **WHEN** a frame before the heartbeat is not applied yet
 - **THEN** the cursor waits for it
 
+#### Scenario: A quiet source
+- **WHEN** no frame for the source comes and a `heartbeat` carries `cursor`
+- **THEN** the cursor of the source moves to it
+
 ### Requirement: No move to a lower position
 A move to a lower position than the cursor holds SHALL change nothing.
 
@@ -513,6 +699,10 @@ task of the host.
 #### Scenario: A refused send with an active goal
 - **WHEN** a send is refused while the goal is active
 - **THEN** it holds nothing back
+
+#### Scenario: A held frame
+- **WHEN** a frame of a task is held
+- **THEN** the cursor holds and the task stays stale until the replay
 
 ### Requirement: Obsolete wait at a recovery
 An obsolete wait with the same `updated_at` SHALL NOT reject that recovery.
@@ -559,12 +749,23 @@ An answer of an earlier `ready` SHALL write nothing ([[hosts#99]],
 ### Requirement: Load from the link stream
 The source SHALL write the `stats` and `pressure` of each `host_updated` frame
 of the `local` host of the host into the own `HostDto` of the host
-([[hosts#112]], [[hosts#113]], [[hosts#114]], [[hosts#115]], [[hosts#116]]), and
-publish the host where they changed.
+([[hosts#112]], [[hosts#113]], [[hosts#114]], [[hosts#115]], [[hosts#116]]).
 
 #### Scenario: A load frame
 - **WHEN** the host publishes its load
 - **THEN** the `HostDto` of the source has it
+
+### Requirement: Publication of a changed host load
+The source SHALL publish the host where that write changed its `stats` or
+`pressure`.
+
+#### Scenario: A changed load
+- **WHEN** a frame changes the load of the host
+- **THEN** the source publishes the host
+
+#### Scenario: The same load
+- **WHEN** a frame has the same load
+- **THEN** the source publishes nothing
 
 ### Requirement: Publication of local load
 The host SHALL publish `local` at each sample where its load changed
@@ -590,7 +791,7 @@ Any frame of the link stream SHALL count as an answer.
 - **THEN** the host has answered
 
 ### Requirement: Heartbeat of a link stream
-On a link stream, the host SHALL send a `heartbeat` after each `host_check` (5
+On a link stream, the host SHALL send a `heartbeat` after each host check (5
 seconds) with no other frame, not after 15 seconds. The source then sees a frame
 at least each 5 seconds, as it sees a health answer today.
 
@@ -599,16 +800,18 @@ at least each 5 seconds, as it sees a health answer today.
 - **THEN** the host sends a `heartbeat`
 
 ### Requirement: Silent link stream
-A link stream with no frame for `host_unanswered` SHALL make the host `down`,
-with the error `<endpoint> has not answered for <host_unanswered>: the event
+A link stream with no frame for the unanswered limit SHALL make the host `down`,
+with the error `<endpoint> has not answered for <unanswered limit>: the event
 stream is silent`.
 
 #### Scenario: A silent stream
-- **WHEN** no frame comes for `host_unanswered`
+- **WHEN** no frame comes for the unanswered limit
 - **THEN** the host is `down` with that error
 
-#### Scenario: A long request
-- **WHEN** a request runs longer than the silence bound
+#### Scenario: A slow request on a live stream
+- **GIVEN** a link stream whose heartbeats continue
+- **WHEN** a request to the host stays unanswered for longer than the unanswered
+  limit
 - **THEN** the host stays `ready`
 
 ### Requirement: Forward of a silent ssh host
@@ -764,12 +967,16 @@ object").
 - **THEN** the worker makes one pass
 
 ### Requirement: Retry of an unanswered request
-A request that is not answered SHALL be tried again after `far_retry`, for its
-own task or goal alone.
+A request that is not answered SHALL be tried again after the far retry delay,
+for its own task or goal alone.
 
 #### Scenario: A reservation without a goal
 - **WHEN** a request for it is not answered
-- **THEN** only that item is tried again after `far_retry`
+- **THEN** only that item is tried again after the far retry delay
+
+#### Scenario: A reservation with no goal
+- **WHEN** a reservation of a task with no goal gets no answer
+- **THEN** it is tried again
 
 ### Requirement: Part A alone
 Part A SHALL need no other part.
@@ -779,8 +986,15 @@ Part A SHALL need no other part.
 - **THEN** part A works
 
 ### Requirement: Client of the part A follower
-The follower of part A SHALL keep its own HTTP client for each `ready`, and the
-batched read and the actions go through it.
+The follower of part A SHALL keep its own HTTP client for each `ready`.
+
+#### Scenario: A batched read
+- **WHEN** the source follows a host
+- **THEN** the follower has its own client
+
+### Requirement: Calls of the part A follower
+The batched read and the actions SHALL go through the client of the part A
+follower.
 
 #### Scenario: A batched read
 - **WHEN** the source reads in one batch
@@ -795,20 +1009,30 @@ Where part B is absent, the answers SHALL NOT be compressed.
 
 ### Requirement: Agreement on the digest
 The behavior from the digest route to the source deletions (see "Digest route",
-"Deletions and the digest") SHALL need `GET /v1/sync/digest` on the host. The
-pusher reads it on each `ready` (see "Digest read before the push").
+"Deletions and the digest") SHALL need `GET /v1/sync/digest` on the host.
 
 #### Scenario: A host with the route
-- **WHEN** a host becomes `ready`
-- **THEN** the pusher reads its digest
+- **WHEN** a host answers the digest route
+- **THEN** the source repairs drift on it
+
+### Requirement: No 404 from the digest route
+The digest route SHALL never answer `404` itself.
+
+#### Scenario: A host with the route
+- **WHEN** the route has nothing to report
+- **THEN** it does not answer `404`
 
 ### Requirement: Host without the digest route
-The digest route never answers `404` itself, so a `404` means a host without it,
-and that host SHALL get the full push ([[hosts#23]]).
+A host that answers `404` to the digest read is a host without the route, and
+SHALL get the full push ([[hosts#23]]).
 
-#### Scenario: A host without the digest
+#### Scenario: An older host
 - **WHEN** the digest read answers `404`
 - **THEN** the host gets the full push
+
+#### Scenario: Order of the full push
+- **WHEN** the full push runs
+- **THEN** it sends the settings in the stated order
 
 ### Requirement: Digest capability
 A host with the digest SHALL also list `sync-digest-v1` in the `capabilities` of
@@ -865,17 +1089,24 @@ A changed endpoint SHALL replace the client.
 - **WHEN** the endpoint of a host changes
 - **THEN** the source makes a new client
 
-### Requirement: Own clients of parts A and C
-The follower of part A and the pusher of part C SHALL keep their own clients,
-and part B needs neither.
+### Requirement: No shared client for part B
+Part B SHALL need neither the client of the part A follower nor that of the part
+C pusher.
 
-#### Scenario: A follower
-- **WHEN** part A follows a host
-- **THEN** it does not use the client of part B
+#### Scenario: A host with part B alone
+- **WHEN** a host has no link stream and no fleet route
+- **THEN** part B works
 
 ### Requirement: Accept-Encoding of clients
-Each `ariadne-client` client SHALL send `Accept-Encoding: gzip`, and decode a
-`gzip` answer. So the clients of parts A and C gain it too.
+Each `ariadne-client` client SHALL send `Accept-Encoding: gzip`. So the clients
+of parts A and C gain it too.
+
+#### Scenario: A request
+- **WHEN** a client sends a request
+- **THEN** it has `Accept-Encoding: gzip`
+
+### Requirement: Decoding of a gzip answer
+Each `ariadne-client` client SHALL decode a `gzip` answer.
 
 #### Scenario: A gzip answer
 - **WHEN** a client gets a `gzip` answer
@@ -938,11 +1169,14 @@ read. Else it pairs again (see "Events that pair again").
 ### Requirement: Events that pair again
 A `repository_created` or `repository_deleted` event, an update that changes the
 forge repository or the base branch, and a pusher with no pairs yet SHALL read
-`GET /v1/repositories` of the host one time, and pair again.
+`GET /v1/repositories` of the host one time.
 
-#### Scenario: A new repository
+#### Scenario: A created repository
 - **WHEN** a repository is created
 - **THEN** the pusher reads the list once
+
+### Requirement: Pairing again
+After that read of the list, the pusher SHALL pair again.
 
 #### Scenario: A changed base branch
 - **WHEN** an update changes the base branch
@@ -974,7 +1208,7 @@ after it pairs ([[hosts#22]], [[hosts#27]]).
 - **THEN** both counts are up to date
 
 ### Requirement: One scan for each daemon
-One scan SHALL run for each daemon at each `host_check`, not one for each host.
+One scan SHALL run for each daemon at each host check, not one for each host.
 
 #### Scenario: Two hosts
 - **WHEN** a daemon has two hosts
@@ -1006,6 +1240,10 @@ A skill whose files changed SHALL be queued on the pusher of each `ready` host.
 - **WHEN** a supporting file of a skill changes
 - **THEN** each `ready` host takes the skill
 
+#### Scenario: Later changes
+- **WHEN** a supporting file of a skill changes again
+- **THEN** the change replaces the copy on each `ready` host
+
 ### Requirement: Queue of a changed config file
 A changed `config.toml` SHALL queue the configuration push ([[hosts#64]]) on
 each `ready` host.
@@ -1023,18 +1261,24 @@ store, so it SHALL queue the configuration push on each `ready` host itself.
 - **THEN** the configuration push is queued
 
 ### Requirement: Scan with no change
-A scan that finds no change SHALL queue nothing and read no content.
+A scan that finds no change SHALL queue nothing.
 
-#### Scenario: Nothing changed
+#### Scenario: No change
 - **WHEN** no stamp moved
-- **THEN** nothing is queued and no content is read
+- **THEN** nothing is queued
+
+### Requirement: No content read with no change
+A scan that finds no change SHALL read no content.
+
+#### Scenario: No change
+- **WHEN** no stamp moved
+- **THEN** no content is read
 
 ### Requirement: Digest route
-`GET /v1/sync/digest` on the host SHALL answer `SyncDigestDto`: `format` (2; a
-host answering another format gets the full push), `digest`, and `items`, a map
-from an item key to a digest.
+`GET /v1/sync/digest` on the host SHALL answer `SyncDigestDto`: `format` (2),
+`digest`, and `items`, a map from an item key to a digest.
 
-#### Scenario: A digest read
+#### Scenario: A digest
 - **WHEN** a client reads the digest
 - **THEN** it has `format`, `digest` and `items`
 
@@ -1108,9 +1352,15 @@ The `ai` item SHALL cover `enabled`, both thresholds, and the `gateway` and
 - **WHEN** a threshold changes
 - **THEN** the `ai` digest changes
 
-### Requirement: Digest of model ranks and disabled models
-The `model_rank:<model id>` and `model_disabled:<model id>` items SHALL cover
-the rank of a model that has one, and a model that is turned off.
+### Requirement: Digest of a model rank
+The `model_rank:<model id>` item SHALL cover the rank of a model that has one.
+
+#### Scenario: A ranked model
+- **WHEN** a model has a rank
+- **THEN** the key `model_rank:<model id>` exists
+
+### Requirement: Digest of a disabled model
+The `model_disabled:<model id>` item SHALL cover a model that is turned off.
 
 #### Scenario: A turned-off model
 - **WHEN** a model is turned off
@@ -1141,8 +1391,8 @@ The `tunnel` item SHALL cover the switch ([[hosts#123]]).
 - **THEN** the `tunnel` digest changes
 
 ### Requirement: Digest of an AI gateway
-The `ai_gateway:<name>` item SHALL cover `base_url` and `api_key` ([[hosts#Sync:
-145]]).
+The `ai_gateway:<name>` item SHALL cover `base_url` and `api_key`
+([[hosts#Sync: 145]]).
 
 #### Scenario: A key changed on the host
 - **WHEN** the key on the host changes
@@ -1150,8 +1400,15 @@ The `ai_gateway:<name>` item SHALL cover `base_url` and `api_key` ([[hosts#Sync:
 
 ### Requirement: Digest of coding models
 The `coding_models:<name>` item SHALL cover the coding models of the gateway, in
-order. A host with the route has this key for each gateway, also for an empty
-list ([[hosts#145a]]).
+order.
+
+#### Scenario: A drift
+- **WHEN** the coding models of a gateway differ on the host
+- **THEN** the digest differs and the source repairs it
+
+### Requirement: Coding models key of each gateway
+A host with the digest route SHALL have the `coding_models:<name>` key for each
+gateway, also for an empty list ([[hosts#145a]]).
 
 #### Scenario: An empty list
 - **WHEN** a gateway has no coding models
@@ -1165,6 +1422,10 @@ The `decision_model` item SHALL cover the gateway and model, or two nulls
 - **WHEN** no decision model is set
 - **THEN** the item covers two nulls
 
+#### Scenario: A drift
+- **WHEN** the default decision model differs on the host
+- **THEN** the digest differs and the source repairs it
+
 ### Requirement: Digest of the installed agents
 The `acp_agents` item SHALL cover the id and the version of each agent of the
 installed set.
@@ -1174,13 +1435,20 @@ installed set.
 - **THEN** the digest changes
 
 ### Requirement: Set that the host digests
-The host SHALL digest the set of installed agents that it saved. A host that
-saved none has no `acp_agents` key ([[agent-install#58]],
-[[agent-install#60a]]).
+The host SHALL digest the set of installed agents that it saved
+([[agent-install#58]]).
+
+#### Scenario: A saved set
+- **WHEN** a host saved a set
+- **THEN** `acp_agents` covers that set
+
+### Requirement: No installed set key
+A host that saved no set of installed agents SHALL have no `acp_agents` key
+([[agent-install#60a]]).
 
 #### Scenario: No saved set
 - **WHEN** a host saved no set
-- **THEN** it has no `acp_agents` key
+- **THEN** its digest has no `acp_agents` key
 
 ### Requirement: Digest of the configuration
 The `config` item SHALL cover the values that the host applies now for the
@@ -1189,11 +1457,7 @@ each agent of the last accepted `PUT /v1/config/sync` body without its
 `command`, and the flag list that the host applies now for each agent id in the
 `agent_flags` of that body.
 
-#### Scenario: A managed flag edited on the host
-- **WHEN** the host writes a managed flag list with `PUT /v1/agents/{id}`
-- **THEN** the digest changes and the source repairs it with a `PUT`
-
-#### Scenario: A changed agent icon
+#### Scenario: An agent icon
 - **WHEN** only an agent icon changes
 - **THEN** the digest changes
 
@@ -1205,6 +1469,15 @@ with them would push again for ever.
 #### Scenario: A worker command
 - **WHEN** the worker has its own command or flag list
 - **THEN** no push repeats
+
+### Requirement: Host edit of a managed value
+A host edit of a managed value SHALL change the digest, for example a flag list
+written with `PUT /v1/agents/{id}`.
+
+#### Scenario: A managed flag list
+- **WHEN** a user writes a managed flag list on the host with `PUT
+  /v1/agents/{id}`
+- **THEN** the digest changes and the source repairs it with a `PUT`
 
 ### Requirement: Record of the managed values
 The host SHALL keep the applied agent ids, flag ids and skipped agent metadata
@@ -1402,9 +1675,9 @@ The pusher SHALL read the digest again when its queue is empty after a push.
 - **THEN** the next read is the timed one
 
 ### Requirement: Timed digest read
-While the host is `ready`, the pusher SHALL read the digest each
-`sync_digest_interval` (60 seconds), with `If-None-Match`. A change made by hand
-on the host lives 60 seconds at most, for one small request each minute.
+While the host is `ready`, the pusher SHALL read the digest each 60 seconds,
+with `If-None-Match`. A change made by hand on the host lives 60 seconds at
+most, for one small request each minute.
 
 #### Scenario: A change made on the host
 - **WHEN** the host changes a pushed item by hand
@@ -1417,6 +1690,10 @@ on the host lives 60 seconds at most, for one small request each minute.
 #### Scenario: A refused repository
 - **WHEN** one repository push is refused
 - **THEN** repairs of the other items go on
+
+#### Scenario: A failed repository push
+- **WHEN** a repository push has failed
+- **THEN** it waits for its retry
 
 ### Requirement: In sync with digests
 The host SHALL be `in_sync` when the digest comparison finds no item to push, no
@@ -1468,18 +1745,24 @@ A digest `format` that the source does not know SHALL fall back to the full push
 
 ### Requirement: Deletions and the digest
 A digest SHALL NOT find a deletion made at the source: the key of a deleted item
-is then only on the host, and stays. Deletions keep the queue of failed and
-queued pushes ([[hosts#25]]).
+is then only on the host, and stays.
 
-#### Scenario: A deleted item
+#### Scenario: A deletion at the source
 - **WHEN** an item is deleted on the source
-- **THEN** the digest does not remove it and the deletion queue does
+- **THEN** the digest does not remove it from the host
+
+### Requirement: Queue of deletions beside the digest
+Deletions SHALL keep the queue of failed and queued pushes ([[hosts#25]]).
+
+#### Scenario: A queued deletion
+- **WHEN** a queued skill deletion waits and the host recovers
+- **THEN** the deletion reaches the host
 
 #### Scenario: A workflow made again
 - **WHEN** a workflow is made again before its deletion runs
 - **THEN** the new workflow supersedes the deletion
 
-#### Scenario: A deletion retry after a remake
+#### Scenario: An item made again
 - **WHEN** the item is made again before a deletion retry
 - **THEN** the retry writes the item
 
@@ -1500,13 +1783,19 @@ A host with part C SHALL list `fleet-state-v1` in `capabilities` of `GET
 - **THEN** it lists `fleet-state-v1`
 
 ### Requirement: Capability read before a fleet push
-The source SHALL read the protocol route before it pushes, and push the fleet
-state only to a host that lists the capability (see "Fleet push on ready and on
-change").
+The source SHALL read the protocol route before it pushes.
+
+#### Scenario: A ready host
+- **WHEN** a host becomes `ready`
+- **THEN** the source reads the route before any push
+
+### Requirement: Fleet state for listed hosts alone
+The source SHALL push the fleet state only to a host that lists the capability
+(see "Fleet push on ready and on change").
 
 #### Scenario: A host without the capability
 - **WHEN** a host does not list it
-- **THEN** no fleet state is pushed
+- **THEN** no fleet state is pushed to it
 
 ### Requirement: Host that refuses fleet state
 A host that does not list the capability, or that answers `404` to the route or
@@ -1530,13 +1819,19 @@ source.
 
 ### Requirement: Revision of the fleet state
 `revision` SHALL be a counter that the source keeps in its store. It grows by
-one with each new content, and the source writes it before the push. It survives
-a restart of the source and a change of its clock, so a newer state always has a
-higher revision.
+one with each new content. It survives a restart of the source and a change of
+its clock, so a newer state always has a higher revision.
 
-#### Scenario: A source with an earlier clock
+#### Scenario: A restart with an earlier clock
 - **WHEN** the source restarts with an earlier clock
 - **THEN** it sends a higher revision
+
+### Requirement: Revision written before the push
+The source SHALL write the `revision` before the push.
+
+#### Scenario: A new content
+- **WHEN** the fleet content changes
+- **THEN** the store has the new revision before the push goes
 
 ### Requirement: Name of the receiving host
 `you` SHALL be the name that the source gives the receiving host.
@@ -1572,10 +1867,10 @@ it.
 - **THEN** one entry is named `local`
 
 ### Requirement: Goal entries of the fleet state
-`goals` SHALL have one entry for each goal of the fleet (see "Goals and tasks of
-the fleet state"), with `id`, `title` and `status`.
+`goals` SHALL have one entry for each goal of the fleet (see "Goals of the fleet
+state"), with `id`, `title` and `status`.
 
-#### Scenario: A goal
+#### Scenario: One goal
 - **WHEN** the source has an active goal
 - **THEN** it has one entry
 
@@ -1589,8 +1884,8 @@ the task as the source names it (`local` for the source).
 - **THEN** its entry has the host `box`
 
 ### Requirement: Truncated flag
-`truncated` SHALL be true where the size limit left out a goal or a task (see
-"Size of the fleet state").
+`truncated` SHALL be true where a size limit left out a goal or a task (see
+"Goal limit of the fleet state", "Task limit of the fleet state").
 
 #### Scenario: More than the limit
 - **WHEN** the source has more than 500 tasks
@@ -1607,12 +1902,19 @@ session content.
 - **WHEN** the source builds a fleet state
 - **THEN** it carries no raw stats, path or session content
 
-### Requirement: Goals and tasks of the fleet state
-The goals of the fleet SHALL be the goals of the source whose status is
-`planning` or `active`. The tasks are each task of those goals, and each task
+### Requirement: Goals of the fleet state
+The goals of the fleet state SHALL be the goals of the source whose status is
+`planning` or `active`.
+
+#### Scenario: An active goal
+- **WHEN** the source has an active goal
+- **THEN** the fleet state has it
+
+### Requirement: Tasks of the fleet state
+The tasks of the fleet state SHALL be each task of those goals, and each task
 with no goal whose status is not final.
 
-#### Scenario: A reserved task with no goal
+#### Scenario: A task with no goal
 - **WHEN** a worker has not answered for a task with no goal
 - **THEN** the fleet state still has it
 
@@ -1627,13 +1929,20 @@ A `completed` or `cancelled` goal SHALL leave the fleet state, with its tasks.
 - **WHEN** a goal completes
 - **THEN** it leaves with its tasks
 
-### Requirement: Size of the fleet state
-The fleet state SHALL have 100 goals and 500 tasks at most: the goals and the
-tasks that changed last. An entry is about 200 B, against 4.4 KB for a whole
-task (measured), so a push stays near 120 KB at most.
+### Requirement: Goal limit of the fleet state
+The fleet state SHALL have 100 goals at most: the goals that changed last.
 
-#### Scenario: Too many entries
-- **WHEN** the source has more goals and tasks
+#### Scenario: Many goals
+- **WHEN** the source has more than 100 open goals
+- **THEN** the latest changed ones stay
+
+### Requirement: Task limit of the fleet state
+The fleet state SHALL have 500 tasks at most: the tasks that changed last. An
+entry is about 200 B, against 4.4 KB for a whole task (measured), so a push
+stays near 120 KB at most.
+
+#### Scenario: Many tasks
+- **WHEN** the source has more than 500 open tasks
 - **THEN** the latest changed ones stay
 
 ### Requirement: Change that orders the fleet state
@@ -1688,7 +1997,7 @@ A change of a field that the fleet state does not hold SHALL send no push.
 - **THEN** no push is sent
 
 ### Requirement: One push for each settle
-The source SHALL send at most one push to a host each `fleet_settle` (1 second),
+The source SHALL send at most one push to a host each settle time of 1 second,
 with the newest content.
 
 #### Scenario: Many changes
@@ -1712,7 +2021,7 @@ with the newest content.
   goal is about 2 KB
 
 ### Requirement: Retry of a failed fleet push
-A fleet push that fails SHALL be tried again after `host_sync_retry`, doubled
+A fleet push that fails SHALL be tried again after the sync retry delay, doubled
 after each failure up to 60 seconds, as a failed push is ([[hosts#25]]).
 
 #### Scenario: A refused push
@@ -1727,12 +2036,18 @@ A newer content SHALL replace the failed one.
 - **THEN** the retry sends the newest
 
 ### Requirement: Failed fleet push beside other pushes
-A failed fleet push SHALL hold back no other push and SHALL NOT change
-`sync.state`.
+A failed fleet push SHALL hold back no other push.
 
 #### Scenario: A failed fleet push
 - **WHEN** it fails
-- **THEN** the other pushes run and the sync state stays
+- **THEN** the other pushes run
+
+### Requirement: Sync state after a failed fleet push
+A failed fleet push SHALL NOT change `sync.state`.
+
+#### Scenario: A failed fleet push
+- **WHEN** it fails
+- **THEN** `sync.state` stays
 
 ### Requirement: Part C alone
 Part C SHALL need no other part.
@@ -1765,10 +2080,18 @@ highest `revision`.
 - **THEN** the host keeps one state for each
 
 ### Requirement: Older or equal revision
-A push with a lower or equal `revision` SHALL change nothing and answer `200`
-with the state the host keeps. So a late push never writes over a newer one.
+A push with a lower or equal `revision` SHALL change nothing. So a late push
+never writes over a newer one.
 
-#### Scenario: A late push
+#### Scenario: An older revision
+- **WHEN** an older revision arrives
+- **THEN** the host keeps its state
+
+### Requirement: Answer to an older revision
+A push with a lower or equal `revision` SHALL answer `200` with the state the
+host keeps.
+
+#### Scenario: An older revision
 - **WHEN** an older revision arrives
 - **THEN** the answer is `200` with the kept state
 
@@ -1796,12 +2119,18 @@ The OpenAPI document SHALL carry `GET` and `PUT /v1/fleet`.
 - **THEN** it has both routes
 
 ### Requirement: Read-only fleet state on the host
-The host SHALL never change a fleet state. No other route than `PUT /v1/fleet`
-writes it.
+The host SHALL never change a fleet state.
 
-#### Scenario: A kept state
-- **WHEN** time passes
+#### Scenario: Time passes
+- **WHEN** time passes on the host
 - **THEN** the host does not change the state
+
+### Requirement: Only route that writes a fleet state
+No route other than `PUT /v1/fleet` SHALL write a fleet state.
+
+#### Scenario: Another route
+- **WHEN** a client calls another route of the host
+- **THEN** no fleet state is written
 
 ### Requirement: Fleet push with a session header
 `PUT /v1/fleet` SHALL refuse a request with a session header with `403`, so no
@@ -1851,18 +2180,38 @@ A `ReceivedFleetStateDto` SHALL be a `FleetStateDto` with one more field,
 - **THEN** it has `received_at`
 
 ### Requirement: Time of received_at
-The host SHALL set `received_at` when it keeps a state. The source never sends
-it, and a push of the same revision does not move it. So the own clock of the
+The host SHALL set `received_at` when it keeps a state. So the own clock of the
 host tells how old a state is, whatever the clock of the source.
 
-#### Scenario: The same revision again
+#### Scenario: A kept state
+- **WHEN** the host keeps a new revision
+- **THEN** `received_at` is the time of the host
+
+### Requirement: received_at from the source
+The source SHALL never send `received_at`.
+
+#### Scenario: A push
+- **WHEN** the source pushes a fleet state
+- **THEN** it has no `received_at`
+
+### Requirement: received_at of a repeated revision
+A push of the same revision SHALL NOT move `received_at`.
+
+#### Scenario: The same revision
 - **WHEN** the source sends the same revision
 - **THEN** `received_at` does not move
 
-### Requirement: Ring after a host restart
-The ring SHALL be in memory. A host restart loses it, and the next reconnect
-takes the batched read (see "Batched read when not resumed").
+### Requirement: Ring in memory
+The ring SHALL be in memory, so a host restart loses it.
 
-#### Scenario: A host restart
-- **WHEN** the host restarts and the source reconnects
-- **THEN** the source reads in one batch
+#### Scenario: A restart
+- **WHEN** the host restarts
+- **THEN** the ring is empty
+
+### Requirement: Read after a host restart
+The next reconnect after a host restart SHALL take the batched read (see
+"Batched read when not resumed").
+
+#### Scenario: A reconnect
+- **WHEN** the source reconnects to a restarted host
+- **THEN** it reads in one batch
