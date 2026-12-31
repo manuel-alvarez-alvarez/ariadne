@@ -76,13 +76,14 @@ Main pushes run the complete host-platform check set against the outgoing commit
 Other branch pushes retain scoped checks and omit the slow test suites.
 Run `.githooks/pre-push --full` to run full checks manually.
 
-The pre-push areas (Rust, UI, dashboard, Tauri) run at once. The hook prints
+The pre-push areas (Rust, UI, dashboard, Tauri, OpenSpec) run at once. The hook prints
 each area's output whole, in that order, when the area ends, fails when any
 area fails, and stops every area still running when it fails or is stopped.
 
 What each hook runs for an area is in that area's own file:
-[`crates/AGENTS.md`](crates/AGENTS.md) for Rust, and
-[`ui/AGENTS.md`](ui/AGENTS.md) for the UI and the Tauri shell.
+[`crates/AGENTS.md`](crates/AGENTS.md) for Rust,
+[`ui/AGENTS.md`](ui/AGENTS.md) for the UI and the Tauri shell, and
+[`scripts/AGENTS.md`](scripts/AGENTS.md) for OpenSpec.
 
 ## Testing a change
 
@@ -96,6 +97,7 @@ runs the scoped checks; main pushes and CI run every suite.
 | `Cargo.toml`, `Cargo.lock`, `.cargo/`, `.config/nextest.toml` or `crates/ariadne-daemon/tests/it/common/` | `cargo nextest run --workspace`: the only changes that need the whole suite on a task branch |
 | Files under `ui/` or `ui/dashboard/` | `npx vitest run <paths>`, `npx biome check <paths>` and `npm run typecheck`, from that package ([`ui/AGENTS.md`](ui/AGENTS.md)) |
 | `.githooks/` or `scripts/` | The matching `scripts/tests/` cases and `shellcheck` ([`scripts/AGENTS.md`](scripts/AGENTS.md)) |
+| Files under `openspec/` | `scripts/openspec.sh validate --all --strict` |
 | Only docs or specs | No test run; every test a spec cites exists ([`specs/AGENTS.md`](specs/AGENTS.md)) |
 
 A test the change did not touch that fails: run it alone once. If it passes,
