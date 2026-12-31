@@ -1,5 +1,6 @@
 //! Links in the transcript: a Markdown link and a bare URL draw underlined,
-//! and each terminal that knows OSC 8 opens them (008, rule 67).
+//! and each terminal that knows OSC 8 opens them (sessions-terminals-and-logs,
+//! "Underlined terminal links").
 //!
 //! A ratatui cell has no field for a link, and a span none either. So the
 //! text of a link carries its target in the colour of its underline, which

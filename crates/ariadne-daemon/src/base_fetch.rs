@@ -1,5 +1,5 @@
 //! One recent fetch of a base branch, shared by the reads of pull requests
-//! (026): a fetch goes to the forge and takes a second or more.
+//! (pull-requests): a fetch goes to the forge and takes a second or more.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};

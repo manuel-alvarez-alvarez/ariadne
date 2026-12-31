@@ -16,8 +16,9 @@ use crate::launcher;
 use super::SPAWN_RETRY_BUDGET;
 use super::starts::{Item, Rank, Start};
 
-/// Why a task starts on the branches of its unfinished upstreams (001 rule
-/// 10): each one by title and branch.
+/// Why a task starts on the branches of its unfinished upstreams
+/// (goal-and-task-lifecycle, "Reason of a stacked start"): each one by title
+/// and branch.
 fn stacked_start(upstreams: &[Task]) -> String {
     let named: Vec<String> = upstreams
         .iter()
@@ -29,13 +30,13 @@ fn stacked_start(upstreams: &[Task]) -> String {
     )
 }
 
-/// The upstreams a task starts stacked on (001 rule 10): every
-/// dependency that has not finished, once each of them stands in the
-/// last column of its workflow. `None` while one has still to pass its
-/// review, where one runs on a host or in another repository, whose
-/// branch is not in this task's repository, where every one finished,
-/// or where the workflow of one does not end in a `request-merged`
-/// column: such a task waits for every upstream to finish.
+/// The upstreams a task starts stacked on (goal-and-task-lifecycle, "Start on
+/// the upstream branches"): every dependency that has not finished, once each
+/// of them stands in the last column of its workflow. `None` while one has
+/// still to pass its review, where one runs on a host or in another repository,
+/// whose branch is not in this task's repository, where every one finished, or
+/// where the workflow of one does not end in a `request-merged` column: such a
+/// task waits for every upstream to finish.
 pub(crate) async fn stacked_upstreams(
     store: &Store,
     task: &Task,
@@ -67,8 +68,8 @@ pub(crate) async fn stacked_upstreams(
     Ok(Some(unfinished))
 }
 
-/// Why a request column waits (030): its request opens once every upstream
-/// request has merged.
+/// Why a request column waits (workflows): its request opens once every
+/// upstream request has merged.
 const UPSTREAM_WAIT: &str = "waits for every upstream request to merge";
 
 impl super::Scheduler {
@@ -80,11 +81,11 @@ impl super::Scheduler {
         }
         // The task of a pull request operation has no branch, no worktree
         // of its own and no column to walk: the request's pass owns its
-        // session and its ending (029).
+        // session and its ending (reviewing-a-request).
         if self.store.task_pull_request(&task.id).await?.is_some() {
             return Ok(());
         }
-        // A far task runs on its host (037): the far task worker sends it
+        // A far task runs on its host (hosts): the far task worker sends it
         // there and mirrors it. This daemon manages dependencies.
         if task.is_far() {
             return Box::pin(self.reconcile_far(task)).await;
@@ -166,8 +167,8 @@ impl super::Scheduler {
                     return Ok(());
                 }
                 // A task whose upstreams all keep a request starts once each
-                // of them has passed its review, on their branches (001
-                // rule 10).
+                // of them has passed its review, on their branches
+                // (goal-and-task-lifecycle, "Start on the upstream branches").
                 let reason = if self.store.task_dependencies_merged(&task.id).await? {
                     info!(task = %task.id, "dependencies finished, task ready");
                     None
@@ -222,7 +223,7 @@ impl super::Scheduler {
             return Ok(());
         }
         // The host of a task that names none is chosen now, when it can start
-        // (037). The task comes back here once this daemon is its host.
+        // (hosts). The task comes back here once this daemon is its host.
         if task.status() == TaskStatus::Ready && self.store.task_unplaced(&task.id).await? {
             self.launcher.placements.ask(&task.id);
             return Ok(());
@@ -297,7 +298,7 @@ impl super::Scheduler {
             .find(|s| Some(&s.id) == task.step.as_ref())
             .ok_or_else(|| anyhow::anyhow!("task has no current column"))?;
         // A merged request is the request column's to act on, which moves
-        // the task on (030).
+        // the task on (workflows).
         if task.pr_url.is_some() && Box::pin(self.merge_ended(&task)).await? {
             return Ok(());
         }
@@ -320,7 +321,7 @@ impl super::Scheduler {
             return Ok(());
         }
         // A column with `session:` is worked by the agent of the column it
-        // names, in that agent's session (030).
+        // names, in that agent's session (workflows).
         let column = ariadne_store::agent_column(&steps, &step.id);
         let agents = self.store.list_task_agents(&task.id).await?;
         let agent = agents
@@ -340,7 +341,8 @@ impl super::Scheduler {
             .await?;
         // Only the current column's agent is owed anything: a flag another
         // column's agent still carries says nothing anybody has to act on.
-        // An explainer reads beside the columns, and owns its flag (044).
+        // An explainer reads beside the columns, and owns its flag
+        // (explanations).
         for session in &sessions {
             if session.task_agent_id.as_ref() != Some(&agent.id)
                 && session.seat() != Some(Seat::Explainer)
@@ -452,8 +454,8 @@ impl super::Scheduler {
             }
         } else if !(task.pr_url.is_some() && session.status() == SessionStatus::Idle) {
             // An agent that keeps an open request waits on the forge between
-            // its news (030): idle there is not quiet, and it is never nudged
-            // for it. Only a turn that never ends is watched.
+            // its news (workflows): idle there is not quiet, and it is never
+            // nudged for it. Only a turn that never ends is watched.
             self.check_session_quiet(
                 &session,
                 entry.id.clone(),
@@ -698,7 +700,7 @@ impl super::Scheduler {
     /// Hold a task's request column until every upstream finishes, then
     /// merge the base branch into a stacked task's branch before the
     /// column's agent starts, so its request shows only its own change
-    /// (026, 030). Answers whether the task waits or failed.
+    /// (pull-requests, workflows). Answers whether the task waits or failed.
     async fn hold_request(&self, task: &Task, entry: &str) -> anyhow::Result<bool> {
         if !self
             .store
@@ -742,7 +744,7 @@ impl super::Scheduler {
         Ok(true)
     }
 
-    /// One pass over a far task (037). A merged one lets its dependents
+    /// One pass over a far task (hosts). A merged one lets its dependents
     /// start. A pending one fails when a task it depends on ended unmerged.
     async fn reconcile_far(&mut self, task: Task) -> anyhow::Result<()> {
         match task.status() {
@@ -784,7 +786,8 @@ impl super::Scheduler {
     }
 
     /// The tasks waiting on `task`: pending ones, and with `started` also
-    /// those ready to start on its branch or in progress there (001 rule 10).
+    /// those ready to start on its branch or in progress there
+    /// (goal-and-task-lifecycle, "Failure of a stacked task").
     async fn dependents_of(&self, task: &Task, started: bool) -> anyhow::Result<Vec<String>> {
         let mut out = Vec::new();
         for id in self.store.task_dependents(&task.id).await? {
@@ -826,9 +829,9 @@ impl super::Scheduler {
     ///
     /// A request that last read ready to merge is deliberately not read
     /// here any more: no attention item says that a request is ready
-    /// (031 rule 15), and this session's bare `ready` flag on
-    /// its own says nothing about a current approval, an open review
-    /// comment, a failing check or an unconfirmed mergeability.
+    /// (needs-attention, "Use of the readiness evidence"), and this session's
+    /// bare `ready` flag on its own says nothing about a current approval, an
+    /// open review comment, a failing check or an unconfirmed mergeability.
     pub(super) async fn keep_waiting_user(
         &self,
         back: &AgentSession,

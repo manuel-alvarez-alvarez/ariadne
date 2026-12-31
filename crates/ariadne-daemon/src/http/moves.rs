@@ -1,5 +1,5 @@
 //! `POST /v1/tasks/{id}/move`: a task with no running agent moves to
-//! another host (037). It keeps its id, ticket, branch, agents, dependencies
+//! another host (hosts). It keeps its id, ticket, branch, agents, dependencies
 //! and goal, and its column starts afresh on the new host.
 //!
 //! The handoff never lets two copies run:
@@ -282,7 +282,7 @@ pub(super) async fn send_unplaced(state: &AppState, task: &Task, to: &str) -> Ap
 }
 
 /// The error code of a `409` that is no refusal: the old worker may have
-/// revoked its copy, and the move waits for the host's answer (037).
+/// revoked its copy, and the move waits for the host's answer (hosts).
 pub(crate) const MOVE_PENDING: &str = "move_pending";
 
 /// What a move gives the task's start on its new host.
@@ -315,7 +315,7 @@ async fn start_step(
     })
 }
 
-/// Refuse a task that cannot move (037): one of another daemon, a legacy
+/// Refuse a task that cannot move (hosts): one of another daemon, a legacy
 /// far task, the task of a request operation or of a linked goal's origin,
 /// one being cancelled or moved, one that is not pending, ready or failed,
 /// one with a running agent, and one whose goal takes no work.
@@ -417,7 +417,7 @@ fn assignments(
 }
 
 /// The best eligible host other than `from`, the host the task has, that can take the move from
-/// `current`, the worker the task is on (037).
+/// `current`, the worker the task is on (hosts).
 async fn placed(
     state: &AppState,
     repo: &Repository,
@@ -725,7 +725,7 @@ pub(crate) enum Settled {
 }
 
 /// Finish or end the move that marks `reference`, by what the revoke of its
-/// old copy came to (037). The authorization state is the reference's as the
+/// old copy came to (hosts). The authorization state is the reference's as the
 /// mark found it, and no claim crosses the mark.
 pub(crate) async fn settle(
     store: &ariadne_store::Store,
@@ -1030,9 +1030,9 @@ fn new_reference(task: &Task, draft: &Draft, start: &Start) -> SourceTaskReferen
     }
 }
 
-/// Give up the draft of a move or of an approval of a plan (046) that did not
-/// finish: its record makes the host's follower cancel it, and the cancel is
-/// tried at once as well.
+/// Give up the draft of a move or of an approval of a plan (plan-documents)
+/// that did not finish: its record makes the host's follower cancel it, and the
+/// cancel is tried at once as well.
 pub(super) async fn abandon(state: &AppState, copy: &RevokedTaskCopy) {
     if let Err(error) = state.store.abandon_move_draft(copy).await {
         tracing::warn!(task = %copy.task_id, %error, "cannot give up the draft of a task");

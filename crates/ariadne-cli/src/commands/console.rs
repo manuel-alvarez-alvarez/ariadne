@@ -4,11 +4,11 @@
 //! the next `session/prompt`.
 //!
 //! There are two consoles behind one command. A terminal on both ends gets
-//! the full-screen console in [`app`]: the trajectory (040) as turns on the
-//! whole screen, with the input box under it. Anything else — a pipe, a
-//! file, a test harness — gets the plain line protocol of [`run_with_io`],
-//! one `kind · summary` line for each finished item of the trajectory, which
-//! is what a script reads.
+//! the full-screen console in [`app`]: the trajectory (trajectory) as turns on
+//! the whole screen, with the input box under it. Anything else — a pipe, a
+//! file, a test harness — gets the plain line protocol of [`run_with_io`], one
+//! `kind · summary` line for each finished item of the trajectory, which is
+//! what a script reads.
 
 mod app;
 mod terminal;
@@ -1181,7 +1181,8 @@ mod tests {
     }
 
     /// A session that starts: the daemon sends the note of `session_start`,
-    /// then the header of the turn it opens, in one update (040, `finish`).
+    /// then the header of the turn it opens, in one update (trajectory,
+    /// `finish`).
     fn starting() -> Vec<Script> {
         let pre_prompt = |state: &str| {
             turn(

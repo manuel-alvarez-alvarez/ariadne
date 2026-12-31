@@ -1,10 +1,10 @@
 //! `GET /v1/pull-requests` and its search answer from each repository's last
-//! fetch alone (026): neither calls the forge, so repeated reads after one
-//! fetch add no `pr list` call to the stub's own count, and a repository with
-//! no fetch yet answers empty rather than live. `GET /v1/pull-requests/{id}`
-//! answers the same way, from the held read; the panel route,
-//! `GET /v1/repositories/{id}/pull-requests/{number}`, reads live where it
-//! holds no read of the request.
+//! fetch alone (pull-requests): neither calls the forge, so repeated reads
+//! after one fetch add no `pr list` call to the stub's own count, and a
+//! repository with no fetch yet answers empty rather than live.
+//! `GET /v1/pull-requests/{id}` answers the same way, from the held read; the
+//! panel route, `GET /v1/repositories/{id}/pull-requests/{number}`, reads live
+//! where it holds no read of the request.
 use crate::common::forge::{StubForgeCli, answer, stub_forge_cli};
 use crate::common::{Harness, TIMEOUT, eventually, get, harness, post_json, put_json, sh};
 use ariadne_daemon::forge::poll::Mode;
@@ -109,7 +109,7 @@ fn list_calls(stub: &StubForgeCli) -> usize {
 
 /// Two reads of the list and the search after one fetch run no further
 /// `pr list` call: the fetch itself is what runs the lists, and the routes
-/// only join its held read to the rows (026).
+/// only join its held read to the rows (pull-requests).
 #[tokio::test]
 async fn two_reads_after_one_fetch_run_no_further_pr_list_call() {
     let pull = github_pull(1, "other");
@@ -161,7 +161,8 @@ async fn two_reads_after_one_fetch_run_no_further_pr_list_call() {
 
 /// A repository with no fetch yet answers its list empty, with 200, rather
 /// than reading the forge live; once the fetch lands, the list holds its
-/// request. A repository whose integration is off still answers 409 (026).
+/// request. A repository whose integration is off still answers 409
+/// (pull-requests).
 #[tokio::test]
 async fn a_repository_with_no_fetch_yet_lists_empty_and_a_disabled_one_is_refused() {
     let stub = stub_forge_cli(json!([]));
@@ -344,7 +345,7 @@ async fn the_single_request_route_answers_the_held_read_with_no_details_call() {
 /// A request nobody works on has no held read, so
 /// `GET /v1/repositories/{id}/pull-requests/{number}` reads the forge now,
 /// unlike the list and the search: the panel sees a change the held list has
-/// not caught up with yet (026).
+/// not caught up with yet (pull-requests).
 #[tokio::test]
 async fn the_panel_route_reads_live_with_no_held_read() {
     let mut pull = github_pull(1, "other");
@@ -427,7 +428,7 @@ async fn pages(h: &Harness, query: &str) -> Vec<Vec<i64>> {
 
 /// The list goes out in pages of 25, the most recently updated first, each
 /// with the cursor of the next; the last page has none, and a `limit` the
-/// caller sends changes nothing (026).
+/// caller sends changes nothing (pull-requests).
 #[tokio::test]
 async fn the_list_goes_out_in_pages_of_25_newest_first_and_the_last_has_no_cursor() {
     let stub = stub_forge_cli(many_pulls(30));
@@ -452,7 +453,7 @@ async fn the_list_goes_out_in_pages_of_25_newest_first_and_the_last_has_no_curso
 }
 
 /// The text filter reaches every held request before the list is cut into
-/// pages, and `role` holds on every page alongside it (026).
+/// pages, and `role` holds on every page alongside it (pull-requests).
 #[tokio::test]
 async fn the_text_filter_and_the_role_hold_over_every_held_request_on_every_page() {
     let stub = stub_forge_cli(many_pulls(60));

@@ -18,12 +18,12 @@ use ariadne_client::endpoint::{self, AcpAgentConfig, HostConfig};
 pub struct Config {
     pub portable: std::sync::Arc<crate::portable::PortableRuntime>,
     /// The latest sample of this machine and the hold it puts on new work
-    /// (037). Shared by every clone.
+    /// (hosts). Shared by every clone.
     pub load: std::sync::Arc<crate::host_load::HostLoad>,
     pub root: PathBuf,
     pub socket_path: PathBuf,
     pub db_path: PathBuf,
-    /// The telemetry database: every log record and metric sample (033).
+    /// The telemetry database: every log record and metric sample (telemetry).
     pub telemetry_db_path: PathBuf,
     /// How long a raw metric sample is kept before retention deletes it
     /// (it is rolled into an hourly bucket well before then).
@@ -43,7 +43,7 @@ pub struct Config {
     /// Separate signed ingress. None binds loopback on an operating-system port.
     pub webhook_listen: Option<SocketAddr>,
     pub webhook_public_url: Option<String>,
-    /// The smee.io server the webhook tunnel listens on (027).
+    /// The smee.io server the webhook tunnel listens on (webhooks-and-tunnel).
     pub tunnel_host: String,
     /// The channel the tunnel listens on. It wins over the stored one.
     pub tunnel_channel: Option<String>,
@@ -57,28 +57,31 @@ pub struct Config {
     pub session_place: Option<ariadne_client::endpoint::SessionPlace>,
     pub auto_switch: bool,
     pub exhausted_patterns: Vec<String>,
-    /// The warn and hold levels of each host metric (037).
+    /// The warn and hold levels of each host metric (hosts).
     pub host_limits: ariadne_api::hosts::HostLimitsDto,
-    /// The most agents at work on one host (037). `None` follows the cores.
+    /// The most agents at work on one host (hosts). `None` follows the cores.
     pub host_agent_limit: Option<u32>,
     /// Classify a failed ACP session's error with the AI permission model's
-    /// gateway model, as an advisory `session.diagnosis` event (024).
+    /// gateway model, as an advisory `session.diagnosis` event
+    /// (advisory-failure-diagnosis).
     pub ai_failure_diagnosis: bool,
     /// User-defined ACP agent commands appended to the built-in registry.
     pub acp_agents: Vec<AcpAgentConfig>,
-    /// Runtime connection definitions loaded from the settings database (037).
+    /// Runtime connection definitions loaded from the settings database
+    /// (hosts).
     pub hosts: Vec<(String, HostConfig)>,
     /// ACP registry index URL, fetched only on an explicit refresh.
     pub acp_registry_url: String,
-    /// The `gh` the GitHub integration runs (025). `None` looks up `gh` on
-    /// the daemon's PATH.
+    /// The `gh` the GitHub integration runs (forge-integration). `None` looks
+    /// up `gh` on the daemon's PATH.
     pub gh_bin: Option<String>,
-    /// The `ssh` every `ssh://` host's forward runs (037). `None` looks up
+    /// The `ssh` every `ssh://` host's forward runs (hosts). `None` looks up
     /// `ssh` on the daemon's PATH.
     pub ssh_bin: Option<String>,
     /// How this daemon was built, as Cargo recorded it. Worker setup installs
-    /// this daemon's version from it (037, rule 46). The test harness alone
-    /// replaces it: it is not a key of `config.toml`.
+    /// this daemon's version from it (hosts, "Daemon source of a release
+    /// daemon"). The test harness alone replaces it: it is not a key of
+    /// `config.toml`.
     pub build: crate::build::Build,
 }
 
@@ -269,7 +272,8 @@ fn validate_telemetry_retention_days(config: &endpoint::FileConfig) -> Result<()
     Ok(())
 }
 
-/// Whether `name` follows the host name rule (037, rule 3).
+/// Whether `name` follows the host name rule (hosts, "Characters of a host
+/// name").
 pub(crate) fn is_host_name(name: &str) -> bool {
     !name.is_empty()
         && !matches!(name, "local" | "all")
@@ -278,7 +282,7 @@ pub(crate) fn is_host_name(name: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
-/// Host address validation (037): each refusal names the host and field.
+/// Host address validation (hosts): each refusal names the host and field.
 pub(crate) fn validate_hosts(config: &endpoint::FileConfig) -> Result<()> {
     for (name, host) in &config.hosts.0 {
         if name == "local" {
@@ -486,7 +490,8 @@ mod tests {
     }
 
     /// A key of the retired model install stops the daemon and its check, with
-    /// the one message that names what takes its place (022).
+    /// the one message that names what takes its place
+    /// (the-ai-permission-mode).
     #[test]
     fn a_key_of_the_retired_model_install_stops_the_daemon_and_names_the_change() {
         for line in [

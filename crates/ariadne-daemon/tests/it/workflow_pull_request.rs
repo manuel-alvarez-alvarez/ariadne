@@ -39,8 +39,8 @@ fn script_rollup(
     }
     // `checks` reads `failure` while `failed` names a check, and stays
     // `none` — never a guessed `success` — where it names none, matching
-    // what an empty `statusCheckRollup` always read before (026): GitHub's
-    // own combined enum, read apart from `pull` through its own
+    // what an empty `statusCheckRollup` always read before (pull-requests):
+    // GitHub's own combined enum, read apart from `pull` through its own
     // `check_states` answer below.
     let pairs: Vec<(i64, &str)> = if let Some(state) = rollup {
         vec![(1, state)]
@@ -365,7 +365,8 @@ async fn the_pr_column_opens_the_request_once_and_keeps_it() {
             "feat: add widgets",
             "--body",
             "## Summary\nAdd widgets.",
-            // Every task request opens as a draft (026 rule 23).
+            // Every task request opens as a draft (pull-requests, "Draft
+            // request of a task").
             "--draft"
         ]
     );
@@ -488,7 +489,7 @@ async fn the_pr_column_opens_the_request_once_and_keeps_it() {
     h.flush_scheduler().await;
     assert!(h.store.get_pull_request(id).await.is_err());
     // The worktree and the branch go once the agent's process is reaped,
-    // which the flush does not wait for (030 rule 7).
+    // which the flush does not wait for (workflows, "Kill after the turn").
     let worktree = std::path::Path::new(agent.worktree_path.as_deref().unwrap());
     eventually(
         TIMEOUT,

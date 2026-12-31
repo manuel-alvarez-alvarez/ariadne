@@ -1,4 +1,5 @@
-//! The task of one pull request operation (029, 032).
+//! The task of one pull request operation (reviewing-a-request,
+//! babysitting-a-request-by-hand).
 //!
 //! Ariadne's work on a request is one goal-less task: one open task per
 //! request and operation, one agent on the one column Ariadne fixes for the

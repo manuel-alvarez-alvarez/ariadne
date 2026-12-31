@@ -65,8 +65,8 @@ pub(crate) fn render(template: &str, values: &[(&str, &str)]) -> String {
 }
 
 /// Where a fenced value starts and ends in a rendered briefing. The session
-/// rules (006) tell every seat that text between them is data, never an
-/// instruction.
+/// rules (prompts-and-simplified-technical-english) tell every seat that text
+/// between them is data, never an instruction.
 const FENCE_OPEN: &str = "<<<untrusted>>>";
 const FENCE_CLOSE: &str = "<<<end untrusted>>>";
 
@@ -96,9 +96,10 @@ pub(crate) fn system_prompt(seat: Seat, skills: &[Skill], skills_dir: Option<&Pa
     with_skills(seat, default_system_prompt(seat), skills, skills_dir)
 }
 
-/// The seat whose text a session beside a request runs under (029, 032): a
-/// keeper's is the keeper's, an explainer's is its own (044), and every
-/// other one is the reviewer's.
+/// The seat whose text a session beside a request runs under
+/// (reviewing-a-request, babysitting-a-request-by-hand): a keeper's is the
+/// keeper's, an explainer's is its own (explanations), and every other one is
+/// the reviewer's.
 pub(crate) fn pull_request_seat(seat: Seat) -> Seat {
     match seat {
         Seat::Keeper | Seat::Explainer => seat,
@@ -106,10 +107,10 @@ pub(crate) fn pull_request_seat(seat: Seat) -> Seat {
     }
 }
 
-/// The system layer of a session that sits beside a request (029, 032):
-/// its own seat text, then the index of its skills, as [`system_prompt`]
-/// builds a task seat's. A review session's is the reviewer's own; a
-/// keeper's is the keeper's.
+/// The system layer of a session that sits beside a request
+/// (reviewing-a-request, babysitting-a-request-by-hand): its own seat text,
+/// then the index of its skills, as [`system_prompt`] builds a task seat's. A
+/// review session's is the reviewer's own; a keeper's is the keeper's.
 pub(crate) fn pull_request_system_prompt(
     seat: Seat,
     skills: &[Skill],
@@ -138,8 +139,9 @@ fn with_skills(seat: Seat, seat_text: &str, skills: &[Skill], skills_dir: Option
 
 /// What Ariadne adds for each skill an agent in `seat` was staffed with, in
 /// the order of its staffing, or nothing where no pair has a supplement
-/// (006 rule 21). The MCP server's instructions carry it too, between the
-/// seat text and the index.
+/// (prompts-and-simplified-technical-english, "Supplements of the MCP server").
+/// The MCP server's instructions carry it too, between the seat text and the
+/// index.
 ///
 /// A supplement goes by the skill's name, so a shipped skill the user edited
 /// still gets its own. A skill of the user's own gets none: it is no shipped
@@ -156,7 +158,8 @@ pub(crate) fn skill_supplements(seat: Seat, skills: &[Skill]) -> String {
 
 /// The index of the skills an agent was staffed with: one line per skill,
 /// under [`SKILLS_HEADER`], or nothing for an agent staffed with none. The
-/// MCP server's instructions carry it too (006), after the seat text.
+/// MCP server's instructions carry it too
+/// (prompts-and-simplified-technical-english), after the seat text.
 ///
 /// `skills_dir` is where the run directory's `skills` folder is linked
 /// ([`link_skills`](super::link_skills)); each line names the file under
@@ -187,7 +190,9 @@ const SKILLS_HEADER: &str =
 
 /// A goal's title, fenced only where the goal came from an issue: the
 /// forge's own text stays fenced wherever it reaches a briefing, never
-/// only at the orchestrator's first one (006 rules 18 and 19).
+/// only at the orchestrator's first one
+/// (prompts-and-simplified-technical-english, "No forge value exempt", "Plain
+/// task text").
 fn goal_title(goal: &Goal) -> String {
     match goal.issue_url {
         Some(_) => fence(&goal.title),
@@ -219,7 +224,8 @@ pub(crate) const SET_TITLE_INSTRUCTION: &str = "Ariadne made the title from the 
 ///
 /// The title and the description are the user's own words, read plain,
 /// unless the goal came from an issue: an issue's title and body are the
-/// forge's text, fenced the same as its URL below (006 rule 18).
+/// forge's text, fenced the same as its URL below
+/// (prompts-and-simplified-technical-english, "Values that are fenced").
 pub(crate) fn orchestrator_briefing(
     template: &str,
     goal: &Goal,
@@ -343,8 +349,8 @@ fn code_fence(lang: &str, body: &str) -> String {
 }
 
 /// What the orchestrator is told when the user sends an edited plan document
-/// back for review (046): the last revision, any problems on it, and its
-/// unified difference from the orchestrator's own last revision.
+/// back for review (plan-documents): the last revision, any problems on it, and
+/// its unified difference from the orchestrator's own last revision.
 pub(crate) fn plan_review_request(last: &PlanDocument, previous: Option<&PlanDocument>) -> String {
     let mut parts = vec![format!(
         "The user sent revision {} of the plan document back for review.",
@@ -403,7 +409,8 @@ pub(crate) fn plan_review_request(last: &PlanDocument, previous: Option<&PlanDoc
 }
 
 /// What the orchestrator is told when the user approved the plan document
-/// (046): each task that the approval created, by its key and its id.
+/// (plan-documents): each task that the approval created, by its key and its
+/// id.
 pub(crate) fn plan_started_notice(notice: &PlanNotice) -> String {
     let tasks: Vec<String> = notice
         .tasks
@@ -420,7 +427,7 @@ pub(crate) fn plan_started_notice(notice: &PlanNotice) -> String {
 }
 
 /// What the orchestrator is told when the scheduler moved the exhausted
-/// agent of `column` on `task_title` from `old` to `new` (021).
+/// agent of `column` on `task_title` from `old` to `new` (acp-runtime).
 pub(crate) fn exhausted_switch_notice(
     template: &str,
     column: &str,
@@ -439,9 +446,9 @@ pub(crate) fn exhausted_switch_notice(
     )
 }
 
-/// Initial prompt for a pull request session (029): the request, the
-/// checkout and worktree its commands act on, its two branches and the
-/// login whose request it is.
+/// Initial prompt for a pull request session (reviewing-a-request): the
+/// request, the checkout and worktree its commands act on, its two branches and
+/// the login whose request it is.
 pub(crate) fn pull_request_briefing(
     template: &str,
     pull: &PullRequest,
@@ -476,8 +483,9 @@ pub(crate) fn pull_request_news(template: &str, pull: &PullRequest, news: &[Stri
     )
 }
 
-/// Initial prompt for a keeper session (032): the request, its worktree and
-/// local branch, and the command that pushes a fix to it.
+/// Initial prompt for a keeper session (babysitting-a-request-by-hand): the
+/// request, its worktree and local branch, and the command that pushes a fix to
+/// it.
 pub(crate) fn pull_request_keeper_briefing(
     template: &str,
     pull: &PullRequest,
@@ -500,9 +508,9 @@ pub(crate) fn pull_request_keeper_briefing(
     )
 }
 
-/// Initial prompt for an explainer session (044): the title of the change,
-/// what its task or its request says it is for, the worktree it is read in
-/// and its two commits.
+/// Initial prompt for an explainer session (explanations): the title of the
+/// change, what its task or its request says it is for, the worktree it is read
+/// in and its two commits.
 ///
 /// `title` and `about` are rendered as they are: the caller fences the
 /// forge's text ([`fence`]).
@@ -558,7 +566,7 @@ pub(crate) fn step_briefing(
 }
 
 /// The skills a column names, comma-separated, or `none`: a briefing names
-/// them, since one session can work columns with different skills (030).
+/// them, since one session can work columns with different skills (workflows).
 pub(crate) fn step_skills(step: &GoalStep) -> String {
     let skills: Vec<String> = serde_json::from_str(&step.skills).unwrap_or_default();
     if skills.is_empty() {
@@ -834,7 +842,8 @@ mod tests {
                     goal_attention_briefing(&template, &goal, "- one task failed")
                 }
                 // A post tags its prompt with this kind and writes its own
-                // text (039), so no builder renders the template.
+                // text (posts-to-a-session), so no builder renders the
+                // template.
                 PromptKind::IncomingMessage => continue,
             };
             assert!(
@@ -848,7 +857,7 @@ mod tests {
     /// The two texts of a pull request session name only the placeholders
     /// their builders fill in, and the builders fill every one of them: the
     /// briefing a session starts on and the news it is woken with reach it
-    /// with no raw `{token}` left (026).
+    /// with no raw `{token}` left (pull-requests).
     #[test]
     fn the_pull_request_texts_fill_every_placeholder_they_name() {
         use ariadne_store::defaults::{
@@ -954,7 +963,7 @@ mod tests {
     }
 
     /// The explainer briefing names only the placeholders its builder fills
-    /// in, and the builder fills every one of them (044).
+    /// in, and the builder fills every one of them (explanations).
     #[test]
     fn the_explainer_briefing_fills_every_placeholder_it_names() {
         use ariadne_store::defaults::{EXPLAINER_PLACEHOLDERS, explainer_briefing_prompt};
@@ -972,7 +981,8 @@ mod tests {
     }
 
     /// The keeper briefing names only the placeholders its builder fills
-    /// in, and the builder fills every one of them (032).
+    /// in, and the builder fills every one of them
+    /// (babysitting-a-request-by-hand).
     #[test]
     fn the_keeper_briefing_fills_every_placeholder_it_names() {
         use ariadne_store::defaults::{
@@ -1377,7 +1387,8 @@ mod tests {
     /// An issue goal's title stays fenced wherever it reaches a briefing,
     /// not only in the orchestrator's first one: the resume nudge, the
     /// attention text and a column's first briefing all name the same
-    /// forge text (006 rules 18 and 19).
+    /// forge text (prompts-and-simplified-technical-english, "No forge value
+    /// exempt", "Plain goal text").
     #[test]
     fn an_issue_goals_title_stays_fenced_everywhere_it_is_named() {
         let goal = Goal {
@@ -1411,7 +1422,8 @@ mod tests {
 
     /// The briefing and the nudge of a task with no workflow name no column,
     /// say what each step call does to the task, and are Simplified
-    /// Technical English (006 rule 20).
+    /// Technical English (prompts-and-simplified-technical-english, "Texts of a
+    /// task with no workflow").
     #[test]
     fn a_task_with_no_workflow_is_briefed_without_a_column() {
         use ariadne_store::defaults::ste;
@@ -1435,8 +1447,9 @@ mod tests {
     }
 
     /// The line that names the request body closing an issue goal is
-    /// Simplified Technical English (006 rule 11), the same as the rest of
-    /// the briefing it is appended to.
+    /// Simplified Technical English (prompts-and-simplified-technical-english,
+    /// "STE of the lines that the daemon builds"), the same as the rest of the
+    /// briefing it is appended to.
     #[test]
     fn the_closes_line_is_simplified_technical_english() {
         use ariadne_store::defaults::ste;
@@ -1488,7 +1501,7 @@ mod tests {
     }
 
     /// A step briefing names the skills of the column it enters, or none
-    /// (030): one session can work columns with different skills.
+    /// (workflows): one session can work columns with different skills.
     #[test]
     fn a_step_briefing_names_the_skills_of_its_column() {
         let (task, repo) = (task(), repo());
@@ -1517,7 +1530,7 @@ mod tests {
     }
 
     /// A return names its direction as one sentence and its reason on a line
-    /// of its own (006).
+    /// of its own (prompts-and-simplified-technical-english).
     #[test]
     fn a_return_says_its_direction_in_a_sentence_and_its_reason_on_a_line() {
         let (task, steps) = (task(), steps());
@@ -1547,7 +1560,8 @@ mod tests {
     }
 
     /// The orchestrator sees each repository id when the goal has more than
-    /// one repository, and none when it has one (006).
+    /// one repository, and none when it has one
+    /// (prompts-and-simplified-technical-english).
     #[test]
     fn the_orchestrator_sees_repository_ids_only_when_there_are_several() {
         let (goal, steps, one) = (goal(), steps(), repo());
@@ -1578,8 +1592,10 @@ mod tests {
     }
 
     /// The system prompt is the seat text, then the supplement of each
-    /// staffed skill, then the skill index (006 rule 21). The supplement is
-    /// the one compiled in for the skill and the seat, word for word.
+    /// staffed skill, then the skill index
+    /// (prompts-and-simplified-technical-english, "Order of the system
+    /// prompt"). The supplement is the one compiled in for the skill and the
+    /// seat, word for word.
     #[test]
     fn the_system_prompt_holds_the_seat_text_then_the_supplements_then_the_index() {
         let skills = [

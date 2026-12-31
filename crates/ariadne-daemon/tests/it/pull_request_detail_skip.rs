@@ -1,7 +1,7 @@
 //! A fetch skips the detail read of a request whose list read repeats
-//! everything a detail read would also show (026 rule 9, perf): proved here
-//! by counting the stub's own `graphql` calls, each of them a detail read
-//! and nothing else.
+//! everything a detail read would also show (pull-requests, "Skip of an unmoved
+//! request", perf): proved here by counting the stub's own `graphql` calls,
+//! each of them a detail read and nothing else.
 use axum::http::StatusCode;
 use serde_json::{Value, json};
 
@@ -23,8 +23,8 @@ fn github_pull(head_sha: &str, updated_at: &str) -> Value {
 }
 
 /// `pull`, with its own combined check state changed to `state`, GitHub's
-/// own combined enum (026): read apart from the list and a single-request
-/// read alike, through `script`'s own [`check_states`] answer.
+/// own combined enum (pull-requests): read apart from the list and a
+/// single-request read alike, through `script`'s own [`check_states`] answer.
 fn with_checks(mut pull: Value, state: &str) -> Value {
     pull["checkState"] = json!(state);
     pull
@@ -109,8 +109,8 @@ async fn enabled_repository(h: &Harness) -> String {
 /// read or a single read of the request, so a count of its own paginated
 /// `graphql` call is a count of detail reads, skipped or not — never the
 /// combined check state's own `graphql` call, which a list read and a
-/// single-request read ask too (026), and which carries no `--paginate` of
-/// its own to tell it apart by.
+/// single-request read ask too (pull-requests), and which carries no
+/// `--paginate` of its own to tell it apart by.
 fn detail_reads(stub: &StubForgeCli) -> usize {
     stub.invocations()
         .iter()

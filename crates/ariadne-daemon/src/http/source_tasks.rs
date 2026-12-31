@@ -408,8 +408,8 @@ async fn route(
     let Some(reference) = state.store.source_task_reference(id).await? else {
         return Ok(next.run(request).await);
     };
-    // A post keeps the rules of 039, and its route sends it to the worker.
-    // A move is this daemon's own (037).
+    // A post keeps the rules of `posts-to-a-session`, and its route sends it to
+    // the worker. A move is this daemon's own (hosts).
     if suffix == "messages"
         || suffix == "posts"
         || suffix == "move"
@@ -419,7 +419,7 @@ async fn route(
         return Ok(next.run(request).await);
     }
     // A move decides the owner first: a control of the old copy would be
-    // lost with it (037).
+    // lost with it (hosts).
     if reference.moving.is_some() && request.method() != axum::http::Method::GET {
         return Err(ApiError::conflict(
             "the task is moving to another host; read it again after the move",
@@ -568,7 +568,7 @@ async fn route(
         bytes = serde_json::to_vec(&edit).unwrap();
     }
     if suffix == "explanations" {
-        // The worker answers once its agent took the pick (044).
+        // The worker answers once its agent took the pick (explanations).
         let timeouts = state.hosts.timeouts();
         client = client.with_request_timeout(timeouts.explainer_setup + timeouts.far_call);
     }
@@ -596,7 +596,8 @@ async fn route(
     }
     let mut body = response.body;
     // The worker names the explainer by its own session id. The source holds
-    // no such session: it answers the `far~` id its session routes read (037).
+    // no such session: it answers the `far~` id its session routes read
+    // (hosts).
     if (200..300).contains(&response.status)
         && matches!(suffix, "explanation" | "explanations")
         && let Ok(mut explanation) = serde_json::from_slice::<Value>(&body)

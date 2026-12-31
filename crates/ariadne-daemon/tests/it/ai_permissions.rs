@@ -1,6 +1,6 @@
 //! Integration tests for the AI permission settings behind
-//! `/v1/permissions/ai` (022): the gateway and model they select, what a
-//! change is refused for, and what the status says of the model.
+//! `/v1/permissions/ai` (the-ai-permission-mode): the gateway and model they
+//! select, what a change is refused for, and what the status says of the model.
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};

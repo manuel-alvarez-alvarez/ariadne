@@ -29,7 +29,7 @@ pub(crate) fn pipes(
 ///
 /// The SDK says when a request is answered, never when it was written. A
 /// claimed agent message needs the second: a prompt the agent never got
-/// gives its claim back, and one it got keeps it (018).
+/// gives its claim back, and one it got keeps it (posts-to-a-session).
 pub(crate) fn witnessed_pipes<
     W: AsyncWrite + Unpin + Send + 'static,
     R: AsyncRead + Unpin + Send + 'static,

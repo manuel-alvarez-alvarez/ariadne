@@ -1,6 +1,6 @@
 //! Prometheus and Loki compatible query routes over the telemetry store
-//! (034), so Perses's and Grafana's standard plugins read the daemon's
-//! metrics and logs as they would a Prometheus or a Loki.
+//! (telemetry-query-apis), so Perses's and Grafana's standard plugins read the
+//! daemon's metrics and logs as they would a Prometheus or a Loki.
 //!
 //! The store knows nothing of either protocol. This module is the adapter:
 //! it reads through the store's read API only, presents its series under the
@@ -460,7 +460,7 @@ async fn prom_range(
 }
 
 /// The series another daemon asks for, to evaluate a query over every host
-/// (037, rule 18).
+/// (hosts, "Series data route").
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SeriesDataRequest {

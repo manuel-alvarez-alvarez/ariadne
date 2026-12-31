@@ -1,5 +1,5 @@
 //! The rank that the default decision model gives each unranked model at a
-//! refresh (011).
+//! refresh (models-effort-and-pins).
 
 use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};

@@ -65,8 +65,9 @@ macro_rules! wire_enum {
 pub(crate) use wire_enum;
 
 /// Where an agent sits: the orchestrator of a goal, the agent of one workflow
-/// column of a task, the reviewer or keeper of a pull request (029, 032), or
-/// the explainer of a change (044).
+/// column of a task, the reviewer or keeper of a pull request
+/// (reviewing-a-request, babysitting-a-request-by-hand), or the explainer of a
+/// change (explanations).
 ///
 /// A seat is a position, not an identity. Every agent below the orchestrator
 /// is generic, and what it can do comes from the skills it loads; the seat is
@@ -85,13 +86,13 @@ pub enum Seat {
     /// The agent of one column of a task's workflow.
     Agent,
     /// The session that reviews a pull request the user was asked to review
-    /// (029). It sits on no task.
+    /// (reviewing-a-request). It sits on no task.
     Reviewer,
     /// The session that keeps a request of the user's own asked for by hand
-    /// (032). It sits on no goal and no task.
+    /// (babysitting-a-request-by-hand). It sits on no goal and no task.
     Keeper,
     /// The session that explains one change, of a task or of a pull request
-    /// (044). It reads, submits one walkthrough and ends.
+    /// (explanations). It reads, submits one walkthrough and ends.
     Explainer,
 }
 
@@ -119,7 +120,8 @@ pub enum PermissionMode {
     Ask,
     /// Ask once for each repository, tool name and input; remember approvals.
     Learn,
-    /// Let the AI permission model answer each request (022).
+    /// Let the AI permission model answer each request
+    /// (the-ai-permission-mode).
     Ai,
 }
 
@@ -127,10 +129,10 @@ wire_enum! { PermissionMode, "permission mode", [
     Auto = "auto", Ask = "ask", Learn = "learn", Ai = "ai",
 ]}
 
-/// The forge a repository's remote is on (025): which CLI speaks to it. An
-/// enum, rather than an open string, so that a later forge is added as a new
-/// variant every match arm must answer for, not a string a caller could
-/// mistype.
+/// The forge a repository's remote is on (forge-integration): which CLI speaks
+/// to it. An enum, rather than an open string, so that a later forge is added
+/// as a new variant every match arm must answer for, not a string a caller
+/// could mistype.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all = "snake_case")]
@@ -204,9 +206,9 @@ impl PromptKind {
     }
 
     /// The prompts a session of `seat` is briefed with, in briefing order.
-    /// A pull request reviewer (029), a request's keeper (032) and an
-    /// explainer (044) are briefed with texts of their own, which are no
-    /// lifecycle kind.
+    /// A pull request reviewer (reviewing-a-request), a request's keeper
+    /// (babysitting-a-request-by-hand) and an explainer (explanations) are
+    /// briefed with texts of their own, which are no lifecycle kind.
     pub fn for_seat(seat: Seat) -> &'static [PromptKind] {
         match seat {
             Seat::Agent => &[

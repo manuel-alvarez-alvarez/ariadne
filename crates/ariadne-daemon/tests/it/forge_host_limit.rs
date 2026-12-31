@@ -1,8 +1,9 @@
 //! At most two repository fetches run at once against one forge host,
 //! whatever started them — startup, the timer, or an explicit wake — and a
-//! different host never waits on another's cap (026 rule 6). A queued
-//! fetch runs once a slot frees, whether the fetch ahead of it finished,
-//! failed, or was cancelled by disabling its integration mid-fetch.
+//! different host never waits on another's cap (pull-requests, "Own cap for
+//! each host"). A queued fetch runs once a slot frees, whether the fetch ahead
+//! of it finished, failed, or was cancelled by disabling its integration
+//! mid-fetch.
 use crate::common::forge::{StubForgeCli, answer, stub_forge_cli};
 use crate::common::{Harness, TIMEOUT, assert_quiet, eventually, harness, post_json, put_json, sh};
 use axum::http::StatusCode;
@@ -235,8 +236,8 @@ async fn a_cancelled_fetch_releases_its_hosts_capacity_for_a_queued_one() {
     })
     .await;
 
-    // Disabling b cancels its worker mid-fetch (026), which must drop its
-    // permit rather than hold the slot for a worker that no longer runs.
+    // Disabling b cancels its worker mid-fetch (pull-requests), which must drop
+    // its permit rather than hold the slot for a worker that no longer runs.
     let _: Value = h
         .json(
             put_json(
@@ -258,9 +259,9 @@ async fn a_cancelled_fetch_releases_its_hosts_capacity_for_a_queued_one() {
 
 /// A repository's own forge host can change after its worker already
 /// started — a remote edit, re-enabled under the new identity in the same
-/// request (027 rule 9) — and the fetch that follows must wait on the new
-/// host's own capacity rather than slip through on whatever host its
-/// worker happened to start on.
+/// request (webhooks-and-tunnel, "Replaced forge identity") — and the fetch
+/// that follows must wait on the new host's own capacity rather than slip
+/// through on whatever host its worker happened to start on.
 #[tokio::test]
 async fn a_repository_moved_to_a_full_host_waits_for_that_hosts_capacity() {
     let stub = stub_forge_cli(json!(login_probe()));

@@ -1,8 +1,9 @@
-//! Where the transcript view is (008, rule 46). The view follows the end of
-//! the transcript, or it holds the blocks that it showed. A held view keeps
-//! each block on the screen with the line it starts at, counted from the top
-//! line of the view, and its length. Lines that come or go above it do not
-//! move it, and a resize keeps its top block at the top.
+//! Where the transcript view is (sessions-terminals-and-logs, "Following
+//! view"). The view follows the end of the transcript, or it holds the blocks
+//! that it showed. A held view keeps each block on the screen with the line it
+//! starts at, counted from the top line of the view, and its length. Lines that
+//! come or go above it do not move it, and a resize keeps its top block at the
+//! top.
 
 use std::collections::HashMap;
 

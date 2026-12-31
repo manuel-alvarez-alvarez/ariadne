@@ -1,10 +1,10 @@
 //! The AI permission model, the decision model of an AI gateway that the
-//! `ai` permission mode answers with (022).
+//! `ai` permission mode answers with (the-ai-permission-mode).
 //!
 //! The settings are one row of the store: the switch, the two thresholds,
-//! and the gateway (042) and model to ask. Where the row selects neither, the
-//! default decision model answers. A decision reads the rows alone; only the
-//! status asks the gateway what it lists.
+//! and the gateway (ai-gateways) and model to ask. Where the row selects
+//! neither, the default decision model answers. A decision reads the rows
+//! alone; only the status asks the gateway what it lists.
 
 pub(crate) mod decide;
 pub(crate) mod derive;
@@ -42,9 +42,9 @@ pub struct AiPermissions {
     /// of the default decision model.
     changes: Arc<tokio::sync::Mutex<()>>,
     /// The one advisory failure-diagnosis request now reaching this model,
-    /// if any (024, `crate::failure_diagnosis`). A permission decision
-    /// aborts it before it asks the same model itself, so a diagnosis never
-    /// delays a decision an agent's turn is blocked on.
+    /// if any (advisory-failure-diagnosis, `crate::failure_diagnosis`). A
+    /// permission decision aborts it before it asks the same model itself, so a
+    /// diagnosis never delays a decision an agent's turn is blocked on.
     diagnosis_request: Arc<Mutex<Option<tokio::task::AbortHandle>>>,
 }
 

@@ -1,5 +1,5 @@
-//! Explanation repository (044): one row per explainer session, of a task's
-//! change or of a pull request's.
+//! Explanation repository (explanations): one row per explainer session, of a
+//! task's change or of a pull request's.
 
 use ariadne_core::Seat;
 

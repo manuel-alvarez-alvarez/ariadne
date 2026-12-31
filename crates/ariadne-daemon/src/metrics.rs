@@ -1,4 +1,4 @@
-//! The daemon's metric catalog (035), recorded through the global
+//! The daemon's metric catalog (metrics), recorded through the global
 //! OpenTelemetry meter that [`crate::telemetry::init`] sets.
 //!
 //! The daemon is the one recorder: the store commits state and records no
@@ -326,9 +326,9 @@ pub async fn record_task_transition(store: &Store, task: &Task, transition: &Tas
     // The model credited to the task is the agent of its coding column, the
     // first with `gate: committed`, so a task that finishes further on still
     // credits the model that wrote the change. A workflow with no such
-    // column (030) falls back to the agent of the task's last column.
+    // column (workflows) falls back to the agent of the task's last column.
     // A column with `session:` is worked by the agent of the column it
-    // names (030).
+    // names (workflows).
     let steps = store.task_steps(task).await.unwrap_or_default();
     let committed = steps
         .iter()

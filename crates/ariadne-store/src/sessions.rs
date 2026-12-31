@@ -39,8 +39,8 @@ pub struct NewSession {
     /// Effort to run that model at; None = whatever the agent runs it at.
     pub effort: Option<String>,
     pub worktree_path: Option<String>,
-    /// The pull request a pull request session watches (026); None for every
-    /// other session.
+    /// The pull request a pull request session watches (pull-requests); None
+    /// for every other session.
     pub pull_request_id: Option<String>,
 }
 
@@ -378,7 +378,7 @@ impl Store {
     ///
     /// Answers the row as this write left it, read in the same transaction:
     /// a write that lands right after it — a resume that starts the session
-    /// again — cannot change what the caller is told it ended (035).
+    /// again — cannot change what the caller is told it ended (metrics).
     pub async fn set_session_status(
         &self,
         id: &str,
@@ -639,7 +639,7 @@ impl Store {
     /// stamp that follows once the process is up.
     pub async fn set_session_launch(&self, id: &str, launch_id: &str) -> Result<()> {
         // The place of the launch among the session's: its usage can come after
-        // that of the launch that follows it (012).
+        // that of the launch that follows it (http-api-event-stream-and-usage).
         sqlx::query(
             "INSERT OR IGNORE INTO session_launches (session_id, launch_id)
              SELECT id, ? FROM agent_sessions WHERE id = ?",

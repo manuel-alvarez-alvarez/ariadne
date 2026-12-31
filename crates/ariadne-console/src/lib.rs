@@ -1,10 +1,10 @@
 //! The console of an agent session, for every host that shows one.
 //!
-//! A session's trajectory (040) is its typed turns, and a line typed at the
-//! console becomes the next prompt. [`trajectory`] holds those turns on the
+//! A session's trajectory (trajectory) is its typed turns, and a line typed at
+//! the console becomes the next prompt. [`trajectory`] holds those turns on the
 //! client side and prints them as plain text. [`app`] draws them as turns on
-//! the whole screen. [`markdown`] draws an agent's markdown as styled
-//! lines, and [`theme`] holds the styles and glyphs the screen draws with.
+//! the whole screen. [`markdown`] draws an agent's markdown as styled lines,
+//! and [`theme`] holds the styles and glyphs the screen draws with.
 //!
 //! Nothing here dials a daemon or owns a process terminal. The loop takes a
 //! stream of frames and a host for what the console sends, and a ratatui

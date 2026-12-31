@@ -66,14 +66,15 @@ pub struct HeartbeatDto {
     pub version: String,
     /// When this daemon started, RFC 3339 in UTC.
     pub started_at: String,
-    /// On a link stream (041), an idle heartbeat after the `link` frame
+    /// On a link stream (daemon-link), an idle heartbeat after the `link` frame
     /// carries the newest position that the host sent or left out for this
     /// stream. Absent on every other heartbeat.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cursor: Option<String>,
 }
 
-/// Payload of the `link` control event of a link stream (041, rule 8).
+/// Payload of the `link` control event of a link stream (daemon-link, "Link
+/// frame of a resume").
 ///
 /// Sent once, after the opening `heartbeat` and after the replay, if any.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
@@ -108,7 +109,7 @@ pub enum DomainEvent {
     GoalUpdated(GoalDto),
     /// A terminal goal was deleted, its tasks with it.
     GoalDeleted(DeletedDto),
-    /// A new revision of a goal's plan document was saved (046).
+    /// A new revision of a goal's plan document was saved (plan-documents).
     PlanDocumentUpdated(PlanDocumentDto),
     TaskCreated(TaskDto),
     /// Covers status transitions, edits, stall flags and worktree changes.
@@ -134,37 +135,39 @@ pub enum DomainEvent {
     RepositoryCreated(RepositoryDto),
     RepositoryUpdated(RepositoryDto),
     RepositoryDeleted(DeletedDto),
-    /// The AI permission settings or the state of its install moved (022).
+    /// The AI permission settings or the state of its install moved
+    /// (the-ai-permission-mode).
     AiPermissionsUpdated(AiPermissionsStatusDto),
     LearnedPermissionCreated(LearnedPermissionDto),
     LearnedPermissionUpdated(LearnedPermissionDto),
     LearnedPermissionDeleted(LearnedPermissionDto),
-    /// The forge settings or the tunnel state moved (027).
+    /// The forge settings or the tunnel state moved (webhooks-and-tunnel).
     ForgeSettingsUpdated(crate::repositories::ForgeTunnelDto),
-    /// The open issues of one repository moved on its forge (028): read them
-    /// again from `GET /v1/repositories/{id}/issues`.
+    /// The open issues of one repository moved on its forge (issues-and-goals):
+    /// read them again from `GET /v1/repositories/{id}/issues`.
     IssuesChanged(IssuesChangedDto),
     /// The requests of one repository moved: on its forge, or in what
-    /// Ariadne keeps of them (026). Read them again; they are the forge's.
+    /// Ariadne keeps of them (pull-requests). Read them again; they are the
+    /// forge's.
     PullRequestsChanged(PullRequestsChangedDto),
-    /// A host's status, endpoint or error changed (037).
+    /// A host's status, endpoint or error changed (hosts).
     HostUpdated(HostDto),
-    /// A host was removed from the settings database (037).
+    /// A host was removed from the settings database (hosts).
     HostDeleted(HostDto),
-    /// An AI gateway was added or changed (042).
+    /// An AI gateway was added or changed (ai-gateways).
     AiGatewayUpdated(AiGatewayDto),
     DecisionModelUpdated(DecisionModelDto),
-    /// An AI gateway was removed (042): the row that is gone.
+    /// An AI gateway was removed (ai-gateways): the row that is gone.
     AiGatewayDeleted(AiGatewayDto),
-    /// A source daemon pushed a new fleet state to this host (041).
+    /// A source daemon pushed a new fleet state to this host (daemon-link).
     FleetUpdated(crate::fleet::FleetStateDto),
     /// An operation, the installed version or the newer version of an agent
-    /// changed (043).
+    /// changed (agent-install).
     AcpAgentUpdated(Box<crate::agents::AcpAgentDto>),
-    /// An explanation of a change started or ended (044).
+    /// An explanation of a change started or ended (explanations).
     ExplanationUpdated(crate::explanations::ExplanationDto),
     /// The ranking of the unranked models started, got an answer or ended
-    /// (011).
+    /// (models-effort-and-pins).
     ModelRankingUpdated(crate::models::ModelRankingDto),
 }
 
@@ -280,7 +283,7 @@ pub struct EventStreamQuery {
     /// The stream also carries `source_post` frames (`SourcePostDto`): the
     /// posts of worker agents to the orchestrator of that source.
     pub source: Option<String>,
-    /// `v1` opens a link stream (041): only the frames of the source's
+    /// `v1` opens a link stream (daemon-link): only the frames of the source's
     /// tasks, each with its ring position as `id`, then a `link` frame.
     pub link: Option<String>,
     /// On a link stream, the position of the last frame the source applied.

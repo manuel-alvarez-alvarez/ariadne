@@ -1,7 +1,8 @@
-//! The key a learned permission is found by (021, rule 9): the fields of the
-//! tool's input that say what it does, with the values that change from one
-//! request to the next replaced by placeholders. Two requests that differ only
-//! by a commit, a worktree or a description share one key.
+//! The key a learned permission is found by (acp-runtime, "Fields of a learned
+//! key"): the fields of the tool's input that say what it does, with the values
+//! that change from one request to the next replaced by placeholders. Two
+//! requests that differ only by a commit, a worktree or a description share one
+//! key.
 
 use std::sync::LazyLock;
 

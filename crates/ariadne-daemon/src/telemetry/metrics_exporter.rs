@@ -112,7 +112,8 @@ fn non_empty(s: &str) -> Option<String> {
 /// Expand one instrument's aggregated data into the flat points the store
 /// writes: one per gauge/sum data point, three per histogram bucket plus
 /// its `_sum` and `_count`. Each point takes `ts`, the one time of the export:
-/// the store reads the points of one time as one export (033, rule 3a).
+/// the store reads the points of one time as one export (telemetry, "Export of
+/// one writer").
 fn collect_points<T: AsF64>(
     ts: &str,
     name: &str,

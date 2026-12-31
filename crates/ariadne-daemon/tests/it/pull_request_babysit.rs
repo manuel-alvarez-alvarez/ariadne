@@ -1,8 +1,8 @@
 //! An open request that no task opened gets a keeper session
-//! once asked for by hand (032): on the worktree and local branch named
-//! above, told of the author's news once, accepting its `ready` report,
-//! and taken down with its worktree and its branch once the request ends
-//! or asking stops.
+//! once asked for by hand (babysitting-a-request-by-hand): on the worktree and
+//! local branch named above, told of the author's news once, accepting its
+//! `ready` report, and taken down with its worktree and its branch once the
+//! request ends or asking stops.
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -123,10 +123,10 @@ fn checkout(h: &Harness) -> (PathBuf, String) {
 
 /// The repository registered with its integration on, `fix` pushed to its
 /// own bare remote: the forge CLI is stubbed, so only the push and the
-/// `ls-remote` a keeper's teardown runs (032) need a real remote behind
-/// `origin` — and behind the head repository URL the stub always names,
-/// which a keeper's own push and safety check read straight off the
-/// request rather than off `origin` (032).
+/// `ls-remote` a keeper's teardown runs (babysitting-a-request-by-hand) need a
+/// real remote behind `origin` — and behind the head repository URL the stub
+/// always names, which a keeper's own push and safety check read straight off
+/// the request rather than off `origin` (babysitting-a-request-by-hand).
 async fn repository(h: &Harness, path: &Path) -> String {
     let repo = h.repository(path).await;
     let (_, bare_tpl, _) = crate::common::babysit_git_template();
@@ -164,7 +164,8 @@ async fn repository(h: &Harness, path: &Path) -> String {
     repo.id
 }
 
-/// Ask Ariadne to babysit request `number` on `model` (032).
+/// Ask Ariadne to babysit request `number` on `model`
+/// (babysitting-a-request-by-hand).
 fn babysit(repo: &str, number: i64, body: Value) -> axum::http::Request<Body> {
     put_json(
         &format!("/v1/repositories/{repo}/pull-requests/{number}/ariadne-babysit"),
@@ -432,12 +433,12 @@ async fn keep_until_merge(author: &str) {
     })
     .await;
 
-    // A reply from the keeper follows the keeping agent's own rule (026
-    // rule 16): it answers an inline review comment, the thread of a
-    // defect, and a comment of the other side in the conversation too.
-    // The prior fetch completed above, so this version is safe to publish
-    // before the reply-triggered fetch reads it. That round supplies the
-    // forge evidence for the ready report that follows.
+    // A reply from the keeper follows the keeping agent's own rule
+    // (pull-requests, "Inline replies of the column agent"): it answers an
+    // inline review comment, the thread of a defect, and a comment of the other
+    // side in the conversation too. The prior fetch completed above, so this
+    // version is safe to publish before the reply-triggered fetch reads it.
+    // That round supplies the forge evidence for the ready report that follows.
     stub.reprogram(script(&Shown {
         updated_at: "2026-10-03T00:00:00Z",
         checks: "SUCCESS",
@@ -681,11 +682,12 @@ async fn idle_seat(h: &Harness, id: &str, seat: Seat, old: &[&AgentSession]) -> 
     found.unwrap()
 }
 
-/// A request row names its review session and its keeper session (026
-/// rule 11): neither with no ask, one with one ask, both with both, and
-/// each only as the session of the operation that runs now. Stopped and
-/// asked again on a held host, `seat` has no session yet, and the row
-/// names none rather than the stopped one; the new one once it starts.
+/// A request row names its review session and its keeper session
+/// (pull-requests, "Review session of a request", "Babysit session of a
+/// request"): neither with no ask, one with one ask, both with both, and each
+/// only as the session of the operation that runs now. Stopped and asked again
+/// on a held host, `seat` has no session yet, and the row names none rather
+/// than the stopped one; the new one once it starts.
 async fn a_row_names_only_the_session_of_the_current_operation(seat: Seat) {
     use crate::host_load::{FULL, held, limits, push_limits};
     let other = match seat {
@@ -783,7 +785,7 @@ async fn a_row_names_only_the_keeper_session_of_the_current_babysit() {
 
 /// Stopping before the keeper ever pushes leaves its worktree and its
 /// branch on disk: teardown must not throw away the only copy of a commit
-/// nobody has (032).
+/// nobody has (babysitting-a-request-by-hand).
 #[tokio::test]
 async fn stopping_before_a_push_preserves_the_keepers_unpublished_commit() {
     let stub = stub_forge_cli(json!([]));
@@ -845,7 +847,8 @@ async fn stopping_before_a_push_preserves_the_keepers_unpublished_commit() {
 /// The branch itself holds the only copy of an unpublished commit once its
 /// worktree is already gone: teardown must keep checking it against the
 /// request's head repository rather than skip straight to deleting it
-/// because there is no worktree left to check against (032).
+/// because there is no worktree left to check against
+/// (babysitting-a-request-by-hand).
 #[tokio::test]
 async fn a_branch_with_no_worktree_left_keeps_its_unpublished_commit_too() {
     let stub = stub_forge_cli(json!([]));
@@ -902,7 +905,8 @@ async fn a_branch_with_no_worktree_left_keeps_its_unpublished_commit_too() {
 
 /// A second ask that moves the keeper's model while its session still runs
 /// kills that session and starts a fresh one on the new pin, reusing the
-/// same worktree and local branch rather than cutting them again (032).
+/// same worktree and local branch rather than cutting them again
+/// (babysitting-a-request-by-hand).
 #[tokio::test]
 async fn a_second_ask_that_moves_the_pin_restarts_the_live_keeper() {
     const PIN2: &str = "stub:babysit-model-2";
@@ -975,7 +979,7 @@ async fn a_second_ask_that_moves_the_pin_restarts_the_live_keeper() {
 /// the skills it was first briefed on: the skills a running session loads
 /// are not on its own row, read instead off the pin the scheduler last
 /// applied, so a skills-only change must move that mark as surely as a
-/// model change does (032).
+/// model change does (babysitting-a-request-by-hand).
 #[tokio::test]
 async fn a_second_ask_that_moves_only_the_skills_restarts_the_live_keeper() {
     let stub = stub_forge_cli(json!([]));
@@ -1041,7 +1045,8 @@ async fn a_second_ask_that_moves_only_the_skills_restarts_the_live_keeper() {
 
 /// A keeper pushes a fix onto the request's own head repository, not the
 /// base repository's remote: a fork's head lives away from it, and the
-/// command the briefing names must reach the fork, not `origin` (032).
+/// command the briefing names must reach the fork, not `origin`
+/// (babysitting-a-request-by-hand).
 #[tokio::test]
 async fn a_keeper_on_a_fork_is_told_to_push_to_the_forks_own_repository() {
     let stub = stub_forge_cli(json!([]));
@@ -1078,7 +1083,7 @@ async fn a_keeper_on_a_fork_is_told_to_push_to_the_forks_own_repository() {
 /// A keeper on the same repository as its base pushes through the
 /// repository's own configured remote, not the HTTPS URL the forge always
 /// reports for the head: an SSH-only remote could never push to that one
-/// (032).
+/// (babysitting-a-request-by-hand).
 #[tokio::test]
 async fn a_keeper_on_the_same_repository_pushes_through_the_configured_remote() {
     let stub = stub_forge_cli(json!([]));
@@ -1106,7 +1111,7 @@ async fn a_keeper_on_the_same_repository_pushes_through_the_configured_remote() 
 /// up a commit the keeper already pushed: `ls-remote` finds no ref any
 /// more, but the local tip is exactly the head the forge itself last read
 /// for the request, which is confirmation enough that it is not only on
-/// disk here (032).
+/// disk here (babysitting-a-request-by-hand).
 #[tokio::test]
 async fn a_merge_that_auto_deletes_the_head_branch_still_cleans_up_published_work() {
     let stub = stub_forge_cli(json!([]));
@@ -1182,7 +1187,7 @@ async fn a_merge_that_auto_deletes_the_head_branch_still_cleans_up_published_wor
 /// anything: the forge's last recorded head is the one the keeper itself
 /// pushed, but nobody merged it, so teardown must still preserve the
 /// branch naming it rather than trust that head as it would once the
-/// request actually landed (032).
+/// request actually landed (babysitting-a-request-by-hand).
 #[tokio::test]
 async fn a_branch_whose_source_vanished_before_any_merge_is_preserved() {
     let stub = stub_forge_cli(json!([]));
@@ -1255,7 +1260,8 @@ async fn a_branch_whose_source_vanished_before_any_merge_is_preserved() {
 /// A keeper on a fork is reached the way the configured remote reaches its
 /// own repository, not the plain HTTPS URL the forge always reports for a
 /// head: a private fork needs the same credentials the base already has,
-/// which an SSH remote does not carry over HTTPS (032).
+/// which an SSH remote does not carry over HTTPS
+/// (babysitting-a-request-by-hand).
 #[tokio::test]
 async fn a_keeper_on_a_fork_pushes_through_the_configured_remotes_own_scheme() {
     let stub = stub_forge_cli(json!([]));
@@ -1292,7 +1298,7 @@ async fn a_keeper_on_a_fork_pushes_through_the_configured_remotes_own_scheme() {
 /// A keeper on a fork pushes through the configured remote's own push
 /// URL, not the one it fetches from, where a remote reads over one
 /// protocol and writes over another: the fetch and the push are not
-/// always the same credentials (032).
+/// always the same credentials (babysitting-a-request-by-hand).
 #[tokio::test]
 async fn a_keeper_on_a_fork_pushes_through_the_configured_remotes_own_push_url() {
     let stub = stub_forge_cli(json!([]));
@@ -1332,7 +1338,8 @@ async fn a_keeper_on_a_fork_pushes_through_the_configured_remotes_own_push_url()
 /// needs authenticated transport to be read as surely as to be written,
 /// and the push URL is the one the user's credentials are actually set
 /// up for — the fetch URL is often plain HTTPS even where the push one is
-/// SSH, since fetching never used to need to authenticate (032).
+/// SSH, since fetching never used to need to authenticate
+/// (babysitting-a-request-by-hand).
 #[tokio::test]
 async fn a_keeper_fetches_a_forks_head_through_the_configured_remotes_own_push_url() {
     let stub = stub_forge_cli(json!([]));
@@ -1408,7 +1415,8 @@ async fn a_keeper_fetches_a_forks_head_through_the_configured_remotes_own_push_u
 /// pin that will not run — spends the same spawn-retry budget a dead
 /// reviewer launch does (`start_pull_request_session`), on a budget key of
 /// its own: three dead launches, and Ariadne stops trying, rather than a
-/// fresh session every pass for as long as the row lives (032).
+/// fresh session every pass for as long as the row lives
+/// (babysitting-a-request-by-hand).
 #[tokio::test]
 async fn a_keeper_whose_agent_dies_the_moment_it_starts_gives_up_after_the_budget() {
     let stub = stub_forge_cli(json!([]));
@@ -2180,9 +2188,9 @@ async fn keeper_push_and_external_push_reach_the_reviewer_independently() {
 }
 
 /// While the host is held, an ask for a keeper or a reviewer starts no
-/// session, and the operation's task says why it waits (037, 009). When the
-/// hold lifts, the session starts with no new ask, and no periodic pass is
-/// near.
+/// session, and the operation's task says why it waits (hosts,
+/// scheduler-attention-and-watchdogs). When the hold lifts, the session starts
+/// with no new ask, and no periodic pass is near.
 async fn a_held_host_starts_the_operation_when_the_hold_lifts(seat: Seat) {
     use crate::host_load::{FULL, held, limits, push_limits, waits_on_memory};
     let stub = stub_forge_cli(json!([]));
@@ -2262,8 +2270,9 @@ async fn a_held_host_starts_no_reviewer_until_the_hold_lifts() {
 }
 
 /// A harness that runs one agent at a time, with a calm sample in and no wait
-/// between two starts but for a newer sample (009, rules 53 and 54), and the
-/// request that the stub forge shows.
+/// between two starts but for a newer sample
+/// (scheduler-attention-and-watchdogs, "Starts that are paced", "Agents at
+/// work"), and the request that the stub forge shows.
 async fn one_agent_at_a_time(stub: &StubForgeCli) -> (Harness, String, String) {
     use crate::agent_starts::{CALM, push_agent_limit, sample};
     let h = harness()

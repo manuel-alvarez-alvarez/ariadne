@@ -1,6 +1,6 @@
 //! The three reads of a change: its diff, the tree at its head and one file
-//! of that head (012). Each reads commits by git plumbing over a resolved
-//! [`Subject`], never a working file.
+//! of that head (http-api-event-stream-and-usage). Each reads commits by git
+//! plumbing over a resolved [`Subject`], never a working file.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -39,9 +39,10 @@ pub(super) struct Subject {
 /// The change of a task: its branch against [`task_base`], or, once it is
 /// merged, its merge commit against that commit's first parent — after the
 /// merge the branch is contained in the base, and it can be gone. The task of
-/// an operation on a request (029, 032) cuts no branch: its change is the
-/// request's. A read of one file needs no base, so it takes `with_base` false,
-/// and a request's base is then neither read nor fetched.
+/// an operation on a request (reviewing-a-request,
+/// babysitting-a-request-by-hand) cuts no branch: its change is the request's.
+/// A read of one file needs no base, so it takes `with_base` false, and a
+/// request's base is then neither read nor fetched.
 pub(super) async fn task_subject(
     state: &AppState,
     id: &str,
@@ -94,8 +95,8 @@ pub(super) async fn task_subject(
 }
 
 /// The change of a request, read where [`read_change`] finds it, against the
-/// base its diff reads (029). A read of one file needs no base, so it takes
-/// `with_base` false and never fetches the remote.
+/// base its diff reads (reviewing-a-request). A read of one file needs no base,
+/// so it takes `with_base` false and never fetches the remote.
 async fn pull_subject(
     state: &AppState,
     headers: &HeaderMap,
@@ -228,7 +229,8 @@ impl Subject {
 }
 
 /// The file name a task's `path` query stands for: a name is quoted as the
-/// tree lists it (012), and is checked as the path it stands for.
+/// tree lists it (http-api-event-stream-and-usage), and is checked as the path
+/// it stands for.
 fn task_path(path: Option<&str>) -> ApiResult<Option<Vec<u8>>> {
     let Some(path) = path else { return Ok(None) };
     let bytes = path_bytes(path);

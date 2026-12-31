@@ -1,13 +1,14 @@
 //! The pull-request producer: a request's next step.
 //!
 //! Two items, each raised from the forge's own evidence of the last fetch
-//! (026) rather than a guess: a review request nobody is assigned to, and a
-//! review thread its keeping agent escalated that no human has settled yet.
-//! A request that is ready to merge raises none: `ready_evidence` serves
-//! draft promotion alone. A request automatic recovery has given
-//! up starting a reviewer for (`PullRequestRow::reviewer_given_up_at`) is
-//! `recovery`'s own item (009, 031); this producer never raises a second
-//! one for it, since both would carry the same underlying request.
+//! (pull-requests) rather than a guess: a review request nobody is assigned to,
+//! and a review thread its keeping agent escalated that no human has settled
+//! yet. A request that is ready to merge raises none: `ready_evidence` serves
+//! draft promotion alone. A request automatic recovery has given up starting a
+//! reviewer for (`PullRequestRow::reviewer_given_up_at`) is `recovery`'s own
+//! item (scheduler-attention-and-watchdogs, needs-attention); this producer
+//! never raises a second one for it, since both would carry the same underlying
+//! request.
 
 use ariadne_api::attention::{
     AttentionCause, AttentionItemDto, AttentionProducer, AttentionSubjectDto, AttentionSubjectKind,
@@ -55,18 +56,17 @@ pub(crate) async fn items(store: &Store, cache: &LivePulls) -> Result<Vec<Attent
     Ok(items)
 }
 
-/// One item per thread the request's keeping agent escalated (026), while
-/// no human has settled it on the forge: the thread is still unresolved,
-/// and no comment is later than the newest the thread held at its latest escalation (`escalated_after`). Two
-/// escalated comments of one thread are still one item: the thread's
-/// latest escalation (`escalated_at`, which the store keeps strictly
-/// increasing within a request) names it. The item's id is
+/// One item per thread the request's keeping agent escalated (pull-requests),
+/// while no human has settled it on the forge: the thread is still unresolved,
+/// and no comment is later than the newest the thread held at its latest
+/// escalation (`escalated_after`). Two escalated comments of one thread are
+/// still one item: the thread's latest escalation (`escalated_at`, which the
+/// store keeps strictly increasing within a request) names it. The item's id is
 /// `pull_request:escalated:<request>:<comment>` of that escalation, and its
 /// attention source revision is that id's, which a write of the mark's
-/// `escalated_at` moves (migration 0010): a dismissal of one thread hides
-/// no other, and a later escalation in a dismissed thread brings it back.
-/// A comment the last read no longer holds raises nothing, as missing
-/// evidence.
+/// `escalated_at` moves (migration 0010): a dismissal of one thread hides no
+/// other, and a later escalation in a dismissed thread brings it back. A
+/// comment the last read no longer holds raises nothing, as missing evidence.
 async fn escalated_items(
     store: &Store,
     cache: &LivePulls,
@@ -154,9 +154,9 @@ fn subject(pull: &PullRequest, repo: &str) -> AttentionSubjectDto {
 
 /// A request that asks for my review, out of draft and open, with no
 /// asked review of its own: nothing starts a session for it on its own
-/// (029's `wants_session`), so a human has to start one by hand. A request
-/// automatic recovery gave up starting is left to `recovery`'s own item,
-/// which already names the same request and the same fix — raising a
+/// (reviewing-a-request's `wants_session`), so a human has to start one by
+/// hand. A request automatic recovery gave up starting is left to `recovery`'s
+/// own item, which already names the same request and the same fix — raising a
 /// second here would be two items for one blocker.
 fn review_start_item(pull: &PullRequest, repo: &str) -> Option<AttentionItemDto> {
     if !pull.review_requested || pull.review_asked || pull.reviewer_given_up_at.is_some() {
@@ -180,7 +180,8 @@ fn review_start_item(pull: &PullRequest, repo: &str) -> Option<AttentionItemDto>
     })
 }
 
-/// Current forge evidence for draft promotion (026 rule 27).
+/// Current forge evidence for draft promotion (pull-requests, "Draft marked
+/// ready from evidence").
 pub(crate) async fn ready_evidence(
     store: &Store,
     cache: &LivePulls,

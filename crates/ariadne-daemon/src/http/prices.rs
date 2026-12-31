@@ -1,4 +1,4 @@
-//! The read of the model prices (045).
+//! The read of the model prices (model-prices).
 
 use axum::extract::State;
 

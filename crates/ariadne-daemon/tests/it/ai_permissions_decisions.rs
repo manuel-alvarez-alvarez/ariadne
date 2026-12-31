@@ -1,4 +1,5 @@
-//! Permission decisions made through the model in `ai` mode (022, Decisions).
+//! Permission decisions made through the model in `ai` mode
+//! (the-ai-permission-mode, Decisions).
 
 use std::sync::{Arc, Mutex};
 
@@ -286,7 +287,7 @@ async fn a_test_request_scores_the_same_model_state_without_publishing_or_learni
     assert_eq!(second.label.as_deref(), Some("ask"));
     assert_eq!(second.danger, Some(0.41));
     assert_eq!(server.requests.lock().unwrap().len(), 2);
-    // Each answer of the model is counted by its verdict, and timed (035).
+    // Each answer of the model is counted by its verdict, and timed (metrics).
     assert_eq!(
         h.metric("ariadne.ai_permissions.decisions", &[("verdict", "ask")])
             .await,

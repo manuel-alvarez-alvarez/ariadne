@@ -1,4 +1,5 @@
-//! The one AI permission settings row (022): what the user chose.
+//! The one AI permission settings row (the-ai-permission-mode): what the user
+//! chose.
 
 use crate::{AiPermissionSettings, Result, Store, not_found, now};
 

@@ -41,10 +41,11 @@ fn ctx_with_pin(run_dir: PathBuf, model: &str, effort: Option<&str>) -> SpawnCtx
     }
 }
 
-/// A pull request session works for no goal and no task (026): its MCP
-/// server is told the request it watches, beside the seat, and nothing of a
-/// goal or a task. It is told the session's skill supplements and skill
-/// index too, which it puts in its instructions after the seat text (006).
+/// A pull request session works for no goal and no task (pull-requests): its
+/// MCP server is told the request it watches, beside the seat, and nothing of a
+/// goal or a task. It is told the session's skill supplements and skill index
+/// too, which it puts in its instructions after the seat text
+/// (prompts-and-simplified-technical-english).
 #[test]
 fn a_pull_request_session_tells_its_mcp_server_the_request_and_no_goal() {
     let dir = tempfile::tempdir().unwrap();
@@ -121,7 +122,8 @@ fn a_spawn_plans_a_new_session_briefed_and_pinned() {
 }
 
 /// A launch in plan mode says so in its launch file, for the runtime to
-/// set the mode (021 rule 22). A launch out of plan mode does not.
+/// set the mode (acp-runtime, "Plan mode of a planning orchestrator"). A launch
+/// out of plan mode does not.
 #[test]
 fn a_plan_mode_launch_tells_the_runtime() {
     let dir = tempfile::tempdir().unwrap();

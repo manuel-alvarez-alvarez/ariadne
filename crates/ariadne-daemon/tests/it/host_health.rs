@@ -1,4 +1,4 @@
-//! The health checks that keep the status of each host true (037).
+//! The health checks that keep the status of each host true (hosts).
 //!
 //! The far daemon is a second harness served behind a [`Health`] switch: a
 //! test turns its `GET /v1/health` off and on, and every other route

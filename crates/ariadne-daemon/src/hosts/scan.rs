@@ -1,8 +1,8 @@
-//! The one scan of this daemon's skill files and `config.toml` (041 rules 30
-//! and 31). It runs once for each daemon, not once for each host, and reads
-//! the stamp of each file at each `host_check`: the size, the modification
-//! time, the inode and the mode. It reads the content of a file only where
-//! its stamp changed. What it finds goes to the sync of each host.
+//! The one scan of this daemon's skill files and `config.toml` (daemon-link,
+//! "One scan for each daemon"). It runs once for each daemon, not once for each
+//! host, and reads the stamp of each file at each `host_check`: the size, the
+//! modification time, the inode and the mode. It reads the content of a file
+//! only where its stamp changed. What it finds goes to the sync of each host.
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};

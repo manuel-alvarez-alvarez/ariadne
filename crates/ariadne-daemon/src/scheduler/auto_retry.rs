@@ -1,5 +1,6 @@
 //! The automatic retry of a task the daemon failed for a rate limit or a quiet
-//! agent, after a capped backoff (009 rule 50).
+//! agent, after a capped backoff (scheduler-attention-and-watchdogs, "Automatic
+//! retry").
 
 use ariadne_core::Seat;
 use ariadne_store::RetryNotice;

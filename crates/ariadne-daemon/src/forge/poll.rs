@@ -70,7 +70,7 @@ pub struct ForgePoll {
     commands: mpsc::UnboundedSender<Command>,
     webhook_url: crate::webhooks::WebhookUrl,
     /// Where a changed request is reported, once the scheduler is up: it
-    /// is what starts, tells and ends the request's session (026).
+    /// is what starts, tells and ends the request's session (pull-requests).
     scheduler: Waker,
     /// The same map a worker's own `Handoff` hashes requests against
     /// (`pulls_moved`), shared rather than copied: a direct, route-level
@@ -91,10 +91,10 @@ fn wake_scheduler(scheduler: &Waker, pull_request_id: &str) {
     }
 }
 
-/// What a fetch hands its changed rows on to (026): how long a detail fetch
-/// may take, and the scheduler to report to; and where a move of the open
-/// issues is published (028), with what each repository's last read of them
-/// held.
+/// What a fetch hands its changed rows on to (pull-requests): how long a detail
+/// fetch may take, and the scheduler to report to; and where a move of the open
+/// issues is published (issues-and-goals), with what each repository's last
+/// read of them held.
 #[derive(Clone)]
 struct Handoff {
     details: Duration,
@@ -102,9 +102,9 @@ struct Handoff {
     bus: EventBus,
     issues_seen: Arc<std::sync::Mutex<HashMap<String, u64>>>,
     /// What each repository's last fetch read of its requests held, so a
-    /// fetch that finds them moved says so to the desktop (026).
+    /// fetch that finds them moved says so to the desktop (pull-requests).
     pulls_seen: Arc<std::sync::Mutex<HashMap<String, u64>>>,
-    /// Where each read of a request Ariadne works on is left (026).
+    /// Where each read of a request Ariadne works on is left (pull-requests).
     live: LivePulls,
     /// Caps how many of this fetch's host's repositories run at once.
     host_limits: HostFetchLimits,
@@ -383,7 +383,8 @@ async fn sync(
         }
         // With the integration off nothing reads the forge for its
         // requests: the scheduler ends the work of each but a task's,
-        // whose author keeps it until the integration is on again (026).
+        // whose author keeps it until the integration is on again
+        // (pull-requests).
         match store
             .list_pull_requests(PullRequestFilter {
                 repository_id: Some(id.into()),
@@ -511,12 +512,13 @@ async fn sync(
     }
 }
 
-/// Register again a hook the forge refused for rights (rule 8 of 027), while
-/// the integration is enabled with its webhook switch on. It runs in the
-/// repository's own worker, never in the shared loop, and reads the integration
-/// and the public URL once it holds the repository's turn, so a withdrawal that
-/// came first is never undone. A hook that goes live puts the worker in
-/// `WakeOnly`. The timer fetch that follows is the catch-up fetch.
+/// Register again a hook the forge refused for rights (webhooks-and-tunnel,
+/// "Retry of a rights refusal"), while the integration is enabled with its
+/// webhook switch on. It runs in the repository's own worker, never in the
+/// shared loop, and reads the integration and the public URL once it holds the
+/// repository's turn, so a withdrawal that came first is never undone. A hook
+/// that goes live puts the worker in `WakeOnly`. The timer fetch that follows
+/// is the catch-up fetch.
 async fn retry_hook(store: &Store, cfg: &Arc<Config>, handoff: &Handoff, id: &str) {
     let _turn = handoff.hook_turn(id).await;
     let row = match store.forge_integration(id).await {
@@ -636,7 +638,7 @@ async fn worker(
             fetched.is_ok(),
             timer_mode,
         );
-        // What says polling works, where no hook is live (026).
+        // What says polling works, where no hook is live (pull-requests).
         if let Err(error) = store
             .set_forge_fetch_error(&id, fetched.err().as_deref())
             .await
@@ -787,7 +789,7 @@ async fn fetch(store: &Store, cfg: &Config, handoff: &Handoff, id: &str) -> Resu
         }
     };
     // Held before the rows are read, so a concurrent list answers from this
-    // fetch's own lists rather than an older round's (026).
+    // fetch's own lists rather than an older round's (pull-requests).
     handoff.live.set_list(
         id,
         &integration,
@@ -796,9 +798,9 @@ async fn fetch(store: &Store, cfg: &Config, handoff: &Handoff, id: &str) -> Resu
         chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
     );
     // A request that asks for my review, out of draft, is one Ariadne keeps
-    // a row of: nothing starts a session of its own (029), but the request
-    // still needs its row, so the `pull_request` attention producer can
-    // offer a human a manual start on it. Nothing else the lists hold is
+    // a row of: nothing starts a session of its own (reviewing-a-request), but
+    // the request still needs its row, so the `pull_request` attention producer
+    // can offer a human a manual start on it. Nothing else the lists hold is
     // kept.
     for pull in listed.iter().filter(|p| {
         requested.contains(&p.number)
@@ -849,11 +851,11 @@ async fn fetch(store: &Store, cfg: &Config, handoff: &Handoff, id: &str) -> Resu
     Ok(())
 }
 
-/// Read one request Ariadne works on, and leave the read in memory (026):
-/// the list's read where the list holds it, else a read of its own — a
-/// merged or closed request, or one the list misses — and, while it is
-/// open, its details: its comments, its failed checks and its base. Where
-/// the list's own read moved nothing a detail read would also show
+/// Read one request Ariadne works on, and leave the read in memory
+/// (pull-requests): the list's read where the list holds it, else a read of its
+/// own — a merged or closed request, or one the list misses — and, while it is
+/// open, its details: its comments, its failed checks and its base. Where the
+/// list's own read moved nothing a detail read would also show
 /// (`Live::unmoved`), the detail read is skipped and the held details kept
 /// (perf). A detail read that fails keeps the details an earlier read found.
 async fn read_row(
@@ -889,8 +891,9 @@ async fn read_row(
     let requested = review_requested(handoff, client, slug, login, row, &read, asks).await;
     let listed = asks && read.state == "open";
     let kept = keep_read(handoff, client, slug, login, row, read, requested, since).await;
-    // Only after the read is kept (029, rule 8): a round queued earlier
-    // would run on the head of the last read.
+    // Only after the read is kept (reviewing-a-request, "Re-request round after
+    // the read is kept"): a round queued earlier would run on the head of the
+    // last read.
     if row.role == "reviewer" {
         handoff.live.observe_review_request(&row.id, listed);
     }
@@ -977,11 +980,11 @@ async fn keep_read(
     }
 }
 
-/// Whether a request I review still asks for my review (029). The list of
-/// review requests that holds it says yes, and an ended request no. One it
-/// no longer holds, and that asked on the last read, is asked of the forge
-/// (`ForgeClient::review_still_requested`): GitHub drops a request from the
-/// list once I reviewed it, and a request withdrawn after that is told
+/// Whether a request I review still asks for my review (reviewing-a-request).
+/// The list of review requests that holds it says yes, and an ended request no.
+/// One it no longer holds, and that asked on the last read, is asked of the
+/// forge (`ForgeClient::review_still_requested`): GitHub drops a request from
+/// the list once I reviewed it, and a request withdrawn after that is told
 /// apart only by its timeline. Where the forge cannot answer, the last read
 /// stands. A request of mine asks for no review of mine.
 async fn review_requested(
@@ -1013,8 +1016,8 @@ async fn review_requested(
 }
 
 /// Publish `pull_requests_changed` where the repository's requests moved
-/// since the last fetch (026): the open list, which of them ask for my
-/// review, and what the requests Ariadne works on read now. The desktop
+/// since the last fetch (pull-requests): the open list, which of them ask for
+/// my review, and what the requests Ariadne works on read now. The desktop
 /// reads its lists off the forge, so this is what tells it to read again.
 fn pulls_moved(
     handoff: &Handoff,
@@ -1043,7 +1046,8 @@ fn pulls_moved(
             .hash(&mut hasher);
     }
     // All that is held of each row, a failed detail read included, so what
-    // a route shares of this fetch's own reads is announced here (026).
+    // a route shares of this fetch's own reads is announced here
+    // (pull-requests).
     for live in held {
         live::fingerprint(live).hash(&mut hasher);
     }
@@ -1062,9 +1066,9 @@ fn pulls_moved(
 }
 
 /// Read the repository's open issues, and publish `issues_changed` where
-/// they moved since the last read (028): the desktop's issues come from the
-/// forge on every read, so this is what tells it to read them again. A read
-/// that fails tells nothing, and the next fetch reads them again.
+/// they moved since the last read (issues-and-goals): the desktop's issues come
+/// from the forge on every read, so this is what tells it to read them again. A
+/// read that fails tells nothing, and the next fetch reads them again.
 async fn issues_moved(handoff: &Handoff, integration: &ForgeIntegration, client: &ForgeClient) {
     use std::hash::{Hash, Hasher};
     let repository = format!(
@@ -1110,15 +1114,15 @@ async fn still_enabled(store: &Store, expected: &ForgeIntegration) -> Result<boo
 
 /// Whether the request `row` wants a review session of its own: an open
 /// request, draft or not, asked for directly on its own row by an explicit
-/// manual start (029). Authorship, draft state and GitHub review
-/// assignments do not change that explicit ask.
+/// manual start (reviewing-a-request). Authorship, draft state and GitHub
+/// review assignments do not change that explicit ask.
 pub(crate) fn wants_session(row: &PullRequest, integration: &ForgeIntegration) -> bool {
     row.review_asked && row.review_model.is_some() && row.state == "open" && integration.enabled
 }
 
-/// Whether the request `row` wants a keeper session of its own (032): a
-/// request that no task opened, asked for directly on
-/// its own row by an explicit manual start, while it is open.
+/// Whether the request `row` wants a keeper session of its own
+/// (babysitting-a-request-by-hand): a request that no task opened, asked for
+/// directly on its own row by an explicit manual start, while it is open.
 pub(crate) fn wants_babysit_session(row: &PullRequest, integration: &ForgeIntegration) -> bool {
     row.babysit_asked && row.babysit_model.is_some() && row.state == "open" && integration.enabled
 }
@@ -1304,8 +1308,9 @@ mod tests {
 
     /// A reviewer row carrying a model, with no ask of its own, wants no
     /// session: `review_model` alone is never enough, since nothing but
-    /// the ask route (029 rule 10) ever writes one, and this predicate must
-    /// hold on its own terms rather than lean on that being the only writer.
+    /// the ask route (reviewing-a-request, "The ask route") ever writes one,
+    /// and this predicate must hold on its own terms rather than lean on that
+    /// being the only writer.
     #[test]
     fn a_reviewer_row_with_a_model_but_no_ask_wants_no_session() {
         let row = PullRequest {

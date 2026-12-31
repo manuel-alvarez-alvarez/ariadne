@@ -1,5 +1,6 @@
-//! The images and files of console input (021, rule 29), and the paths a
-//! console completes after `@` (008, rule 12b).
+//! The images and files of console input (acp-runtime, "Attachments of console
+//! input"), and the paths a console completes after `@`
+//! (sessions-terminals-and-logs, "Files route for completion").
 //!
 //! Both read the working directory of the session's agent, so they run on
 //! the daemon that runs the agent. A far session's calls are forwarded there

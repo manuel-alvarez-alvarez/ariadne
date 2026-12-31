@@ -1,8 +1,8 @@
 //! A request of mine is kept by the agent of the `pr` column of the task
-//! that opened it, until a human merges or closes it (030, 026): the detail
-//! fetch, the news handed to that agent's own session, the tools it answers
-//! through, and the cleanup once the request ended and its task is over. A
-//! request of mine gets no session of its own.
+//! that opened it, until a human merges or closes it (workflows,
+//! pull-requests): the detail fetch, the news handed to that agent's own
+//! session, the tools it answers through, and the cleanup once the request
+//! ended and its task is over. A request of mine gets no session of its own.
 use std::path::PathBuf;
 
 use axum::body::Body;
@@ -70,9 +70,9 @@ fn script(state: &str, comments: &[Value], check_runs: Value) -> Value {
 }
 
 /// `check_runs`' own REST conclusions, lowercase, read as GitHub's own
-/// combined enum, uppercase (026): what `script_of`'s own check-states
-/// answer must repeat for `checks` to move the way a detail read of the
-/// same check runs also does. `None` of an empty list: no rollup at all.
+/// combined enum, uppercase (pull-requests): what `script_of`'s own
+/// check-states answer must repeat for `checks` to move the way a detail read
+/// of the same check runs also does. `None` of an empty list: no rollup at all.
 fn combined_state(check_runs: &Value) -> Option<&'static str> {
     let runs = check_runs.as_array().cloned().unwrap_or_default();
     if runs.is_empty() {
@@ -613,9 +613,9 @@ async fn a_pending_reviews_comments_give_no_live_view_comment_and_no_news() {
 /// The `pr` agent replies through the forge's reply command, stored as my
 /// comment in the thread, which answers it; the agent resolves no thread.
 /// Its `ready: true` is stored but raises nothing of its own on the
-/// session (029): the `pull_request` attention producer reads the forge's
-/// own evidence against the claim instead. Any other session is refused,
-/// and so is a call that comes from no session.
+/// session (reviewing-a-request): the `pull_request` attention producer reads
+/// the forge's own evidence against the claim instead. Any other session is
+/// refused, and so is a call that comes from no session.
 ///
 #[tokio::test]
 async fn the_pr_agent_replies_and_reports_and_no_other_session_may() {
@@ -736,7 +736,7 @@ fn router_with_own_scheduler(
 
 /// A keeping agent's reply refreshes the request off the forge before the
 /// scheduler hears of it, so a push the poll has not read yet is never judged
-/// on the stale head (029 rule 8a).
+/// on the stale head (reviewing-a-request, "Wakes after a reply read").
 #[tokio::test]
 async fn a_keepers_reply_reads_the_request_again_before_it_wakes_the_scheduler() {
     let comments = [review_comment(101, "alice", None, "2026-10-02T00:00:00Z")];
@@ -777,7 +777,8 @@ async fn a_keepers_reply_reads_the_request_again_before_it_wakes_the_scheduler()
 
 /// A reply whose refresh fails still posts: it answers 201 and wakes the
 /// forge poll, which reads the request on its own, but it never wakes the
-/// scheduler on the stale head (029 rule 8a).
+/// scheduler on the stale head (reviewing-a-request, "Reply with a failed
+/// read").
 #[tokio::test]
 async fn a_keepers_reply_whose_read_fails_wakes_the_poll_and_not_the_scheduler() {
     let comments = [review_comment(101, "alice", None, "2026-10-02T00:00:00Z")];
@@ -824,13 +825,13 @@ async fn a_keepers_reply_whose_read_fails_wakes_the_poll_and_not_the_scheduler()
     .await;
 }
 
-/// The task's `pr` agent escalates a disputed thread with one call (026):
-/// the comment's mark takes the time and the reason, and the forge sees no
-/// call at all. A comment the request does not hold is 404. A reviewer
-/// session of the same request may escalate only its own comment (see
-/// `the_review_session_escalates_only_a_comment_the_review_posted`); here
-/// it escalates another side's and is refused, as are any other session and
-/// a call from no session.
+/// The task's `pr` agent escalates a disputed thread with one call
+/// (pull-requests): the comment's mark takes the time and the reason, and the
+/// forge sees no call at all. A comment the request does not hold is 404. A
+/// reviewer session of the same request may escalate only its own comment (see
+/// `the_review_session_escalates_only_a_comment_the_review_posted`); here it
+/// escalates another side's and is refused, as are any other session and a call
+/// from no session.
 #[tokio::test]
 async fn the_pr_agent_escalates_a_thread_without_a_forge_call_and_no_other_session_may() {
     let comments = [review_comment(101, "alice", None, "2026-10-02T00:00:00Z")];
@@ -909,11 +910,11 @@ async fn the_pr_agent_escalates_a_thread_without_a_forge_call_and_no_other_sessi
     assert_eq!(stub.invocations().len(), before, "a refusal calls no forge");
 }
 
-/// The request's review session escalates a thread it opened (029): a
-/// `from_review` comment of the integration login. Any other comment is
-/// 403 for it: another side's comment, a comment of the login the review
-/// did not post, and a review's comment under another login. The call posts
-/// nothing on the forge.
+/// The request's review session escalates a thread it opened
+/// (reviewing-a-request): a `from_review` comment of the integration login. Any
+/// other comment is 403 for it: another side's comment, a comment of the login
+/// the review did not post, and a review's comment under another login. The
+/// call posts nothing on the forge.
 #[tokio::test]
 async fn the_review_session_escalates_only_a_comment_the_review_posted() {
     let comments = [
@@ -1028,7 +1029,8 @@ async fn open_pull_request_strips_a_trailing_trailer_from_the_body() {
     assert_eq!(sent, "Fixes widgets.");
 }
 
-/// Every task request opens as a draft (026 rule 23).
+/// Every task request opens as a draft (pull-requests, "Draft request of a
+/// task").
 #[tokio::test]
 async fn open_pull_request_always_opens_a_draft() {
     let ReadyToOpen {
@@ -1550,7 +1552,7 @@ fn script_for_head_with(head: &str, failing: &[&str]) -> Value {
 /// marks the comment evidence `evidence_ok: false`; the next fetch that
 /// actually succeeds again, still on that same head, marks it `true` once
 /// more. Neither move is visible to a head comparison alone, since the
-/// head itself never moves (031).
+/// head itself never moves (needs-attention).
 #[tokio::test]
 async fn evidence_ok_tracks_a_real_fetchs_own_success_and_failure_at_the_same_head() {
     let head = "a".repeat(40);
@@ -1789,9 +1791,9 @@ async fn a_merge_ends_the_task_on_its_own_merge_commit_once_the_local_base_holds
 }
 
 /// An Ariadne review of a request a task's `pr` agent keeps posts under the
-/// user's login, yet its findings are the agent's to answer (029): each is
-/// told to the agent once, named as the review's, and waits on it; the
-/// agent's reply answers it.
+/// user's login, yet its findings are the agent's to answer
+/// (reviewing-a-request): each is told to the agent once, named as the
+/// review's, and waits on it; the agent's reply answers it.
 #[tokio::test]
 async fn an_ariadne_review_of_a_kept_request_reaches_its_pr_agent() {
     let Kept {
@@ -2053,9 +2055,9 @@ async fn an_ariadne_review_of_a_kept_request_reaches_its_pr_agent() {
 }
 
 /// A task over while the last read of its request still says open asks the
-/// forge again before Ariadne lets go of it (026 rule 23). A read that
-/// fails proves nothing: the row stays. Once the forge says it merged, its
-/// work is taken down and the row goes.
+/// forge again before Ariadne lets go of it (pull-requests, "Reads of a kept
+/// request with no task"). A read that fails proves nothing: the row stays.
+/// Once the forge says it merged, its work is taken down and the row goes.
 #[tokio::test]
 async fn a_failed_read_of_an_ended_tasks_request_keeps_its_row() {
     use ariadne_core::Actor;
@@ -2226,7 +2228,7 @@ async fn the_detail_fetch_reads_every_page_of_threads_and_check_runs() {
     assert_eq!(bob["thread_id"], "T2");
     assert_eq!(bob["resolved"], true);
     for call in stub.invocations() {
-        // The combined check state's own `graphql` call (026) never
+        // The combined check state's own `graphql` call (pull-requests) never
         // paginates: one aliased read answers every number at once, unlike
         // the review threads read it shares the program and the subcommand
         // with.

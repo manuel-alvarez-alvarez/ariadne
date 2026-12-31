@@ -1,4 +1,4 @@
-//! A task that moves to another host (037): the swap of its record, the
+//! A task that moves to another host (hosts): the swap of its record, the
 //! copies the source no longer owns, and how it starts on its new host.
 //!
 //! A move of a source reference runs in three writes. [`Store::begin_source_move`]
@@ -18,7 +18,7 @@ use crate::{
     Change, GoalStep, NewTaskAgent, Result, SourceTaskReference, Store, StoreError, Task, now,
 };
 
-/// How a task that moved here starts (037).
+/// How a task that moved here starts (hosts).
 #[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
 pub struct TaskMove {
     pub task_id: String,
@@ -30,7 +30,7 @@ pub struct TaskMove {
     pub fresh_branch: i64,
 }
 
-/// A copy of a task that the source no longer owns (037): the copy a move
+/// A copy of a task that the source no longer owns (hosts): the copy a move
 /// left on its old worker, or the draft of a move that did not finish.
 #[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
 pub struct RevokedTaskCopy {
@@ -258,9 +258,10 @@ impl Store {
     }
 
     /// End the moves that a daemon stop ended. The draft of a local move, or of
-    /// an approval of a plan (046), is given up: neither one ever finishes. A move of a source reference
-    /// keeps its mark and its draft, and waits for the follower of its old
-    /// host, which finishes or ends it by its plan.
+    /// an approval of a plan (plan-documents), is given up: neither one ever
+    /// finishes. A move of a source reference keeps its mark and its draft, and
+    /// waits for the follower of its old host, which finishes or ends it by its
+    /// plan.
     pub async fn end_unfinished_moves(&self) -> Result<()> {
         let mut tx = self.w().begin().await?;
         sqlx::query("UPDATE source_task_references SET move_waits = 1 WHERE moving IS NOT NULL")
@@ -380,10 +381,10 @@ impl Store {
         }
     }
 
-    /// Record the draft that a move or an approval of a plan (046) sends,
-    /// before it sends it. It is not cancelled while that runs: the write that
-    /// takes the draft forgets it, and one that does not finish gives it up
-    /// with [`Self::abandon_move_draft`].
+    /// Record the draft that a move or an approval of a plan (plan-documents)
+    /// sends, before it sends it. It is not cancelled while that runs: the
+    /// write that takes the draft forgets it, and one that does not finish
+    /// gives it up with [`Self::abandon_move_draft`].
     pub async fn record_move_draft(&self, copy: &RevokedTaskCopy) -> Result<()> {
         sqlx::query("INSERT INTO revoked_task_copies (task_id, host, worker_id, move_id, created_at, deciding) VALUES (?, ?, ?, ?, ?, 1) ON CONFLICT DO UPDATE SET deciding = 1")
             .bind(&copy.task_id).bind(&copy.host).bind(&copy.worker_id).bind(&copy.move_id)

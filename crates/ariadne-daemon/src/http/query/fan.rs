@@ -1,4 +1,4 @@
-//! The query routes under `/v1/hosts/{host}/...` (037): the same Prometheus
+//! The query routes under `/v1/hosts/{host}/...` (hosts): the same Prometheus
 //! and Loki routes, answered by one configured host, by this daemon (`local`),
 //! or by every ready host at once (`all`).
 //!
@@ -503,7 +503,8 @@ impl Relay {
 
 /// Put the host on a label set. An attribute that is already called `host`
 /// moves to `exported_host`, and another `exported_` is added while that key
-/// is taken, as `service` does (034, rule 8).
+/// is taken, as `service` does (telemetry-query-apis, "Attributes named service
+/// or job").
 fn label(labels: &mut Value, host: &str) {
     if let Some(map) = labels.as_object_mut() {
         if let Some(old) = map.remove("host") {

@@ -1,6 +1,6 @@
 //! The rebuild of `agent_sessions` for the explainer seat keeps the rows,
-//! what references them, and the table's indexes and triggers (044). Each kept
-//! explanation then takes the model and the effort of its session.
+//! what references them, and the table's indexes and triggers (explanations).
+//! Each kept explanation then takes the model and the effort of its session.
 use ariadne_store::Store;
 
 /// Every index and trigger the schema holds on `agent_sessions`, or that

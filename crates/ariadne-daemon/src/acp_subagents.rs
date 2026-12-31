@@ -1,5 +1,5 @@
 //! Subagents: the child sessions an agent announces on its own session, and
-//! then runs under their own session ids on the same connection (021).
+//! then runs under their own session ids on the same connection (acp-runtime).
 //!
 //! Three shapes announce one. The draft protocol's `subagent_update` names
 //! the child by `sessionId` and patches what it names. codex-acp and
@@ -116,7 +116,7 @@ impl Subagents {
 }
 
 /// Whether a child may be cancelled now, and why not where it may not
-/// (021): the route's `409` names one of these.
+/// (acp-runtime): the route's `409` names one of these.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CancelEligibility {
     /// No child of this id was ever announced.

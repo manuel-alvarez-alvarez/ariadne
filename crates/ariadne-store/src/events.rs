@@ -117,7 +117,7 @@ pub struct EventFilter {
 }
 
 /// An event without its payload: what a trajectory read walks a whole turn
-/// by (040), reading no payload.
+/// by (trajectory), reading no payload.
 #[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
 pub struct EventHead {
     pub id: String,

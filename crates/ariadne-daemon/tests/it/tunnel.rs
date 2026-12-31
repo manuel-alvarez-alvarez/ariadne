@@ -1,4 +1,4 @@
-//! The webhook tunnel against a stand-in smee.io server (027).
+//! The webhook tunnel against a stand-in smee.io server (webhooks-and-tunnel).
 //!
 //! The stand-in is a python3 program, as the stub agent is. It streams each
 //! channel as server-sent events: `ready`, a `ping` every 50 ms, and each
@@ -300,10 +300,10 @@ async fn daemon(home: &Path, stub: &StubForgeCli, timeouts: Timeouts) -> (Harnes
             .await
             .unwrap();
     h.state.tunnel.start(&listener);
-    // A fresh database starts the switch off (027 rule 11); this file is
-    // about the tunnel itself, so every test starts the way a user who
-    // wants one would, by turning it on, and a test proving the off default
-    // flips it back itself.
+    // A fresh database starts the switch off (webhooks-and-tunnel, "Tunnel off
+    // on a fresh installation"); this file is about the tunnel itself, so every
+    // test starts the way a user who wants one would, by turning it on, and a
+    // test proving the off default flips it back itself.
     let _: ForgeTunnelDto = h
         .json(
             put_json("/v1/forge/tunnel", json!({"enabled": true})),
@@ -432,8 +432,8 @@ async fn timer_fetch(stub: &StubForgeCli, gates: &Gates) {
 ///
 /// A fetch stands at the shut lists gate from before the hook can go live,
 /// under way on its one list of open requests. The catch-up wake therefore
-/// finds it running, and coalesces into exactly one fetch after it (026).
-/// Answers the fetches so far.
+/// finds it running, and coalesces into exactly one fetch after it
+/// (pull-requests). Answers the fetches so far.
 async fn live_at(h: &Harness, stub: &StubForgeCli, gates: &Gates, id: &str, url: &str) -> usize {
     let hook = hook(url, id);
     eventually(TIMEOUT, "the hook to go live at the tunnel", async || {
@@ -1098,7 +1098,8 @@ async fn shutdown_closes_the_tunnel_and_the_listener_and_ends_an_open_event_stre
         .await
         .unwrap();
     assert_eq!(created.status(), StatusCode::CREATED);
-    // A fresh database starts the switch off (027 rule 11).
+    // A fresh database starts the switch off (webhooks-and-tunnel, "Tunnel off
+    // on a fresh installation").
     let switched = client
         .put(format!("{api}/v1/forge/tunnel"))
         .header("Content-Type", "application/json")
@@ -1126,7 +1127,8 @@ async fn shutdown_closes_the_tunnel_and_the_listener_and_ends_an_open_event_stre
     assert!(tokio::net::TcpStream::connect(&listen).await.is_ok());
 
     // An open event stream ends with the shutdown, so it cannot hold the
-    // HTTP drain: the daemon stops while its client still listens (016).
+    // HTTP drain: the daemon stops while its client still listens
+    // (install-service-and-release).
     let mut stream = client
         .get(format!("{api}/v1/events/stream"))
         .send()
@@ -1257,10 +1259,10 @@ async fn a_proxy_in_the_environment_never_carries_the_post_to_the_listener() {
     .await;
 }
 
-/// A local daemon switches its tunnel on and the host follows (037, rules 123
-/// and 125). The host opens its own channel and registers its own hook with
-/// its own secret. What leaves the local daemon is the switch alone: no
-/// channel name and no hook secret.
+/// A local daemon switches its tunnel on and the host follows (hosts, "Own
+/// tunnel of a host", "Own hook of a host"). The host opens its own channel and
+/// registers its own hook with its own secret. What leaves the local daemon is
+/// the switch alone: no channel name and no hook secret.
 #[tokio::test]
 async fn a_host_with_the_tunnel_on_opens_its_own_channel_and_registers_its_own_hook() {
     use std::sync::{Arc, Mutex};

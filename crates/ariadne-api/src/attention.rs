@@ -19,7 +19,7 @@ use utoipa::ToSchema;
 /// What kind of blocker an item is, in the one vocabulary every producer
 /// shares. `Unknown` is for a blocker a producer raises without reliable
 /// evidence of which of the other four it is — it is never grouped with
-/// another item, unknown or not (009, "Unknown causes remain separate").
+/// another item, unknown or not (needs-attention, "Unknown items stay apart").
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum AttentionCause {
@@ -113,9 +113,8 @@ pub struct AttentionItemDto {
     /// When this blocker was first observed, RFC 3339.
     pub since: String,
     /// Every entity this blocker's affected work names. A grouped item
-    /// (009, "A shared access or resource failure produces one grouped
-    /// item") lists every one of them here rather than splitting into an
-    /// item per entity.
+    /// (needs-attention, "Grouping on a reliable cause") lists every one of
+    /// them here rather than splitting into an item per entity.
     pub affected: Vec<AttentionSubjectDto>,
     pub target: AttentionTarget,
 }

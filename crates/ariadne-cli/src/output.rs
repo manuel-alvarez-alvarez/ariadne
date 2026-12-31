@@ -100,7 +100,8 @@ fn fitted_width(
 
 tokio::task_local! {
     /// The stdout of a read that `--host all` runs for one host, held until
-    /// every host has answered (spec 014, rule 46b).
+    /// every host has answered (command-line-interface, "Blocks of a read that
+    /// every host answers").
     static HELD: std::cell::RefCell<String>;
 }
 

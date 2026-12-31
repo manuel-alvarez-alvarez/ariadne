@@ -1,5 +1,6 @@
 //! The automatic retries of a task that the daemon failed for a rate limit or
-//! a quiet agent (009 rule 50).
+//! a quiet agent (scheduler-attention-and-watchdogs, "Retry kept in the
+//! store").
 //!
 //! Each change here is one transaction with the task's own move, so no
 //! reader sees a failed task that has no retry yet, or a retry that was

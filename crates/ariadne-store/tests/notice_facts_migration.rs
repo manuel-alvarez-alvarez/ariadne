@@ -1,5 +1,6 @@
-//! The upgrade fills the severity of the notices stored before it (040,
-//! rule 6), and leaves the facts of every other event as they were.
+//! The upgrade fills the severity of the notices stored before it (trajectory,
+//! "Fill again for a later fact"), and leaves the facts of every other event as
+//! they were.
 use ariadne_store::Store;
 
 #[tokio::test]

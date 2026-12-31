@@ -425,7 +425,8 @@ pub(crate) enum Command {
         #[command(subcommand)]
         command: RepoCommand,
     },
-    /// Show and switch the webhook tunnel of the forge integrations (027)
+    /// Show and switch the webhook tunnel of the forge integrations
+    /// (webhooks-and-tunnel)
     Forge {
         #[command(subcommand)]
         command: crate::commands::forge::ForgeCommand,
@@ -435,7 +436,8 @@ pub(crate) enum Command {
         #[command(subcommand)]
         command: IssueCommand,
     },
-    /// Manage the AI permission model behind the `ai` permission mode (022)
+    /// Manage the AI permission model behind the `ai` permission mode
+    /// (the-ai-permission-mode)
     ///
     /// The model answers an ACP agent's permission requests on its own, for every
     /// repository set to `ai`. It is a decision model of an AI gateway (`ariadne
@@ -958,8 +960,9 @@ fn host_color() -> clap::builder::PossibleValuesParser {
     clap::builder::PossibleValuesParser::new(HOST_COLORS)
 }
 
-/// A host name has only letters, digits, `-` and `_` (spec 037, rule 3), so
-/// a path, a URL or a `host:port` is an address that `--endpoint` takes.
+/// A host name has only letters, digits, `-` and `_` (hosts, "Characters of a
+/// host name"), so a path, a URL or a `host:port` is an address that
+/// `--endpoint` takes.
 fn host_name(value: &str) -> Result<String, String> {
     if value.starts_with('~') || value.contains(['/', ':', '.', '@']) {
         Err(format!(

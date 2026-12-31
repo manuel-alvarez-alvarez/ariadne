@@ -1,5 +1,5 @@
 //! A poll worker backs off, pauses, and folds wakes at the forge boundary
-//! (026 rule 6).
+//! (pull-requests, "Pause after a rate limit").
 use crate::common::forge::stub_forge_cli;
 use crate::common::{
     QUIET, RUNS_OUT, TIMEOUT, assert_quiet, eventually, harness, next_event, store_copy, with_forge,
@@ -389,7 +389,7 @@ flaky_test! {
 }
 
 /// Each fetch of a repository's requests is timed by its repository and its
-/// outcome (035): a failure, then the wake's success.
+/// outcome (metrics): a failure, then the wake's success.
 #[tokio::test]
 async fn each_fetch_is_timed_by_its_repository_and_outcome() {
     let stub = stub_forge_cli(json!([

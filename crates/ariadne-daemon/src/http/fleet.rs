@@ -1,4 +1,5 @@
-//! The fleet states that source daemons push to this host (041, part C).
+//! The fleet states that source daemons push to this host (daemon-link, part
+//! C).
 use super::AppState;
 use super::error::{ApiError, ApiResult, Json};
 use ariadne_api::fleet::{FleetStateDto, FleetStatesResponse, ReceivedFleetStateDto};

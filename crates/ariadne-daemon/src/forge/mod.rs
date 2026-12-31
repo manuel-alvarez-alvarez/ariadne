@@ -1,4 +1,5 @@
-//! The forge a repository's remote is on, and the CLI that speaks to it (025).
+//! The forge a repository's remote is on, and the CLI that speaks to it
+//! (forge-integration).
 //!
 //! Ariadne talks to a forge only through its own CLI, `gh` for GitHub, run as
 //! a child process: the user signs in once, with the tool they already have,
@@ -96,9 +97,9 @@ impl Remote {
     /// scheme, host, user and port, whichever `url` names, so a fork is
     /// reached the way the configured remote reaches its own repository
     /// rather than the HTTPS URL the forge always reports for a head
-    /// (032) — the credentials a private fork needs are the ones already
-    /// set up for the base, not a plain clone URL nobody signed in on.
-    /// None for a `url` [`Self::parse`] itself would refuse.
+    /// (babysitting-a-request-by-hand) — the credentials a private fork needs
+    /// are the ones already set up for the base, not a plain clone URL nobody
+    /// signed in on. None for a `url` [`Self::parse`] itself would refuse.
     pub fn rewrite(url: &str, target: &Remote) -> Option<String> {
         let url = url.trim();
         match url.split_once("://") {
@@ -406,11 +407,12 @@ impl ForgeClient {
         }
     }
 
-    /// Everything a request holds beyond the list fetch's fields (026),
-    /// bounded by `within` ([`crate::timeouts::Timeouts::forge_details`]).
-    /// `login` is read only for the viewer's own unsubmitted drafts (031):
-    /// GitHub's own pending review, among the reviews this same call
-    /// already reads, is told apart from everyone else's by it.
+    /// Everything a request holds beyond the list fetch's fields
+    /// (pull-requests), bounded by `within`
+    /// ([`crate::timeouts::Timeouts::forge_details`]). `login` is read only for
+    /// the viewer's own unsubmitted drafts (needs-attention): GitHub's own
+    /// pending review, among the reviews this same call already reads, is told
+    /// apart from everyone else's by it.
     pub async fn details(
         &self,
         repository: &str,
@@ -448,7 +450,8 @@ impl ForgeClient {
     }
 
     /// Resolve the thread one stored comment of request `number` is in: a
-    /// thread a reviewer session opened, once a push fixed it (029).
+    /// thread a reviewer session opened, once a push fixed it
+    /// (reviewing-a-request).
     pub async fn resolve(
         &self,
         repository: &str,
@@ -461,8 +464,8 @@ impl ForgeClient {
     }
 
     /// Post one review of request `number` in the name of `login`, and
-    /// answer what it posted, as comments of that login (029). The review
-    /// asks for changes or comments; no call here approves.
+    /// answer what it posted, as comments of that login (reviewing-a-request).
+    /// The review asks for changes or comments; no call here approves.
     pub async fn submit_review(
         &self,
         repository: &str,
@@ -476,8 +479,9 @@ impl ForgeClient {
     }
 
     /// Whether request `number`, which no list holds now, still asks for
-    /// the review of `login` (029). GitHub reads the request's timeline,
-    /// since it stops listing a request once the reviewer reviewed it.
+    /// the review of `login` (reviewing-a-request). GitHub reads the request's
+    /// timeline, since it stops listing a request once the reviewer reviewed
+    /// it.
     pub async fn review_still_requested(
         &self,
         repository: &str,

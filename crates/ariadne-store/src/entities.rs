@@ -116,7 +116,7 @@ impl Skill {
     }
 }
 
-/// One saved revision of the plan document of a goal (046).
+/// One saved revision of the plan document of a goal (plan-documents).
 #[derive(Debug, Clone)]
 pub struct PlanDocument {
     pub goal_id: String,
@@ -146,11 +146,11 @@ pub enum SkillSeat {
     /// Staffed on the agent of a workflow column.
     Task,
     /// A skill of a pull request: `pr-reviewer` is loaded by the daemon
-    /// onto the session that reviews a request (029) and staffs no task
-    /// agent but a review operation's.
+    /// onto the session that reviews a request (reviewing-a-request) and staffs
+    /// no task agent but a review operation's.
     PullRequest,
-    /// Loaded by the daemon onto each explainer session (044), staffable on
-    /// nothing.
+    /// Loaded by the daemon onto each explainer session (explanations),
+    /// staffable on nothing.
     Explainer,
 }
 
@@ -287,8 +287,8 @@ pub struct AcpRegistryIndex {
     pub fetched_at: String,
 }
 
-/// The fetches of the model prices (045). The document and its time are
-/// absent before the first good fetch.
+/// The fetches of the model prices (model-prices). The document and its time
+/// are absent before the first good fetch.
 #[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
 pub struct KeptModelPrices {
     pub attempted_at: String,
@@ -296,7 +296,7 @@ pub struct KeptModelPrices {
     pub fetched_at: Option<String>,
 }
 
-/// One registry agent that Ariadne installed (043).
+/// One registry agent that Ariadne installed (agent-install).
 #[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
 pub struct InstalledAgent {
     /// The id of the agent in the ACP registry.
@@ -325,7 +325,7 @@ impl InstalledAgent {
     }
 }
 
-/// The one forge settings row (027).
+/// The one forge settings row (webhooks-and-tunnel).
 #[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
 pub struct ForgeSettings {
     /// Whether the daemon opens a tunnel to the webhook listener.
@@ -335,7 +335,7 @@ pub struct ForgeSettings {
     pub updated_at: String,
 }
 
-/// The one AI permission settings row (022).
+/// The one AI permission settings row (the-ai-permission-mode).
 #[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
 pub struct AiPermissionSettings {
     pub enabled: bool,
@@ -343,7 +343,8 @@ pub struct AiPermissionSettings {
     pub allow_threshold: f64,
     /// Danger at or above this value is denied, 0 to 1.
     pub deny_threshold: f64,
-    /// The name of the AI gateway to ask (042). It can name one that is gone.
+    /// The name of the AI gateway to ask (ai-gateways). It can name one that is
+    /// gone.
     pub gateway: Option<String>,
     /// The id of the decision model on that gateway.
     pub model: Option<String>,
@@ -383,7 +384,7 @@ pub struct LearnedPermission {
 pub struct Repository {
     pub auto_merge: bool,
     /// The workflow a new goal runs on where its request names none
-    /// (030): a name of the catalog.
+    /// (workflows): a name of the catalog.
     pub default_workflow: String,
     pub id: String,
     /// Absolute path of the checkout.
@@ -396,14 +397,15 @@ pub struct Repository {
     /// [`PermissionMode`] spells it. Read through
     /// [`Repository::permission_mode`].
     pub permission_mode: String,
-    /// The forge its remote is on, where it has a usable one (025). Not a
-    /// column: every read of a repository through the store fills it.
+    /// The forge its remote is on, where it has a usable one
+    /// (forge-integration). Not a column: every read of a repository through
+    /// the store fills it.
     #[sqlx(skip)]
     pub forge: Option<ForgeIntegration>,
 }
 
 /// The forge a repository's remote is on, and whether Ariadne works with it
-/// (025). `host`, `owner` and `name` are lower-cased.
+/// (forge-integration). `host`, `owner` and `name` are lower-cased.
 #[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
 pub struct ForgeIntegration {
     pub repository_id: String,
@@ -470,7 +472,7 @@ impl AgentPin {
 
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct Goal {
-    /// The workflow every task of this goal runs on (030): a name of the
+    /// The workflow every task of this goal runs on (workflows): a name of the
     /// catalog, whose columns the goal snapshotted into its `goal_steps` when
     /// it was created. Read with [`crate::Store::goal_steps`].
     pub workflow: String,
@@ -531,7 +533,7 @@ pub struct Task {
     pub pr_url: Option<String>,
     pub created_at: String,
     pub updated_at: String,
-    /// The host a far task runs on (037). None for a task on this daemon.
+    /// The host a far task runs on (hosts). None for a task on this daemon.
     pub host: Option<String>,
     /// The linked goal on the host, once the far task is sent there.
     pub far_goal_id: Option<String>,
@@ -629,12 +631,12 @@ pub struct AgentSession {
     /// The session this one replaced on its seat, when a switch started it:
     /// the same seat on another pin, in a new conversation.
     pub switched_from: Option<String>,
-    /// The pull request this session watches (026), or None for a session of
-    /// a goal, a task or nothing at all. A pull request session has no goal,
-    /// no task and no staffed agent.
+    /// The pull request this session watches (pull-requests), or None for a
+    /// session of a goal, a task or nothing at all. A pull request session has
+    /// no goal, no task and no staffed agent.
     pub pull_request_id: Option<String>,
     /// The version of the installed agent that this session's process runs
-    /// (043). None for a custom agent.
+    /// (agent-install). None for a custom agent.
     pub agent_version: Option<String>,
 }
 
@@ -668,8 +670,8 @@ impl AgentSession {
     }
 }
 
-/// One explanation of a change (044): of a task's where `task_id` is set,
-/// else of a pull request's.
+/// One explanation of a change (explanations): of a task's where `task_id` is
+/// set, else of a pull request's.
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct Explanation {
     pub id: String,
@@ -736,14 +738,14 @@ pub struct TaskTransition {
     pub created_at: String,
 }
 
-/// A pull request Ariadne works on (026), as the database keeps it: the
-/// daemon's own bookkeeping of it, and nothing the forge holds. A row
-/// exists while Ariadne works on the request — the request a task opened,
-/// one that asks for the user's review, or one of the user's they asked
-/// Ariadne to review — and goes once the request merged or closed and its
-/// work was taken down. What the request
-/// says — its title, its branches, its checks, its comments — is read off
-/// the forge on every fetch and held in memory alone ([`PullRequestLive`]).
+/// A pull request Ariadne works on (pull-requests), as the database keeps it:
+/// the daemon's own bookkeeping of it, and nothing the forge holds. A row
+/// exists while Ariadne works on the request — the request a task opened, one
+/// that asks for the user's review, or one of the user's they asked Ariadne to
+/// review — and goes once the request merged or closed and its work was taken
+/// down. What the request says — its title, its branches, its checks, its
+/// comments — is read off the forge on every fetch and held in memory alone
+/// ([`PullRequestLive`]).
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct PullRequestRow {
     pub id: String,
@@ -753,7 +755,7 @@ pub struct PullRequestRow {
     /// `author` for a request of the user's, `reviewer` for another author's.
     pub role: String,
     /// The task that opened the request: the agent of its `pr` column keeps
-    /// it (030).
+    /// it (workflows).
     pub origin_task_id: Option<String>,
 
     /// The names of the failed checks the request's session was told of.
@@ -770,19 +772,21 @@ pub struct PullRequestRow {
     pub told_check_state: Option<String>,
     /// When the session was last handed news: the claim of its prompt.
     pub news_told_at: Option<String>,
-    /// The head a reviewer session last posted a review on (029).
+    /// The head a reviewer session last posted a review on
+    /// (reviewing-a-request).
     pub reviewed_sha: Option<String>,
-    /// The head the request's session was last told of (029).
+    /// The head the request's session was last told of (reviewing-a-request).
     pub told_head_sha: Option<String>,
     pub told_keeper_head_sha: Option<String>,
     /// Whether the user asked Ariadne to review a request of their own
-    /// (029): a review session runs on it while it is open.
+    /// (reviewing-a-request): a review session runs on it while it is open.
     pub review_asked: bool,
     /// The forge id of the one summary comment an Ariadne review keeps on
-    /// the request, edited on every round (029); None before its first.
+    /// the request, edited on every round (reviewing-a-request); None before
+    /// its first.
     pub summary_comment_id: Option<String>,
     /// The pin the user picked for the review they asked of a request of
-    /// their own (029); None where nobody asked.
+    /// their own (reviewing-a-request); None where nobody asked.
     pub review_model: Option<String>,
     pub review_effort: Option<String>,
     /// The skills the user picked for that review beside `pr-reviewer`, as a
@@ -807,9 +811,9 @@ pub struct PullRequestRow {
     /// Meaningless while `keeper_given_up_at` is `None`.
     pub keeper_given_up_wedged: bool,
     /// Whether the user asked Ariadne to keep a request of their own by
-    /// hand (032): a keeper session runs on it while it is open, beside the
-    /// task that would otherwise keep it — but a task-opened request never
-    /// carries this, since asking is refused on one.
+    /// hand (babysitting-a-request-by-hand): a keeper session runs on it while
+    /// it is open, beside the task that would otherwise keep it — but a
+    /// task-opened request never carries this, since asking is refused on one.
     pub babysit_asked: bool,
     /// The pin the user picked for that keeper session; None where nobody
     /// asked.
@@ -819,21 +823,22 @@ pub struct PullRequestRow {
     /// list.
     #[sqlx(rename = "babysit_skills")]
     pub babysit_skills_json: String,
-    /// How many times who wants the request was written (026): every ask
-    /// or withdrawal of a review or a keeper, and a task adopting it.
+    /// How many times who wants the request was written (pull-requests): every
+    /// ask or withdrawal of a review or a keeper, and a task adopting it.
     pub asks_revision: i64,
 }
 
 impl PullRequestRow {
-    /// The skills the user picked for keeping this request by hand (032),
-    /// beside the `pr-babysit` every keeper session loads.
+    /// The skills the user picked for keeping this request by hand
+    /// (babysitting-a-request-by-hand), beside the `pr-babysit` every keeper
+    /// session loads.
     pub fn babysit_skills(&self) -> Vec<String> {
         serde_json::from_str(&self.babysit_skills_json).unwrap_or_default()
     }
 }
 
 /// What the forge says of a request, as the last read found it: held in
-/// memory, never stored (026).
+/// memory, never stored (pull-requests).
 #[derive(Debug, Clone, Default)]
 pub struct PullRequestLive {
     pub title: String,
@@ -861,19 +866,20 @@ pub struct PullRequestLive {
     pub failed_checks: String,
     /// Whether the base branch has commits the head does not.
     pub behind_base: bool,
-    /// Whether the request asks for the user's review (029).
+    /// Whether the request asks for the user's review (reviewing-a-request).
     pub review_requested: bool,
-    /// The commit a merged request landed as (005).
+    /// The commit a merged request landed as (workflows).
     pub merge_sha: Option<String>,
     /// The threads that wait on the integration login.
     pub unanswered_comments: i64,
 }
 
-/// Who wants a request, as a pass read it (026): the task that opened it,
-/// and the review (029) or the keeper (032) the user asked of it by hand.
-/// What a pass decides to stop working on a request from, and what
-/// `Store::delete_pull_request_unless_asked_since` holds the
-/// row against: an ask that landed since is one the pass never saw.
+/// Who wants a request, as a pass read it (pull-requests): the task that opened
+/// it, and the review (reviewing-a-request) or the keeper
+/// (babysitting-a-request-by-hand) the user asked of it by hand. What a pass
+/// decides to stop working on a request from, and what
+/// `Store::delete_pull_request_unless_asked_since` holds the row against: an
+/// ask that landed since is one the pass never saw.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PullRequestAsks {
     pub origin_task_id: Option<String>,
@@ -1025,21 +1031,23 @@ impl PullRequest {
     }
 
     /// The skills the user picked for the review of a request of their own
-    /// (029), beside the `pr-reviewer` every review session loads.
+    /// (reviewing-a-request), beside the `pr-reviewer` every review session
+    /// loads.
     pub fn review_skills(&self) -> Vec<String> {
         serde_json::from_str(&self.review_skills_json).unwrap_or_default()
     }
 
     /// The skills the user picked for keeping a request of their own by
-    /// hand (032), beside the `pr-babysit` every keeper session loads.
+    /// hand (babysitting-a-request-by-hand), beside the `pr-babysit` every
+    /// keeper session loads.
     pub fn babysit_skills(&self) -> Vec<String> {
         serde_json::from_str(&self.babysit_skills_json).unwrap_or_default()
     }
 }
 
 /// What the database keeps of one comment of a request Ariadne works on
-/// (026): whether its session was told of it, and whether an Ariadne review
-/// posted it. Its text, its author and its thread are the forge's.
+/// (pull-requests): whether its session was told of it, and whether an Ariadne
+/// review posted it. Its text, its author and its thread are the forge's.
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct CommentMark {
     pub pull_request_id: String,
@@ -1047,7 +1055,7 @@ pub struct CommentMark {
     pub told_at: Option<String>,
     pub from_review: bool,
     /// When the request's keeping agent last escalated the comment's
-    /// thread to a human (026).
+    /// thread to a human (pull-requests).
     pub escalated_at: Option<String>,
     /// Why it escalated the thread, in the agent's own words.
     pub escalation_reason: Option<String>,
@@ -1056,7 +1064,7 @@ pub struct CommentMark {
     pub escalated_after: Option<String>,
 }
 
-/// The side of a change a review comment's line is on (026).
+/// The side of a change a review comment's line is on (pull-requests).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CommentSide {
     /// The file before the change.
@@ -1066,8 +1074,8 @@ pub enum CommentSide {
 }
 
 /// One comment on a pull request, as the forge holds it and the daemon's
-/// marks read beside it (026): a review comment on a line, a comment on the
-/// conversation, or the body of a review.
+/// marks read beside it (pull-requests): a review comment on a line, a comment
+/// on the conversation, or the body of a review.
 #[derive(Debug, Clone)]
 pub struct PullRequestComment {
     /// The forge's own id of the comment, which is also its id here.
@@ -1096,8 +1104,8 @@ pub struct PullRequestComment {
     pub resolved: bool,
     /// When the comment was handed to the request's session.
     pub told_at: Option<String>,
-    /// An Ariadne review session posted it (029): on a request of the
-    /// user's own it is a finding for the task's author, not the user's.
+    /// An Ariadne review session posted it (reviewing-a-request): on a request
+    /// of the user's own it is a finding for the task's author, not the user's.
     pub from_review: bool,
 }
 

@@ -1,5 +1,6 @@
 //! The question producer: one item for each question an agent asks with ACP
-//! `elicitation/create` (021) and waits on. The item goes with the question.
+//! `elicitation/create` (acp-runtime) and waits on. The item goes with the
+//! question.
 
 use ariadne_api::attention::{
     AttentionCause, AttentionItemDto, AttentionProducer, AttentionSubjectDto, AttentionSubjectKind,

@@ -39,7 +39,7 @@ pub(super) fn models_of(agents: &[AgentAssignment]) -> Vec<String> {
     agents.iter().map(|agent| agent.model.clone()).collect()
 }
 
-/// A far host that a task can run on (037): it is `ready` and it holds the
+/// A far host that a task can run on (hosts): it is `ready` and it holds the
 /// repository of the task.
 pub(super) struct FarHost {
     name: String,
@@ -114,8 +114,9 @@ impl FarHost {
                 "host {host} does not list the model {asked}; staff the task on a model of \
                  `GET /v1/models` on that host"
             ))),
-            // A model the host turned off is the user's choice alone (011
-            // rule 19): automatic staffing applies the host's switch.
+            // A model the host turned off is the user's choice alone
+            // (models-effort-and-pins, "Turned-off model left out of
+            // automation"): automatic staffing applies the host's switch.
             Some(model) if staffed && !model.enabled => Err(ApiError::bad_request(format!(
                 "host {host} has the model {asked} turned off; staff the task on a model that \
                  is on there, or turn it back on first"
@@ -125,7 +126,7 @@ impl FarHost {
     }
 }
 
-/// Refuse a far task that its host cannot run (037): what [`far_host`]
+/// Refuse a far task that its host cannot run (hosts): what [`far_host`]
 /// refuses, or a model of `wanted` that [`FarHost::model`] refuses.
 pub(super) async fn check_host(
     state: &AppState,
@@ -167,7 +168,7 @@ fn far_agents(assignments: &[AgentAssignment]) -> ApiResult<Vec<NewTaskAgent>> {
 }
 
 /// The agents of a task that names no host, pinned as the request names them
-/// (037). Refused where no host could run the task, with the reason for each
+/// (hosts). Refused where no host could run the task, with the reason for each
 /// one: a held host still could, once its hold lifts. The daemon chooses the
 /// host when the task can start.
 async fn unplaced_agents(
@@ -278,7 +279,8 @@ pub(super) async fn create(
     }
 
     let goal = state.store.get_goal(&goal_id).await?;
-    // The approval of the plan document creates the tasks of a plan (046).
+    // The approval of the plan document creates the tasks of a plan
+    // (plan-documents).
     if goal.status() == GoalStatus::Planning {
         return Err(ApiError::conflict(
             "the goal is in planning and takes no task; write the task in its plan document, \
@@ -291,7 +293,7 @@ pub(super) async fn create(
             "origin_task_id names the task of a linked goal; this goal is not linked",
         ));
     }
-    // A far task of a linked goal would lose its replay key (037).
+    // A far task of a linked goal would lose its replay key (hosts).
     if req.origin_task_id.is_some()
         && req
             .host
@@ -313,7 +315,7 @@ pub(super) async fn create(
     };
     let (task, created) = match &origin {
         // The task the goal holds for the origin task answers a repeated
-        // create, so a lost answer makes no second task (037).
+        // create, so a lost answer makes no second task (hosts).
         Some(origin) => state.store.create_linked_task(new, origin).await?,
         None if unplaced => (state.store.create_unplaced_task(new).await?, true),
         None => (state.store.create_task(new).await?, true),
@@ -370,7 +372,7 @@ pub(super) async fn prepare(
     };
 
     // The task that runs the far task of another daemon stays here: only this
-    // daemon holds its replay key (037).
+    // daemon holds its replay key (hosts).
     let unplaced = req.host.is_none() && req.origin_task_id.is_none();
     let host = match req.host.as_deref() {
         // `local` names the goal's own daemon.
@@ -750,7 +752,8 @@ async fn far_transition(state: &AppState, task: &Task, action: &str) -> ApiResul
         .await
         .map_err(|error| far_error(host, error))?;
     // An answer older than a snapshot the far task worker wrote meanwhile
-    // writes nothing, and the wait goes with the snapshot (041, rule 10).
+    // writes nothing, and the wait goes with the snapshot (daemon-link, "Older
+    // snapshot after the batched read").
     state
         .store
         .mirror_far_task(
@@ -888,7 +891,8 @@ pub(super) async fn cancel(
     }
     // The task of a pull request operation is stopped as its own control
     // stops it: the ask on the request goes before the task, or the next
-    // pass would start a session for an ask nobody owns (029, 032).
+    // pass would start a session for an ask nobody owns (reviewing-a-request,
+    // babysitting-a-request-by-hand).
     if let Some(link) = state.store.task_pull_request(&id).await?
         && let Some(operation) = link.operation()
     {

@@ -1,5 +1,5 @@
 //! Posts between the source orchestrator and the agent of a worker-protocol
-//! task on another host (039).
+//! task on another host (posts-to-a-session).
 
 use super::*;
 
@@ -265,7 +265,8 @@ async fn the_source_tells_a_worker_agent_that_its_post_was_dropped() {
     );
 
     // A `resync` frame makes the source open its link stream again from its
-    // cursor (041, rule 7). It makes no notice for a post it dropped before.
+    // cursor (daemon-link, "Cursor of the source"). It makes no notice for a
+    // post it dropped before.
     let opened = s.p.front.count("stream");
     s.p.front.resync();
     eventually(

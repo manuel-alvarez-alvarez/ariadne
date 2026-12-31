@@ -62,10 +62,11 @@ pub enum SchedEvent {
         launch_id: String,
     },
     /// A pull request of the ledger changed: a fetch read it, a session
-    /// reported on it, or it was closed with its integration (026).
+    /// reported on it, or it was closed with its integration (pull-requests).
     PullRequestChanged(String),
     /// An agent ended a turn, or its process went: its place among the
-    /// agents at work can be free (009, rule 54).
+    /// agents at work can be free (scheduler-attention-and-watchdogs, "Agents
+    /// at work").
     AgentStopped,
     /// Test support: wait this long between two starts from now on.
     StartSettleForTest(Duration),
@@ -207,7 +208,8 @@ pub(crate) struct Scheduler {
     goal_done_repeat: Duration,
     /// Exhausted switches the task's orchestrator has not received yet.
     exhausted_notices: HashMap<String, ExhaustedNotice>,
-    /// The wait before each automatic retry of a task (009 rule 50).
+    /// The wait before each automatic retry of a task
+    /// (scheduler-attention-and-watchdogs, "Times of the automatic retries").
     auto_retry_delays: [Duration; 3],
     pull_request_cleanup_retry: HashMap<String, std::time::Instant>,
     /// Next permitted periodic forge read of an open kept request.
@@ -217,7 +219,7 @@ pub(crate) struct Scheduler {
     /// The skills a request's live keeper session last ran with, by pull
     /// request id: in memory, since nothing but a later ask ever moves
     /// them, and a session already running them needs no backfill but the
-    /// first pass that sees it (032).
+    /// first pass that sees it (babysitting-a-request-by-hand).
     keeper_skills_applied: HashMap<String, Vec<String>>,
     /// The work that waits for a start on this host, and in which order.
     starts: Starts,
@@ -305,7 +307,7 @@ pub fn start(
                     scheduler.start_due().await;
                 }
                 _ = window_end(wakes.next_window_end()) => scheduler.settle_due(&mut wakes).await,
-                // The host's hold started or lifted (037): what it holds
+                // The host's hold started or lifted (hosts): what it holds
                 // says why at once, and what it held starts at once.
                 Ok(()) = held.changed() => scheduler.reconcile_all().await,
                 // What the pacing holds back can start: the interval ended,
@@ -406,8 +408,8 @@ enum Target<'a> {
 }
 
 impl Scheduler {
-    /// Hand `text` to a session's agent as a `session/prompt` (021): sent at
-    /// once when the agent is between turns, and queued in order behind
+    /// Hand `text` to a session's agent as a `session/prompt` (acp-runtime):
+    /// sent at once when the agent is between turns, and queued in order behind
     /// whichever one runs. Answers whether the runtime took it.
     ///
     /// One it refused — no agent runs for the session — gives a nudge spent
@@ -427,10 +429,10 @@ impl Scheduler {
         self.handed(session, handed)
     }
 
-    /// [`Self::hand_prompt`] for a goal's own attention briefing (031),
-    /// tagged with the failed tasks it names so the turn that answers it
-    /// can confirm exactly those once it ends, through the ACP driver —
-    /// never from an ambient session status.
+    /// [`Self::hand_prompt`] for a goal's own attention briefing
+    /// (needs-attention), tagged with the failed tasks it names so the turn
+    /// that answers it can confirm exactly those once it ends, through the ACP
+    /// driver — never from an ambient session status.
     fn hand_goal_attention(
         &mut self,
         session: &AgentSession,
@@ -547,7 +549,8 @@ impl Scheduler {
     /// Run every periodic pass, using `now` for pull-request retry waits.
     ///
     /// The goals go first. Then every task and request goes in the order of
-    /// its rank, so the work that waited first starts first (009, rule 55).
+    /// its rank, so the work that waited first starts first
+    /// (scheduler-attention-and-watchdogs, "Order of waiting work").
     async fn reconcile_all_at(&mut self, now: Instant) {
         self.starts.begin_pass();
         // The sweep is the one place that sees every session, so its count
@@ -657,8 +660,8 @@ impl Scheduler {
         if self.launcher.acp.is_user_resumed(&session.id) {
             return;
         }
-        // An explainer is no agent of its task's or its request's (044):
-        // its end is all there is to act on.
+        // An explainer is no agent of its task's or its request's
+        // (explanations): its end is all there is to act on.
         if session.seat() == Some(Seat::Explainer) {
             self.settle_explainer(&session).await;
             return;
@@ -666,7 +669,8 @@ impl Scheduler {
         self.auto_switch_exhausted(&session).await;
         match (&session.task_id, &session.goal_id, &session.pull_request_id) {
             // A request's own session is the request's to reconcile, even
-            // where an operation's goal and task stand behind it (029).
+            // where an operation's goal and task stand behind it
+            // (reviewing-a-request).
             (_, _, Some(pull_request)) => self.reconcile_pull_request(pull_request).await,
             (Some(task), _, None) => self.reconcile(Target::Task(task)).await,
             (None, Some(goal_id), None) => self.reconcile(Target::Goal(goal_id)).await,

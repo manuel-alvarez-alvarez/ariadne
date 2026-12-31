@@ -1,4 +1,5 @@
-//! The read-only fleet state that a source pushes to each host (041, part C).
+//! The read-only fleet state that a source pushes to each host (daemon-link,
+//! part C).
 //!
 //! Two harness daemons: the host, served on a loopback TCP port behind a
 //! wire that records and can refuse what the source sends, and the source,

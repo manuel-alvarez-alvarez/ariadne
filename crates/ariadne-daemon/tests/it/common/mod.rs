@@ -116,7 +116,7 @@ pub(crate) struct Harness {
     /// machine out of them.
     pub(crate) db: sqlx::SqlitePool,
     /// The same instance the harness's own launcher drives its ACP runtime
-    /// with (024), for a test about its shutdown.
+    /// with (advisory-failure-diagnosis), for a test about its shutdown.
     pub failure_diagnosis: ariadne_daemon::failure_diagnosis::FailureDiagnosis,
     /// Runs beside the scheduler, and stops with this harness.
     _placer: Option<http::placer::Placer>,
@@ -417,21 +417,21 @@ impl HarnessBuilder {
     }
 
     /// Run `stub` as `gh` rather than whatever the machine running the
-    /// tests has (025).
+    /// tests has (forge-integration).
     pub(crate) fn forge_cli(mut self, stub: &forge::StubForgeCli) -> Self {
         self.gh_bin = Some(stub.gh.clone());
         self
     }
 
     /// Run `stub` as `ssh` rather than whatever the machine running the
-    /// tests has (037).
+    /// tests has (hosts).
     pub(crate) fn ssh(mut self, stub: &ssh::StubSsh) -> Self {
         self.ssh_bin = Some(stub.ssh.clone());
         self
     }
 
     /// Sample the machine at each `host_check`, as the daemon does, against
-    /// the `[host_limits]` section `limits` (037). A harness of its own
+    /// the `[host_limits]` section `limits` (hosts). A harness of its own
     /// [`Self::home`] writes that section itself. Off by default: every
     /// sample publishes `host_updated`, and the machine running the tests
     /// can be over the default limits.
@@ -441,7 +441,8 @@ impl HarnessBuilder {
     }
 
     /// Record `build` as how the daemon was built, in place of what Cargo
-    /// recorded for the test binary (037, rule 46).
+    /// recorded for the test binary (hosts, "Daemon source of a release
+    /// daemon").
     pub(crate) fn daemon_build(mut self, build: ariadne_daemon::build::Build) -> Self {
         self.daemon_build = Some(build);
         self
@@ -515,9 +516,10 @@ impl HarnessBuilder {
         }
         let mut config = Config::load(Some(home)).unwrap();
         config.native_home = dir.path().join("native-home");
-        // A host clones with this home (037, rule 119). No clone reaches a
-        // real forge: a GitHub URL reads as a bare repository under `forge/`
-        // of the harness, which `Harness::forge_origin` makes.
+        // A host clones with this home (hosts, "Clone of a missing
+        // repository"). No clone reaches a real forge: a GitHub URL reads as a
+        // bare repository under `forge/` of the harness, which
+        // `Harness::forge_origin` makes.
         std::fs::create_dir_all(&config.native_home).unwrap();
         std::fs::write(
             config.native_home.join(".gitconfig"),
@@ -1495,7 +1497,7 @@ pub(crate) fn agent_on(agents: Vec<TaskAgent>, step: &str) -> Option<TaskAgent> 
 /// call `gh` through — independent of the real git remote, since the CLI is
 /// stubbed and only the push and `ls-remote` the daemon runs need to be real.
 /// The integration is on: the `pr` column keeps the request it opens, and the
-/// integration is what reads it for the agent (030).
+/// integration is what reads it for the agent (workflows).
 pub(crate) async fn with_forge(h: &Harness, repo: &Repository) {
     with_forge_enabled(h, repo, true).await
 }
@@ -1738,7 +1740,7 @@ impl Harness {
     }
 
     /// The goal takes a task from `POST /v1/goals/{id}/tasks`: it is active,
-    /// as the approval of its plan leaves it (046).
+    /// as the approval of its plan leaves it (plan-documents).
     pub(crate) async fn takes_tasks(&self, goal: &str) {
         let goal = self.store.get_goal(goal).await.unwrap();
         if goal.status() == GoalStatus::Planning {
@@ -2442,7 +2444,7 @@ impl Harness {
         .unwrap();
     }
 
-    /// A mirror of a far task in `goal_id`, as the source keeps it (037): its
+    /// A mirror of a far task in `goal_id`, as the source keeps it (hosts): its
     /// last move to another status was at `moved_at`.
     pub(crate) async fn mirrored_task(
         &self,
@@ -2534,7 +2536,7 @@ impl Harness {
     }
 
     /// Record `worker` as the daemon that runs the far task `id`, as a host
-    /// that now answers as another daemon would leave it (037).
+    /// that now answers as another daemon would leave it (hosts).
     pub(crate) async fn mirrored_task_worker(&self, id: &str, worker: &str) {
         sqlx::query("UPDATE source_task_references SET worker_id = ? WHERE id = ?")
             .bind(worker)
@@ -2545,7 +2547,7 @@ impl Harness {
     }
 
     /// The revision of the last fleet state this daemon made, as the store
-    /// keeps it (041).
+    /// keeps it (daemon-link).
     pub(crate) async fn stored_fleet_revision(&self) -> i64 {
         sqlx::query_scalar("SELECT fleet_revision FROM daemon_identity WHERE singleton = 1")
             .fetch_one(&self.db)
@@ -2553,7 +2555,7 @@ impl Harness {
             .unwrap()
     }
 
-    /// Name `host` as the host that runs `task`, as a far task does (037),
+    /// Name `host` as the host that runs `task`, as a far task does (hosts),
     /// without a push to that host.
     pub(crate) async fn task_runs_on_host(&self, task: &Task, host: &str) {
         sqlx::query("UPDATE tasks SET host = ? WHERE id = ?")

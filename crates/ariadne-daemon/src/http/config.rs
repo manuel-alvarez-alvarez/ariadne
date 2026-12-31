@@ -1,4 +1,4 @@
-//! Worker configuration transfer and status (037).
+//! Worker configuration transfer and status (hosts).
 use super::{
     AppState,
     error::{ApiError, ApiResult, Json},
@@ -18,9 +18,9 @@ pub(super) async fn status(State(s): State<AppState>) -> ApiResult<Json<ConfigSy
         .map_err(|e| ApiError::bad_request(e.to_string()))
 }
 
-/// What this daemon holds of each setting a source syncs to it (041 rule
-/// 32). The `ETag` is the digest of the whole, and an equal `If-None-Match`
-/// gets `304`.
+/// What this daemon holds of each setting a source syncs to it (daemon-link,
+/// "Digest route"). The `ETag` is the digest of the whole, and an equal
+/// `If-None-Match` gets `304`.
 #[utoipa::path(get, path="/v1/sync/digest", tag="hosts",
     responses((status=200,body=SyncDigestDto),(status=304)))]
 pub(super) async fn digest(State(s): State<AppState>, headers: HeaderMap) -> ApiResult<Response> {

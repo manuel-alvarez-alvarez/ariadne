@@ -1,4 +1,4 @@
-//! The install of a registry agent under the home of Ariadne (043).
+//! The install of a registry agent under the home of Ariadne (agent-install).
 //!
 //! An install works in a temporary directory beside the version directory,
 //! and gives it that name only when every check passed. So a version

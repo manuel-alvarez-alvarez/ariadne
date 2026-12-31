@@ -26,7 +26,7 @@ pub(crate) const EMPTY_TREE: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 pub struct GitManager;
 
 /// What a diff shows of the change: all of it, or `--stat` of it, narrowed
-/// to one path where `path` is given (029).
+/// to one path where `path` is given (reviewing-a-request).
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct DiffView<'a> {
     pub stat: bool,
@@ -520,7 +520,7 @@ impl GitManager {
         Ok(())
     }
 
-    /// Start `branch` afresh for a task that moved here (037): at the tip
+    /// Start `branch` afresh for a task that moved here (hosts): at the tip
     /// that `remote` has for it, where the remote carries the branch.
     /// Otherwise the local branch goes, and the next worktree cuts it from
     /// the base branch. A checkout with no such remote has nothing pushed.
@@ -554,7 +554,8 @@ impl GitManager {
 
     /// Fetch `base` from `remote` into `refs/remotes/<remote>/<base>` alone,
     /// and answer its commit. A checkout with no such remote has nothing to
-    /// fetch: `None`, and the caller falls back to the refs it has (029).
+    /// fetch: `None`, and the caller falls back to the refs it has
+    /// (reviewing-a-request).
     pub(crate) async fn fetch_remote_base(
         &self,
         repo: &Path,
@@ -603,7 +604,7 @@ impl GitManager {
     }
 
     /// Create a detached worktree at `reference`, for a session that reviews
-    /// a request (029): two worktrees cannot share a branch.
+    /// a request (reviewing-a-request): two worktrees cannot share a branch.
     pub async fn add_detached_worktree(
         &self,
         repo: &Path,
@@ -617,14 +618,14 @@ impl GitManager {
     }
 
     /// Create a worktree on a fresh local `branch` cut at `at`, for a
-    /// session that keeps a request of the user's own by hand (032): unlike
-    /// [`Self::add_detached_worktree`] this worktree commits and pushes, so
-    /// it needs a branch of its own rather than a detached head. `-B`
-    /// rather than `-b`: an earlier cleanup that removed the worktree but
-    /// failed to delete the branch (its own error is swallowed, and the
-    /// next ask retries) must not leave this call refusing to recreate
-    /// either, since nothing but a keeper ever commits there — a fresh
-    /// worktree always starts the branch over at the head given here.
+    /// session that keeps a request of the user's own by hand
+    /// (babysitting-a-request-by-hand): unlike [`Self::add_detached_worktree`]
+    /// this worktree commits and pushes, so it needs a branch of its own rather
+    /// than a detached head. `-B` rather than `-b`: an earlier cleanup that
+    /// removed the worktree but failed to delete the branch (its own error is
+    /// swallowed, and the next ask retries) must not leave this call refusing
+    /// to recreate either, since nothing but a keeper ever commits there — a
+    /// fresh worktree always starts the branch over at the head given here.
     pub async fn add_worktree_at(
         &self,
         repo: &Path,
@@ -639,7 +640,7 @@ impl GitManager {
     }
 
     /// Move a detached worktree to a new detached position, e.g. the head of
-    /// a request on its next push (029).
+    /// a request on its next push (reviewing-a-request).
     ///
     /// Whatever the session left in the tree is thrown away first. The tree
     /// is read-only by contract, but a session that proves a test fails by
@@ -702,7 +703,7 @@ impl GitManager {
     /// own remote is built from this one, whether it is fetched or
     /// pushed — the keeper needs authenticated transport for either, and
     /// this is the URL the user's credentials are actually set up for
-    /// (032).
+    /// (babysitting-a-request-by-hand).
     pub(crate) async fn remote_push_url(&self, repo: &Path, remote: &str) -> Result<String> {
         self.git(repo, &["remote", "get-url", "--push", remote])
             .await
@@ -764,7 +765,7 @@ impl GitManager {
     }
 
     /// The commit a checkout holds, as a full sha: what a review round
-    /// inspected (029).
+    /// inspected (reviewing-a-request).
     pub(crate) async fn checkout_head(&self, repo: &Path) -> Result<String> {
         self.git(repo, &["rev-parse", "--verify", "HEAD^{commit}"])
             .await
@@ -811,8 +812,8 @@ impl GitManager {
     }
 
     /// Whether `reference` names a commit the repository holds: the head of
-    /// a request under review, before it is fetched (029). A reference git
-    /// cannot read as one is `false`.
+    /// a request under review, before it is fetched (reviewing-a-request). A
+    /// reference git cannot read as one is `false`.
     pub(crate) async fn has_commit(&self, repo: &Path, reference: &str) -> Result<bool> {
         let output = Command::new("git")
             .arg("-C")
@@ -827,7 +828,7 @@ impl GitManager {
 
     /// Fetch `branch` from `from` — a remote name or a clone URL — into
     /// `FETCH_HEAD` alone: the head of a request the user reviews, which may
-    /// share its name with a branch of the checkout (029).
+    /// share its name with a branch of the checkout (reviewing-a-request).
     ///
     /// `branch` is a forge's own report of a pull request's head or base
     /// name, checked with `check-ref-format --branch` before it is built
@@ -854,7 +855,8 @@ impl GitManager {
     }
 
     /// Fetch the head of request `number` from `remote` into `FETCH_HEAD`
-    /// alone. GitHub keeps that ref after the head branch is gone (029).
+    /// alone. GitHub keeps that ref after the head branch is gone
+    /// (reviewing-a-request).
     pub(crate) async fn fetch_pull_head(
         &self,
         repo: &Path,
@@ -868,7 +870,7 @@ impl GitManager {
     }
 
     /// Fetch `branch` from `from` into its remote-tracking ref: the base a
-    /// merge column verifies before it completes (030).
+    /// merge column verifies before it completes (workflows).
     pub(crate) async fn fetch_branch(&self, repo: &Path, from: &str, branch: &str) -> Result<()> {
         if !self.is_valid_branch_name(repo, branch).await? {
             bail!("not a valid branch name: {branch}");
@@ -881,7 +883,7 @@ impl GitManager {
     /// The tip `branch` has on `from` — a remote name or a clone URL — as a
     /// full sha, fetched into `FETCH_HEAD` alone: the base a request merged
     /// into, which the checkout's own branch may not have caught up with
-    /// (005).
+    /// (workflows).
     pub(crate) async fn fetched_tip(
         &self,
         repo: &Path,
@@ -894,12 +896,12 @@ impl GitManager {
     }
 
     /// Move the local `branch` forward to `to`, a commit already in the
-    /// repository, and only forward (005): a branch that already holds `to`
-    /// is left as it is, one with commits `to` lacks is refused, and a
-    /// missing one is created at `to`. Where a
-    /// worktree has the branch checked out, `git merge --ff-only` runs in
-    /// it, which refuses to overwrite a local change; elsewhere the ref is
-    /// moved with `update-ref`, guarded by its old value.
+    /// repository, and only forward (workflows): a branch that already holds
+    /// `to` is left as it is, one with commits `to` lacks is refused, and a
+    /// missing one is created at `to`. Where a worktree has the branch checked
+    /// out, `git merge --ff-only` runs in it, which refuses to overwrite a
+    /// local change; elsewhere the ref is moved with `update-ref`, guarded by
+    /// its old value.
     pub(crate) async fn fast_forward(&self, repo: &Path, branch: &str, to: &str) -> Result<()> {
         if !self.branch_exists(repo, branch).await? {
             // No local branch yet: it starts where the remote's is.
@@ -959,7 +961,7 @@ impl GitManager {
     }
 
     /// The diff of `head` from the commit `since`:
-    /// `git diff <since>..<head>` (029).
+    /// `git diff <since>..<head>` (reviewing-a-request).
     pub(crate) async fn diff_since(
         &self,
         worktree: &Path,
@@ -972,9 +974,10 @@ impl GitManager {
     }
 
     /// Merge `branch` into the branch `worktree` has checked out, with a
-    /// merge and never a rebase, so no published commit is rewritten (002).
-    /// A merge that stops on a conflict is aborted, and the paths it
-    /// conflicted on come back; an empty list is a clean merge.
+    /// merge and never a rebase, so no published commit is rewritten
+    /// (repositories-branches-and-worktrees). A merge that stops on a conflict
+    /// is aborted, and the paths it conflicted on come back; an empty list is a
+    /// clean merge.
     pub(crate) async fn merge_branch(&self, worktree: &Path, branch: &str) -> Result<Vec<String>> {
         let reference = format!("refs/heads/{branch}");
         let merged = self
@@ -1036,7 +1039,8 @@ impl GitManager {
 
     /// The tip `remote` has for `branch`, read with `git ls-remote` rather
     /// than a fetch, None where the remote carries no such branch: one
-    /// deleted after the request it served merged (032).
+    /// deleted after the request it served merged
+    /// (babysitting-a-request-by-hand).
     pub(crate) async fn remote_branch_tip(
         &self,
         repo: &Path,
@@ -1058,7 +1062,7 @@ impl GitManager {
 
     /// Whether `worktree` holds no uncommitted change: a keeper's own
     /// worktree, read before teardown decides its work is safe to discard
-    /// (032).
+    /// (babysitting-a-request-by-hand).
     pub(crate) async fn is_clean(&self, worktree: &Path) -> Result<bool> {
         let status = self.git(worktree, &["status", "--porcelain"]).await?;
         Ok(status.trim().is_empty())
@@ -1116,12 +1120,12 @@ impl GitManager {
     /// A root commit has no first parent, and `{commit}^1` names nothing at
     /// all there — git refuses the revision rather than reading it as empty.
     /// It is reachable: a repository with no commits is one Ariadne works in
-    /// (002), and the first task to land in one lands the commit the whole
-    /// repository starts from. So the empty tree stands in, the same way it
-    /// does for the orphan branch that commit was written on
-    /// ([`diff`](Self::diff)) — without it the diff of that task is a 409 for
-    /// as long as the task exists, and after the cleanup there is nothing
-    /// else left to read.
+    /// (repositories-branches-and-worktrees), and the first task to land in one
+    /// lands the commit the whole repository starts from. So the empty tree
+    /// stands in, the same way it does for the orphan branch that commit was
+    /// written on ([`diff`](Self::diff)) — without it the diff of that task is
+    /// a 409 for as long as the task exists, and after the cleanup there is
+    /// nothing else left to read.
     pub async fn first_parent(&self, repo: &Path, commit: &str) -> String {
         let parent = format!("{commit}^1");
         // `--verify --quiet` answers the question and prints nothing when the
@@ -1156,7 +1160,7 @@ fn parse_tree(listing: &[u8]) -> Vec<TreeFile> {
 
 /// Whether `branch` is a plain branch name: letters, digits, `-`, `_`, `.`
 /// and `/`, with no part that starts with `-` or `.`, no `..` and no `.lock`
-/// end. A branch that a source names for a moved task is one (037).
+/// end. A branch that a source names for a moved task is one (hosts).
 pub(crate) fn plain_branch_name(branch: &str) -> bool {
     !branch.is_empty()
         && branch.len() <= 255
@@ -1315,7 +1319,7 @@ mod tests {
     }
 
     /// A moved task's branch starts at what the forge holds of it, not at
-    /// what an earlier run on this host left (037).
+    /// what an earlier run on this host left (hosts).
     #[tokio::test]
     async fn a_moved_branch_restarts_at_its_pushed_tip() {
         let (_dir, repo, base) = moved_checkout();
@@ -1339,7 +1343,7 @@ mod tests {
     }
 
     /// A branch the forge does not hold goes, so the next worktree cuts it
-    /// from the base branch (037).
+    /// from the base branch (hosts).
     #[tokio::test]
     async fn a_moved_branch_that_was_never_pushed_restarts_from_the_base() {
         let (_dir, repo, base) = moved_checkout();
@@ -1379,12 +1383,13 @@ mod tests {
         assert!(!created.exists());
     }
 
-    /// The same path shape reaches a detached worktree the same way (029).
-    /// `checkout_detached` and the closing `remove_worktree` take the real
-    /// path once the worktree exists — `-C`'s own argument is already safe
-    /// regardless of a leading `-`, since a required-argument flag consumes
-    /// whatever follows it as data — so only `add_detached_worktree`'s own
-    /// path is what this test is written to catch, the same way as above.
+    /// The same path shape reaches a detached worktree the same way
+    /// (reviewing-a-request). `checkout_detached` and the closing
+    /// `remove_worktree` take the real path once the worktree exists — `-C`'s
+    /// own argument is already safe regardless of a leading `-`, since a
+    /// required-argument flag consumes whatever follows it as data — so only
+    /// `add_detached_worktree`'s own path is what this test is written to
+    /// catch, the same way as above.
     #[tokio::test]
     async fn a_detached_worktree_path_that_looks_like_a_flag_is_still_created() {
         let repo = tempfile::tempdir().unwrap();
@@ -1454,7 +1459,7 @@ mod tests {
     }
 
     /// A path filter is a literal file name, keeps a rename a rename, and
-    /// `--stat` names each file in full (029).
+    /// `--stat` names each file in full (reviewing-a-request).
     #[tokio::test]
     async fn a_path_filter_is_literal_keeps_renames_and_stat_names_are_full() {
         let repo = tempfile::tempdir().unwrap();

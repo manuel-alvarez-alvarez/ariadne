@@ -1,8 +1,8 @@
-//! The trajectory of the session state an ACP agent reports (040): plans,
-//! notices, compactions, content blocks with bytes, the progress and the end
-//! of a call, and the session's display state. Each test drives the stub
-//! agent, so the runtime, the store and the fold are all in it, and reads
-//! the result through the trajectory routes.
+//! The trajectory of the session state an ACP agent reports (trajectory):
+//! plans, notices, compactions, content blocks with bytes, the progress and the
+//! end of a call, and the session's display state. Each test drives the stub
+//! agent, so the runtime, the store and the fold are all in it, and reads the
+//! result through the trajectory routes.
 
 use crate::common;
 

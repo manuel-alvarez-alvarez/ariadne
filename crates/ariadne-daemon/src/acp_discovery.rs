@@ -67,12 +67,14 @@ pub struct AgentRegistry {
     fetch: Arc<dyn IndexFetch>,
     pub(crate) installer: Installer,
     pub(crate) operations: Operations,
-    /// What a source commands on this host (043, rule 54).
+    /// What a source commands on this host (agent-install, "Check of a whole
+    /// set").
     pub(crate) set: SyncedSet,
     /// Read by a launch until its session names the version it runs, and
-    /// written by whoever moves or removes a version directory (043, rule 33).
+    /// written by whoever moves or removes a version directory (agent-install,
+    /// "Lock of a launch and a deletion").
     pub(crate) files: Arc<RwLock<()>>,
-    /// The models of the AI gateways that agents run on (042).
+    /// The models of the AI gateways that agents run on (ai-gateways).
     coding: CodingModels,
     /// Who is told that an agent changed; nobody before the daemon has a bus.
     events: Option<EventBus>,
@@ -211,8 +213,8 @@ struct CachedCatalog {
 struct Choice {
     value: String,
     /// What the agent calls the value, which for a model alias names the
-    /// model it runs (045). A catalog kept without names does not read, so
-    /// its agent is asked again.
+    /// model it runs (model-prices). A catalog kept without names does not
+    /// read, so its agent is asked again.
     name: String,
     description: Option<String>,
 }
@@ -730,7 +732,8 @@ impl AgentRegistry {
     #[doc(hidden)]
     pub async fn agents_held(&self, mut hold: Option<ListHold>) -> Vec<AcpAgentDto> {
         // An operation that starts or ends during a read can leave it with no
-        // operation and the old record. Then the read starts again (043).
+        // operation and the old record. Then the read starts again
+        // (agent-install).
         loop {
             let turns = self.operations.turns();
             let agents = self.read_agents(hold.take()).await;
@@ -803,7 +806,8 @@ impl AgentRegistry {
     }
 
     /// What a launch of `id` starts for `session`. The session row names the
-    /// version from here on, which is what keeps its files (043, rule 33).
+    /// version from here on, which is what keeps its files (agent-install,
+    /// "Session through an upgrade").
     pub(crate) async fn launch_program(&self, id: &str, session: &str) -> Result<AgentProgram> {
         let _files = self.files.read().await;
         let Some(entry) = self.entry_of(id) else {
@@ -1052,7 +1056,7 @@ fn refuse_insecure_registry_url(url: &str) -> Result<()> {
 }
 
 /// How the bytes of a published document are fetched: the registry index
-/// and the model prices (045). [`HttpsFetch`] is the only
+/// and the model prices (model-prices). [`HttpsFetch`] is the only
 /// implementation a daemon ever runs on: real HTTPS, with every redirect
 /// hop checked the same way the first URL is. A test substitutes its own
 /// implementation — one that never opens a socket — so what it proves is

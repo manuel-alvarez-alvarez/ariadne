@@ -30,8 +30,9 @@ pub(super) struct Quiet {
     pub(super) nudged: bool,
     /// Whether the user has been told about it.
     pub(super) flagged: bool,
-    /// Whether the nudge waits for a place under the agent limit (009, rule
-    /// 54). It goes out once there is one, however long the wait was.
+    /// Whether the nudge waits for a place under the agent limit
+    /// (scheduler-attention-and-watchdogs, "Agent whose nudge waits"). It goes
+    /// out once there is one, however long the wait was.
     pub(super) waits: bool,
     /// When a nudge that had to wait went out. The silence before it was the
     /// daemon's own doing, so the clock starts again from here.
@@ -93,8 +94,8 @@ impl super::Scheduler {
         ) {
             return Ok(());
         }
-        // An agent waiting on its own question (021) is blocked on a person
-        // too, inside its turn or not.
+        // An agent waiting on its own question (acp-runtime) is blocked on a
+        // person too, inside its turn or not.
         if self.launcher.acp.question_open(&session.id) {
             return Ok(());
         }
@@ -286,7 +287,7 @@ impl super::Scheduler {
             warn!(session = %session.id, seat = ?session.seat, relaunches = spent - 1, "the agent went quiet again after every relaunch");
             // A request's own session has no task to fail even where an
             // operation's task stands behind it: the request carries the
-            // give-up (029).
+            // give-up (reviewing-a-request).
             let Some(task_id) = session
                 .task_id
                 .clone()

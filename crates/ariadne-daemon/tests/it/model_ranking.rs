@@ -1,5 +1,5 @@
 //! A refresh on `local` gives each unranked model a rank from the default
-//! decision model (011).
+//! decision model (models-effort-and-pins).
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;

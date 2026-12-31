@@ -44,7 +44,7 @@ pub struct AcpAgentConfig {
     pub icon: Option<String>,
 }
 
-/// One `[hosts.<name>]` table: another machine's daemon this one lists (037).
+/// One `[hosts.<name>]` table: another machine's daemon this one lists (hosts).
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct HostConfig {
@@ -125,7 +125,7 @@ struct SocketOnly {
 pub struct FileConfig {
     pub socket_path: Option<PathBuf>,
     pub db_path: Option<PathBuf>,
-    /// The telemetry database: every log record and metric sample (033).
+    /// The telemetry database: every log record and metric sample (telemetry).
     pub telemetry_db_path: Option<PathBuf>,
     /// How long a raw metric sample is kept before retention deletes it
     /// (default 30; it is rolled into an hourly bucket well before then).
@@ -175,31 +175,32 @@ pub struct FileConfig {
     pub exhausted_patterns: Option<Vec<String>>,
     /// Classify a failed ACP session's error with the AI permission model's
     /// gateway model, as an advisory `session.diagnosis` event beside
-    /// it (024). Off by default, and never changes what `auto_switch` and
-    /// `exhausted_patterns` decide.
+    /// it (advisory-failure-diagnosis). Off by default, and never changes what
+    /// `auto_switch` and `exhausted_patterns` decide.
     pub ai_failure_diagnosis: Option<bool>,
     /// ACP registry index URL, fetched only on an explicit refresh.
     pub acp_registry_url: Option<String>,
-    /// The `gh` the GitHub integration runs (025; default: `gh` on the
-    /// daemon's PATH).
+    /// The `gh` the GitHub integration runs (forge-integration; default: `gh`
+    /// on the daemon's PATH).
     pub gh_bin: Option<String>,
-    /// The `ssh` every `ssh://` host's forward runs (037; default: `ssh` on
+    /// The `ssh` every `ssh://` host's forward runs (hosts; default: `ssh` on
     /// the daemon's PATH).
     pub ssh_bin: Option<String>,
-    /// Retired GitLab CLI location (025). Accepted and ignored, never read:
-    /// an old config.toml naming it must still parse, so the daemon reaches
-    /// the database's own reset guidance instead of failing on an unknown key.
+    /// Retired GitLab CLI location (forge-integration). Accepted and ignored,
+    /// never read: an old config.toml naming it must still parse, so the daemon
+    /// reaches the database's own reset guidance instead of failing on an
+    /// unknown key.
     pub glab_bin: Option<String>,
     /// Additional ACP agents appended to the built-in registry.
     #[serde(default)]
     pub acp_agents: Vec<AcpAgentConfig>,
-    /// Other machines' daemons, by name (037).
+    /// Other machines' daemons, by name (hosts).
     #[serde(default)]
     pub hosts: Hosts,
-    /// The warn and hold levels of each host metric (037). A metric that is
+    /// The warn and hold levels of each host metric (hosts). A metric that is
     /// not given keeps its defaults.
     pub host_limits: Option<ariadne_api::hosts::HostLimitsDto>,
-    /// The most agents at work on one host (037). 0 is no limit; left out,
+    /// The most agents at work on one host (hosts). 0 is no limit; left out,
     /// it follows the cores of the host.
     pub host_agent_limit: Option<u32>,
 }
@@ -234,7 +235,8 @@ pub fn config_file(home: &Path) -> PathBuf {
     home.join("config.toml")
 }
 
-/// The keys of the model install that Ariadne no longer has (022).
+/// The keys of the model install that Ariadne no longer has
+/// (the-ai-permission-mode).
 const MODEL_INSTALL_KEYS: [&str; 2] = ["python_bin", "nvidia_smi_bin"];
 
 /// Read `<home>/config.toml` the way the daemon reads it. `Ok(None)` means
@@ -435,9 +437,9 @@ mod tests {
         );
     }
 
-    /// A config.toml set up before 025 dropped GitLab must still parse, so
-    /// the daemon reaches the database's reset guidance instead of dying on
-    /// a key this crate no longer acts on.
+    /// A config.toml set up before `forge-integration` dropped GitLab must
+    /// still parse, so the daemon reaches the database's reset guidance instead
+    /// of dying on a key this crate no longer acts on.
     #[test]
     fn a_retired_glab_bin_key_still_parses() {
         let dir = tempfile::tempdir().unwrap();

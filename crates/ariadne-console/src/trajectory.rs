@@ -1,5 +1,5 @@
 //! A session's trajectory on the client side: the typed turns the daemon
-//! folds (040), and nothing that draws on a terminal.
+//! folds (trajectory), and nothing that draws on a terminal.
 //!
 //! [`View`] holds a snapshot and applies each update to it, so a client keeps
 //! the turns as the daemon keeps them. [`Printer`] writes turns and steps as

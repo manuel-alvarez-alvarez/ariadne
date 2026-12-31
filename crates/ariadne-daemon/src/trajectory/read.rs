@@ -1,4 +1,4 @@
-//! Which stored events a fold opens on (040).
+//! Which stored events a fold opens on (trajectory).
 //!
 //! A session that ran for a day holds tens of thousands of events, and a
 //! tool end averages ten kilobytes. So a read walks the heads of the events
@@ -191,7 +191,8 @@ fn scratch(session_id: &str) -> Fold {
     )
 }
 
-/// The kinds that open a turn of their own where none exists (rule 22).
+/// The kinds that open a turn of their own where none exists (trajectory, "Turn
+/// before the first prompt").
 const OPENS_TURN: &[&str] = &[
     "agent_message_chunk",
     "agent_thought_chunk",
@@ -234,7 +235,8 @@ async fn turn_starts(
 }
 
 /// The lifecycle events each prompt takes as notes, by prompt id: those that
-/// came while no turn ran, as the fold queues them (rule 22).
+/// came while no turn ran, as the fold queues them (trajectory, "Lifecycle
+/// notes before the first prompt").
 async fn queued_lifecycle(
     store: &Store,
     session_id: &str,
@@ -394,8 +396,9 @@ impl Whole<'_> {
             .collect()
     }
 
-    /// Every row that shows the turn whole: the limits of rule 16 and the
-    /// `shown` of rule 56.
+    /// Every row that shows the turn whole: the limits of `trajectory`,
+    /// "Attention of a turn", and the `shown` of `trajectory`, "Shown steps of a
+    /// turn".
     fn rows(&self, lane: &str, compactions: &[CompactionRows]) -> Vec<String> {
         self.mandatory()
             .into_iter()
@@ -713,10 +716,10 @@ async fn read_turns_within(
 
 /// Load whole the turns that `fold`, of the newest `turns` turns, holds by
 /// their heads alone and now fits: a later event made a newer turn cheaper,
-/// and a read of the store now chooses them (rule 38). The read stops at
-/// `upto`, the last stored event the fold holds, so it sees the events the
-/// fold has seen and no later one that waits to reach it. The ops give the
-/// loaded turns to a subscriber.
+/// and a read of the store now chooses them (trajectory, "Order of the loaded
+/// rows"). The read stops at `upto`, the last stored event the fold holds, so
+/// it sees the events the fold has seen and no later one that waits to reach
+/// it. The ops give the loaded turns to a subscriber.
 pub(crate) async fn reload(
     store: &Store,
     fold: &mut Fold,
@@ -1430,7 +1433,9 @@ mod tests {
 
     /// A cold read between a request the daemon answers itself and its reply
     /// holds no waiting permission, in the turn it shows or outside it, and a
-    /// person's request beside it still waits (rules 16, 23, 39).
+    /// person's request beside it still waits (trajectory, "Attention of a
+    /// turn", "No attention for an answered request", "Older turns with
+    /// attention in a read").
     #[tokio::test]
     async fn a_cold_read_holds_no_permission_the_daemon_answers_as_waiting() {
         let (store, session, _dir) = session().await;
@@ -1705,7 +1710,8 @@ mod tests {
     }
 
     /// A read pinned at a bound holds nothing above it, whatever the store
-    /// holds by the time its queries run (rule 37).
+    /// holds by the time its queries run (trajectory, "Newest event of a
+    /// read").
     #[tokio::test]
     async fn a_read_holds_nothing_above_its_bound() {
         let (store, session, _dir) = session().await;
@@ -1741,7 +1747,8 @@ mod tests {
     }
 
     /// A message whose `item_id` is not its event's id keeps its answer in
-    /// a read, and pages by its wire id (rules 18, 44).
+    /// a read, and pages by its wire id (trajectory, "Item id of a message or a
+    /// thought", "Cursor of a run").
     #[tokio::test]
     async fn a_message_with_its_own_item_id_reads_and_pages_by_it() {
         let (store, session, _dir) = session().await;
@@ -1803,7 +1810,7 @@ mod tests {
     /// fold gives it: the fields an intermediate update named and a later
     /// one omitted, and every update counted in `detail_rev`, from the
     /// facts; the preview from the newest payload that gives one, past an
-    /// empty output (rule 22).
+    /// empty output (trajectory, "Preview of a call").
     #[tokio::test]
     async fn a_cold_read_keeps_the_fields_of_an_intermediate_update() {
         let (store, session, _dir) = session().await;
@@ -1876,7 +1883,7 @@ mod tests {
     }
 
     /// A cold read holds the commands the agent offered before the shown
-    /// turns (rule 33).
+    /// turns (trajectory, "Stored command list in a cold read").
     #[tokio::test]
     async fn a_cold_read_holds_the_commands_the_agent_offered() {
         let (store, session, _dir) = session().await;
@@ -1900,7 +1907,8 @@ mod tests {
         assert_eq!(snapshot.session.commands[0].name, "help");
     }
 
-    /// A plan keeps the id of its first event in a cold read (rule 32).
+    /// A plan keeps the id of its first event in a cold read (trajectory, "Plan
+    /// names in a read").
     #[tokio::test]
     async fn a_cold_read_names_a_plan_by_its_first_event() {
         let (store, session, _dir) = session().await;
@@ -1933,7 +1941,8 @@ mod tests {
     }
 
     /// A plan whose events the budget leaves out keeps the id of its first
-    /// event when a later update of it comes (rules 32, 36).
+    /// event when a later update of it comes (trajectory, "Plan named by its
+    /// first event", "Payload budget of a read").
     #[tokio::test]
     async fn a_plan_past_the_budget_keeps_its_first_id_for_a_later_update() {
         let (store, session, _dir) = session().await;
@@ -1971,7 +1980,8 @@ mod tests {
 
     /// A rebuilt fold names a plan whose removal came first by that removal,
     /// as a warm fold does, and finds a compaction across a prompt in the
-    /// turn it began in, whether or not it reads that turn (rules 27, 32).
+    /// turn it began in, whether or not it reads that turn (trajectory, "Turn
+    /// of a compaction", "Plan names in a read").
     #[tokio::test]
     async fn a_rebuilt_fold_names_plans_and_compactions_by_their_first_event() {
         let (store, session, _dir) = session().await;
@@ -2046,7 +2056,8 @@ mod tests {
     /// prompt is the child's: the later turn opens no step for it, a page of
     /// it holds its own steps, and every read counts each turn as a warm
     /// fold does, with the earlier turn shown, left out, or past the budget
-    /// (rules 27, 30, 34, 44).
+    /// (trajectory, "Turn of a compaction", "Place of the step of a subagent",
+    /// "One path for the index of a turn", "Page of a turn's steps").
     #[tokio::test]
     async fn a_child_known_from_an_earlier_turn_opens_no_step_in_a_later_one() {
         let (store, session, _dir) = session().await;
@@ -2162,7 +2173,9 @@ mod tests {
 
     /// A turn with more than 20 errors holds the newest 20 in `attention`,
     /// loaded from their payloads, counts the rest in `attention_more`, and
-    /// the steps route returns them (rules 16, 25, 38).
+    /// the steps route returns them (trajectory, "Count of the attention past
+    /// the limits", "Error payloads of a read", "Turn whose whole does not
+    /// fit").
     #[tokio::test]
     async fn a_turn_of_many_errors_holds_the_newest_twenty_and_counts_the_rest() {
         let (store, session, _dir) = session().await;
@@ -2224,7 +2237,7 @@ mod tests {
 
     /// More waiting questions than the read loads: `attention` holds those
     /// it loaded, newest first, `attention_more` counts the rest, and the
-    /// steps route returns them (rule 38).
+    /// steps route returns them (trajectory, "Turn whose whole does not fit").
     #[tokio::test]
     async fn waiting_questions_past_the_limit_are_counted_and_paged() {
         let (store, session, _dir) = session().await;
@@ -2285,7 +2298,8 @@ mod tests {
     }
 
     /// A page of a turn the next prompt cut short shows the turn closed as
-    /// it was: its unfinished call interrupted, not pending (rule 44).
+    /// it was: its unfinished call interrupted, not pending (trajectory, "Close
+    /// of a paged turn").
     #[tokio::test]
     async fn a_page_of_an_interrupted_turn_shows_its_call_interrupted() {
         let (store, session, _dir) = session().await;
@@ -2317,7 +2331,8 @@ mod tests {
 
     /// A lifecycle note that came while no turn ran belongs to the next
     /// prompt's turn on every path: a steps page and a cold read hold it as
-    /// the warm fold does (rule 22).
+    /// the warm fold does (trajectory, "Lifecycle notes before the first
+    /// prompt").
     #[tokio::test]
     async fn a_lifecycle_note_before_a_prompt_reads_with_that_turn() {
         let (store, session, _dir) = session().await;
@@ -2373,7 +2388,7 @@ mod tests {
 
     /// A mode update between a startup note and a warning opens no turn, and
     /// a fold built before the first prompt still holds the startup note for
-    /// it (rule 22).
+    /// it (trajectory, "Lifecycle notes before the first prompt").
     #[tokio::test]
     async fn a_quiet_event_opens_no_turn_and_a_cold_fold_keeps_the_startup_note() {
         let (store, first, _dir) = session().await;
@@ -2409,7 +2424,8 @@ mod tests {
 
     /// A subagent announced before the first prompt opens the turn the warm
     /// fold shows, and a plan before it reaches a snapshot with no turn
-    /// (rules 30, 32, 44).
+    /// (trajectory, "Seed of a subagent in a read", "Plan names in a read",
+    /// "Page of a turn's steps").
     #[tokio::test]
     async fn a_cold_read_holds_a_subagent_and_a_plan_that_came_before_a_prompt() {
         let (store, id, _dir) = session().await;
@@ -2484,7 +2500,8 @@ mod tests {
     }
 
     /// A question that waits in a turn behind more than twenty failed turns
-    /// stays in the read, and its later answer finds it (rule 39).
+    /// stays in the read, and its later answer finds it (trajectory, "Older
+    /// turns with attention in a read").
     #[tokio::test]
     async fn a_question_behind_many_failed_turns_stays_in_the_read() {
         let (store, session, _dir) = session().await;
@@ -2534,7 +2551,8 @@ mod tests {
     }
 
     /// A subagent's turns are chosen by its lane before the limit: a child
-    /// that ran before many newer turns still shows (rule 43).
+    /// that ran before many newer turns still shows (trajectory, "Subagent
+    /// query of the trajectory").
     #[tokio::test]
     async fn a_subagent_query_chooses_the_turns_of_its_lane() {
         let (store, session, _dir) = session().await;
@@ -2574,7 +2592,8 @@ mod tests {
     }
 
     /// A page of a turn's steps loads the budget at most, many subagents or
-    /// not, and counts what it leaves before it (rule 36).
+    /// not, and counts what it leaves before it (trajectory, "Payload budget of
+    /// a read").
     #[tokio::test]
     async fn a_page_of_steps_loads_the_budget_at_most() {
         let (store, session, _dir) = session().await;
@@ -2613,7 +2632,8 @@ mod tests {
 
     /// A warm fold that saw every event whole and a cold read hold the same
     /// `attention` and `attention_more`, and a turn update carries them too:
-    /// the waiting limit holds on every path (rule 16).
+    /// the waiting limit holds on every path (trajectory, "Attention limits on
+    /// every path").
     #[tokio::test]
     async fn a_warm_fold_and_a_cold_read_hold_the_same_attention() {
         let (store, session, _dir) = session().await;
@@ -2660,7 +2680,7 @@ mod tests {
     /// After a cold read, an answer to one of the 100 waiting steps that
     /// `attention` holds takes it out, and the hub's refill brings the next
     /// one in: the warm `attention` stays the one a new cold read holds
-    /// (rule 16).
+    /// (trajectory, "Refill of the attention").
     #[tokio::test]
     async fn an_answer_refills_the_attention_window_as_a_cold_read_holds_it() {
         let (store, session, _dir) = session().await;
@@ -2720,7 +2740,8 @@ mod tests {
 
     /// Five turns that each hold 100 waiting questions and 20 errors: each
     /// shown turn holds its whole `attention`, errors included, and the
-    /// turns that do not fit are older, not short (rule 38).
+    /// turns that do not fit are older, not short (trajectory, "Budget of the
+    /// turn wholes").
     #[tokio::test]
     async fn each_shown_turn_holds_its_whole_attention_within_the_cap() {
         let (store, session, _dir) = session().await;
@@ -2828,7 +2849,8 @@ mod tests {
     /// A closed turn of more than 20 notices holds the newest 20, newest
     /// first, each compaction with its newest update; `notices_more` counts
     /// the rest, and no info note is in either. The steps route returns
-    /// each notice under the same id (rules 26, 27).
+    /// each notice under the same id (trajectory, "Step of a notice", "Step of
+    /// a compaction").
     #[tokio::test]
     async fn a_turn_of_many_notices_holds_the_newest_twenty_and_counts_the_rest() {
         let (store, session, _dir) = session().await;
@@ -2904,7 +2926,8 @@ mod tests {
 
     /// A running turn's `notices` are the same from a warm fold, a cold
     /// read and its `turn_upsert`; a cold read too small for the turn's
-    /// whole is filled to the same window (rule 16).
+    /// whole is filled to the same window (trajectory, "Notice limit on every
+    /// path").
     #[tokio::test]
     async fn a_warm_fold_and_a_cold_read_hold_the_same_notices() {
         let (store, session, _dir) = session().await;
@@ -2957,7 +2980,8 @@ mod tests {
     }
 
     /// A turn of many more notices than the budget loads the budget at
-    /// most, and counts every notice it does not hold (rules 16, 36).
+    /// most, and counts every notice it does not hold (trajectory, "Count of
+    /// the notices past the limit", "Payload budget of a read").
     #[tokio::test]
     async fn a_turn_of_many_notices_loads_the_budget_at_most() {
         let (store, session, _dir) = session().await;
@@ -2986,7 +3010,9 @@ mod tests {
     /// completes it, and a subagent's lane is in A and C alone. A cold read
     /// of that lane skips B, and its notice of A shows B's newest update as
     /// the warm fold does, within the budget; so does a page of older turns
-    /// whose cursor comes before that update (rules 16, 27, 42, 43).
+    /// whose cursor comes before that update (trajectory, "Change of a
+    /// compaction in the notices", "Update from outside the shown turns", "Page
+    /// of older turns", "Subagent query of the trajectory").
     #[tokio::test]
     async fn a_compaction_completed_in_a_skipped_turn_reads_as_a_warm_fold_does() {
         use ariadne_api::trajectory::{CompactionStatus, ContentBlockDto};
@@ -3130,7 +3156,8 @@ mod tests {
 
     /// A cold read and a warm fold of the same events give the same
     /// segments and the same `shown`, for a closed turn and for a running
-    /// one, and a `turn_upsert` carries the same segments (rule 45).
+    /// one, and a `turn_upsert` carries the same segments (trajectory, "Turn
+    /// upsert").
     #[tokio::test]
     async fn a_warm_fold_and_a_cold_read_give_the_same_segments() {
         let (store, session, _dir) = session().await;
@@ -3179,7 +3206,8 @@ mod tests {
 
     /// The steps route pages each run from the cursor of the run: the
     /// leading run with its messages and its questions, and the run before
-    /// a message that still streams with no cursor (rules 44, 45).
+    /// a message that still streams with no cursor (trajectory, "Cursor of a
+    /// run").
     #[tokio::test]
     async fn the_steps_route_pages_each_run_from_its_cursor() {
         let (store, session, _dir) = session().await;
@@ -3259,7 +3287,8 @@ mod tests {
 
     /// A step has one place in a warm snapshot, in the update that changed
     /// it last, in a page of the steps route and in a cold read, and the
-    /// page gives the places in its order: the turn's (rules 58, 59).
+    /// page gives the places in its order: the turn's (trajectory, "Same
+    /// segments cold and warm", "Same place on every path").
     #[tokio::test]
     async fn a_step_has_one_place_in_a_snapshot_an_update_a_page_and_a_cold_read() {
         let (store, session, _dir) = session().await;
@@ -3423,7 +3452,8 @@ mod tests {
     /// the budget of a read: each turn the read shows holds its whole
     /// `shown`, the plan and the subagent load, and a warm snapshot of the
     /// same events chooses the same turns and gives the same snapshot, its
-    /// segments, counts and times included (rules 38, 56, 58).
+    /// segments, counts and times included (trajectory, "Budget of the turn
+    /// wholes", "Segments of a turn", "Same turns cold and warm").
     #[tokio::test]
     async fn twenty_long_turns_show_whole_windows_within_the_budget() {
         let (store, session, _dir) = session().await;
@@ -3500,7 +3530,8 @@ mod tests {
 
     /// A leading run longer than a page of the steps route pages from its
     /// cursor, and on from the first step of each page, to its first step:
-    /// every step once, in order, messages included (rules 44, 57).
+    /// every step once, in order, messages included (trajectory, "Page of a
+    /// turn's steps", "Cursor of a run segment").
     #[tokio::test]
     async fn a_leading_run_longer_than_a_page_pages_on_from_each_page() {
         let (store, session, _dir) = session().await;
@@ -3653,7 +3684,8 @@ mod tests {
     /// A hub opens on a read that holds its older turns by their heads
     /// alone. Later events make the newest turn cheaper, so an older turn
     /// now fits: the reload loads it whole, and the hub's snapshot is a
-    /// fresh read's (rules 38, 41, 58).
+    /// fresh read's (trajectory, "Budget of the turn wholes", "Snapshot route",
+    /// "Same turns cold and warm").
     #[tokio::test]
     async fn a_hub_loads_an_older_turn_that_later_events_let_fit() {
         let (store, session, _dir) = session().await;
@@ -3668,7 +3700,8 @@ mod tests {
         // The newest turn now shows 20 messages, 40 rows: ten turns fit.
         assert_eq!(fresh.turns.len(), 10);
         // The reload gives the loaded turn to a subscriber: its header,
-        // then its shown steps (rule 47).
+        // then its shown steps (trajectory, "Turn that a later event lets
+        // fit").
         let tenth = &fresh.turns[0];
         let header = loaded
             .iter()
@@ -3690,7 +3723,8 @@ mod tests {
 
     /// Events the store holds before the hub applies them keep no older
     /// turn out: the reload reads up to the hub's own last event, and a
-    /// later event that lets the turn fit again finds it (rules 47, 58).
+    /// later event that lets the turn fit again finds it (trajectory, "Reload
+    /// that sees what the hub has seen").
     #[tokio::test]
     async fn events_that_wait_to_reach_the_hub_keep_no_older_turn_out() {
         let (store, session, _dir) = session().await;
@@ -3731,7 +3765,7 @@ mod tests {
 
     /// A reload that a read refused is not asked again for the same choice
     /// and the same live steps, and is asked again once a later event
-    /// changes the choice (rule 47).
+    /// changes the choice (trajectory, "Refused reload").
     #[tokio::test]
     async fn a_refused_reload_waits_for_the_choice_to_change() {
         let (store, session, _dir) = session().await;

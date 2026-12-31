@@ -1,5 +1,5 @@
 //! `ariadne agent install`, `upgrade`, `uninstall` and the lists around them,
-//! through the executable and a stub daemon (043).
+//! through the executable and a stub daemon (agent-install).
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 

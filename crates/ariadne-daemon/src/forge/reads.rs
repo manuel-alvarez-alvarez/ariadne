@@ -1,5 +1,5 @@
 //! Identical detail reads of the forge that run at the same time share one
-//! (026): a read goes to the forge and takes a second or more.
+//! (pull-requests): a read goes to the forge and takes a second or more.
 //!
 //! The reads of one request run one after the other. A caller that waits for
 //! its turn takes the last read where that one is new enough for it

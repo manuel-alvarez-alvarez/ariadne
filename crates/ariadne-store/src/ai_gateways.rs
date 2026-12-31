@@ -1,4 +1,4 @@
-//! The OpenAI-compatible AI gateways the user registered (042).
+//! The OpenAI-compatible AI gateways the user registered (ai-gateways).
 use crate::{Result, Store, StoreError, not_found, now};
 
 #[derive(Debug, Clone, sqlx::FromRow)]

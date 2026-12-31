@@ -1,5 +1,5 @@
-//! The plan document of a goal (046): its revisions, the check of each save,
-//! and the approval that creates its tasks.
+//! The plan document of a goal (plan-documents): its revisions, the check of
+//! each save, and the approval that creates its tasks.
 //!
 //! The text alone answers the grammar ([`ariadne_core::plan_document`]). The
 //! check here asks what a task creation asks ([`super::tasks`]): the
@@ -46,7 +46,8 @@ use crate::keyed_lock::KeyedLocks;
 
 /// One async lock per goal, held around the review-state check and write of
 /// `save`, `approve`, and `review` so a review cannot start between a check
-/// and its commit (046, rule 60).
+/// and its commit (plan-documents, "User save during a review", "User approval
+/// during a review").
 #[derive(Clone, Default)]
 pub struct PlanLocks(Arc<KeyedLocks<String>>);
 
@@ -151,7 +152,7 @@ pub(super) async fn save(
 }
 
 /// Send the last revision of a goal's plan document back to its live
-/// orchestrator for review (046). The call is the user's alone.
+/// orchestrator for review (plan-documents). The call is the user's alone.
 ///
 /// The daemon hands the orchestrator the last revision and its difference from
 /// the orchestrator's own last revision. While the review turn runs, the user
@@ -326,7 +327,8 @@ async fn run_approval(
     }
 
     // Planning is over, and so is the plan mode the orchestrator planned in
-    // (021 rule 22). The scheduler gives it the news.
+    // (acp-runtime, "Mode after the approval"). The scheduler gives it the
+    // news.
     let sessions = state
         .store
         .list_sessions(SessionFilter {
@@ -515,8 +517,8 @@ fn creation(task: &PlanTask, repo_id: String) -> CreateTaskRequest {
 /// and answer what each one made of it: a worker that refuses one refuses the
 /// whole plan. A draft cannot start with no authorization, and it is on record
 /// before it goes out, so one that the plan does not take is revoked, also
-/// after a stop of the daemon (037). A lost answer is no refusal, as in a task
-/// creation: the follower of the host sends the draft again.
+/// after a stop of the daemon (hosts). A lost answer is no refusal, as in a
+/// task creation: the follower of the host sends the draft again.
 async fn send_drafts(state: &AppState, plan: &[PlannedTask]) -> ApiResult<Vec<Option<TaskDto>>> {
     let mut answers = Vec::with_capacity(plan.len());
     for task in plan {

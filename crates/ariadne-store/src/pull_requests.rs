@@ -1,5 +1,5 @@
-//! The requests Ariadne works on (026): one row each, holding the daemon's
-//! own bookkeeping and nothing the forge holds. The database owns the
+//! The requests Ariadne works on (pull-requests): one row each, holding the
+//! daemon's own bookkeeping and nothing the forge holds. The database owns the
 //! repository/number identity.
 use crate::{Change, PullRequestAsks, PullRequestRow, Result, Store, StoreError, not_found, now};
 use ariadne_core::id::new_id;
@@ -17,8 +17,8 @@ pub struct NewPullRequest {
 }
 
 /// What a request's session has been told, written after a news prompt went
-/// out (026): the failed checks by name, whether the head is behind its
-/// base, and the review decision and state.
+/// out (pull-requests): the failed checks by name, whether the head is behind
+/// its base, and the review decision and state.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct PullRequestTold {
     pub checks: Vec<String>,
@@ -37,7 +37,7 @@ pub struct PullRequestTold {
 pub struct PullRequestFilter {
     pub repository_id: Option<String>,
     pub role: Option<String>,
-    /// The task that opened the request: its author keeps it (005).
+    /// The task that opened the request: its author keeps it (workflows).
     pub origin_task_id: Option<String>,
 }
 
@@ -130,8 +130,8 @@ impl Store {
         )
     }
 
-    /// Stop working on a request (026): its row and its comment marks go.
-    /// The sessions that ran on it stay, with their history and their
+    /// Stop working on a request (pull-requests): its row and its comment marks
+    /// go. The sessions that ran on it stay, with their history and their
     /// spend: they are let go of the request rather than deleted with it.
     /// Answers the row as it was, or None where none was left.
     pub async fn delete_pull_request(&self, id: &str) -> Result<Option<PullRequestRow>> {
@@ -139,18 +139,19 @@ impl Store {
     }
 
     /// Stop working on a request as a pass that read `asked` of it decided
-    /// to (026): the row goes only while nobody has asked anything of it
-    /// since. The pass decides on a read taken a few store calls earlier,
-    /// and an ask for a review (029) or a keeper (032), or a task adopting
-    /// the request, that lands in between is what that read missed: deleted
-    /// regardless, the row would take the ask with it, and the next fetch
-    /// would read the request back with nothing asked of it. Refused, the
-    /// row stays as it is, its sessions still on it, and the pass the ask
-    /// itself woke acts on it. None where the row is gone already or asked
-    /// for since — the caller leaves it alone either way. The guard is the
-    /// row's ask revision, not the asks themselves: an ask taken back and
-    /// made again, or made again on another pin, leaves them as they were
-    /// read, and is an ask the read never saw all the same.
+    /// to (pull-requests): the row goes only while nobody has asked anything of
+    /// it since. The pass decides on a read taken a few store calls earlier,
+    /// and an ask for a review (reviewing-a-request) or a keeper
+    /// (babysitting-a-request-by-hand), or a task adopting the request, that
+    /// lands in between is what that read missed: deleted regardless, the row
+    /// would take the ask with it, and the next fetch would read the request
+    /// back with nothing asked of it. Refused, the row stays as it is, its
+    /// sessions still on it, and the pass the ask itself woke acts on it. None
+    /// where the row is gone already or asked for since — the caller leaves it
+    /// alone either way. The guard is the row's ask revision, not the asks
+    /// themselves: an ask taken back and made again, or made again on another
+    /// pin, leaves them as they were read, and is an ask the read never saw all
+    /// the same.
     pub async fn delete_pull_request_unless_asked_since(
         &self,
         id: &str,
@@ -223,7 +224,7 @@ impl Store {
 
     /// Point the told head of a reviewer row at `head_sha`: what its
     /// session is briefed on when it starts, so only a later push is news
-    /// (029).
+    /// (reviewing-a-request).
     pub async fn set_pull_request_told_head(&self, id: &str, head_sha: &str) -> Result<()> {
         sqlx::query("UPDATE pull_requests SET told_head_sha = ? WHERE id = ?")
             .bind(head_sha)
@@ -313,7 +314,8 @@ impl Store {
     }
 
     /// Ask Ariadne to review a request on `pin` with
-    /// `skills` beside `pr-reviewer`, or stop asking with None (029).
+    /// `skills` beside `pr-reviewer`, or stop asking with None
+    /// (reviewing-a-request).
     pub async fn set_pull_request_review_asked(
         &self,
         id: &str,
@@ -339,7 +341,8 @@ impl Store {
     }
 
     /// Ask Ariadne to keep a request by hand on `pin`
-    /// with `skills` beside `pr-babysit`, or stop asking with None (032).
+    /// with `skills` beside `pr-babysit`, or stop asking with None
+    /// (babysitting-a-request-by-hand).
     pub async fn set_pull_request_babysit_asked(
         &self,
         id: &str,
@@ -364,8 +367,8 @@ impl Store {
         Ok(row)
     }
 
-    /// Record the head a reviewer session posted its review on (029).
-    /// Answers the row, and whether the sha moved.
+    /// Record the head a reviewer session posted its review on
+    /// (reviewing-a-request). Answers the row, and whether the sha moved.
     pub async fn set_pull_request_reviewed(
         &self,
         id: &str,
@@ -389,13 +392,14 @@ impl Store {
 }
 
 impl Store {
-    /// The submitted result for this commit alone (029).
+    /// The submitted result for this commit alone (reviewing-a-request).
     pub async fn pull_request_review_result(&self, id: &str, sha: &str) -> Result<Option<String>> {
         Ok(sqlx::query_scalar("SELECT result FROM pull_request_review_results WHERE pull_request_id = ? AND head_sha = ?")
             .bind(id).bind(sha).fetch_optional(self.r()).await?)
     }
 
-    /// Save an explicit submitted result, without changing forge approval (029).
+    /// Save an explicit submitted result, without changing forge approval
+    /// (reviewing-a-request).
     pub async fn set_pull_request_review_result(
         &self,
         id: &str,
@@ -409,7 +413,7 @@ impl Store {
         Ok(())
     }
 
-    /// A new round has no completed result (029).
+    /// A new round has no completed result (reviewing-a-request).
     pub async fn clear_pull_request_review_result(&self, id: &str) -> Result<()> {
         sqlx::query("DELETE FROM pull_request_review_results WHERE pull_request_id = ?")
             .bind(id)

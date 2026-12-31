@@ -245,7 +245,7 @@ enum Row {
     /// Boxed: a session row dwarfs the reference beside it, and most of a
     /// listing is rows the page leaves behind.
     Ariadne(Box<AgentSession>, Option<String>),
-    /// A worker's row of a far task, already under its `far~` id (037).
+    /// A worker's row of a far task, already under its `far~` id (hosts).
     Far(Box<SessionEntryDto>),
 }
 

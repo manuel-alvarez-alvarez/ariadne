@@ -1,4 +1,4 @@
-//! The host list, and the reconnect and the sync of one host (037).
+//! The host list, and the reconnect and the sync of one host (hosts).
 use super::AppState;
 use super::error::{ApiError, ApiResult, Json};
 use crate::hosts::{DiscardError, ReconnectError, SkipError, SyncRequestError};

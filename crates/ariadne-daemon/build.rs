@@ -21,7 +21,8 @@ fn main() {
         std::env::var("ARIADNE_RELEASE_REPOSITORY").unwrap_or_default()
     );
     // A worker builds a packed commit, which has no Git directory. Worker
-    // setup names that commit (037, rule 46a).
+    // setup names that commit (hosts, "Build directory and commit of a source
+    // build").
     if let Ok(commit) = std::env::var("ARIADNE_SOURCE_COMMIT")
         && !commit.is_empty()
     {

@@ -1,4 +1,4 @@
-//! Upgrade a database from before far tasks (037) with what its routes let
+//! Upgrade a database from before far tasks (hosts) with what its routes let
 //! it hold.
 
 /// A database at migration 0018 that holds two active linked goals of one

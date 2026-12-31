@@ -1,6 +1,7 @@
-//! The mode and the config options of the session (008, rule 71): the picker
-//! that `Ctrl-G` opens over the screen, and the rows above the input that
-//! show each choice the agent has not confirmed.
+//! The mode and the config options of the session (sessions-terminals-and-logs,
+//! "Picker of modes and options"): the picker that `Ctrl-G` opens over the
+//! screen, and the rows above the input that show each choice the agent has not
+//! confirmed.
 
 use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::Frame as Draw;

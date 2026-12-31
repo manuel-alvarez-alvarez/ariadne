@@ -1,4 +1,4 @@
-//! AI gateway DTOs (042).
+//! AI gateway DTOs (ai-gateways).
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};

@@ -1,5 +1,7 @@
-//! Console input with images and files (008, rule 12a; 021, rule 29), and the
-//! paths a console completes after `@` (008, rule 12b).
+//! Console input with images and files (sessions-terminals-and-logs,
+//! "Attachments of a console input"; acp-runtime, "Attachments of console
+//! input"), and the paths a console completes after `@`
+//! (sessions-terminals-and-logs, "Files route for completion").
 //!
 //! The agent is the scriptable stub (`common::acp`).
 

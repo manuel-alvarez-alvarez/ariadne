@@ -1,7 +1,7 @@
 //! An agent asks the user with its own question tool: an ACP
-//! `elicitation/create` in form mode (021). The daemon holds it open until a
-//! person answers it at `/v1/sessions/{id}/questions`, and the agent reads the
-//! answer as the result of its request.
+//! `elicitation/create` in form mode (acp-runtime). The daemon holds it open
+//! until a person answers it at `/v1/sessions/{id}/questions`, and the agent
+//! reads the answer as the result of its request.
 //!
 //! The stub agent asks the question its turn script names and sends the
 //! answer back as the turn's text.
@@ -268,7 +268,7 @@ async fn typed_console_input_waits_behind_the_turn_and_leaves_the_question_open(
 
 /// A post to an agent that waits on its own question says so: it arrives
 /// after the answer, once, and the sender is told not to post it again
-/// (039 rule 21).
+/// (posts-to-a-session, "note of a receipt").
 #[tokio::test]
 async fn a_post_to_an_agent_held_by_its_question_says_it_waits_on_the_question() {
     let h = harness().await;

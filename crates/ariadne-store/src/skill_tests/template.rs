@@ -47,8 +47,8 @@ fn every_shipped_skill_is_named_once_and_describes_itself() {
 /// `cargo nextest` in the background and re-sent its whole context on
 /// every no-op turn spent waiting for it. The fix — a check in the
 /// foreground, never polled, its output in a log outside the worktree —
-/// is the session rules' to state (013), which every seat reads. The
-/// skills that run checks say only which checks to run.
+/// is the session rules' to state (mcp-tool-surface), which every seat reads.
+/// The skills that run checks say only which checks to run.
 #[test]
 fn the_skills_leave_how_a_check_runs_to_the_session_rules() {
     for (name, document) in all_skills() {
@@ -68,8 +68,9 @@ fn the_skills_leave_how_a_check_runs_to_the_session_rules() {
     }
 }
 
-/// Never polling a request is the session rules' to state too (006 rule
-/// 5), for the `agent` and `reviewer` seats alone: no shipped skill
+/// Never polling a request is the session rules' to state too
+/// (prompts-and-simplified-technical-english, "Owner of never polling a
+/// request"), for the `agent` and `reviewer` seats alone: no shipped skill
 /// names a timer or a poll of its own.
 #[test]
 fn no_skill_names_a_timer_or_a_poll() {
@@ -87,7 +88,8 @@ fn no_skill_names_a_timer_or_a_poll() {
     }
 }
 
-/// One cap holds every skill, and one total holds the catalog (006 rule 13).
+/// One cap holds every skill, and one total holds the catalog
+/// (prompts-and-simplified-technical-english, "One cap for every skill").
 ///
 /// A skill is read whole, once per launch and again after a compaction,
 /// so its cost is its own and not every turn's. 8,000 characters is about
@@ -388,9 +390,10 @@ fn manifest_dir() -> std::path::PathBuf {
         .into()
 }
 
-/// The word list (006 rule 21): each Ariadne word, and the plain word a
-/// shipped skill says in its place. `None` is a word no skill uses at all.
-/// The agent seat text binds each plain word back to its Ariadne word.
+/// The word list (prompts-and-simplified-technical-english, "Plain words of a
+/// shipped skill"): each Ariadne word, and the plain word a shipped skill says
+/// in its place. `None` is a word no skill uses at all. The agent seat text
+/// binds each plain word back to its Ariadne word.
 pub(super) const WORD_LIST: [(&str, Option<&str>); 10] = [
     ("orchestrator", Some("the requester")),
     ("column", Some("stage")),
@@ -404,7 +407,7 @@ pub(super) const WORD_LIST: [(&str, Option<&str>); 10] = [
     ("explainer", None),
 ];
 
-/// Every tool the Ariadne MCP server lists, for any seat (013).
+/// Every tool the Ariadne MCP server lists, for any seat (mcp-tool-surface).
 const MCP_TOOLS: [&str; 28] = [
     "get_task",
     "complete_step",
@@ -482,8 +485,9 @@ pub(super) fn assert_names_no_ariadne_word(name: &str, document: &str) {
 
 /// `code-review`, `architecture-review` and `pr-reviewer` read the same in any harness:
 /// they name no Ariadne, no MCP tool and no Ariadne word, and the agent seat
-/// text and the supplements say what their plain words stand for (006
-/// rule 21). The helper finds each kind of word it is there to catch.
+/// text and the supplements say what their plain words stand for
+/// (prompts-and-simplified-technical-english, "Every plain word tied"). The
+/// helper finds each kind of word it is there to catch.
 #[test]
 fn the_review_skills_name_no_ariadne_word() {
     for name in ["code-review", "architecture-review", PR_REVIEWER_SKILL] {
@@ -521,8 +525,9 @@ fn the_review_skills_name_no_ariadne_word() {
 }
 
 /// `merge` and `conflict-resolution` read the same in any harness too. The
-/// agent seat's supplements hold what their plain words stand for (006
-/// rule 21).
+/// agent seat's supplements hold what their plain words stand for
+/// (prompts-and-simplified-technical-english, "Plain words of a shipped
+/// skill").
 #[test]
 fn merge_and_conflict_resolution_name_no_ariadne_word() {
     for name in ["merge", "conflict-resolution"] {
@@ -534,8 +539,9 @@ fn merge_and_conflict_resolution_name_no_ariadne_word() {
 /// the Ariadne words they stand for, names the orchestrator as the
 /// requester, names `post_to_session` as the way to reach it, ties the two
 /// plain words of the call that passes the work to `complete_step`, and says
-/// when to call `get_task` (006 rule 21). A word only one skill says is tied
-/// in that skill's supplement, and `each_seat_ties_every_plain_word_its_skills_use`
+/// when to call `get_task` (prompts-and-simplified-technical-english, "Tie of a
+/// word that ends the work"). A word only one skill says is tied in that
+/// skill's supplement, and `each_seat_ties_every_plain_word_its_skills_use`
 /// proves every tie of every seat.
 #[test]
 fn the_agent_seat_text_binds_each_plain_word_to_ariadne() {
@@ -577,9 +583,10 @@ fn the_agent_seat_text_binds_each_plain_word_to_ariadne() {
     }
 }
 
-/// Every shipped skill reads the same in any harness (017 rule 16). The
-/// test walks the catalog, so a new shipped skill is in its scope with no
-/// change here, and no skill has an exception.
+/// Every shipped skill reads the same in any harness
+/// (skills-and-staffed-agents, "Template of a shipped skill"). The test walks
+/// the catalog, so a new shipped skill is in its scope with no change here, and
+/// no skill has an exception.
 #[test]
 fn no_shipped_skill_names_an_ariadne_word() {
     assert!(!BUILTIN_SKILLS.is_empty());
@@ -589,7 +596,8 @@ fn no_shipped_skill_names_an_ariadne_word() {
 }
 
 /// Every placeholder of the agent seat's `pr-babysit` supplement has a
-/// meaning the agent reads (006 rule 21): the skill or the supplement says
+/// meaning the agent reads (prompts-and-simplified-technical-english,
+/// "Placeholders of the babysit supplement"): the skill or the supplement says
 /// "`<name>` is", or the agent seat text names it.
 #[test]
 fn the_agent_babysit_supplement_names_only_placeholders_the_agent_text_defines() {

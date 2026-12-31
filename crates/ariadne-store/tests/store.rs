@@ -678,7 +678,7 @@ async fn the_schema_names_agents_by_registry_id_alone() {
 }
 
 /// The record of an installed agent and the version of a session are what a
-/// daemon starts from after a restart (043).
+/// daemon starts from after a restart (agent-install).
 #[tokio::test]
 async fn agent_install_records_survive_reopening() {
     let dir = tempfile::tempdir().unwrap();
@@ -1781,7 +1781,8 @@ fn retry_delays() -> [std::time::Duration; 3] {
 
 /// A failed task that waits for its automatic retry is on its way, so what
 /// depends on it waits; once the retries are spent it is as final as a failure.
-/// An ended goal keeps no automatic retry (001 rule 3).
+/// An ended goal keeps no automatic retry (scheduler-attention-and-watchdogs,
+/// "Automatic retry").
 #[tokio::test]
 async fn a_cancelled_goal_keeps_no_automatic_retry() {
     let w = World::new().await;
@@ -4009,7 +4010,8 @@ async fn a_database_on_the_old_chain_is_refused_with_the_pre_squash_message() {
 /// through that path could ever name an unsupported kind to prove the
 /// column refuses it. A raw insert does: `github` is accepted, and another
 /// forge name, the kind of value an earlier release's wider `CHECK` once
-/// also allowed (025 rule 1a), is refused by the database itself.
+/// also allowed (forge-integration, "Forge kind allowed by the database"), is
+/// refused by the database itself.
 ///
 /// Connected by path, after the migrating `Store` is dropped, the same way
 /// the checksum test above reaches `_sqlx_migrations` directly: this is a
@@ -4062,8 +4064,8 @@ async fn the_forge_integrations_kind_check_accepts_github_and_rejects_other_kind
 
 /// A forge row written without the webhook columns keeps its webhook on and
 /// its interval empty, and the interval column refuses a value outside 1 to
-/// 60 (027 rules 1 and 2). Reached by raw SQL: the typed write always names
-/// both columns.
+/// 60 (webhooks-and-tunnel, "Switch and interval fields", "Bounds of the
+/// interval"). Reached by raw SQL: the typed write always names both columns.
 #[tokio::test]
 async fn a_forge_row_defaults_to_webhook_on_with_no_interval_and_bounds_the_interval() {
     let dir = tempfile::tempdir().unwrap();
@@ -5080,10 +5082,10 @@ async fn a_task_agent_cannot_be_staffed_on_the_orchestrators_skill() {
 }
 
 /// `pr-reviewer` is the daemon's own, loaded onto the session that reviews a
-/// request the user was asked to review (029): no staffing names it, at
-/// creation or by a later edit. `pr-babysit` is a task agent's: the `pr`
-/// column of the shipped request workflow stages it (030), so an agent may
-/// be staffed on it.
+/// request the user was asked to review (reviewing-a-request): no staffing
+/// names it, at creation or by a later edit. `pr-babysit` is a task agent's:
+/// the `pr` column of the shipped request workflow stages it (workflows), so an
+/// agent may be staffed on it.
 #[tokio::test]
 async fn a_task_agent_cannot_be_staffed_on_the_reviewer_sessions_skill() {
     let (store, _dir) = test_store().await;
@@ -5120,7 +5122,8 @@ async fn a_task_agent_cannot_be_staffed_on_the_reviewer_sessions_skill() {
 }
 
 /// `explainer` is the daemon's own too, loaded onto the session that
-/// explains a change (044): no staffing names it, at creation or later.
+/// explains a change (explanations): no staffing names it, at creation or
+/// later.
 #[tokio::test]
 async fn a_task_agent_cannot_be_staffed_on_the_explainer_sessions_skill() {
     let (store, _dir) = test_store().await;
@@ -5738,8 +5741,9 @@ fn widgets(repository_id: &str) -> SetForgeIntegration {
     }
 }
 
-/// A hook refused for rights is recorded on the row (027 rule 8), and a new
-/// forge identity clears it with the rest of the hook metadata.
+/// A hook refused for rights is recorded on the row (webhooks-and-tunnel, "Flag
+/// of a rights refusal"), and a new forge identity clears it with the rest of
+/// the hook metadata.
 #[tokio::test]
 async fn a_rights_refusal_is_stored_and_a_new_forge_identity_clears_it() {
     let (store, _dir) = test_store().await;
@@ -5773,10 +5777,10 @@ async fn a_rights_refusal_is_stored_and_a_new_forge_identity_clears_it() {
     );
 }
 
-/// How the last fetch went is written only on a change (026): a failure and
-/// its error, then the fetch that works again. A fetch that works on and on
-/// writes nothing, so a timer fetch every 5 minutes publishes nothing. A
-/// disabled integration fetches nothing, and records nothing.
+/// How the last fetch went is written only on a change (pull-requests): a
+/// failure and its error, then the fetch that works again. A fetch that works
+/// on and on writes nothing, so a timer fetch every 5 minutes publishes
+/// nothing. A disabled integration fetches nothing, and records nothing.
 #[tokio::test]
 async fn the_last_fetch_error_is_written_only_when_it_changes() {
     let (store, _dir) = test_store().await;
@@ -5819,10 +5823,10 @@ async fn the_last_fetch_error_is_written_only_when_it_changes() {
     assert_eq!(read.fetch_error, None);
 }
 
-/// A brand-new database starts the tunnel switch off (027): 0001's own seed
-/// writes it off directly. The seed runs once, so a later open of the same
-/// path leaves whichever choice it holds — on or off — exactly as the
-/// caller last set it.
+/// A brand-new database starts the tunnel switch off (webhooks-and-tunnel):
+/// 0001's own seed writes it off directly. The seed runs once, so a later open
+/// of the same path leaves whichever choice it holds — on or off — exactly as
+/// the caller last set it.
 #[tokio::test]
 async fn a_fresh_database_starts_the_tunnel_off_and_an_existing_one_keeps_its_choice() {
     let dir = tempfile::tempdir().unwrap();
@@ -5978,10 +5982,10 @@ async fn one_forge_repository_is_enabled_on_one_row() {
     assert_eq!(rows[0].repository_id, second.id);
 }
 
-/// A row is Ariadne's bookkeeping of a request it works on (026): one per
-/// repository and number, the first task that opened it staying its origin.
-/// Starting and stopping the work says so per repository, and the sessions
-/// that ran on a row outlive it, let go of it.
+/// A row is Ariadne's bookkeeping of a request it works on (pull-requests): one
+/// per repository and number, the first task that opened it staying its origin.
+/// Starting and stopping the work says so per repository, and the sessions that
+/// ran on a row outlive it, let go of it.
 #[tokio::test]
 async fn a_pull_request_row_keeps_its_identity_and_origin_and_its_sessions_outlive_it() {
     let (store, _dir, first) = store_with_my_pull_request().await;
@@ -6069,12 +6073,11 @@ async fn a_pull_request_row_keeps_its_identity_and_origin_and_its_sessions_outli
 }
 
 /// A pass that stops working on a request read who asked for it a few
-/// store calls earlier (026). An ask that lands in between — a review, a
-/// keeper, a task adopting it — is one that read never saw, and the row
-/// it would be lost with stays whole, its sessions still on it: the
-/// delete is refused where an ask was written since the read, even one
-/// that leaves the asks as they were read, and goes through where none
-/// was.
+/// store calls earlier (pull-requests). An ask that lands in between — a
+/// review, a keeper, a task adopting it — is one that read never saw, and the
+/// row it would be lost with stays whole, its sessions still on it: the delete
+/// is refused where an ask was written since the read, even one that leaves the
+/// asks as they were read, and goes through where none was.
 #[tokio::test]
 async fn deleting_a_request_is_refused_where_an_ask_landed_since_the_read() {
     let (store, _dir, row) = store_with_my_pull_request().await;
@@ -6238,11 +6241,11 @@ async fn store_with_my_pull_request() -> (Store, tempfile::TempDir, PullRequestR
     (store, dir, row)
 }
 
-/// A comment is the forge's; what the store keeps of one is a mark (026):
-/// told, once a claim of the news that names it held, and given back by a
-/// release; posted by a review, once a review session posted it (029). A
-/// claim is a compare and set over the row's told mark and the comments'
-/// marks, so the same news is not claimed twice.
+/// A comment is the forge's; what the store keeps of one is a mark
+/// (pull-requests): told, once a claim of the news that names it held, and
+/// given back by a release; posted by a review, once a review session posted it
+/// (reviewing-a-request). A claim is a compare and set over the row's told mark
+/// and the comments' marks, so the same news is not claimed twice.
 #[tokio::test]
 async fn comment_marks_are_claimed_once_released_whole_and_keep_the_review_mark() {
     let (store, _dir, row) = store_with_my_pull_request().await;
@@ -6442,9 +6445,9 @@ async fn telling_the_reviewer_marks_each_comment_and_not_the_keeper() {
 }
 
 /// An escalation stamps the comment's mark with its time and reason, and
-/// keeps what the mark already held (026). Each escalation of a thread
-/// moves that thread's attention revision alone (031). The marks still go
-/// with the row.
+/// keeps what the mark already held (pull-requests). Each escalation of a
+/// thread moves that thread's attention revision alone (needs-attention). The
+/// marks still go with the row.
 #[tokio::test]
 async fn an_escalation_stamps_its_mark_moves_its_own_revision_and_goes_with_the_row() {
     let (store, _dir, row) = store_with_my_pull_request().await;
@@ -6516,7 +6519,7 @@ async fn an_escalation_stamps_its_mark_moves_its_own_revision_and_goes_with_the_
 }
 
 /// A reviewer row keeps the head its session last reviewed, and says once
-/// whether that moved (029).
+/// whether that moved (reviewing-a-request).
 #[tokio::test]
 async fn a_reviewed_sha_moves_once() {
     let (store, _dir, row) = store_with_my_pull_request().await;
@@ -6539,8 +6542,9 @@ async fn a_reviewed_sha_moves_once() {
     assert!(moved, "a later sha moves it again");
 }
 
-/// Asking to keep a request of mine by hand (032) writes the pin and the
-/// skills; a second ask moves them; `None` clears every one of them.
+/// Asking to keep a request of mine by hand (babysitting-a-request-by-hand)
+/// writes the pin and the skills; a second ask moves them; `None` clears every
+/// one of them.
 #[tokio::test]
 async fn babysitting_a_request_of_mine_writes_its_pin_and_its_skills() {
     let (store, _dir, row) = store_with_my_pull_request().await;
@@ -7388,10 +7392,11 @@ async fn a_closed_request_leaves_its_failed_task_open_until_the_next_start() {
     );
 }
 
-/// A pull request operation runs on no workflow of the catalog (029, 032):
-/// the catalog lists neither name, no goal or repository default names
-/// either, a workflow of the user's own cannot take either name, and each
-/// operation's task snapshots its one fixed column.
+/// A pull request operation runs on no workflow of the catalog
+/// (reviewing-a-request, babysitting-a-request-by-hand): the catalog lists
+/// neither name, no goal or repository default names either, a workflow of the
+/// user's own cannot take either name, and each operation's task snapshots its
+/// one fixed column.
 #[tokio::test]
 async fn pull_request_operations_run_on_no_workflow_of_the_catalog() {
     let (store, _dir) = test_store().await;
@@ -7655,9 +7660,9 @@ async fn operation_gate_upgrade_preserves_custom_settings_and_history() {
     );
 }
 
-/// Ariadne holds no approval of a request of its own (029 rule 15a):
-/// migration 0009 drops the table 0005 made, so a migrated database has no
-/// `pull_request_approvals` table.
+/// Ariadne holds no approval of a request of its own (reviewing-a-request, "No
+/// Ariadne approval"): migration 0009 drops the table 0005 made, so a migrated
+/// database has no `pull_request_approvals` table.
 #[tokio::test]
 async fn a_migrated_database_has_no_pull_request_approvals_table() {
     let dir = tempfile::tempdir().unwrap();
@@ -7869,7 +7874,7 @@ async fn host_rows_survive_reopening_and_keep_local_color() {
 }
 
 /// A key is kept by `None` and cleared by an empty one, a taken name is a
-/// conflict, and an absent name is not found (042).
+/// conflict, and an absent name is not found (ai-gateways).
 #[tokio::test]
 async fn ai_gateway_rows_survive_reopening_and_keep_or_clear_their_key() {
     let (store, dir) = test_store().await;
@@ -7917,7 +7922,7 @@ async fn ai_gateway_rows_survive_reopening_and_keep_or_clear_their_key() {
 }
 
 /// The coding models of a gateway start empty, keep their order through a
-/// reopen, and survive an update of the address and the key (042).
+/// reopen, and survive an update of the address and the key (ai-gateways).
 #[tokio::test]
 async fn the_coding_models_of_a_gateway_are_an_ordered_list_an_update_keeps() {
     let (store, dir) = test_store().await;
@@ -7945,7 +7950,8 @@ async fn the_coding_models_of_a_gateway_are_an_ordered_list_an_update_keeps() {
 }
 
 /// The display state an agent reported is read back after the store is
-/// reopened, as a daemon restart reopens it (021 rule 24).
+/// reopened, as a daemon restart reopens it (acp-runtime, "Display state across
+/// a restart").
 #[tokio::test]
 async fn a_sessions_display_state_survives_a_reopened_store() {
     let (store, dir) = test_store().await;
@@ -7989,7 +7995,7 @@ async fn a_sessions_display_state_survives_a_reopened_store() {
 
 /// A new launch hides the earlier launch's state at once, its first report
 /// starts from an empty state, and a report from the replaced launch changes
-/// nothing (021 rule 24).
+/// nothing (acp-runtime, "Write from a replaced launch").
 #[tokio::test]
 async fn a_new_launch_replaces_the_display_state_of_the_earlier_launch() {
     let (store, _dir) = test_store().await;
@@ -8036,7 +8042,8 @@ async fn a_new_launch_replaces_the_display_state_of_the_earlier_launch() {
 }
 
 /// A launch that has reported no display state reads as none, and a launch
-/// that reported empty commands reads as that report (040 rule 33).
+/// that reported empty commands reads as that report (trajectory, "Reported
+/// empty command list").
 #[tokio::test]
 async fn a_reported_empty_state_is_told_from_no_report() {
     let (store, _dir) = test_store().await;
@@ -8238,7 +8245,7 @@ fn reference(
 
 /// A move records the copy on the old worker as revoked, and that copy
 /// never gets authorization: not while the move runs, and not after it.
-/// Only the worker the reference names gets it (037).
+/// Only the worker the reference names gets it (hosts).
 #[tokio::test]
 async fn a_revoked_copy_of_a_moved_task_never_gets_authorization() {
     let (store, _dir) = test_store().await;
@@ -8310,7 +8317,7 @@ async fn a_revoked_copy_of_a_moved_task_never_gets_authorization() {
 /// The draft of a move is not cancelled while the move runs. After a daemon
 /// stop, a move of a source reference keeps its mark, its plan and its
 /// draft, and waits for the follower of its old host. The draft of a local
-/// move, which no mark holds, is due for cancel (037).
+/// move, which no mark holds, is due for cancel (hosts).
 #[tokio::test]
 async fn a_move_that_a_stop_ended_waits_for_its_host_or_gives_up_its_draft() {
     let (store, _dir) = test_store().await;
@@ -8353,7 +8360,7 @@ fn an_explanation(subject: ExplanationSubject) -> NewExplanation {
 
 /// One explanation runs for a task at a time: the refused start leaves no
 /// session behind, and an ended one ends once and makes room for the next
-/// (044).
+/// (explanations).
 #[tokio::test]
 async fn one_explanation_runs_for_a_subject_and_ends_once() {
     let world = World::new().await;
@@ -8438,8 +8445,8 @@ async fn one_explanation_runs_for_a_subject_and_ends_once() {
 }
 
 /// The key of a kept explanation is the subject, the model, the effort and
-/// the two commits (044): each part of it on its own misses, a failed one is
-/// no entry, and a hit is the one asked for last.
+/// the two commits (explanations): each part of it on its own misses, a failed
+/// one is no entry, and a hit is the one asked for last.
 #[tokio::test]
 async fn a_kept_explanation_is_found_by_its_whole_key() {
     let world = World::new().await;
@@ -8506,7 +8513,7 @@ async fn a_kept_explanation_is_found_by_its_whole_key() {
 }
 
 /// An explanation of a request goes with the row, and its session stays
-/// for the record (044).
+/// for the record (explanations).
 #[tokio::test]
 async fn an_explanation_goes_with_its_pull_request_row() {
     let (store, _dir, row) = store_with_my_pull_request().await;

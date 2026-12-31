@@ -1,6 +1,6 @@
-//! The trajectory routes (039): the snapshot, its stream, and the pages of
-//! older turns, of a turn's steps and of a subagent's steps, against the
-//! scriptable stub agent.
+//! The trajectory routes (posts-to-a-session): the snapshot, its stream, and
+//! the pages of older turns, of a turn's steps and of a subagent's steps,
+//! against the scriptable stub agent.
 
 use crate::common;
 
@@ -429,7 +429,8 @@ async fn a_streamed_run_keeps_its_id_across_opens_and_ends_on_its_stored_id() {
 
 /// A cold open of 101 waiting questions holds the newest 100. An answer to
 /// one of them is one revision that also brings the 101st in: no client
-/// sees, or joins on, a turn of 99 (040, rule 16).
+/// sees, or joins on, a turn of 99 (trajectory, "One revision for an event and
+/// its refill").
 #[tokio::test]
 async fn an_answer_and_the_refill_it_calls_for_are_one_revision() {
     let h = harness().await;
@@ -505,7 +506,8 @@ async fn an_answer_and_the_refill_it_calls_for_are_one_revision() {
 /// The detail of a call: a running call shows its latest stored progress,
 /// an ended one its command, directory, output and exit code, and the raw
 /// data comes only with `raw=true`. A progress row of the call names no
-/// item (040, rules 49 to 52, 54).
+/// item (trajectory, "Call detail route" to "Unstored progress of a call",
+/// "Unknown item of a detail").
 #[tokio::test]
 async fn a_call_detail_gives_its_command_its_progress_and_raw_data_on_demand() {
     let h = harness().await;
@@ -599,7 +601,8 @@ async fn a_call_detail_gives_its_command_its_progress_and_raw_data_on_demand() {
 
 /// A call's content block with bytes names a blob, and the blob route
 /// answers its bytes with its MIME type. An unknown item, an item that is
-/// no call, and an unknown blob are each a 404 (040, rules 53, 54).
+/// no call, and an unknown blob are each a 404 (trajectory, "Blob route",
+/// "Unknown item of a detail").
 #[tokio::test]
 async fn a_blob_answers_the_bytes_of_its_block_and_unknown_ids_are_not_found() {
     let h = harness().await;
@@ -665,7 +668,7 @@ async fn a_blob_answers_the_bytes_of_its_block_and_unknown_ids_are_not_found() {
 
 /// A stop that ends a turn over an open call interrupts the call: its step
 /// and its detail give the same status and the same `detail_rev`
-/// (040, rules 12, 49).
+/// (trajectory, "Open calls at the turn end", "Pending call in a call detail").
 #[tokio::test]
 async fn a_call_its_turn_interrupts_has_one_revision_in_its_step_and_its_detail() {
     let h = harness().await;

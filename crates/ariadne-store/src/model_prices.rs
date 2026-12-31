@@ -1,5 +1,5 @@
 //! The fetches of the model prices: the last attempt, and the last good
-//! document, replaced as one (045).
+//! document, replaced as one (model-prices).
 
 use crate::{KeptModelPrices, Result, Store, now};
 

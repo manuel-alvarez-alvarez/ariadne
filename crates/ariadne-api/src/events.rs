@@ -120,9 +120,9 @@ pub struct EventListQuery {
 }
 
 /// The phrase each `session.diagnosis` category reads as, beside the
-/// original failure it never replaces (024). `None` for a category this
-/// build does not recognise, read back by its raw spelling instead of
-/// invented words.
+/// original failure it never replaces (advisory-failure-diagnosis). `None` for
+/// a category this build does not recognise, read back by its raw spelling
+/// instead of invented words.
 fn diagnosis_label(category: &str) -> Option<&'static str> {
     Some(match category {
         "exhausted" => "quota exhaustion",

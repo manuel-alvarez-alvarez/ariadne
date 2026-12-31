@@ -3,8 +3,8 @@
 //! The text is the history a new agent reads before it goes on with a
 //! session its predecessor cannot carry across: the events of the old
 //! session, folded into the typed turns of the trajectory
-//! ([`crate::trajectory::Fold`], 040), and written out as one fenced entry
-//! per prompt, step or plan.
+//! ([`crate::trajectory::Fold`], trajectory), and written out as one fenced
+//! entry per prompt, step or plan.
 
 use std::collections::HashMap;
 
@@ -27,11 +27,11 @@ const FENCE_OPEN: char = '⟪';
 const FENCE_CLOSE: char = '⟫';
 
 /// A prompt the daemon sent keeps its first lines, with a count of the rest
-/// (008 rule 24).
+/// (sessions-terminals-and-logs, "Session switch").
 const DAEMON_PROMPT_FOLD: usize = 6;
 
 /// A tool's output or a diff is folded to its last lines, with a count of
-/// the hidden ones (008 rule 25).
+/// the hidden ones (sessions-terminals-and-logs, "Session switch").
 const BODY_FOLD: usize = 10;
 
 /// The opening line of every handoff: what the text is, and what the agent
@@ -1242,7 +1242,8 @@ mod tests {
     }
 
     /// `INTRO` and every omission note it may carry are Simplified Technical
-    /// English (006 rule 11): the text every switched session reads ahead
+    /// English (prompts-and-simplified-technical-english, "Simplified Technical
+    /// English of shipped texts"): the text every switched session reads ahead
     /// of its own history.
     #[test]
     fn the_intro_and_the_omission_notes_are_simplified_technical_english() {

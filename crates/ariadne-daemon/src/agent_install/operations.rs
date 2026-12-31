@@ -1,5 +1,5 @@
 //! What the user commands on an agent: its install, its upgrade and its
-//! uninstall (043). One agent has one of them at a time.
+//! uninstall (agent-install). One agent has one of them at a time.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;

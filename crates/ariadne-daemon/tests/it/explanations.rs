@@ -1,5 +1,5 @@
-//! Explanations of a change (044): a fresh explainer session reads the change
-//! of a task or of a pull request, submits one walkthrough and ends.
+//! Explanations of a change (explanations): a fresh explainer session reads the
+//! change of a task or of a pull request, submits one walkthrough and ends.
 
 use std::path::{Path, PathBuf};
 
@@ -327,7 +327,7 @@ fn skill_of(h: &Harness, session: &AgentSession) -> PathBuf {
 }
 
 /// The `explainer` skill is edited and reset as any other: the next start
-/// loads what the skill says then (044, 017).
+/// loads what the skill says then (explanations, skills-and-staffed-agents).
 #[tokio::test]
 async fn an_edit_of_the_explainer_skill_reaches_the_next_start_and_a_reset_restores_it() {
     const EDITED: &str = "---\nname: explainer\ndescription: our way\n---\nExplain it twice.\n";
@@ -1635,7 +1635,8 @@ async fn a_request_whose_review_stopped_is_explained_in_a_cut_that_goes_with_its
 }
 
 /// The session-less reads of a request never take an explainer's worktree
-/// (029): a commit made in the cut is not the change of the request.
+/// (reviewing-a-request): a commit made in the cut is not the change of the
+/// request.
 #[tokio::test]
 async fn an_explainer_lends_no_worktree_to_the_reads_of_its_request() {
     let stub = stub_forge_cli(json!([]));
@@ -1720,7 +1721,7 @@ async fn a_request_of_a_task_is_explained_in_the_worktree_of_the_task() {
 }
 
 /// A task that is over keeps its explanation at work while its worktree
-/// stays (044).
+/// stays (explanations).
 #[tokio::test]
 async fn a_failed_task_is_explained_while_its_worktree_stays() {
     let t = Changed::on(harness().scheduler().await).await;

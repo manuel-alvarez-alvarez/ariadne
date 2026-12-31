@@ -108,9 +108,10 @@ fn a_task_is_one_commit_and_nothing_amends_a_pushed_one() {
 /// `conflict-resolution` says "pass the work, with the report" at its own
 /// end, and the four other produce skills say "Send the report.": the agent
 /// seat text owns the `complete_step` call and binds the report to the
-/// column report (006 rule 21), and the `agent` supplement of
-/// `conflict-resolution` holds its call. None of them restates a field of
-/// the report, which the `complete_step` description alone defines.
+/// column report (prompts-and-simplified-technical-english, "Call of the
+/// conflict-resolution supplement"), and the `agent` supplement of
+/// `conflict-resolution` holds its call. None of them restates a field of the
+/// report, which the `complete_step` description alone defines.
 #[test]
 fn a_produce_skill_names_the_report_where_it_ends_a_stage() {
     for (name, ending) in [
@@ -135,12 +136,13 @@ fn a_produce_skill_names_the_report_where_it_ends_a_stage() {
 }
 
 /// `coding`, `documentation`, `research` and `spec-writing` name no
-/// Ariadne word (017 rule 16). Each Ariadne rule they held has an owner
-/// outside them: the agent seat text owns the report call and the binding
-/// of the requester, the stage and the report (006 rule 21). None of the
-/// four has a supplement, since none holds an Ariadne rule of its own.
-/// `coding` keeps the four ticket sections and the report line for each
-/// Criteria number in plain words.
+/// Ariadne word (skills-and-staffed-agents, "No Ariadne word in a shipped
+/// skill"). Each Ariadne rule they held has an owner outside them: the agent
+/// seat text owns the report call and the binding of the requester, the stage
+/// and the report (prompts-and-simplified-technical-english, "Skills with no
+/// supplement"). None of the four has a supplement, since none holds an Ariadne
+/// rule of its own. `coding` keeps the four ticket sections and the report line
+/// for each Criteria number in plain words.
 #[test]
 fn the_four_produce_skills_name_no_ariadne_word_and_have_no_supplement() {
     for name in ["coding", "documentation", "research", "spec-writing"] {

@@ -40,7 +40,7 @@ impl Store {
         Ok(self.create_goal_as(new, None).await?.0)
     }
 
-    /// The linked goal of `origin_goal_id`, a goal of another daemon (037),
+    /// The linked goal of `origin_goal_id`, a goal of another daemon (hosts),
     /// made where none exists. Answers whether it was made. The lookup and
     /// the insert are one write transaction on the one writer, so two creates
     /// for one origin goal make one goal.
@@ -234,10 +234,11 @@ impl Store {
     }
 
     /// Complete an `active` goal whose every task is `finished` or
-    /// `cancelled` (001 rule 3). The check of the tasks and the write are one
-    /// write transaction on the one writer, so a task that a linked goal
-    /// admits at the same time (037) either comes first and refuses the
-    /// completion, or comes after and is refused itself.
+    /// `cancelled` (goal-and-task-lifecycle, "Completion in one transaction").
+    /// The check of the tasks and the write are one write transaction on the
+    /// one writer, so a task that a linked goal admits at the same time (hosts)
+    /// either comes first and refuses the completion, or comes after and is
+    /// refused itself.
     pub async fn complete_goal(&self, id: &str) -> Result<Goal> {
         let mut tx = self.w().begin().await?;
         let goal: Goal = Self::fetch_by_in_tx(&mut tx, "goal", "goals", id).await?;
@@ -296,7 +297,8 @@ impl Store {
             .bind(id)
             .execute(&mut *tx)
             .await?;
-        // An ended goal runs no automatic retry (001 rule 3).
+        // An ended goal runs no automatic retry
+        // (scheduler-attention-and-watchdogs, "Automatic retry").
         sqlx::query(
             "DELETE FROM task_auto_retries WHERE task_id IN (SELECT id FROM tasks WHERE goal_id = ?)",
         )

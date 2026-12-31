@@ -1,4 +1,5 @@
-//! The orchestrator plans in its agent's plan mode (021 rule 22).
+//! The orchestrator plans in its agent's plan mode (acp-runtime, "Plan mode of
+//! a planning orchestrator").
 //!
 //! A launch of the orchestrator of a goal in planning sets the agent's `plan`
 //! mode before its first prompt, where the agent offers one: a configuration
@@ -248,8 +249,8 @@ async fn a_planning_orchestrator_switched_to_another_agent_starts_in_plan_mode()
     assert_eq!(modes_set(&h), ["plan", "plan"]);
 }
 
-/// The approval of the plan document (046) puts the live orchestrator back in
-/// the mode it ran in before the daemon set `plan`.
+/// The approval of the plan document (plan-documents) puts the live
+/// orchestrator back in the mode it ran in before the daemon set `plan`.
 #[tokio::test]
 async fn approving_the_plan_puts_the_orchestrator_back_in_its_own_mode() {
     let h = harness().await;
@@ -364,7 +365,7 @@ fn modes_of(stub: &StubAcpAgent) -> Vec<String> {
 
 /// Claude's agent starts in `auto`, where it approves calls itself. A launch
 /// and a resume put it in `default`, so its requests reach the daemon
-/// (021 rule 25).
+/// (acp-runtime, "Default mode of Claude").
 #[tokio::test]
 async fn claude_is_put_in_default_mode_on_a_launch_and_a_resume() {
     let dir = tempfile::tempdir().unwrap();
@@ -644,7 +645,8 @@ fn asking_for(name: &str) -> Value {
 /// In plan mode, Claude Code asks permission for an Ariadne tool. While the
 /// goal is in planning, the daemon allows it in every repository permission
 /// mode, and records the answer as its own, so the orchestrator can plan
-/// (003 rule 18, 021 rule 9).
+/// (planning-a-goal, "Permission for the Ariadne tools", acp-runtime, "Record
+/// of a planning answer").
 #[tokio::test]
 async fn a_planning_orchestrator_is_allowed_an_ariadne_tool_in_every_permission_mode() {
     for mode in [

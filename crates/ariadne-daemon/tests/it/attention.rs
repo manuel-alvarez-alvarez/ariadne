@@ -232,8 +232,8 @@ async fn a_task_failed_for_another_reason_is_its_own_unknown_item() {
 
 /// Two tasks failed for different, unrelated reasons stay two separate
 /// `unknown` items: there is no reliable evidence they share a cause, so
-/// they are never guessed into one group (009, "unknown causes remain
-/// separate").
+/// they are never guessed into one group (needs-attention, "Unknown items stay
+/// apart").
 #[tokio::test]
 async fn two_tasks_failed_for_different_reasons_stay_separate_unknown_items() {
     let h = harness().await;
@@ -390,8 +390,9 @@ async fn a_quota_items_affected_entry_names_the_sessions_task() {
 }
 
 /// A session nobody is waiting on — one whose task moved past the column it
-/// ran — raises no quota item even while exhausted, the same rule 009 gives
-/// every other attention reason (`attention::work_is_active`).
+/// ran — raises no quota item even while exhausted, the same rule
+/// `scheduler-attention-and-watchdogs` gives every other attention reason
+/// (`attention::work_is_active`).
 #[tokio::test]
 async fn an_exhausted_session_nobody_is_waiting_on_raises_no_quota_item() {
     let h = harness().await;
@@ -525,7 +526,8 @@ async fn a_forge_cli_signed_out_mid_fetch_is_confirmed_reactively_and_reaches_th
 /// A forge fetch error that does not name a missing CLI raises nothing:
 /// `forge/poll.rs` keeps retrying it forever with no budget to spend, so
 /// there is no evidence here that recovery has given up — only that it is
-/// still trying, which this list never raises for (009).
+/// still trying, which this list never raises for
+/// (scheduler-attention-and-watchdogs).
 #[tokio::test]
 async fn a_forge_fetch_error_that_names_no_missing_cli_raises_nothing() {
     let h = harness().await;
@@ -675,9 +677,10 @@ async fn a_failed_tasks_item_stays_suppressed_while_its_orchestrators_turn_on_it
     h.agent.reprogram(script);
 
     let cast = h.cast().await;
-    // `tell_orchestrator` is only reached once the goal is active (009
-    // rule 4) — planning only nudges a running orchestrator, it never
-    // tells one of a failed task.
+    // `tell_orchestrator` is only reached once the goal is active
+    // (scheduler-attention-and-watchdogs, "Orchestrator of decisions") —
+    // planning only nudges a running orchestrator, it never tells one of a
+    // failed task.
     h.store
         .set_goal_status(&cast.goal.id, ariadne_core::GoalStatus::Active)
         .await
@@ -1534,9 +1537,9 @@ async fn a_recovery_items_id_is_stable_across_a_fresh_store_connection() {
 
 /// A request that asks for my review, with no review asked directly on
 /// its own row, offers a manual start: nothing else will ever start a
-/// reviewer session for it (029). Asking clears the item; stopping that
-/// ask, while the forge's own timeline still asks for my review, brings
-/// it back — nobody is assigned to it again.
+/// reviewer session for it (reviewing-a-request). Asking clears the item;
+/// stopping that ask, while the forge's own timeline still asks for my review,
+/// brings it back — nobody is assigned to it again.
 #[tokio::test]
 async fn an_unpinned_review_request_offers_a_manual_start_item() {
     let h = harness().await;
@@ -1650,7 +1653,8 @@ async fn a_review_request_recovery_has_given_up_on_carries_no_second_item() {
 
 /// A kept request with every check green, a clean merge state and no open
 /// comment raises no item: a merge is the user's own step on the forge, and
-/// nothing in Needs attention announces it (031 rule 15).
+/// nothing in Needs attention announces it (needs-attention, "Use of the
+/// readiness evidence").
 #[tokio::test]
 async fn a_kept_request_ready_to_merge_raises_no_item() {
     let h = harness().await;
@@ -2285,11 +2289,10 @@ fn escalations(list: &AttentionListDto) -> Vec<&ariadne_api::attention::Attentio
         .collect()
 }
 
-/// One item per escalated thread (031): it names the thread by its path
-/// and its first line, asks the user to answer or resolve it on the
-/// forge, targets the request, and dates from the escalation. A comment
-/// later than the escalated one clears its thread's item, and so does a
-/// resolve on the forge.
+/// One item per escalated thread (needs-attention): it names the thread by its
+/// path and its first line, asks the user to answer or resolve it on the forge,
+/// targets the request, and dates from the escalation. A comment later than the
+/// escalated one clears its thread's item, and so does a resolve on the forge.
 #[tokio::test]
 async fn each_escalated_thread_raises_its_own_item_until_the_forge_settles_it() {
     let h = harness().await;
@@ -2366,10 +2369,10 @@ async fn each_escalated_thread_raises_its_own_item_until_the_forge_settles_it() 
     assert!(escalations(&list).is_empty(), "{:?}", list.items);
 }
 
-/// A review session's escalation raises the same item as a keeper's (031):
-/// the same producer, summary shape, action, target and dating, and the
-/// same clearing. The reviewer escalates a thread its own review opened;
-/// the keeper escalates the other.
+/// A review session's escalation raises the same item as a keeper's
+/// (needs-attention): the same producer, summary shape, action, target and
+/// dating, and the same clearing. The reviewer escalates a thread its own
+/// review opened; the keeper escalates the other.
 #[tokio::test]
 async fn a_review_sessions_escalation_raises_the_same_item_as_a_keepers() {
     let h = harness().await;
@@ -2455,8 +2458,8 @@ async fn a_review_sessions_escalation_raises_the_same_item_as_a_keepers() {
     assert!(found[0].id.ends_with(":rc-5"), "{found:?}");
 }
 
-/// A dismissal hides one thread's item alone (031): the other thread's
-/// stays. A later escalation of the dismissed thread brings it back.
+/// A dismissal hides one thread's item alone (needs-attention): the other
+/// thread's stays. A later escalation of the dismissed thread brings it back.
 #[tokio::test]
 async fn dismissing_one_escalated_thread_hides_no_other_and_a_new_escalation_returns_it() {
     let h = harness().await;
@@ -2493,7 +2496,7 @@ async fn dismissing_one_escalated_thread_hides_no_other_and_a_new_escalation_ret
 }
 
 /// A merged or closed request raises no escalation item, whatever its
-/// marks hold (031).
+/// marks hold (needs-attention).
 #[tokio::test]
 async fn a_closed_request_raises_no_escalation_item() {
     let h = harness().await;
@@ -2510,9 +2513,10 @@ async fn a_closed_request_raises_no_escalation_item() {
     }
 }
 
-/// A reply made before the escalation does not settle it (031): the keeper
-/// answers a finding, still disagrees, and escalates the finding itself. The
-/// item stands until a comment after the escalation, or a resolve, clears it.
+/// A reply made before the escalation does not settle it (needs-attention): the
+/// keeper answers a finding, still disagrees, and escalates the finding itself.
+/// The item stands until a comment after the escalation, or a resolve, clears
+/// it.
 #[tokio::test]
 async fn a_reply_before_the_escalation_does_not_clear_its_item() {
     let h = harness().await;
@@ -2542,9 +2546,9 @@ async fn a_reply_before_the_escalation_does_not_clear_its_item() {
 }
 
 /// Two escalated comments of one thread, written at the same second, are
-/// one item (031): the thread's latest escalation names it. A dismissal
-/// hides the thread whole, and a new escalation of either comment brings
-/// it back as one item again.
+/// one item (needs-attention): the thread's latest escalation names it. A
+/// dismissal hides the thread whole, and a new escalation of either comment
+/// brings it back as one item again.
 #[tokio::test]
 async fn two_escalated_comments_of_one_thread_at_one_time_raise_one_item() {
     let h = harness().await;

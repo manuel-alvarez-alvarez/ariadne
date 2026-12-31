@@ -1,5 +1,7 @@
 //! The order and the pace of the agents that the scheduler starts on one host,
-//! and the limit on the agents at work there (009, rules 53 to 56).
+//! and the limit on the agents at work there
+//! (scheduler-attention-and-watchdogs, "One agent start at a time" to "End of a
+//! waiting reason").
 //!
 //! No test here reads the machine. Each one records the load samples itself,
 //! and sets the wait between two starts: [`LONG`] never ends in a test, and no

@@ -28,9 +28,9 @@ pub(crate) use recovery::last_session_error;
 /// Registering a producer is adding a call here and extending it, the one
 /// extension point this route gives a later task: [`recovery`],
 /// [`agent_requests`] (a live session's own flag), [`questions`], [`planning`], [`goal_done`] and
-/// [`pull_requests`] are complete (031). A producer whose read fails costs the list its `complete`
-/// flag rather than its other producers' items, so a partial read never
-/// answers as if nothing were wrong.
+/// [`pull_requests`] are complete (needs-attention). A producer whose read
+/// fails costs the list its `complete` flag rather than its other producers'
+/// items, so a partial read never answers as if nothing were wrong.
 pub(crate) async fn collect_raw(store: &Store, launcher: &Launcher) -> AttentionListDto {
     let mut items = Vec::new();
     let mut complete = true;
@@ -156,14 +156,14 @@ pub async fn work_is_active(store: &Store, session: &AgentSession) -> bool {
             Ok(GoalStatus::Planning | GoalStatus::Active)
         ),
         // A pull request session, reviewer's or keeper's, works for its
-        // request while Ariadne does (029, 032): what it raises is owed
-        // until a human merged or closed the request, which takes the
-        // request's row away.
+        // request while Ariadne does (reviewing-a-request,
+        // babysitting-a-request-by-hand): what it raises is owed until a human
+        // merged or closed the request, which takes the request's row away.
         Some(Seat::Reviewer | Seat::Keeper) => match &session.pull_request_id {
             Some(pull_request_id) => store.get_pull_request(pull_request_id).await.is_ok(),
             None => false,
         },
-        // An explainer works until its explanation ends (044).
+        // An explainer works until its explanation ends (explanations).
         Some(Seat::Explainer) => store
             .explanation_of_session(&session.id)
             .await
@@ -178,11 +178,12 @@ async fn task_of(store: &Store, session: &AgentSession) -> Option<Task> {
 
 /// [`work_is_active`]'s own question, propagating a store error rather
 /// than collapsing it to "not active": the scheduler's sweeps are right to
-/// read a failed lookup as "nothing owed, try again next tick" (009 rule
-/// 26), but a producer answering an HTTP read must tell a session that is
-/// genuinely not worth a human's time from one its own evidence could not
-/// be read for — the first costs nothing to miss, the second must cost
-/// the list its `complete` flag instead.
+/// read a failed lookup as "nothing owed, try again next tick"
+/// (scheduler-attention-and-watchdogs, "Budget for the agent"), but a producer
+/// answering an HTTP read must tell a session that is genuinely not worth a
+/// human's time from one its own evidence could not be read for — the first
+/// costs nothing to miss, the second must cost the list its `complete` flag
+/// instead.
 pub(crate) async fn work_is_active_checked(store: &Store, session: &AgentSession) -> Result<bool> {
     Ok(match session.seat() {
         None => session.status().is_live(),

@@ -1,4 +1,4 @@
-//! Placement of a task that names no host (037): the daemon picks the best
+//! Placement of a task that names no host (hosts): the daemon picks the best
 //! eligible host when the task can start.
 //!
 //! The goal's daemon of each test samples no machine, so `local` has no

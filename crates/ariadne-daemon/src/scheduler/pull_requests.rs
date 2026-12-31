@@ -1,14 +1,16 @@
 //! What a pull request wants of the scheduler.
 //!
 //! A request of mine is the request a task opened, and the agent of that
-//! task's `pr` column keeps it until a human merges or closes it (030): the
-//! news of the request is handed to that agent's session, once. It gets no
+//! task's `pr` column keeps it until a human merges or closes it (workflows):
+//! the news of the request is handed to that agent's session, once. It gets no
 //! session of its own. The task's own pass starts, resumes and watches the
-//! agent; an idle agent on an open request waits on the forge (009).
+//! agent; an idle agent on an open request waits on the forge
+//! (scheduler-attention-and-watchdogs).
 //!
 //! Any request explicitly asked for can have a reviewer and a keeper
-//! session (029, 032). Each follows its own ask, independently of authorship
-//! or GitHub review assignments, until stopped, merged or closed.
+//! session (reviewing-a-request, babysitting-a-request-by-hand). Each follows
+//! its own ask, independently of authorship or GitHub review assignments, until
+//! stopped, merged or closed.
 
 use std::time::{Duration, Instant};
 
@@ -139,8 +141,9 @@ impl super::Scheduler {
         // What follows acts on the operation tasks and their sessions: it
         // holds the request's operation lock, and reads the row again under
         // it, so it never sees a start or a stop the HTTP route has half
-        // written (029, 032). The lock is let go before the keeping pass,
-        // which touches no operation task.
+        // written (reviewing-a-request, babysitting-a-request-by-hand). The
+        // lock is let go before the keeping pass, which touches no operation
+        // task.
         let operation_lock = self
             .store
             .pr_operation_lock(&named.repository_id, named.number)
@@ -252,7 +255,8 @@ impl super::Scheduler {
             Settled::Stopped => return Ok(()),
         };
         // Review and keeper sessions follow their own explicit asks,
-        // independently of who authored the request (029, 032).
+        // independently of who authored the request (reviewing-a-request,
+        // babysitting-a-request-by-hand).
         if pull.review_asked
             || self.launcher.pull_request_worktree_exists(&pull.id)
             || !self.live_reviewer_sessions(&pull.id).await?.is_empty()
@@ -342,13 +346,13 @@ impl super::Scheduler {
         Ok(())
     }
 
-    /// The task of an operation on a request, held to the request (029,
-    /// 032): it finishes when the request merges, fails on close, and
-    /// cancels where the ask is gone — a stop whose own write did not
-    /// finish — or where it was ended by hand, which also takes the ask
-    /// down. Answers the open task's owner, where one stays open. An ask
-    /// made before such tasks existed has none and runs as it did. The
-    /// caller holds the request's operation lock.
+    /// The task of an operation on a request, held to the request
+    /// (reviewing-a-request, babysitting-a-request-by-hand): it finishes when
+    /// the request merges, fails on close, and cancels where the ask is gone —
+    /// a stop whose own write did not finish — or where it was ended by hand,
+    /// which also takes the ask down. Answers the open task's owner, where one
+    /// stays open. An ask made before such tasks existed has none and runs as
+    /// it did. The caller holds the request's operation lock.
     async fn settle_pr_operation(
         &mut self,
         pull: &PullRequest,
@@ -435,17 +439,17 @@ impl super::Scheduler {
         Ok(crate::forge::live::of_row(&self.store, &self.launcher.live, row).await?)
     }
 
-    /// Stop working on a request (026): its row goes, and what was read of
-    /// it is forgotten. Its sessions stay, let go of it.
+    /// Stop working on a request (pull-requests): its row goes, and what was
+    /// read of it is forgotten. Its sessions stay, let go of it.
     ///
     /// The row goes only as `asked` — who wanted the request when this pass
     /// read it — still holds. A pass decides from a view read several store
-    /// calls before this, and an ask by hand that lands in between (029,
-    /// 032) is one the view never saw: deleted regardless, the row would
-    /// take the ask with it, and the next fetch would read the request back
-    /// with nothing asked of it. Refused, everything stays, the read
-    /// included: the pass that ask itself woke reads the row anew and acts
-    /// on it.
+    /// calls before this, and an ask by hand that lands in between
+    /// (reviewing-a-request, babysitting-a-request-by-hand) is one the view
+    /// never saw: deleted regardless, the row would take the ask with it, and
+    /// the next fetch would read the request back with nothing asked of it.
+    /// Refused, everything stays, the read included: the pass that ask itself
+    /// woke reads the row anew and acts on it.
     async fn stop_working(&mut self, id: &str, asked: PullRequestAsks) -> anyhow::Result<()> {
         if self
             .store
@@ -464,7 +468,8 @@ impl super::Scheduler {
                 Err(e) => return Err(e.into()),
             }
         }
-        // Its explanations went with the row; their agents go now (044).
+        // Its explanations went with the row; their agents go now
+        // (explanations).
         self.settle_explainers().await;
         self.launcher.live.remove(id);
         self.pull_request_cleanup_retry.remove(id);
@@ -475,7 +480,7 @@ impl super::Scheduler {
 
     /// A request of mine: its news handed to the agent of the `pr` column
     /// of the task that opened it, and what is left of it taken down once it
-    /// ended and its task is over (030). One opened by hand has nobody to
+    /// ended and its task is over (workflows). One opened by hand has nobody to
     /// keep it.
     async fn keep_pass(
         &mut self,
@@ -526,7 +531,8 @@ impl super::Scheduler {
             }
             // Open with nobody to keep it: Ariadne stops working on it, but
             // for the review or the keeper session the user asked of it,
-            // which run on (029, 032).
+            // which run on (reviewing-a-request,
+            // babysitting-a-request-by-hand).
             if !pull.review_asked && !pull.babysit_asked {
                 return self.stop_working(&pull.id, pull.into()).await;
             }
@@ -586,7 +592,7 @@ impl super::Scheduler {
     /// Whether the agent keeping a request that merged is done with it: it
     /// was told the merge and the turn that read it has ended, or it has not
     /// answered in [`QUIET_NUDGE_SECS`] since, or no agent is up to tell at
-    /// all (030).
+    /// all (workflows).
     fn merge_is_read(&self, pull: &PullRequest, keeper: Option<&AgentSession>) -> bool {
         let Some(author) = keeper else {
             return true;
@@ -655,13 +661,13 @@ impl super::Scheduler {
     }
 
     /// Bring the merge of a request into the checkout before its step advances
-    /// (030), and answer the commit it landed as. The base is fetched from
-    /// the remote, the request's own merge commit — as the forge reported it —
-    /// must be on it, and the local base branch is fast-forwarded to it, so
-    /// the tasks that wait on this one branch from a base that holds it. A
+    /// (workflows), and answer the commit it landed as. The base is fetched
+    /// from the remote, the request's own merge commit — as the forge reported
+    /// it — must be on it, and the local base branch is fast-forwarded to it,
+    /// so the tasks that wait on this one branch from a base that holds it. A
     /// row the forge named no merge commit for is finished by its head where
-    /// the head is on the base, as after a fast-forward or rebase merge, and
-    /// by the fetched tip as the last resort.
+    /// the head is on the base, as after a fast-forward or rebase merge, and by
+    /// the fetched tip as the last resort.
     async fn land_merge_locally(&self, pull: &PullRequest) -> anyhow::Result<String> {
         let repo = self.store.get_repository(&pull.repository_id).await?;
         let path = std::path::PathBuf::from(&repo.path);
@@ -698,7 +704,7 @@ impl super::Scheduler {
 
     /// The live session of the agent that keeps a task's request: the agent
     /// of the column the task is in, or of the column it runs in the session
-    /// of (030). None while the task is in no column.
+    /// of (workflows). None while the task is in no column.
     async fn keeper_of(&self, task: &Task) -> anyhow::Result<Option<AgentSession>> {
         if task.step.is_none() {
             return Ok(None);
@@ -771,10 +777,10 @@ impl super::Scheduler {
 
     /// Hand the session the news it has not been told, once it has its
     /// briefing. The ACP driver marks it told right before the prompt goes
-    /// out, and gives the mark back where it never did (018); news of the
-    /// request still queued is not queued again. Where nothing is news but a
-    /// check or the base recovered, the mark is written at once, so its next
-    /// turn is news again.
+    /// out, and gives the mark back where it never did (posts-to-a-session);
+    /// news of the request still queued is not queued again. Where nothing is
+    /// news but a check or the base recovered, the mark is written at once, so
+    /// its next turn is news again.
     async fn tell_pull_request(
         &mut self,
         session: &AgentSession,
@@ -887,9 +893,9 @@ impl super::Scheduler {
         }
     }
 
-    /// A manually asked review (029): one live reviewer session while the
-    /// request is open, draft or not; its session and worktree taken down
-    /// otherwise.
+    /// A manually asked review (reviewing-a-request): one live reviewer session
+    /// while the request is open, draft or not; its session and worktree taken
+    /// down otherwise.
     async fn review_pass(
         &mut self,
         pull: &PullRequest,
@@ -908,15 +914,15 @@ impl super::Scheduler {
             .iter()
             .find(|s| s.seat() == Some(Seat::Reviewer) && self.launcher.acp.is_running(&s.id))
             .cloned();
-        // A session belongs to the task it started under (029): one left
-        // over from a task a stop ended, or from before operation tasks,
-        // goes, and the open task's own session takes the request.
+        // A session belongs to the task it started under (reviewing-a-request):
+        // one left over from a task a stop ended, or from before operation
+        // tasks, goes, and the open task's own session takes the request.
         let restarts = matches!(
             (&running, owner),
             (Some(session), Some(owner)) if session.task_id.as_deref() != Some(owner.task.id.as_str())
         );
         // A held host starts no review session, and keeps the one at work
-        // (037): the operation's task says why it waits.
+        // (hosts): the operation's task says why it waits.
         if self
             .pull_request_held(
                 pull,
@@ -957,7 +963,8 @@ impl super::Scheduler {
         }
         let Some(session) = running else {
             // Every role is reviewed on the pin asked directly on its own
-            // row (029): nothing else ever starts a session for it.
+            // row (reviewing-a-request): nothing else ever starts a session for
+            // it.
             let pin = AgentPin {
                 model: pull.review_model.clone().unwrap_or_default(),
                 effort: pull.review_effort.clone(),
@@ -1070,9 +1077,10 @@ impl super::Scheduler {
         }
     }
 
-    /// A request the user asked Ariadne to keep by hand (032): one
-    /// live keeper session while it is open and still asked for directly on
-    /// its own row; its session and worktree taken down otherwise.
+    /// A request the user asked Ariadne to keep by hand
+    /// (babysitting-a-request-by-hand): one live keeper session while it is
+    /// open and still asked for directly on its own row; its session and
+    /// worktree taken down otherwise.
     async fn babysit_pass(
         &mut self,
         pull: &PullRequest,
@@ -1114,7 +1122,7 @@ impl super::Scheduler {
             effort: pull.babysit_effort.clone(),
         };
         let skills = pull.babysit_skills();
-        // A held host starts no keeper session, and restarts none (037):
+        // A held host starts no keeper session, and restarts none (hosts):
         // the keeper at work goes on, and the operation's task says why a
         // new one waits.
         let restarts = running.as_ref().is_some_and(|session| {
@@ -1143,12 +1151,12 @@ impl super::Scheduler {
             return self.start_babysit_session(pull, pin, owner).await;
         };
         // A second ask can move the pin or the skills while this session
-        // still runs on the old ones (032): kill it and start fresh on the
-        // new ones, which reuses the worktree and the local branch rather
-        // than cutting them again, so its unpushed local work survives
-        // the restart. The skills a live session runs are not on its own
-        // row, so they are read off the last ask this map saw rather than
-        // off the session: absent, as right after the daemon restarts, a
+        // still runs on the old ones (babysitting-a-request-by-hand): kill it
+        // and start fresh on the new ones, which reuses the worktree and the
+        // local branch rather than cutting them again, so its unpushed local
+        // work survives the restart. The skills a live session runs are not on
+        // its own row, so they are read off the last ask this map saw rather
+        // than off the session: absent, as right after the daemon restarts, a
         // session already running is taken to run the current ones.
         let skills_changed = self
             .keeper_skills_applied
@@ -1156,7 +1164,8 @@ impl super::Scheduler {
             .is_some_and(|applied| *applied != skills);
         // A keeper from before operation tasks runs on until a new ask makes
         // the task: the ask then puts a session under it, which reuses
-        // the worktree and branch, so nothing unpushed is lost (032).
+        // the worktree and branch, so nothing unpushed is lost
+        // (babysitting-a-request-by-hand).
         let unowned = owner.is_some_and(|o| session.task_id.as_deref() != Some(o.task.id.as_str()));
         if session.model != pin.model || session.effort != pin.effort || skills_changed || unowned {
             info!(pull_request = %pull.id, session = %session.id, "the keeper's pin or owner changed, restarting it on the new one");
@@ -1188,10 +1197,11 @@ impl super::Scheduler {
         Ok(())
     }
 
-    /// Whether a session that `starts` for a request waits (009): for the
-    /// hold of the host, the agent limit or the pacing. The operation's
-    /// task, where there is one, keeps why it waits, and the wait clears once
-    /// nothing is held back. `session` is the one the start replaces.
+    /// Whether a session that `starts` for a request waits
+    /// (scheduler-attention-and-watchdogs): for the hold of the host, the agent
+    /// limit or the pacing. The operation's task, where there is one, keeps why
+    /// it waits, and the wait clears once nothing is held back. `session` is
+    /// the one the start replaces.
     async fn pull_request_held(
         &mut self,
         pull: &PullRequest,
@@ -1274,7 +1284,7 @@ impl super::Scheduler {
     /// The newest session of `seat` on a request, if any: what the
     /// spawn-retry budget reads to tell a dead launch from a live one, kept
     /// seat-scoped since a row can carry a reviewer and a keeper session
-    /// at once (032).
+    /// at once (babysitting-a-request-by-hand).
     async fn last_session_of(
         &self,
         pull_request_id: &str,
@@ -1291,11 +1301,12 @@ impl super::Scheduler {
             .rfind(|s| s.seat() == Some(seat)))
     }
 
-    /// A request asked for by hand that wants no keeper session (032):
-    /// merged, closed, or no longer asking. Its session is killed, its
-    /// worktree and local branch removed; Ariadne then stops working on it,
-    /// but for the task that still keeps it or the review still asked of it
-    /// (`pull_request_pass`'s own outer check decides that).
+    /// A request asked for by hand that wants no keeper session
+    /// (babysitting-a-request-by-hand): merged, closed, or no longer asking.
+    /// Its session is killed, its worktree and local branch removed; Ariadne
+    /// then stops working on it, but for the task that still keeps it or the
+    /// review still asked of it (`pull_request_pass`'s own outer check decides
+    /// that).
     async fn end_babysit(
         &mut self,
         pull: &PullRequest,

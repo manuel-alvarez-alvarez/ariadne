@@ -1,4 +1,4 @@
-//! `ariadne ai-gateway ...` (042).
+//! `ariadne ai-gateway ...` (ai-gateways).
 use anyhow::Result;
 use ariadne_api::ai_gateways::{
     AiGatewayDto, AiGatewayModelDto, AiGatewayModelsResponse, CreateAiGatewayRequest,

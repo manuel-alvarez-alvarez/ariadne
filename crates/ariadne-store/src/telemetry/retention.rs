@@ -508,8 +508,9 @@ mod tests {
         assert_eq!(values, [2.0, 2.0]);
     }
 
-    /// Rule 4a: the value of a series that does not change is older than the
-    /// raw retention, and every read within it still needs it.
+    /// `telemetry`, "Value kept for a series that holds it": the value of a
+    /// series that does not change is older than the raw retention, and every
+    /// read within it still needs it.
     #[tokio::test]
     async fn retention_keeps_the_value_of_an_unchanged_series() {
         let (_dir, store) = store().await;

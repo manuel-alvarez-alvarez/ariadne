@@ -118,7 +118,7 @@ fn slug(title: &str) -> String {
 /// The columns of `steps` that no agent of `agents` works, in column order:
 /// what a plan cannot start with, and what a retry cannot start without.
 /// A column that names another in `session:` runs in that column's session
-/// and takes no agent of its own (030).
+/// and takes no agent of its own (workflows).
 pub fn unstaffed_columns<'a>(steps: &'a [GoalStep], staffed: &[String]) -> Vec<&'a str> {
     steps
         .iter()
@@ -155,7 +155,7 @@ pub fn staffable_column<'a>(
 /// The skills that the agent of column `step` loads: the ones it is `named`,
 /// or else the ones of its column. The agent works each column that runs in
 /// its session, so it holds the skills of those columns too, after its own
-/// (030).
+/// (workflows).
 pub fn staffed_skills(
     steps: &[GoalStep],
     step: &GoalStep,
@@ -183,8 +183,9 @@ pub fn staffed_skills(
     Ok(skills)
 }
 
-/// The column whose agent works `step` (030): the column its `session:` key
-/// names, else `step` itself. A step that is no column of `steps` is its own.
+/// The column whose agent works `step` (workflows): the column its `session:`
+/// key names, else `step` itself. A step that is no column of `steps` is its
+/// own.
 pub fn agent_column<'a>(steps: &'a [GoalStep], step: &'a str) -> &'a str {
     steps
         .iter()
@@ -352,7 +353,7 @@ impl Store {
             .collect())
     }
 
-    /// The agent that works the task's current column (030): the agent of
+    /// The agent that works the task's current column (workflows): the agent of
     /// the column its `session:` key names, else the column's own agent. The
     /// one agent of a task with no workflow works it whole. None while the
     /// task is in no column, or where no agent staffs it.
@@ -519,19 +520,19 @@ impl Store {
     ///
     /// Nothing caps how many tasks a goal takes: how a goal breaks down is
     /// what the orchestrator settles with the user before it writes any of
-    /// them (003), and a number the store enforced afterwards could only
-    /// refuse a plan they had already agreed.
+    /// them (planning-a-goal), and a number the store enforced afterwards could
+    /// only refuse a plan they had already agreed.
     pub async fn create_task(&self, new: NewTask) -> Result<Task> {
         self.create_task_on(new, None, None, false).await
     }
 
     /// Create a task as [`Store::create_task`] does, whose host the daemon
-    /// chooses when the task can start (037).
+    /// chooses when the task can start (hosts).
     pub async fn create_unplaced_task(&self, new: NewTask) -> Result<Task> {
         self.create_task_on(new, None, None, true).await
     }
 
-    /// Whether the daemon has still to choose the host of task `id` (037).
+    /// Whether the daemon has still to choose the host of task `id` (hosts).
     pub async fn task_unplaced(&self, id: &str) -> Result<bool> {
         Ok(
             sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM unplaced_tasks WHERE task_id = ?)")
@@ -541,7 +542,7 @@ impl Store {
         )
     }
 
-    /// Give unplaced task `id` this daemon as its host (037). Refused where
+    /// Give unplaced task `id` this daemon as its host (hosts). Refused where
     /// the task has its host, or changed since `snapshot` was read.
     pub async fn place_task_here(&self, id: &str, snapshot: &crate::MoveSnapshot) -> Result<Task> {
         let placed = sqlx::query(
@@ -568,14 +569,14 @@ impl Store {
     }
 
     /// Create a far task: a task that runs on `host`, not on this daemon
-    /// (037). It is stored as [`Store::create_task`] stores a task, with the
+    /// (hosts). It is stored as [`Store::create_task`] stores a task, with the
     /// name of its host.
     pub async fn create_far_task(&self, new: NewTask, host: &str) -> Result<Task> {
         self.create_task_on(new, Some(host), None, false).await
     }
 
     /// Create the task of a linked goal that runs the far task
-    /// `origin_task_id` of the goal's daemon (037). The daemon holds one task
+    /// `origin_task_id` of the goal's daemon (hosts). The daemon holds one task
     /// for each origin task, in whatever goal and status: a repeated create
     /// answers the task it already holds, and `false`. A linked goal that is
     /// not `active` takes no new task: the create is a conflict.
@@ -603,7 +604,7 @@ impl Store {
     }
 
     /// The task that runs the far task `origin_task_id` of another daemon,
-    /// in whatever goal and status (037).
+    /// in whatever goal and status (hosts).
     pub async fn linked_task_of(&self, origin_task_id: &str) -> Result<Option<Task>> {
         Ok(
             sqlx::query_as::<_, Task>("SELECT * FROM tasks WHERE origin_task_id = ?")
@@ -878,7 +879,7 @@ impl Store {
     }
 
     /// How many tasks of this daemon run on each host or are free to start
-    /// there (037), by host name, with `local` for its own. A `pending` task
+    /// there (hosts), by host name, with `local` for its own. A `pending` task
     /// counts only where its goal is active and every dependency finished: a
     /// far task stays `pending` until its worker takes the authorization. A
     /// task with no host yet is not one, and neither is a task that another
@@ -1080,7 +1081,7 @@ impl Store {
         // retried waits in no column until it does; every other move keeps
         // the column it is in.
         // A task that moved here enters the column it was in on its old
-        // host once (037).
+        // host once (hosts).
         let first_step: Option<String> =
             if to == TaskStatus::InProgress && from == TaskStatus::Ready {
                 let steps = Self::task_steps_in_tx(tx, task).await?;
@@ -1377,8 +1378,9 @@ impl Store {
     }
 
     /// True when the task first started before one of its dependencies
-    /// finished: it started on that dependency's branch (001 rule 10), so
-    /// its branch holds commits the base branch holds only once squashed.
+    /// finished: it started on that dependency's branch
+    /// (goal-and-task-lifecycle, "Branch of a stacked task"), so its branch
+    /// holds commits the base branch holds only once squashed.
     pub async fn task_started_stacked(&self, task_id: &str) -> Result<bool> {
         Ok(sqlx::query_scalar(
             "SELECT EXISTS (
@@ -1402,8 +1404,9 @@ impl Store {
 
     /// The ids of the dependencies the task first started on that have not
     /// finished, in id order: empty for a task that has not started, and
-    /// once every one of them has finished (001 rule 10). A retry that
-    /// replaces the dependencies leaves them as they were at the start.
+    /// once every one of them has finished (goal-and-task-lifecycle, "Stacked
+    /// upstreams of a task"). A retry that replaces the dependencies leaves
+    /// them as they were at the start.
     pub async fn task_stacked_on(&self, task_id: &str) -> Result<Vec<String>> {
         Ok(sqlx::query_scalar(
             "SELECT dep.id FROM task_stacked_starts s
@@ -1687,7 +1690,7 @@ mod tests {
             .is_empty()
         );
         // A column with `session:` takes no agent, so it is never unstaffed,
-        // and the column it names works it (030).
+        // and the column it names works it (workflows).
         let mut shared = steps.clone();
         shared[1].session = Some("develop".into());
         assert_eq!(unstaffed_columns(&shared, &["pr".to_string()]), ["develop"]);

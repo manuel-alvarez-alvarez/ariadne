@@ -1,5 +1,5 @@
 //! What `ariadne session logs`, `ariadne task logs` and a piped `ariadne
-//! attach` print: the typed turns of a session's trajectory (040).
+//! attach` print: the typed turns of a session's trajectory (trajectory).
 //!
 //! The daemon folds the turns. [`ariadne_console::trajectory`] holds them
 //! on this side and writes them as text. This module chooses which turns
@@ -31,8 +31,8 @@ pub(crate) const STEP_KINDS: [&str; 9] = [
     "compaction",
 ];
 
-/// The most turns, and steps, one read of the daemon answers (040, rules 41
-/// and 44).
+/// The most turns, and steps, one read of the daemon answers (trajectory,
+/// "Turns of a snapshot", "Page of a turn's steps").
 pub(crate) const TURN_PAGE: u32 = 50;
 const STEP_PAGE: u32 = 200;
 

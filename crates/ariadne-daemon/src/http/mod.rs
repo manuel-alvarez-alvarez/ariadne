@@ -96,47 +96,52 @@ pub struct AppState {
     pub sched_tx: Option<mpsc::UnboundedSender<SchedEvent>>,
     /// Fan-out of domain events to `/v1/events/stream` subscribers.
     pub events: EventBus,
-    /// The telemetry database: every log record and metric sample (033).
+    /// The telemetry database: every log record and metric sample (telemetry).
     pub telemetry_store: ariadne_store::telemetry::TelemetryStore,
     /// Live feed of new log records, fed by the telemetry log exporter;
     /// `/v1/logs/stream` follows it after its opening snapshot.
     pub log_stream: LogStream,
-    /// The token prices of the models (045).
+    /// The token prices of the models (model-prices).
     pub prices: crate::prices::Prices,
     /// ACP commands and their cached discovery snapshot.
     pub agent_registry: AgentRegistry,
-    /// the model's settings, its Python check and its install (022).
+    /// the model's settings, its Python check and its install
+    /// (the-ai-permission-mode).
     pub ai_permissions: AiPermissions,
-    /// The webhook tunnel and its switch (027).
+    /// The webhook tunnel and its switch (webhooks-and-tunnel).
     pub tunnel: crate::forge::tunnel::Tunnel,
-    /// The configured hosts and the forward of each `ssh://` one (037).
+    /// The configured hosts and the forward of each `ssh://` one (hosts).
     pub hosts: crate::hosts::Hosts,
-    /// The fleet state that each source daemon pushed to this daemon (041).
+    /// The fleet state that each source daemon pushed to this daemon
+    /// (daemon-link).
     pub fleet: Arc<crate::fleet::FleetStates>,
-    /// One lock per pull request a reply posts to (026): held from before
-    /// the once check through the forge call, so two replies racing for the
-    /// same comment cannot both read it unanswered before either is stored.
+    /// One lock per pull request a reply posts to (pull-requests): held from
+    /// before the once check through the forge call, so two replies racing for
+    /// the same comment cannot both read it unanswered before either is stored.
     pub reply_locks: pull_requests::ReplyLocks,
     /// One lock per goal, serializing plan document review starts against user
-    /// saves and approval commits (046, rule 60).
+    /// saves and approval commits (plan-documents, "User save during a review",
+    /// "User approval during a review").
     pub plan_locks: plan_documents::PlanLocks,
     /// The recent fetches of base branches that the reads of pull requests
-    /// share (026).
+    /// share (pull-requests).
     pub base_fetches: crate::base_fetch::BaseFetches,
     /// Held from the choice of a task's host until the task has it, so each
-    /// choice counts the tasks placed before it (037).
+    /// choice counts the tasks placed before it (hosts).
     pub placement: std::sync::Arc<tokio::sync::Mutex<()>>,
     /// The open event streams of source daemons, which carry the posts of
-    /// worker agents to the source orchestrator (039).
+    /// worker agents to the source orchestrator (posts-to-a-session).
     pub source_posts: crate::source_posts::SourcePosts,
-    /// The ring that each link stream of a source reads (041).
+    /// The ring that each link stream of a source reads (daemon-link).
     pub link: crate::link::Ring,
     /// Cancelled when shutdown starts: every open event stream ends then, so
-    /// the HTTP drain does not wait on a client that never hangs up (016).
+    /// the HTTP drain does not wait on a client that never hangs up
+    /// (install-service-and-release).
     pub closing: tokio_util::sync::CancellationToken,
-    /// The trajectory hub of each session that someone follows (040).
+    /// The trajectory hub of each session that someone follows (trajectory).
     pub trajectories: trajectory::Trajectories,
-    /// The ranking of the unranked models that a refresh starts (011).
+    /// The ranking of the unranked models that a refresh starts
+    /// (models-effort-and-pins).
     pub model_ranking: crate::model_ranking::ModelRanking,
 }
 
@@ -683,7 +688,7 @@ pub fn router(state: AppState) -> Router {
 
 /// The answer of a request that accepts `gzip`: a JSON body of 1 KiB or
 /// more is compressed. Below that the gain is small. An event stream is
-/// never compressed (041 rule 26).
+/// never compressed (daemon-link, "Event streams uncompressed").
 fn compression()
 -> tower_http::compression::CompressionLayer<impl tower_http::compression::Predicate> {
     use tower_http::compression::predicate::{Predicate, SizeAbove};
@@ -735,7 +740,7 @@ async fn end_streams_on_close(
 /// Serve `app` on `listener` until `shutdown` resolves, then let the open
 /// requests finish for at most `drain`. A connection still open then is
 /// left behind, so a client that never hangs up cannot keep the daemon
-/// from stopping (016).
+/// from stopping (install-service-and-release).
 pub async fn serve<L>(
     listener: L,
     app: Router,

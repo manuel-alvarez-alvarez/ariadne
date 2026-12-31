@@ -1,5 +1,5 @@
 //! The full detail of one tool call, and the bytes of one content block
-//! (040): what a client reads on demand, past the preview of a step.
+//! (trajectory): what a client reads on demand, past the preview of a step.
 //!
 //! The rules that read loose ACP tool content are the ones the two consoles
 //! keep (`Tool` in `ariadne-console`'s transcript, and `toolOf`,
@@ -27,7 +27,7 @@ const CALL_KINDS: &[&str] = &[
 ];
 
 /// The kinds that end a turn, and with it every call still open in it
-/// (rule 12).
+/// (trajectory, "Open calls at the turn end").
 const TURN_ENDS: &[&str] = &[
     "user_prompt_submit",
     "stop",
@@ -56,7 +56,7 @@ const OUTPUT_BYTES: usize = 1024 * 1024;
 
 /// Whether the turn of the call that opens at `heads[at]` still runs there:
 /// `heads` start at the turn's prompt, and no end of a turn comes before the
-/// call (rule 12).
+/// call (trajectory, "Open calls at the turn end").
 pub(crate) fn turn_runs_at(heads: &[EventHead], at: usize) -> bool {
     heads
         .first()
@@ -81,15 +81,15 @@ pub(crate) struct CallEvents {
     pub(crate) ended: Option<ToolCallStatus>,
     /// Whether the call is open in a turn that still runs and waits for no
     /// permission: a `pending` call then reads `running`, as the row does
-    /// (rule 21).
+    /// (trajectory, "Pending call in its row").
     pub(crate) executing: bool,
 }
 
 /// The events of the call the step `item_id` opened, from the heads of the
 /// session from `item_id` on (of [`detail_kinds`]): the events of its lane
 /// and its tool call id, up to the event that closes it, the next opener of
-/// that id, or the end of its turn — as the fold joins them (rule 21). None
-/// where `item_id` opens no call.
+/// that id, or the end of its turn — as the fold joins them (trajectory,
+/// "Changes of an open call"). None where `item_id` opens no call.
 pub(crate) fn call_events(
     heads: &[EventHead],
     item_id: &str,
@@ -175,7 +175,7 @@ pub(crate) fn call_events(
 /// Whether the event `item_id` opens a step as the fold opens them: `heads`
 /// are the heads of the session from the turn of `item_id` on, of
 /// [`detail_kinds`]. An update of a call that is open joins its step and
-/// opens none (rule 21), so its id names no item.
+/// opens none (trajectory, "Changes of an open call"), so its id names no item.
 pub(crate) fn opens_a_step(mut fold: super::Fold, heads: &[EventHead], item_id: &str) -> bool {
     for head in heads {
         fold.apply_head(head);
@@ -233,7 +233,8 @@ pub(crate) fn detail_of(
         }
     }
     // The end of the turn closes an open call, and that change counts in
-    // its `detail_rev` as the fold counts it (rule 12).
+    // its `detail_rev` as the fold counts it (trajectory, "Open calls at the
+    // turn end").
     let mut detail_rev = call.updates;
     if step.status == ToolCallStatus::Pending && call.executing {
         step.status = ToolCallStatus::Running;
@@ -869,7 +870,7 @@ mod tests {
 
     /// An edit gives each file its old and new text, a unified diff and its
     /// language; a patch keeps its own lines under the entry's path
-    /// (rule 50).
+    /// (trajectory, "Unified text of a diff").
     #[test]
     fn an_edit_gives_each_file_its_texts_its_diff_and_its_language() {
         let ToolDetailDto::Diff(diff) = detail(
@@ -906,7 +907,7 @@ mod tests {
     }
 
     /// A read gives its path, the number of its first line, its language and
-    /// its text without the agent's line numbers (rule 50).
+    /// its text without the agent's line numbers (trajectory, "File detail").
     #[test]
     fn a_read_gives_its_path_first_line_language_and_text() {
         let output = "```\n    41\tfn main() {\n    42\t}\n```";
@@ -929,7 +930,7 @@ mod tests {
     }
 
     /// A search gives its query and its result, and a fetch its URL and its
-    /// result (rule 50).
+    /// result (trajectory, "Search detail", "Fetch detail").
     #[test]
     fn a_search_and_a_fetch_give_their_subject_and_their_result() {
         let result = |text: &str| json!({"content": [{"type": "content", "content": {"type": "text", "text": text}}]});
@@ -959,7 +960,8 @@ mod tests {
 
     /// A call's events are those of its lane and id up to the end of its
     /// turn, which leaves an open call interrupted; another call's events
-    /// and the next opener of its id are not its own (rule 49).
+    /// and the next opener of its id are not its own (trajectory, "Events of a
+    /// call detail").
     #[test]
     fn a_call_ends_at_the_end_of_its_turn_and_skips_other_calls() {
         let heads = [
@@ -1005,8 +1007,9 @@ mod tests {
     }
 
     /// A call opened `pending` runs while its turn runs, unless a permission
-    /// it asked for is unanswered: the detail says what the row says (rules
-    /// 21 and 49).
+    /// it asked for is unanswered: the detail says what the row says
+    /// (trajectory, "Pending call in its row", "Pending call in a call
+    /// detail").
     #[test]
     fn a_pending_call_executes_unless_it_waits_for_a_permission() {
         let opener = head(
@@ -1046,7 +1049,8 @@ mod tests {
     }
 
     /// A call of more updates than the budget loads its opener and its
-    /// newest updates, and counts every update (rule 49).
+    /// newest updates, and counts every update (trajectory, "Payloads of a call
+    /// detail").
     #[test]
     fn a_long_call_loads_its_opener_and_its_newest_updates() {
         let mut heads = vec![head("0000", "pre_tool_use", json!({"call": "c-1"}))];
@@ -1066,7 +1070,7 @@ mod tests {
     }
 
     /// Codex reports a search it ran in a shell with its query in the title
-    /// alone, and its output as a raw text (rule 50).
+    /// alone, and its output as a raw text (trajectory, "Search detail").
     #[test]
     fn a_codex_shell_search_takes_its_query_from_its_title() {
         let search = |title: &str| {
@@ -1097,7 +1101,7 @@ mod tests {
     /// OpenCode numbers each line after a header that names the range it
     /// read, which can start before the offset asked for: the text loses
     /// the header, the numbers and the notice, and the line is the first it
-    /// read (rule 50).
+    /// read (trajectory, "Numbered wrapper of a read").
     #[test]
     fn an_opencode_read_gives_the_range_it_read() {
         let output = "Read file src/a.rs, lines 8-9 (offset 20 is past the end; the file has 9 lines)\n8: fn a() {\n9: }\n[Output truncated. Continue reading with offset: 10]";
@@ -1120,7 +1124,8 @@ mod tests {
     }
 
     /// Claude Code can put a truncation notice after its numbered lines in
-    /// the fence: the lines and the first number stay (rule 50).
+    /// the fence: the lines and the first number stay (trajectory, "Notice in a
+    /// read output").
     #[test]
     fn a_claude_read_keeps_its_lines_before_a_truncation_notice() {
         let output = "````\n     5\tlet a = 1;\n     6\tlet b = 2;\n[File truncated: showing 2 of 90 lines]\n````";
@@ -1138,7 +1143,8 @@ mod tests {
     }
 
     /// A raw output that is no text, no stdout and stderr and no output text
-    /// is raw data: a typed detail does not write it out (rule 51).
+    /// is raw data: a typed detail does not write it out (trajectory, "Raw data
+    /// of a call detail").
     #[test]
     fn an_opaque_raw_output_stays_out_of_a_typed_detail() {
         let opaque = json!({"rawOutput": {"status": 200, "body": {"token": "secret"}}});
@@ -1161,7 +1167,8 @@ mod tests {
 
     /// An opener opens a step, and so does an update of a call that is not
     /// open; an update or the end of an open call joins its step and opens
-    /// none (rules 21, 54).
+    /// none (trajectory, "Update with no open call", "Item among the step
+    /// openers").
     #[test]
     fn only_an_event_that_opens_a_step_is_an_item() {
         let heads = [
@@ -1203,7 +1210,7 @@ mod tests {
 
     /// A read whose text sits in no wrapper of a known agent is the file's
     /// own text: a line that starts with a number keeps it, and the line is
-    /// the call's location line (rule 50).
+    /// the call's location line (trajectory, "Read text in no wrapper").
     #[test]
     fn an_unwrapped_read_keeps_its_text_as_it_is() {
         let ToolDetailDto::File(file) = detail(
@@ -1224,7 +1231,7 @@ mod tests {
     /// tags, numbers each line after a colon, and closes on a notice and
     /// `</content>` (`tool/read.ts`, v1.4.0); its ACP call carries that output
     /// as one text (`acp/agent.ts`). The text and the first line come out
-    /// of it (rule 50).
+    /// of it (trajectory, "First line of a text in no wrapper").
     #[test]
     fn an_opencode_1_read_gives_the_lines_inside_its_tags() {
         let text = |output: &str| {

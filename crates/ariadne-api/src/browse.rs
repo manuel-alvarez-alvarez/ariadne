@@ -1,4 +1,5 @@
-//! A change as a browsable tree, and one file of it (012).
+//! A change as a browsable tree, and one file of it
+//! (http-api-event-stream-and-usage).
 
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};

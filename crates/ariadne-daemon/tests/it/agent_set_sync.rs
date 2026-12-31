@@ -1,4 +1,5 @@
-//! The set of agents that a source sends to its hosts (043, rules 53 to 60a).
+//! The set of agents that a source sends to its hosts (agent-install, "Set
+//! route of a host" to "Source versions after a local change").
 //!
 //! A test of one host sends the set itself. A test of the source has two
 //! daemons: the far one on a loopback port, and a source that points at it.

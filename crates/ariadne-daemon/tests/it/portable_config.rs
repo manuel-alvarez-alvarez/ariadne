@@ -843,8 +843,9 @@ async fn releasing_update_maintenance_preserves_a_pending_configuration_drain() 
 }
 
 /// An agent resumed by hand with no prompt sits between turns, while its row
-/// reads `running` from its start on (009, rule 11). Maintenance waits on
-/// active turns, not on that row: the hold is ready while the agent is up.
+/// reads `running` from its start on (scheduler-attention-and-watchdogs, "Turn
+/// in flight"). Maintenance waits on active turns, not on that row: the hold is
+/// ready while the agent is up.
 #[tokio::test]
 async fn an_agent_resumed_by_hand_between_turns_does_not_hold_maintenance() {
     use super::common::{TIMEOUT, eventually, post_json};

@@ -1,4 +1,4 @@
-//! A scriptable stub of `ssh`, as test support (037).
+//! A scriptable stub of `ssh`, as test support (hosts).
 //!
 //! [`stub_ssh`] links a shared launcher as `ssh`. Each run logs its pid and
 //! arguments, then answers from a JSON script, an object with:

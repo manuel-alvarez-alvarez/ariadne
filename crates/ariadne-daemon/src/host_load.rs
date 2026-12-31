@@ -1,5 +1,5 @@
 //! The load of this daemon's own machine, and the hold it puts on new work
-//! (037).
+//! (hosts).
 //!
 //! The daemon samples its machine at each host check: CPU use, the 1-minute
 //! load per logical core, memory used from the available memory, swap used, and
@@ -10,10 +10,12 @@
 //! leaves it only after it stays below its hold level for the settle time,
 //! so a load that moves about its limit does not start and stop work again
 //! and again. While the worst level is `hold`, the scheduler starts no new
-//! task and no next column (009).
+//! task and no next column (scheduler-attention-and-watchdogs).
 //!
 //! It also keeps when the daemon last started an agent, for the pacing of the
-//! starts, and the limit on the agents at work (009, rules 53 and 54).
+//! starts, and the limit on the agents at work
+//! (scheduler-attention-and-watchdogs, "Starts that are paced", "Agents at
+//! work").
 
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};

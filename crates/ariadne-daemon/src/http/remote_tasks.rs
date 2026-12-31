@@ -40,9 +40,9 @@ pub(super) async fn protocol(State(state): State<AppState>) -> ApiResult<Json<Re
 }
 
 /// Read many tasks in one request: what a source reads again after a link
-/// stream that did not resume (041, rule 10). The answer keeps the order of
-/// `ids`. An id that names no task is in `missing`. A request takes 500 ids
-/// at most.
+/// stream that did not resume (daemon-link, "Batched read when not resumed").
+/// The answer keeps the order of `ids`. An id that names no task is in
+/// `missing`. A request takes 500 ids at most.
 #[utoipa::path(post, path = "/v1/remote-tasks/read", tag = "tasks",
     request_body = ReadRemoteTasksRequest,
     responses((status = 200, body = ReadRemoteTasksResponse), (status = 400), (status = 403)))]
@@ -145,7 +145,7 @@ pub(super) async fn create(
     let request = serde_json::to_string(&req).map_err(|e| ApiError::bad_request(e.to_string()))?;
     // Repeat delivery remains valid after catalogs change or the task ends.
     // A moved task replaces the copy this worker holds of it, where the
-    // store finds that copy cancelled or never authorized (037).
+    // store finds that copy cancelled or never authorized (hosts).
     if let Some(prior) = state.store.remote_task_context(&id).await?
         && req.moved.is_none()
     {
@@ -225,7 +225,7 @@ pub(super) async fn create(
     ))
 }
 
-/// Revoke the copy of a task that a move made (037): the source moved the
+/// Revoke the copy of a task that a move made (hosts): the source moved the
 /// task to another host. A copy that has not started is cancelled in one
 /// write, so it never starts. A later copy is left as it is, and so,
 /// without `force`, is a copy that started or has a running agent.

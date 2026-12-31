@@ -1,6 +1,6 @@
 //! The upgrade fills whether the daemon answers a permission request itself,
-//! for the requests stored before it (040, rule 6), and leaves the facts of
-//! every other event as they were.
+//! for the requests stored before it (trajectory, "Fill again for a later
+//! fact"), and leaves the facts of every other event as they were.
 use ariadne_store::Store;
 
 #[tokio::test]

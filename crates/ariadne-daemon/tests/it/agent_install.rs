@@ -1,6 +1,7 @@
-//! The install, the upgrade and the uninstall of registry agents (043),
-//! through the routes of the daemon. The archives and the index come from
-//! stand-ins, and `npm` and `uv` are scripts, so no test needs a network.
+//! The install, the upgrade and the uninstall of registry agents
+//! (agent-install), through the routes of the daemon. The archives and the
+//! index come from stand-ins, and `npm` and `uv` are scripts, so no test needs
+//! a network.
 
 use crate::common;
 

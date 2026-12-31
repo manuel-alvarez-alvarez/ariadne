@@ -1,5 +1,5 @@
 //! `ariadne query`: one PromQL expression, evaluated by the daemon's
-//! Prometheus API (034) and printed as a table.
+//! Prometheus API (telemetry-query-apis) and printed as a table.
 //!
 //! An instant query runs at now, or at `--at`. `--since` runs a range query
 //! from then to now, one point per `--step`. The table has one column per
@@ -58,7 +58,7 @@ pub(crate) async fn run(
     for message in notes {
         output::note(&message);
     }
-    // `--host all` names the hosts that did not answer (037).
+    // `--host all` names the hosts that did not answer (hosts).
     for warning in answer["warnings"].as_array().into_iter().flatten() {
         output::note(&format!(
             "warning: {}",
@@ -92,7 +92,7 @@ fn status(status: HostStatus) -> String {
 }
 
 /// The route as the local daemon serves it for `host`: under
-/// `/v1/hosts/{host}` (037), or as it is without `--host`.
+/// `/v1/hosts/{host}` (hosts), or as it is without `--host`.
 fn on_host(host: Option<&str>, path: &str) -> String {
     match host {
         Some(host) => format!("/v1/hosts/{}{path}", crate::commands::path_segment(host)),

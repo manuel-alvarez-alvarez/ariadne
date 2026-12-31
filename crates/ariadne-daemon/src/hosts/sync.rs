@@ -1,4 +1,4 @@
-//! The push of this daemon's catalogs and settings to each host (037).
+//! The push of this daemon's catalogs and settings to each host (hosts).
 //!
 //! One task per configured host. When the host is `ready` it pushes every
 //! skill, workflow and learned permission, the AI permission settings and the
@@ -122,10 +122,11 @@ enum Push {
     /// is read afresh when pushed.
     Repositories(Scope),
     /// The settings of one repository, to the host repository of its pair
-    /// (041 rule 28).
+    /// (daemon-link, "Push of an updated repository").
     Repository(String),
-    /// Read the digest of the host and push what differs (041 rule 35). `bool`:
-    /// the read follows a push, and is not the periodic one.
+    /// Read the digest of the host and push what differs (daemon-link, "Digest
+    /// read before the push"). `bool`: the read follows a push, and is not the
+    /// periodic one.
     Drift(bool),
     Learned(LearnedPermissionDto),
     LearnedDeleted(LearnedPermissionDto),
@@ -140,19 +141,21 @@ enum Push {
     Dashboard(DashboardDto),
     DashboardDeleted(String),
     /// The local tunnel switch. Only the switch goes: the host opens its own
-    /// channel and registers its own hooks (027).
+    /// channel and registers its own hooks (webhooks-and-tunnel).
     Tunnel(bool),
     /// The AI gateway of this name. Read afresh when pushed, since no event
-    /// carries its key (042).
+    /// carries its key (ai-gateways).
     AiGateway(String),
     AiGatewayDeleted(String),
     DecisionModel,
-    /// The installed agents (043, rule 58). Read afresh when pushed.
+    /// The installed agents (agent-install, "Digest item of the set"). Read
+    /// afresh when pushed.
     Agents,
     /// The same, where a record can have changed: it sends nothing where the
     /// host took the same set last.
     AgentsMoved,
-    /// Read how far the host is with the set it took (043, rule 59).
+    /// Read how far the host is with the set it took (agent-install, "Status
+    /// read of the source").
     AgentStatus,
     /// One agent that the host failed to install. It is never queued: it is
     /// the problem of that agent, which the push of the set tries again.
@@ -165,7 +168,7 @@ enum Scope {
     /// Each paired repository.
     All,
     /// This repository, and each other one whose pair moved since the last
-    /// read (041 rule 29).
+    /// read (daemon-link, "Pairing again").
     Moved(String),
     /// These repositories, whose digest differs.
     Ids(Vec<String>),
@@ -392,7 +395,8 @@ pub(super) async fn run(
                 }
             }
             // The pushes of a queue are done: read the digest again, to see
-            // that they landed (041 rule 37).
+            // that they landed (daemon-link, "Digest read after the queue
+            // empties").
             if pushes.queue.is_empty() && pushes.verify && pusher.digest.supported() {
                 pushes.verify = false;
                 pushes.queue.push_back(Push::Drift(true));
@@ -444,7 +448,7 @@ pub(super) async fn run(
                     }
                 }
                 // A sync asked now: the push of everything starts again, with
-                // the first wait of the backoff (037).
+                // the first wait of the backoff (hosts).
                 Some(done) = requests.recv() => {
                     requested = Some(done);
                     break 'ready;
@@ -527,7 +531,8 @@ struct Pushes {
     /// Keep them until delivered or superseded, including during a cancelled retry.
     pending_deletions: Vec<Push>,
     /// A push has run since the last read of the digest, so the next read
-    /// checks that it landed (041 rule 37).
+    /// checks that it landed (daemon-link, "Digest read after the queue
+    /// empties").
     verify: bool,
     /// A read of the digest found items and pushed them, and no later change
     /// came. The read after those pushes checks them, but if the host still
@@ -685,7 +690,8 @@ impl Pushes {
         self.pending_deletions
             .retain(|pending| pending.item() != push.item());
         // A deletion that still waits in the queue is superseded too: it
-        // would delete what this push is about to write (037 rule 25).
+        // would delete what this push is about to write (hosts, "Change that
+        // supersedes a deletion").
         self.queue
             .retain(|queued| !(queued.is_deletion() && queued.item() == push.item()));
         if push.is_deletion() {
@@ -854,7 +860,8 @@ impl Pushes {
             Ok(()) => {}
             Err(error) if matches!(push, Push::Repositories(_)) => {
                 // Each refused repository fails on its own, so its retry holds
-                // back no repair of another (041 rule 37).
+                // back no repair of another (daemon-link, "Digest read after
+                // the queue empties").
                 let refused = std::mem::take(&mut pusher.refused_repositories);
                 let no_refused_settings = refused.is_empty();
                 for (id, why) in refused {
@@ -1028,7 +1035,8 @@ impl Pushes {
 }
 
 /// Whether a skip of the host no longer answers `desired`: the agent names
-/// another executable, or a path that needs a worker mapping (037 rule 65).
+/// another executable, or a path that needs a worker mapping (hosts, "Clear of
+/// a skipped agent report").
 fn skip_is_stale(status: &ConfigSyncDto, desired: &PortableConfigDto) -> bool {
     status.skipped_agents.iter().any(|skipped| {
         desired.acp_agents.iter().any(|agent| {
@@ -1088,7 +1096,8 @@ struct Pusher<'a> {
     /// of the repositories read them.
     pairs: Option<HashMap<String, String>>,
     /// The forge repository and base branch of each local repository at the
-    /// last read of the host repositories (041 rule 28).
+    /// last read of the host repositories (daemon-link, "Pair of the last
+    /// read").
     pair_keys: HashMap<String, PairKey>,
     /// The host repositories as the last read or push left them, by id.
     remotes: HashMap<String, RepositoryDto>,
@@ -1121,7 +1130,7 @@ fn pair_key(repository: &RepositoryDto) -> PairKey {
     )
 }
 
-/// Whether the host answers the digest of 041 rule 32.
+/// Whether the host answers the digest of `daemon-link`, "Digest route".
 #[derive(Default)]
 struct Digest {
     mode: Mode,
@@ -1135,8 +1144,9 @@ enum Mode {
     #[default]
     Unknown,
     Supported,
-    /// A `404`, or a format this daemon does not know: the full push of 037
-    /// rule 23 (041 rules 23 and 40).
+    /// A `404`, or a format this daemon does not know: the full push of
+    /// `hosts`, "Push on ready" (daemon-link, "Host without the digest route",
+    /// "Unknown digest format").
     Absent,
 }
 
@@ -1186,7 +1196,7 @@ impl<'a> Pusher<'a> {
 
 impl Pusher<'_> {
     /// Queue what a change that the scan or an agent write found asks for
-    /// (041 rule 31).
+    /// (daemon-link, "Queue of a changed skill").
     async fn on_change(&mut self, pushes: &mut Pushes, change: Change) {
         match change {
             Change::Config => {
@@ -1244,7 +1254,8 @@ impl Pusher<'_> {
             }
             Push::Skill(skill) => match self.skill(skill).await {
                 // Deleted before the push ended: the push of the deletion
-                // follows, so this one did not fail (037, rule 25).
+                // follows, so this one did not fail (hosts, "Skill deleted
+                // during its push").
                 Err(_)
                     if matches!(
                         self.inner.store.get_skill(&skill.name).await,
@@ -1302,10 +1313,9 @@ impl Pusher<'_> {
     /// A push of each item, in the order one item can need another: skills
     /// before the workflows that name them, workflows before the
     /// repositories that default to them, and repositories before their
-    /// learned permissions. The settings follow in the order of spec 037,
-    /// rule 23: models, dashboards, tunnel, AI gateways, default decision model,
-    /// agents, AI permissions,
-    /// configuration.
+    /// learned permissions. The settings follow in the order of `hosts`, "Push
+    /// on ready": models, dashboards, tunnel, AI gateways, default decision
+    /// model, agents, AI permissions, configuration.
     async fn everything(&mut self, agents_again: bool) -> Result<Vec<Push>, String> {
         if self.digest.mode != Mode::Absent
             && let Some(items) = self.drift_pushes(agents_again).await?
@@ -1384,7 +1394,8 @@ impl Pusher<'_> {
             }
             Push::Ai(_) => Push::Ai(store.ai_permission_settings().await.map_err(read)?.into()),
             // A deletion holds only while the item is still gone. An item
-            // made again supersedes it (037 rule 25): its current value goes.
+            // made again supersedes it (hosts, "Change that supersedes a
+            // deletion"): its current value goes.
             Push::SkillDeleted(name) => match gone(store.get_skill(&name).await).map_err(read)? {
                 Some(row) => Push::Skill(skill_dto(row)),
                 None => Push::SkillDeleted(name),
@@ -1436,14 +1447,16 @@ impl Pusher<'_> {
     }
 
     /// Read the digest of the host and answer the pushes of the items whose
-    /// digest differs from the host's (041 rules 34 and 35). Nothing is
-    /// pushed for a key that only the host has.
+    /// digest differs from the host's (daemon-link, "Push of a differing item",
+    /// "Digest read before the push"). Nothing is pushed for a key that only
+    /// the host has.
     async fn drift(&mut self) -> Result<Vec<Push>, String> {
         Ok(self.drift_pushes(false).await?.unwrap_or_default())
     }
 
     /// [`Pusher::drift`], or `None` for a host that has no digest, or one of
-    /// a format this daemon does not know (041 rules 23 and 40).
+    /// a format this daemon does not know (daemon-link, "Host without the
+    /// digest route", "Unknown digest format").
     async fn drift_pushes(&mut self, agents_again: bool) -> Result<Option<Vec<Push>>, String> {
         use crate::sync_digest as digest;
         self.next_digest = Some(Instant::now() + self.inner.timeouts.sync_digest_interval);
@@ -1625,7 +1638,8 @@ impl Pusher<'_> {
         if config_differs {
             self.last_config = None;
         }
-        // A restart that waits is read with each digest (041 rule 39).
+        // A restart that waits is read with each digest (daemon-link,
+        // "Configuration status read while pending").
         if config_differs || self.pending_restart || read_status {
             pushes.push(Push::Config);
         }
@@ -1806,9 +1820,9 @@ impl Pusher<'_> {
         Ok((local, remote))
     }
 
-    /// Read the host repositories and pair them (041 rule 29): the pairs, the
-    /// forge repository and base branch each pair rests on, and the count
-    /// of the missing repositories and of the skipped permissions.
+    /// Read the host repositories and pair them (daemon-link, "Pairing again"):
+    /// the pairs, the forge repository and base branch each pair rests on, and
+    /// the count of the missing repositories and of the skipped permissions.
     async fn refresh_pairs(&mut self) -> Result<Vec<Pair>, String> {
         let (ids, pairs) = self.pairs().await?;
         self.remember(&pairs);
@@ -1875,7 +1889,8 @@ impl Pusher<'_> {
 
     /// Push one repository to the host repository of its pair, with no read of
     /// the host list while the pair still rests on the same forge repository
-    /// and base branch (041 rule 28). Else read, pair again and push.
+    /// and base branch (daemon-link, "Pair of the last read"). Else read, pair
+    /// again and push.
     async fn repository(&mut self, id: &str, pushes: &mut Pushes) -> Result<(), String> {
         let local = match self.inner.store.get_repository(id).await {
             Ok(row) => repository_dto(row),
@@ -1910,8 +1925,9 @@ impl Pusher<'_> {
     /// repository with the host's id for it.
     async fn repositories(&mut self, scope: Scope, pushes: &mut Pushes) -> Result<(), String> {
         let before = self.pairs.take();
-        // One read of the host list for the push (041 rule 29). A clone
-        // answers its registration, which joins that list.
+        // One read of the host list for the push (daemon-link, "Cloned
+        // repository in the list"). A clone answers its registration, which
+        // joins that list.
         let (local, mut listed) = self.listed().await?;
         let (mut ids, mut pairs) = pairing(local.clone(), listed.clone());
         self.inner.set_sync(self.index, |sync| {
@@ -1941,7 +1957,8 @@ impl Pusher<'_> {
             }
         }
         if cloned {
-            // The new checkouts pair as any other does (rule 26).
+            // The new checkouts pair as any other does (hosts, "Forge
+            // repository match").
             let known = ids;
             (ids, pairs) = pairing(local, listed);
             self.registered = ids
@@ -2009,8 +2026,9 @@ impl Pusher<'_> {
     }
 
     /// Ask the host to clone `local` into its workspace and register it
-    /// (rule 119). Answers the repository the host registered, if any. A repository with
-    /// no forge remote is left alone: it stays missing, and nothing fails.
+    /// (hosts, "Clone of a missing repository"). Answers the repository the
+    /// host registered, if any. A repository with no forge remote is left
+    /// alone: it stays missing, and nothing fails.
     async fn clone(&self, local: &RepositoryDto) -> Result<Option<RepositoryDto>, String> {
         let (Some(client), Some(forge)) = (&self.clone_client, &local.forge) else {
             return Ok(None);
@@ -2190,7 +2208,8 @@ impl Pusher<'_> {
         }
         .map_err(failed)?;
         // The digest leaves out commands, so it can agree on a skip of an
-        // older command (041 rule 33).
+        // older command (daemon-link, "Values left out of the configuration
+        // digest").
         if !self.config_sent && skip_is_stale(&status, &desired) {
             self.config_sent = true;
             status = self.put_config(&desired).await.map_err(failed)?;
@@ -2287,7 +2306,8 @@ impl Pusher<'_> {
     }
 
     /// Send the entries of these models that the digest found different,
-    /// with the local value, and note them as taken (041 rules 33 and 34).
+    /// with the local value, and note them as taken (daemon-link, "Digest of a
+    /// model rank", "Push of a differing item").
     async fn model_entries(&mut self, entries: &[(String, bool, bool)]) -> Result<(), String> {
         let now = self
             .local_models()
