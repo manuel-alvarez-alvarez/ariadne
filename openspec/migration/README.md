@@ -97,16 +97,30 @@ It replaces the whole block of a modified requirement.
    - A condition, an exception or a reason stays with the behavior that it
      qualifies.
 3. Each statement of a rule goes in exactly one requirement. Do not leave a
-   statement out, do not add one, and do not say one two times.
+   statement out, do not add one, and do not say one two times. Where two old
+   rules state the same behavior, write one requirement in the place of the rule
+   that states it in full, or of the first one. Give it the scenarios of both
+   rules. The row of each rule in the map names it.
 4. Put `SHALL` or `MUST` in the sentence that states the behavior. Keep the force
-   of the old statement. The strict check needs a `SHALL` or a `MUST` in each
-   requirement, so a recommendation and an option need a second sentence. It is
-   the part of the RFC 2119 meaning of the keyword that always holds, and not
-   new content. The two sentences are one behavior:
-   - A recommendation: "The daemon SHOULD wait for the relay. A different course
-     MUST have a valid reason."
-   - An option: "A client MAY send no host. The daemon SHALL accept a request
-     with a host and one without it."
+   of the old statement. A recommendation gets `SHOULD` and an option gets
+   `MAY`. The strict check also needs a `SHALL` or a `MUST` in that requirement.
+   Take the first case that applies:
+   1. The old rule states what must happen with the recommendation or the option,
+      such as the default of an absent field. Put that statement in the same
+      requirement, with its `SHALL`.
+   2. The old rule states no such thing. Do not invent an outcome. Add only the
+      RFC 2119 meaning of the keyword, which adds no behavior:
+      - A recommendation: "The daemon SHOULD wait for the relay. A different
+        course MUST have a valid reason."
+      - An option of a caller: "A client MAY send no host, and SHALL NOT be
+        required to send one."
+      - An option of the system: "The daemon MAY compress the answer, and SHALL
+        NOT be required to do it."
+
+   An option says only that a course is permitted. It does not say that each
+   value is accepted. Keep each condition on a value that is sent, as the old
+   rule states it, and add none. The scenario of case 2 takes the permitted
+   course, and its `THEN` says only that this course is no error.
 5. Keep the names that a user or another program sees: routes, fields, events,
    commands, flags, settings, file paths, statuses and button labels. Where a
    statement names an internal function, type, table or source file, say what
@@ -181,8 +195,8 @@ whole new spec.
 `rules/<capability>.md` has a table with one row for each old rule and two
 columns: the key of the rule, and the titles of its requirements with `<br>`
 between them. The main title comes first, by rule 9 of
-[Requirements](#requirements). Each requirement of the spec is in
-exactly one row.
+[Requirements](#requirements). Each requirement of the spec is in one row, or in
+the row of each rule that states its behavior.
 
 The key is the number of the old rule as the old spec writes it, such as `12` or
 `7a`. Some specs need more than the number:

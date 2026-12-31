@@ -448,7 +448,8 @@ case "$test_case" in
         printf '#!/bin/sh\n! grep -r INVALID openspec\n' > "$TEST_ROOT/bin/npx"
         push_spec() {
             printf 'refs/heads/topic %s refs/heads/topic %s\n' \
-                "$(git -C "$TEST_ROOT/repo" rev-parse HEAD)" "$1" \
+                "$(git -C "$TEST_ROOT/repo" rev-parse HEAD)" \
+                "$(git -C "$TEST_ROOT/repo" rev-parse "$1")" \
                 | "$TEST_ROOT/repo/.githooks/pre-push" origin > "$TEST_ROOT/output" 2>&1
         }
         valid="$(git -C "$TEST_ROOT/repo" rev-parse HEAD)"
@@ -463,7 +464,18 @@ case "$test_case" in
         git -C "$TEST_ROOT/repo" commit -q -am "docs(specs): fix the spec"
         printf 'INVALID\n' > "$spec"
         push_spec "$invalid"
+        # An archive attribute does not hide an invalid outgoing spec.
+        git -C "$TEST_ROOT/repo" checkout -q -- openspec
+        mkdir "$TEST_ROOT/repo/openspec/specs/hidden"
+        printf 'INVALID\n' > "$TEST_ROOT/repo/openspec/specs/hidden/spec.md"
+        printf 'openspec/specs/hidden export-ignore\n' > "$TEST_ROOT/repo/.gitattributes"
+        git -C "$TEST_ROOT/repo" add -A
+        git -C "$TEST_ROOT/repo" commit -q -m "docs(specs): hide a spec from archives"
+        if push_spec HEAD~1; then false; fi
+        grep -F 'specs/hidden/spec.md:INVALID' "$TEST_ROOT/output"
+        git -C "$TEST_ROOT/repo" revert --no-edit HEAD > /dev/null
         # A run by hand reads the working copy.
+        printf 'INVALID\n' > "$spec"
         git -C "$TEST_ROOT/repo" update-ref refs/remotes/origin/main HEAD
         if "$TEST_ROOT/repo/.githooks/pre-push" < /dev/null > "$TEST_ROOT/output" 2>&1; then
             false

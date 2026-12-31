@@ -3,6 +3,7 @@
 Each row maps a rule of `specs/046-plan-documents.md` to the requirements of
 `openspec/specs/plan-documents/spec.md` that hold it. The main requirement of
 the rule comes first. `Introduction` is the text before the first heading.
+A requirement that two rules state is in the row of each one.
 
 | Old rule | Requirements |
 | --- | --- |
@@ -21,7 +22,7 @@ the rule comes first. `Introduction` is the text before the first heading.
 | 12 | Form of a heading<br>Headings in a code block |
 | 13 | Headings that are text<br>Headings that the format does not name |
 | 14 | End of a code block<br>Text in no section |
-| 15 | Fields of a task creation<br>Ticket sections as the task description |
+| 15 | Fields of a task creation<br>Description of a task from a plan |
 | 16 | Revision for each save<br>Number of a revision<br>Content of a revision<br>Unchanged revisions |
 | 17 | Readable revisions<br>Removal of revisions |
 | 18 | Base revision of a save<br>Stale base revision<br>Two saves on one base revision |
@@ -39,7 +40,7 @@ the rule comes first. `Introduction` is the text before the first heading.
 | 30 | Task on a far host<br>State of a far host<br>Skills of a far host<br>Models of a far host<br>Efforts of a far host |
 | 31 | One host for all models of a task<br>Model that no host runs<br>Models with no common host |
 | 32 | Efforts of a task that names no host<br>Efforts that a far host checks |
-| 33 | Read of the plan document<br>Last revision of the other author<br>Review field of a read<br>Read of an older revision<br>Read of a revision that does not exist |
+| 33 | Read of the plan document<br>Last revision of the other author<br>Review state in reads<br>Review field with no review<br>Read of an older revision<br>Read of a revision that does not exist |
 | 34 | Read before the first save |
 | 35 | Request of a save<br>Answer of a save |
 | 36 | Event of a save<br>Scope of the plan document event<br>No event for a refused save |
@@ -54,12 +55,12 @@ the rule comes first. `Introduction` is the text before the first heading.
 | 45 | Approval of a revision<br>Answer of an approval |
 | 46 | Only the user approves |
 | 47 | Refused approval<br>State after a refused approval |
-| 48 | Check at the approval<br>Problem at the approval<br>Message of a problem at the approval<br>Problems of a revision after its approval check |
+| 48 | Check at the approval<br>Problem at the approval<br>Message of a problem at the approval<br>Problems of an old revision |
 | 49 | One write for an approval<br>Approval whose caller hangs up |
 | 50 | Task from a plan<br>Task from a plan that names no host<br>Description of a task from a plan<br>Ticket section with no text |
 | 51 | Draft on the worker of a far host<br>Draft before the write<br>Record of a draft<br>Worker that refuses a draft<br>Revoke of the drafts<br>Answer of a worker that the draft does not name<br>Revoke at a worker that the draft does not name<br>Lost answer of a worker<br>Draft again after a lost answer |
 | 52 | Approval as the only start of a plan<br>Start of the tasks<br>End of plan mode<br>Earlier task of the goal<br>Earlier task with a column that has no agent |
-| 53 | Record of the approved revision<br>Event of an approval<br>Save after an approval |
+| 53 | Record of the approved revision<br>Event of an approval<br>Save outside planning |
 | 54 | News of the start<br>News with no live orchestrator |
 | 55 | Approve button<br>Revision that the button approves<br>Approve button that is off<br>Refused approval in the Plan tab<br>Approval of another goal |
 | 56 | Plan tab after the approval<br>Buttons after the approval<br>Draft with no edit at the approval<br>Draft with edits at the approval |
@@ -69,5 +70,5 @@ the rule comes first. `Introduction` is the text before the first heading.
 | 60 | Event of a review that starts<br>Review state in reads<br>Review state in events<br>User save during a review<br>User approval during a review<br>Orchestrator save during a review |
 | 61 | End of a review<br>Event of a review that ends<br>User save after a review<br>User approval after a review |
 | 62 | Send back button<br>No note with a send back<br>Send back button that is off<br>Refused send back in the Plan tab |
-| 63 | Review state in the Plan tab<br>Edit during a review<br>Save button during a review<br>Send back button during a review<br>Approve button during a review |
+| 63 | Review state in the Plan tab<br>Edit during a review<br>Save button during a review<br>Send back button that is off<br>Approve button during a review |
 | 64 | Changes view<br>Layout of the Changes view<br>Changes toggle that is off |

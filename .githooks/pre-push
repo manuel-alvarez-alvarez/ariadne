@@ -242,8 +242,11 @@ check_openspec() {
         # A commit from before the OpenSpec tree has nothing to validate.
         git cat-file -e "$sha:openspec" 2>/dev/null || continue
         tree="$log_dir/openspec-$sha"
-        mkdir -p "$tree"
-        git archive "$sha" openspec scripts/openspec.sh | tar -x -C "$tree"
+        # A temporary index holds each committed path. `git archive` would drop
+        # the ones with the export-ignore attribute.
+        GIT_INDEX_FILE="$tree.index" git read-tree "$sha"
+        GIT_INDEX_FILE="$tree.index" git ls-files -z -- openspec scripts/openspec.sh |
+            GIT_INDEX_FILE="$tree.index" git checkout-index -z --stdin --prefix="$tree/"
         (cd "$tree" && githooks_run scripts/openspec.sh validate --all --strict)
     done
 }

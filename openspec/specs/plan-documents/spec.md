@@ -439,15 +439,6 @@ A plan document SHALL be able to express each field that `create_task` accepts.
 - **THEN** the task has the values that `create_task` gives a task from the same
   fields
 
-### Requirement: Ticket sections as the task description
-The ticket sections of a task SHALL be the description of the task.
-
-#### Scenario: The description of a task from a plan
-- **GIVEN** a plan document with a task that has text in its Objective and
-  Criteria sections
-- **WHEN** the user approves the plan
-- **THEN** the description of the task has the text of the two sections
-
 ### Requirement: Revision for each save
 Each save of a plan document SHALL be a revision.
 
@@ -546,6 +537,11 @@ The daemon SHALL refuse a save with 409 when the goal is not in planning.
 - **WHEN** the user saves a text on the last revision
 - **THEN** the daemon answers 409
 
+#### Scenario: A save on the approved revision
+- **GIVEN** the user approved revision 2
+- **WHEN** the orchestrator saves a text with the base revision 2
+- **THEN** the daemon answers 409
+
 ### Requirement: Line breaks of a text
 The daemon SHALL store each line break of a text as one newline character.
 
@@ -594,6 +590,12 @@ old revision again.
 - **AND** an agent that has that model now
 - **WHEN** a client reads that revision
 - **THEN** the revision still has the problem
+
+#### Scenario: A new problem at the approval
+- **GIVEN** a revision that had no problem at its save
+- **AND** an approval that the daemon refused for a new problem
+- **WHEN** a client reads the revision
+- **THEN** the revision has no problem
 
 ### Requirement: Check against a task creation
 The check SHALL ask what a task creation asks ([[planning-a-goal]],
@@ -899,12 +901,12 @@ author saved, or null.
 - **WHEN** a client reads the document
 - **THEN** `other_author_revision` is null
 
-### Requirement: Review field of a read
-`review` SHALL be the live review state (see "Review state in reads"), or null.
+### Requirement: Review field with no review
+While no review runs, the `review` of a read SHALL be null.
 
-#### Scenario: No review
+#### Scenario: A goal with no review
 - **GIVEN** a goal in planning with no review that runs
-- **WHEN** a client reads the document
+- **WHEN** a client sends `GET /v1/goals/{id}/plan`
 - **THEN** `review` is null
 
 ### Requirement: Read of an older revision
@@ -916,7 +918,7 @@ author saved, or null.
 - **THEN** the answer has the text of revision 1
 
 ### Requirement: Read of a revision that does not exist
-A read of a revision that does not exist SHALL be 404.
+`GET /v1/goals/{id}/plan` SHALL answer 404 for a revision that does not exist.
 
 #### Scenario: A revision after the last one
 - **GIVEN** a document at revision 2
@@ -943,11 +945,13 @@ and no problems.
 - **THEN** the daemon stores the text as revision 2
 
 ### Requirement: Answer of a save
-A save SHALL give the shape of the read (see "Read of the plan document").
+`PUT /v1/goals/{id}/plan` SHALL give the shape of the read
+(see "Read of the plan document").
 
-#### Scenario: A stored save
+#### Scenario: A save through the route
 - **GIVEN** a document at revision 1
-- **WHEN** the user saves a text on revision 1
+- **WHEN** the user sends `PUT /v1/goals/{id}/plan` with a text and the
+  `base_revision` 1
 - **THEN** the answer is the `PlanDocumentDto` of revision 2
 
 ### Requirement: Event of a save
@@ -1204,12 +1208,14 @@ approves.
 - **THEN** the daemon approves revision 2
 
 ### Requirement: Answer of an approval
-An approval SHALL give the `status` of the goal and the `tasks` that it created,
-each with its `key` and its `id`, in the order of the document.
+`POST /v1/goals/{id}/plan/approve` SHALL give the `status` of the goal and the
+`tasks` that it created, each with its `key` and its `id`, in the order of the
+document.
 
 #### Scenario: A plan of two tasks
 - **GIVEN** a document with the task `store` and then the task `page`
-- **WHEN** the user approves it
+- **WHEN** the user sends `POST /v1/goals/{id}/plan/approve` for the last
+  revision
 - **THEN** the answer has the status `active`
 - **AND** the answer has the key and the id of `store`, and then those of `page`
 
@@ -1293,16 +1299,6 @@ The message of that refusal SHALL give each problem with its line.
 - **GIVEN** a revision that had no problem at its save and has two problems now
 - **WHEN** the user approves the revision
 - **THEN** the message has the two problems, each with its line
-
-### Requirement: Problems of a revision after its approval check
-The problems of the revision SHALL stay as they are after the check at the
-approval (see "Problems of an old revision").
-
-#### Scenario: A read after a refused approval
-- **GIVEN** a revision that had no problem at its save
-- **AND** an approval that the daemon refused for a new problem
-- **WHEN** a client reads the revision
-- **THEN** the revision has no problem
 
 ### Requirement: One write for an approval
 One write SHALL create every task, record the approval and make the goal
@@ -1535,14 +1531,6 @@ The approval SHALL publish one `plan_document_updated` event with the
 - **WHEN** the event of the save of revision 2 comes
 - **THEN** the app still shows revision 2 as approved
 
-### Requirement: Save after an approval
-No save SHALL come after the approval (see "Save outside planning").
-
-#### Scenario: A save on the approved revision
-- **GIVEN** the user approved revision 2
-- **WHEN** the orchestrator saves a text with the base revision 2
-- **THEN** the daemon answers 409
-
 ### Requirement: News of the start
 The daemon SHALL tell the orchestrator one time that the plan started, with the
 id of each task beside its key.
@@ -1658,13 +1646,14 @@ back.
 - **THEN** the orchestrator reviews revision 2
 
 ### Requirement: Answer of a send back
-A send back SHALL return the live review state, a `PlanReviewDto` with
-`revision` and `session_id`.
+`POST /v1/goals/{id}/plan/review` SHALL return the live review state, a
+`PlanReviewDto` with `revision` and `session_id`.
 
 #### Scenario: A send back of revision 2
 - **GIVEN** a goal in planning with a live orchestrator and a document at
   revision 2
-- **WHEN** the user sends revision 2 back
+- **WHEN** the user sends `POST /v1/goals/{id}/plan/review` with the `revision`
+  2
 - **THEN** the answer has the `revision` 2 and the `session_id` of the
   orchestrator
 
@@ -1910,14 +1899,6 @@ While a review runs, the Plan tab SHALL disable `Save`.
 - **GIVEN** an open editor with edits
 - **WHEN** a review starts
 - **THEN** `Save` is off
-
-### Requirement: Send back button during a review
-While a review runs, the Plan tab SHALL disable `Send back`.
-
-#### Scenario: The document on screen
-- **GIVEN** a review that runs
-- **WHEN** the user looks at the document in the tab
-- **THEN** `Send back` is off
 
 ### Requirement: Approve button during a review
 While a review runs, the Plan tab SHALL disable `Approve`.
