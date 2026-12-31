@@ -239,8 +239,10 @@ check_openspec() {
         githooks_run scripts/openspec.sh validate --all --strict
     fi
     for sha in "${outgoing[@]+"${outgoing[@]}"}"; do
-        # A commit from before the OpenSpec tree has nothing to validate.
-        git cat-file -e "$sha:openspec" 2>/dev/null || continue
+        # A commit from before the OpenSpec tree has neither the tree nor the
+        # script, and nothing to validate.
+        git cat-file -e "$sha:openspec" 2>/dev/null ||
+            git cat-file -e "$sha:scripts/openspec.sh" 2>/dev/null || continue
         tree="$log_dir/openspec-$sha"
         # Two refs can push one commit.
         [ -d "$tree" ] && continue
