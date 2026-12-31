@@ -14,9 +14,9 @@ const TREE_KEY = "ariadne.goals.board-tree"
 
 /** The forms of the list: under the goals, in sections by state, or flat. */
 export const GROUP_BY = [
-  { value: "goal", label: "Goal" },
-  { value: "state", label: "State" },
-  { value: "none", label: "None" },
+  { value: "goal", label: "Group by goal" },
+  { value: "state", label: "Group by status" },
+  { value: "none", label: "No group" },
 ] as const
 
 export type GroupBy = (typeof GROUP_BY)[number]["value"]

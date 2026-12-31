@@ -26,7 +26,6 @@ import {
   type RefObject,
   useCallback,
   useEffect,
-  useId,
   useMemo,
   useRef,
 } from "react"
@@ -34,6 +33,7 @@ import { Link } from "react-router-dom"
 
 import type { GoalDto, Host, HostRow, TaskRowDto } from "@/api"
 import { RefreshWarning } from "@/components/error-state"
+import { HeaderToggle } from "@/components/header-toggle"
 import { HostName } from "@/components/host-label"
 import { PageHeaderLead } from "@/components/page-header"
 import { type PageHeaderFilter, PageHeaderFilters } from "@/components/page-header-filters"
@@ -51,7 +51,6 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import { Skeleton } from "@/components/ui/skeleton"
-import { Switch } from "@/components/ui/switch"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { type SessionAttention, SessionAttentionBadge } from "@/features/sessions/session-display"
 import {
@@ -358,7 +357,11 @@ export function GoalBoard({
       active: groupBy !== "goal",
       control: <GroupControl value={groupBy} onChange={setGroupBy} />,
     },
-    { id: "tree", active: tree, control: <TreeSwitch checked={tree} onChange={setTree} /> },
+    {
+      id: "tree",
+      active: tree,
+      control: <HeaderToggle label="Tree" pressed={tree} onChange={setTree} />,
+    },
   ])
 
   // The empty state says the board read nothing: it waits for the task reads, and
@@ -520,45 +523,25 @@ export function GoalBoard({
 
 /** How the list is grouped, in the screen header. */
 function GroupControl({ value, onChange }: { value: GroupBy; onChange: (next: GroupBy) => void }) {
-  const label = useId()
   return (
-    <div className="flex items-center gap-2 text-xs text-muted-foreground">
-      <span id={label}>Group</span>
-      <Select
-        items={GROUP_BY}
-        value={value}
-        onValueChange={(next) => {
-          if (next) onChange(next)
-        }}
-      >
-        <SelectTrigger size="sm" aria-labelledby={label} className="text-xs text-foreground">
-          <SelectValue />
-        </SelectTrigger>
-        <SelectContent align="end">
-          {GROUP_BY.map((form) => (
-            <SelectItem key={form.value} value={form.value}>
-              {form.label}
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
-    </div>
-  )
-}
-
-function TreeSwitch({
-  checked,
-  onChange,
-}: {
-  checked: boolean
-  onChange: (next: boolean) => void
-}) {
-  const label = useId()
-  return (
-    <div className="flex items-center gap-2 text-xs text-muted-foreground">
-      <span id={label}>Tree</span>
-      <Switch size="sm" aria-labelledby={label} checked={checked} onCheckedChange={onChange} />
-    </div>
+    <Select
+      items={GROUP_BY}
+      value={value}
+      onValueChange={(next) => {
+        if (next) onChange(next)
+      }}
+    >
+      <SelectTrigger aria-label="Group">
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent align="end">
+        {GROUP_BY.map((form) => (
+          <SelectItem key={form.value} value={form.value}>
+            {form.label}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
   )
 }
 

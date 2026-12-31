@@ -73,6 +73,12 @@ function daemon(tasks: TaskDto[], sessions: SessionDto[] = [], attention = ATTEN
 type BoardProps = Partial<Parameters<typeof GoalBoard>[0]>
 type Form = "Goal" | "State" | "None"
 const FORMS: Form[] = ["Goal", "State", "None"]
+/** What the control calls each form. */
+const LABELS: Record<Form, string> = {
+  Goal: "Group by goal",
+  State: "Group by status",
+  None: "No group",
+}
 
 /** The board as a reader left it, in one form of `Group`. */
 function kept(form: Form) {
@@ -93,7 +99,7 @@ async function board(props: BoardProps = {}) {
 async function groupBy(name: Form) {
   const user = userEvent.setup({ delay: null })
   await user.click(screen.getByRole("combobox", { name: "Group" }))
-  await user.click(await screen.findByRole("option", { name }))
+  await user.click(await screen.findByRole("option", { name: LABELS[name] }))
 }
 
 const titles = (root: ParentNode = document) =>
@@ -103,16 +109,21 @@ const sections = () =>
   [...document.querySelectorAll("[data-section-line]")].map((line) => line.textContent)
 const section = (name: string) => screen.getByRole("group", { name: `${name}: Tasks` })
 
-it("groups by goal at first, and offers Goal, State and None", async () => {
+it("groups by goal at first, and says each form in full with no label beside it", async () => {
   stubHosts({ local: daemon(TASKS, [ASKING]) })
   await board()
 
   const control = screen.getByRole("combobox", { name: "Group" })
-  expect(within(control).getByText("Goal")).toBeTruthy()
+  expect(within(control).getByText("Group by goal")).toBeTruthy()
+  expect(screen.queryByText("Group")).toBeNull()
   expect(goalLines()).toBe(2)
   await userEvent.setup({ delay: null }).click(control)
   const offered = await screen.findAllByRole("option")
-  expect(offered.map((option) => option.textContent)).toEqual(["Goal", "State", "None"])
+  expect(offered.map((option) => option.textContent)).toEqual([
+    "Group by goal",
+    "Group by status",
+    "No group",
+  ])
 })
 
 it("shows the same tasks as one flat list under None, in three bands, each by newest activity", async () => {
@@ -421,7 +432,9 @@ it("keeps the form of Group and the fold of a section after a restart", async ()
   cleanup()
 
   await board()
-  expect(within(screen.getByRole("combobox", { name: "Group" })).getByText("State")).toBeTruthy()
+  expect(
+    within(screen.getByRole("combobox", { name: "Group" })).getByText("Group by status"),
+  ).toBeTruthy()
   expect(titles(section("Done"))).toEqual(["dropped", "landed"])
   expect(titles(section("Waiting"))).toEqual([])
 })
