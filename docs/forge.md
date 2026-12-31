@@ -496,8 +496,8 @@ The row ends in how long ago the request moved. The **…** button at the end
 of a row offers the panel's controls without opening the panel. A click on
 the number opens the request in the forge. A click anywhere else on the
 row opens the request's panel — its state and checks, its facts (the
-repository, the author, the branches and the head commit, each with a copy
-button for its name or id, the unanswered comments, and links to the forge
+repository, the branches and the head commit, each with a copy button for
+its name or id, the author, the unanswered comments, and links to the forge
 and to each failed check), its description rendered, and its
 sessions. The **⋮** menu of the panel holds **Start review** and **Stop
 review**, and, on a request that no task keeps, **Start babysit** and **Stop
