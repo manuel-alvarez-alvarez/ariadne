@@ -5,6 +5,7 @@
  * a remote session's panel and console talk to that session's host.
  */
 
+import type { Query } from "@tanstack/react-query"
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
@@ -142,6 +143,39 @@ it.each([
   expect(await screen.findByText("1 of 1 sessions")).toBeTruthy()
   const asked = seen.filter((one) => one.url.pathname === "/v1/sessions")
   expect(asked.map((one) => one.origin)).toEqual([pick === "box" ? BOX : LOCAL_ORIGIN])
+})
+
+it("reads one page under a pick while the daemon of that host has not said its id", async () => {
+  useSettingsStore.setState({ hostFilter: "local" })
+  const rows = Array.from({ length: 50 }, (_, index) => ({ ...LOCAL, id: `01JLOCSESS${index}` }))
+  let identify = () => {}
+  const identified = new Promise<void>((resolve) => {
+    identify = resolve
+  })
+  const seen = stubDaemons(
+    {
+      local: {
+        "/v1/remote-tasks/protocol": () => identified.then(() => jsonResponse(protocol(LOCAL_ID))),
+        "/v1/sessions": aSessionPage(rows, { total: 200, next_cursor: "50" }),
+        "/v1/goals": [],
+        "/v1/tasks": aTaskPage([]),
+        "/v1/acp-agents": [],
+      },
+    },
+    [LOCAL_HOST_ROW],
+  )
+  const { queryClient } = renderScreen(<SessionsPage />, { route: "/sessions" })
+  const asked = () => seen.filter((one) => one.url.pathname === "/v1/sessions")
+  await waitFor(() => expect(asked()).not.toHaveLength(0))
+  // Nothing but the id is still read, and the screen says that it loads.
+  const others = { predicate: ({ queryKey }: Query) => queryKey[1] !== "remote-task-protocol" }
+  await waitFor(() => expect(queryClient.isFetching(others)).toBe(0))
+  expect(screen.getByLabelText("Loading session count")).toBeTruthy()
+
+  await act(async () => identify())
+
+  expect(await screen.findByText("50 of 200 sessions")).toBeTruthy()
+  expect(asked()).toHaveLength(1)
 })
 
 it("shows a session of an unknown host only under All, with the label unknown host", async () => {

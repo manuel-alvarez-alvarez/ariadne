@@ -215,6 +215,8 @@ export function useSessionPages(
   filters: SessionPageFilters,
   /** Which sessions to show of those that the daemons list. Keep it one function. */
   shows: (session: SessionRowDto) => boolean = everySession,
+  /** Whether `shows` cannot tell yet: the pages without a row then say nothing. */
+  isUndecided = false,
 ) {
   const { names, results } = useHostPages(hosts, JSON.stringify(filters), (host) =>
     sessionPagesQueryOptions(host, filters),
@@ -271,7 +273,7 @@ export function useSessionPages(
   const [readOn, setReadOn] = useState({ key, count: 0 })
   const count = readOn.key === key ? readOn.count : 0
   const read = useRef({ key: "", pages: 0, rows: 0 })
-  const settled = states.isSettled && !isFetching
+  const settled = states.isSettled && !isFetching && !isUndecided
   // biome-ignore lint/correctness/useExhaustiveDependencies: it runs for each page that lands
   useEffect(() => {
     if (!settled) return

@@ -46,7 +46,7 @@ import { goalsQueryOptions } from "@/features/goals/queries"
 import { pinLabel } from "@/features/models/model-ref"
 import { PullRequestLink } from "@/features/pull-requests/pull-request-link"
 import { taskQueryOptions, useTaskLists } from "@/features/tasks/queries"
-import { useRunHostResolver } from "@/features/tasks/source-host"
+import { useRunHosts } from "@/features/tasks/source-host"
 import { sessionColumn } from "@/features/tasks/steps"
 import { useHostSelection } from "@/hooks/use-host-filter"
 import { useRowsShowHost } from "@/hooks/use-host-label"
@@ -221,16 +221,20 @@ export function SessionsPage() {
     task: taskScope ?? undefined,
   }
   // Where each session runs, by `host_daemon_id`.
-  const runHostOf = useRunHostResolver()
+  const { runHostOf, pending: unidentified } = useRunHosts()
   const { selected } = selection
   const isPicked = useCallback(
     (session: SessionDto) => scoped || selected.has(runHostOf(session.host_daemon_id)),
     [scoped, selected, runHostOf],
   )
-  const lists = useSessionPages(hosts, filters, isPicked)
+  // Until a picked host says its id, none of its rows shows. That is no reason to
+  // read on. Under All, a row of a host with no known id shows at once.
+  const isPlacing =
+    !scoped && !selected.has(UNKNOWN_HOST) && hosts.some((host) => unidentified.has(host))
+  const lists = useSessionPages(hosts, filters, isPicked, isPlacing)
   const goals = useHostLists(selection.scope, (host) => goalsQueryOptions(host))
   const tasks = useTaskLists(selection.scope)
-  const pending = selection.isPending || lists.pending.length > 0
+  const pending = selection.isPending || isPlacing || lists.pending.length > 0
   const titlesPending = goals.pending.length > 0 || tasks.pending.length > 0
   const showHost = useRowsShowHost()
   const work: Work = useMemo(
@@ -446,7 +450,7 @@ function SessionsTable({
 }: {
   blocks: readonly RowBlock[]
   /** The host a session runs on, by its `host_daemon_id`. */
-  runHostOf: ReturnType<typeof useRunHostResolver>
+  runHostOf: ReturnType<typeof useRunHosts>["runHostOf"]
   pending: boolean
   /** Pages are left, so no row does not mean no session. */
   more: boolean
