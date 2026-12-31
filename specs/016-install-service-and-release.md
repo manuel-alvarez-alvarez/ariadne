@@ -434,7 +434,7 @@ Out: what the daemon does once running (009, 012).
   version and the telemetry off (`scripts/tests/githooks.sh`: `openspec-push`,
   `openspec-pin-push`, `openspec-move-push`, `openspec-fail`,
   `openspec-outgoing`, `openspec-refs`, `openspec-attributes`,
-  `openspec-mode`, `openspec-link`, `openspec-telemetry`). A main push and `--all` run the
+  `openspec-mode`, `openspec-delete`, `openspec-link`, `openspec-telemetry`). A main push and `--all` run the
   validator too (`main-push`, `all`).
 - `git worktree add` leaves the OpenSpec skills of the three agents in the new
   worktree with a clean `git status`, and the CLI runs with the telemetry off.

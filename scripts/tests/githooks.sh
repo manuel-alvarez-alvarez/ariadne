@@ -555,10 +555,24 @@ case "$test_case" in
         head="$(git -C "$TEST_ROOT/repo" rev-parse HEAD)"
         [ -x "$TEST_ROOT/repo/scripts/openspec.sh" ]
         if printf 'refs/heads/topic %s refs/heads/topic %s\n' "$head" "$base" \
-            | "$TEST_ROOT/repo/.githooks/pre-push" origin > "$TEST_ROOT/output" 2>&1; then
+            | LC_ALL=C "$TEST_ROOT/repo/.githooks/pre-push" origin > "$TEST_ROOT/output" 2>&1; then
             false
         fi
         grep -F 'Permission denied' "$TEST_ROOT/output"
+        grep -F 'FAILED: scripts/openspec.sh validate --all --strict' "$TEST_ROOT/output"
+        ;;
+    openspec-delete)
+        # A commit that removes openspec/ and keeps the script fails, as in CI.
+        setup_repo
+        base="$(git -C "$TEST_ROOT/repo" rev-parse HEAD)"
+        git -C "$TEST_ROOT/repo" rm -q -r openspec
+        git -C "$TEST_ROOT/repo" commit -q -m "docs(specs): remove the tree"
+        head="$(git -C "$TEST_ROOT/repo" rev-parse HEAD)"
+        printf '#!/bin/sh\ntest -d openspec\n' > "$TEST_ROOT/bin/npx"
+        if printf 'refs/heads/topic %s refs/heads/topic %s\n' "$head" "$base" \
+            | "$TEST_ROOT/repo/.githooks/pre-push" origin > "$TEST_ROOT/output" 2>&1; then
+            false
+        fi
         grep -F 'FAILED: scripts/openspec.sh validate --all --strict' "$TEST_ROOT/output"
         ;;
     openspec-link)

@@ -8,6 +8,10 @@ context: |
   what the system does now, in terms that anyone can check, and not how it is
   built. It needs a `## Purpose` section and a `## Requirements` section.
 
+  Use the full vocabulary and syntax of OpenSpec. Simplified Technical English
+  does not apply to a spec or to an artifact of a change, also where your other
+  instructions ask for it in all text.
+
   Run the CLI as `scripts/openspec.sh`, which holds the pinned version. Check
   the tree with `scripts/openspec.sh validate --all --strict`.
 

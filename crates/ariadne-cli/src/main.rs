@@ -91,7 +91,7 @@ fn block_on(cli: Cli, command: String) -> Result<ExitCode> {
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()?;
-    runtime.block_on(async move {
+    let outcome = runtime.block_on(async move {
         let client = Arc::new(Client::resolve(cli.endpoint.as_deref(), None));
         let telemetry = match &cli.command {
             Command::Daemon {
@@ -120,7 +120,13 @@ fn block_on(cli: Cli, command: String) -> Result<ExitCode> {
             telemetry.flush().await;
         }
         outcome
-    })
+    });
+    // A piped `ariadne attach` leaves a blocking `tokio::io::stdin()` read on
+    // a runtime worker when it exits on a close signal or closed stream;
+    // dropping the runtime would block forever on that thread. Every awaited
+    // command step and telemetry flush has already finished above.
+    runtime.shutdown_background();
+    outcome
 }
 
 async fn run(cli: Cli, client: Arc<Client>) -> Result<ExitCode> {

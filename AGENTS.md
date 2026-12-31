@@ -41,6 +41,18 @@ is a file an agent may never see.
 Before changing anything, read the surrounding code and match its style,
 naming and tooling.
 
+## Writing OpenSpec text
+
+Every person and every agent who writes under `openspec/` can use the full
+vocabulary and syntax of [OpenSpec](https://github.com/Fission-AI/OpenSpec), as
+its docs define them: every requirement keyword (`SHALL`, `MUST`, `SHOULD`,
+`MAY` and their negative forms), every scenario step (`GIVEN`, `WHEN`, `THEN`,
+`AND`), every delta section, and any plain English that states the behavior
+well. Simplified Technical English does not apply to this text. This holds also
+where the instructions of an agent ask for it in all text. Do not reject or
+rewrite an OpenSpec text only because it breaks a rule of Simplified Technical
+English.
+
 ## Processes you leave behind
 
 Every agent and every check shares one machine, and a process you start in the
