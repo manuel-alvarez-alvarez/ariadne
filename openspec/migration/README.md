@@ -13,7 +13,9 @@ CLI does not read it.
 The syntax of a spec is the syntax of OpenSpec, with nothing added. Its docs
 define it: [concepts](https://github.com/Fission-AI/OpenSpec/blob/main/docs/concepts.md)
 and [writing specs](https://github.com/Fission-AI/OpenSpec/blob/main/docs/writing-specs.md).
-[`../config.yaml`](../config.yaml) has the writing rules in short.
+[`../config.yaml`](../config.yaml) has the writing rules in short. Use the full
+vocabulary of OpenSpec. Simplified Technical English does not apply to a spec,
+as the root [`AGENTS.md`](../../AGENTS.md#writing-openspec-text) says.
 
 ## Steps for one spec
 
