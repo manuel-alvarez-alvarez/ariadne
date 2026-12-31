@@ -4048,7 +4048,7 @@ content blocks that are not text.
        show at each board width, and so does the menu button. The marks, the
        figures and the names of the shown columns are never cut. The title
        gives up its width first, and ends in an ellipsis. Its column keeps
-       11rem, or 13.5rem with the `Tree` of rule 144 on. Below 40rem the output of
+       11rem, or 13.5rem with the `Tree` of rule 144 on. Below 44rem the output of
        a token figure stands under its input, in the same 28px line.
      - The marks of a workflow keep their full size where they fit. The marks
        of a long one are smaller, and stand on two or more lines in the row's
@@ -4511,7 +4511,7 @@ content blocks that are not text.
   `keeps the title, every mark and the figures of a workflow of %s steps at %srem under %s`,
   `shows the name of the current step from 60rem wide up: %srem, %s`,
   `keeps the longest spelling of a cost whole on the narrowest board`,
-  `puts the output of a token figure under its input below 40rem: %srem, %s`,
+  `puts the output of a token figure under its input below 44rem: %srem, %s`,
   `scrolls sideways below 33.9rem, and cuts no column more`,
   `starts a row with its state icon, then the title and the attention badge, and ends the figures at the right of their columns`,
   `joins the marks of a pipeline with a line, and keeps all nine of a long workflow` and

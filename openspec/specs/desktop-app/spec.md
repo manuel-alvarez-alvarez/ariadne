@@ -25551,11 +25551,11 @@ The column of the title SHALL keep 11rem, or 13.5rem with the `Tree` toggle on
   13.5rem
 
 ### Requirement: Token figure on a narrow board
-Below 40rem the output of a token figure of the goals board SHALL stand under its
+Below 44rem the output of a token figure of the goals board SHALL stand under its
 input, in the same 28px line.
 
-#### Scenario: 33.9rem and 40rem
-- **WHEN** the board is 33.9rem wide, and then 40rem
+#### Scenario: 43.9rem and 44rem
+- **WHEN** the board is 43.9rem wide, and then 44rem
 - **THEN** the output of each token figure is under its input, and then beside it
 - **AND** the line is 28px high at both widths
 

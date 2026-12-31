@@ -298,6 +298,11 @@ it.each([
   [80, 60, "state"],
   [80, 75, "none"],
   [200, 33.9, "goal"],
+  [200, 40, "goal"],
+  [200, 44, "goal"],
+  [200, 46, "goal"],
+  [200, 50, "goal"],
+  [200, 54, "state"],
   [200, 60, "state"],
 ])(
   "keeps the title, every mark and the figures of a workflow of %s steps at %srem under %s",
@@ -390,9 +395,10 @@ it("keeps the longest spelling of a cost whole on the narrowest board", async ()
 
 it.each([
   [33.9, true],
-  [40, false],
+  [43.9, true],
+  [44, false],
 ])(
-  "puts the output of a token figure under its input below 40rem: %srem, %s",
+  "puts the output of a token figure under its input below 44rem: %srem, %s",
   async (rem, under) => {
     await mountBoard({ rem, ...fullBoard() })
     for (const line of [rowsOf()[0], document.querySelector("[data-goal-line]")]) {

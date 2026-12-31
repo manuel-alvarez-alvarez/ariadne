@@ -290,7 +290,7 @@ mark that links to that task ([rule 145](../specs/015-desktop-app.md)).
 - From 33.9rem wide up, the board never scrolls sideways. A narrow board
   hides the step names first, then the goal, the host, the last activity and the pull
   request. A pinned task panel narrows the board the same way as a
-  narrow window. Below 40rem the output of a token figure stands under its
+  narrow window. Below 44rem the output of a token figure stands under its
   input. Below 33.9rem the board scrolls sideways and cuts no column.
 
 Under Goal, goals and tasks that need you come first, then the work that runs, then the
