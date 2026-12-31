@@ -4,18 +4,23 @@
 //! session of the wanted seat (the current column's agent for tasks, the
 //! orchestrator for goals). With no live session for it, attach revives the most recent
 //! matching session (`POST /v1/sessions/{id}/resume`) and attaches to the
-//! fresh agent that resumes the same conversation.
+//! fresh agent that resumes the same conversation. An agent that attach
+//! itself revived goes with its console: when the console closes with no
+//! turn running, attach ends the session again ([`end_revived`]).
+
+use std::future::Future;
 
 use anyhow::{Result, bail};
 
 use ariadne_api::sessions::{SessionDto, SessionEntryDto, SessionPageDto, SessionPageQuery};
 use ariadne_api::tasks::TaskDto;
+use ariadne_api::trajectory::TrajectoryQuery;
 use ariadne_client::{Client, ClientError};
 use ariadne_core::Seat;
 use ariadne_core::models::agent_of;
 
 use crate::commands::query_path;
-use crate::output::{style, view};
+use crate::output::{note, style, view};
 
 /// A hint about what this command is doing on the caller's behalf — reviving
 /// a session, attaching to one — never the payload itself, so it is dimmed
@@ -140,38 +145,52 @@ async fn revive(client: &Client, id: &str, seat: Option<Seat>) -> Result<Session
                 wanted.as_str()
             )
         })?;
-    eprintln!(
-        "{}",
-        hint(&format!(
-            "no live session for {id} — reviving session {} ({})",
-            target.id, target.agent_id
-        ))
-    );
+    note(&hint(&format!(
+        "no live session for {id} — reviving session {} ({})",
+        target.id, target.agent_id
+    )));
     client
         .post_empty(&format!("/v1/sessions/{}/resume", target.id))
         .await
         .map_err(Into::into)
 }
 
+/// The console that attach opens on a session: the real terminal or piped
+/// console in production, and a stand-in in tests so `attach_any` can be
+/// driven end-to-end without taking the test runner's terminal.
+trait Console {
+    fn open(&self, client: &Client, session_id: &str) -> impl Future<Output = Result<()>>;
+}
+
+struct LiveConsole;
+
+impl Console for LiveConsole {
+    async fn open(&self, client: &Client, session_id: &str) -> Result<()> {
+        crate::commands::console::attach(client, session_id).await
+    }
+}
+
 /// Attach to one specific session: its console when it is live, else revive
 /// it first.
-async fn attach_session(client: &Client, session: SessionDto) -> Result<()> {
-    let session = if session.status.is_live() {
-        session
-    } else {
-        eprintln!(
-            "{}",
-            hint(&format!(
-                "session {} has ended — reviving it ({})",
-                session.id,
-                agent_of(&session.model)
-            ))
-        );
+async fn attach_session(
+    client: &Client,
+    session: SessionDto,
+    console: &impl Console,
+) -> Result<()> {
+    if session.status.is_live() {
+        return attach_to(client, &session, console).await;
+    }
+    let session: SessionDto = {
+        note(&hint(&format!(
+            "session {} has ended — reviving it ({})",
+            session.id,
+            agent_of(&session.model)
+        )));
         client
             .post_empty(&format!("/v1/sessions/{}/resume", session.id))
             .await?
     };
-    attach_to(client, &session).await
+    attach_to_revived(client, &session, console).await
 }
 
 /// The columns of the task's workflow: those it ran with, else its goal's,
@@ -232,25 +251,41 @@ pub(crate) async fn resolve_step(client: &Client, task_id: &str, step: &str) -> 
 /// `task attach --step <id>`: the console of the named column's agent.
 pub(crate) async fn attach_step(client: &Client, task_id: &str, step: &str) -> Result<()> {
     let session = resolve_step(client, task_id, step).await?;
-    attach_to(client, &session).await
+    attach_to(client, &session, &LiveConsole).await
 }
 
 /// Attach to a task or goal id: the live session of the wanted seat, or the
 /// most recent resumable session of that seat revived.
 pub(crate) async fn attach(client: &Client, id: &str, seat: Option<Seat>) -> Result<()> {
-    attach_seat(client, id, seat).await
+    attach_seat(client, id, seat, &LiveConsole).await
 }
 
-async fn attach_seat(client: &Client, id: &str, seat: Option<Seat>) -> Result<()> {
-    let session = match resolve_live(client, id, seat).await {
-        Ok(session) => session,
-        Err(_) => revive(client, id, seat).await?,
-    };
-    attach_to(client, &session).await
+async fn attach_seat(
+    client: &Client,
+    id: &str,
+    seat: Option<Seat>,
+    console: &impl Console,
+) -> Result<()> {
+    match resolve_live(client, id, seat).await {
+        Ok(session) => attach_to(client, &session, console).await,
+        Err(_) => {
+            let session = revive(client, id, seat).await?;
+            attach_to_revived(client, &session, console).await
+        }
+    }
 }
 
 /// `ariadne attach <id>`: session, task or goal id.
 pub(crate) async fn attach_any(client: &Client, id: &str, seat: Option<Seat>) -> Result<()> {
+    attach_any_on(client, id, seat, &LiveConsole).await
+}
+
+async fn attach_any_on(
+    client: &Client,
+    id: &str,
+    seat: Option<Seat>,
+    console: &impl Console,
+) -> Result<()> {
     // Which of the three it is decides everything below, so a short id that
     // names one of each is refused here rather than resolved to whichever
     // list happens to be probed first.
@@ -263,21 +298,177 @@ pub(crate) async fn attach_any(client: &Client, id: &str, seat: Option<Seat>) ->
                 session.seat.map_or("-", |seat| seat.as_str())
             );
         }
-        return attach_session(client, session).await;
+        return attach_session(client, session, console).await;
     }
-    attach_seat(client, id, seat).await
+    attach_seat(client, id, seat, console).await
 }
 
-async fn attach_to(client: &Client, session: &SessionDto) -> Result<()> {
-    eprintln!(
-        "{}",
-        hint(&format!(
-            "attaching to the console ({} / {})",
-            session.seat.map_or("-", |seat| seat.as_str()),
-            agent_of(&session.model)
-        ))
-    );
-    crate::commands::console::attach(client, &session.id).await
+async fn attach_to(client: &Client, session: &SessionDto, console: &impl Console) -> Result<()> {
+    note(&hint(&format!(
+        "attaching to the console ({} / {})",
+        session.seat.map_or("-", |seat| seat.as_str()),
+        agent_of(&session.model)
+    )));
+    console.open(client, &session.id).await
+}
+
+/// Termination signals that close a revived console before it returns on its
+/// own: SIGHUP (a closed terminal window) and SIGTERM on Unix, or the
+/// console-close event on Windows.
+///
+/// Installed before the console starts and held until [`end_revived`] finishes
+/// so neither the first signal nor a repeated one kills the process before the
+/// daemon receives the kill request.
+struct CloseSignal {
+    #[cfg(unix)]
+    sighup: Option<tokio::signal::unix::Signal>,
+    #[cfg(unix)]
+    sigterm: Option<tokio::signal::unix::Signal>,
+    #[cfg(windows)]
+    ctrl_close: Option<tokio::signal::windows::CtrlClose>,
+}
+
+impl CloseSignal {
+    fn install() -> Self {
+        #[cfg(unix)]
+        {
+            use tokio::signal::unix::{SignalKind, signal};
+            Self {
+                sighup: signal(SignalKind::hangup()).ok(),
+                sigterm: signal(SignalKind::terminate()).ok(),
+            }
+        }
+        #[cfg(windows)]
+        {
+            Self {
+                ctrl_close: tokio::signal::windows::ctrl_close().ok(),
+            }
+        }
+        #[cfg(not(any(unix, windows)))]
+        {
+            Self {}
+        }
+    }
+
+    async fn recv(&mut self) {
+        #[cfg(unix)]
+        {
+            match (&mut self.sighup, &mut self.sigterm) {
+                (Some(hup), Some(term)) => {
+                    tokio::select! {
+                        _ = hup.recv() => {}
+                        _ = term.recv() => {}
+                    }
+                }
+                (Some(hup), None) => {
+                    let _ = hup.recv().await;
+                }
+                (None, Some(term)) => {
+                    let _ = term.recv().await;
+                }
+                (None, None) => std::future::pending::<()>().await,
+            }
+        }
+        #[cfg(windows)]
+        {
+            match &mut self.ctrl_close {
+                Some(close) => {
+                    let _ = close.recv().await;
+                }
+                None => std::future::pending::<()>().await,
+            }
+        }
+        #[cfg(not(any(unix, windows)))]
+        {
+            std::future::pending::<()>().await
+        }
+    }
+}
+
+/// Attach to a session this command revived, and end it again when the
+/// console closes. The console's own outcome is what the command answers
+/// with: a session that could not be ended is a hint, never the error.
+async fn attach_to_revived(
+    client: &Client,
+    session: &SessionDto,
+    console: &impl Console,
+) -> Result<()> {
+    let mut close = CloseSignal::install();
+    attach_to_revived_with(
+        client,
+        session,
+        attach_to(client, session, console),
+        close.recv(),
+    )
+    .await
+}
+
+async fn attach_to_revived_with<F, C>(
+    client: &Client,
+    session: &SessionDto,
+    console: F,
+    close: C,
+) -> Result<()>
+where
+    F: Future<Output = Result<()>>,
+    C: Future<Output = ()>,
+{
+    let outcome = tokio::select! {
+        outcome = console => outcome,
+        () = close => Ok(()),
+    };
+    let said = match end_revived(client, &session.id).await {
+        Ok(Some(Left::Ended)) => format!(
+            "session {} was revived for this console, so it has ended with it — \
+             attach again to revive it",
+            session.id
+        ),
+        Ok(Some(Left::AtWork)) => format!(
+            "session {} was revived for this console and still runs a turn — it keeps running \
+             (end it with: ariadne session kill {})",
+            session.id, session.id
+        ),
+        Ok(None) => return outcome,
+        Err(e) => format!(
+            "session {} was revived for this console and could not be ended: {e} \
+             (end it with: ariadne session kill {})",
+            session.id, session.id
+        ),
+    };
+    note(&hint(&said));
+    outcome
+}
+
+/// How [`end_revived`] left a session that was still live.
+#[derive(Debug, PartialEq, Eq)]
+enum Left {
+    /// Nothing was running in it, so its agent was killed.
+    Ended,
+    /// A turn runs, or a message waits behind one: the work was asked for
+    /// through the console, and closing the console does not cancel it.
+    AtWork,
+}
+
+/// End a session that attach revived, once its console has closed: the agent
+/// was started for the console alone, so nothing else ends it, and it would
+/// stay listed as running for as long as its process lives. `None` when the
+/// session has already ended by itself.
+async fn end_revived(client: &Client, session_id: &str) -> Result<Option<Left>> {
+    let query = TrajectoryQuery {
+        limit: Some(1),
+        ..Default::default()
+    };
+    let state = client.trajectory(session_id, &query).await?.session;
+    if !state.status.is_live() {
+        return Ok(None);
+    }
+    if state.running_turn_id.is_some() || !state.queued.is_empty() {
+        return Ok(Some(Left::AtWork));
+    }
+    let _: SessionDto = client
+        .post_empty(&format!("/v1/sessions/{session_id}/kill"))
+        .await?;
+    Ok(Some(Left::Ended))
 }
 
 #[cfg(test)]
@@ -542,5 +733,301 @@ mod tests {
 
         assert_eq!(resumed.id, "newest");
         assert_eq!(resumed_id.lock().unwrap().as_deref(), Some("newest"));
+    }
+
+    /// A session that attach revived ends with its console: killed when no
+    /// turn runs, left alone while a turn runs or a message waits behind
+    /// one, and not touched when it has already ended by itself.
+    #[tokio::test]
+    async fn a_revived_session_ends_with_its_console_unless_it_is_at_work() {
+        use std::sync::{Arc, Mutex};
+
+        use axum::extract::{Path, State};
+        use axum::routing::{get, post};
+        use axum::{Json, Router};
+        use serde_json::{Value, json};
+
+        #[derive(Clone)]
+        struct Api {
+            killed: Arc<Mutex<Vec<String>>>,
+        }
+
+        /// The session id is the state the daemon answers with.
+        async fn trajectory(Path(id): Path<String>) -> Json<Value> {
+            let (status, turn, queued) = match id.as_str() {
+                "idle" => ("running", Value::Null, json!([])),
+                "turn" => ("running", json!("t1"), json!([])),
+                "queued" => ("idle", Value::Null, json!([{"id": "q1", "text": "next"}])),
+                _ => ("exited", Value::Null, json!([])),
+            };
+            Json(json!({
+                "rev": 1,
+                "session": {
+                    "status": status, "attention_reason": null, "running_turn_id": turn,
+                    "title": null, "mode": null, "config_options": [], "queued": queued,
+                    "context": null,
+                    "usage": {"input_tokens": 0, "cached_input_tokens": 0, "output_tokens": 0},
+                    "cost": null, "commands": []
+                },
+                "turns": [], "has_older": false, "subagents": [], "plans": []
+            }))
+        }
+
+        async fn kill(State(api): State<Api>, Path(id): Path<String>) -> Json<SessionDto> {
+            api.killed.lock().unwrap().push(id.clone());
+            Json(session(&id, "01GOAL", None))
+        }
+
+        let api = Api {
+            killed: Arc::new(Mutex::new(Vec::new())),
+        };
+        let app = Router::new()
+            .route("/v1/sessions/{id}/trajectory", get(trajectory))
+            .route("/v1/sessions/{id}/kill", post(kill))
+            .with_state(api.clone());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let client = Client::tcp(format!("http://{address}"));
+
+        for (id, left) in [
+            ("idle", Some(Left::Ended)),
+            ("turn", Some(Left::AtWork)),
+            ("queued", Some(Left::AtWork)),
+            ("exited", None),
+        ] {
+            assert_eq!(end_revived(&client, id).await.unwrap(), left, "{id}");
+        }
+        assert_eq!(*api.killed.lock().unwrap(), ["idle"]);
+        server.abort();
+    }
+
+    /// `attach_any` revives and kills an ended session id, a task id with no
+    /// live session, and a goal id with no live session, and never kills a
+    /// session that was already live before the attach.
+    #[tokio::test]
+    async fn attach_any_ends_a_revived_session_and_leaves_a_live_one() {
+        use std::sync::{Arc, Mutex};
+
+        use axum::extract::{Path, Query, State};
+        use axum::http::StatusCode;
+        use axum::routing::{get, post};
+        use axum::{Json, Router};
+        use serde_json::{Value, json};
+
+        const ENDED_SESSION: &str = "01m00000000000000000000001";
+        const LIVE_SESSION: &str = "01m00000000000000000000002";
+        const ENDED_TASK: &str = "01m00000000000000000000003";
+        const ENDED_TASK_SESSION: &str = "01m00000000000000000000013";
+        const ENDED_GOAL: &str = "01m00000000000000000000004";
+        const ENDED_GOAL_SESSION: &str = "01m00000000000000000000014";
+        const LIVE_TASK: &str = "01m00000000000000000000005";
+        const LIVE_TASK_SESSION: &str = "01m00000000000000000000015";
+
+        #[derive(Clone, Default)]
+        struct Api {
+            resumed: Arc<Mutex<Vec<String>>>,
+            killed: Arc<Mutex<Vec<String>>>,
+        }
+
+        #[derive(Clone, Default)]
+        struct ClosingConsole {
+            opened: Arc<Mutex<Vec<String>>>,
+        }
+
+        impl Console for ClosingConsole {
+            async fn open(&self, _client: &Client, session_id: &str) -> Result<()> {
+                self.opened.lock().unwrap().push(session_id.to_string());
+                Ok(())
+            }
+        }
+
+        fn seat_entry(id: &str, seat: Seat, status: SessionStatus) -> SessionEntryDto {
+            let mut row = entry(id, "codex-acp");
+            row.seat = Some(seat);
+            row.status = Some(status);
+            row
+        }
+
+        async fn one_session(Path(id): Path<String>) -> Result<Json<SessionDto>, StatusCode> {
+            let (status, task) = match id.as_str() {
+                ENDED_SESSION => (SessionStatus::Exited, None),
+                LIVE_SESSION => (SessionStatus::Running, None),
+                LIVE_TASK_SESSION => (SessionStatus::Running, Some(LIVE_TASK)),
+                _ => return Err(StatusCode::NOT_FOUND),
+            };
+            Ok(Json(SessionDto {
+                status,
+                ..session(&id, ENDED_GOAL, task)
+            }))
+        }
+
+        async fn listed(Query(query): Query<SessionPageQuery>) -> Json<SessionPageDto> {
+            let sessions = match (query.task.as_deref(), query.goal.as_deref()) {
+                (Some(ENDED_TASK), _) => {
+                    vec![seat_entry(
+                        ENDED_TASK_SESSION,
+                        Seat::Agent,
+                        SessionStatus::Exited,
+                    )]
+                }
+                (Some(LIVE_TASK), _) => {
+                    vec![seat_entry(
+                        LIVE_TASK_SESSION,
+                        Seat::Agent,
+                        SessionStatus::Running,
+                    )]
+                }
+                (_, Some(ENDED_GOAL)) => vec![seat_entry(
+                    ENDED_GOAL_SESSION,
+                    Seat::Orchestrator,
+                    SessionStatus::Exited,
+                )],
+                _ => Vec::new(),
+            };
+            Json(SessionPageDto {
+                total: sessions.len(),
+                sessions,
+                next_cursor: None,
+                unreachable_hosts: Vec::new(),
+            })
+        }
+
+        async fn no_task() -> StatusCode {
+            StatusCode::NOT_FOUND
+        }
+
+        async fn resume(State(api): State<Api>, Path(id): Path<String>) -> Json<SessionDto> {
+            api.resumed.lock().unwrap().push(id.clone());
+            Json(SessionDto {
+                status: SessionStatus::Running,
+                ..session(&id, ENDED_GOAL, None)
+            })
+        }
+
+        async fn trajectory() -> Json<Value> {
+            Json(json!({
+                "rev": 1,
+                "session": {
+                    "status": "running", "attention_reason": null, "running_turn_id": null,
+                    "title": null, "mode": null, "config_options": [], "queued": [],
+                    "context": null,
+                    "usage": {"input_tokens": 0, "cached_input_tokens": 0, "output_tokens": 0},
+                    "cost": null, "commands": []
+                },
+                "turns": [], "has_older": false, "subagents": [], "plans": []
+            }))
+        }
+
+        async fn kill(State(api): State<Api>, Path(id): Path<String>) -> Json<SessionDto> {
+            api.killed.lock().unwrap().push(id.clone());
+            Json(session(&id, ENDED_GOAL, None))
+        }
+
+        let api = Api::default();
+        let app = Router::new()
+            .route("/v1/sessions", get(listed))
+            .route("/v1/sessions/{id}", get(one_session))
+            .route("/v1/sessions/{id}/resume", post(resume))
+            .route("/v1/sessions/{id}/trajectory", get(trajectory))
+            .route("/v1/sessions/{id}/kill", post(kill))
+            .route("/v1/tasks/{id}", get(no_task))
+            .with_state(api.clone());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let client = Client::tcp(format!("http://{address}"));
+        let console = ClosingConsole::default();
+
+        for target in [
+            ENDED_SESSION,
+            ENDED_TASK,
+            ENDED_GOAL,
+            LIVE_SESSION,
+            LIVE_TASK,
+        ] {
+            attach_any_on(&client, target, None, &console)
+                .await
+                .unwrap();
+        }
+        server.abort();
+
+        assert_eq!(
+            *console.opened.lock().unwrap(),
+            [
+                ENDED_SESSION,
+                ENDED_TASK_SESSION,
+                ENDED_GOAL_SESSION,
+                LIVE_SESSION,
+                LIVE_TASK_SESSION,
+            ]
+        );
+        assert_eq!(
+            *api.resumed.lock().unwrap(),
+            [ENDED_SESSION, ENDED_TASK_SESSION, ENDED_GOAL_SESSION]
+        );
+        assert_eq!(
+            *api.killed.lock().unwrap(),
+            [ENDED_SESSION, ENDED_TASK_SESSION, ENDED_GOAL_SESSION]
+        );
+    }
+
+    /// A close signal while a revived console is still open drops the console
+    /// and still kills the session.
+    #[tokio::test]
+    async fn a_close_signal_cancels_the_revived_console_and_kills_the_session() {
+        use std::sync::{Arc, Mutex};
+
+        use axum::extract::{Path, State};
+        use axum::routing::{get, post};
+        use axum::{Json, Router};
+        use serde_json::{Value, json};
+
+        #[derive(Clone, Default)]
+        struct Api {
+            killed: Arc<Mutex<Vec<String>>>,
+        }
+
+        async fn trajectory() -> Json<Value> {
+            Json(json!({
+                "rev": 1,
+                "session": {
+                    "status": "running", "attention_reason": null, "running_turn_id": null,
+                    "title": null, "mode": null, "config_options": [], "queued": [],
+                    "context": null,
+                    "usage": {"input_tokens": 0, "cached_input_tokens": 0, "output_tokens": 0},
+                    "cost": null, "commands": []
+                },
+                "turns": [], "has_older": false, "subagents": [], "plans": []
+            }))
+        }
+
+        async fn kill(State(api): State<Api>, Path(id): Path<String>) -> Json<SessionDto> {
+            api.killed.lock().unwrap().push(id.clone());
+            Json(session(&id, "01GOAL", None))
+        }
+
+        let api = Api::default();
+        let app = Router::new()
+            .route("/v1/sessions/{id}/trajectory", get(trajectory))
+            .route("/v1/sessions/{id}/kill", post(kill))
+            .with_state(api.clone());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let client = Client::tcp(format!("http://{address}"));
+        let revived = session("01REVIVED", "01GOAL", None);
+
+        attach_to_revived_with(
+            &client,
+            &revived,
+            std::future::pending::<Result<()>>(),
+            std::future::ready(()),
+        )
+        .await
+        .unwrap();
+        server.abort();
+
+        assert_eq!(*api.killed.lock().unwrap(), ["01REVIVED"]);
     }
 }

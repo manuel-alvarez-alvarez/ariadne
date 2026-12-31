@@ -113,8 +113,8 @@ impl Failure {
 /// Print a failed command's error and nothing more.
 pub(crate) fn report(err: &anyhow::Error, format: Format) {
     match format {
-        Format::Json => eprintln!("{}", serde_json::json!({"error": json_error(err)})),
-        Format::Table => eprintln!("{}", error_line(output::view().color, err)),
+        Format::Json => output::note(&serde_json::json!({"error": json_error(err)}).to_string()),
+        Format::Table => output::note(&error_line(output::view().color, err)),
     }
 }
 
