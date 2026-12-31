@@ -378,7 +378,7 @@ it("names the model from the whole task, once read, where the row of an older da
   expect(row.querySelector("p.sr-only")?.textContent).toContain("Model codex-acp:o3")
 })
 
-it("shows the input plus the output as one token figure, the cost beside it, and a dash for no cost", async () => {
+it("shows the input, the cached share and the output of a task, the cost in its own column, and a dash for no cost", async () => {
   const goal = aGoal({ title: GOAL_TITLE, status: "active" })
   const task = (id: string, usage: Partial<TokenUsage>) =>
     aTask({
@@ -399,7 +399,7 @@ it("shows the input plus the output as one token figure, the cost beside it, and
   ])
   board([goal])
 
-  expect(cell(await rowOf("Spend"), "tokens")).toBe("3.1M tokens")
+  expect(cell(await rowOf("Spend"), "tokens")).toBe("3M in, 66.7% cached, 100k out")
   expect(cell(await rowOf("Spend"), "cost")).toBe("cost $4.21")
   expect(cell(await rowOf("Guess"), "cost")).toBe("estimated cost ~$0.20")
   expect(cell(await rowOf("Unpriced"), "cost")).toBe("—")
@@ -430,7 +430,7 @@ it("gives the halves, the cached share, the cost and one line for each step in t
   board([goal])
 
   const row = await rowOf("Spend")
-  const tooltip = await tooltipOf(within(row).getByText("2.3k"))
+  const tooltip = await tooltipOf(within(row).getByText("2k"))
   await within(tooltip).findByText("Develop")
   const halves = tooltip.querySelector(".grid")
   expect(halves?.textContent).toBe("Input2k75.0%Output300Cost$1.42")
@@ -465,7 +465,7 @@ it("shows the last activity as a short age, and the request as a link that opens
   expect(cell(await rowOf("Worked on"), "pr")).toBeUndefined()
 })
 
-it("shows the daemon's own token total and cost of a goal on its line, and adds up none", async () => {
+it("shows the daemon's own tokens and cost of a goal on its line, and adds up none", async () => {
   const goal = aGoal({
     title: GOAL_TITLE,
     status: "active",
@@ -484,7 +484,7 @@ it("shows the daemon's own token total and cost of a goal on its line, and adds 
 
   await rowOf("One")
   const line = document.querySelector("[data-goal-line]")
-  expect(cell(line, "tokens")).toBe("8.4M tokens")
+  expect(cell(line, "tokens")).toBe("8M in, 0.0% cached, 400k out")
   expect(cell(line, "cost")).toBe("cost $12.80")
 })
 
@@ -503,7 +503,7 @@ it("puts one goal line over the rows of its goal, shown at rest: toggle, title l
   expect(within(line).getByRole("button", { name: `Collapse ${GOAL_TITLE}` })).toBeTruthy()
   expect(within(line).getByRole("img", { name: "Active" })).toBeTruthy()
   expect(await within(line).findByText("1/2")).toBeTruthy()
-  expect(cell(line, "tokens")).toBe("0 tokens")
+  expect(cell(line, "tokens")).toBe("0 in, 0.0% cached, 0 out")
   expect(line.querySelector("[data-task-row]")).toBeNull()
   // Visible with no hover and no focus, and drawn as plain text: no box, no frame.
   expect(hiddenAtRest(line)).toBe(false)
@@ -556,7 +556,7 @@ it("folds a finished goal to its goal line with the summary, and no border", asy
   expect(within(row).getByRole("button", { name: `Expand ${GOAL_TITLE}` })).toBeTruthy()
   expect(within(row).getByRole("link", { name: GOAL_TITLE })).toBeTruthy()
   expect(within(row).getByRole("img", { name: "Completed" })).toBeTruthy()
-  expect(cell(row, "tokens")).toBe("0 tokens")
+  expect(cell(row, "tokens")).toBe("0 in, 0.0% cached, 0 out")
   expect(screen.queryByText("Done work")).toBeNull()
 })
 
