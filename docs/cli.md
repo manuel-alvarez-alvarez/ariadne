@@ -112,8 +112,10 @@ revived first, and then its console opens. Leave the console with Ctrl-C
 twice or Ctrl-D.
 
 A session that `ariadne attach` revived ends again when you leave its
-console, unless a turn is still running or a message waits behind one. To
-keep an ended session alive with no console, revive it with
+console or close its terminal window, unless a turn is still running or a
+message waits behind one. Closing that first console ends the session
+between turns even if a second console attached to it later. To keep an
+ended session alive with no console, revive it with
 `ariadne session resume <session-id>`.
 
 ```sh
