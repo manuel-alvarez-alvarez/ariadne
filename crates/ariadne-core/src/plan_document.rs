@@ -87,8 +87,6 @@ pub struct PlanTask {
     pub criteria: String,
     pub interfaces: String,
     pub out_of_scope: String,
-    /// The repository, where the task names one.
-    pub repository: Option<Located<String>>,
     /// The host, where the task names one: `local` or the name of a host.
     pub host: Option<Located<String>>,
     /// The keys of the tasks that must finish before this one starts.
@@ -428,16 +426,22 @@ impl<'a> Parser<'a> {
     fn task_field(&mut self, line: usize, text: &str) {
         let (name, value) = text.split_once(':').unwrap_or((text, ""));
         let (name, value) = (name.trim(), value.trim());
+        if name == "Repository" {
+            self.problem(
+                line,
+                "a goal has one repository; remove this `Repository:` line",
+            );
+            return;
+        }
         let builder = self.tasks.last().expect("inside a task");
         let repeats = match name {
-            "Repository" => builder.task.repository.is_some(),
             "Host" => builder.task.host.is_some(),
             "Depends on" => builder.depends_on.is_some(),
             _ => {
                 self.problem(
                     line,
-                    "only `Repository:`, `Host:` and `Depends on:` stand between a task heading \
-                     and its Objective section",
+                    "only `Host:` and `Depends on:` stand between a task heading and its \
+                     Objective section",
                 );
                 return;
             }
@@ -452,11 +456,7 @@ impl<'a> Parser<'a> {
             return;
         }
         let task = &mut self.tasks.last_mut().expect("inside a task").task;
-        let field = match name {
-            "Host" => &mut task.host,
-            _ => &mut task.repository,
-        };
-        *field = Some(Located { line, value });
+        task.host = Some(Located { line, value });
     }
 
     fn agent_field(&mut self, line: usize, text: &'a str) {
@@ -702,7 +702,7 @@ The old one breaks.
 - Keep the old route.
 
 ## Task store: Store the widget
-Repository: widgets
+
 Host: build-1
 
 ### Objective
@@ -806,7 +806,6 @@ Model: codex-acp:o3
         let store = &plan.tasks[0];
         assert_eq!((store.line, store.key.as_str()), (12, "store"));
         assert_eq!(store.title, "Store the widget");
-        assert_eq!(store.repository, located(13, "widgets".to_string()));
         assert_eq!(store.host, located(14, "build-1".to_string()));
         assert_eq!(store.depends_on, Vec::<String>::new());
         assert_eq!(store.objective, "A widget is stored.");
@@ -841,7 +840,7 @@ Model: codex-acp:o3
 
         let page = &plan.tasks[1];
         assert_eq!(page.title, "Show the widget: a page");
-        assert_eq!((&page.repository, &page.host), (&None, &None));
+        assert_eq!(page.host, None);
         assert_eq!(page.depends_on, ["store"]);
         assert_eq!(page.interfaces, "");
     }
@@ -916,6 +915,18 @@ Model: codex-acp:o3
         assert_eq!(problem("Host: build-1", "Hosts: build-1").0, 14);
         assert_eq!(problem("### Agents\n", "### Agents\nHello.\n").0, 34);
         assert_eq!(problem("Effort: high", "Efforts: high").0, 36);
+    }
+
+    #[test]
+    fn a_repository_line_is_a_problem() {
+        let message = "a goal has one repository; remove this `Repository:` line";
+        for to in ["Repository: widgets", "Repository: gears", "Repository:"] {
+            assert_eq!(
+                problem("Host: build-1", &format!("{to}\nHost: build-1")),
+                (14, message.into()),
+                "{to}"
+            );
+        }
     }
 
     #[test]

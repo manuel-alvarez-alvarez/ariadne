@@ -33,10 +33,10 @@ Each section is one task of the goal, with the same key. Run the Rust tests with
 
 ## 3. plan-document
 
-- [ ] 3.1 Report a `Repository:` line of a task as a problem that says to remove it; verify with `plan_document.rs` `a_repository_line_is_a_problem` in `crates/ariadne-core/src/`
-- [ ] 3.2 Put each task of a plan in the repository of the goal, and remove the lookup by name; verify with `plan_approval.rs` `each_task_of_a_plan_works_in_the_repository_of_the_goal` in the daemon tests
-- [ ] 3.3 Refuse the approval of an old revision with such a line; verify with `plan_approval.rs` `an_old_revision_with_a_repository_line_is_refused_at_the_approval`
-- [ ] 3.4 Remove the line and its rule from the supplement of the orchestrator, and speak of one repository in the `orchestration` skill; verify with `defaults.rs` `the_plan_form_has_no_repository_line` in `crates/ariadne-store/src/`, and `cargo nextest run -p ariadne-store -E 'test(/skill_tests/)'`
+- [x] 3.1 Report a `Repository:` line of a task as a problem that says to remove it; verify with `plan_document.rs` `a_repository_line_is_a_problem` in `crates/ariadne-core/src/`
+- [x] 3.2 Put each task of a plan in the repository of the goal, and remove the lookup by name; verify with `plan_approval.rs` `each_task_of_a_plan_works_in_the_repository_of_the_goal` in the daemon tests
+- [x] 3.3 Refuse the approval of an old revision with such a line; verify with `plan_approval.rs` `an_old_revision_with_a_repository_line_is_refused_at_the_approval`
+- [x] 3.4 Remove the line and its rule from the supplement of the orchestrator, and speak of one repository in the `orchestration` skill; verify with `defaults.rs` `the_plan_form_has_no_repository_line` in `crates/ariadne-store/src/`, and `cargo nextest run -p ariadne-store -E 'test(/skill_tests/)'`
 
 ## 4. archive
 

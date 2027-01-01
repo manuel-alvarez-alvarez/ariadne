@@ -229,25 +229,17 @@ pub(crate) const SET_TITLE_INSTRUCTION: &str = "Ariadne made the title from the 
 pub(crate) fn orchestrator_briefing(
     template: &str,
     goal: &Goal,
-    repos: &[Repository],
+    repository: &Repository,
     steps: &[GoalStep],
 ) -> String {
-    let several = repos.len() > 1;
-    let repo_lines = repos
-        .iter()
-        .map(|r| {
-            let line = if several {
-                format!("- {}: {} (base branch: {})", r.id, r.path, r.base_branch)
-            } else {
-                format!("- {} (base branch: {})", r.path, r.base_branch)
-            };
-            match r.description.as_deref().map(str::trim) {
-                Some(d) if !d.is_empty() => format!("{line} — {d}"),
-                _ => line,
-            }
-        })
-        .collect::<Vec<_>>()
-        .join("\n");
+    let line = format!(
+        "- {} (base branch: {})",
+        repository.path, repository.base_branch
+    );
+    let repo_line = match repository.description.as_deref().map(str::trim) {
+        Some(d) if !d.is_empty() => format!("{line} — {d}"),
+        _ => line,
+    };
     let briefing = render(
         template,
         &[
@@ -255,7 +247,7 @@ pub(crate) fn orchestrator_briefing(
             ("goal_description", &goal_description(goal)),
             ("workflow", &goal.workflow),
             ("columns", &column_lines(steps)),
-            ("repositories", &repo_lines),
+            ("repositories", &repo_line),
         ],
     );
     match &goal.issue_url {
@@ -836,7 +828,7 @@ mod tests {
                 }
                 PromptKind::AgentResume => agent_resume(&template, &task, &steps[0]),
                 PromptKind::OrchestratorBriefing => {
-                    orchestrator_briefing(&template, &goal, std::slice::from_ref(&repo), &steps)
+                    orchestrator_briefing(&template, &goal, &repo, &steps)
                 }
                 PromptKind::OrchestratorResume => orchestrator_resume_briefing(&template, &goal),
                 PromptKind::GoalAttention => {
@@ -1108,7 +1100,7 @@ mod tests {
                 orchestrator_briefing(
                     default(PromptKind::OrchestratorBriefing),
                     &goal,
-                    std::slice::from_ref(&repo),
+                    &repo,
                     &steps,
                 ),
                 vec![
@@ -1198,7 +1190,7 @@ mod tests {
         let briefing = orchestrator_briefing(
             default(PromptKind::OrchestratorBriefing),
             &goal(),
-            &[repo()],
+            &repo(),
             &shared,
         );
         assert!(
@@ -1218,7 +1210,7 @@ mod tests {
         let briefing = orchestrator_briefing(
             default(PromptKind::OrchestratorBriefing),
             &goal(),
-            &[repo()],
+            &repo(),
             &steps(),
         );
         assert!(
@@ -1241,54 +1233,31 @@ mod tests {
 
     /// A repository is registered with a description; the orchestrator is
     /// told it, since it is the one line saying what the checkout is for. A
-    /// repository without one reads exactly as it did before descriptions
-    /// existed.
+    /// repository with a blank one reads as one with none.
     #[test]
-    fn the_orchestrator_is_told_what_each_repository_is() {
-        let described = Repository {
-            path: "/repos/ui".into(),
-            description: Some("the web client".into()),
-            ..repo()
+    fn the_orchestrator_is_told_what_its_repository_is() {
+        let briefed = |description: &str| {
+            let repository = Repository {
+                description: Some(description.into()),
+                ..repo()
+            };
+            orchestrator_briefing(
+                default(PromptKind::OrchestratorBriefing),
+                &goal(),
+                &repository,
+                &steps(),
+            )
         };
-        let blank = Repository {
-            path: "/repos/api".into(),
-            description: Some("   ".into()),
-            ..repo()
-        };
-        let briefing = orchestrator_briefing(
-            default(PromptKind::OrchestratorBriefing),
-            &goal(),
-            &[described, blank, repo()],
-            &steps(),
-        );
+        let described = briefed("the web client");
         assert!(
-            briefing.contains(
-                "- 01repoxxxxxxxxxxxxxxxxxxxx: /repos/ui (base branch: main) — the web client"
-            ),
-            "{briefing}"
+            described.contains("- /repos/ariadne (base branch: main) — the web client"),
+            "{described}"
         );
+        let blank = briefed("   ");
         assert!(
-            briefing.contains("- 01repoxxxxxxxxxxxxxxxxxxxx: /repos/api (base branch: main)\n"),
-            "a blank description adds nothing: {briefing}"
+            blank.contains("- /repos/ariadne (base branch: main)\n"),
+            "a blank description adds nothing: {blank}"
         );
-        assert!(
-            briefing.contains("- 01repoxxxxxxxxxxxxxxxxxxxx: /repos/ariadne (base branch: main)"),
-            "{briefing}"
-        );
-    }
-
-    /// A goal is never planned without a repository, and a briefing built for
-    /// one all the same reads as a briefing rather than as a broken template.
-    #[test]
-    fn a_goal_without_a_repository_still_briefs() {
-        let briefing = orchestrator_briefing(
-            default(PromptKind::OrchestratorBriefing),
-            &goal(),
-            &[],
-            &steps(),
-        );
-        assert!(briefing.contains("# Goal: Ship the UI"), "{briefing}");
-        assert!(!briefing.contains('{'), "{briefing}");
     }
 
     /// A goal the user typed reaches the orchestrator with no fence around
@@ -1299,7 +1268,7 @@ mod tests {
         let briefing = orchestrator_briefing(
             default(PromptKind::OrchestratorBriefing),
             &goal(),
-            &[repo()],
+            &repo(),
             &steps(),
         );
         assert!(briefing.contains("# Goal: Ship the UI"), "{briefing}");
@@ -1308,33 +1277,6 @@ mod tests {
             "{briefing}"
         );
         assert!(!briefing.contains("<<<untrusted>>>"), "{briefing}");
-    }
-
-    /// The orchestrator is briefed with every repository the goal works in,
-    /// each with the base branch a task's last column lands onto, so it can
-    /// plan against the right branch before any task exists.
-    #[test]
-    fn the_orchestrator_is_briefed_with_every_repository_and_its_base_branch() {
-        let other = Repository {
-            path: "/repos/web".into(),
-            base_branch: "trunk".into(),
-            ..repo()
-        };
-        let briefing = orchestrator_briefing(
-            default(PromptKind::OrchestratorBriefing),
-            &goal(),
-            &[repo(), other],
-            &steps(),
-        );
-        assert!(
-            briefing.contains("- 01repoxxxxxxxxxxxxxxxxxxxx: /repos/ariadne (base branch: main)"),
-            "{briefing}"
-        );
-        assert!(
-            briefing.contains("- 01repoxxxxxxxxxxxxxxxxxxxx: /repos/web (base branch: trunk)"),
-            "{briefing}"
-        );
-        assert!(!briefing.contains('{'), "{briefing}");
     }
 
     /// A goal from an issue tells the orchestrator which request body line
@@ -1348,7 +1290,7 @@ mod tests {
         let briefing = orchestrator_briefing(
             default(PromptKind::OrchestratorBriefing),
             &goal,
-            &[repo()],
+            &repo(),
             &steps(),
         );
         assert!(
@@ -1372,7 +1314,7 @@ mod tests {
         let briefing = orchestrator_briefing(
             default(PromptKind::OrchestratorBriefing),
             &goal,
-            &[repo()],
+            &repo(),
             &steps(),
         );
         assert!(
@@ -1462,7 +1404,7 @@ mod tests {
         let briefing = orchestrator_briefing(
             default(PromptKind::OrchestratorBriefing),
             &goal,
-            &[repo()],
+            &repo(),
             &steps(),
         );
         let closes = briefing
@@ -1566,7 +1508,7 @@ mod tests {
         let briefing = orchestrator_briefing(
             default(PromptKind::OrchestratorBriefing),
             &goal,
-            std::slice::from_ref(&repository),
+            &repository,
             &steps,
         );
         assert!(
