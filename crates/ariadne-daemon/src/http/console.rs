@@ -795,6 +795,7 @@ mod tests {
             .unwrap();
         let goal = store
             .create_goal(ariadne_store::NewGoal {
+                base_branch: None,
                 workflow: None,
                 issue_url: None,
                 title: "probe".into(),

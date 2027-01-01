@@ -14,6 +14,7 @@ use super::caller::call_ctx;
 use super::convert::{goal_dto_of, goal_dtos_of};
 use super::error::{ApiError, ApiResult, Json};
 use super::pins;
+use super::repositories::{check_base, valid_base};
 
 #[derive(Debug, Default, Deserialize, IntoParams)]
 pub(super) struct GoalListQuery {
@@ -51,10 +52,11 @@ impl GoalListQuery {
         (status = 201, body = GoalDto),
         (status = 200, body = GoalDto,
             description = "the oldest active goal linked to the same origin goal"),
-        (status = 400),
+        (status = 400, description = "invalid request, such as a base that is no branch name"),
         (status = 422, description = "invalid request fields"),
         (status = 404, description = "no such repository or workflow"),
-        (status = 409, description = "every goal linked to the same origin goal has ended")
+        (status = 409, description = "the checkout lacks the named base branch, or every goal \
+                                       linked to the same origin goal has ended")
     ))]
 pub(super) async fn create(
     State(state): State<AppState>,
@@ -69,7 +71,7 @@ pub(super) async fn create(
 
     // Resolved here as well as in the store, so an unknown id is a 404 about
     // the repository rather than a goal that half-exists.
-    state.store.get_repository(&req.repository_id).await?;
+    let repo = state.store.get_repository(&req.repository_id).await?;
     let pin = pins::chosen(
         &state.store,
         &state.agent_registry,
@@ -78,12 +80,22 @@ pub(super) async fn create(
     )
     .await?;
 
+    if let Some(base) = &req.base_branch {
+        // The daemon of the origin goal owns the base of a linked one, and each
+        // start fetches it: the checkout here can lack it.
+        match req.linked.is_some() {
+            true => valid_base(&state, &repo, base).await?,
+            false => check_base(&state, &repo, base).await?,
+        }
+    }
+
     let new = NewGoal {
         workflow: req.workflow,
         title,
         description: req.description,
         issue_url: req.issue_url,
         repository_id: req.repository_id,
+        base_branch: req.base_branch,
         pin,
     };
     // A repeated create answers the oldest active linked goal of its origin

@@ -98,6 +98,7 @@ export function aGoal(overrides: Partial<GoalDto> = {}): GoalDto {
     orchestrated: true,
     workflow: "build-test",
     repository: aRepository(),
+    base_branch: "main",
     steps: [],
     status: "active",
     usage: {
@@ -134,6 +135,7 @@ export function aTask(overrides: Partial<TaskDto> = {}): TaskDto {
     description: "",
     status: "in_progress",
     branch: "wire-the-sessions-screen-000001",
+    base_branch: "main",
     repo_id: REPO_ID,
     stalled: false,
     agents: [

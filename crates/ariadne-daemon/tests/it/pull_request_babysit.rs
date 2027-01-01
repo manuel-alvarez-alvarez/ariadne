@@ -1571,6 +1571,7 @@ async fn asking_is_refused_with_no_model_an_unknown_one_an_untaskable_skill_or_t
     let goal = h
         .store
         .create_goal(ariadne_store::NewGoal {
+            base_branch: None,
             workflow: None,
             title: "Widgets".into(),
             description: "d".into(),

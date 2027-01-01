@@ -60,6 +60,7 @@ mod managers;
 mod metrics;
 mod model_ranking;
 mod models;
+mod named_base;
 mod pins;
 mod plan_approval;
 mod plan_documents;

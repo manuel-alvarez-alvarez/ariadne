@@ -89,6 +89,7 @@ async fn stepped(h: &Harness) -> Task {
     let goal = h
         .store
         .create_goal(NewGoal {
+            base_branch: None,
             title: "Run the columns".into(),
             description: "Build and land a change.".into(),
             issue_url: None,
@@ -497,6 +498,7 @@ async fn the_first_sample_is_in_before_the_scheduler_starts() {
         .unwrap();
     let goal = store
         .create_goal(NewGoal {
+            base_branch: None,
             title: "Run the columns".into(),
             description: "Build and land a change.".into(),
             issue_url: None,

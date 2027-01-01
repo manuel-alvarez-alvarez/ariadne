@@ -12,6 +12,7 @@ mod ai_gateways;
 mod ai_permissions;
 mod attention;
 mod auto_retries;
+mod base_branch;
 mod change;
 mod dashboards;
 pub mod defaults;
@@ -75,7 +76,9 @@ pub use plan_documents::{NewPlanRevision, NewPlanTask, PlanApproval, PlanNotice,
 pub use pr_operations::{PrOperationEnd, PrOperationOwner, StartPrOperation, TaskPullRequest};
 pub use pull_request_comments::NewPullRequestComment;
 pub use pull_requests::{NewPullRequest, PullRequestFilter, PullRequestTold};
-pub use remote_tasks::{NewRemoteTask, RemoteMove, RemoteTaskContext, RevokeOutcome};
+pub use remote_tasks::{
+    NewRemoteTask, NewStandaloneTask, RemoteMove, RemoteTaskContext, RevokeOutcome,
+};
 pub use repositories::{NewRepository, RepositoryUpdate};
 pub use session_page::{
     SessionKey, SessionPage, SessionPageFilter, SessionPageParts, SessionTitleFilter,

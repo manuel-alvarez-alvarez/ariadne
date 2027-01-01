@@ -102,6 +102,7 @@ async fn tasks(h: &Harness, count: usize) -> Vec<Task> {
     let goal = h
         .store
         .create_goal(NewGoal {
+            base_branch: None,
             title: "Run the tasks".into(),
             description: "Build and land the changes.".into(),
             issue_url: None,

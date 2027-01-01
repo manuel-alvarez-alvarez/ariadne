@@ -50,6 +50,13 @@ pub struct TaskDto {
     pub stacked_on: Vec<String>,
     /// The branch every column works on, in the one worktree the task has.
     pub branch: String,
+    /// The base in effect, which the branch starts from and lands on: the
+    /// base branch named at the create of the goal, or of a task without a
+    /// goal, else the base branch of the repository as it stands now. Empty
+    /// only from a daemon of an older release, which sends none.
+    #[serde(default)]
+    #[schema(required = true, example = "main")]
+    pub base_branch: String,
     pub worktree_path: Option<String>,
     /// Set when the agent went idle without advancing the task.
     pub stalled: bool,
@@ -781,4 +788,10 @@ pub struct CreateStandaloneTaskRequest {
     /// host of `GET /v1/hosts`. Omitted = the daemon places the task on the
     /// best eligible host when the task can start.
     pub host: Option<String>,
+    /// The branch the task starts from and lands on, one that the checkout
+    /// has. Omitted or null = the base branch of the repository, as it is at
+    /// each use. It cannot change once the task is created.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(example = "release/2.1")]
+    pub base_branch: Option<String>,
 }

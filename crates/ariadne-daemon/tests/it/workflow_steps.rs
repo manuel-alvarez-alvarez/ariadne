@@ -124,6 +124,7 @@ async fn stepped(h: &Harness) -> Task {
     let goal = h
         .store
         .create_goal(NewGoal {
+            base_branch: None,
             title: "Run the columns".into(),
             description: "Build and land a change.".into(),
             issue_url: None,
@@ -573,6 +574,7 @@ async fn a_runnable_task_with_an_unstaffed_column_fails_before_it_starts() {
     let goal = h
         .store
         .create_goal(NewGoal {
+            base_branch: None,
             title: "Run the columns".into(),
             description: "Build and land a change.".into(),
             issue_url: None,
@@ -896,6 +898,7 @@ async fn gated_task(h: &Harness, gate: &str) -> (Task, AgentSession) {
     let goal = h
         .store
         .create_goal(NewGoal {
+            base_branch: None,
             workflow: Some("gated".into()),
             title: "Gate the result".into(),
             description: "Check the branch.".into(),
@@ -1259,6 +1262,7 @@ async fn merge_then_deploy(h: &Harness) -> (Task, AgentSession, AgentSession) {
     let goal = h
         .store
         .create_goal(NewGoal {
+            base_branch: None,
             workflow: Some("merge-then-deploy".into()),
             title: "Ship it".into(),
             description: "Land the change.".into(),
@@ -1656,6 +1660,7 @@ async fn held_turn(h: &Harness, ignores_cancel: bool) -> (Task, AgentSession, st
     let goal = h
         .store
         .create_goal(NewGoal {
+            base_branch: None,
             workflow: Some("single".into()),
             title: "End the task".into(),
             description: "Do the work.".into(),
@@ -1892,6 +1897,7 @@ pub(crate) async fn shared_task(h: &Harness) -> Task {
     let goal = h
         .store
         .create_goal(NewGoal {
+            base_branch: None,
             title: "Run a shared column".into(),
             description: "Check the change in the session that built it.".into(),
             issue_url: None,

@@ -40,6 +40,12 @@ pub struct GoalDto {
     pub effort: Option<String>,
     /// The registered repository of the goal, as it stands now.
     pub repository: RepositoryDto,
+    /// The base in effect: the base branch that the create of the goal named,
+    /// else the base branch of `repository` as it stands now. Empty only from
+    /// a daemon of an older release, which sends none.
+    #[serde(default)]
+    #[schema(required = true, example = "main")]
+    pub base_branch: String,
     /// What the agents of this goal have spent between them.
     pub usage: GoalUsageDto,
     pub created_at: String,
@@ -98,6 +104,12 @@ pub struct CreateGoalRequest {
     pub issue_url: Option<String>,
     /// Id of a registered repository (`POST /v1/repositories`).
     pub repository_id: String,
+    /// The branch every task of the goal starts from and lands on, one that
+    /// the checkout has. Omitted or null = the base branch of the repository,
+    /// as it is at each use. It cannot change once the goal is created.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(example = "feature/search")]
+    pub base_branch: Option<String>,
     /// What the orchestrator runs on, `<agent>:<model>` — the id of an agent
     /// in the ACP registry and, after the `:`, the model of it:
     /// `codex-acp:gpt-5.3-codex`, `opencode:ollama/llama3:8b`. Required —
@@ -120,4 +132,45 @@ pub struct CreateGoalRequest {
 #[serde(deny_unknown_fields)]
 pub struct SetTitleRequest {
     pub title: String,
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::GoalDto;
+    use crate::tasks::TaskDto;
+
+    /// A daemon of an older release sends no base in effect. The goal has the
+    /// base of its repository to show, and the task has none
+    /// (http-api-event-stream-and-usage, "Absent base branch of an older
+    /// daemon").
+    #[test]
+    fn a_goal_and_a_task_of_an_older_daemon_decode() {
+        let usage = serde_json::to_value(crate::usage::TokenUsageDto::default()).unwrap();
+        let goal: GoalDto = serde_json::from_value(json!({
+            "workflow": "develop-review-merge", "id": "goal", "title": "Goal",
+            "description": "", "issue_url": null, "status": "active", "orchestrated": true,
+            "model": "stub:model", "effort": null,
+            "repository": {"id": "repo", "path": "/src/alpha", "base_branch": "main",
+                "description": null, "default_workflow": "develop-review-merge",
+                "auto_merge": false, "permission_mode": "ask", "forge": null,
+                "created_at": "then", "updated_at": "then"},
+            "usage": {"total": usage, "orchestrator": usage, "agents": []},
+            "created_at": "then", "updated_at": "then"
+        }))
+        .unwrap();
+        assert_eq!(goal.base_branch, "");
+        assert_eq!(goal.repository.base_branch, "main");
+
+        let task: TaskDto = serde_json::from_value(json!({
+            "step": null, "id": "task", "goal_id": "goal", "repo_id": "repo", "title": "Task",
+            "description": "", "status": "pending", "agents": [], "depends_on": [],
+            "branch": "task", "worktree_path": null, "stalled": false, "merge_commit": null,
+            "pr_url": null, "reason": null, "usage": {"total": usage, "agents": []},
+            "created_at": "then", "updated_at": "then"
+        }))
+        .unwrap();
+        assert_eq!(task.base_branch, "");
+    }
 }

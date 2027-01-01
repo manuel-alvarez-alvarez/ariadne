@@ -29,6 +29,7 @@ fn task(id: &str, title: &str, host: &str, host_unreachable: bool) -> Value {
         depends_on: Vec::new(),
         stacked_on: Vec::new(),
         branch: format!("branch-{id}"),
+        base_branch: "main".into(),
         worktree_path: None,
         stalled: false,
         merge_commit: None,

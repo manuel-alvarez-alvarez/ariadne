@@ -16,7 +16,7 @@ use ariadne_api::tasks::{
     TaskTransitionDto, TransitionRequest, UpdateTaskRequest,
 };
 use ariadne_core::{Actor, GoalStatus, TaskStatus};
-use ariadne_store::{Goal, NewTask, NewTaskAgent, Task, TaskFilter, TaskUpdate};
+use ariadne_store::{Goal, NewStandaloneTask, NewTask, NewTaskAgent, Task, TaskFilter, TaskUpdate};
 
 use super::AppState;
 use super::caller::{CallCtx, call_ctx, ensure_task_scope};
@@ -177,6 +177,7 @@ async fn unplaced_agents(
     agents: &[AgentAssignment],
     goal_less: bool,
     title_source: Option<&str>,
+    named_base: Option<&str>,
     manual: bool,
 ) -> ApiResult<Vec<NewTaskAgent>> {
     // A model written wrong is refused as such, not as one that no host has.
@@ -184,7 +185,14 @@ async fn unplaced_agents(
         pins::spelled(&agent.model)?;
     }
     let repo = state.store.get_repository(repo_id).await?;
-    match placement::runnable(state, &repo, &models_of(agents), goal_less, title_source).await? {
+    let needs = placement::Needs {
+        repo: &repo,
+        models: &models_of(agents),
+        goal_less,
+        title_source,
+        named_base,
+    };
+    match placement::runnable(state, needs).await? {
         Ok(true) => resolve_agents(state, agents, manual).await,
         Ok(false) => far_agents(agents),
         Err(refusals) => Err(ApiError::conflict(format!(
@@ -379,6 +387,7 @@ pub(super) async fn prepare(
         Some(host) => {
             let repo = state.store.get_repository(&repo_id).await?;
             check_host(state, host, &repo, &models_of(&req.agents), !manual).await?;
+            placement::check_named_base(host, goal.base_branch.as_deref())?;
             Some(host.to_string())
         }
         None => None,
@@ -386,7 +395,8 @@ pub(super) async fn prepare(
     let agents = match &host {
         Some(_) => far_agents(&req.agents)?,
         None if unplaced => {
-            unplaced_agents(state, &repo_id, &req.agents, false, None, manual).await?
+            let base = goal.base_branch.as_deref();
+            unplaced_agents(state, &repo_id, &req.agents, false, None, base, manual).await?
         }
         None => resolve_agents(state, &req.agents, manual).await?,
     };
@@ -658,7 +668,9 @@ pub(super) async fn update(
                 Some(_) => None,
                 None => current.title_source.as_deref(),
             };
-            Some(unplaced_agents(&state, &current.repo_id, a, goal_less, titled, manual).await?)
+            let base = state.store.task_goal(&current).await?.base_branch;
+            let (repo, base) = (&current.repo_id, base.as_deref());
+            Some(unplaced_agents(&state, repo, a, goal_less, titled, base, manual).await?)
         }
         Some(a) => Some(resolve_agents(&state, a, ctx.actor == Actor::User).await?),
         None => None,
@@ -1103,7 +1115,10 @@ pub(super) async fn list_transitions(
 /// Create a local task without a goal. Only the user can create one.
 #[utoipa::path(post, path = "/v1/tasks", tag = "tasks",
     request_body = ariadne_api::tasks::CreateStandaloneTaskRequest,
-    responses((status = 201, body = TaskDto), (status = 400), (status = 403), (status = 404)))]
+    responses((status = 201, body = TaskDto),
+        (status = 400, description = "invalid request, such as a base that is no branch name"),
+        (status = 403), (status = 404),
+        (status = 409, description = "the checkout lacks the named base branch")))]
 pub(super) async fn create_standalone(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -1123,6 +1138,7 @@ pub(super) async fn create_standalone(
         Some(host) => {
             let repo = state.store.get_repository(&req.repo_id).await?;
             check_host(&state, host, &repo, &models_of(&req.agents), false).await?;
+            placement::check_named_base(host, req.base_branch.as_deref())?;
             Some(host.to_string())
         }
     };
@@ -1151,19 +1167,30 @@ pub(super) async fn create_standalone(
         return super::source_tasks::create(&state, None, workflow, &req.repo_id, host, request)
             .await;
     }
-    let (repo, title, description) = (&req.repo_id, title.as_str(), &req.description);
-    let workflow = req.workflow.as_deref();
-    let store = &state.store;
-    let task = if req.host.is_none() {
-        let agents = unplaced_agents(&state, repo, &req.agents, true, title_source, true).await?;
-        store
-            .create_unplaced_standalone_task(repo, title, description, workflow, agents)
-            .await?
-    } else {
-        let agents = resolve_agents(&state, &req.agents, true).await?;
-        store
-            .create_standalone_task(repo, title, description, workflow, agents)
-            .await?
+    let unplaced = req.host.is_none();
+    let agents = match unplaced {
+        true => {
+            let (repo, agents) = (&req.repo_id, &req.agents);
+            let base = req.base_branch.as_deref();
+            unplaced_agents(&state, repo, agents, true, title_source, base, true).await?
+        }
+        false => resolve_agents(&state, &req.agents, true).await?,
+    };
+    if let Some(base) = &req.base_branch {
+        let repo = state.store.get_repository(&req.repo_id).await?;
+        super::repositories::check_base(&state, &repo, base).await?;
+    }
+    let new = NewStandaloneTask {
+        repo_id: req.repo_id,
+        title,
+        description: req.description,
+        workflow: req.workflow,
+        agents,
+        base_branch: req.base_branch,
+    };
+    let task = match unplaced {
+        true => state.store.create_unplaced_standalone_task(new).await?,
+        false => state.store.create_standalone_task(new).await?,
     };
     // The answer is the task as it was made: the wake can give it a host.
     let dto = task_dto_of(&state.store, task).await?;

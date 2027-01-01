@@ -79,6 +79,9 @@ Uses that stay, because they are about the base of a repository:
 
 - the registration, its edit and its unique pair: `http/repositories.rs`, the
   `repositories` store, `http/convert.rs`
+- the unborn base of a checkout, which only its repository can have: the check of a
+  create in `http/repositories.rs` and the start of a worktree in `launcher.rs`
+- the cleanup in `launcher.rs`, which never deletes the base of the repository
 - the pairing, the digest, the clone and the setup of hosts: `hosts/sync.rs`,
   `sync_digest.rs`, `hosts/clone.rs`, `hosts/setup/repositories.rs`. The worker
   fetches a named base by its name, so the base of its own checkout does not matter

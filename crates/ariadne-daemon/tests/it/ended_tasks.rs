@@ -59,7 +59,7 @@ fn git_calls() -> usize {
 }
 
 /// A daemon that passes only on request, with its first pass over.
-async fn idle_daemon() -> (Harness, Repository, PathBuf) {
+pub(crate) async fn idle_daemon() -> (Harness, Repository, PathBuf) {
     let h = harness()
         .scheduler()
         .timeouts(Timeouts {
@@ -76,7 +76,7 @@ async fn idle_daemon() -> (Harness, Repository, PathBuf) {
 }
 
 /// A task without a goal in `status`, with its branch and its worktree.
-async fn ended_task(
+pub(crate) async fn ended_task(
     h: &Harness,
     repo: &Repository,
     path: &Path,
@@ -85,13 +85,14 @@ async fn ended_task(
 ) -> (Task, PathBuf) {
     let task = h
         .store
-        .create_standalone_task(
-            &repo.id,
-            title,
-            "",
-            None,
-            vec![NewTaskAgent::new("", Vec::<String>::new(), test_pin())],
-        )
+        .create_standalone_task(ariadne_store::NewStandaloneTask {
+            repo_id: repo.id.clone(),
+            title: title.into(),
+            description: "".into(),
+            workflow: None,
+            agents: vec![NewTaskAgent::new("", Vec::<String>::new(), test_pin())],
+            base_branch: None,
+        })
         .await
         .unwrap();
     let worktree = h.at(&format!("tree-{title}"));
@@ -124,7 +125,7 @@ async fn ended_task(
     (h.store.get_task(&task.id).await.unwrap(), worktree)
 }
 
-fn branch_exists(path: &Path, branch: &str) -> bool {
+pub(crate) fn branch_exists(path: &Path, branch: &str) -> bool {
     Command::new("git")
         .args(["show-ref", "--verify", "--quiet"])
         .arg(format!("refs/heads/{branch}"))

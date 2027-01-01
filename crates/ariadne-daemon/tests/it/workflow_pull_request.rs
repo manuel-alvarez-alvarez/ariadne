@@ -192,6 +192,7 @@ async fn request_column_with_full_reconcile(
     let goal = h
         .store
         .create_goal(NewGoal {
+            base_branch: None,
             title: "Ship widgets".into(),
             description: "Build and open a request.".into(),
             issue_url: None,
@@ -1098,5 +1099,124 @@ async fn repository_auto_merge_http_round_trip() {
     assert_eq!(
         doc["components"]["schemas"]["RepositoryDto"]["properties"]["auto_merge"],
         json!({"type":"boolean", "default":false})
+    );
+}
+
+/// A goal on the base `next` in a repository on `main`, which runs one column.
+async fn goal_on_next(forge: &StubForgeCli) -> (Harness, ariadne_store::Goal, PathBuf) {
+    let h = harness().forge_cli(forge).await;
+    let path = h.git_repo("widgets");
+    let repo = h.repository(&path).await;
+    with_forge(&h, &repo).await;
+    h.store
+        .create_workflow(NewWorkflow {
+            name: "request".into(),
+            document: "workflow request\n build[Build]\n".into(),
+        })
+        .await
+        .unwrap();
+    let goal = h
+        .store
+        .create_goal(NewGoal {
+            base_branch: Some("next".into()),
+            title: "Ship widgets".into(),
+            description: "Open a request.".into(),
+            issue_url: None,
+            repository_id: repo.id,
+            pin: test_pin(),
+            workflow: Some("request".into()),
+        })
+        .await
+        .unwrap();
+    (h, goal, path)
+}
+
+fn open_request(task: &Task, session: &AgentSession) -> axum::http::Request<axum::body::Body> {
+    as_session(
+        &format!("/v1/tasks/{}/pull-request", task.id),
+        &session.id,
+        json!({"title": "feat: add widgets", "body": "Add widgets."}),
+    )
+}
+
+const COMMIT: &str = "git add . && git -c user.name=Test -c user.email=test@test commit -qm";
+
+#[tokio::test]
+async fn a_request_opens_onto_the_named_base() {
+    let forge = stub_forge_cli(script("OPEN", "unused", &[], &[]));
+    let (h, goal, _) = goal_on_next(&forge).await;
+    let repo = h.store.get_goal_repository(&goal.id).await.unwrap();
+    let task = h.task_on(&goal, &repo, "Build widgets", test_pin()).await;
+    h.activate(&goal).await;
+    let agent = h.start_agent(&task, "build").await;
+    let worktree = std::path::Path::new(agent.worktree_path.as_deref().unwrap());
+    sh(
+        worktree,
+        &format!("echo widget > widget && {COMMIT} 'feat: add widgets' && git push -q origin HEAD"),
+    );
+    forge.reprogram(script("OPEN", &task.branch, &[], &[]));
+
+    let _: Value = h.json(open_request(&task, &agent), StatusCode::OK).await;
+
+    let create = forge
+        .invocations()
+        .into_iter()
+        .find(|call| call.args.starts_with(&["pr".into(), "create".into()]))
+        .expect("the request was opened");
+    let base = create.args.iter().position(|arg| arg == "--base").unwrap();
+    assert_eq!(create.args[base + 1], "next");
+}
+
+/// The refusal before the base merge says to merge the named base.
+#[tokio::test]
+async fn base_unmerged_names_the_named_base() {
+    let forge = stub_forge_cli(script("OPEN", "unused", &[], &[]));
+    let (h, goal, path) = goal_on_next(&forge).await;
+    let repo = h.store.get_goal_repository(&goal.id).await.unwrap();
+    let upstream = h.task_on(&goal, &repo, "Engine", test_pin()).await;
+    let agents = vec![NewTaskAgent::new("build", Vec::<String>::new(), test_pin())];
+    let task = h
+        .store
+        .create_task(NewTask {
+            goal_id: goal.id.clone(),
+            repo_id: repo.id.clone(),
+            title: "Driver".into(),
+            description: "Drive it.".into(),
+            agents,
+            depends_on: vec![upstream.id.clone()],
+        })
+        .await
+        .unwrap();
+    h.activate(&goal).await;
+    // The dependent starts on its unfinished upstream, which then lands on
+    // `next`.
+    let agent = h.start_agent(&task, "build").await;
+    sh(
+        &path,
+        &format!("git checkout -q next && echo engine > engine && {COMMIT} 'feat: engine'"),
+    );
+    let merged = sh(&path, "git rev-parse next");
+    h.advance(&upstream, TaskStatus::InProgress).await;
+    h.store
+        .transition_task(
+            &upstream.id,
+            TaskStatus::Finished,
+            ariadne_core::Actor::Daemon,
+            Some("merged"),
+            Some(&merged),
+        )
+        .await
+        .unwrap();
+
+    let refused = h
+        .error(open_request(&task, &agent), StatusCode::CONFLICT)
+        .await;
+
+    assert_eq!(refused.error.code, "base_unmerged");
+    let says = format!("merge next into {} first", task.branch);
+    assert!(
+        refused.error.message.contains(&says),
+        "{}",
+        refused.error.message
     );
 }

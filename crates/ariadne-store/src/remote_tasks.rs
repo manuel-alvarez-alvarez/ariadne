@@ -22,6 +22,20 @@ pub struct RemoteTaskContext {
     pub revoked_by: Option<String>,
 }
 
+/// A task without a goal, as the user creates it.
+#[derive(Debug, Clone)]
+pub struct NewStandaloneTask {
+    pub repo_id: String,
+    /// Blank to take a title from the description.
+    pub title: String,
+    pub description: String,
+    /// The workflow it runs. None = one agent works all of it.
+    pub workflow: Option<String>,
+    pub agents: Vec<NewTaskAgent>,
+    /// The base branch the create names. None = the one of the repository.
+    pub base_branch: Option<String>,
+}
+
 pub struct NewRemoteTask {
     pub id: String,
     pub repo_id: String,
@@ -83,50 +97,39 @@ impl Store {
     }
 
     /// Create local work and freeze its columns and staffing in one transaction.
-    pub async fn create_standalone_task(
-        &self,
-        repo_id: &str,
-        title: &str,
-        description: &str,
-        workflow: Option<&str>,
-        agents: Vec<NewTaskAgent>,
-    ) -> Result<Task> {
-        self.create_standalone_task_on(repo_id, title, description, workflow, agents, false)
-            .await
+    pub async fn create_standalone_task(&self, new: NewStandaloneTask) -> Result<Task> {
+        self.create_standalone_task_on(new, false).await
     }
 
     /// Create a task as [`Store::create_standalone_task`] does, whose host
     /// the daemon chooses (hosts).
-    pub async fn create_unplaced_standalone_task(
-        &self,
-        repo_id: &str,
-        title: &str,
-        description: &str,
-        workflow: Option<&str>,
-        agents: Vec<NewTaskAgent>,
-    ) -> Result<Task> {
-        self.create_standalone_task_on(repo_id, title, description, workflow, agents, true)
-            .await
+    pub async fn create_unplaced_standalone_task(&self, new: NewStandaloneTask) -> Result<Task> {
+        self.create_standalone_task_on(new, true).await
     }
 
     async fn create_standalone_task_on(
         &self,
-        repo_id: &str,
-        title: &str,
-        description: &str,
-        workflow: Option<&str>,
-        mut agents: Vec<NewTaskAgent>,
+        new: NewStandaloneTask,
         unplaced: bool,
     ) -> Result<Task> {
-        self.get_repository(repo_id).await?;
-        let (title, title_source) = crate::creation_title(title, description)?;
+        let NewStandaloneTask {
+            repo_id,
+            title,
+            description,
+            workflow,
+            mut agents,
+            base_branch,
+        } = new;
+        let workflow = workflow.as_deref();
+        self.get_repository(&repo_id).await?;
+        let (title, title_source) = crate::creation_title(&title, &description)?;
         let mut tx = self.w().begin().await?;
         let steps = Self::standalone_steps_in_tx(&mut tx, workflow, &mut agents).await?;
         let id = new_id();
         let ts = now();
-        sqlx::query("INSERT INTO tasks (id, goal_id, repo_id, title, description, status, branch, created_at, updated_at, title_source) VALUES (?, NULL, ?, ?, ?, 'ready', ?, ?, ?, ?)")
-            .bind(&id).bind(repo_id).bind(title).bind(description)
-            .bind(crate::tasks::branch_name(title, &id)).bind(&ts).bind(&ts).bind(title_source).execute(&mut *tx).await?;
+        sqlx::query("INSERT INTO tasks (id, goal_id, repo_id, title, description, status, branch, created_at, updated_at, title_source, base_branch) VALUES (?, NULL, ?, ?, ?, 'ready', ?, ?, ?, ?, ?)")
+            .bind(&id).bind(&repo_id).bind(title).bind(&description)
+            .bind(crate::tasks::branch_name(title, &id)).bind(&ts).bind(&ts).bind(title_source).bind(&base_branch).execute(&mut *tx).await?;
         if unplaced {
             Self::mark_unplaced_in_tx(&mut tx, &id).await?;
         }
@@ -255,6 +258,7 @@ impl Store {
         };
         Ok(Goal {
             repository_id: task.repo_id.clone(),
+            base_branch: task.base_branch.clone(),
             id: if ctx.source_goal_id.is_empty() {
                 task.id.clone()
             } else {

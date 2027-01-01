@@ -102,6 +102,102 @@ fn a_late_squash_keeps_what_another_landing_put_on_the_base_branch() {
     );
 }
 
+/// The command of the merge skill that reads if the remote has the base,
+/// run on a checkout whose remote has `main` and not `feature/search`.
+struct Landing {
+    dir: tempfile::TempDir,
+    document: &'static str,
+}
+
+impl Landing {
+    fn new() -> Self {
+        let landing = Self {
+            dir: tempfile::tempdir().unwrap(),
+            document: default_skill_document("merge").unwrap(),
+        };
+        landing.run(
+            "git init -q --bare remote.git && git init -q -b main repo && cd repo && \
+             git remote add origin ../remote.git && echo base > base.txt && git add . && \
+             git commit -qm base && git push -q origin main && \
+             git branch other/feature/search && git push -q origin other/feature/search && \
+             git branch feature/search && \
+             git worktree add -q -b task ../task feature/search && cd ../task && \
+             echo task > task.txt && git add . && git commit -qm 'feat: task'",
+        );
+        landing
+    }
+
+    fn sh(&self, script: &str) -> std::process::Output {
+        std::process::Command::new("sh")
+            .args(["-c", script])
+            .current_dir(self.dir.path())
+            .env("GIT_AUTHOR_NAME", "t")
+            .env("GIT_AUTHOR_EMAIL", "t@t")
+            .env("GIT_COMMITTER_NAME", "t")
+            .env("GIT_COMMITTER_EMAIL", "t@t")
+            .output()
+            .unwrap()
+    }
+
+    fn run(&self, script: &str) -> String {
+        let out = self.sh(script);
+        assert!(out.status.success(), "{script}: {out:?}");
+        String::from_utf8(out.stdout).unwrap().trim().to_string()
+    }
+
+    /// The command of the skill that starts with `start`, for the base
+    /// `feature/search` and the remote `origin`.
+    fn command(&self, start: &str) -> String {
+        let at = self.document.find(start).unwrap();
+        let end = self.document[at..].find(['`', '\n']).unwrap();
+        self.document[at..at + end]
+            .replace("<remote>", "origin")
+            .replace("<base>", "feature/search")
+            .replace("<repo>", "../repo")
+    }
+
+    fn lookup(&self) -> Option<i32> {
+        let read = self.command("git ls-remote --exit-code");
+        self.sh(&format!("cd task && {read}")).status.code()
+    }
+}
+
+/// The first landing on a base that the remote lacks makes it there, and the
+/// next landing finds it (workflows, "Landing on a base that the remote
+/// lacks"). A remote branch whose name only ends with the base is another one.
+#[test]
+fn a_landing_makes_a_base_that_the_remote_lacks() {
+    let landing = Landing::new();
+    assert_eq!(landing.lookup(), Some(2));
+
+    let push = landing.command("git push <remote> HEAD:");
+    landing.run(&format!("cd task && {push}"));
+    let forward = landing.command("git -C <repo> fetch");
+    landing.run(&format!("cd task && {forward}"));
+
+    let task = landing.run("git -C task rev-parse HEAD");
+    for base in [
+        "git -C remote.git rev-parse refs/heads/feature/search",
+        "git -C repo rev-parse refs/heads/feature/search",
+    ] {
+        assert_eq!(landing.run(base), task, "{base}");
+    }
+    assert_eq!(landing.run("git -C repo branch --show-current"), "main");
+
+    assert_eq!(landing.lookup(), Some(0));
+    let fetch = landing.command("git fetch <remote> <base>");
+    landing.run(&format!("cd task && {fetch}"));
+}
+
+/// A remote that cannot be read does not answer as one that lacks the base.
+#[test]
+fn a_remote_that_does_not_answer_is_not_a_missing_base() {
+    let landing = Landing::new();
+    landing.run("git -C repo remote set-url origin ../no-such-remote.git");
+    let code = landing.lookup();
+    assert!(!matches!(code, Some(0 | 2)), "{code:?}");
+}
+
 /// The merge column's skill runs its steps in order — fetch, the publish
 /// test, rebase or merge on the current upstream, squash with a message of
 /// subject and body alone, guard, one push, fast-forward, the full sha and
@@ -120,7 +216,11 @@ fn the_merge_skill_lands_in_order_and_no_skill_merges_a_request_itself() {
     let text = unwrapped(document);
     let mut at = 0;
     for step in [
-        "Where a remote exists, run `git fetch <remote> <base>`.",
+        "Where a remote exists, run `git ls-remote --exit-code --heads <remote> refs/heads/<base>`.",
+        "0: run `git fetch <remote> <base>`.",
+        "2: the remote lacks the base. Fetch nothing. The push of step 5 makes the branch.",
+        "Any other code is no proof that the remote lacks the base. Run it again.",
+        "Where it fails again, send the error to the requester. Land nothing.",
         "Read the repository's history rules first.",
         "Then run `git ls-remote --heads <remote> <branch>`.",
         "Where it names the branch, the branch is published: merge `<upstream>` into it.",
@@ -154,7 +254,7 @@ fn the_merge_skill_lands_in_order_and_no_skill_merges_a_request_itself() {
     // The names are rules, not steps: the primary checkout and `<upstream>`.
     for name in [
         "`<repo>` is the primary checkout of the repository.",
-        "`<upstream>` is `<remote>/<base>` where `git remote -v` names a remote, else `<base>`.",
+        "`<upstream>` is `<remote>/<base>` where `git remote -v` names a remote that has the base, else the local `<base>`.",
     ] {
         assert!(
             text.contains(name),

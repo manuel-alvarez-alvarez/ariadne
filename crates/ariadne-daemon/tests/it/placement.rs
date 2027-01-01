@@ -7,7 +7,7 @@
 use ariadne_api::hosts::{HostLimitsDto, HostStatsDto, PressureLevel};
 use ariadne_api::tasks::{LOCAL_HOST, TaskDto};
 use ariadne_core::{Actor, TaskStatus};
-use ariadne_daemon::http::placement::place_task;
+use ariadne_daemon::http::placement::{Needs, place_task};
 use ariadne_daemon::timeouts::Timeouts;
 use axum::http::StatusCode;
 use futures_util::future::join_all;
@@ -23,6 +23,17 @@ use crate::far_tasks::{
 };
 use ariadne_api::goals::GoalDto;
 use ariadne_api::repositories::RepositoryDto;
+
+/// What a task of a goal on `repo` needs, with `models` and no named base.
+fn needs<'a>(repo: &'a ariadne_store::Repository, models: &'a [String]) -> Needs<'a> {
+    Needs {
+        repo,
+        models,
+        goal_less: false,
+        title_source: None,
+        named_base: None,
+    }
+}
 
 /// The `[host_limits]` section that warns on any machine and holds none.
 const WARN: &str = "cpu_percent = {}\nload_per_core = {}\nmemory_percent = { warn = 0 }\n\
@@ -579,7 +590,7 @@ async fn a_host_under_pressure_still_gets_a_task_with_fewer_per_core() {
     let repo = p.local.store.get_repository(&repo.id).await.unwrap();
     let models = [p.model.clone()];
     let best = async || {
-        place_task(&p.local.state, &repo, &models, false, None, &[])
+        place_task(&p.local.state, needs(&repo, &models), &[])
             .await
             .unwrap()
             .unwrap()
@@ -815,20 +826,17 @@ async fn placement_leaves_out_the_excluded_hosts() {
     let (repo, _) = both(&p).await;
     let repo = p.local.store.get_repository(&repo.id).await.unwrap();
     let models = [p.model.clone()];
-    let chosen = place_task(&p.local.state, &repo, &models, false, None, &[])
+    let chosen = place_task(&p.local.state, needs(&repo, &models), &[])
         .await
         .unwrap();
     assert_eq!(chosen.unwrap(), "far");
-    let chosen = place_task(&p.local.state, &repo, &models, false, None, &["far".into()])
+    let chosen = place_task(&p.local.state, needs(&repo, &models), &["far".into()])
         .await
         .unwrap();
     assert_eq!(chosen.unwrap(), LOCAL_HOST);
     let refused = place_task(
         &p.local.state,
-        &repo,
-        &models,
-        false,
-        None,
+        needs(&repo, &models),
         &["far".into(), LOCAL_HOST.into()],
     )
     .await

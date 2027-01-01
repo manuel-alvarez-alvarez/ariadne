@@ -23,6 +23,7 @@ mod starts;
 mod sweeps;
 mod tasks;
 
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -33,7 +34,7 @@ use tracing::{debug, info, warn};
 use ariadne_core::{GoalStatus, PromptKind, Seat};
 use ariadne_store::{AgentSession, SessionFilter, Store, TaskCleanup, TaskFilter};
 
-use crate::launcher::Launcher;
+use crate::launcher::{Launcher, MissingBase};
 use crate::sleep::SleepInhibitor;
 use crate::timeouts::Timeouts;
 
@@ -502,7 +503,7 @@ impl Scheduler {
                 warn!(task = %id, error = %format!("{e:#}"), "task reconciliation failed");
                 let cost = cost_of(&e, out_of_descriptors());
                 let exhausted = match cost.attempt {
-                    Some(reason) => self.record_spawn_failure(id, reason).await,
+                    Some(reason) => self.record_spawn_failure(id, &reason).await,
                     None => false,
                 };
                 if !exhausted && let Some(delay) = cost.wait {
@@ -741,11 +742,11 @@ fn unanswered(error: &anyhow::Error) -> bool {
 }
 
 /// What a failed task reconciliation costs the task.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct Cost {
     /// The attempt to count against the spawn-retry budget, and what the task
     /// will say if it was the last one, or `None` where nothing was spent.
-    attempt: Option<&'static str>,
+    attempt: Option<Cow<'static, str>>,
     /// How long before this task is reconciled again, where the failure is one
     /// the next wake cannot do better on.
     wait: Option<Duration>,
@@ -774,7 +775,7 @@ fn cost_of(error: &anyhow::Error, short_of_descriptors: bool) -> Cost {
     let descriptors = failure.retry.is_some() || short_of_descriptors;
     Cost {
         attempt: (!unanswered(error)).then_some(match descriptors {
-            true => DESCRIPTOR_LIMIT_REASON,
+            true => DESCRIPTOR_LIMIT_REASON.into(),
             false => failure.reason,
         }),
         wait: descriptors.then_some(DESCRIPTOR_RETRY),
@@ -792,9 +793,9 @@ fn out_of_descriptors() -> bool {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct SpawnFailure {
-    reason: &'static str,
+    reason: Cow<'static, str>,
     retry: Option<Duration>,
 }
 
@@ -807,11 +808,16 @@ fn spawn_failure(error: &anyhow::Error) -> SpawnFailure {
     });
     match descriptor_limit {
         true => SpawnFailure {
-            reason: DESCRIPTOR_LIMIT_REASON,
+            reason: DESCRIPTOR_LIMIT_REASON.into(),
             retry: Some(DESCRIPTOR_RETRY),
         },
         false => SpawnFailure {
-            reason: SPAWN_FAILURE_REASON,
+            // Only the user can bring a deleted base back, so the task says
+            // which branch it is.
+            reason: match error.downcast_ref::<MissingBase>() {
+                Some(missing) => missing.to_string().into(),
+                None => SPAWN_FAILURE_REASON.into(),
+            },
             retry: None,
         },
     }
@@ -893,7 +899,7 @@ mod tests {
         // needed to know it.
         assert_eq!(cost_of(&launch, false).wait, Some(DESCRIPTOR_RETRY));
         assert_eq!(
-            cost_of(&launch, false).attempt,
+            cost_of(&launch, false).attempt.as_deref(),
             Some(DESCRIPTOR_LIMIT_REASON)
         );
         // A read that could not open its file, while the machine has none to
@@ -901,7 +907,7 @@ mod tests {
         // for.
         assert_eq!(cost_of(&read, true).wait, Some(DESCRIPTOR_RETRY));
         assert_eq!(
-            cost_of(&read, true).attempt,
+            cost_of(&read, true).attempt.as_deref(),
             None,
             "the store was asked, not an agent"
         );
@@ -909,12 +915,18 @@ mod tests {
         // and the next wake may do better.
         assert_eq!(cost_of(&read, false).wait, None);
         assert_eq!(cost_of(&timed_out, false).wait, None);
-        assert_eq!(cost_of(&timed_out, false).attempt, None);
+        assert_eq!(cost_of(&timed_out, false).attempt.as_deref(), None);
         // And a spawn that said nothing about descriptors is named by the
         // shortage it ran into.
-        assert_eq!(cost_of(&git, true).attempt, Some(DESCRIPTOR_LIMIT_REASON));
+        assert_eq!(
+            cost_of(&git, true).attempt.as_deref(),
+            Some(DESCRIPTOR_LIMIT_REASON)
+        );
         assert_eq!(cost_of(&git, true).wait, Some(DESCRIPTOR_RETRY));
-        assert_eq!(cost_of(&git, false).attempt, Some(SPAWN_FAILURE_REASON));
+        assert_eq!(
+            cost_of(&git, false).attempt.as_deref(),
+            Some(SPAWN_FAILURE_REASON)
+        );
         assert_eq!(cost_of(&git, false).wait, None);
     }
 

@@ -85,6 +85,7 @@ async fn an_upgrade_keeps_two_active_linked_goals_of_one_origin() {
     let (answered, created) = store
         .create_linked_goal(
             ariadne_store::NewGoal {
+                base_branch: None,
                 workflow: None,
                 title: "Fed once more".into(),
                 description: String::new(),

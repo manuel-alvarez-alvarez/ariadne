@@ -325,6 +325,48 @@ async fn resolve_base_branch(path: &FsPath, branch: Option<&str>) -> Result<Stri
     }
 }
 
+/// Refuse a named base that is no branch name.
+pub(super) async fn valid_base(
+    state: &AppState,
+    repo: &ariadne_store::Repository,
+    base: &str,
+) -> ApiResult<()> {
+    let git = &state.launcher.git;
+    let named = git
+        .is_valid_branch_name(FsPath::new(&repo.path), base)
+        .await
+        .map_err(bad)?;
+    if !named {
+        return Err(ApiError::bad_request(format!(
+            "\"{base}\" is not a valid branch name"
+        )));
+    }
+    Ok(())
+}
+
+/// Refuse a base that new work in `repo` names and cannot start from
+/// (repositories-branches-and-worktrees, "Check of a named base").
+pub(super) async fn check_base(
+    state: &AppState,
+    repo: &ariadne_store::Repository,
+    base: &str,
+) -> ApiResult<()> {
+    valid_base(state, repo, base).await?;
+    let known = state
+        .launcher
+        .git
+        .has_base(FsPath::new(&repo.path), base, &repo.base_branch)
+        .await
+        .map_err(|e| ApiError::conflict(format!("cannot look up the base branch {base}: {e:#}")))?;
+    if !known {
+        return Err(ApiError::conflict(format!(
+            "the base branch {base} does not exist in {}",
+            repo.path
+        )));
+    }
+    Ok(())
+}
+
 /// The forge row a request leaves: `detected` — the remote as it reads now,
 /// over what the row keeps — with the request's change on top. Refused
 /// before anything is written: a pin that is no catalog model with 400, and

@@ -719,10 +719,10 @@ impl super::Scheduler {
         {
             return Ok(false);
         }
-        let repo = self.store.get_repository(&task.repo_id).await?;
+        let base = self.store.task_base_branch(task).await?;
         let Some(conflict) = self
             .launcher
-            .merge_into_task(task, std::slice::from_ref(&repo.base_branch))
+            .merge_into_task(task, std::slice::from_ref(&base))
             .await?
         else {
             return Ok(false);
@@ -966,6 +966,7 @@ mod tests {
 
     fn dependency(title: &str, id: &str, status: &str) -> Task {
         Task {
+            base_branch: None,
             title_source: None,
             title_session_id: None,
             step: None,

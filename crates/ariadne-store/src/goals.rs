@@ -16,6 +16,8 @@ pub struct NewGoal {
     pub issue_url: Option<String>,
     /// Id of the registered repository the goal works in.
     pub repository_id: String,
+    /// The base branch the create names. None = the one of the repository.
+    pub base_branch: Option<String>,
     /// What this goal's orchestrator runs on: its model,
     /// `<agent>:<model>`, and the effort where one was chosen.
     pub pin: AgentPin,
@@ -102,8 +104,9 @@ impl Store {
         sqlx::query(
             "INSERT INTO goals (id, title, description, issue_url, status,
                                 orchestrated, model, effort, workflow, created_at, updated_at,
-                                origin_goal_id, title_source, repository_id)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                                origin_goal_id, title_source, repository_id,
+                                base_branch)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(&id)
         .bind(title)
@@ -119,6 +122,7 @@ impl Store {
         .bind(origin_goal_id)
         .bind(title_source)
         .bind(&new.repository_id)
+        .bind(&new.base_branch)
         .execute(&mut *tx)
         .await?;
         for (ordinal, step) in steps.iter().enumerate() {
