@@ -10,7 +10,7 @@ use ariadne_core::{Actor, AttentionReason, GoalStatus, TaskStatus, check_transit
 use crate::query::Filtered;
 use crate::task_parts::{IDS, ids_json};
 use crate::{
-    Change, Goal, GoalStep, NewTaskAgent, Repository, Result, Store, StoreError, Task, TaskAgent,
+    Change, Goal, GoalStep, NewTaskAgent, Result, Store, StoreError, Task, TaskAgent,
     TaskTransition, not_found, now,
 };
 
@@ -624,8 +624,9 @@ impl Store {
         let goal = self.get_goal(&new.goal_id).await?;
         self.check_workflow_staffing(&goal, &mut new.agents).await?;
         self.get_repository(&new.repo_id).await?;
-        let repositories = self.list_goal_repositories(&goal.id).await?;
-        Self::check_goal_repository(&goal.id, &repositories, &new.repo_id)?;
+        if origin_task_id.is_none() {
+            Self::check_goal_repository(&goal, &new.repo_id)?;
+        }
 
         let id = new_id();
         let mut tx = self.w().begin().await?;
@@ -656,15 +657,12 @@ impl Store {
         Ok(task)
     }
 
-    /// Refuse a repository that is not one of the `repositories` of the goal.
-    pub(crate) fn check_goal_repository(
-        goal_id: &str,
-        repositories: &[Repository],
-        repo_id: &str,
-    ) -> Result<()> {
-        if !repositories.iter().any(|repo| repo.id == repo_id) {
+    /// Refuse a repository that differs from the goal's repository.
+    pub(crate) fn check_goal_repository(goal: &Goal, repo_id: &str) -> Result<()> {
+        if goal.repository_id != repo_id {
             return Err(StoreError::Invalid(format!(
-                "repo {repo_id} does not belong to goal {goal_id}"
+                "repo {repo_id} does not belong to goal {}",
+                goal.id
             )));
         }
         Ok(())

@@ -50,7 +50,7 @@ async fn ariadne_session(h: &Harness, title: &str, agent: &str) -> ariadne_store
             issue_url: None,
             title: title.into(),
             description: "desc".into(),
-            repository_ids: vec![repo.id.clone()],
+            repository_id: repo.id.clone(),
             pin: common::test_pin(),
         })
         .await

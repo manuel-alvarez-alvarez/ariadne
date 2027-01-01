@@ -648,6 +648,7 @@ mod tests {
 
     fn goal() -> Goal {
         Goal {
+            repository_id: repo().id,
             title_source: None,
             workflow: "develop-review-merge".into(),
             issue_url: None,

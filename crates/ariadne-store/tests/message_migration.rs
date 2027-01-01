@@ -33,6 +33,7 @@ async fn before_the_drop(dir: &std::path::Path) -> std::path::PathBuf {
     through_0024.run(&pool).await.unwrap();
     sqlx::raw_sql("INSERT INTO repositories (id,path,base_branch,created_at,updated_at) VALUES ('repo','/repo','main','then','then');
         INSERT INTO goals (id,title,description,status,orchestrated,model,workflow,created_at,updated_at) VALUES ('kept','Kept','Instructions','active',1,'stub:model','develop-review-merge','then','then'), ('gone','Gone','Instructions','active',1,'stub:model','develop-review-merge','then','then');
+        INSERT INTO goal_repositories (goal_id,repository_id) VALUES ('kept','repo'),('gone','repo');
         INSERT INTO tasks (id,goal_id,repo_id,title,description,branch,created_at,updated_at) VALUES ('kept-task','kept','repo','Kept work','Task instructions','kept-branch','then','then'), ('dropped-task','kept','repo','Dropped work','Task instructions','dropped-branch','then','then'), ('gone-task','gone','repo','Gone work','Task instructions','gone-branch','then','then');
         INSERT INTO task_dependencies (task_id,depends_on_task_id) VALUES ('kept-task','dropped-task');
         INSERT INTO task_agents (id,task_id,step,ordinal,model) VALUES ('kept-agent','kept-task','develop',0,'stub:model'), ('dropped-agent','dropped-task','develop',0,'stub:model'), ('gone-agent','gone-task','develop',0,'stub:model');

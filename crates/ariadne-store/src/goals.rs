@@ -8,31 +8,17 @@ use crate::{AgentPin, Change, Goal, Repository, Result, Store, StoreError, not_f
 #[derive(Debug, Clone)]
 pub struct NewGoal {
     /// The workflow every task of the goal runs on. None = the default of
-    /// its first repository. Fixed once the goal is created: its columns are
+    /// its repository. Fixed once the goal is created: its columns are
     /// snapshotted into `goal_steps`.
     pub workflow: Option<String>,
     pub title: String,
     pub description: String,
     pub issue_url: Option<String>,
-    /// Ids of registered repositories the goal works in; each must exist.
-    /// The goal reads them live, so editing one moves the goal with it.
-    pub repository_ids: Vec<String>,
+    /// Id of the registered repository the goal works in.
+    pub repository_id: String,
     /// What this goal's orchestrator runs on: its model,
     /// `<agent>:<model>`, and the effort where one was chosen.
     pub pin: AgentPin,
-}
-
-/// The workflow a new goal gets: its creator's choice or the default of the
-/// first repository in the order goals show.
-fn goal_workflow(requested: Option<String>, repositories: &[Repository]) -> Result<String> {
-    if let Some(name) = requested {
-        return Ok(name);
-    }
-    repositories
-        .iter()
-        .min_by_key(|repository| (&repository.path, &repository.base_branch))
-        .map(|repository| repository.default_workflow.clone())
-        .ok_or_else(|| StoreError::Invalid("a goal needs at least one repo".into()))
 }
 
 impl Store {
@@ -45,11 +31,9 @@ impl Store {
     /// the insert are one write transaction on the one writer, so two creates
     /// for one origin goal make one goal.
     ///
-    /// The oldest `active` linked goal of the origin goal answers, with each
-    /// of `new.repository_ids` it lacks added: a database from before may
-    /// hold two of them. A linked goal that has ended is not replaced: where
-    /// every linked goal of the origin goal has ended, the create is a
-    /// conflict that names the last one.
+    /// The oldest `active` linked goal of the origin goal answers as it
+    /// stands. Where every linked goal has ended, the create is a conflict
+    /// that names the last one.
     pub async fn create_linked_goal(
         &self,
         new: NewGoal,
@@ -63,24 +47,16 @@ impl Store {
         new: NewGoal,
         origin_goal_id: Option<&str>,
     ) -> Result<(Goal, bool)> {
-        if new.repository_ids.is_empty() {
-            return Err(StoreError::Invalid("a goal needs at least one repo".into()));
-        }
-        // Validated before the goal row is written, so an unknown id leaves
-        // nothing behind. The same repository named twice is one reference.
-        let mut repository_ids: Vec<String> = Vec::with_capacity(new.repository_ids.len());
-        let mut repositories = Vec::with_capacity(new.repository_ids.len());
-        for id in &new.repository_ids {
-            let repository = self.get_repository(id).await?;
-            if !repository_ids.contains(id) {
-                repository_ids.push(id.clone());
-                repositories.push(repository);
-            }
-        }
-        let workflow_name = goal_workflow(new.workflow, &repositories)?;
         let id = new_id();
         let ts = now();
         let mut tx = self.w().begin().await?;
+        let default_workflow: String =
+            sqlx::query_scalar("SELECT default_workflow FROM repositories WHERE id = ?")
+                .bind(&new.repository_id)
+                .fetch_optional(&mut *tx)
+                .await?
+                .ok_or_else(|| not_found("repository", &new.repository_id))?;
+        let workflow_name = new.workflow.unwrap_or(default_workflow);
         // Read on the writer's own connection, inside the same transaction
         // the snapshot commits in: a read on the separate read pool could
         // see a workflow a concurrent save or skill deletion is still in
@@ -105,23 +81,8 @@ impl Store {
                 .iter()
                 .find(|goal| goal.status() == GoalStatus::Active)
             {
-                let mut added = 0;
-                for repository_id in &repository_ids {
-                    added += sqlx::query(
-                        "INSERT OR IGNORE INTO goal_repositories (goal_id, repository_id)
-                         VALUES (?, ?)",
-                    )
-                    .bind(&open.id)
-                    .bind(repository_id)
-                    .execute(&mut *tx)
-                    .await?
-                    .rows_affected();
-                }
                 tx.commit().await?;
-                if added > 0 {
-                    self.publish_goal_update(&open.id).await?;
-                }
-                return Ok((self.get_goal(&open.id).await?, false));
+                return Ok((open.clone(), false));
             }
             if let Some(ended) = linked.last() {
                 return Err(StoreError::Conflict(format!(
@@ -141,8 +102,8 @@ impl Store {
         sqlx::query(
             "INSERT INTO goals (id, title, description, issue_url, status,
                                 orchestrated, model, effort, workflow, created_at, updated_at,
-                                origin_goal_id, title_source)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                                origin_goal_id, title_source, repository_id)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(&id)
         .bind(title)
@@ -157,6 +118,7 @@ impl Store {
         .bind(&ts)
         .bind(origin_goal_id)
         .bind(title_source)
+        .bind(&new.repository_id)
         .execute(&mut *tx)
         .await?;
         for (ordinal, step) in steps.iter().enumerate() {
@@ -166,13 +128,6 @@ impl Store {
                 .bind(&step.description).bind(serde_json::to_string(&step.skills).expect("skills serialize"))
                 .bind(serde_json::to_string(&ranks).expect("ranks serialize")).bind(&step.session).bind(step.gate.map(|g| g.as_str()))
                 .execute(&mut *tx).await?;
-        }
-        for repository_id in &repository_ids {
-            sqlx::query("INSERT INTO goal_repositories (goal_id, repository_id) VALUES (?, ?)")
-                .bind(&id)
-                .bind(repository_id)
-                .execute(&mut *tx)
-                .await?;
         }
         tx.commit().await?;
         let goal = self.get_goal(&id).await?;
@@ -459,20 +414,9 @@ impl Store {
         Ok(())
     }
 
-    /// The repositories a goal works in, as they stand right now: the goal
-    /// holds references, not copies. Ordered like
-    /// [`Store::list_repositories`].
-    pub async fn list_goal_repositories(&self, goal_id: &str) -> Result<Vec<Repository>> {
-        let mut repositories = sqlx::query_as::<_, Repository>(
-            "SELECT r.* FROM goal_repositories gr
-               JOIN repositories r ON r.id = gr.repository_id
-              WHERE gr.goal_id = ?
-              ORDER BY r.path, r.base_branch",
-        )
-        .bind(goal_id)
-        .fetch_all(self.r())
-        .await?;
-        self.attach_forges(&mut repositories).await?;
-        Ok(repositories)
+    /// The live repository of a goal.
+    pub async fn get_goal_repository(&self, goal_id: &str) -> Result<Repository> {
+        let goal = self.get_goal(goal_id).await?;
+        self.get_repository(&goal.repository_id).await
     }
 }

@@ -796,7 +796,7 @@ async fn seed_goal(store: &Store) -> (Goal, Repository) {
             issue_url: None,
             title: "Test goal".into(),
             description: "desc".into(),
-            repository_ids: vec![repo.id.clone()],
+            repository_id: repo.id.clone(),
             pin: default_pin(),
         })
         .await
@@ -1196,11 +1196,9 @@ async fn repository_crud_and_unique_path_branch() {
 
 /// How a goal's tasks run is its workflow, chosen once for the whole goal
 /// and snapshotted into its columns. A goal created with no workflow takes
-/// the `default_workflow` of its first repository — the first in the order
-/// goals show their repositories — and a goal that names one runs on that,
-/// whatever its repositories default to.
+/// the default workflow of its repository. A goal can name a different one.
 #[tokio::test]
-async fn a_goal_created_with_no_workflow_takes_its_first_repositorys_default() {
+async fn a_goal_created_with_no_workflow_takes_its_repositorys_default() {
     async fn register(store: &Store, path: String, default_workflow: Option<&str>) -> Repository {
         store
             .create_repository(NewRepository {
@@ -1216,7 +1214,6 @@ async fn a_goal_created_with_no_workflow_takes_its_first_repositorys_default() {
     }
     let (store, _dir) = test_store().await;
     let suffix = ariadne_core::id::new_id();
-    // Two repositories, named so the one that lands by request sorts first.
     let by_request = register(
         &store,
         format!("/tmp/a-{suffix}"),
@@ -1224,12 +1221,12 @@ async fn a_goal_created_with_no_workflow_takes_its_first_repositorys_default() {
     )
     .await;
     let by_merge = register(&store, format!("/tmp/b-{suffix}"), None).await;
-    let goal_on = |workflow: Option<&str>, repository_ids: Vec<String>| NewGoal {
+    let goal_on = |workflow: Option<&str>, repository_id: String| NewGoal {
         workflow: workflow.map(str::to_string),
         issue_url: None,
         title: "Ship it".into(),
         description: String::new(),
-        repository_ids,
+        repository_id,
         pin: default_pin(),
     };
     let column_ids = |steps: Vec<GoalStep>| steps.into_iter().map(|s| s.id).collect::<Vec<_>>();
@@ -1237,7 +1234,7 @@ async fn a_goal_created_with_no_workflow_takes_its_first_repositorys_default() {
     // Nothing said, one repository: the goal runs on that repository's
     // default, and its columns are that workflow's.
     let goal = store
-        .create_goal(goal_on(None, vec![by_merge.id.clone()]))
+        .create_goal(goal_on(None, by_merge.id.clone()))
         .await
         .unwrap();
     assert_eq!(goal.workflow, DEFAULT_WORKFLOW);
@@ -1246,13 +1243,8 @@ async fn a_goal_created_with_no_workflow_takes_its_first_repositorys_default() {
         ["develop", "review", "merge"]
     );
 
-    // Nothing said, two repositories: the first one's default wins, whatever
-    // order the request listed them in.
     let goal = store
-        .create_goal(goal_on(
-            None,
-            vec![by_merge.id.clone(), by_request.id.clone()],
-        ))
+        .create_goal(goal_on(None, by_request.id.clone()))
         .await
         .unwrap();
     assert_eq!(goal.workflow, PULL_REQUEST_WORKFLOW);
@@ -1261,9 +1253,9 @@ async fn a_goal_created_with_no_workflow_takes_its_first_repositorys_default() {
         ["develop", "review", "pr"]
     );
 
-    // A workflow named on the goal beats every repository default.
+    // The named workflow overrides the repository's default.
     let goal = store
-        .create_goal(goal_on(Some(DEFAULT_WORKFLOW), vec![by_request.id.clone()]))
+        .create_goal(goal_on(Some(DEFAULT_WORKFLOW), by_request.id))
         .await
         .unwrap();
     assert_eq!(goal.workflow, DEFAULT_WORKFLOW);
@@ -1275,7 +1267,7 @@ async fn a_goal_created_with_no_workflow_takes_its_first_repositorys_default() {
     // And a name nothing answers to refuses the whole creation.
     assert!(matches!(
         store
-            .create_goal(goal_on(Some("no-such-workflow"), vec![by_merge.id.clone()]))
+            .create_goal(goal_on(Some("no-such-workflow"), by_merge.id))
             .await,
         Err(StoreError::NotFound {
             entity: "workflow",
@@ -1286,25 +1278,22 @@ async fn a_goal_created_with_no_workflow_takes_its_first_repositorys_default() {
 }
 
 #[tokio::test]
-async fn a_goal_reads_its_repositories_live() {
+async fn a_goal_reads_its_repository_live() {
     let (store, _dir) = test_store().await;
     let api = seed_repository(&store).await;
-    let ui = seed_repository(&store).await;
 
     let goal = store
         .create_goal(NewGoal {
             workflow: None,
             issue_url: None,
-            title: "Two repos".into(),
+            title: "Goal".into(),
             description: "desc".into(),
-            // The same repository named twice is one reference.
-            repository_ids: vec![api.id.clone(), ui.id.clone(), api.id.clone()],
+            repository_id: api.id.clone(),
             pin: default_pin(),
         })
         .await
         .unwrap();
-    let repos = store.list_goal_repositories(&goal.id).await.unwrap();
-    assert_eq!(repos.len(), 2);
+    assert_eq!(goal.repository_id, api.id);
     let task = seed_task(&store, &goal, &api, vec![]).await;
 
     // Editing the repository moves the goal and the task with it.
@@ -1318,37 +1307,30 @@ async fn a_goal_reads_its_repositories_live() {
         )
         .await
         .unwrap();
-    let listed = store.list_goal_repositories(&goal.id).await.unwrap();
-    assert_eq!(
-        listed
-            .iter()
-            .find(|r| r.id == api.id)
-            .map(|r| r.base_branch.as_str()),
-        Some("trunk")
-    );
+    let repository = store.get_goal_repository(&goal.id).await.unwrap();
+    assert_eq!(repository.id, api.id);
+    assert_eq!(repository.base_branch, "trunk");
+    let listed = store.list_goals(&[]).await.unwrap();
+    assert_eq!(listed[0].repository_id, api.id);
     let of_task = store.get_repository(&task.repo_id).await.unwrap();
     assert_eq!(of_task.base_branch, "trunk");
 }
 
 #[tokio::test]
-async fn a_goal_needs_repositories_that_exist() {
+async fn a_goal_needs_a_repository_that_exists() {
     let (store, _dir) = test_store().await;
     let repo = seed_repository(&store).await;
-    let new_goal = |repository_ids: Vec<String>| NewGoal {
+    let new_goal = |repository_id: String| NewGoal {
         workflow: None,
         issue_url: None,
         title: "Goal".into(),
         description: "desc".into(),
-        repository_ids,
+        repository_id,
         pin: default_pin(),
     };
 
     assert!(matches!(
-        store.create_goal(new_goal(vec![])).await,
-        Err(StoreError::Invalid(_))
-    ));
-    assert!(matches!(
-        store.create_goal(new_goal(vec!["nosuchrepo".into()])).await,
+        store.create_goal(new_goal("nosuchrepo".into())).await,
         Err(StoreError::NotFound {
             entity: "repository",
             ..
@@ -1357,8 +1339,8 @@ async fn a_goal_needs_repositories_that_exist() {
     // The unknown id refused the whole creation: no half-written goal.
     assert!(store.list_goals(&[]).await.unwrap().is_empty());
 
-    // A task can only work in a repository its goal references.
-    let goal = store.create_goal(new_goal(vec![repo.id])).await.unwrap();
+    // A new task uses the repository of its goal.
+    let goal = store.create_goal(new_goal(repo.id)).await.unwrap();
     let unrelated = seed_repository(&store).await;
     assert!(matches!(
         store
@@ -3632,7 +3614,7 @@ async fn a_merged_skill_is_renamed_in_workflow_documents_and_goal_columns_on_ope
             issue_url: None,
             title: "Test goal".into(),
             description: "desc".into(),
-            repository_ids: vec![repo.id.clone()],
+            repository_id: repo.id.clone(),
             pin: default_pin(),
         })
         .await
@@ -4372,7 +4354,7 @@ async fn a_goals_usage_is_grouped_by_seat_and_counts_its_orchestrator() {
 }
 
 /// Many goals are read in one go, and what each one gets is what reading it
-/// alone gets: its repositories, its columns, and each task's agents with
+/// alone gets: its columns and each task's agents with
 /// their skills and what they spent. Nothing of one goal leaks into another,
 /// and a goal with no task reads as one with none.
 #[tokio::test]
@@ -4410,16 +4392,6 @@ async fn the_parts_of_many_goals_are_what_each_goal_reads_alone() {
     let ids = [w.goal.id.clone(), other.id.clone(), empty.id.clone()];
     let mut parts = w.store.goal_parts(&ids).await.unwrap();
     for goal_id in &ids {
-        let repositories: Vec<String> = w
-            .store
-            .list_goal_repositories(goal_id)
-            .await
-            .unwrap()
-            .into_iter()
-            .map(|r| r.id)
-            .collect();
-        assert_eq!(parts.repository_ids.remove(goal_id).unwrap(), repositories);
-
         let steps = column_ids(w.store.goal_steps(goal_id).await.unwrap());
         assert_eq!(column_ids(parts.steps.remove(goal_id).unwrap()), steps);
 
@@ -4798,7 +4770,7 @@ async fn a_skill_a_goals_snapshot_still_names_cannot_be_deleted() {
             issue_url: None,
             title: "Test goal".into(),
             description: "desc".into(),
-            repository_ids: vec![repo.id.clone()],
+            repository_id: repo.id.clone(),
             pin: default_pin(),
         })
         .await
@@ -4984,7 +4956,7 @@ async fn concurrent_goal_creation_never_outruns_a_workflow_edit_or_skill_deletio
         issue_url: None,
         title: "Test goal".into(),
         description: "desc".into(),
-        repository_ids: vec![repo.id.clone()],
+        repository_id: repo.id.clone(),
         pin: default_pin(),
     });
     let calls = async { tokio::join!(edit, delete, create) };
@@ -6769,7 +6741,7 @@ async fn stepped_goal(store: &Store) -> (Goal, Repository) {
             title: "Run columns".into(),
             description: "Build a change.".into(),
             issue_url: None,
-            repository_ids: vec![repo.id.clone()],
+            repository_id: repo.id.clone(),
             pin: default_pin(),
         })
         .await
@@ -6955,7 +6927,7 @@ async fn workflow_snapshots_keep_their_columns_and_references_prevent_deletion()
         title: "Keep columns".into(),
         description: "Use the default.".into(),
         issue_url: None,
-        repository_ids: vec![repo.id.clone()],
+        repository_id: repo.id.clone(),
         pin: default_pin(),
     };
     let goal = store.create_goal(make()).await.unwrap();
@@ -7021,7 +6993,7 @@ async fn a_workflow_named_only_by_a_terminal_goal_can_be_deleted() {
             title: "Use it then stop".into(),
             description: "desc".into(),
             issue_url: None,
-            repository_ids: vec![repo.id.clone()],
+            repository_id: repo.id.clone(),
             pin: default_pin(),
         })
         .await
@@ -7085,7 +7057,7 @@ async fn concurrent_goal_creation_never_outruns_a_workflow_deletion() {
         issue_url: None,
         title: "Test goal".into(),
         description: "desc".into(),
-        repository_ids: vec![repo.id.clone()],
+        repository_id: repo.id.clone(),
         pin: default_pin(),
     });
     match tokio::join!(delete, create) {
@@ -7416,7 +7388,7 @@ async fn pull_request_operations_run_on_no_workflow_of_the_catalog() {
                 title: "A goal".into(),
                 description: "d".into(),
                 issue_url: None,
-                repository_ids: vec![repo.id.clone()],
+                repository_id: repo.id.clone(),
                 pin: default_pin(),
             })
             .await;

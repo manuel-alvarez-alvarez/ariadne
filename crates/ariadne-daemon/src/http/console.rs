@@ -799,7 +799,7 @@ mod tests {
                 issue_url: None,
                 title: "probe".into(),
                 description: String::new(),
-                repository_ids: vec![repository.id.clone()],
+                repository_id: repository.id.clone(),
                 pin: ariadne_store::AgentPin {
                     model: "stub:test-model".into(),
                     effort: None,

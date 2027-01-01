@@ -530,12 +530,9 @@ pub(crate) async fn goal_dtos_of(
     goals
         .into_iter()
         .map(|goal| {
-            // The store orders these ids by path and base branch.
-            let repository = parts
-                .repository_ids
-                .get(&goal.id)
-                .and_then(|ids| ids.first())
-                .and_then(|id| repositories.iter().find(|repo| &repo.id == id))
+            let repository = repositories
+                .iter()
+                .find(|repo| repo.id == goal.repository_id)
                 .cloned()
                 .map(repository_dto)
                 .ok_or_else(|| {

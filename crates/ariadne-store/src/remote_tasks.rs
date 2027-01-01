@@ -254,6 +254,7 @@ impl Store {
             },
         };
         Ok(Goal {
+            repository_id: task.repo_id.clone(),
             id: if ctx.source_goal_id.is_empty() {
                 task.id.clone()
             } else {

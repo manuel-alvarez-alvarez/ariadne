@@ -12,7 +12,9 @@ use std::path::{Path, PathBuf};
 use ariadne_api::stream::DomainEvent;
 use ariadne_api::tasks::TaskDto;
 use ariadne_core::{Actor, TaskStatus};
-use ariadne_store::{AgentSession, NewGoal, NewTask, NewTaskAgent, SessionFilter, Task};
+use ariadne_store::{
+    AgentSession, Goal, NewGoal, NewTask, NewTaskAgent, RepositoryUpdate, SessionFilter, Task,
+};
 use serde_json::json;
 
 use common::{Harness, TIMEOUT, as_session, eventually, harness, next_event, sh, test_pin};
@@ -27,12 +29,6 @@ struct Stack {
 }
 
 async fn stack(workflow: &str, upstreams: &[&str]) -> Stack {
-    stack_in(workflow, upstreams, false).await
-}
-
-/// [`stack`], with the dependent in a second repository of the goal where
-/// `apart`.
-async fn stack_in(workflow: &str, upstreams: &[&str], apart: bool) -> Stack {
     let h = harness().scheduler().await;
     let path = h.git_repo("widgets");
     sh(
@@ -40,36 +36,22 @@ async fn stack_in(workflow: &str, upstreams: &[&str], apart: bool) -> Stack {
         "git config user.name Test && git config user.email test@test",
     );
     let repo = h.repository(&path).await;
-    let own = if apart {
-        let other = h.git_repo("gadgets");
-        sh(
-            &other,
-            "git config user.name Test && git config user.email test@test",
-        );
-        h.repository(&other).await
-    } else {
-        repo.clone()
-    };
-    let mut repository_ids = vec![repo.id.clone()];
-    if apart {
-        repository_ids.push(own.id.clone());
-    }
-    let goal = h
-        .store
-        .create_goal(NewGoal {
-            workflow: Some(workflow.into()),
-            issue_url: None,
-            title: "Ship the UI".into(),
-            description: "desc".into(),
-            repository_ids,
-            pin: test_pin(),
-        })
-        .await
-        .unwrap();
+    let goal = h.goal_running(&repo, test_pin(), Some(workflow)).await;
     let mut tasks = Vec::new();
     for title in upstreams {
         tasks.push(h.task_on(&goal, &repo, title, test_pin()).await);
     }
+    let dependent = dependent_on(&h, &goal, &tasks).await;
+    h.activate(&goal).await;
+    Stack {
+        h,
+        path,
+        upstreams: tasks,
+        dependent,
+    }
+}
+
+async fn dependent_on(h: &Harness, goal: &Goal, tasks: &[Task]) -> Task {
     let agents = h
         .store
         .goal_steps(&goal.id)
@@ -79,25 +61,17 @@ async fn stack_in(workflow: &str, upstreams: &[&str], apart: bool) -> Stack {
         .filter(|step| step.session.is_none())
         .map(|step| NewTaskAgent::new(step.id, Vec::<String>::new(), test_pin()))
         .collect();
-    let dependent = h
-        .store
+    h.store
         .create_task(NewTask {
             goal_id: goal.id.clone(),
-            repo_id: own.id.clone(),
+            repo_id: goal.repository_id.clone(),
             title: "Drive what the upstreams built".into(),
             description: "do things".into(),
             agents,
             depends_on: tasks.iter().map(|t| t.id.clone()).collect(),
         })
         .await
-        .unwrap();
-    h.activate(&goal).await;
-    Stack {
-        h,
-        path,
-        upstreams: tasks,
-        dependent,
-    }
+        .unwrap()
 }
 
 /// The session of `task`'s agent on `step`, once it has had its briefing.
@@ -314,17 +288,61 @@ async fn the_request_column_waits_for_every_upstream_and_then_takes_the_base_in(
     assert_eq!(sh(tree, "git diff --name-only main...HEAD"), "driver");
 }
 
-/// An upstream in another repository of the goal has no branch in the
-/// dependent's repository: the dependent waits for it to finish.
 #[tokio::test]
-async fn a_dependent_in_another_repository_waits_for_its_upstream_to_finish() {
-    let s = stack_in("develop-review-pr", &["Build the engine"], true).await;
-    let h = &s.h;
-    pass_review(h, &s.upstreams[0], "engine", "v1").await;
-    agent_session(h, &s.upstreams[0], "pr").await;
-    h.notify(&s.dependent.id);
+async fn old_tasks_stack_only_in_the_same_repository() {
+    let h = harness().scheduler().await;
+    let home = h.repository(&h.git_repo("widgets")).await;
+    let other_path = h.git_repo("gadgets");
+    sh(
+        &other_path,
+        "git config user.name Test && git config user.email test@test",
+    );
+    let other = h.repository(&other_path).await;
+    let other = h
+        .store
+        .update_repository(
+            &other.id,
+            RepositoryUpdate {
+                base_branch: Some("next".into()),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    let goal = h
+        .goal_running(&home, test_pin(), Some("develop-review-pr"))
+        .await;
+    let upstream = h
+        .task_on(&goal, &home, "Build the engine", test_pin())
+        .await;
+    let upstream = h.legacy_task_repository(&upstream.id, &other.id).await;
+    let same = dependent_on(&h, &goal, std::slice::from_ref(&upstream)).await;
+    let same = h.legacy_task_repository(&same.id, &other.id).await;
+    let different = dependent_on(&h, &goal, std::slice::from_ref(&upstream)).await;
+    h.activate(&goal).await;
+
+    pass_review(&h, &upstream, "engine", "v1").await;
+    h.step_session(&upstream, "pr").await;
+    let started = h.step_session(&same, "develop").await;
+    let tree = worktree(&started);
+    assert_eq!(sh(tree, "git branch --show-current"), same.branch);
+    assert_eq!(sh(tree, "cat engine"), "v1");
+    sh(tree, "git merge-base --is-ancestor next HEAD");
+    sh(
+        tree,
+        &format!("git merge-base --is-ancestor {} HEAD", upstream.branch),
+    );
+
+    h.notify(&different.id);
     h.flush_scheduler().await;
-    assert_eq!(h.status(&s.dependent.id).await, TaskStatus::Pending);
+    assert_eq!(h.status(&different.id).await, TaskStatus::Pending);
+    h.store
+        .transition_task(&upstream.id, TaskStatus::Finished, Actor::Agent, None, None)
+        .await
+        .unwrap();
+    h.notify(&different.id);
+    let started = h.step_session(&different, "develop").await;
+    assert!(!worktree(&started).join("engine").exists());
 }
 
 /// An upstream that finishes while the dependent is still in develop leaves
@@ -510,7 +528,7 @@ async fn a_retry_with_new_dependencies_keeps_what_the_task_started_on() {
             issue_url: None,
             title: "Ship the UI".into(),
             description: "desc".into(),
-            repository_ids: vec![repo.id.clone()],
+            repository_id: repo.id.clone(),
             pin: test_pin(),
         })
         .await

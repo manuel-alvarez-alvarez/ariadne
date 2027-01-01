@@ -1302,10 +1302,9 @@ impl Harness {
             }
             (None, None) => {
                 self.store
-                    .list_goal_repositories(session.goal_id.as_deref().unwrap())
+                    .get_goal_repository(session.goal_id.as_deref().unwrap())
                     .await
                     .unwrap()
-                    .remove(0)
                     .id
             }
         };
@@ -1605,21 +1604,23 @@ impl Harness {
                 issue_url: None,
                 title: "Ship the UI".into(),
                 description: "desc".into(),
-                repository_ids: vec![repo.id.clone()],
+                repository_id: repo.id.clone(),
                 pin,
             })
             .await
             .unwrap()
     }
 
-    /// Reproduce the extra repository reference of a goal from an older release.
-    pub(crate) async fn add_legacy_goal_repository(&self, goal_id: &str, repo_id: &str) {
-        sqlx::query("INSERT INTO goal_repositories (goal_id, repository_id) VALUES (?, ?)")
-            .bind(goal_id)
+    /// Set up a task that kept its own repository through an upgrade.
+    /// Call before the task can start or be sent to a host.
+    pub(crate) async fn legacy_task_repository(&self, task_id: &str, repo_id: &str) -> Task {
+        sqlx::query("UPDATE tasks SET repo_id = ? WHERE id = ?")
             .bind(repo_id)
+            .bind(task_id)
             .execute(&self.db)
             .await
             .unwrap();
+        self.store.get_task(task_id).await.unwrap()
     }
 
     /// A task on a goal, staffed with one agent per column of the goal's
@@ -2485,16 +2486,18 @@ impl Harness {
 
     /// `count` goals in planning, made by one write, each created at a time
     /// after any goal a test makes: `bulk-goal-001` is the oldest.
-    pub(crate) async fn bulk_goals(&self, count: u32) {
+    pub(crate) async fn bulk_goals(&self, count: u32, repo_id: &str) {
         sqlx::query(
             "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?)
-             INSERT INTO goals (id, title, description, status, created_at, updated_at, model, workflow)
+             INSERT INTO goals (id, title, description, status, created_at, updated_at,
+                                model, workflow, repository_id)
              SELECT printf('bulk-goal-%03d', i), 'Goal', 'd', 'planning',
                     printf('2099-01-01T%02d:%02d:00.000Z', i / 60, i % 60),
                     printf('2099-01-01T%02d:%02d:00.000Z', i / 60, i % 60),
-                    'stub:test-model', 'shared-flow' FROM n",
+                    'stub:test-model', 'shared-flow', ? FROM n",
         )
         .bind(count)
+        .bind(repo_id)
         .execute(&self.db)
         .await
         .unwrap();

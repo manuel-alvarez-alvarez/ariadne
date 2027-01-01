@@ -209,10 +209,9 @@ async fn an_orchestrator_runs_in_the_checkout_and_the_mode_of_its_repository() {
     let stub = stub_acp_agent(dir.path(), scripted);
     let h = harness().home(registry_home(&stub)).await;
     let (goal, repo) = h.goal().await;
-    let other = h.repository(&h.at("z-other")).await;
+    let other = h.repository(&h.at("a-other")).await;
     h.set_permission_mode(&repo, PermissionMode::Ask).await;
     h.set_permission_mode(&other, PermissionMode::Auto).await;
-    h.add_legacy_goal_repository(&goal.id, &other.id).await;
 
     let session = h.launcher.spawn_orchestrator(&goal.id).await.unwrap();
     eventually(

@@ -357,7 +357,7 @@ async fn the_fleet_state_keeps_the_latest_goals_and_tasks_and_cuts_titles() {
     // Rows made by one write each: the goals and the mirrors of far tasks
     // all come after `first`, so it is the oldest, and `bulk-task-001` the
     // oldest task. The newest task has a title of 300 characters.
-    source.bulk_goals(100).await;
+    source.bulk_goals(100, &repo.id).await;
     source.bulk_mirrored_tasks(500, &first.id, &repo.id).await;
     source
         .mirrored_task(

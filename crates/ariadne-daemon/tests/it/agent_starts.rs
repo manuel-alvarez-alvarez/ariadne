@@ -105,7 +105,7 @@ async fn tasks(h: &Harness, count: usize) -> Vec<Task> {
             title: "Run the tasks".into(),
             description: "Build and land the changes.".into(),
             issue_url: None,
-            repository_ids: vec![repo.id.clone()],
+            repository_id: repo.id.clone(),
             pin: test_pin(),
             workflow: Some("develop-review-merge".into()),
         })

@@ -33,6 +33,7 @@ async fn remote_execution_migration_keeps_existing_tasks_and_their_children() {
     sqlx::raw_sql("INSERT INTO repositories (id,path,base_branch,created_at,updated_at) VALUES ('repo','/repo','main','then','then');
         INSERT INTO goals (id,title,description,status,orchestrated,model,workflow,created_at,updated_at) VALUES ('local','Local','Instructions','active',1,'stub:model','develop-review-merge','then','then');
         INSERT INTO goals (id,title,description,status,orchestrated,origin_goal_id,model,workflow,created_at,updated_at) VALUES ('linked','Linked','Source instructions','active',0,'source-goal','stub:model','develop-review-merge','then','then');
+        INSERT INTO goal_repositories (goal_id,repository_id) VALUES ('local','repo'),('linked','repo');
         INSERT INTO tasks (id,goal_id,repo_id,title,description,branch,created_at,updated_at) VALUES ('local-task','local','repo','Local work','Task instructions','local-branch','then','then');
         INSERT INTO tasks (id,goal_id,repo_id,title,description,branch,origin_task_id,created_at,updated_at) VALUES ('linked-task','linked','repo','Linked work','Task instructions','linked-branch','source-task','then','then');
         INSERT INTO task_agents (id,task_id,step,ordinal,model) VALUES ('agent','linked-task','develop',0,'stub:model');

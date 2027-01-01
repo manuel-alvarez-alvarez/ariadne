@@ -103,11 +103,11 @@ pub(crate) async fn approve_a_plan(h: &Harness, goal: &str) {
         .await;
 }
 
-/// A goal on the repositories of `goal` that is active, and so takes the task
+/// An active goal in the repository of `goal` that takes the task
 /// creation that a problem of the document of `goal` is held to.
 async fn active_twin(h: &Harness, goal: &str) -> Goal {
-    let repositories = h.store.list_goal_repositories(goal).await.unwrap();
-    let twin = h.goal_on(&repositories[0], test_pin()).await;
+    let repository = h.store.get_goal_repository(goal).await.unwrap();
+    let twin = h.goal_on(&repository, test_pin()).await;
     h.activate(&twin).await
 }
 
@@ -549,13 +549,11 @@ async fn one_save_finds_every_problem() {
     assert_eq!(lines, [7, 8, 19, 20, 22], "{:?}", document.problems);
 }
 
-/// A goal with one repository needs no `Repository:`. One with several takes
-/// a path, an id, a folder or a name on the forge, where only one has it.
+/// The plan can give the goal's repository by path, id, folder or forge name.
 #[tokio::test]
 async fn a_task_names_a_repository_of_the_goal() {
     let (_dir, h) = planner().await;
     let one = forge_repository(&h, "one/widgets", "acme/widgets").await;
-    let two = forge_repository(&h, "two/widgets", "acme/gears").await;
     let outside = forge_repository(&h, "outside", "acme/outside").await;
     let goal: GoalDto = h
         .json(
@@ -568,8 +566,6 @@ async fn a_task_names_a_repository_of_the_goal() {
         )
         .await;
 
-    h.add_legacy_goal_repository(&goal.id, &two.id).await;
-
     let mut base = 0;
     let mut lines_of = async |text: &str| {
         let document = saved(&h, save(&goal.id, base, text)).await;
@@ -578,14 +574,13 @@ async fn a_task_names_a_repository_of_the_goal() {
         lines
     };
     let named = |name: &str| plan("Host: local", &format!("Host: local\nRepository: {name}"));
-    for name in [&one.id, &two.path, "gears", "acme/gears", "acme/widgets"] {
+    for name in [&one.id, &one.path, "widgets", "acme/widgets"] {
         assert!(lines_of(&named(name)).await.is_empty(), "{name}");
     }
-    // Both checkouts are in a folder of this name.
-    for name in ["widgets", "outside", &outside.id, "nowhere"] {
+    for name in ["outside", &outside.id, "nowhere"] {
         assert_eq!(lines_of(&named(name)).await, [8], "{name}");
     }
-    assert_eq!(lines_of(PLAN).await, [6], "it names none of the two");
+    assert!(lines_of(PLAN).await.is_empty());
 }
 
 /// A pair of daemons with the repository of a goal on both.

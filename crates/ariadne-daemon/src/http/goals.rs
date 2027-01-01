@@ -83,13 +83,11 @@ pub(super) async fn create(
         title,
         description: req.description,
         issue_url: req.issue_url,
-        repository_ids: vec![req.repository_id],
+        repository_id: req.repository_id,
         pin,
     };
     // A repeated create answers the oldest active linked goal of its origin
-    // goal (hosts), with the repositories it lacks added, so neither a lost
-    // answer nor two creates at once make a second goal. A linked goal that
-    // ended is not replaced: the create is a conflict.
+    // goal (hosts). Where every linked goal has ended, the create is a conflict.
     let (goal, created) = match req.linked {
         Some(link) => {
             state

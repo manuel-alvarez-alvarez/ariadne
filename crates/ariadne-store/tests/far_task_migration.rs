@@ -31,12 +31,26 @@ async fn before_far_tasks(dir: &std::path::Path) -> std::path::PathBuf {
     };
     through_0018.run(&pool).await.unwrap();
     sqlx::query(
+        "INSERT INTO repositories (id, path, base_branch, created_at, updated_at)
+         VALUES ('original', '/original', 'main', 'then', 'then')",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
         "INSERT INTO goals (id, title, description, status, orchestrated, created_at,
                             updated_at, model, workflow, origin_goal_id)
          VALUES ('01first', 'Fed', '', 'active', 0, '2026-01-01', '2026-01-01',
                  'stub:model', 'default', 'origin'),
                 ('01second', 'Fed again', '', 'active', 0, '2026-01-02', '2026-01-02',
                  'stub:model', 'default', 'origin')",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO goal_repositories (goal_id, repository_id)
+         VALUES ('01first', 'original'), ('01second', 'original')",
     )
     .execute(&pool)
     .await
@@ -75,7 +89,7 @@ async fn an_upgrade_keeps_two_active_linked_goals_of_one_origin() {
                 title: "Fed once more".into(),
                 description: String::new(),
                 issue_url: None,
-                repository_ids: vec![repo.id.clone()],
+                repository_id: repo.id.clone(),
                 pin: ariadne_store::AgentPin {
                     model: "stub:model".into(),
                     effort: None,
@@ -87,6 +101,5 @@ async fn an_upgrade_keeps_two_active_linked_goals_of_one_origin() {
         .unwrap();
     assert_eq!(answered.id, "01first");
     assert!(!created);
-    let repos = store.list_goal_repositories("01first").await.unwrap();
-    assert!(repos.iter().any(|r| r.id == repo.id));
+    assert_eq!(answered.repository_id, "original");
 }
