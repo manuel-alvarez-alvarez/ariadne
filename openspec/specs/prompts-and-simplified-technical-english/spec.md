@@ -142,8 +142,8 @@ and where to answer it (`posts-to-a-session`).
 
 #### Scenario: Repository ids
 - **WHEN** the orchestrator of a goal gets its briefing
-- **THEN** the briefing shows the path of the one repository, the base of the goal
-  (see "Base in a briefing"), and no repository id
+- **THEN** the briefing shows the path and the base branch of the one repository,
+  and no repository id
 
 #### Scenario: Request briefings
 - **WHEN** a review, keeper or explainer briefing renders
@@ -1799,27 +1799,3 @@ Later sessions, and work with a supplied title, SHALL skip the title instruction
 #### Scenario: A supplied title
 - **WHEN** the goal or task has a supplied title
 - **THEN** no turn asks for `set_title`
-
-### Requirement: Base in a briefing
-Each briefing that names the base branch of a goal or of a task SHALL name its
-base in effect (`goal-and-task-lifecycle`, "Base in effect of a goal", "Base in
-effect of a goal task", "Base in effect of a task without a goal").
-
-#### Scenario: The orchestrator
-- **GIVEN** a goal with the named base `feature/search` in a repository on `main`
-- **WHEN** its orchestrator is briefed
-- **THEN** the line of the repository says `(base branch: feature/search)`
-
-#### Scenario: A column agent
-- **GIVEN** a task of that goal
-- **WHEN** the agent of a column is briefed
-- **THEN** its briefing has the line `Base: feature/search`
-
-#### Scenario: A task with no workflow
-- **GIVEN** a task with no workflow and the named base `release/2.1`
-- **WHEN** its agent is briefed
-- **THEN** its briefing has the line `Base: release/2.1`
-
-#### Scenario: A reviewer or a keeper
-- **WHEN** a session that reviews or keeps a request by hand is briefed
-- **THEN** its briefing names the base branch of the request, as the forge gives it

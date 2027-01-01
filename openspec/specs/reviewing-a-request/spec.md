@@ -1055,13 +1055,12 @@ name the base.
 
 ### Requirement: Base of a task's request with no read
 Where the forge does not answer and the daemon holds no read of the request, a
-request that a task opened SHALL have the base in effect of that task
-(`pull-requests`, "Base of a task's request").
+request that a task opened SHALL have the base branch of its repository.
 
 #### Scenario: A task's request
 - **WHEN** the forge does not answer for a request that a task opened
-- **THEN** it is read from the branch of the task, against the base in effect
-  of the task
+- **THEN** it is read from the branch of the task, against the base branch of the
+  repository
 
 ### Requirement: Unknown base of other requests
 The base of any other request SHALL then be not known, because it is held in
