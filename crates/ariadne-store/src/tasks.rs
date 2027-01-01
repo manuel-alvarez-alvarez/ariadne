@@ -369,8 +369,7 @@ impl Store {
 
     /// Start or retry at the first column, with the status and audit in one write.
     pub async fn start_first_step(&self, task_id: &str) -> Result<Task> {
-        self.transition_task(task_id, TaskStatus::InProgress, Actor::Daemon, None, None)
-            .await
+        self.start_first_step_in_conflict(task_id, &[]).await
     }
 
     /// End the task only if the column whose gate was checked still owns it.

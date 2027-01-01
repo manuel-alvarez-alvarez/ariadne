@@ -78,7 +78,7 @@ async fn existing_references_have_no_named_base() {
         migrations: std::borrow::Cow::Owned(
             all.migrations
                 .iter()
-                .filter(|m| m.version <= 73)
+                .filter(|m| m.version <= 74)
                 .cloned()
                 .collect(),
         ),

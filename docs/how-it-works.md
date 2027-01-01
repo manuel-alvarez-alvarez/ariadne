@@ -313,10 +313,16 @@ the base branch, and each dependency branch is merged into it. Its develop
 and review columns run while the dependency pull requests are still open.
 Its own pull request column waits until every dependency has merged. Then
 the base branch is merged into its branch, and its pull request shows only
-its own change. If the dependency branches conflict, or a dependency fails
-or is cancelled, the task fails with the reason. See
+its own change. If a dependency fails or is cancelled, the task fails with the
+reason. See
 "Dependencies gate a task" in
 [`goal-and-task-lifecycle`](../openspec/specs/goal-and-task-lifecycle/spec.md).
+
+A merge conflict does not fail the task. If a dependency branch conflicts, the
+task starts all the same, and the agent of its first column merges that branch.
+If the base branch conflicts later, the agent of the pull request column merges
+it before it opens the pull request. The agent gets the name of each branch and
+each file in conflict, also after a restart of the daemon.
 
 Any column's agent can fail the task with a reason instead of moving it.
 Ariadne keeps that reason with the task so the orchestrator and user can

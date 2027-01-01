@@ -13,9 +13,9 @@ use anyhow::{Context, Result, anyhow};
 use ariadne_core::models::agent_of;
 use ariadne_core::{GoalStatus, PromptKind, Seat, SessionStatus, TaskStatus};
 use ariadne_store::{
-    AgentPin, AgentSession, Explanation, Goal, NewAgentEvent, NewExplanation, NewSession,
-    PrOperationOwner, PullRequest, Repository, SessionFilter, Store, StoreError, Task, TaskAgent,
-    TaskCleanup, TaskFilter,
+    AgentPin, AgentSession, Explanation, Goal, MergeConflict, NewAgentEvent, NewExplanation,
+    NewSession, PrOperationOwner, PullRequest, Repository, SessionFilter, Store, StoreError, Task,
+    TaskAgent, TaskCleanup, TaskFilter,
 };
 
 use crate::acp::{AcpLaunch, AcpRuntime, Setup};
@@ -759,7 +759,28 @@ impl Launcher {
     /// task to the column and its reason, whole. A `fresh` conversation on a
     /// later entry has read nothing, so it is briefed on the task first, with
     /// the report of the column before as `Previous:`, and told the return.
+    /// Each one ends with the merge conflicts that the column has open
+    /// (workflows, "Conflict in the briefing of a column").
     pub(crate) async fn column_entry_briefing(
+        &self,
+        task: &Task,
+        steps: &[ariadne_store::GoalStep],
+        step: &ariadne_store::GoalStep,
+        transitions: &[ariadne_store::TaskTransition],
+        fresh: bool,
+    ) -> Result<(String, bool)> {
+        let (mut briefing, full) = self
+            .entry_briefing(task, steps, step, transitions, fresh)
+            .await?;
+        if let Some(conflicts) = self.open_merge_conflicts(task, step).await? {
+            briefing.push_str("\n\n");
+            briefing.push_str(&conflicts);
+        }
+        Ok((briefing, full))
+    }
+
+    /// [`Self::column_entry_briefing`] without the merge conflicts.
+    async fn entry_briefing(
         &self,
         task: &Task,
         steps: &[ariadne_store::GoalStep],
@@ -831,16 +852,14 @@ impl Launcher {
         Ok(prompts::task_briefing(&task, &repo, &base))
     }
 
-    /// Legacy linked goals and worker drafts of goals use the forge remote.
-    /// A named base also opts a goal-less worker draft into this behavior.
+    /// Legacy linked goals and all worker drafts use the fetched base.
     pub(crate) async fn uses_worker_base(
         &self,
         task: &Task,
         goal: &Goal,
     ) -> Result<bool, StoreError> {
         Ok(goal.origin_goal_id.is_some()
-            || (task.base_branch.is_some()
-                && self.store.remote_task_context(&task.id).await?.is_some()))
+            || self.store.remote_task_context(&task.id).await?.is_some())
     }
 
     /// The task's one worktree, checked out on its branch: created on the
@@ -938,17 +957,14 @@ impl Launcher {
     /// worktree, which is created first where it is not on disk: the
     /// upstream branches a dependent starts on, and the base branch before
     /// its request opens (goal-and-task-lifecycle, "Start on the upstream
-    /// branches"). A merge that conflicts is aborted and named in the answer. A
-    /// branch this call cut goes again with its worktree then, so a later start
-    /// cuts it afresh.
+    /// branches"). Answers each branch that conflicts: it stays unmerged, for
+    /// the agent of the column to merge, and the others are merged.
     pub async fn merge_into_task(
         &self,
         task: &Task,
         branches: &[String],
-    ) -> Result<Option<String>> {
+    ) -> Result<Vec<MergeConflict>> {
         let repo = self.store.get_repository(&task.repo_id).await?;
-        let repo_path = Path::new(&repo.path);
-        let cut = !self.git.branch_exists(repo_path, &task.branch).await?;
         let worktree = self
             .task_worktree(
                 task,
@@ -956,23 +972,38 @@ impl Launcher {
                 task.worktree_path.as_deref().map(PathBuf::from),
             )
             .await?;
+        let mut conflicts = Vec::new();
         for branch in branches {
-            let conflicts = self.git.merge_branch(&worktree, branch).await?;
-            if conflicts.is_empty() {
-                continue;
-            }
-            if cut {
-                self.branches.unwatch(&task.id);
-                self.git.remove_worktree(repo_path, &worktree).await?;
-                self.git.delete_branch(repo_path, &task.branch).await?;
-                self.store.set_task_worktree(&task.id, None).await?;
-            }
-            return Ok(Some(format!(
-                "{branch} conflicts on {}",
-                conflicts.join(", ")
-            )));
+            conflicts.extend(self.git.merge_branch(&worktree, branch).await?);
         }
-        Ok(None)
+        Ok(conflicts)
+    }
+
+    /// What the agent of the task's column `step` reads about the merge
+    /// conflicts that it has still to resolve: those recorded for the column
+    /// whose commit is not on the task branch. `None` where there are none.
+    pub(crate) async fn open_merge_conflicts(
+        &self,
+        task: &Task,
+        step: &ariadne_store::GoalStep,
+    ) -> Result<Option<String>> {
+        let recorded = self.store.merge_conflicts(&task.id, &step.id).await?;
+        if recorded.is_empty() {
+            return Ok(None);
+        }
+        let repo = self.store.get_repository(&task.repo_id).await?;
+        let branch = format!("refs/heads/{}", task.branch);
+        let mut open = Vec::new();
+        for conflict in recorded {
+            if !self
+                .git
+                .is_ancestor(Path::new(&repo.path), &conflict.commit, &branch)
+                .await?
+            {
+                open.push(conflict);
+            }
+        }
+        Ok((!open.is_empty()).then(|| prompts::merge_conflicts(&open)))
     }
 
     /// Revive an ended session in a fresh agent process, continuing the same
