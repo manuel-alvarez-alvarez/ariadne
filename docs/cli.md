@@ -1129,8 +1129,8 @@ ariadne goal create --title "Add search" --repo ~/projects/api \
 ```
 
 A task of a goal takes no `--base` of its own, and `task create <goal-id>`
-refuses the flag. `goal ls` and `goal inspect` show the repository with the base
-in effect. `task inspect` prints it as `base`, except for a review or babysit
+refuses the flag. `goal inspect` shows the repository with the base in effect.
+`task inspect` prints it as `base`, except for a review or babysit
 task. See [`goal-and-task-lifecycle`](../openspec/specs/goal-and-task-lifecycle/spec.md).
 
 A task needs no goal. Leave the goal out and give `--repo`, a repository id or

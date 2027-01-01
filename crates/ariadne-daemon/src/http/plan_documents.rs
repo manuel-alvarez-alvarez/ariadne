@@ -600,6 +600,7 @@ async fn check(
     let mut check = Check {
         state,
         author,
+        named_base: state.store.get_goal(goal_id).await?.base_branch,
         repository: state.store.get_goal_repository(goal_id).await?,
         steps: state.store.goal_steps(goal_id).await?,
         skills: state
@@ -648,6 +649,8 @@ struct NamedSkill {
 struct Check<'a> {
     state: &'a AppState,
     author: PlanDocumentAuthor,
+    /// The base branch that the goal names.
+    named_base: Option<String>,
     repository: Repository,
     steps: Vec<GoalStep>,
     /// The skills of this daemon.
@@ -756,7 +759,8 @@ impl Check<'_> {
     async fn far_task(&mut self, task: &PlanTask, host: &Located<String>) -> ApiResult<()> {
         let key = &host.value;
         if !self.hosts.contains_key(key) {
-            let far = refusal(far(self.state, key, &self.repository).await)?;
+            let named_base = self.named_base.as_deref();
+            let far = refusal(far(self.state, key, &self.repository, named_base).await)?;
             self.hosts.insert(key.clone(), far);
         }
         let result = self.hosts.remove(key).expect("the host was checked");
@@ -838,7 +842,14 @@ impl Check<'_> {
         if let Some(verdict) = self.runnable.get(&models) {
             return Ok(verdict.clone());
         }
-        let verdict = placement::runnable(self.state, &self.repository, &models, false, None)
+        let needs = placement::Needs {
+            repo: &self.repository,
+            models: &models,
+            goal_less: false,
+            title_source: None,
+            named_base: self.named_base.as_deref(),
+        };
+        let verdict = placement::runnable(self.state, needs)
             .await?
             .map_err(|refusals| {
                 format!(
@@ -851,9 +862,15 @@ impl Check<'_> {
     }
 }
 
-/// Far host `name`, as a far task of `repository` needs it.
-async fn far(state: &AppState, name: &str, repository: &Repository) -> ApiResult<Far> {
+/// Far host `name`, as a far task of `repository` on `named_base` needs it.
+async fn far(
+    state: &AppState,
+    name: &str,
+    repository: &Repository,
+    named_base: Option<&str>,
+) -> ApiResult<Far> {
     let host = far_host(state, name, repository).await?;
+    placement::check_named_base(name, named_base)?;
     source_tasks::worker_protocol(state, name, &host.client, false).await?;
     let skills: Vec<NamedSkill> = host
         .client

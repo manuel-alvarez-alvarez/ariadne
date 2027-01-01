@@ -467,7 +467,7 @@ pub(crate) async fn list(client: &Client, statuses: &[GoalStatus], all: bool) ->
                 )),
                 age(&g.created_at, now),
                 spend_cell(&g.usage.total),
-                goal_repo_label(g),
+                g.repository.path.clone(),
             ]
         },
         // An empty list under a filter is not an empty system, and telling the
@@ -611,7 +611,7 @@ fn pin_label(model: &str, effort: Option<&str>) -> String {
     }
 }
 
-/// The repository of the goal, as the goal views name it: the path, the base
+/// The repository of the goal, as `goal inspect` names it: the path, the base
 /// in effect, and the id `task create --repo` takes. A daemon of an older
 /// release sends no base in effect, and its goals use the repository's.
 pub(super) fn goal_repo_label(g: &GoalDto) -> String {
@@ -956,56 +956,37 @@ mod tests {
         assert!(line.contains("\"main~1\" is not a branch name"), "{line}");
     }
 
-    /// The `repo` cell of `goal ls` and the `repository` line of
-    /// `goal inspect`.
-    async fn repo_views(g: GoalDto) -> (String, String) {
-        use axum::{Json, Router, routing::get};
-
-        let goals = vec![g.clone()];
-        let app = Router::new()
-            .route("/v1/goals", get(move || async move { Json(goals) }))
-            .route(
-                "/v1/tasks",
-                get(|| async { Json(serde_json::json!({"tasks": [], "next_cursor": null})) }),
-            );
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let address = listener.local_addr().unwrap();
-        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-        let listing = list(&Client::tcp(format!("http://{address}")), &[], true).await;
-        server.abort();
-        let listing = listing.unwrap();
-        let (columns, rows) = listing.table();
-        let at = columns.iter().position(|c| c.header == "repo").unwrap();
-        let block = kv_block(&inspect_pairs(&g, &[]), &View::default());
+    /// The `repository` line of `goal inspect`.
+    fn repository_line(g: &GoalDto) -> String {
+        let block = kv_block(&inspect_pairs(g, &[]), &View::default());
         let line = block
             .lines()
             .find_map(|line| line.strip_prefix("repository "))
             .unwrap();
-        (rows[0][at].clone(), line.trim().to_string())
+        line.trim().to_string()
     }
 
-    #[tokio::test]
-    async fn the_goal_views_name_the_base_in_effect() {
-        let (cell, line) = repo_views(GoalDto {
+    #[test]
+    fn goal_inspect_names_the_base_in_effect() {
+        let g = GoalDto {
             repository: repository("01REPO", "/work/widgets", "main"),
             base_branch: "feature/search".into(),
             ..goal("01GOAL", "Search")
-        })
-        .await;
-        assert_eq!(cell, "/work/widgets [feature/search] (01REPO)");
-        assert_eq!(line, "/work/widgets [feature/search] (01REPO)");
+        };
+        assert_eq!(
+            repository_line(&g),
+            "/work/widgets [feature/search] (01REPO)"
+        );
     }
 
-    #[tokio::test]
-    async fn a_goal_of_an_older_daemon_shows_the_repository_base() {
-        let (cell, line) = repo_views(GoalDto {
+    #[test]
+    fn a_goal_of_an_older_daemon_shows_the_repository_base() {
+        let g = GoalDto {
             repository: repository("01REPO", "/work/widgets", "main"),
             base_branch: String::new(),
             ..goal("01GOAL", "Search")
-        })
-        .await;
-        assert_eq!(cell, "/work/widgets [main] (01REPO)");
-        assert_eq!(line, "/work/widgets [main] (01REPO)");
+        };
+        assert_eq!(repository_line(&g), "/work/widgets [main] (01REPO)");
     }
 
     fn repos() -> Vec<RepositoryDto> {

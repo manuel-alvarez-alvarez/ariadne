@@ -42,10 +42,9 @@ goal uses the base of its goal, and nothing is sent.
 - **WHEN** a user gives `task create <goal-id> --base feature/search`
 - **THEN** the command fails with that reason, and no request reaches the daemon
 
-### Requirement: Base in the goal views
-`goal ls`, in its `repo` column, and `goal inspect`, in its `repository` line,
-SHALL show the repository as `<path> [<base>] (<id>)` with the base in effect of
-the goal.
+### Requirement: Base in goal inspect
+`goal inspect` SHALL show the repository, in its `repository` line, as
+`<path> [<base>] (<id>)` with the base in effect of the goal.
 
 #### Scenario: A named base
 - **GIVEN** a goal with the named base `feature/search` in `/work/widgets`, on
