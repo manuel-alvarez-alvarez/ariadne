@@ -81,7 +81,7 @@ export interface PaletteEntry {
   target: PaletteTarget
 }
 
-interface PaletteSource {
+export interface PaletteSource {
   goals: HostRow<GoalDto>[] | undefined
   tasks: HostRow<TaskRowDto>[] | undefined
   sessions: HostRow<SessionRowDto>[] | undefined
@@ -157,10 +157,13 @@ export function buildPaletteEntries({
     // A session has no name of its own: it is "the reviewer of <task>", and
     // that is also how somebody looking for one describes it.
     sessions: (sessions ?? []).map((session) => {
+      // Its own title last, so a match of the daemon by title names it.
       const of =
         (session.task_id
           ? (taskTitles.get(`${session.host}:${session.task_id}`) ?? session.title)
-          : undefined) ?? goalTitles.get(`${session.host}:${session.goal_id ?? ""}`)
+          : undefined) ??
+        goalTitles.get(`${session.host}:${session.goal_id ?? ""}`) ??
+        session.title
       // A step agent is named by the workflow column it staffs.
       const seat =
         sessionColumn(
@@ -173,7 +176,14 @@ export function buildPaletteEntries({
         label: of ? `${seat} · ${of}` : seat,
         detail: shortId(session.id),
         host: session.host,
-        keywords: [session.id, session.status, session.model, ...hostWords(session.host)],
+        // Its title, which the daemon matches and the row can leave out.
+        keywords: [
+          session.id,
+          session.status,
+          session.model,
+          session.title ?? "",
+          ...hostWords(session.host),
+        ],
         target: {
           kind: "session",
           host: session.host,

@@ -5,11 +5,11 @@
  * whatever screen is up and its picks land relative to it — a task replaces
  * the goal already open, a session opens inside its task's panel.
  *
- * It adds no requests of its own: the five lists it searches are the same
- * cache entries the goals board, the session panels, the skills screen and the
- * repositories screen read, so a palette opened after them shows their data
- * instantly and only refreshes it. They are `enabled` on open, so a session
- * that never opens the palette never fetches them either.
+ * The lists it searches are the same cache entries the goals board, the
+ * Sessions screen, the skills screen and the repositories screen read, so a
+ * palette opened after them shows their data instantly and only refreshes it.
+ * A closed palette reads none of them. The sessions are too many to read
+ * whole: the daemons search them (`./palette-sessions`).
  *
  * With an empty query only what is stuck and the actions are listed. Every
  * goal, task and session of a busy orchestration is a long list to answer a
@@ -67,7 +67,6 @@ import { goalQueryOptions, goalsQueryOptions } from "@/features/goals/queries"
 import type { NewKind } from "@/features/new/choices"
 import { useOpenNew } from "@/features/new/open-new-context"
 import { repositoriesQueryOptions } from "@/features/repositories/queries"
-import { sessionsQueryOptions } from "@/features/sessions/queries"
 import { type ConsoleSubject, useWebConsole } from "@/features/sessions/web-console"
 import { skillsQueryOptions } from "@/features/skills/queries"
 import { useEveryTaskPage, useTaskLists } from "@/features/tasks/queries"
@@ -95,8 +94,10 @@ import {
   buildPaletteEntries,
   type PaletteEntries,
   type PaletteEntry,
+  type PaletteSource,
   paletteTargetTo,
 } from "./entries"
+import { usePaletteSessions } from "./palette-sessions"
 import { bestScore, preferLiteralMatches } from "./score"
 
 /** cmdk's subsequence scoring, with the rows the query names pulled on top. */
@@ -129,7 +130,7 @@ export function CommandPalette({
   const { resolvedTheme, setTheme } = useTheme()
   const { status, retry } = useConnection()
 
-  const { entries, tasks } = usePaletteEntries(open)
+  const { source, tasks } = usePaletteSources(open)
   const follow = useFollowAttention()
   const panelHost = hostOf(search)
   // What the screen underneath is showing, which is what the actions below act
@@ -148,7 +149,8 @@ export function CommandPalette({
       ? { kind: "task", id: taskId }
       : { kind: "goal", id: goalId }
   const consoleTo = subject.id
-  const webConsole = useWebConsole(subject, panelHost)
+  // A closed palette reads no session, so it asks for no console.
+  const webConsole = useWebConsole(open ? subject : { kind: "goal", id: null }, panelHost)
   const openNew = useOpenNew()
   /** The kind `N` opens the New dialog on, whose row shows the chord. */
   const lastKind = useSettingsStore((state) => state.lastNewKind)
@@ -194,8 +196,6 @@ export function CommandPalette({
         <Command loop filter={PALETTE_FILTER}>
           <CommandInput autoFocus placeholder="Search goals, tasks, sessions, skills, workflows…" />
           <CommandList>
-            <CommandEmpty>{tasks.isComplete ? "No matches." : "Searching…"}</CommandEmpty>
-
             <PaletteAttention onPick={go} />
 
             <CommandGroup heading="Actions">
@@ -335,7 +335,7 @@ export function CommandPalette({
               })}
             </CommandGroup>
 
-            <PaletteEntities entries={entries} tasks={tasks} onPick={go} />
+            <PaletteEntities source={source} tasks={tasks} onPick={go} />
           </CommandList>
           <PaletteHints />
         </Command>
@@ -469,22 +469,26 @@ const GROUPS = [
  * focus and its cursor, and the palette's own layout is not rebuilt under
  * cmdk's ordering.
  *
+ * It reads the sessions for the same reason: their search follows the text.
+ *
  * The groups are then ordered by their best match, because cmdk only sorts the
  * rows within a group: without this, one strong match would sit under a group
  * of weak ones, and the row Enter takes would be the wrong one.
  */
 function PaletteEntities({
-  entries,
+  source,
   tasks,
   onPick,
 }: {
-  entries: PaletteEntries
+  source: Omit<PaletteSource, "sessions">
   tasks: ReturnType<typeof useTaskLists>
   onPick: (entry: PaletteEntry) => void
 }) {
   const query = useCommandState((state) => state.search).trim()
   // A search is over every task, so it reads the pages that are not loaded.
   useEveryTaskPage(tasks, query !== "")
+  const { sessions, isSearching } = usePaletteSessions(query)
+  const entries = useMemo(() => buildPaletteEntries({ ...source, sessions }), [source, sessions])
 
   // Stable sort: groups that match equally well keep the order declared above.
   const ordered = useMemo(
@@ -500,6 +504,7 @@ function PaletteEntities({
   if (!query) return null
   return (
     <>
+      <CommandEmpty>{tasks.isComplete && !isSearching ? "No matches." : "Searching…"}</CommandEmpty>
       {ordered.map((group) => (
         <EntryGroup
           key={group.key}
@@ -594,39 +599,36 @@ function useOpenGoal(open: boolean, goalId: string | null, host: Host): HostRow<
 }
 
 /**
- * The four lists, read through the same query options their own screens use so
- * the palette shares their cache entries rather than making four of its own.
+ * The lists but for the sessions, read through the same query options their
+ * own screens use so the palette shares their cache entries.
  */
-function usePaletteEntries(open: boolean): {
-  entries: PaletteEntries
+function usePaletteSources(open: boolean): {
+  source: Omit<PaletteSource, "sessions">
   tasks: ReturnType<typeof useTaskLists>
 } {
-  // The goals, tasks and sessions of every reachable host, whatever the
-  // host picker selected, read only while the palette is open. The skills, workflows and
+  // The goals and tasks of every reachable host, whatever the host picker
+  // selected, read only while the palette is open. The skills, workflows and
   // repositories are `local`'s.
   const reachable = useReachableHosts()
   const hosts = open ? reachable : NO_HOSTS
   const goals = useHostLists(hosts, (host) => goalsQueryOptions(host))
   const tasks = useTaskLists(hosts)
-  const sessions = useHostLists(hosts, (host) => sessionsQueryOptions(host))
   const daemonIds = useDaemonIdentities(open)
   const visibleTasks = withoutWorkerCopies(tasks.rows, daemonIds)
   const skills = useQuery({ ...skillsQueryOptions(), enabled: open })
   const workflows = useQuery({ ...workflowsQueryOptions("local"), enabled: open })
   const repositories = useQuery({ ...repositoriesQueryOptions("local"), enabled: open })
 
-  const entries = useMemo(
-    () =>
-      buildPaletteEntries({
-        goals: goals.rows,
-        tasks: visibleTasks,
-        sessions: sessions.rows,
-        skills: skills.data,
-        workflows: workflows.data,
-        repositories: repositories.data,
-      }),
-    [goals.rows, visibleTasks, sessions.rows, skills.data, repositories.data, workflows.data],
+  const source = useMemo(
+    () => ({
+      goals: goals.rows,
+      tasks: visibleTasks,
+      skills: skills.data,
+      workflows: workflows.data,
+      repositories: repositories.data,
+    }),
+    [goals.rows, visibleTasks, skills.data, repositories.data, workflows.data],
   )
 
-  return { entries, tasks }
+  return { source, tasks }
 }

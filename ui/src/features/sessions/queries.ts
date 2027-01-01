@@ -129,8 +129,8 @@ async function everyAriadneSession(
 
 const everySession = () => true
 
-/** How many sessions the screen reads at a time. */
-const SCREEN_PAGE = 50
+/** How many sessions the screen and the palette read at a time. */
+export const SESSION_PAGE = 50
 
 /**
  * How many pages in a row the screen reads on its own when they add no row. The
@@ -150,7 +150,7 @@ const EPOCH = "1970-01-01T00:00:00Z"
  * first page. The default reads each page again that the reader ever got to.
  * The rows on screen stay until that page is there.
  */
-function sessionPagesQueryOptions(host: Host, filters: SessionPageFilters) {
+export function sessionPagesQueryOptions(host: Host, filters: SessionPageFilters) {
   const { live, since, until, ...query } = filters
   const options = infiniteQueryOptions({
     queryKey: qk.sessions.pages(host, filters),
@@ -165,7 +165,7 @@ function sessionPagesQueryOptions(host: Host, filters: SessionPageFilters) {
               all: live ? undefined : true,
               since: since ?? (live && !until ? EPOCH : undefined),
               until,
-              limit: SCREEN_PAGE,
+              limit: SESSION_PAGE,
               cursor: pageParam ?? undefined,
             },
           },

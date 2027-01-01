@@ -490,8 +490,7 @@ pages of one infinite query.
 
 A sessions list has two forms. `qk.sessions.list` (`sessionsQueryOptions`) holds
 all rows of its request as one array. The board and goal panel use
-`attention=true` for their badges. The palette and session panels also use
-this form.
+`attention=true` for their badges. The session panels also use this form.
 `qk.sessions.pages` holds pages of 50, and each filter of its key
 (`SessionPageFilters`) goes to `GET /v1/sessions`. Read it with `useSessionPages`
 (`features/sessions/queries.ts`), which merges the hosts in one order and gives
@@ -1041,8 +1040,9 @@ inside the task panel reads it with `usePanelHost()`; the session detail view,
 console and actions take a `host` prop. A console opens its stream at
 `hostBaseUrl(host)` and posts input, cancel and answers with `api(host)`. The
 sessions screen reads the picked hosts with `useSessionPages`, or the host of its
-goal or task chip alone. The palette reads its sessions with `useHostLists`, and
-both read tasks with `useTaskLists`; the palette's skills, workflows and repositories stay `local`.
+goal or task chip alone. The palette reads its sessions with
+`usePaletteSessions`, and both read tasks with `useTaskLists`; the palette's
+skills, workflows and repositories stay `local`.
 
 A **hash router** is used on purpose: in a packaged build the frontend is served
 straight off Tauri's asset protocol with no history fallback, so a reload on a
@@ -1083,11 +1083,13 @@ ask, so a prompt opens the console it is waiting in and anything else opens
 wherever it is otherwise read — and then the actions, including the ones that only
 exist for what the screen underneath has open: a new task in the goal whose
 panel is up, beside New session, New task and New goal, `ariadne attach <id>` for the task or session that is. It searches
-the goal, task, session and skill lists that are **already in the query
+the goal, task and skill lists that are **already in the query
 cache** — the same keys their own screens read, fetched only while it is open,
-and every page of the task lists once a search is typed —
-and its rows navigate through `src/routes/paths.ts`, so a task opens on
-whatever screen it was opened over, replacing a goal already open there. Two
+and every page of the task lists once a search is typed. It never reads every
+session: `palette-sessions.ts` reads one page of the newest from each host and,
+after a pause in the typing, one page that the daemon matches by title
+(`desktop-app`, "Session search of the command palette"). Its rows
+navigate through `src/routes/paths.ts`, so a task opens on whatever screen it was opened over, replacing a goal already open there. Two
 notes on the matching, both in `score.ts`:
 
 - ulids live in an entry's `keywords`, matched literally, never fuzzily: 26
