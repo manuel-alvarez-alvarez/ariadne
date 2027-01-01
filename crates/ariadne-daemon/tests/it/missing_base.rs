@@ -169,10 +169,11 @@ async fn a_base_that_only_the_remote_has_becomes_a_local_branch() {
 #[tokio::test]
 async fn a_new_base_is_on_the_forge_remote_when_the_create_answers() {
     let (h, repo, path, remote) = toy_with_remote(true).await;
-    // A branch whose name only ends like the base is another branch.
+    // `git ls-remote` also lists a branch whose ref only ends like that of
+    // the base: it is another branch.
     sh(
         &path,
-        &format!("git push -q origin next:refs/heads/team/{BASE}"),
+        &format!("git push -q origin next:refs/heads/team/refs/heads/{BASE}"),
     );
     create(&h, task_create(&repo, BASE)).await;
     assert_eq!(tip(&path, BASE), tip(&path, "main"));
