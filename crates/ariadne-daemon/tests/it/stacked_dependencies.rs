@@ -8,16 +8,19 @@
 use crate::common;
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use ariadne_api::stream::DomainEvent;
 use ariadne_api::tasks::TaskDto;
 use ariadne_core::{Actor, TaskStatus};
+use ariadne_daemon::acp::AcpRuntime;
+use ariadne_daemon::launcher::Launcher;
 use ariadne_daemon::scheduler::{self, SchedEvent};
 use ariadne_store::{
-    AgentSession, Goal, NewGoal, NewTask, NewTaskAgent, RepositoryUpdate, SessionFilter, Task,
+    AgentSession, Goal, NewGoal, NewTask, NewTaskAgent, RepositoryUpdate, SessionFilter, Store,
+    Task,
 };
 use serde_json::json;
-use tokio::sync::mpsc::UnboundedSender;
 
 use common::{Harness, TIMEOUT, as_session, eventually, harness, next_event, sh, test_pin};
 
@@ -476,23 +479,67 @@ async fn a_base_that_conflicts_goes_to_the_agent_of_the_request_column() {
     assert_ne!(h.status(&last.id).await, TaskStatus::Failed);
 }
 
-/// Stop the agents of the dependent as a stop of the daemon does, and start a
-/// scheduler that remembers nothing of the one before.
-async fn restart_daemon(s: &Stack) -> UnboundedSender<SchedEvent> {
-    let h = &s.h;
-    for session in h.sessions_of(&s.dependent.id).await {
-        h.launcher.acp.kill_and_wait(&session.id).await;
+/// A daemon of its own over the store and the repository of a [`Stack`]: its
+/// scheduler, its timers and its agents all run on one runtime.
+struct Daemon(Option<tokio::runtime::Runtime>);
+
+impl Daemon {
+    /// Start one on the dependent. Nothing of an earlier one is left in it.
+    async fn start(s: &Stack) -> Self {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .unwrap();
+        let db = s.h.dir.path().join("test.db");
+        let cfg = s.h.launcher.cfg.clone();
+        let registry = s.h.launcher.registry.clone();
+        let (timeouts, task) = (s.h.timeouts, s.dependent.id.clone());
+        runtime
+            .spawn(async move {
+                let store = Store::open_prepared(&db).await.unwrap();
+                let bus = ariadne_daemon::bus::start(store.clone());
+                let acp = AcpRuntime::new(store.clone())
+                    .with_events(bus.clone())
+                    .with_places(
+                        cfg.root.clone(),
+                        env!("CARGO_BIN_EXE_ariadned").into(),
+                        Some("none".into()),
+                    );
+                let launcher = Arc::new(Launcher {
+                    forge_poll: Default::default(),
+                    cfg,
+                    store: store.clone(),
+                    git: ariadne_daemon::gitwt::GitManager,
+                    acp,
+                    registry,
+                    branches: ariadne_daemon::branch::BranchWatchers::new(bus),
+                    live: Default::default(),
+                    placements: Default::default(),
+                });
+                scheduler::start(store, launcher, false, timeouts)
+                    .send(SchedEvent::TaskChanged(task))
+                    .unwrap();
+            })
+            .await
+            .unwrap();
+        Self(Some(runtime))
     }
-    let sched = scheduler::start(h.store.clone(), h.launcher.clone(), false, h.timeouts);
-    sched
-        .send(SchedEvent::TaskChanged(s.dependent.id.clone()))
-        .unwrap();
-    sched
+}
+
+/// Stop the daemon where it stands, as a kill does, and wait until its tasks
+/// and its agents are gone. A runtime blocks as it ends, which only a thread
+/// of its own may do.
+impl Drop for Daemon {
+    fn drop(&mut self) {
+        let runtime = self.0.take().unwrap();
+        let _ = std::thread::spawn(move || runtime.shutdown_timeout(TIMEOUT)).join();
+    }
 }
 
 /// A dependent at work on its first column with a conflict, on a harness whose
-/// scheduler the test starts itself.
-async fn started_in_conflict() -> (Stack, UnboundedSender<SchedEvent>) {
+/// daemon the test starts and stops itself.
+async fn started_in_conflict() -> (Stack, Daemon) {
     let s = stack_in(
         harness().await,
         "develop-review-pr",
@@ -506,7 +553,7 @@ async fn started_in_conflict() -> (Stack, UnboundedSender<SchedEvent>) {
     sh(&s.path, "git checkout -q main");
     commit(&s.path, "engine", "main");
     s.h.advance_to(upstream, "pr").await;
-    let sched = restart_daemon(&s).await;
+    let daemon = Daemon::start(&s).await;
     let prompt = conflict_prompt(&s.h, &s.dependent, 1).await;
     assert!(
         names_conflict(
@@ -517,17 +564,18 @@ async fn started_in_conflict() -> (Stack, UnboundedSender<SchedEvent>) {
         ),
         "{prompt}"
     );
-    (s, sched)
+    (s, daemon)
 }
 
 /// A restart of the daemon gives an agent at work the conflict again, until
 /// the branch holds the merge.
 #[tokio::test]
 async fn a_restart_gives_the_agent_an_open_conflict_again() {
-    let (s, _first) = started_in_conflict().await;
+    let (s, first) = started_in_conflict().await;
     let h = &s.h;
     let upstream = &s.upstreams[0].branch;
-    let _second = restart_daemon(&s).await;
+    drop(first);
+    let second = Daemon::start(&s).await;
     let prompt = conflict_prompt(h, &s.dependent, 2).await;
     assert!(
         names_conflict(&prompt, upstream, &tip(&s, upstream), "engine"),
@@ -542,10 +590,18 @@ async fn a_restart_gives_the_agent_an_open_conflict_again() {
              echo both > engine && git add engine && git commit -qm 'chore: merge'"
         ),
     );
-    let before = h.prompts_to(&develop).len();
-    let _third = restart_daemon(&s).await;
+    drop(second);
+    let prompts = async || {
+        let mut prompts = 0;
+        for session in h.sessions_of(&s.dependent.id).await {
+            prompts += h.prompts_to(&session).len();
+        }
+        prompts
+    };
+    let before = prompts().await;
+    let _third = Daemon::start(&s).await;
     eventually(TIMEOUT, "the agent to be told to go on", async || {
-        h.prompts_to(&develop).len() > before
+        prompts().await > before
     })
     .await;
     assert_eq!(conflict_prompts(h, &s.dependent).await.len(), 2);
@@ -556,7 +612,8 @@ async fn a_restart_gives_the_agent_an_open_conflict_again() {
 /// briefing names the commit to merge.
 #[tokio::test]
 async fn a_restart_before_the_briefing_keeps_the_conflict() {
-    let (s, _first) = started_in_conflict().await;
+    let (s, first) = started_in_conflict().await;
+    drop(first);
     let h = &s.h;
     let upstream = &s.upstreams[0];
     let commit = tip(&s, &upstream.branch);
@@ -567,9 +624,6 @@ async fn a_restart_before_the_briefing_keeps_the_conflict() {
         .unwrap()
         .pop()
         .unwrap();
-    for session in h.sessions_of(&s.dependent.id).await {
-        h.launcher.acp.kill_and_wait(&session.id).await;
-    }
     h.store
         .release_step_briefing(&entry.id, None)
         .await
@@ -589,8 +643,12 @@ async fn a_restart_before_the_briefing_keeps_the_conflict() {
         &format!("git update-ref -d refs/heads/{}", upstream.branch),
     );
 
-    let _second = restart_daemon(&s).await;
+    let _second = Daemon::start(&s).await;
     let prompt = conflict_prompt(h, &s.dependent, 2).await;
+    assert!(
+        prompt.contains("Previous:") && !prompt.contains("Not a new request"),
+        "the prompt is not the briefing of the column: {prompt}"
+    );
     assert!(
         names_conflict(&prompt, &upstream.branch, &commit, "engine"),
         "{prompt}"
