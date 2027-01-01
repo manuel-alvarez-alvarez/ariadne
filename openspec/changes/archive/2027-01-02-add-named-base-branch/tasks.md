@@ -80,7 +80,7 @@ the item says that the test exists. Run the Rust tests with
 - [x] 6.3 Explain a named base on another host and the upgrade of an older worker in `docs/hosts.md`; verify that `grep -n "named base" docs/hosts.md` finds it
 - [x] 6.4 Give the named base in each page that tells the user to register a checkout again for another base, such as `docs/forge.md`; verify with `grep -rn "base branch" docs` and a read of each match
 - [x] 6.5 Resolve each relative link of the changed pages; verify that the target of each one exists, as `docs/AGENTS.md` asks
-- [ ] 6.6 Add the named base to the `## Purpose` of `goal-and-task-lifecycle` and of `repositories-branches-and-worktrees`, by hand and in the commit of the archive; verify with `scripts/openspec.sh validate --all --strict`
+- [x] 6.6 Add the named base to the `## Purpose` of `goal-and-task-lifecycle` and of `repositories-branches-and-worktrees`, by hand and in the commit of the archive; verify with `scripts/openspec.sh validate --all --strict`
 
 Workflow follow-up, when each item above is `- [x]`:
 
