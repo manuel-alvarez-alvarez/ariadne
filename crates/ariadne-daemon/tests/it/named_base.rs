@@ -5,6 +5,9 @@
 
 use std::path::{Path, PathBuf};
 
+use ariadne_api::goals::GoalDto;
+use ariadne_api::repositories::RepositoryDto;
+use ariadne_api::tasks::{LOCAL_HOST, TaskDto};
 use ariadne_core::TaskStatus;
 use ariadne_store::{AgentSession, NewWorkflow, Repository, RepositoryUpdate, Task};
 use axum::body::Body;
@@ -13,11 +16,11 @@ use serde_json::{Value, json};
 
 use crate::agent_starts::full_pass;
 use crate::common::{
-    Harness, TIMEOUT, as_session, eventually, get, harness, patch_json, post_json, put_json, sh,
-    test_pin, with_forge_enabled,
+    Harness, TIMEOUT, as_session, eventually, eventually_some, get, harness, patch_json, post_json,
+    put_json, sh, test_pin, with_forge_enabled,
 };
 use crate::ended_tasks::{branch_exists, ended_task, idle_daemon};
-use crate::far_tasks::{forge_repository, pair};
+use crate::far_tasks::{self, Pair, forge_repository, pair, pair_on};
 
 /// The body of a goal create in `repo`, with `base` where it is no `Null`.
 fn goal_body(repo: &Repository, base: Value) -> Value {
@@ -238,6 +241,161 @@ async fn a_named_base_on_another_host_is_refused() {
         .local
         .json(post_json("/v1/tasks", body), StatusCode::CREATED)
         .await;
+}
+
+/// `p` with one repository on both hosts, and an active goal on its `next`.
+/// The models of the far host are on `local` too where `shared`.
+async fn on_next(p: &Pair, shared: bool) -> (RepositoryDto, GoalDto) {
+    if shared {
+        p.local.state.agent_registry.seed_default_stub().await;
+    }
+    let repo = forge_repository(&p.local, "source", "owner/solo").await;
+    forge_repository(&p.far, "worker", "owner/solo").await;
+    let create = json!({"title": "Ship it", "repository_id": repo.id,
+                        "model": test_pin().model, "base_branch": "next"});
+    let goal: GoalDto = p
+        .local
+        .json(post_json("/v1/goals", create), StatusCode::CREATED)
+        .await;
+    p.local.takes_tasks(&goal.id).await;
+    (repo, goal)
+}
+
+/// The creates of a task of `goal` and of one without a goal, both on `next`
+/// and on the model of the pair. `host` is the host they name, if any.
+fn creates_on_next(
+    p: &Pair,
+    repo: &RepositoryDto,
+    goal: &GoalDto,
+    host: Option<&str>,
+) -> [Request<Body>; 2] {
+    let mut of_goal = far_tasks::task_body(goal, "Of a goal", &p.model, json!({}));
+    let mut alone = json!({"title": "Alone", "repo_id": repo.id, "base_branch": "next",
+                           "agents": [{"model": p.model}]});
+    if let Some(host) = host {
+        of_goal["host"] = json!(host);
+        alone["host"] = json!(host);
+    }
+    [
+        post_json(&format!("/v1/goals/{}/tasks", goal.id), of_goal),
+        post_json("/v1/tasks", alone),
+    ]
+}
+
+async fn refused_for_far(h: &Harness, request: Request<Body>) {
+    let message = h.error(request, StatusCode::CONFLICT).await.error.message;
+    assert!(
+        message.contains("host far does not support a named base branch")
+            && message.contains("next"),
+        "{message}"
+    );
+}
+
+async fn the_far_host_has_no_task(p: &Pair) {
+    let tasks = p.far.store.list_tasks(Default::default()).await.unwrap();
+    assert!(tasks.is_empty());
+}
+
+/// A task has the base of its goal, so a create of it on another host is
+/// refused as one of a task without a goal.
+#[tokio::test]
+async fn a_goal_task_with_a_named_base_on_another_host_is_refused() {
+    let p = pair().await;
+    let (repo, goal) = on_next(&p, true).await;
+    let [of_goal, _] = creates_on_next(&p, &repo, &goal, Some("far"));
+    refused_for_far(&p.local, of_goal).await;
+    nothing_but_the_goal(&p.local).await;
+    the_far_host_has_no_task(&p).await;
+}
+
+async fn nothing_but_the_goal(h: &Harness) {
+    let tasks = h.store.list_tasks(Default::default()).await.unwrap();
+    assert!(tasks.is_empty());
+}
+
+/// A move that names the other host is refused, and so is one that names none
+/// where that host is the only other one. The task keeps its host and base.
+#[tokio::test]
+async fn a_move_of_a_named_base_to_another_host_is_refused() {
+    let p = pair().await;
+    let (repo, goal) = on_next(&p, true).await;
+    for create in creates_on_next(&p, &repo, &goal, Some(LOCAL_HOST)) {
+        let task: TaskDto = p.local.json(create, StatusCode::CREATED).await;
+        for body in [json!({"host": "far"}), json!({})] {
+            let uri = format!("/v1/tasks/{}/move", task.id);
+            refused_for_far(&p.local, post_json(&uri, body)).await;
+        }
+        let kept: TaskDto = p.local.get(&format!("/v1/tasks/{}", task.id)).await;
+        assert_eq!(
+            (kept.host.as_str(), kept.base_branch.as_str()),
+            (LOCAL_HOST, "next")
+        );
+    }
+    the_far_host_has_no_task(&p).await;
+}
+
+/// `far` is the first host by name, so it gets a task with no named base.
+#[tokio::test]
+async fn a_task_with_a_named_base_and_no_host_is_placed_on_local() {
+    let p = pair_on(true).await;
+    let (repo, goal) = on_next(&p, true).await;
+    for create in creates_on_next(&p, &repo, &goal, None) {
+        let task: TaskDto = p.local.json(create, StatusCode::CREATED).await;
+        let uri = format!("/v1/tasks/{}", task.id);
+        let placed = eventually_some(TIMEOUT, "the task has its host", async || {
+            let now: TaskDto = p.local.get(&uri).await;
+            (!now.host_pending).then_some(now)
+        })
+        .await;
+        assert_eq!(
+            (placed.host.as_str(), placed.base_branch.as_str()),
+            (LOCAL_HOST, "next")
+        );
+    }
+    the_far_host_has_no_task(&p).await;
+}
+
+/// No host can run the task, so the create says why and no task waits forever.
+#[tokio::test]
+async fn a_named_base_on_a_model_that_only_another_host_has_is_refused() {
+    let p = pair().await;
+    let (repo, goal) = on_next(&p, false).await;
+    for create in creates_on_next(&p, &repo, &goal, None) {
+        refused_for_far(&p.local, create).await;
+    }
+    nothing_but_the_goal(&p.local).await;
+}
+
+/// The edit of a task that waits for its host is checked as its create is.
+#[tokio::test]
+async fn an_edit_of_a_named_base_task_to_a_model_of_another_host_is_refused() {
+    let p = pair().await;
+    let (repo, goal) = on_next(&p, true).await;
+    for create in creates_on_next(&p, &repo, &goal, None) {
+        p.local
+            .store
+            .set_model_enabled(&p.model, true)
+            .await
+            .unwrap();
+        let task: Value = p.local.json(create, StatusCode::CREATED).await;
+        assert_eq!(task["host_pending"], true);
+        p.local
+            .store
+            .set_model_enabled(&p.model, false)
+            .await
+            .unwrap();
+        let uri = format!("/v1/tasks/{}", task["id"].as_str().unwrap());
+        let agents: Vec<Value> = task["agents"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|agent| match task["goal_id"].is_null() {
+                true => json!({"model": p.model}),
+                false => json!({"step": agent["step"], "model": p.model}),
+            })
+            .collect();
+        refused_for_far(&p.local, patch_json(&uri, json!({"agents": agents}))).await;
+    }
 }
 
 #[tokio::test]
