@@ -126,6 +126,10 @@ pub(crate) enum GoalCommand {
         /// Default: the repository's default workflow
         #[arg(long, add = clap_complete::engine::ArgValueCandidates::new(crate::complete::workflow_names))]
         workflow: Option<String>,
+        /// The branch every task of the goal starts from and lands on. Fixed
+        /// once the goal is created. Default: the repository's base branch
+        #[arg(long, value_name = "BRANCH")]
+        base: Option<String>,
     },
     /// List goals: the live ones, newest first (--all includes finished)
     Ls {
@@ -200,6 +204,7 @@ pub(crate) async fn run(client: &Client, cmd: GoalCommand, format: Format) -> Re
             model,
             effort,
             workflow,
+            base,
         } => {
             let (issue, issue_repository) = match from_issue.as_deref() {
                 Some(url) => {
@@ -230,7 +235,7 @@ pub(crate) async fn run(client: &Client, cmd: GoalCommand, format: Format) -> Re
                         title,
                         description,
                         repository_id,
-                        base_branch: None,
+                        base_branch: base,
                         issue_url: issue.map(|issue| issue.url),
                         model,
                         effort,
@@ -462,7 +467,7 @@ pub(crate) async fn list(client: &Client, statuses: &[GoalStatus], all: bool) ->
                 )),
                 age(&g.created_at, now),
                 spend_cell(&g.usage.total),
-                g.repository.path.clone(),
+                goal_repo_label(g),
             ]
         },
         // An empty list under a filter is not an empty system, and telling the
@@ -606,10 +611,16 @@ fn pin_label(model: &str, effort: Option<&str>) -> String {
     }
 }
 
-/// One repository of the goal, as `goal inspect` names it: the path, the base
-/// branch its tasks branch off, and the id `task create --repo` takes.
-pub(super) fn goal_repo_label(repo: &RepositoryDto) -> String {
-    format!("{} [{}] ({})", repo.path, repo.base_branch, repo.id)
+/// The repository of the goal, as the goal views name it: the path, the base
+/// in effect, and the id `task create --repo` takes. A daemon of an older
+/// release sends no base in effect, and its goals use the repository's.
+pub(super) fn goal_repo_label(g: &GoalDto) -> String {
+    let repo = &g.repository;
+    let base = match g.base_branch.as_str() {
+        "" => &repo.base_branch,
+        base => base,
+    };
+    format!("{} [{base}] ({})", repo.path, repo.id)
 }
 
 /// A goal's workflow columns, one line each, in column order: the id and the
@@ -744,7 +755,7 @@ impl InspectField {
             Self::Workflow => g.workflow.clone().into(),
             Self::Columns => workflow_columns(&g.steps, indent).into(),
             Self::Orchestrator => pin_label(&g.model, g.effort.as_deref()).into(),
-            Self::Repository => goal_repo_label(&g.repository).into(),
+            Self::Repository => goal_repo_label(g).into(),
             Self::Tokens => usage_lines(g).into(),
             Self::Created => Kv::meta(moment(&g.created_at)),
             Self::Description => format!("\n---\n{}", g.description).into(),
@@ -852,6 +863,7 @@ mod tests {
                 model: "stub:test-model".into(),
                 effort: None,
                 workflow: None,
+                base: Some("feature/search".into()),
             },
             Format::Json,
         )
@@ -866,6 +878,134 @@ mod tests {
             Some("https://github.com/acme/widgets/issues/12")
         );
         assert_eq!(body.repository_id, "repo-1");
+        assert_eq!(body.base_branch.as_deref(), Some("feature/search"));
+    }
+
+    /// A daemon that keeps each body of `POST /v1/goals`, and answers it with
+    /// `answer`.
+    async fn goals_daemon(
+        status: http::StatusCode,
+        answer: serde_json::Value,
+    ) -> (
+        Client,
+        std::sync::Arc<std::sync::Mutex<Vec<serde_json::Value>>>,
+        tokio::task::JoinHandle<()>,
+    ) {
+        use axum::{Json, Router, routing::post};
+
+        let seen: std::sync::Arc<std::sync::Mutex<Vec<serde_json::Value>>> = Default::default();
+        let saved = seen.clone();
+        let app = Router::new()
+            .route(
+                "/v1/repositories",
+                axum::routing::get(|| async {
+                    Json(vec![repository("repo-1", "/work/widgets", "main")])
+                }),
+            )
+            .route(
+                "/v1/goals",
+                post(move |Json(body): Json<serde_json::Value>| {
+                    saved.lock().unwrap().push(body);
+                    async move { (status, Json(answer)) }
+                }),
+            );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        (Client::tcp(format!("http://{address}")), seen, server)
+    }
+
+    fn create(base: Option<&str>) -> GoalCommand {
+        GoalCommand::Create {
+            title: Some("Search".into()),
+            description: None,
+            from_issue: None,
+            repo: Some("repo-1".into()),
+            model: "stub:test-model".into(),
+            effort: None,
+            workflow: None,
+            base: base.map(Into::into),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_goal_create_sends_its_base() {
+        let answer = serde_json::to_value(goal("goal-1", "Search")).unwrap();
+        let (client, seen, server) = goals_daemon(http::StatusCode::OK, answer).await;
+        for base in [Some("feature/search"), None] {
+            run(&client, create(base), Format::Json).await.unwrap();
+        }
+        server.abort();
+        let seen = seen.lock().unwrap();
+        assert_eq!(seen[0]["base_branch"], "feature/search");
+        assert!(seen[1].get("base_branch").is_none(), "{}", seen[1]);
+    }
+
+    #[tokio::test]
+    async fn a_refused_base_prints_the_message_of_the_daemon() {
+        let answer = serde_json::json!({"error": {
+            "code": "bad_request",
+            "message": "\"main~1\" is not a branch name",
+        }});
+        let (client, _, server) = goals_daemon(http::StatusCode::BAD_REQUEST, answer).await;
+        let err = run(&client, create(Some("main~1")), Format::Json)
+            .await
+            .unwrap_err();
+        server.abort();
+        let line = crate::error::human_line(&err);
+        assert!(line.contains("\"main~1\" is not a branch name"), "{line}");
+    }
+
+    /// The `repo` cell of `goal ls` and the `repository` line of
+    /// `goal inspect`.
+    async fn repo_views(g: GoalDto) -> (String, String) {
+        use axum::{Json, Router, routing::get};
+
+        let goals = vec![g.clone()];
+        let app = Router::new()
+            .route("/v1/goals", get(move || async move { Json(goals) }))
+            .route(
+                "/v1/tasks",
+                get(|| async { Json(serde_json::json!({"tasks": [], "next_cursor": null})) }),
+            );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let listing = list(&Client::tcp(format!("http://{address}")), &[], true).await;
+        server.abort();
+        let listing = listing.unwrap();
+        let (columns, rows) = listing.table();
+        let at = columns.iter().position(|c| c.header == "repo").unwrap();
+        let block = kv_block(&inspect_pairs(&g, &[]), &View::default());
+        let line = block
+            .lines()
+            .find_map(|line| line.strip_prefix("repository "))
+            .unwrap();
+        (rows[0][at].clone(), line.trim().to_string())
+    }
+
+    #[tokio::test]
+    async fn the_goal_views_name_the_base_in_effect() {
+        let (cell, line) = repo_views(GoalDto {
+            repository: repository("01REPO", "/work/widgets", "main"),
+            base_branch: "feature/search".into(),
+            ..goal("01GOAL", "Search")
+        })
+        .await;
+        assert_eq!(cell, "/work/widgets [feature/search] (01REPO)");
+        assert_eq!(line, "/work/widgets [feature/search] (01REPO)");
+    }
+
+    #[tokio::test]
+    async fn a_goal_of_an_older_daemon_shows_the_repository_base() {
+        let (cell, line) = repo_views(GoalDto {
+            repository: repository("01REPO", "/work/widgets", "main"),
+            base_branch: String::new(),
+            ..goal("01GOAL", "Search")
+        })
+        .await;
+        assert_eq!(cell, "/work/widgets [main] (01REPO)");
+        assert_eq!(line, "/work/widgets [main] (01REPO)");
     }
 
     fn repos() -> Vec<RepositoryDto> {

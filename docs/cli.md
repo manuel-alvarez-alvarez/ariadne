@@ -1119,16 +1119,34 @@ repository when you omit `--repo`. You can omit `--title` and give a description
 daemon uses its first line with text, and the orchestrator can give the goal a
 more specific title as it starts. A task in a goal still needs `--title`.
 
+`goal create --base BRANCH` names the branch that every task of the goal starts
+from and lands on. Without it, the goal uses the base branch of its repository.
+The named base is fixed at the create:
+
+```sh
+ariadne goal create --title "Add search" --repo ~/projects/api \
+    --model codex-acp:<model-id> --base feature/search
+```
+
+A task of a goal takes no `--base` of its own, and `task create <goal-id>`
+refuses the flag. `goal ls` and `goal inspect` show the repository with the base
+in effect. `task inspect` prints it as `base`, except for a review or babysit
+task. See [`goal-and-task-lifecycle`](../openspec/specs/goal-and-task-lifecycle/spec.md).
+
 A task needs no goal. Leave the goal out and give `--repo`, a repository id or
 registered path. `--workflow NAME` is optional; `--host NAME` names a ready
 host. Without it, the daemon [picks the host](hosts.md#how-the-daemon-places-a-task).
 `--host local` also leaves the choice to the daemon. `--depends-on` is refused,
 since no other task is there to wait for. With a workflow, `--agent` staffs each
-column as above. Without one, give exactly one `--agent` with no column:
+column as above. Without one, give exactly one `--agent` with no column.
+`--base BRANCH` names the branch that the task starts from and lands on, in
+place of the base branch of the repository:
 
 ```sh
 ariadne task create -d "Bump the lockfile for the next release" --repo ~/projects/api \
     --agent :coding=codex-acp:<model-id>@high --host build
+ariadne task create -d "Backport the fix" --repo ~/projects/api \
+    --agent :coding=codex-acp:<model-id> --base release/2.1
 ariadne task ls --no-goal
 ```
 
