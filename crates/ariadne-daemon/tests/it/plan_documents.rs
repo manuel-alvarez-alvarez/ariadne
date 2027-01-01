@@ -665,3 +665,32 @@ async fn a_task_with_no_host_needs_one_host_for_all_its_models() {
         .await;
     assert_eq!(problems(&document), [(6, refusal.error.message.as_str())]);
 }
+
+/// The tasks of a goal with a named base stay on `local`: a `Host:` line that
+/// names another host is a problem, and so is a model that only it has.
+#[tokio::test]
+async fn a_task_on_a_far_host_in_a_goal_with_a_named_base_is_a_problem() {
+    let p = pair().await;
+    let repo = forge_repository(&p.local, "mine", "acme/widgets").await;
+    forge_repository(&p.far, "theirs", "acme/widgets").await;
+    let create = json!({"title": "Ship it", "repository_id": repo.id,
+                        "model": test_pin().model, "base_branch": "next"});
+    let goal: GoalDto = p
+        .local
+        .json(post_json("/v1/goals", create), StatusCode::CREATED)
+        .await;
+    let text = PLAN
+        .replace("Effort: low\nSkills: coding\n", "")
+        .replace("stub:one", &p.model);
+    let on_far = text.replace("Host: local", "Host: far");
+    let no_host = text.replace("Host: local\n", "");
+    for (version, text, lines) in [(0, on_far, vec![7]), (1, no_host, vec![16, 18])] {
+        let document = saved(&p.local, save(&goal.id, version, &text)).await;
+        let found: Vec<usize> = document.problems.iter().map(|p| p.line).collect();
+        assert_eq!(found, lines, "{:?}", document.problems);
+        for problem in &document.problems {
+            let why = "host far does not support a named base branch";
+            assert!(problem.message.contains(why), "{}", problem.message);
+        }
+    }
+}

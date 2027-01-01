@@ -33,6 +33,7 @@ use super::AppState;
 use super::caller::{call_ctx, ensure_task_scope};
 use super::convert::task_dto_of;
 use super::error::{ApiError, ApiResult, Json};
+use super::placement::{Needs, check_named_base, place_task};
 use super::tasks::{check_host, far_client, far_error, resolve_agents};
 use crate::far::{CopyRevoke, revoke_copy, takes_moves};
 
@@ -91,6 +92,16 @@ async fn run(
     let assignments = assignments(&dto, reference.as_ref())?;
     let repo = state.store.get_repository(&task.repo_id).await?;
     let models: Vec<String> = assignments.iter().map(|a| a.model.clone()).collect();
+    let needs = Needs {
+        repo: &repo,
+        models: &models,
+        goal_less: goal.is_none(),
+        title_source: dto.title_source.as_deref(),
+        named_base: match &goal {
+            Some(goal) => goal.base_branch.as_deref(),
+            None => task.base_branch.as_deref(),
+        },
+    };
     // A task with no host yet is on none, so any host can take it.
     let from = (!dto.host_pending).then_some(dto.host.as_str());
     let to = match req.host.as_deref() {
@@ -102,12 +113,12 @@ async fn run(
         Some(LOCAL_HOST) => LOCAL_HOST.to_string(),
         Some(host) => {
             check_host(&state, host, &repo, &models, ctx.actor != Actor::User).await?;
+            check_named_base(host, needs.named_base)?;
             host.to_string()
         }
         None => {
             let worker = reference.as_ref().map(|r| r.worker_id.as_str());
-            let titled = dto.title_source.as_deref();
-            placed(&state, &repo, &models, goal.is_none(), titled, from, worker).await?
+            placed(&state, needs, from, worker).await?
         }
     };
     // A create that its worker has not acknowledged has no branch in the
@@ -420,21 +431,16 @@ fn assignments(
 /// `current`, the worker the task is on (hosts).
 async fn placed(
     state: &AppState,
-    repo: &Repository,
-    models: &[String],
-    goal_less: bool,
-    title_source: Option<&str>,
+    needs: Needs<'_>,
     from: Option<&str>,
     current: Option<&str>,
 ) -> ApiResult<String> {
     let mut exclude: Vec<String> = from.into_iter().map(str::to_string).collect();
     let mut reasons = Vec::new();
     loop {
-        let place =
-            super::placement::place_task(state, repo, models, goal_less, title_source, &exclude);
-        match place.await? {
+        match place_task(state, needs, &exclude).await? {
             Ok(host) if host == LOCAL_HOST => return Ok(host),
-            Ok(host) => match target(state, &host, goal_less, current).await {
+            Ok(host) => match target(state, &host, needs.goal_less, current).await {
                 Ok(_) => return Ok(host),
                 Err(error) => {
                     reasons.push(format!("{host}: {}", error.body.error.message));
