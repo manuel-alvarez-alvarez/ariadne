@@ -1465,7 +1465,7 @@
             "description": "no such repository or workflow"
           },
           "409": {
-            "description": "the checkout lacks the named base branch, or every goal linked to the same origin goal has ended"
+            "description": "the named base branch cannot be looked up, made or pushed, or every goal linked to the same origin goal has ended"
           },
           "422": {
             "description": "invalid request fields"
@@ -7149,7 +7149,7 @@
           "403": {},
           "404": {},
           "409": {
-            "description": "the checkout lacks the named base branch"
+            "description": "the named base branch cannot be looked up, made or pushed"
           }
         }
       }

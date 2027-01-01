@@ -1118,11 +1118,24 @@ pub(super) async fn list_transitions(
     responses((status = 201, body = TaskDto),
         (status = 400, description = "invalid request, such as a base that is no branch name"),
         (status = 403), (status = 404),
-        (status = 409, description = "the checkout lacks the named base branch")))]
+        (status = 409,
+            description = "the named base branch cannot be looked up, made or pushed")))]
 pub(super) async fn create_standalone(
     State(state): State<AppState>,
     headers: HeaderMap,
     Json(req): Json<ariadne_api::tasks::CreateStandaloneTaskRequest>,
+) -> ApiResult<(StatusCode, Json<TaskDto>)> {
+    // The create runs to its end in a task of its own: a caller that hangs up
+    // during a slow push cannot leave a base branch with no task.
+    tokio::spawn(run_create_standalone(state, headers, req))
+        .await
+        .map_err(|error| ariadne_store::StoreError::Invalid(error.to_string()))?
+}
+
+async fn run_create_standalone(
+    state: AppState,
+    headers: HeaderMap,
+    req: ariadne_api::tasks::CreateStandaloneTaskRequest,
 ) -> ApiResult<(StatusCode, Json<TaskDto>)> {
     let ctx = call_ctx(&state.store, &headers).await?;
     if ctx.actor != Actor::User {
@@ -1176,9 +1189,16 @@ pub(super) async fn create_standalone(
         }
         false => resolve_agents(&state, &req.agents, true).await?,
     };
+    let mut named_base = None;
     if let Some(base) = &req.base_branch {
         let repo = state.store.get_repository(&req.repo_id).await?;
-        super::repositories::check_base(&state, &repo, base).await?;
+        super::repositories::valid_base(&state, &repo, base).await?;
+        // The store refuses a bad workflow or skill, but only after the push.
+        state
+            .store
+            .check_standalone_staffing(req.workflow.as_deref(), &agents)
+            .await?;
+        named_base = Some(super::repositories::take_base(&state, &repo, base).await?);
     }
     let new = NewStandaloneTask {
         repo_id: req.repo_id,
@@ -1188,10 +1208,14 @@ pub(super) async fn create_standalone(
         agents,
         base_branch: req.base_branch,
     };
-    let task = match unplaced {
-        true => state.store.create_unplaced_standalone_task(new).await?,
-        false => state.store.create_standalone_task(new).await?,
+    let made = match unplaced {
+        true => state.store.create_unplaced_standalone_task(new).await,
+        false => state.store.create_standalone_task(new).await,
     };
+    if let (Err(_), Some(named_base)) = (&made, named_base) {
+        state.launcher.git.drop_base(named_base).await;
+    }
+    let task = made?;
     // The answer is the task as it was made: the wake can give it a host.
     let dto = task_dto_of(&state.store, task).await?;
     state.notify_scheduler(&dto.id);

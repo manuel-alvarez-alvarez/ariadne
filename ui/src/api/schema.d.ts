@@ -9836,7 +9836,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description the checkout lacks the named base branch, or every goal linked to the same origin goal has ended */
+            /** @description the named base branch cannot be looked up, made or pushed, or every goal linked to the same origin goal has ended */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -13938,7 +13938,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description the checkout lacks the named base branch */
+            /** @description the named base branch cannot be looked up, made or pushed */
             409: {
                 headers: {
                     [name: string]: unknown;

@@ -227,6 +227,30 @@ impl Store {
         Ok(())
     }
 
+    /// Refuse a skill that a task agent cannot load: one that is the daemon's
+    /// own, except on the agent that `reviews` a request, or one that the
+    /// catalog lacks.
+    pub(crate) async fn check_agent_skill_in_tx(
+        tx: &mut Transaction<'_, Sqlite>,
+        name: &str,
+        reviews: bool,
+    ) -> Result<()> {
+        if !reviews && let Some(why) = skill_seat_refusal(name) {
+            return Err(StoreError::Conflict(why));
+        }
+        // `skill_name` carries no foreign key (a terminal goal's agent may
+        // keep naming a skill already deleted), so a fresh staffing checks the
+        // catalog itself rather than letting the database enforce it.
+        let exists: Option<String> = sqlx::query_scalar("SELECT name FROM skills WHERE name = ?")
+            .bind(name)
+            .fetch_optional(&mut **tx)
+            .await?;
+        if exists.is_none() {
+            return Err(StoreError::Conflict(no_skill(name)));
+        }
+        Ok(())
+    }
+
     async fn write_agent_skills_in_tx(
         tx: &mut Transaction<'_, Sqlite>,
         agent_id: &str,
@@ -248,21 +272,7 @@ impl Store {
             // session (reviewing-a-request).
             let reviews = name == crate::defaults::PR_REVIEWER_SKILL
                 && operation.as_deref() == Some("review");
-            if !reviews && let Some(why) = skill_seat_refusal(name) {
-                return Err(StoreError::Conflict(why));
-            }
-            // `skill_name` carries no foreign key (a terminal goal's agent
-            // may keep naming a skill already deleted), so a fresh staffing
-            // checks the catalog itself rather than letting the database
-            // enforce it.
-            let exists: Option<String> =
-                sqlx::query_scalar("SELECT name FROM skills WHERE name = ?")
-                    .bind(name)
-                    .fetch_optional(&mut **tx)
-                    .await?;
-            if exists.is_none() {
-                return Err(StoreError::Conflict(no_skill(name)));
-            }
+            Self::check_agent_skill_in_tx(tx, name, reviews).await?;
             sqlx::query(
                 "INSERT INTO task_agent_skills (agent_id, skill_name, ordinal) VALUES (?, ?, ?)",
             )
