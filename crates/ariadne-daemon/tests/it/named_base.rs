@@ -203,18 +203,6 @@ async fn a_base_that_is_no_branch_name_is_refused() {
     nothing_was_made(&h).await;
 }
 
-#[tokio::test]
-async fn a_base_that_the_checkout_lacks_is_refused() {
-    let (h, repo, path) = toy().await;
-    for create in creates(&repo, "feature/search") {
-        let refused = h.error(create, StatusCode::CONFLICT).await;
-        let message = refused.error.message;
-        assert!(message.contains("feature/search"), "{message}");
-    }
-    nothing_was_made(&h).await;
-    assert!(!branch_exists(&path, "feature/search"));
-}
-
 /// A host other than `local` takes no named base yet, and a create that names
 /// one says so and does not drop the base.
 #[tokio::test]

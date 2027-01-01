@@ -13,10 +13,13 @@ use std::sync::LazyLock;
 use anyhow::{Context, Result, bail};
 use tokio::io::AsyncReadExt;
 use tokio::process::Command;
+use tokio::sync::OwnedMutexGuard;
 
 use crate::keyed_lock::KeyedLocks;
 
 static WORKTREE_REGISTRATIONS: LazyLock<KeyedLocks<PathBuf>> = LazyLock::new(KeyedLocks::default);
+/// One create at a time looks up or makes a named base in a common directory.
+static NAMED_BASES: LazyLock<KeyedLocks<PathBuf>> = LazyLock::new(KeyedLocks::default);
 
 /// Git's own hash of the empty tree: the "before" of a branch that starts from
 /// no commit at all.
@@ -24,6 +27,18 @@ pub(crate) const EMPTY_TREE: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 
 #[derive(Debug, Clone, Default)]
 pub struct GitManager;
+
+/// The named base of a create, from [`GitManager::take_base`]. Until it is
+/// dropped, no other create looks up or makes a base in the same checkout: so
+/// a create that takes its branch back never takes the base of another.
+#[derive(Debug)]
+pub(crate) struct NamedBase {
+    repo: PathBuf,
+    branch: String,
+    /// The commit the create made the branch at. None = it was there already.
+    made_at: Option<String>,
+    _lock: OwnedMutexGuard<()>,
+}
 
 /// What a diff shows of the change: all of it, or `--stat` of it, narrowed
 /// to one path where `path` is given (reviewing-a-request).
@@ -421,7 +436,8 @@ impl GitManager {
             None
         };
         let mut command = Command::new("git");
-        if args.first() == Some(&"push") {
+        // No command that talks to a remote waits for a person to type.
+        if matches!(args.first(), Some(&("fetch" | "ls-remote" | "push"))) {
             command.env("GIT_TERMINAL_PROMPT", "0");
         }
         let output = command
@@ -712,12 +728,13 @@ impl GitManager {
     /// Whether `branch` is a valid branch name (`git check-ref-format
     /// --branch`), rather than revision syntax such as `main~1` or `HEAD`
     /// that `rev-parse --verify refs/heads/<branch>` would otherwise accept
-    /// as if it named a branch.
+    /// as if it named a branch. So is `@{-1}`, which that command accepts
+    /// and answers with the name it stands for.
     pub(crate) async fn is_valid_branch_name(&self, repo: &Path, branch: &str) -> Result<bool> {
         Ok(self
             .git(repo, &["check-ref-format", "--branch", branch])
             .await
-            .is_ok())
+            .is_ok_and(|name| name == branch))
     }
 
     pub async fn branch_exists(&self, repo: &Path, branch: &str) -> Result<bool> {
@@ -761,6 +778,75 @@ impl GitManager {
         Ok(self.branch_exists(repo, base).await?
             || (base == repository_base
                 && self.current_branch(repo).await.ok().as_deref() == Some(base)))
+    }
+
+    /// Make the named base `base` of a create ready in the checkout
+    /// (repositories-branches-and-worktrees). A branch that the checkout has
+    /// stays as it is. One that only `remote` has starts at its tip there. An
+    /// absent one starts at the tip of `repository_base`, and is pushed to
+    /// `remote` where `push` is set. A failure leaves no new local branch.
+    pub(crate) async fn take_base(
+        &self,
+        repo: &Path,
+        base: &str,
+        repository_base: &str,
+        remote: &str,
+        push: bool,
+    ) -> Result<NamedBase> {
+        let common = std::fs::canonicalize(self.common_dir(repo).await?)?;
+        let mut named = NamedBase {
+            repo: repo.to_path_buf(),
+            branch: base.to_string(),
+            made_at: None,
+            _lock: NAMED_BASES.lock(common).await,
+        };
+        if self.has_base(repo, base, repository_base).await? {
+            return Ok(named);
+        }
+        let has_remote = self
+            .git(repo, &["remote", "get-url", "--end-of-options", remote])
+            .await
+            .is_ok();
+        let on_remote = has_remote
+            && self
+                .remote_branch_tip(repo, remote, base)
+                .await
+                .with_context(|| format!("cannot look for it on the remote {remote}"))?
+                .is_some();
+        let start = if on_remote {
+            self.fetch_task_base(repo, remote, base).await?
+        } else if self.branch_exists(repo, repository_base).await? {
+            self.branch_tip(repo, repository_base).await?
+        } else {
+            bail!("{repository_base} has no commit to make it from");
+        };
+        let args = ["branch", "--no-track", "--end-of-options", base, &start];
+        self.git(repo, &args).await?;
+        named.made_at = Some(start);
+        if push && !on_remote {
+            let refspec = format!("refs/heads/{base}:refs/heads/{base}");
+            let pushed = self
+                .git(repo, &["push", "--end-of-options", remote, &refspec])
+                .await;
+            if let Err(error) = pushed {
+                self.drop_base(named).await;
+                return Err(error.context(format!("cannot push it to {remote}")));
+            }
+        }
+        Ok(named)
+    }
+
+    /// Take back the branch that [`take_base`](Self::take_base) made, for a
+    /// create that is refused. A branch that has moved since stays.
+    pub(crate) async fn drop_base(&self, named: NamedBase) {
+        let Some(made_at) = &named.made_at else {
+            return;
+        };
+        let reference = format!("refs/heads/{}", named.branch);
+        let args = ["update-ref", "-d", "--end-of-options", &reference, made_at];
+        if let Err(error) = self.git(&named.repo, &args).await {
+            tracing::warn!(branch = %named.branch, "a refused create left its branch: {error:#}");
+        }
     }
 
     /// The commit `branch` points at, as a full sha.
@@ -1061,17 +1147,25 @@ impl GitManager {
         remote: &str,
         branch: &str,
     ) -> Result<Option<String>> {
+        let reference = format!("refs/heads/{branch}");
         let refs = self
             .git(
                 repo,
-                &["ls-remote", "--heads", "--end-of-options", remote, branch],
+                &[
+                    "ls-remote",
+                    "--heads",
+                    "--end-of-options",
+                    remote,
+                    &reference,
+                ],
             )
             .await?;
+        // Git matches the end of a ref name, so each line names its own.
         Ok(refs
             .lines()
-            .next()
-            .and_then(|line| line.split_whitespace().next())
-            .map(str::to_string))
+            .filter_map(|line| line.split_once('\t'))
+            .find(|(_, name)| *name == reference)
+            .map(|(sha, _)| sha.to_string()))
     }
 
     /// Whether `worktree` holds no uncommitted change: a keeper's own

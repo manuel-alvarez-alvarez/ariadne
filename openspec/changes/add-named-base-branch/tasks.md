@@ -29,12 +29,12 @@ the item says that the test exists. Run the Rust tests with
 
 ## 2. missing-base-branch
 
-- [ ] 2.1 Make an absent base at the tip of the local base of the repository, with no change of the checked-out branch, also in a checkout with no remote; verify with `missing_base.rs` `an_absent_base_is_made_from_the_repository_base` and `a_checkout_with_no_remote_gets_the_branch`, in place of `a_base_that_the_checkout_lacks_is_refused` of item 1.5
-- [ ] 2.2 Make a local branch from a base that only the remote has, and push nothing; verify with `missing_base.rs` `a_base_that_only_the_remote_has_becomes_a_local_branch`
-- [ ] 2.3 Push a base that the create made where the integration is on, before the answer; verify with `missing_base.rs` `a_new_base_is_on_the_forge_remote_when_the_create_answers` and `a_new_base_is_not_pushed_with_the_integration_off`, against a local bare remote
-- [ ] 2.4 Refuse the create with 409, the branch and the cause, and make no goal and no task, where the base cannot be looked up, made or pushed; verify with `missing_base.rs` `a_refused_push_refuses_the_create`, `a_blocked_branch_name_refuses_the_create`, `a_remote_that_does_not_answer_refuses_the_create` and `a_repository_with_no_commit_has_no_tip_for_a_new_base`
-- [ ] 2.5 Leave no new local branch after a refused create, and leave a branch from before it; verify with `missing_base.rs` `a_refused_create_leaves_no_new_branch`, which covers a refused push and an unknown workflow, and `a_refused_create_leaves_an_existing_branch`
-- [ ] 2.6 Make one branch for creates at the same time; verify with `missing_base.rs` `two_creates_at_once_make_one_base`
+- [x] 2.1 Make an absent base at the tip of the local base of the repository, with no change of the checked-out branch, also in a checkout with no remote; verify with `missing_base.rs` `an_absent_base_is_made_from_the_repository_base` and `a_checkout_with_no_remote_gets_the_branch`, in place of `a_base_that_the_checkout_lacks_is_refused` of item 1.5
+- [x] 2.2 Make a local branch from a base that only the remote has, and push nothing; verify with `missing_base.rs` `a_base_that_only_the_remote_has_becomes_a_local_branch`
+- [x] 2.3 Push a base that the create made where the integration is on, before the answer; verify with `missing_base.rs` `a_new_base_is_on_the_forge_remote_when_the_create_answers` and `a_new_base_is_not_pushed_with_the_integration_off`, against a local bare remote
+- [x] 2.4 Refuse the create with 409, the branch and the cause, and make no goal and no task, where the base cannot be looked up, made or pushed; verify with `missing_base.rs` `a_refused_push_refuses_the_create`, `a_blocked_branch_name_refuses_the_create`, `a_remote_that_does_not_answer_refuses_the_create` and `a_repository_with_no_commit_has_no_tip_for_a_new_base`
+- [x] 2.5 Leave no new local branch after a refused create, and leave a branch from before it; verify with `missing_base.rs` `a_refused_create_leaves_no_new_branch`, which covers a refused push and an unknown workflow, and `a_refused_create_leaves_an_existing_branch`
+- [x] 2.6 Make one branch for creates at the same time; verify with `missing_base.rs` `two_creates_at_once_make_one_base`
 
 ## 3. named-base-cli
 

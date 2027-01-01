@@ -17,7 +17,7 @@ use super::convert::repository_dto;
 use super::error::{ApiError, ApiResult, Json};
 use super::permissions::ai_needs_the_model;
 use crate::forge::{self, ForgeClient};
-use crate::gitwt::GitManager;
+use crate::gitwt::{GitManager, NamedBase};
 
 /// Create a repository.
 #[utoipa::path(post, path = "/v1/repositories", tag = "repositories",
@@ -325,7 +325,8 @@ async fn resolve_base_branch(path: &FsPath, branch: Option<&str>) -> Result<Stri
     }
 }
 
-/// Refuse a named base that is no branch name.
+/// Refuse a named base that is no branch name
+/// (repositories-branches-and-worktrees, "Check of a named base").
 pub(super) async fn valid_base(
     state: &AppState,
     repo: &ariadne_store::Repository,
@@ -344,27 +345,30 @@ pub(super) async fn valid_base(
     Ok(())
 }
 
-/// Refuse a base that new work in `repo` names and cannot start from
-/// (repositories-branches-and-worktrees, "Check of a named base").
-pub(super) async fn check_base(
+/// The named base that a create in `repo` can start from: made where the
+/// checkout lacks it, and pushed where the forge integration is on and the
+/// remote lacks it too (repositories-branches-and-worktrees). The caller
+/// makes each other check of the create first, and gives the base back to
+/// [`GitManager::drop_base`] where the create is refused after all.
+pub(super) async fn take_base(
     state: &AppState,
     repo: &ariadne_store::Repository,
     base: &str,
-) -> ApiResult<()> {
-    valid_base(state, repo, base).await?;
-    let known = state
+) -> ApiResult<NamedBase> {
+    let remote = repo.forge.as_ref().map_or("origin", |f| f.remote.as_str());
+    let push = repo.forge.as_ref().is_some_and(|f| f.enabled);
+    let path = FsPath::new(&repo.path);
+    state
         .launcher
         .git
-        .has_base(FsPath::new(&repo.path), base, &repo.base_branch)
+        .take_base(path, base, &repo.base_branch, remote, push)
         .await
-        .map_err(|e| ApiError::conflict(format!("cannot look up the base branch {base}: {e:#}")))?;
-    if !known {
-        return Err(ApiError::conflict(format!(
-            "the base branch {base} does not exist in {}",
-            repo.path
-        )));
-    }
-    Ok(())
+        .map_err(|e| {
+            ApiError::conflict(format!(
+                "cannot use the base branch {base} in {}: {e:#}",
+                repo.path
+            ))
+        })
 }
 
 /// The forge row a request leaves: `detected` — the remote as it reads now,
