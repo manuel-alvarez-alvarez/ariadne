@@ -32,6 +32,10 @@ rollout whose `session_meta` names the session as its `session_id` or its
 - **WHEN** another codex session writes a rollout at the same time
 - **THEN** it adds nothing
 
+#### Scenario: A launch that a daemon takes over
+- **WHEN** a daemon takes a running codex launch over
+- **THEN** the rollout of the session, which names the session too, counts once
+
 #### Scenario: A subagent of an earlier launch
 - **WHEN** a launch resumes a session whose earlier launch had a subagent
 - **THEN** the tokens of that subagent are not counted again

@@ -425,12 +425,13 @@ struct CodexRollout {
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 struct CodexSubagents {
     sessions: PathBuf,
-    /// The directory of the session's own rollout, which is named after the day
-    /// it began. No subagent has an earlier one.
-    day: PathBuf,
+    /// The session's own rollout, which names the session too. Its directory is
+    /// named after the day it began, and no subagent has an earlier one.
+    own: PathBuf,
     session_id: String,
     rollouts: Vec<CodexRollout>,
-    /// The rollouts of other sessions, and the session's own.
+    /// The rollouts of other sessions. Not saved: a daemon that takes the launch
+    /// over reads their first lines again.
     #[serde(skip)]
     others: HashSet<PathBuf>,
 }
@@ -439,10 +440,10 @@ impl CodexSubagents {
     fn new(sessions: PathBuf, own: &Path, session_id: &str) -> Self {
         Self {
             sessions,
-            day: own.parent().unwrap_or(own).to_path_buf(),
+            own: own.to_path_buf(),
             session_id: session_id.to_string(),
             rollouts: Vec::new(),
-            others: HashSet::from([own.to_path_buf()]),
+            others: HashSet::new(),
         }
     }
 
@@ -459,7 +460,9 @@ impl CodexSubagents {
         for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
             let path = entry.path();
             if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
-                if path >= self.day || self.day.starts_with(&path) {
+                if self.own.parent().is_some_and(|day| path.as_path() >= day)
+                    || self.own.starts_with(&path)
+                {
                     self.find_in(&path);
                 }
                 continue;
@@ -469,6 +472,7 @@ impl CodexSubagents {
                 .to_str()
                 .is_some_and(|name| name.starts_with("rollout-") && name.ends_with(".jsonl"));
             if !named
+                || path == self.own
                 || self.others.contains(&path)
                 || self.rollouts.iter().any(|known| known.tail.path == path)
             {
@@ -1605,6 +1609,30 @@ mod tests {
         assert_eq!(spent(&mut transcript), Some(input(0)));
         append(&child, &[token_count(45, 0, 0)]);
         assert_eq!(spent(&mut transcript), Some(input(5)));
+    }
+
+    /// The rollout of a session names itself in its first line, as a subagent
+    /// names its session.
+    #[test]
+    fn a_codex_launch_that_a_daemon_takes_over_counts_its_own_rollout_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let own = rollout(dir.path());
+        let meta = json!({"type": "session_meta",
+            "payload": {"id": "abc", "session_id": "abc"}});
+        append(&own, &[meta.to_string(), token_count(300, 0, 0)]);
+        let child = rollout_of(dir.path(), "19", "child");
+        append(&child, &[subagent_of("abc"), token_count(40, 0, 0)]);
+        let taken_over = |resumed| {
+            let transcript = LaunchTranscript::open(homes(dir.path()), "abc", dir.path(), resumed);
+            let saved = serde_json::to_value(&transcript).unwrap();
+            serde_json::from_value::<LaunchTranscript>(saved).unwrap()
+        };
+        assert_eq!(spent(&mut taken_over(false)), Some(input(340)));
+        let mut resumed = taken_over(true);
+        assert_eq!(spent(&mut resumed), Some(input(0)));
+        append(&own, &[token_count(320, 0, 0)]);
+        append(&child, &[token_count(45, 0, 0)]);
+        assert_eq!(spent(&mut resumed), Some(input(25)));
     }
 
     /// The baseline that an earlier daemon saved holds no subagent and no

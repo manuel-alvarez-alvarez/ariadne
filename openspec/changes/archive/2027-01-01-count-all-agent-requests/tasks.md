@@ -4,8 +4,9 @@
   `transcript::tests::a_claude_compaction_counts_once_at_its_own_model` and
   `transcript::tests::a_resumed_claude_launch_leaves_an_earlier_compaction_out`.
 - [x] 1.2 Count the subagents of a Codex session. Verify with
-  `transcript::tests::a_codex_launch_counts_the_subagents_of_its_session` and
-  `transcript::tests::a_resumed_codex_launch_leaves_earlier_subagents_out`.
+  `transcript::tests::a_codex_launch_counts_the_subagents_of_its_session`,
+  `transcript::tests::a_resumed_codex_launch_leaves_earlier_subagents_out` and
+  `transcript::tests::a_codex_launch_that_a_daemon_takes_over_counts_its_own_rollout_once`.
 - [x] 1.3 Keep a launch that an earlier daemon saved on the files it read.
   Verify with `transcript::tests::a_launch_saved_by_an_earlier_daemon_keeps_its_files`.
 
