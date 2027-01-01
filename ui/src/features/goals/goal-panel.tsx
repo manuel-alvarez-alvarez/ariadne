@@ -345,7 +345,11 @@ function GoalMetadata({ goal }: { goal: GoalDto }) {
               label="repository path"
               to={paths.repositories()}
             />
-            <BranchValue branch={goal.repository.base_branch} label="base branch" />
+            {/* A goal of an older host has no base of its own. */}
+            <BranchValue
+              branch={goal.base_branch || goal.repository.base_branch}
+              label="base branch"
+            />
           </div>
         </Fact>
       ) : null}

@@ -181,7 +181,7 @@ pub(crate) async fn resolve_repo(client: &Client, goal_id: &str, spec: &str) -> 
         Some(id) => Ok(id),
         None => bail!(
             "goal {goal_id} has no repo \"{spec}\" — it has {}",
-            super::super::goal::goal_repo_label(&g.repository)
+            super::super::goal::goal_repo_label(&g)
         ),
     }
 }

@@ -108,6 +108,10 @@ Examples:
       --workflow default --agent develop=codex-acp:gpt-5.6-sol \\
       --agent review=claude-acp:claude-opus-5
 
+  # no goal: on a branch other than the repository's base
+  ariadne task create --title \"Backport the fix\" --repo ~/projects/api \\
+      --base release/2.1 --agent :coding=claude-acp:claude-sonnet-5
+
   # no goal and no workflow: one agent does it all, and on a ready host
   ariadne task create --title \"Bump the lockfile\" --repo ~/projects/api \\
       --agent :coding=claude-acp:claude-sonnet-5 --host build
@@ -165,6 +169,11 @@ pub(crate) enum TaskCommand {
         /// path. With a goal, defaults to its repository. Otherwise required
         #[arg(long, add = clap_complete::engine::ArgValueCandidates::new(crate::complete::goal_repository))]
         repo: Option<String>,
+        /// With no goal, the branch the task starts from and lands on,
+        /// default: the repository's base branch. A task of a goal uses the
+        /// base of its goal
+        #[arg(long, value_name = "BRANCH")]
+        base: Option<String>,
     },
     /// Edit a task that has not started, or failed
     ///
@@ -335,6 +344,7 @@ pub(crate) async fn run(
             workflow,
             depends_on,
             repo,
+            base,
         } => {
             let t: TaskDto = match goal {
                 Some(goal) => {
@@ -344,6 +354,12 @@ pub(crate) async fn run(
                     if workflow.is_some() {
                         return Err(Failure::usage(
                             "--workflow is for a task with no goal; a goal's tasks run its workflow",
+                        )
+                        .err());
+                    }
+                    if base.is_some() {
+                        return Err(Failure::usage(
+                            "--base is for a task with no goal; a task of a goal uses the base of its goal",
                         )
                         .err());
                     }
@@ -388,7 +404,11 @@ pub(crate) async fn run(
                     client
                         .post_json(
                             "/v1/tasks",
-                            &CreateStandaloneTaskRequest { repo_id, ..body },
+                            &CreateStandaloneTaskRequest {
+                                repo_id,
+                                base_branch: base,
+                                ..body
+                            },
                         )
                         .await?
                 }
@@ -950,6 +970,14 @@ fn inspect_pairs(t: &TaskDto, g: Option<&GoalDto>) -> Vec<(&'static str, Kv)> {
         ("created", Kv::meta(moment(&t.created_at))),
         ("description", format!("\n---\n{}", t.description).into()),
     ];
+    // The request of a review or babysit task has its own base, and a daemon
+    // of an older release sends none.
+    if t.operation.is_none()
+        && !t.base_branch.is_empty()
+        && let Some(at) = pairs.iter().position(|(key, _)| *key == "branch")
+    {
+        pairs.insert(at + 1, ("base", t.base_branch.clone().into()));
+    }
     if t.host != LOCAL_HOST || t.host_pending {
         pairs.insert(
             3,
@@ -1100,6 +1128,47 @@ mod tests {
             agent_id: agent_id.into(),
             skills: skills.iter().map(|s| s.to_string()).collect(),
             usage: u,
+        }
+    }
+
+    /// The keys and values of `task inspect`, as printed.
+    fn inspect_lines(t: &TaskDto) -> Vec<(String, String)> {
+        kv_block(&inspect_pairs(t, None), &View::default())
+            .lines()
+            .filter_map(|line| line.split_once(' '))
+            .map(|(key, value)| (key.to_string(), value.trim().to_string()))
+            .collect()
+    }
+
+    #[test]
+    fn task_inspect_names_the_base_in_effect() {
+        let lines = inspect_lines(&TaskDto {
+            base_branch: "release/2.1".into(),
+            ..dto()
+        });
+        let branch = lines.iter().position(|(key, _)| key == "branch").unwrap();
+        assert_eq!(lines[branch + 1], ("base".into(), "release/2.1".into()));
+    }
+
+    #[test]
+    fn an_operation_task_and_an_older_task_print_no_base() {
+        use ariadne_core::workflow::PrOperation;
+
+        let review = TaskDto {
+            operation: Some(PrOperation::Review),
+            ..dto()
+        };
+        let babysit = TaskDto {
+            operation: Some(PrOperation::Babysit),
+            ..dto()
+        };
+        let older = TaskDto {
+            base_branch: String::new(),
+            ..dto()
+        };
+        for t in [review, babysit, older] {
+            let lines = inspect_lines(&t);
+            assert!(!lines.iter().any(|(key, _)| key == "base"), "{lines:?}");
         }
     }
 

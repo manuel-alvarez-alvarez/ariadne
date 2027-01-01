@@ -490,7 +490,14 @@ it("lists the facts of the task, each branch, commit and pull request with its i
   })
   await screen.findByText("Worktree")
 
-  expect(factLabels()).toEqual(["Branch", "Worktree", "Tokens", "Merge commit", "Pull request"])
+  expect(factLabels()).toEqual([
+    "Branch",
+    "Base",
+    "Worktree",
+    "Tokens",
+    "Merge commit",
+    "Pull request",
+  ])
   const facts = factsOf()
   const branch = facts.get("Branch") as HTMLElement
   expect(branch.textContent).toBe("fix-the-board")
@@ -519,6 +526,27 @@ it("shows no task fact that has no value", async () => {
   openTask({ worktree_path: null, merge_commit: null, pr_url: null })
   await screen.findByText("Tokens")
 
-  expect(factLabels()).toEqual(["Branch", "Tokens"])
+  expect(factLabels()).toEqual(["Branch", "Base", "Tokens"])
   expect(factsOf().get("Tokens")?.textContent).toContain("0 in")
+})
+
+it("shows the base of the task after its branch", async () => {
+  openTask({ goal_id: null, base_branch: "release/2.1" })
+  await screen.findByText("Base")
+
+  expect(factLabels().slice(0, 2)).toEqual(["Branch", "Base"])
+  const base = factsOf().get("Base") as HTMLElement
+  expect(base.textContent).toBe("release/2.1")
+  expect(within(base).getByRole("button", { name: "Copy base branch" })).toBeTruthy()
+})
+
+it.each<[string, Partial<TaskDto>]>([
+  ["a review task", { operation: "review" }],
+  ["a babysit task", { operation: "babysit" }],
+  ["a task of an older host", { base_branch: undefined }],
+])("shows no base for a request operation or an older host: %s", async (_, overrides) => {
+  openTask(overrides)
+  await screen.findByText("Tokens")
+
+  expect(factLabels()).not.toContain("Base")
 })

@@ -136,6 +136,17 @@ it("names the one repository in the tooltip of a goal", async () => {
   expect(within(tooltip).getByText("/dev/ariadne [main]")).toBeTruthy()
 })
 
+it("names the base of the goal in its tooltip", async () => {
+  const goal = aGoal({
+    base_branch: "feature/search",
+    repository: aRepository({ path: "/dev/ariadne", base_branch: "main" }),
+  })
+  stubDaemon([])
+  board([goal])
+  const tooltip = await tooltipOf(await screen.findByRole("link", { name: goal.title }))
+  expect(within(tooltip).getByText("/dev/ariadne [feature/search]")).toBeTruthy()
+})
+
 it("draws each task as one row of one list, the rows of a goal in its group, and counts them", async () => {
   const goal = aGoal({ title: GOAL_TITLE })
   stubDaemon([

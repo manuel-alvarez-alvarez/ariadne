@@ -252,3 +252,22 @@ it("shows the load and the hold of a host whole in the host column of the model 
   const column = option.parentElement?.parentElement as HTMLElement
   expect(column.scrollWidth).toBeLessThanOrEqual(column.clientWidth)
 })
+
+it.each(["goal", "task"] as const)(
+  "shows the base field whole in the smallest window: %s",
+  async (kind) => {
+    const dialog = await open(kind)
+    const field = within(dialog).getByRole("textbox", { name: "Base branch" })
+    const body = field.closest('[data-slot="field-group"]') as HTMLElement
+    const view = body.getBoundingClientRect()
+    const drawn = field.getBoundingClientRect()
+    expect(drawn.height).toBeGreaterThan(0)
+    expect(drawn.left).toBeGreaterThanOrEqual(view.left)
+    expect(drawn.right).toBeLessThanOrEqual(view.right + 1)
+    expect(drawn.top).toBeGreaterThanOrEqual(view.top)
+    expect(drawn.bottom).toBeLessThanOrEqual(view.bottom + 1)
+    // On a line of its own, under the settings row.
+    const row = dialog.querySelector('[data-slot="new-settings"]') as HTMLElement
+    expect(drawn.top).toBeGreaterThanOrEqual(row.getBoundingClientRect().bottom)
+  },
+)

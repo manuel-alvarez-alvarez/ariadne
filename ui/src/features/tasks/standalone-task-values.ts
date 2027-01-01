@@ -25,6 +25,8 @@ interface StandaloneTaskValues {
   description: string
   repo_id: string
   workflow: string
+  /** Left out, the task uses the base branch of its repository. */
+  base_branch?: string
   host: string
   agents: StaffedAgent[]
 }
@@ -59,6 +61,7 @@ export function toCreateStandaloneTaskRequest(
     ...(values.title ? { title: values.title } : {}),
     description: values.description,
     repo_id: values.repo_id,
+    ...(values.base_branch ? { base_branch: values.base_branch } : {}),
     ...(workflow ? { workflow } : {}),
     agents,
     ...(values.host && values.host !== LOCAL_HOST ? { host: values.host } : {}),
