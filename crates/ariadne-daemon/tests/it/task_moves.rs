@@ -875,7 +875,7 @@ async fn an_unacknowledged_create_moves_with_its_branch() {
         .collect();
     let at = "2026-01-01T00:00:00Z";
     // The reservation as a create writes it before its first send.
-    let cache = json!({"id": id, "goal_id": goal.id, "repo_id": goal.repos[0].id,
+    let cache = json!({"id": id, "goal_id": goal.id, "repo_id": goal.repository.id,
         "title": title, "description": "", "workflow": null, "steps": [],
         "status": "pending", "step": null, "branch": "", "agents": [], "depends_on": [],
         "worktree_path": null, "stalled": false, "merge_commit": null, "pr_url": null,
@@ -887,7 +887,7 @@ async fn an_unacknowledged_create_moves_with_its_branch() {
             ariadne_store::SourceTaskReference {
                 id: id.into(),
                 goal_id: goal.id.clone(),
-                repo_id: goal.repos[0].id.clone(),
+                repo_id: goal.repository.id.clone(),
                 host: "far".into(),
                 worker_id: p.far.store.daemon_id().await.unwrap(),
                 request: Some(
@@ -1406,7 +1406,7 @@ async fn a_task_that_moves_here_and_starts_stacked_shows_its_upstreams() {
                 json!({
                     "title": "Ship the widgets",
                     "description": "Across the machines.",
-                    "repository_ids": [repo.id],
+                    "repository_id": repo.id,
                     "model": crate::common::test_pin().model,
                     "workflow": "develop-review-pr",
                 }),

@@ -280,7 +280,7 @@ it("puts a saved workflow that is gone back on its default, and a saved skill th
     }),
   })
   openNewDialog({ kind: "goal" })
-  // The first repository's default.
+  // The repository's default.
   await waitFor(async () => expect(await shown("combobox", "Workflow")).toContain("ship"))
   fireEvent.click(screen.getByRole("tab", { name: "Task" }))
   expect(await screen.findByRole("combobox", { name: "Build skills" })).toHaveProperty(
@@ -289,6 +289,21 @@ it("puts a saved workflow that is gone back on its default, and a saved skill th
   )
   useSettingsStore.setState({ newChoices: { task: saved({ workflow: "retired" }) } })
   await waitFor(async () => expect(await shown("combobox", "Workflow")).toContain("No workflow"))
+})
+
+it("opens on the first repository of a goal that an older app saved", async () => {
+  stub()
+  remember({
+    goal: saved({
+      repositories: [
+        { host: "local", id: REPO.id },
+        { host: "local", id: SITE.id },
+      ],
+    }),
+  })
+  openNewDialog({ kind: "goal" })
+  expect(await screen.findByTitle(REPO.path)).toBeTruthy()
+  expect(screen.queryByTitle(SITE.path)).toBeNull()
 })
 
 it("opens on the saved host under All, and on the host pick where there is one", async () => {
@@ -342,7 +357,7 @@ it("fills a goal from an issue, with the saved model alone, and sends its title 
     description: ISSUE.description,
     model: MODEL.id,
     effort: "high",
-    repository_ids: ["r-local"],
+    repository_id: "r-local",
     workflow: "ship",
   })
 })
@@ -439,7 +454,7 @@ it("keeps a changed model on its own host through a change of kind", async () =>
   submit("goal")
   await waitFor(() => expect(posted(seen)).toHaveLength(1))
   await closed()
-  expect(body(seen)).toMatchObject({ model: BOX_MODEL.id, repository_ids: ["r-box"] })
+  expect(body(seen)).toMatchObject({ model: BOX_MODEL.id, repository_id: "r-box" })
 })
 
 it("does not take No workflow of a task for a goal's own choice", async () => {

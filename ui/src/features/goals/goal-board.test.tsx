@@ -15,6 +15,7 @@ import type {
 import { dispatchDomainEvent } from "@/events/dispatch"
 import {
   aGoal,
+  aRepository,
   aSession,
   aSessionPage,
   aTask,
@@ -126,6 +127,14 @@ function hiddenAtRest(node: HTMLElement): boolean {
   }
   return false
 }
+
+it("names the one repository in the tooltip of a goal", async () => {
+  const goal = aGoal({ repository: aRepository({ path: "/dev/ariadne", base_branch: "main" }) })
+  stubDaemon([])
+  board([goal])
+  const tooltip = await tooltipOf(await screen.findByRole("link", { name: goal.title }))
+  expect(within(tooltip).getByText("/dev/ariadne [main]")).toBeTruthy()
+})
 
 it("draws each task as one row of one list, the rows of a goal in its group, and counts them", async () => {
   const goal = aGoal({ title: GOAL_TITLE })

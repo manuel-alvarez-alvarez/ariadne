@@ -578,12 +578,9 @@ export interface paths {
         get: operations["goals_list"];
         put?: never;
         /**
-         * Create a goal on registered repositories. The scheduler starts its
-         *     orchestrator unless the goal is linked.
-         * @description The repos are referenced, not copied: whatever `POST /v1/repositories`
-         *     validated about a checkout holds for every goal that names it, and an edit
-         *     there moves this goal too. The workflow is the one the request names, or
-         *     the first repository's default, and its columns are copied onto the goal.
+         * Create a goal in a registered repository. The scheduler starts its
+         *     orchestrator unless the goal is linked. The workflow is the one the
+         *     request names, or the repository's default.
          */
         post: operations["goals_create"];
         delete?: never;
@@ -4818,13 +4815,13 @@ export interface components {
              * @example codex-acp:gpt-5.3-codex
              */
             model: string;
-            /** @description Ids of registered repositories (`POST /v1/repositories`); at least one. */
-            repository_ids: string[];
+            /** @description Id of a registered repository (`POST /v1/repositories`). */
+            repository_id: string;
             /** @description Omit or leave blank to start with a title from the description. */
             title?: string | null;
             /**
              * @description The workflow every task of the goal runs on, a name of the catalog
-             *     (`GET /v1/workflows`). Omitted = the default of the first repository.
+             *     (`GET /v1/workflows`). Omitted = the repository's default.
              *     It cannot change once the goal is created.
              */
             workflow?: string | null;
@@ -4924,10 +4921,7 @@ export interface components {
              *     create answers `200` with the task the goal already holds.
              */
             origin_task_id?: string | null;
-            /**
-             * @description Id of one of the goal's repositories; may be omitted when the goal
-             *     works in exactly one.
-             */
+            /** @description Repository id. Defaults to the goal's repository. */
             repo_id?: string | null;
             title: string;
         };
@@ -5557,11 +5551,8 @@ export interface components {
             model: string;
             /** @description Whether this goal has an orchestrator for its lifetime. */
             orchestrated: boolean;
-            /**
-             * @description The registered repositories the goal works in, as they stand now: a
-             *     goal references them, so an edit to one shows up here.
-             */
-            repos: components["schemas"]["RepositoryDto"][];
+            /** @description The registered repository of the goal, as it stands now. */
+            repository: components["schemas"]["RepositoryDto"];
             status: components["schemas"]["GoalStatus"];
             /**
              * @description The columns of that workflow as they were when the goal was created:
@@ -9771,7 +9762,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description the oldest active goal linked to the same origin goal, with the repositories added */
+            /** @description the oldest active goal linked to the same origin goal */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -9803,6 +9794,13 @@ export interface operations {
             };
             /** @description every goal linked to the same origin goal has ended */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description invalid request fields */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

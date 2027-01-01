@@ -34,7 +34,7 @@ async fn goal(h: &Harness, name: &str) -> GoalDto {
     h.json(
         post_json(
             "/v1/goals",
-            serde_json::json!({"title": "Ship it", "repository_ids": [registered.id],
+            serde_json::json!({"title": "Ship it", "repository_id": registered.id,
                                "model": "stub:test-model"}),
         ),
         StatusCode::CREATED,

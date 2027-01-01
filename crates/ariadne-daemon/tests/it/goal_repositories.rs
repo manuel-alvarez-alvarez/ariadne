@@ -48,11 +48,11 @@ async fn register(h: &Harness, path: &Path, base_branch: &str) -> RepositoryDto 
     .await
 }
 
-async fn goal_on(h: &Harness, repository_ids: Vec<&str>) -> GoalDto {
+async fn goal_on(h: &Harness, repository_id: &str) -> GoalDto {
     h.json(
         post_json(
             "/v1/goals",
-            serde_json::json!({"title": "Ship it", "repository_ids": repository_ids,
+            serde_json::json!({"title": "Ship it", "repository_id": repository_id,
                                "model": pinned()}),
         ),
         StatusCode::CREATED,
@@ -98,16 +98,28 @@ async fn started(h: &Harness, task: &TaskDto) -> AgentSession {
 /// Register a repository, create a goal on it, create a task: the task's
 /// worktree is cut from that repository's checkout and base branch.
 #[tokio::test]
-async fn a_task_branches_from_the_repository_its_goal_references() {
+async fn a_new_task_works_in_the_repository_of_its_goal() {
     let h = pinned_harness().await;
     let repo = h.git_repo("repo");
     let registered = register(&h, &repo, "next").await;
-    let goal = goal_on(&h, vec![&registered.id]).await;
-    assert_eq!(goal.repos.len(), 1);
-    assert_eq!(goal.repos[0].id, registered.id);
+    let goal = goal_on(&h, &registered.id).await;
+    assert_eq!(goal.repository.id, registered.id);
 
     let task = task_in(&h, &goal).await;
     assert_eq!(task.repo_id, registered.id, "the goal has one repository");
+
+    let other = register(&h, &h.git_repo("z-repo"), "main").await;
+    h.add_legacy_goal_repository(&goal.id, &other.id).await;
+    let err = h
+        .error(
+            post_json(
+                &format!("/v1/goals/{}/tasks", goal.id),
+                serde_json::json!({"title": "Other repository", "repo_id": other.id, "agents": []}),
+            ),
+            StatusCode::BAD_REQUEST,
+        )
+        .await;
+    assert!(err.error.message.contains("is not the repository of goal"));
 
     let session = started(&h, &task).await;
     let worktree = PathBuf::from(session.worktree_path.unwrap());
@@ -130,7 +142,7 @@ async fn editing_the_base_branch_moves_what_new_tasks_branch_from() {
     let h = pinned_harness().await;
     let repo = h.git_repo("repo");
     let registered = register(&h, &repo, "next").await;
-    let goal = goal_on(&h, vec![&registered.id]).await;
+    let goal = goal_on(&h, &registered.id).await;
 
     let edited: RepositoryDto = h
         .json(
@@ -143,7 +155,10 @@ async fn editing_the_base_branch_moves_what_new_tasks_branch_from() {
         .await;
     assert_eq!(edited.base_branch, "main");
     let goal: GoalDto = h.get(&format!("/v1/goals/{}", goal.id)).await;
-    assert_eq!(goal.repos[0].base_branch, "main", "the goal moved with it");
+    assert_eq!(
+        goal.repository.base_branch, "main",
+        "the goal moved with it"
+    );
 
     let task = task_in(&h, &goal).await;
     let session = started(&h, &task).await;
@@ -161,7 +176,7 @@ async fn editing_the_base_branch_moves_what_new_tasks_branch_from() {
 async fn a_repository_in_use_cannot_be_deleted() {
     let h = pinned_harness().await;
     let registered = register(&h, &h.git_repo("repo"), "main").await;
-    let goal = goal_on(&h, vec![&registered.id]).await;
+    let goal = goal_on(&h, &registered.id).await;
     task_in(&h, &goal).await;
 
     let err = h
@@ -194,14 +209,12 @@ async fn a_repository_in_use_cannot_be_deleted() {
 #[tokio::test]
 async fn a_goal_cannot_be_created_on_an_unknown_repository() {
     let h = pinned_harness().await;
-    let registered = register(&h, &h.git_repo("repo"), "main").await;
-
     let err = h
         .error(
             post_json(
                 "/v1/goals",
                 serde_json::json!({"title": "Ship it", "model": pinned(),
-                                   "repository_ids": [registered.id, "01nosuchrepository"]}),
+                                   "repository_id": "01nosuchrepository"}),
             ),
             StatusCode::NOT_FOUND,
         )
@@ -212,37 +225,95 @@ async fn a_goal_cannot_be_created_on_an_unknown_repository() {
         err.error.message
     );
 
-    // And no repository at all is a bad request, as it always was.
-    h.error(
-        post_json(
-            "/v1/goals",
-            serde_json::json!({"title": "Ship it", "model": pinned(),
-                               "repository_ids": []}),
-        ),
-        StatusCode::BAD_REQUEST,
-    )
-    .await;
-
     let goals: Vec<GoalDto> = h.get("/v1/goals").await;
     assert!(goals.is_empty(), "neither attempt left a goal behind");
 }
 
-/// A goal's repositories are the registered rows as they stand, and nothing
-/// of the goal's own rides on them: no branch of the goal's, since every
-/// task branches from the repository's base.
+/// The response carries the live repository in the create, detail and list.
 #[tokio::test]
-async fn a_goal_lists_its_repositories_as_registered() {
-    let h = pinned_harness().await;
-    let registered = register(&h, &h.git_repo("repo"), "main").await;
-    let goal = goal_on(&h, vec![&registered.id]).await;
+async fn a_goal_carries_its_repository_as_registered() {
+    let h = harness().await;
+    let path = h.git_repo("a");
+    let later_path = register(&h, &h.git_repo("z"), "main").await;
+    let later_branch = register(&h, &path, "next").await;
+    let first = register(&h, &path, "main").await;
+    let goal = goal_on(&h, &later_path.id).await;
+    assert_eq!(goal.repository.id, later_path.id);
+    h.add_legacy_goal_repository(&goal.id, &later_branch.id)
+        .await;
+    h.add_legacy_goal_repository(&goal.id, &first.id).await;
+
     let read: serde_json::Value = h.get(&format!("/v1/goals/{}", goal.id)).await;
-    let repos = read["repos"].as_array().unwrap();
-    assert_eq!(repos.len(), 1);
-    assert_eq!(repos[0]["id"], registered.id);
-    assert_eq!(repos[0]["base_branch"], "main");
-    assert_eq!(repos[0]["default_workflow"], registered.default_workflow);
-    assert!(
-        repos[0].get("goal_branch").is_none(),
-        "a goal has no branch of its own: {repos:?}"
+    let list: Vec<serde_json::Value> = h.get("/v1/goals").await;
+    for answer in [&read, &list[0]] {
+        assert_eq!(answer["repository"], serde_json::to_value(&first).unwrap());
+        assert!(answer.get("repos").is_none());
+        assert!(answer.get("repositories").is_none());
+    }
+}
+
+#[tokio::test]
+async fn a_goal_create_takes_one_repository_id_and_refuses_a_list() {
+    let h = harness().await;
+    let registered = register(&h, &h.git_repo("repo"), "main").await;
+    let mut body = serde_json::json!({
+        "title": "Ship it", "model": pinned(), "repository_id": registered.id,
+    });
+    let goal: serde_json::Value = h
+        .json(post_json("/v1/goals", body.clone()), StatusCode::CREATED)
+        .await;
+    assert_eq!(goal["repository"]["id"], registered.id);
+
+    body.as_object_mut().unwrap().remove("repository_id");
+    body["repository_ids"] = serde_json::json!([registered.id]);
+    let err = h
+        .error(
+            post_json("/v1/goals", body),
+            StatusCode::UNPROCESSABLE_ENTITY,
+        )
+        .await;
+    assert!(err.error.message.contains("repository_ids"));
+}
+
+#[tokio::test]
+async fn a_goal_create_with_no_repository_names_the_field() {
+    let h = harness().await;
+    let err = h
+        .error(
+            post_json(
+                "/v1/goals",
+                serde_json::json!({"title": "Ship it", "model": pinned()}),
+            ),
+            StatusCode::UNPROCESSABLE_ENTITY,
+        )
+        .await;
+    assert!(err.error.message.contains("missing field `repository_id`"));
+}
+
+#[tokio::test]
+async fn the_openapi_schema_requires_the_repository_of_a_goal() {
+    let h = harness().await;
+    let doc: serde_json::Value = h.get("/api-docs/openapi.json").await;
+    let schemas = &doc["components"]["schemas"];
+    for (name, field, old) in [
+        ("CreateGoalRequest", "repository_id", "repository_ids"),
+        ("GoalDto", "repository", "repos"),
+    ] {
+        assert!(
+            schemas[name]["required"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|key| key == field)
+        );
+        assert!(schemas[name]["properties"].get(old).is_none());
+    }
+    assert_eq!(
+        schemas["CreateGoalRequest"]["properties"]["repository_id"]["type"],
+        "string"
+    );
+    assert_eq!(
+        schemas["GoalDto"]["properties"]["repository"]["$ref"],
+        "#/components/schemas/RepositoryDto"
     );
 }

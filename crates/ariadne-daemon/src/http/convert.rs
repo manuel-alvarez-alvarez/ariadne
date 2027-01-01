@@ -132,18 +132,18 @@ dto! {
         .. host, owner, name, remote, enabled, login
     }
 
-    /// `repos` are the goal's repositories, `usage` its rollup and `steps`
+    /// `repository` is the goal's repository, `usage` its rollup and `steps`
     /// the columns it snapshotted, all of which the caller loads.
     fn goal_dto(
         g: store::Goal,
-        repos: Vec<RepositoryDto>,
+        repository: RepositoryDto,
         usage: GoalUsageDto,
         steps: Vec<WorkflowStepDto>,
     ) -> GoalDto {
         status: g.status(),
         linked: g.origin_goal_id.map(|origin_goal_id| LinkedGoalDto { origin_goal_id }),
         steps: steps,
-        repos: repos,
+        repository: repository,
         usage: usage,
         .. id, title, title_source, description, issue_url, orchestrated, model, effort, workflow,
            created_at, updated_at
@@ -507,7 +507,7 @@ fn session_entry(session: SessionDto, title: Option<String>) -> SessionEntryDto 
     }
 }
 
-/// [`goal_dto`] with everything it needs loaded: the repositories the goal
+/// [`goal_dto`] with everything it needs loaded: the repository the goal
 /// references, and what every session under it has spent.
 pub(crate) async fn goal_dto_of(store: &Store, goal: store::Goal) -> Result<GoalDto, StoreError> {
     let mut dtos = goal_dtos_of(store, vec![goal]).await?;
@@ -530,14 +530,17 @@ pub(crate) async fn goal_dtos_of(
     goals
         .into_iter()
         .map(|goal| {
-            let repos = parts
+            // The store orders these ids by path and base branch.
+            let repository = parts
                 .repository_ids
-                .remove(&goal.id)
-                .unwrap_or_default()
-                .iter()
-                .filter_map(|id| repositories.iter().find(|r| &r.id == id).cloned())
+                .get(&goal.id)
+                .and_then(|ids| ids.first())
+                .and_then(|id| repositories.iter().find(|repo| &repo.id == id))
+                .cloned()
                 .map(repository_dto)
-                .collect();
+                .ok_or_else(|| {
+                    StoreError::Invalid(format!("goal {} has no repository", goal.id))
+                })?;
             let usage = goal_usage(
                 parts.seats.remove(&goal.id).unwrap_or_default(),
                 parts.tasks.remove(&goal.id).unwrap_or_default(),
@@ -549,7 +552,7 @@ pub(crate) async fn goal_dtos_of(
                 .into_iter()
                 .map(step_dto)
                 .collect::<Result<Vec<_>, StoreError>>()?;
-            Ok(goal_dto(goal, repos, usage, steps))
+            Ok(goal_dto(goal, repository, usage, steps))
         })
         .collect()
 }

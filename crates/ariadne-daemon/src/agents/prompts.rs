@@ -1559,26 +1559,20 @@ mod tests {
         }
     }
 
-    /// The orchestrator sees each repository id when the goal has more than
-    /// one repository, and none when it has one
-    /// (prompts-and-simplified-technical-english).
     #[test]
-    fn the_orchestrator_sees_repository_ids_only_when_there_are_several() {
-        let (goal, steps, one) = (goal(), steps(), repo());
-        let two = Repository {
-            id: "01other".into(),
-            path: "/repos/other".into(),
-            ..repo()
-        };
-        let template = default(PromptKind::OrchestratorBriefing);
-        let single = orchestrator_briefing(template, &goal, std::slice::from_ref(&one), &steps);
-        assert!(!single.contains(&one.id), "{single}");
-        let many = orchestrator_briefing(template, &goal, &[one.clone(), two], &steps);
-        assert!(
-            many.contains(&format!("- {}: /repos/ariadne", one.id)),
-            "{many}"
+    fn the_orchestrator_sees_its_repository_and_no_id() {
+        let (goal, steps, repository) = (goal(), steps(), repo());
+        let briefing = orchestrator_briefing(
+            default(PromptKind::OrchestratorBriefing),
+            &goal,
+            std::slice::from_ref(&repository),
+            &steps,
         );
-        assert!(many.contains("- 01other: /repos/other"), "{many}");
+        assert!(
+            briefing.contains("- /repos/ariadne (base branch: main)"),
+            "{briefing}"
+        );
+        assert!(!briefing.contains(&repository.id), "{briefing}");
     }
 
     fn skill(name: &str, builtin: bool, document: Option<&str>) -> Skill {

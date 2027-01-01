@@ -120,6 +120,25 @@ fn an_empty_description_is_not_advertised_as_a_default() {
 }
 
 #[test]
+fn a_goal_takes_one_repository_flag() {
+    let args = [
+        "ariadne",
+        "goal",
+        "create",
+        "--model",
+        "stub:test-model",
+        "--repo",
+        "/work/one",
+    ];
+    assert!(Cli::try_parse_from(args).is_ok());
+    let repeated = args.into_iter().chain(["--repo", "/work/two"]);
+    let error = Cli::try_parse_from(repeated)
+        .err()
+        .expect("a second --repo must fail");
+    assert_eq!(error.kind(), clap::error::ErrorKind::ArgumentConflict);
+}
+
+#[test]
 fn an_issue_can_supply_the_goal_title_and_repository() {
     let Command::Goal {
         command:
@@ -127,7 +146,7 @@ fn an_issue_can_supply_the_goal_title_and_repository() {
                 title,
                 description,
                 from_issue,
-                repos,
+                repo,
                 ..
             },
     } = parse(&[
@@ -145,7 +164,7 @@ fn an_issue_can_supply_the_goal_title_and_repository() {
     };
     assert_eq!(title, None);
     assert_eq!(description, None);
-    assert!(repos.is_empty());
+    assert!(repo.is_none());
     assert_eq!(
         from_issue.as_deref(),
         Some("https://github.com/acme/widgets/issues/12")

@@ -216,7 +216,7 @@ ariadne repo update <repo-id> --workflow develop-review-merge
 
 In the desktop app, the repository dialog has a default workflow picker.
 
-A goal takes a workflow of its own, or its first repository's default
+A goal takes a workflow of its own, or its repository's default
 where it names none:
 
 ```sh
@@ -225,7 +225,7 @@ ariadne goal create --title "Add rate limiting" --repo ~/projects/api \
 ```
 
 In the desktop app, the workflow of a new goal starts at the workflow of your
-last goal, else at the first picked repository's default. Pick another to
+last goal, else at the picked repository's default. Pick another to
 replace it. A
 goal's workflow is fixed once the goal is created, and a repository's later
 change to its own default changes no goal already running.

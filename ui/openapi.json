@@ -1426,8 +1426,7 @@
         "tags": [
           "goals"
         ],
-        "summary": "Create a goal on registered repositories. The scheduler starts its\norchestrator unless the goal is linked.",
-        "description": "The repos are referenced, not copied: whatever `POST /v1/repositories`\nvalidated about a checkout holds for every goal that names it, and an edit\nthere moves this goal too. The workflow is the one the request names, or\nthe first repository's default, and its columns are copied onto the goal.",
+        "summary": "Create a goal in a registered repository. The scheduler starts its\norchestrator unless the goal is linked. The workflow is the one the\nrequest names, or the repository's default.",
         "operationId": "create",
         "requestBody": {
           "content": {
@@ -1441,7 +1440,7 @@
         },
         "responses": {
           "200": {
-            "description": "the oldest active goal linked to the same origin goal, with the repositories added",
+            "description": "the oldest active goal linked to the same origin goal",
             "content": {
               "application/json": {
                 "schema": {
@@ -1465,6 +1464,9 @@
           },
           "409": {
             "description": "every goal linked to the same origin goal has ended"
+          },
+          "422": {
+            "description": "invalid request fields"
           }
         }
       }
@@ -10097,7 +10099,7 @@
       "CreateGoalRequest": {
         "type": "object",
         "required": [
-          "repository_ids",
+          "repository_id",
           "model"
         ],
         "properties": {
@@ -10122,7 +10124,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/LinkedGoalDto",
-                "description": "Start an active goal that receives tasks and has no local orchestrator.\nWhere an `active` goal linked to the same origin goal exists, the\nanswer is `200` with that goal, and `repository_ids` it lacks are\nadded to it."
+                "description": "Start an active goal that receives tasks and has no local orchestrator.\nWhere an `active` goal linked to the same origin goal exists, the\nanswer is `200` with that goal."
               },
               {
                 "type": "null"
@@ -10134,12 +10136,9 @@
             "description": "What the orchestrator runs on, `<agent>:<model>` — the id of an agent\nin the ACP registry and, after the `:`, the model of it:\n`codex-acp:gpt-5.3-codex`, `opencode:ollama/llama3:8b`. Required —\na model is required, and no agent default stands in for one. The model\nhalf is free text, handed to that agent as typed; a string naming no\nregistry agent is refused, and so are the empty string and the word\n\"default\".",
             "example": "codex-acp:gpt-5.3-codex"
           },
-          "repository_ids": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            },
-            "description": "Ids of registered repositories (`POST /v1/repositories`); at least one."
+          "repository_id": {
+            "type": "string",
+            "description": "Id of a registered repository (`POST /v1/repositories`)."
           },
           "title": {
             "type": [
@@ -10153,7 +10152,7 @@
               "string",
               "null"
             ],
-            "description": "The workflow every task of the goal runs on, a name of the catalog\n(`GET /v1/workflows`). Omitted = the default of the first repository.\nIt cannot change once the goal is created."
+            "description": "The workflow every task of the goal runs on, a name of the catalog\n(`GET /v1/workflows`). Omitted = the repository's default.\nIt cannot change once the goal is created."
           }
         },
         "additionalProperties": false
@@ -10437,7 +10436,7 @@
               "string",
               "null"
             ],
-            "description": "Id of one of the goal's repositories; may be omitted when the goal\nworks in exactly one."
+            "description": "Repository id. Defaults to the goal's repository."
           },
           "title": {
             "type": "string"
@@ -12202,7 +12201,7 @@
           "status",
           "orchestrated",
           "model",
-          "repos",
+          "repository",
           "usage",
           "created_at",
           "updated_at"
@@ -12251,12 +12250,9 @@
             "type": "boolean",
             "description": "Whether this goal has an orchestrator for its lifetime."
           },
-          "repos": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/RepositoryDto"
-            },
-            "description": "The registered repositories the goal works in, as they stand now: a\ngoal references them, so an edit to one shows up here."
+          "repository": {
+            "$ref": "#/components/schemas/RepositoryDto",
+            "description": "The registered repository of the goal, as it stands now."
           },
           "status": {
             "$ref": "#/components/schemas/GoalStatus"

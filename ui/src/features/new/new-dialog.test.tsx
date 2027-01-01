@@ -98,7 +98,7 @@ it("shows the settings of each kind in its row", async () => {
 
   fireEvent.click(screen.getByRole("tab", { name: "Goal" }))
   await dialog("goal")
-  expect(settings()).toEqual(["Repositories", "Workflow", "Model", "Host"])
+  expect(settings()).toEqual(["Repository", "Workflow", "Model", "Host"])
 })
 
 it("staffs a task with no workflow with one agent, and one agent for each column of a workflow", async () => {
@@ -157,7 +157,21 @@ it("creates a task with an agent for each column that has its own", async () => 
   })
 })
 
-it("creates a goal with the first repository's default workflow, and no title", async () => {
+it("takes one repository for a goal, and sends its id", async () => {
+  const seen = stubDaemon()
+  openNewDialog({ kind: "goal" })
+  await pickRepository(/work\/ariadne/)
+  await pickRepository(/work\/website/)
+  expect(screen.queryByTitle("/work/ariadne")).toBeNull()
+  expect(screen.getByTitle("/work/website")).toBeTruthy()
+  await pickModel(MODEL.id)
+  describeWork("Ship it")
+  submit("goal")
+  await waitFor(() => expect(posted(seen)).toHaveLength(1))
+  expect(sent(seen)).toMatchObject({ repository_id: "other" })
+})
+
+it("creates a goal with the repository's default workflow, and no title", async () => {
   const seen = stubDaemon()
   openNewDialog({ kind: "goal" })
   await pickRepository(/^\/work\/ariadne/)
@@ -172,7 +186,7 @@ it("creates a goal with the first repository's default workflow, and no title", 
   expect(sent(seen)).toEqual({
     description: "Ship it",
     model: MODEL.id,
-    repository_ids: [REPO.id],
+    repository_id: REPO.id,
     workflow: "build-test",
   })
 })

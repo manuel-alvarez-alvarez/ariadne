@@ -561,12 +561,14 @@ async fn a_task_names_a_repository_of_the_goal() {
         .json(
             post_json(
                 "/v1/goals",
-                json!({"title": "Ship it", "repository_ids": [one.id, two.id],
+                json!({"title": "Ship it", "repository_id": one.id,
                     "model": "stub:one"}),
             ),
             StatusCode::CREATED,
         )
         .await;
+
+    h.add_legacy_goal_repository(&goal.id, &two.id).await;
 
     let mut base = 0;
     let mut lines_of = async |text: &str| {

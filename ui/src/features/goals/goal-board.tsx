@@ -792,7 +792,7 @@ function GoalTitle({
   unread: boolean
 }) {
   const counts = goalCounts(tasks)
-  const repos = goal.repos.map((repo) => `${repo.path} [${repo.base_branch}]`).join("\n")
+  const repo = goal.repository
   return (
     <Tooltip>
       <TooltipTrigger
@@ -805,12 +805,13 @@ function GoalTitle({
       >
         {goal.title}
       </TooltipTrigger>
-      {/* The title first, because the line truncates it and this is the only
-          place the rest of it is readable; the repositories are what the goal
-          is *about*, so they follow it. */}
       <TooltipContent className="flex-col items-start gap-0.5">
         <span className="font-medium">{goal.title}</span>
-        <span className="whitespace-pre-line text-background/70">{repos || "Open the goal"}</span>
+        {repo ? (
+          <span className="text-background/70">
+            {repo.path} [{repo.base_branch}]
+          </span>
+        ) : null}
         <span className="text-background/70">created {formatAbsolute(goal.created_at)}</span>
         <span className="text-background/70">
           {unread

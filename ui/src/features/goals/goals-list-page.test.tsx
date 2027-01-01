@@ -319,8 +319,8 @@ it("narrows the board by title, and names only the search when nothing matches",
 it("matches the title alone, not a repository path", async () => {
   const web = aRepository({ id: "repo-web", path: "/dev/webshop" })
   stubDaemon([
-    aGoal({ id: "g1", title: "Fix login", repos: [web] }),
-    aGoal({ id: "g2", title: "Write docs", repos: [web] }),
+    aGoal({ id: "g1", title: "Fix login", repository: web }),
+    aGoal({ id: "g2", title: "Write docs", repository: web }),
   ])
   const user = userEvent.setup({ delay: null })
   renderBoard("/goals")
@@ -364,7 +364,7 @@ it("narrows by the title search within the selected statuses", async () => {
 })
 
 it("has no Board/List toggle and no repository filter", async () => {
-  stubDaemon([aGoal({ id: "g1", repos: [aRepository({ id: "repo-web", path: "/dev/web" })] })])
+  stubDaemon([aGoal({ id: "g1", repository: aRepository({ id: "repo-web", path: "/dev/web" }) })])
   renderBoard("/goals")
 
   await screen.findByRole("region", { name: "Goals board" })

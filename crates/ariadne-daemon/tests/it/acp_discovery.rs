@@ -1103,7 +1103,7 @@ async fn a_registry_id_that_spells_a_cli_name_is_an_agent_like_any_other() {
                 "/v1/goals",
                 json!({
                     "title": "Ship it",
-                    "repository_ids": [repo.id],
+                    "repository_id": repo.id,
                     "model": "codex:old-model",
                 }),
             ),

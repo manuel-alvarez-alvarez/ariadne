@@ -336,23 +336,17 @@ function GoalMetadata({ goal }: { goal: GoalDto }) {
           </a>
         </Fact>
       ) : null}
-      {goal.repos.length > 0 ? (
-        <Fact label="Repositories" wide>
-          {/* Named by its folder: the copy button and the tooltip hold the full
-              path. The base branch is beside it. */}
-          <ul className="flex flex-col gap-1">
-            {goal.repos.map((repo) => (
-              <li key={repo.id} className="flex min-w-0 flex-wrap items-center gap-x-3">
-                <CopyableId
-                  value={repo.path}
-                  display={folderName}
-                  label="repository path"
-                  to={paths.repositories()}
-                />
-                <BranchValue branch={repo.base_branch} label="base branch" />
-              </li>
-            ))}
-          </ul>
+      {goal.repository ? (
+        <Fact label="Repository" wide>
+          <div className="flex min-w-0 flex-wrap items-center gap-x-3">
+            <CopyableId
+              value={goal.repository.path}
+              display={folderName}
+              label="repository path"
+              to={paths.repositories()}
+            />
+            <BranchValue branch={goal.repository.base_branch} label="base branch" />
+          </div>
         </Fact>
       ) : null}
     </FactList>

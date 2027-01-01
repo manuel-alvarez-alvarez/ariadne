@@ -1231,7 +1231,7 @@ async fn goal_completion_includes_referenced_remote_work() {
 async fn source_cleanup_preserves_local_branches_that_share_a_worker_task_name() {
     let (p, goal) = setup().await;
     let source = draft(&p, &goal, "Worker branch", &[]).await;
-    let path = std::path::Path::new(&goal.repos[0].path);
+    let path = std::path::Path::new(&goal.repository.path);
     sh(path, &format!("git branch {}", source.branch));
     p.local
         .launcher

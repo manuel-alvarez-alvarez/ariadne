@@ -30,7 +30,7 @@ async fn goal_on(h: &Harness, workflow: &str) -> GoalDto {
     h.json(
         post_json(
             "/v1/goals",
-            serde_json::json!({"title": "Ship it", "repository_ids": [registered.id],
+            serde_json::json!({"title": "Ship it", "repository_id": registered.id,
                                "model": "stub:test-model", "workflow": workflow}),
         ),
         StatusCode::CREATED,
@@ -317,7 +317,7 @@ async fn the_catalog_holds_no_pull_request_operation_workflow() {
         let (status, _) = h
             .send(post_json(
                 "/v1/goals",
-                serde_json::json!({"title": "Ship it", "repository_ids": [registered.id],
+                serde_json::json!({"title": "Ship it", "repository_id": registered.id,
                                    "model": "stub:test-model", "workflow": name}),
             ))
             .await;

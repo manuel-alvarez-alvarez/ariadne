@@ -305,6 +305,20 @@ pub(super) async fn create(
              linked goal runs on this daemon",
         ));
     }
+    if req.origin_task_id.is_none()
+        && let Some(id) = &req.repo_id
+        && state
+            .store
+            .list_goal_repositories(&goal.id)
+            .await?
+            .first()
+            .is_none_or(|repo| &repo.id != id)
+    {
+        return Err(ApiError::bad_request(format!(
+            "repo {id} is not the repository of goal {}",
+            goal.id
+        )));
+    }
     let manual = ctx.actor == Actor::User;
     let origin = req.origin_task_id.clone();
     let (new, unplaced) = match prepare(&state, &goal, req, manual).await? {
@@ -363,12 +377,11 @@ pub(super) async fn prepare(
             }
             id.clone()
         }
-        None if repos.len() == 1 => repos[0].id.clone(),
-        None => {
-            return Err(ApiError::bad_request(
-                "goal has multiple repos; specify repo_id",
-            ));
-        }
+        None => repos
+            .first()
+            .ok_or_else(|| ApiError::bad_request("goal has no repository"))?
+            .id
+            .clone(),
     };
 
     // The task that runs the far task of another daemon stays here: only this

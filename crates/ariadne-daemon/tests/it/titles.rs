@@ -15,7 +15,7 @@ async fn omitted_and_blank_titles_use_description_text() {
                 "/v1/goals",
                 json!({
                     "description": "\n  ## > Plan the rollout\nAnother line",
-                    "repository_ids": [repo.id], "model": test_pin().model
+                    "repository_id": repo.id, "model": test_pin().model
                 }),
             ),
             StatusCode::CREATED,
@@ -43,7 +43,7 @@ async fn omitted_and_blank_titles_use_description_text() {
     for (path, body) in [
         (
             "/v1/goals",
-            json!({"repository_ids": [repo.id], "model": test_pin().model, "description": " \n"}),
+            json!({"repository_id": repo.id, "model": test_pin().model, "description": " \n"}),
         ),
         (
             "/v1/tasks",
@@ -135,7 +135,7 @@ async fn only_the_owning_orchestrator_can_replace_a_provisional_goal_title_once(
     let repo = h.repository(&h.git_repo("repo")).await;
     let goal: ariadne_api::goals::GoalDto = h.json(
         post_json("/v1/goals", json!({
-            "description": "First draft", "repository_ids": [repo.id], "model": test_pin().model
+            "description": "First draft", "repository_id": repo.id, "model": test_pin().model
         })),
         StatusCode::CREATED,
     ).await;
@@ -366,7 +366,7 @@ async fn the_first_orchestrator_to_get_a_turn_is_told_to_name_the_goal() {
     let goal: ariadne_api::goals::GoalDto = h
         .json(
             post_json("/v1/goals", json!({
-                "description": "First draft", "repository_ids": [repo.id], "model": test_pin().model
+                "description": "First draft", "repository_id": repo.id, "model": test_pin().model
             })),
             StatusCode::CREATED,
         )

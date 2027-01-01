@@ -225,7 +225,7 @@ export function dispatchDomainEvent(
       queryClient.setQueryData(qk.repositories.detail(host, event.data.id), event.data)
       void queryClient.invalidateQueries({ queryKey: qk.repositories.lists(host) })
       // Goals reference repositories live and carry them inline as
-      // `GoalDto.repos`, so an edited path or base branch is stale in every
+      // `GoalDto.repository`, so an edited path or base branch is stale in every
       // goal that works in it until the goals are read again. This is the one
       // case that reaches outside its own entity, and the reason it has to.
       void queryClient.invalidateQueries({ queryKey: qk.goals.all(host) })

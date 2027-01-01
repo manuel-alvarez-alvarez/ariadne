@@ -613,7 +613,7 @@ async fn a_save_waiting_in_check_is_refused_when_a_review_starts_meanwhile() {
                 json!({
                     "title": "Race",
                     "description": "",
-                    "repository_ids": [repo.id],
+                    "repository_id": repo.id,
                     "model": test_pin().model,
                 }),
             ),

@@ -282,7 +282,7 @@ async fn a_post_from_a_legacy_mirror_task_to_its_orchestrator_is_refused() {
                 "/v1/goals",
                 json!({
                     "title": "Mirrored",
-                    "repository_ids": [repo.id],
+                    "repository_id": repo.id,
                     "model": common::test_pin().model,
                     "linked": {"origin_goal_id": "01arz3ndektsv4rrffq69g5fav"},
                 }),

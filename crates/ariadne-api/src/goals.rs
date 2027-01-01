@@ -38,9 +38,8 @@ pub struct GoalDto {
     /// whatever the agent runs it at on its own.
     #[schema(example = "high")]
     pub effort: Option<String>,
-    /// The registered repositories the goal works in, as they stand now: a
-    /// goal references them, so an edit to one shows up here.
-    pub repos: Vec<RepositoryDto>,
+    /// The registered repository of the goal, as it stands now.
+    pub repository: RepositoryDto,
     /// What the agents of this goal have spent between them.
     pub usage: GoalUsageDto,
     pub created_at: String,
@@ -82,12 +81,11 @@ pub struct CompleteGoalRequest {}
 pub struct CreateGoalRequest {
     /// Start an active goal that receives tasks and has no local orchestrator.
     /// Where an `active` goal linked to the same origin goal exists, the
-    /// answer is `200` with that goal, and `repository_ids` it lacks are
-    /// added to it.
+    /// answer is `200` with that goal.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub linked: Option<LinkedGoalDto>,
     /// The workflow every task of the goal runs on, a name of the catalog
-    /// (`GET /v1/workflows`). Omitted = the default of the first repository.
+    /// (`GET /v1/workflows`). Omitted = the repository's default.
     /// It cannot change once the goal is created.
     #[serde(default)]
     pub workflow: Option<String>,
@@ -98,8 +96,8 @@ pub struct CreateGoalRequest {
     pub description: String,
     #[serde(default)]
     pub issue_url: Option<String>,
-    /// Ids of registered repositories (`POST /v1/repositories`); at least one.
-    pub repository_ids: Vec<String>,
+    /// Id of a registered repository (`POST /v1/repositories`).
+    pub repository_id: String,
     /// What the orchestrator runs on, `<agent>:<model>` — the id of an agent
     /// in the ACP registry and, after the `:`, the model of it:
     /// `codex-acp:gpt-5.3-codex`, `opencode:ollama/llama3:8b`. Required —

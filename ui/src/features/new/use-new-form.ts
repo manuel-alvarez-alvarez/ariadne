@@ -2,7 +2,7 @@
  * The New dialog's values: what the dialog shows and what a create sends, read
  * from the edits, the saved choices and the live lists (`choices.ts`).
  *
- * A goal lives on its host, so its repositories, workflows and models are that
+ * A goal lives on its host, so its repository, workflows and models are that
  * host's. A session and a task are created on `local`, which owns their
  * repositories and workflows, and run on their host, which owns the models. A
  * value is null until the lists that decide it have answered.
@@ -91,16 +91,15 @@ export function useNewForm({
   const issued = issue && [{ host: issue.host, id: issue.repository_id }]
   const moved = goal ? edits.moved : undefined
   const firm = edits.repositories ?? moved ?? issued
-  const every = firm ?? filled?.repositories ?? NO_PICKS
-  // One repository holds a session or a task: the first of a goal's.
-  const picks = goal ? every : every.slice(0, 1)
+  // Older saved goals can hold several picks. Use the first saved pick.
+  const picks = (firm ?? filled?.repositories ?? NO_PICKS).slice(0, 1)
   const otherHosts = [...new Set(picks.map((pick) => pick.host))].filter((one) => one !== owner)
   // The lists of the hosts other picks were made on say what those picks are.
   const others = useHostLists(open && owner !== null ? otherHosts : [], repositoriesQueryOptions)
   const settled =
     owner !== null && repositories.data && (otherHosts.length === 0 || others.isSettled)
   const resolved = settled ? resolveKnown(picks, owner, repositories.data, others.rows) : null
-  const repositoryIds = resolved?.flatMap((one) => one.id ?? []) ?? []
+  const repositoryId = resolved?.[0]?.id ?? null
   // A saved pick that is gone is left out. One the user made, or saw before a
   // change of host, is named.
   const missing = firm
@@ -122,14 +121,14 @@ export function useNewForm({
     ...workflowsQueryOptions(host ?? LOCAL_HOST),
     enabled: open && goal && host !== null,
   })
-  const first = repositories.data?.find((one) => one.id === repositoryIds[0])
+  const repository = repositories.data?.find((one) => one.id === repositoryId)
   const goalWorkflow = resolved
     ? pickWorkflow(
         goalWorkflows,
         REPOSITORY_DEFAULT,
         edits.workflow === NO_WORKFLOW ? undefined : edits.workflow,
         moved ? undefined : filled?.workflow,
-        first?.default_workflow ?? undefined,
+        repository?.default_workflow ?? undefined,
       )
     : null
   const workflows = goal ? goalWorkflows : taskWorkflows
@@ -166,8 +165,7 @@ export function useNewForm({
         })
 
   const problems: string[] = []
-  if (resolved && repositoryIds.length === 0 && missing.length === 0)
-    problems.push(goal ? "Pick at least one repository." : "Pick a repository.")
+  if (resolved && repositoryId === null && missing.length === 0) problems.push("Pick a repository.")
   if (
     workflow !== null &&
     workflow !== NO_WORKFLOW &&
@@ -190,7 +188,7 @@ export function useNewForm({
     owner,
     repositories,
     resolved,
-    repositoryIds,
+    repositoryId,
     missing,
     shownPicks,
     workflows,
@@ -226,7 +224,9 @@ export function choicesOf(form: NewForm): SavedChoices {
   const host = form.host ?? LOCAL_HOST
   return {
     host,
-    repositories: form.repositoryIds.map((id) => ({ host: form.owner ?? LOCAL_HOST, id })),
+    repositories: form.repositoryId
+      ? [{ host: form.owner ?? LOCAL_HOST, id: form.repositoryId }]
+      : [],
     workflow: form.workflow ?? NO_WORKFLOW,
     agents: Object.fromEntries(
       (form.agents ?? []).map((row) => [

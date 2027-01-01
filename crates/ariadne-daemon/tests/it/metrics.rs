@@ -259,6 +259,26 @@ async fn a_cancelled_goal_counts_one_ending() {
     assert_eq!(h.metric("ariadne.goal.lead_time_count", &ended).await, 1.0);
 }
 
+#[tokio::test]
+async fn a_goal_is_counted_under_its_repository() {
+    let h = harness().await;
+    let (goal, repo) = h.goal().await;
+    let other = h.repository(&h.at("z-other")).await;
+    h.add_legacy_goal_repository(&goal.id, &other.id).await;
+
+    let (status, _) = h.send(post(&format!("/v1/goals/{}/cancel", goal.id))).await;
+    assert_eq!(status, StatusCode::OK);
+    let name = std::path::Path::new(&repo.path)
+        .file_name()
+        .unwrap()
+        .to_str()
+        .unwrap();
+    assert_eq!(
+        h.metric("ariadne.goals.ended", &[("repo", name)]).await,
+        1.0
+    );
+}
+
 /// An active goal whose one task walked every column and finished.
 async fn finished_goal(h: &Harness) -> Cast {
     let cast = h.active_cast().await;
@@ -963,7 +983,7 @@ impl Live {
             .post_json(
                 "/v1/goals",
                 &json!({"title": "Spend", "description": "Spend",
-                        "repository_ids": [repo["id"]], "model": format!("{agent}:{model}")}),
+                        "repository_id": repo["id"], "model": format!("{agent}:{model}")}),
             )
             .await
             .unwrap();

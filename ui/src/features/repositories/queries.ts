@@ -51,7 +51,7 @@ export function useUpdateRepository() {
     onSuccess: (repository) => {
       cacheRow(queryClient, qk.repositories, "local", repository)
       // Goals reference repositories live and carry them inline as
-      // `GoalDto.repos`, so an edit here is stale in every goal that works in
+      // `GoalDto.repository`, so an edit here is stale in every goal that works in
       // this one until the goals are read again. The dispatcher does the same
       // for `repository_updated`.
       void queryClient.invalidateQueries({ queryKey: qk.goals.all("local") })

@@ -41,7 +41,7 @@ pub(crate) fn goal(id: &str, title: &str) -> GoalDto {
         linked: None,
         model: "stub:test-model".into(),
         effort: None,
-        repos: Vec::new(),
+        repository: repository("01REPO", "/work/repo", "main"),
         usage: Default::default(),
         created_at: NOW.into(),
         updated_at: NOW.into(),
