@@ -264,6 +264,10 @@ async fn a_refused_create_leaves_no_new_branch() {
                       "agents": [{"model": test_pin().model, "skills": ["no-such-skill"]}]});
     h.error(post_json("/v1/tasks", body), StatusCode::CONFLICT)
         .await;
+    let body = json!({"title": "Alone", "repo_id": repo.id, "host": "local", "base_branch": BASE,
+                      "agents": [{"model": test_pin().model, "skills": ["coding", "coding"]}]});
+    h.error(post_json("/v1/tasks", body), StatusCode::BAD_REQUEST)
+        .await;
     assert!(!branch_exists(&path, BASE));
     assert!(!branch_exists(&remote, BASE));
 
