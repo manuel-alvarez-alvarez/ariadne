@@ -58,6 +58,7 @@ mod linked_goals;
 mod logs;
 mod managers;
 mod metrics;
+mod missing_base;
 mod model_ranking;
 mod models;
 mod named_base;

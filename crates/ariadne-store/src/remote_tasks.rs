@@ -152,6 +152,23 @@ impl Store {
         Ok(task)
     }
 
+    /// Refuse what [`Store::create_standalone_task`] refuses of a workflow
+    /// and its staffing, and write nothing: a create asks this before it makes
+    /// a base branch and pushes it.
+    pub async fn check_standalone_staffing(
+        &self,
+        workflow: Option<&str>,
+        agents: &[NewTaskAgent],
+    ) -> Result<()> {
+        let mut agents = agents.to_vec();
+        let mut tx = self.w().begin().await?;
+        Self::standalone_steps_in_tx(&mut tx, workflow, &mut agents).await?;
+        for skill in agents.iter().flat_map(|agent| &agent.skills) {
+            Self::check_agent_skill_in_tx(&mut tx, skill, false).await?;
+        }
+        Ok(())
+    }
+
     /// Resolve and validate the same workflow snapshot for local and far goal-less admission.
     pub async fn standalone_task_steps(
         &self,
