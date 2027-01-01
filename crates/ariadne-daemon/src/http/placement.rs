@@ -10,7 +10,7 @@ use ariadne_store::{Repository, StoreError};
 use futures_util::future::join_all;
 
 use super::AppState;
-use super::error::ApiError;
+use super::error::{ApiError, ApiResult};
 use super::source_tasks::{check_title_support, worker_protocol};
 use super::tasks::{check_host, far_client};
 
@@ -32,18 +32,42 @@ pub struct Refusal {
     pub reason: String,
 }
 
-/// Whether some host can run a task of `repo` that staffs `models`, now or
-/// once its hold lifts: `Ok(true)` where this daemon can, `Ok(false)` where
-/// only a far host can. Where none can, the reason for each one.
+/// What a task needs of the host that takes it.
+#[derive(Debug, Clone, Copy)]
+pub struct Needs<'a> {
+    pub repo: &'a Repository,
+    /// The models it staffs.
+    pub models: &'a [String],
+    /// It has no goal.
+    pub goal_less: bool,
+    /// A task with a title of the daemon needs a far host that takes it.
+    pub title_source: Option<&'a str>,
+    /// The base branch that the task or its goal names.
+    pub named_base: Option<&'a str>,
+}
+
+/// Refuse far host `name` for work on `named_base`. The draft of a worker
+/// carries no named base yet: without this, the task would run on the base
+/// branch of the repository there.
+pub(super) fn check_named_base(name: &str, named_base: Option<&str>) -> ApiResult<()> {
+    match named_base {
+        None => Ok(()),
+        Some(base) => Err(ApiError::conflict(format!(
+            "host {name} does not support a named base branch, so it cannot run the task on \
+             {base}; name host local"
+        ))),
+    }
+}
+
+/// Whether some host can run a task with `needs`, now or once its hold lifts:
+/// `Ok(true)` where this daemon can, `Ok(false)` where only a far host can.
+/// Where none can, the reason for each one.
 pub(super) async fn runnable(
     state: &AppState,
-    repo: &Repository,
-    models: &[String],
-    goal_less: bool,
-    title_source: Option<&str>,
+    needs: Needs<'_>,
 ) -> Result<Result<bool, Vec<Refusal>>, StoreError> {
     let catalog = local_catalog(state).await?;
-    let Err(reason) = local_capable(&catalog, models) else {
+    let Err(reason) = local_capable(&catalog, needs.models) else {
         return Ok(Ok(true));
     };
     let mut hosts = state.hosts.list();
@@ -51,7 +75,7 @@ pub(super) async fn runnable(
     let verdicts = join_all(
         hosts
             .iter()
-            .map(|host| far_capable(state, &host.name, repo, models, goal_less, title_source)),
+            .map(|host| far_capable(state, &host.name, needs)),
     )
     .await;
     let mut refusals = vec![Refusal {
@@ -70,19 +94,15 @@ pub(super) async fn runnable(
     Ok(Err(refusals))
 }
 
-/// The host for a task of `repo` that staffs `models`, with no goal
-/// where `goal_less`, among the hosts that `exclude` does not name: `local` or
-/// a host name. A task with a `title_source` needs a far host that takes it.
-/// Where no host is eligible, the reason for each one.
+/// The host for a task with `needs`, among the hosts that `exclude` does not
+/// name: `local` or a host name. Where no host is eligible, the reason for
+/// each one.
 ///
 /// A caller that gives the task the host holds [`AppState::placement`] from
 /// before this call until the task has it.
 pub async fn place_task(
     state: &AppState,
-    repo: &Repository,
-    models: &[String],
-    goal_less: bool,
-    title_source: Option<&str>,
+    needs: Needs<'_>,
     exclude: &[String],
 ) -> Result<Result<String, Vec<Refusal>>, StoreError> {
     let mut hosts = state.hosts.list();
@@ -91,7 +111,7 @@ pub async fn place_task(
     let verdicts = join_all(
         hosts
             .iter()
-            .map(|host| eligible(state, host, repo, models, goal_less, title_source, &local)),
+            .map(|host| eligible(state, host, needs, &local)),
     )
     .await;
     let active = state.store.active_tasks_by_host().await?;
@@ -130,14 +150,11 @@ async fn local_catalog(state: &AppState) -> Result<HashMap<String, bool>, StoreE
 /// Whether `host` can take the task: it is `ready`, it is not held, it holds
 /// a checkout of the repository, it lists each model, turned on, and a far
 /// one speaks the protocol of far tasks, takes moved ones and takes the
-/// `title_source` of the task.
+/// `title_source` and the named base of the task.
 async fn eligible(
     state: &AppState,
     host: &HostDto,
-    repo: &Repository,
-    models: &[String],
-    goal_less: bool,
-    title_source: Option<&str>,
+    needs: Needs<'_>,
     local: &HashMap<String, bool>,
 ) -> Result<(), String> {
     let name = &host.name;
@@ -149,10 +166,8 @@ async fn eligible(
         return Err(format!("host {name} is held: {why}"));
     }
     match host.kind {
-        HostKind::Local => local_capable(local, models),
-        HostKind::Direct | HostKind::Ssh => {
-            far_capable(state, name, repo, models, goal_less, title_source).await
-        }
+        HostKind::Local => local_capable(local, needs.models),
+        HostKind::Direct | HostKind::Ssh => far_capable(state, name, needs).await,
     }
 }
 
@@ -170,19 +185,14 @@ fn local_capable(catalog: &HashMap<String, bool>, models: &[String]) -> Result<(
 }
 
 /// [`eligible`] for far host `name`, whatever its hold.
-async fn far_capable(
-    state: &AppState,
-    name: &str,
-    repo: &Repository,
-    models: &[String],
-    goal_less: bool,
-    title_source: Option<&str>,
-) -> Result<(), String> {
+async fn far_capable(state: &AppState, name: &str, needs: Needs<'_>) -> Result<(), String> {
     let far = async {
-        check_host(state, name, repo, models, true).await?;
-        let protocol = worker_protocol(state, name, &far_client(state, name)?, goal_less).await?;
+        check_named_base(name, needs.named_base)?;
+        check_host(state, name, needs.repo, needs.models, true).await?;
+        let client = far_client(state, name)?;
+        let protocol = worker_protocol(state, name, &client, needs.goal_less).await?;
         super::moves::check_takes_moves(name, &protocol)?;
-        check_title_support(name, &protocol, title_source)
+        check_title_support(name, &protocol, needs.title_source)
     };
     far.await
         .map_err(|error: ApiError| error.body.error.message)

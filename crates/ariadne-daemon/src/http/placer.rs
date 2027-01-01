@@ -19,7 +19,7 @@ use tokio::task::JoinHandle;
 use tracing::{info, warn};
 
 use super::AppState;
-use super::placement::{Refusal, place_task, reasons};
+use super::placement::{Needs, Refusal, place_task, reasons};
 use crate::scheduler::stacked_upstreams;
 
 /// The tasks that can start and have no host yet, by id. The ids sort by
@@ -117,10 +117,11 @@ async fn place(state: &AppState, id: &str) -> Result<Placed, StoreError> {
         task => task?,
     };
     // The scheduler asks again for a task that is ready later.
-    if task.status() != TaskStatus::Ready
-        || !state.store.task_unplaced(id).await?
-        || state.store.task_goal(&task).await?.status() != GoalStatus::Active
-    {
+    if task.status() != TaskStatus::Ready || !state.store.task_unplaced(id).await? {
+        return Ok(Placed::Done);
+    }
+    let goal = state.store.task_goal(&task).await?;
+    if goal.status() != GoalStatus::Active {
         return Ok(Placed::Done);
     }
     let repo = state.store.get_repository(&task.repo_id).await?;
@@ -144,11 +145,17 @@ async fn place(state: &AppState, id: &str) -> Result<Placed, StoreError> {
         let hosts = state.hosts.list().into_iter().map(|host| host.name);
         hosts.filter(|host| host != LOCAL_HOST).collect()
     };
+    let needs = Needs {
+        repo: &repo,
+        models: &models,
+        goal_less: task.goal_id.is_none(),
+        title_source: task.title_source.as_deref(),
+        // The goal of a goal-less task stands for the task, its base too.
+        named_base: goal.base_branch.as_deref(),
+    };
     let mut refused = Vec::new();
     loop {
-        let goal_less = task.goal_id.is_none();
-        let titled = task.title_source.as_deref();
-        let host = match place_task(state, &repo, &models, goal_less, titled, &exclude).await? {
+        let host = match place_task(state, needs, &exclude).await? {
             Ok(host) => host,
             Err(refusals) => {
                 refused.extend(refusals);

@@ -177,6 +177,7 @@ async fn unplaced_agents(
     agents: &[AgentAssignment],
     goal_less: bool,
     title_source: Option<&str>,
+    named_base: Option<&str>,
     manual: bool,
 ) -> ApiResult<Vec<NewTaskAgent>> {
     // A model written wrong is refused as such, not as one that no host has.
@@ -184,7 +185,14 @@ async fn unplaced_agents(
         pins::spelled(&agent.model)?;
     }
     let repo = state.store.get_repository(repo_id).await?;
-    match placement::runnable(state, &repo, &models_of(agents), goal_less, title_source).await? {
+    let needs = placement::Needs {
+        repo: &repo,
+        models: &models_of(agents),
+        goal_less,
+        title_source,
+        named_base,
+    };
+    match placement::runnable(state, needs).await? {
         Ok(true) => resolve_agents(state, agents, manual).await,
         Ok(false) => far_agents(agents),
         Err(refusals) => Err(ApiError::conflict(format!(
@@ -379,6 +387,7 @@ pub(super) async fn prepare(
         Some(host) => {
             let repo = state.store.get_repository(&repo_id).await?;
             check_host(state, host, &repo, &models_of(&req.agents), !manual).await?;
+            placement::check_named_base(host, goal.base_branch.as_deref())?;
             Some(host.to_string())
         }
         None => None,
@@ -386,7 +395,8 @@ pub(super) async fn prepare(
     let agents = match &host {
         Some(_) => far_agents(&req.agents)?,
         None if unplaced => {
-            unplaced_agents(state, &repo_id, &req.agents, false, None, manual).await?
+            let base = goal.base_branch.as_deref();
+            unplaced_agents(state, &repo_id, &req.agents, false, None, base, manual).await?
         }
         None => resolve_agents(state, &req.agents, manual).await?,
     };
@@ -658,7 +668,9 @@ pub(super) async fn update(
                 Some(_) => None,
                 None => current.title_source.as_deref(),
             };
-            Some(unplaced_agents(&state, &current.repo_id, a, goal_less, titled, manual).await?)
+            let base = state.store.task_goal(&current).await?.base_branch;
+            let (repo, base) = (&current.repo_id, base.as_deref());
+            Some(unplaced_agents(&state, repo, a, goal_less, titled, base, manual).await?)
         }
         Some(a) => Some(resolve_agents(&state, a, ctx.actor == Actor::User).await?),
         None => None,
@@ -1126,18 +1138,11 @@ pub(super) async fn create_standalone(
         Some(host) => {
             let repo = state.store.get_repository(&req.repo_id).await?;
             check_host(&state, host, &repo, &models_of(&req.agents), false).await?;
+            placement::check_named_base(host, req.base_branch.as_deref())?;
             Some(host.to_string())
         }
     };
     if let Some(host) = &host {
-        // The draft of a worker carries no named base yet: without this, the
-        // task would run on the base branch of the repository there.
-        if let Some(base) = &req.base_branch {
-            return Err(ApiError::conflict(format!(
-                "host {host} does not support a named base branch, so it cannot run the task on \
-                 {base}; name host local"
-            )));
-        }
         let mut agents = far_agents(&req.agents)?;
         let steps = state
             .store
@@ -1166,7 +1171,8 @@ pub(super) async fn create_standalone(
     let agents = match unplaced {
         true => {
             let (repo, agents) = (&req.repo_id, &req.agents);
-            unplaced_agents(&state, repo, agents, true, title_source, true).await?
+            let base = req.base_branch.as_deref();
+            unplaced_agents(&state, repo, agents, true, title_source, base, true).await?
         }
         false => resolve_agents(&state, &req.agents, true).await?,
     };
