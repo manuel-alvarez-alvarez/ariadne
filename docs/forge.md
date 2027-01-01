@@ -55,7 +55,9 @@ login beside it.
 
 The same checkout — the same host, owner and repository name — can only be
 enabled on one registered repository row at a time, even registered twice
-under two base branches: see [Troubleshooting](#troubleshooting).
+under two base branches. To work on another base, do not register the checkout
+again. [Name the base](how-it-works.md#name-a-base-branch) on the goal or the
+task.
 
 ## Every review starts manually
 
@@ -565,7 +567,9 @@ ariadne goal create --from-issue https://github.com/owner/repo/issues/7 \
 reads the issue and uses its title and body where `--title` and `-d` are
 not given, and keeps the issue's URL on the goal: the orchestrator is
 briefed to require every author's request body to say `Closes <url>`, so
-merging the request closes the issue with it. `ariadne goal inspect` and the
+merging the request closes the issue with it. A merge into a
+[named base](how-it-works.md#the-first-landing-on-it) other than the default
+branch does not close the issue. `ariadne goal inspect` and the
 goal panel both link the issue. In the desktop app, **Create goal** on an
 Issues row opens the New dialog on Goal, with the description, repository and
 host of the issue. The goal takes the title of the issue. The model starts at
@@ -625,9 +629,10 @@ it.
 **Enabling is refused with 409, naming another repository.**
 The same checkout's remote — the same host, owner and name — is already
 enabled on that repository row, commonly the same checkout registered a
-second time under another base branch. Disable the integration there first,
-or work from that row instead of registering a second one: one forge
-repository is enabled on one row at a time.
+second time under another base branch. One forge repository is enabled on one
+row at a time. Work from that row. For another base branch,
+[name the base](how-it-works.md#name-a-base-branch) on the goal or the task. To
+use the new row instead, disable the integration on the other row first.
 
 For Ariadne, only main requires linear history. Merge main into published PR branches and push normally.
 Never rebase published Ariadne PR commits. Never force-push main.

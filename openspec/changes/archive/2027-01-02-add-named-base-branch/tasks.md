@@ -12,7 +12,7 @@ the item says that the test exists. Run the Rust tests with
 - [x] 1.2 Take `base_branch` on `POST /v1/goals` and `POST /v1/tasks`, and store it; verify with `named_base.rs` `a_goal_and_a_standalone_task_take_a_named_base` and `a_null_base_is_no_named_base`
 - [x] 1.3 Refuse a base on the create of a goal task and on the edit of a task; verify with `named_base.rs` `a_goal_task_and_a_task_edit_take_no_base`
 - [x] 1.4 Refuse a name that `git check-ref-format --branch` refuses with 400; verify with `named_base.rs` `a_base_that_is_no_branch_name_is_refused`, over `main~1`, `HEAD` and an empty name
-- [x] 1.5 Refuse a base that the checkout lacks with 409 and its name, take the unborn base of the repository, and leave an existing branch at its tip; verify with `named_base.rs` `a_base_that_the_checkout_lacks_is_refused`, `the_unborn_base_of_the_repository_can_be_named` and `an_existing_base_keeps_its_tip_and_is_not_pushed`
+- [x] 1.5 Take the unborn base of the repository, and leave an existing branch at its tip; verify with `named_base.rs` `the_unborn_base_of_the_repository_can_be_named` and `an_existing_base_keeps_its_tip_and_is_not_pushed`
 - [x] 1.6 Resolve the base in effect in one place; verify with `named_base.rs` `each_task_of_a_goal_has_the_base_of_its_goal` and `an_old_task_in_another_repository_keeps_that_base`
 - [x] 1.7 Keep a named base through an edit of the repository and through a retry, and let work with no named base follow the edit; verify with `named_base.rs` `a_repository_edit_leaves_a_named_base` and `work_with_no_named_base_follows_the_repository`
 - [x] 1.8 Give `GoalDto.base_branch` and `TaskDto.base_branch`, required in OpenAPI, and accept an answer with no such field; verify with `named_base.rs` `a_goal_and_a_task_read_give_the_base_in_effect`, `a_task_list_row_has_no_base` and `the_openapi_schema_requires_the_base_of_an_answer`, and with `a_goal_and_a_task_of_an_older_daemon_decode` in `crates/ariadne-api/src/`
@@ -29,7 +29,7 @@ the item says that the test exists. Run the Rust tests with
 
 ## 2. missing-base-branch
 
-- [x] 2.1 Make an absent base at the tip of the local base of the repository, with no change of the checked-out branch, also in a checkout with no remote; verify with `missing_base.rs` `an_absent_base_is_made_from_the_repository_base` and `a_checkout_with_no_remote_gets_the_branch`, in place of `a_base_that_the_checkout_lacks_is_refused` of item 1.5
+- [x] 2.1 Make an absent base at the tip of the local base of the repository, with no change of the checked-out branch, also in a checkout with no remote; verify with `missing_base.rs` `an_absent_base_is_made_from_the_repository_base` and `a_checkout_with_no_remote_gets_the_branch`
 - [x] 2.2 Make a local branch from a base that only the remote has, and push nothing; verify with `missing_base.rs` `a_base_that_only_the_remote_has_becomes_a_local_branch`
 - [x] 2.3 Push a base that the create made where the integration is on, before the answer; verify with `missing_base.rs` `a_new_base_is_on_the_forge_remote_when_the_create_answers` and `a_new_base_is_not_pushed_with_the_integration_off`, against a local bare remote
 - [x] 2.4 Refuse the create with 409, the branch and the cause, and make no goal and no task, where the base cannot be looked up, made or pushed; verify with `missing_base.rs` `a_refused_push_refuses_the_create`, `a_blocked_branch_name_refuses_the_create`, `a_remote_that_does_not_answer_refuses_the_create` and `a_repository_with_no_commit_has_no_tip_for_a_new_base`
@@ -75,12 +75,12 @@ the item says that the test exists. Run the Rust tests with
 
 ## 6. archive-named-base
 
-- [ ] 6.1 Check that each test that a finished item names exists, except `a_base_that_the_checkout_lacks_is_refused`, which item 2.1 replaces; verify with one `grep -rn "<name>" crates ui/src` for each name
-- [ ] 6.2 Explain a named base, its creation, its push and the first landing on it in `docs/how-it-works.md`, with the limit of the `Closes` line; verify that `grep -n "named base" docs/how-it-works.md` finds it
-- [ ] 6.3 Explain a named base on another host and the upgrade of an older worker in `docs/hosts.md`; verify that `grep -n "named base" docs/hosts.md` finds it
-- [ ] 6.4 Give the named base in each page that tells the user to register a checkout again for another base, such as `docs/forge.md`; verify with `grep -rn "base branch" docs` and a read of each match
-- [ ] 6.5 Resolve each relative link of the changed pages; verify that the target of each one exists, as `docs/AGENTS.md` asks
-- [ ] 6.6 Add the named base to the `## Purpose` of `goal-and-task-lifecycle` and of `repositories-branches-and-worktrees`, by hand and in the commit of the archive; verify with `scripts/openspec.sh validate --all --strict`
+- [x] 6.1 Check that each test that a finished item names exists; verify with one `grep -rn "<name>" crates ui/src` for each name
+- [x] 6.2 Explain a named base, its creation, its push and the first landing on it in `docs/how-it-works.md`, with the limit of the `Closes` line; verify that `grep -n "named base" docs/how-it-works.md` finds it
+- [x] 6.3 Explain a named base on another host and the upgrade of an older worker in `docs/hosts.md`; verify that `grep -n "named base" docs/hosts.md` finds it
+- [x] 6.4 Give the named base in each page that tells the user to register a checkout again for another base, such as `docs/forge.md`; verify with `grep -rn "base branch" docs` and a read of each match
+- [x] 6.5 Resolve each relative link of the changed pages; verify that the target of each one exists, as `docs/AGENTS.md` asks
+- [x] 6.6 Add the named base to the `## Purpose` of `goal-and-task-lifecycle` and of `repositories-branches-and-worktrees`, by hand and in the commit of the archive; verify with `scripts/openspec.sh validate --all --strict`
 
 Workflow follow-up, when each item above is `- [x]`:
 
