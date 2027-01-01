@@ -64,6 +64,11 @@ a path.
 - **WHEN** a metric names a repository
 - **THEN** `repo` is the last part of its checkout path
 
+#### Scenario: A goal and its orchestrator
+- **GIVEN** a goal in the checkout `/src/widgets`
+- **WHEN** the goal or the session of its orchestrator is counted
+- **THEN** `repo` is `widgets`
+
 ### Requirement: Model attribute
 `model` SHALL be the catalog id, `<agent>:<model>`.
 
@@ -105,11 +110,16 @@ and labels remain unchanged.
 
 ### Requirement: Label of an absent value
 An absent value SHALL be the label `none`: a session with no seat, a task with no
-column, a flag that is not raised, a goal over several repositories.
+column, a flag that is not raised.
+
+#### Scenario: A session with no seat
+- **WHEN** a session with no seat is counted
+- **THEN** its `seat` is `none`
 
 #### Scenario: A goal over two repositories
-- **WHEN** a goal over several repositories is counted
-- **THEN** its `repo` is `none`
+- **GIVEN** a goal that had two repositories before the upgrade
+- **WHEN** the goal is counted
+- **THEN** its `repo` is the repository that it kept, and not `none`
 
 ### Requirement: Monotonic counters
 A counter SHALL be monotonic.

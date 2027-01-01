@@ -54,16 +54,15 @@ The default workflow of a repository registered without one SHALL be
 
 #### Scenario: Another default
 - **WHEN** a repository is registered or edited with another default
-- **THEN** new goals with no workflow, with this repository first, take that
-  default
+- **THEN** new goals in this repository with no workflow take that default
 
 ### Requirement: Workflow of a goal with none named
-A goal that leaves its workflow out SHALL take the default of its first
-repository (`workflows`).
+A goal that leaves its workflow out SHALL take the default of its repository
+(`workflows`).
 
 #### Scenario: A goal with no workflow
 - **WHEN** a goal is created with no workflow
-- **THEN** it takes the default of its first repository
+- **THEN** it takes the default of its repository
 
 ### Requirement: Change of the default workflow
 A change of a repository's default workflow SHALL change no existing goal.
@@ -337,13 +336,13 @@ The scheduler SHALL retry a failed git start.
 - **THEN** the scheduler starts it again later
 
 ### Requirement: Place of an orchestrator
-An orchestrator SHALL work in the repository's primary checkout, not a worktree
-of its own: it is the first repository of its goal.
+An orchestrator SHALL work in the primary checkout of the repository of its goal,
+not a worktree of its own.
 
 #### Scenario: An orchestrator
-- **GIVEN** a goal with two repositories
+- **GIVEN** a goal in a repository
 - **WHEN** its orchestrator starts
-- **THEN** it works in the primary checkout of the first one
+- **THEN** it works in the primary checkout of that repository
 
 ### Requirement: Removal of a landed task's worktree
 A task's worktree SHALL be removed when the task lands, when

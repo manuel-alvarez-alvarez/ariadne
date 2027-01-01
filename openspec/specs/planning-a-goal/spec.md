@@ -28,27 +28,31 @@ Out of scope:
 
 ## Requirements
 
-### Requirement: One session in the first checkout
-A goal with a local orchestrator SHALL open with one session in its first
-repository's primary checkout.
+### Requirement: One session in the checkout of the goal
+A goal with a local orchestrator SHALL open with one session in the primary
+checkout of its repository.
 
 #### Scenario: A new goal
 - **WHEN** a goal with a local orchestrator is created
-- **THEN** one session opens in the first repository's primary checkout
+- **THEN** one session opens in the primary checkout of its repository
 
 ### Requirement: Content of the orchestrator briefing
 The orchestrator briefing SHALL describe the goal, its workflow and its
-repositories. The workflow part is the name, then one line per column with its
+repository. The workflow part is the name, then one line per column with its
 id, title, skills, capability band, and description.
 
 #### Scenario: A workflow and its columns
 - **WHEN** the orchestrator is briefed
 - **THEN** the briefing names the workflow and its columns
 
-#### Scenario: Every repository
-- **GIVEN** a goal with several repositories
+#### Scenario: The repository
 - **WHEN** the orchestrator is briefed
-- **THEN** it names every repository with its base branch
+- **THEN** the briefing names the repository of the goal with its base branch
+
+#### Scenario: Every repository
+- **GIVEN** a goal that had several repositories before the upgrade
+- **WHEN** the orchestrator is briefed
+- **THEN** the briefing names the repository that the goal kept, and no other
 
 #### Scenario: No forge
 - **WHEN** the orchestrator's own texts are read
@@ -56,12 +60,12 @@ id, title, skills, capability band, and description.
 
 ### Requirement: Workflow of a goal in planning
 The workflow of a goal SHALL be chosen when the goal is created, or taken from
-the default of its first repository (`workflows`).
+the default of its repository (`workflows`).
 
 #### Scenario: No workflow named
 - **GIVEN** a goal created with no workflow
 - **WHEN** it is planned
-- **THEN** it runs on its first repository's default
+- **THEN** it runs on its repository's default
 
 ### Requirement: No question about the workflow
 The orchestrator SHALL read the workflow off the briefing, and SHALL NOT ask for

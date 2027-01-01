@@ -40,6 +40,6 @@ Each section is one task of the goal, with the same key. Run the Rust tests with
 
 ## 4. archive
 
-- [ ] 4.1 Find each rule on several repositories of a goal that is left; verify that `grep -rniE "first repository|repository_ids|goal_repositories" crates/*/src ui/src docs openspec/specs` names only the refusal of the old field and the filter of the learned approvals
-- [ ] 4.2 Check that each test that a finished item names exists; verify with one `grep -rn "<name>" crates ui/src` for each name
-- [ ] 4.3 Archive the change; verify with `scripts/openspec.sh archive one-repository-per-goal --yes` and `scripts/openspec.sh validate --all --strict`
+- [x] 4.1 Find each rule on several repositories of a goal that is left; verify that `grep -rniE "first repository|repository_ids|goal_repositories" crates/*/src ui/src docs openspec/specs` names only the refusal of the old field and the filter of the learned approvals
+- [x] 4.2 Check that each test that a finished item names exists; verify with one `grep -rn "<name>" crates ui/src` for each name
+- [x] 4.3 Archive the change; verify with `scripts/openspec.sh archive one-repository-per-goal --yes` and `scripts/openspec.sh validate --all --strict`

@@ -819,21 +819,13 @@ rules for both are in `desktop-app`, not here.
 - **THEN** the preview and the error marks come from `POST /v1/workflows/parse`
 
 ### Requirement: Workflow of a goal
-A goal SHALL take its named workflow, else the default of its first repository,
-which is `develop-review-merge` where none was set.
+A goal SHALL take its named workflow, else the default of its repository, which
+is `develop-review-merge` where none was set.
 
 #### Scenario: A goal with no workflow
 - **GIVEN** a repository with a default workflow
 - **WHEN** a goal is created with no workflow
-- **THEN** it takes the default of its first repository
-
-### Requirement: First repository of a goal
-The first repository of a goal SHALL follow the existing order of path and base
-branch.
-
-#### Scenario: A goal with two repositories
-- **WHEN** a goal is created with two repositories and no workflow
-- **THEN** the first one by path and base branch gives the default
+- **THEN** it takes the default of its repository
 
 ### Requirement: Snapshot of the columns
 The creation of a goal SHALL copy each column into the goal's own columns in
