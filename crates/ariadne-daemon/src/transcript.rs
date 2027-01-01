@@ -6,10 +6,12 @@
 //! a file keyed by the ACP session id (`agent_sessions.internal_session_id`):
 //!
 //! - Codex: `$CODEX_HOME/sessions/**/rollout-*<id>.jsonl`, whose
-//!   `token_count` lines each carry the session's running total.
+//!   `token_count` lines each carry the session's running total, and the
+//!   rollouts of its subagents, which that total leaves out.
 //! - Claude Code: `$CLAUDE_CONFIG_DIR/projects/<slug>/<id>.jsonl`, and the
 //!   subagent files under `<slug>/<id>/subagents/agent-*.jsonl`, whose
-//!   `assistant` lines each carry one model request's usage.
+//!   `assistant` lines each carry one model request's usage. The requests that
+//!   compact the conversation are under `<slug>/<id>/subagents/model-calls/`.
 //! - Antigravity: `~/.gemini/antigravity-cli/brain/<id>/.system_generated/
 //!   logs/transcript.jsonl`, whose `PLANNER_RESPONSE` lines each carry one
 //!   model request's usage.
@@ -20,7 +22,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs::File;
-use std::io::{Read, Seek, SeekFrom};
+use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
 use ariadne_core::TokenUsage;
@@ -266,7 +268,11 @@ impl LaunchTranscript {
                 self.earlier_prompts,
             ))
         } else if let Some(path) = codex_rollout(&self.homes.codex.join("sessions"), id) {
-            Found::Codex(CodexRollout::new(path))
+            let subagents = CodexSubagents::new(self.homes.codex.join("sessions"), &path, id);
+            Found::Codex(CodexRollout {
+                subagents: Some(subagents),
+                ..CodexRollout::new(path)
+            })
         } else {
             return;
         };
@@ -405,6 +411,98 @@ struct CodexRollout {
     /// request, also where it is equal to the last one.
     #[serde(default)]
     answered: bool,
+    /// The subagents of the session. None for a subagent's own rollout, and in
+    /// what a daemon before this field saved for a launch: its baseline does
+    /// not tell the subagents of an earlier launch apart.
+    #[serde(default)]
+    subagents: Option<CodexSubagents>,
+}
+
+/// The rollouts of a Codex session's subagents, nested ones included. Each is a
+/// file of its own, whose `session_meta` names the session, and the running
+/// total of the session holds none of their tokens: measured on rollouts of
+/// Codex 0.156 to 0.180 on 2027-01-01.
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+struct CodexSubagents {
+    sessions: PathBuf,
+    /// The directory of the session's own rollout, which is named after the day
+    /// it began. No subagent has an earlier one.
+    day: PathBuf,
+    session_id: String,
+    rollouts: Vec<CodexRollout>,
+    /// The rollouts of other sessions, and the session's own.
+    #[serde(skip)]
+    others: HashSet<PathBuf>,
+}
+
+impl CodexSubagents {
+    fn new(sessions: PathBuf, own: &Path, session_id: &str) -> Self {
+        Self {
+            sessions,
+            day: own.parent().unwrap_or(own).to_path_buf(),
+            session_id: session_id.to_string(),
+            rollouts: Vec::new(),
+            others: HashSet::from([own.to_path_buf()]),
+        }
+    }
+
+    /// Read what each subagent wrote since the last read.
+    fn read(&mut self) {
+        let sessions = self.sessions.clone();
+        self.find_in(&sessions);
+        for rollout in &mut self.rollouts {
+            rollout.read();
+        }
+    }
+
+    fn find_in(&mut self, dir: &Path) {
+        for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            let path = entry.path();
+            if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                if path >= self.day || self.day.starts_with(&path) {
+                    self.find_in(&path);
+                }
+                continue;
+            }
+            let named = entry
+                .file_name()
+                .to_str()
+                .is_some_and(|name| name.starts_with("rollout-") && name.ends_with(".jsonl"));
+            if !named
+                || self.others.contains(&path)
+                || self.rollouts.iter().any(|known| known.tail.path == path)
+            {
+                continue;
+            }
+            match codex_parents(&path) {
+                Some(parents) if parents.contains(&self.session_id) => {
+                    self.rollouts.push(CodexRollout::new(path));
+                }
+                Some(_) => {
+                    self.others.insert(path);
+                }
+                // Its first line is still being written.
+                None => {}
+            }
+        }
+    }
+}
+
+/// The sessions that the first line of a rollout says it belongs to, or `None`
+/// where that line is not whole yet. A session of its own names itself.
+fn codex_parents(path: &Path) -> Option<Vec<String>> {
+    let mut line = Vec::new();
+    BufReader::new(File::open(path).ok()?)
+        .read_until(b'\n', &mut line)
+        .ok()?;
+    if line.last() != Some(&b'\n') {
+        return None;
+    }
+    let meta: Value = serde_json::from_slice(&line).unwrap_or_default();
+    let parents = ["/payload/session_id", "/payload/parent_thread_id"]
+        .into_iter()
+        .filter_map(|key| meta.pointer(key)?.as_str().map(str::to_string));
+    Some(parents.collect())
 }
 
 impl CodexRollout {
@@ -416,6 +514,7 @@ impl CodexRollout {
             current: None,
             began: false,
             answered: false,
+            subagents: None,
         }
     }
 
@@ -424,16 +523,27 @@ impl CodexRollout {
     fn take_baseline(&mut self) {
         self.read();
         self.models.clear();
+        for subagent in self.subagents.iter_mut().flat_map(|all| &mut all.rollouts) {
+            subagent.models.clear();
+        }
     }
 
     fn read(&mut self) -> BTreeMap<String, TokenUsage> {
         for line in self.tail.new_lines() {
             self.take(&line);
         }
-        self.models.clone()
+        let mut models = self.models.clone();
+        if let Some(subagents) = &mut self.subagents {
+            subagents.read();
+            for (model, usage) in subagents.rollouts.iter().flat_map(|one| &one.models) {
+                *models.entry(model.clone()).or_default() += *usage;
+            }
+        }
+        models
     }
 
-    /// Read until this launch has spent `past`.
+    /// Read until this launch has spent `past`, which a daemon counted that
+    /// read no subagent.
     fn read_to(&mut self, past: &TokenUsage) -> Option<BTreeMap<String, TokenUsage>> {
         let lines = self.tail.new_lines();
         lines.iter().find(|line| {
@@ -533,12 +643,63 @@ struct ClaudeTranscript {
     baseline: HashSet<String>,
     /// The model and the usage of each request, by its id.
     requests: HashMap<String, (String, TokenUsage)>,
+    /// None in what a daemon before this field saved for a launch: its
+    /// baseline does not tell the calls of an earlier launch apart.
+    #[serde(default)]
+    model_calls: Option<ClaudeModelCalls>,
+}
+
+/// The requests that Claude Code makes outside the conversation, which are in
+/// neither the main file nor one of a subagent. Each one that compacts the
+/// conversation reads all of it. A call is a chain of lines: what was `sent`,
+/// with the model, its prompt, and what `came`, with the usage. Measured on
+/// Claude Code 2.1.341 to 2.1.358 on 2027-01-01.
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+struct ClaudeModelCalls {
+    tail: Tail,
+    /// The model of the call that each line is of, by the line's `uuid`.
+    models: HashMap<String, String>,
+}
+
+impl ClaudeModelCalls {
+    fn new(subagents_dir: &Path) -> Self {
+        Self {
+            tail: Tail::new(subagents_dir.join("model-calls/calls.jsonl.record")),
+            models: HashMap::new(),
+        }
+    }
+
+    /// The calls answered since the last read: the id, the model and the usage
+    /// of each.
+    fn read(&mut self) -> Vec<(String, (String, TokenUsage))> {
+        let mut calls = Vec::new();
+        for line in self.tail.new_lines() {
+            let text = |key: &str| line.pointer(key).and_then(Value::as_str);
+            let Some(uuid) = text("/uuid") else {
+                continue;
+            };
+            let model = text("/attachment/sent/model")
+                .or_else(|| Some(self.models.get(text("/parentUuid")?)?.as_str()))
+                .unwrap_or_default()
+                .to_string();
+            if let Some(usage) = line
+                .pointer("/attachment/came/usage")
+                .filter(|usage| usage.is_object())
+            {
+                let id = text("/attachment/came/requestId").unwrap_or(uuid);
+                calls.push((id.to_string(), (model.clone(), claude_request_usage(usage))));
+            }
+            self.models.insert(uuid.to_string(), model);
+        }
+        calls
+    }
 }
 
 impl ClaudeTranscript {
     fn new(main: PathBuf, subagents_dir: PathBuf) -> Self {
         Self {
             main: Tail::new(main),
+            model_calls: Some(ClaudeModelCalls::new(&subagents_dir)),
             subagents_dir,
             subagents: Vec::new(),
             baseline: HashSet::new(),
@@ -556,10 +717,17 @@ impl ClaudeTranscript {
         for line in self.new_lines() {
             self.take(&line);
         }
+        let calls = self.model_calls.as_mut().map(ClaudeModelCalls::read);
+        for (id, call) in calls.unwrap_or_default() {
+            if !self.baseline.contains(&id) {
+                self.requests.insert(id, call);
+            }
+        }
         self.models()
     }
 
-    /// Read until this launch has spent `past`. The files take turns by the time
+    /// Read until this launch has spent `past`, which a daemon counted that
+    /// read no call outside the conversation. The files take turns by the time
     /// each line was written, as they did while the launch ran.
     fn read_to(&mut self, past: &TokenUsage) -> Option<BTreeMap<String, TokenUsage>> {
         let mut lines = self.new_lines();
@@ -1314,5 +1482,162 @@ mod tests {
         let mut transcript = LaunchTranscript::open(homes, "abc", dir.path(), false);
         transcript.end_turn(input(100), input(100));
         assert!(!transcript.owes_lines());
+    }
+
+    /// The record of one compaction request, as Claude Code 2.1.355 writes it.
+    fn compaction(id: &str, model: &str, usage: Option<[u64; 4]>) -> [String; 3] {
+        let usage = usage.map(|[fresh, read, written, output]| {
+            json!({"input_tokens": fresh, "cache_read_input_tokens": read,
+                   "cache_creation_input_tokens": written, "output_tokens": output})
+        });
+        [
+            json!({"type": "attachment", "uuid": format!("{id}-sent"), "parentUuid": null,
+                "attachment": {"type": "model_call", "source": "compact",
+                    "sent": {"model": model}}}),
+            json!({"type": "user", "uuid": format!("{id}-prompt"),
+                "parentUuid": format!("{id}-sent"), "message": {"role": "user"}}),
+            json!({"type": "attachment", "uuid": format!("{id}-came"),
+                "parentUuid": format!("{id}-prompt"),
+                "attachment": {"type": "model_call", "source": "compact",
+                    "came": {"requestId": id, "usage": usage}}}),
+        ]
+        .map(|line| line.to_string())
+    }
+
+    #[test]
+    fn a_claude_compaction_counts_once_at_its_own_model() {
+        let dir = tempfile::tempdir().unwrap();
+        let project = claude_project_dir(&dir.path().join("claude"), dir.path()).unwrap();
+        append(
+            &project.join("abc.jsonl"),
+            &[assistant("msg_1", 1, 100, 10, 5)],
+        );
+        let calls = project.join("abc/subagents/model-calls/calls.jsonl.record");
+        append(
+            &calls,
+            &compaction("req_1", "opus", Some([1733, 362_171, 3712, 6015])),
+        );
+        append(&calls, &compaction("req_2", "opus", None));
+        let mut transcript = LaunchTranscript::open(homes(dir.path()), "abc", dir.path(), false);
+        let compacted = TokenUsage {
+            input_tokens: 367_616,
+            cached_input_tokens: 362_171,
+            cache_write_input_tokens: 3712,
+            output_tokens: 6015,
+            ..TokenUsage::default()
+        };
+        assert_eq!(transcript.usage().unwrap()["opus"], compacted);
+        assert_eq!(transcript.usage().unwrap()["opus"], compacted);
+        assert_eq!(spent(&mut transcript).unwrap().input_tokens, 367_727);
+    }
+
+    #[test]
+    fn a_resumed_claude_launch_leaves_an_earlier_compaction_out() {
+        let dir = tempfile::tempdir().unwrap();
+        let project = claude_project_dir(&dir.path().join("claude"), dir.path()).unwrap();
+        append(
+            &project.join("abc.jsonl"),
+            &[assistant("msg_1", 1, 0, 0, 5)],
+        );
+        let calls = project.join("abc/subagents/model-calls/calls.jsonl.record");
+        append(&calls, &compaction("req_1", "opus", Some([100, 0, 0, 0])));
+        let mut transcript = LaunchTranscript::open(homes(dir.path()), "abc", dir.path(), true);
+        append(&calls, &compaction("req_2", "opus", Some([20, 0, 0, 0])));
+        assert_eq!(spent(&mut transcript), Some(input(20)));
+    }
+
+    /// The first line of the rollout of a subagent of `session`.
+    fn subagent_of(session: &str) -> String {
+        json!({"type": "session_meta", "payload": {"id": "child", "session_id": session,
+            "parent_thread_id": session}})
+        .to_string()
+    }
+
+    fn rollout_of(dir: &Path, day: &str, id: &str) -> std::path::PathBuf {
+        dir.join(format!(
+            "codex/sessions/2026/09/{day}/rollout-2026-09-{day}T10-05-00-{id}.jsonl"
+        ))
+    }
+
+    #[test]
+    fn a_codex_launch_counts_the_subagents_of_its_session() {
+        let dir = tempfile::tempdir().unwrap();
+        append(&rollout(dir.path()), &turn("gpt-one"));
+        append(&rollout(dir.path()), &[token_count(300, 0, 0)]);
+        let mut transcript = LaunchTranscript::open(homes(dir.path()), "abc", dir.path(), false);
+        assert_eq!(spent(&mut transcript), Some(input(300)));
+
+        // It starts on the next day, and its first line is still being written.
+        let child = rollout_of(dir.path(), "20", "child");
+        let first = subagent_of("abc");
+        std::fs::create_dir_all(child.parent().unwrap()).unwrap();
+        std::fs::write(&child, &first[..20]).unwrap();
+        append(
+            &rollout_of(dir.path(), "19", "other"),
+            &[subagent_of("other"), token_count(7000, 0, 0)],
+        );
+        assert_eq!(spent(&mut transcript), Some(input(300)));
+
+        append(&child, &[first[20..].to_string()]);
+        append(&child, &turn("gpt-two"));
+        append(&child, &[token_count(40, 0, 0)]);
+        assert_eq!(
+            transcript.usage(),
+            Some(
+                [
+                    ("gpt-one".to_string(), input(300)),
+                    ("gpt-two".to_string(), input(40))
+                ]
+                .into()
+            )
+        );
+        append(&child, &[token_count(50, 0, 0)]);
+        assert_eq!(spent(&mut transcript), Some(input(350)));
+    }
+
+    #[test]
+    fn a_resumed_codex_launch_leaves_earlier_subagents_out() {
+        let dir = tempfile::tempdir().unwrap();
+        append(&rollout(dir.path()), &[token_count(300, 0, 0)]);
+        let child = rollout_of(dir.path(), "19", "child");
+        append(&child, &[subagent_of("abc"), token_count(40, 0, 0)]);
+        let mut transcript = LaunchTranscript::open(homes(dir.path()), "abc", dir.path(), true);
+        assert_eq!(spent(&mut transcript), Some(input(0)));
+        append(&child, &[token_count(45, 0, 0)]);
+        assert_eq!(spent(&mut transcript), Some(input(5)));
+    }
+
+    /// The baseline that an earlier daemon saved holds no subagent and no
+    /// compaction, so nothing tells those of an earlier launch apart.
+    #[test]
+    fn a_launch_saved_by_an_earlier_daemon_keeps_its_files() {
+        let dir = tempfile::tempdir().unwrap();
+        append(&rollout(dir.path()), &[token_count(300, 0, 0)]);
+        let transcript = LaunchTranscript::open(homes(dir.path()), "abc", dir.path(), true);
+        let mut saved = serde_json::to_value(&transcript).unwrap();
+        let rollout = saved["found"]["Codex"].as_object_mut().unwrap();
+        rollout.remove("subagents").unwrap();
+        append(
+            &rollout_of(dir.path(), "19", "child"),
+            &[subagent_of("abc"), token_count(40, 0, 0)],
+        );
+        let mut transcript: LaunchTranscript = serde_json::from_value(saved).unwrap();
+        assert_eq!(spent(&mut transcript), Some(input(0)));
+
+        let project = claude_project_dir(&dir.path().join("claude"), dir.path()).unwrap();
+        append(
+            &project.join("def.jsonl"),
+            &[assistant("msg_1", 1, 0, 0, 5)],
+        );
+        let transcript = LaunchTranscript::open(homes(dir.path()), "def", dir.path(), true);
+        let mut saved = serde_json::to_value(&transcript).unwrap();
+        let claude = saved["found"]["Claude"].as_object_mut().unwrap();
+        claude.remove("model_calls").unwrap();
+        append(
+            &project.join("def/subagents/model-calls/calls.jsonl.record"),
+            &compaction("req_1", "opus", Some([100, 0, 0, 0])),
+        );
+        let mut transcript: LaunchTranscript = serde_json::from_value(saved).unwrap();
+        assert_eq!(spent(&mut transcript), Some(input(0)));
     }
 }

@@ -28,8 +28,14 @@ Known gaps:
 - An agent with no transcript found falls back to its prompt responses. An
   adapter that reports neither supported usage shape then leaves its session,
   task and goal usage at zero. That fallback is only as whole as the adapter
-  makes it: codex-acp answers a prompt with the usage of the last model request
-  of the turn, not of the turn.
+  makes it: older releases of codex-acp answer a prompt with the usage of the
+  last model request of the turn, not of the turn.
+- A request that an agent writes to no file is not counted. Codex adds nothing
+  to its total for a compaction. Claude Code reports a few thousand tokens more
+  for most launches than its files hold, and more than that for a few. The cost
+  that claude reports includes them.
+- A turn that fails gives no prompt response, so an agent with no transcript
+  loses the usage of that turn.
 - Claude Code shortens a project slug longer than 200 characters and adds a
   hash. Such a transcript of a worktree is not found, and the launch falls back.
   A Claude Code resume that writes a new file under a new id is not followed
@@ -1931,7 +1937,11 @@ While lines are owed, the transcript SHALL also be read between turns.
 - **THEN** it counts once
 
 ### Requirement: Last read at the end of the agent
-The Antigravity transcript SHALL be read one more time when the agent ends.
+The transcript of a launch SHALL be read one more time when its agent ends.
+
+#### Scenario: A turn that ends in an error
+- **WHEN** a codex or claude turn fails after requests that no poll read
+- **THEN** the launch counts those requests
 
 #### Scenario: A late line before the end
 - **WHEN** a late line is there when the agent ends
@@ -3768,3 +3778,53 @@ linked goal answers the goal that exists, which keeps its own repository
 - **WHEN** a client reads the OpenAPI document
 - **THEN** `CreateGoalRequest` requires `repository_id` and `GoalDto` requires
   `repository`
+
+### Requirement: Compaction requests of Claude Code
+A Claude Code launch SHALL also count each answered model call in
+`<slug>/<id>/subagents/model-calls/calls.jsonl.record`, where Claude Code writes
+the requests that compact the conversation. Each call SHALL count once, with the
+counters of "Claude requests", at the price of the model that it was sent to.
+
+#### Scenario: A compacted session
+- **WHEN** Claude Code compacts a conversation during a launch
+- **THEN** the tokens of the compaction request are in the usage of the launch
+
+#### Scenario: A compaction with no answer
+- **WHEN** a compaction is aborted and its record has no usage
+- **THEN** it adds nothing
+
+#### Scenario: A compaction of an earlier launch
+- **WHEN** a launch resumes a conversation that was compacted before
+- **THEN** the earlier compaction is not counted again
+
+### Requirement: Subagents of a Codex session
+A Codex launch SHALL also count the rollout of each subagent of its session: each
+rollout whose `session_meta` names the session as its `session_id` or its
+`parent_thread_id`. The total of the session does not hold their tokens.
+
+#### Scenario: A codex session with a subagent
+- **WHEN** a codex session starts a subagent
+- **THEN** the usage of the launch is the total of both rollouts, each at the
+  price of its own model
+
+#### Scenario: The rollout of another session
+- **WHEN** another codex session writes a rollout at the same time
+- **THEN** it adds nothing
+
+#### Scenario: A subagent of an earlier launch
+- **WHEN** a launch resumes a session whose earlier launch had a subagent
+- **THEN** the tokens of that subagent are not counted again
+
+### Requirement: Reasoning apart from the output
+Where the `totalTokens` of a prompt response holds its `thoughtTokens` on top of
+its other counters, the fallback SHALL add the `thoughtTokens` to the output.
+
+#### Scenario: Reasoning on top of the output
+- **WHEN** a response has a total equal to its other counters and its
+  `thoughtTokens` together
+- **THEN** the output is `outputTokens` and `thoughtTokens`
+
+#### Scenario: Reasoning inside the output
+- **WHEN** a response has a total equal to its other counters without its
+  `thoughtTokens`
+- **THEN** the output is `outputTokens` alone
