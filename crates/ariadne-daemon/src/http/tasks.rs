@@ -175,8 +175,7 @@ async fn unplaced_agents(
     state: &AppState,
     repo_id: &str,
     agents: &[AgentAssignment],
-    goal_less: bool,
-    title_source: Option<&str>,
+    requirements: placement::Requirements<'_>,
     manual: bool,
 ) -> ApiResult<Vec<NewTaskAgent>> {
     // A model written wrong is refused as such, not as one that no host has.
@@ -184,7 +183,7 @@ async fn unplaced_agents(
         pins::spelled(&agent.model)?;
     }
     let repo = state.store.get_repository(repo_id).await?;
-    match placement::runnable(state, &repo, &models_of(agents), goal_less, title_source).await? {
+    match placement::runnable(state, &repo, &models_of(agents), requirements).await? {
         Ok(true) => resolve_agents(state, agents, manual).await,
         Ok(false) => far_agents(agents),
         Err(refusals) => Err(ApiError::conflict(format!(
@@ -386,7 +385,17 @@ pub(super) async fn prepare(
     let agents = match &host {
         Some(_) => far_agents(&req.agents)?,
         None if unplaced => {
-            unplaced_agents(state, &repo_id, &req.agents, false, None, manual).await?
+            unplaced_agents(
+                state,
+                &repo_id,
+                &req.agents,
+                placement::Requirements {
+                    named_base: goal.base_branch.is_some(),
+                    ..Default::default()
+                },
+                manual,
+            )
+            .await?
         }
         None => resolve_agents(state, &req.agents, manual).await?,
     };
@@ -402,8 +411,16 @@ pub(super) async fn prepare(
                 .map(super::convert::step_dto)
                 .collect::<Result<Vec<_>, _>>()?,
         };
-        let draft =
-            super::source_tasks::draft(state, Some(goal), workflow, &repo_id, host, req).await?;
+        let draft = super::source_tasks::draft(
+            state,
+            Some(goal),
+            goal.base_branch.as_deref(),
+            workflow,
+            &repo_id,
+            host,
+            req,
+        )
+        .await?;
         return Ok(PreparedTask::Worker(Box::new(draft)));
     }
     Ok(PreparedTask::Here {
@@ -658,7 +675,12 @@ pub(super) async fn update(
                 Some(_) => None,
                 None => current.title_source.as_deref(),
             };
-            Some(unplaced_agents(&state, &current.repo_id, a, goal_less, titled, manual).await?)
+            let requirements = placement::Requirements {
+                goal_less,
+                title_source: titled,
+                named_base: state.store.task_goal(&current).await?.base_branch.is_some(),
+            };
+            Some(unplaced_agents(&state, &current.repo_id, a, requirements, manual).await?)
         }
         Some(a) => Some(resolve_agents(&state, a, ctx.actor == Actor::User).await?),
         None => None,
@@ -1143,14 +1165,6 @@ async fn run_create_standalone(
         }
     };
     if let Some(host) = &host {
-        // The draft of a worker carries no named base yet: without this, the
-        // task would run on the base branch of the repository there.
-        if let Some(base) = &req.base_branch {
-            return Err(ApiError::conflict(format!(
-                "host {host} does not support a named base branch, so it cannot run the task on \
-                 {base}; name host local"
-            )));
-        }
         let mut agents = far_agents(&req.agents)?;
         let steps = state
             .store
@@ -1172,14 +1186,39 @@ async fn run_create_standalone(
             host: Some(host.clone()),
             origin_task_id: None,
         };
-        return super::source_tasks::create(&state, None, workflow, &req.repo_id, host, request)
-            .await;
+        let draft = super::source_tasks::draft(
+            &state,
+            None,
+            req.base_branch.as_deref(),
+            workflow,
+            &req.repo_id,
+            host,
+            request,
+        )
+        .await?;
+        let named_base = if let Some(base) = &req.base_branch {
+            let repo = state.store.get_repository(&req.repo_id).await?;
+            super::repositories::valid_base(&state, &repo, base).await?;
+            Some(super::repositories::take_base(&state, &repo, base).await?)
+        } else {
+            None
+        };
+        let made = super::source_tasks::create_draft(&state, draft).await;
+        if let (Err(_), Some(named_base)) = (&made, named_base) {
+            state.launcher.git.drop_base(named_base).await;
+        }
+        return made;
     }
     let unplaced = req.host.is_none();
     let agents = match unplaced {
         true => {
             let (repo, agents) = (&req.repo_id, &req.agents);
-            unplaced_agents(&state, repo, agents, true, title_source, true).await?
+            let requirements = placement::Requirements {
+                goal_less: true,
+                title_source,
+                named_base: req.base_branch.is_some(),
+            };
+            unplaced_agents(&state, repo, agents, requirements, true).await?
         }
         false => resolve_agents(&state, &req.agents, true).await?,
     };

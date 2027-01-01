@@ -187,6 +187,7 @@ async fn fill(h: &Harness, goal: &Goal, repo: &Repository, number: i64) -> Fille
                 id: far.clone(),
                 goal_id: goal.id.clone(),
                 repo_id: repo.id.clone(),
+                base_branch: None,
                 host: "far".into(),
                 worker_id: "worker".into(),
                 request: Some("{}".into()),

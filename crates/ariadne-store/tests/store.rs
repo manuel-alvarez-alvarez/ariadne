@@ -8204,6 +8204,7 @@ fn reference(
         id: id.into(),
         goal_id: goal.id.clone(),
         repo_id: repo.id.clone(),
+        base_branch: None,
         host: host.into(),
         worker_id: worker.into(),
         request: None,

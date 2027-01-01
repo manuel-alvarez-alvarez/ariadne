@@ -28,6 +28,14 @@ pub(crate) const EMPTY_TREE: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 #[derive(Debug, Clone, Default)]
 pub struct GitManager;
 
+/// The visible start error of a worker that cannot fetch a named base.
+#[derive(Debug, thiserror::Error)]
+#[error("cannot fetch base branch {base} from {remote}")]
+pub(crate) struct WorkerBaseFetch {
+    base: String,
+    remote: String,
+}
+
 /// The named base of a create, from [`GitManager::take_base`]. Until it is
 /// dropped, no other create looks up or makes a base in the same checkout: so
 /// a create that takes its branch back never takes the base of another.
@@ -514,8 +522,8 @@ impl GitManager {
         Ok(())
     }
 
-    /// Create a linked task's branch at the remote base. When the task
-    /// already has a branch, attach it without changing the branch tip.
+    /// Create a linked task's branch at the remote base. A task with a named
+    /// base also checks that the remote still has it when reattaching a branch.
     pub(crate) async fn add_linked_worktree(
         &self,
         repo: &Path,
@@ -523,13 +531,27 @@ impl GitManager {
         branch: &str,
         base: &str,
         remote: &str,
+        named_base: bool,
     ) -> Result<()> {
         let wt = worktree.display().to_string();
-        if self.branch_exists(repo, branch).await? {
+        let existing = self.branch_exists(repo, branch).await?;
+        let start = if named_base || !existing {
+            let fetched = self.fetch_task_base(repo, remote, base).await;
+            if named_base {
+                fetched.with_context(|| WorkerBaseFetch {
+                    base: base.into(),
+                    remote: remote.into(),
+                })?
+            } else {
+                fetched?
+            }
+        } else {
+            String::new()
+        };
+        if existing {
             self.git(repo, &["worktree", "add", "--", &wt, branch])
                 .await?;
         } else {
-            let start = self.fetch_task_base(repo, remote, base).await?;
             self.git(repo, &["worktree", "add", "-b", branch, "--", &wt, &start])
                 .await?;
         }

@@ -30,6 +30,7 @@ pub(super) async fn protocol(State(state): State<AppState>) -> ApiResult<Json<Re
             "goal-less-tasks-v1".into(),
             ariadne_api::tasks::LINK_STREAM.into(),
             ariadne_api::tasks::TASK_MOVES.into(),
+            ariadne_api::tasks::NAMED_BASE.into(),
             ariadne_api::tasks::TASK_TITLES.into(),
             "sync-digest-v1".into(),
             ariadne_api::fleet::FLEET_STATE.into(),
@@ -159,6 +160,10 @@ pub(super) async fn create(
             Json(task_dto_of(&state.store, state.store.get_task(&id).await?).await?),
         ));
     }
+    if let Some(base) = &req.base_branch {
+        let repo = state.store.get_repository(&req.repo_id).await?;
+        super::repositories::valid_base(&state, &repo, base).await?;
+    }
     let agents = super::tasks::resolve_agents(&state, &req.agents, false).await?;
     let moved = req.moved.clone();
     let steps = req
@@ -186,6 +191,7 @@ pub(super) async fn create(
         .create_remote_task(NewRemoteTask {
             id,
             repo_id: req.repo_id,
+            base_branch: req.base_branch,
             title: req.title.clone(),
             title_source: req.title_source,
             title_session_id: req.title_session_id,

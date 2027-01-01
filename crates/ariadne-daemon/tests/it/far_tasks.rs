@@ -2464,3 +2464,73 @@ async fn a_linked_goal_with_an_admitted_task_cannot_complete() {
 
 pub(crate) mod posts;
 mod source_references;
+
+pub(crate) async fn named_goal(h: &Harness, repo: &RepositoryDto) -> GoalDto {
+    h.json(
+        post_json(
+            "/v1/goals",
+            json!({
+                "title": "Named base", "repository_id": repo.id,
+                "model": test_pin().model, "base_branch": "next",
+            }),
+        ),
+        StatusCode::CREATED,
+    )
+    .await
+}
+
+pub(crate) async fn without_named_base_support(p: &Pair) {
+    let mut protocol: Value = p.far.get("/v1/remote-tasks/protocol").await;
+    protocol["capabilities"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|c| c != "named-base-v1");
+    *p.front.protocol_override.lock().unwrap() = Some(protocol);
+}
+
+#[tokio::test]
+async fn a_linked_goal_carries_the_named_base() {
+    let p = pair().await;
+    let repo = forge_repository(&p.local, "mine", "acme/widgets").await;
+    forge_repository(&p.far, "theirs", "acme/widgets").await;
+    let goal = named_goal(&p.local, &repo).await;
+    create_task(
+        &p.local,
+        &goal,
+        task_body(&goal, "Legacy", &p.model, json!({"host":"far"})),
+    )
+    .await;
+    activate(&p.local, &goal).await;
+    let far = far_task(&p.far, &goal, "Legacy").await;
+    assert_eq!(linked_goals(&p.far, &goal).await[0].base_branch, "next");
+    assert_eq!(far.base_branch, "next");
+}
+
+#[tokio::test]
+async fn a_legacy_far_task_with_a_named_base_needs_support() {
+    let p = pair_setup(false).await;
+    without_named_base_support(&p).await;
+    ariadne_daemon::far::start(&p.local.state, p.local.timeouts);
+    let repo = forge_repository(&p.local, "mine", "acme/widgets").await;
+    forge_repository(&p.far, "theirs", "acme/widgets").await;
+    let goal = named_goal(&p.local, &repo).await;
+    let legacy = create_task(
+        &p.local,
+        &goal,
+        task_body(&goal, "Legacy", &p.model, json!({"host":"far"})),
+    )
+    .await;
+    activate(&p.local, &goal).await;
+    let failed = eventually_some(TIMEOUT, "legacy task refused", || async {
+        let read = task(&p.local, &legacy.id).await;
+        (read.status == TaskStatus::Failed).then_some(read)
+    })
+    .await;
+    let reason = failed.reason.unwrap();
+    assert!(
+        reason.contains("upgrade Ariadne on host far: named-base-v1 is required"),
+        "{reason}"
+    );
+    assert!(linked_goals(&p.far, &goal).await.is_empty());
+    assert!(!p.front.seen.lock().unwrap().contains(&"create goal"));
+}

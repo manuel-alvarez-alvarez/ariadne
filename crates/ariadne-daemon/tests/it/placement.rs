@@ -7,7 +7,7 @@
 use ariadne_api::hosts::{HostLimitsDto, HostStatsDto, PressureLevel};
 use ariadne_api::tasks::{LOCAL_HOST, TaskDto};
 use ariadne_core::{Actor, TaskStatus};
-use ariadne_daemon::http::placement::place_task;
+use ariadne_daemon::http::placement::{Requirements, place_task};
 use ariadne_daemon::timeouts::Timeouts;
 use axum::http::StatusCode;
 use futures_util::future::join_all;
@@ -579,7 +579,7 @@ async fn a_host_under_pressure_still_gets_a_task_with_fewer_per_core() {
     let repo = p.local.store.get_repository(&repo.id).await.unwrap();
     let models = [p.model.clone()];
     let best = async || {
-        place_task(&p.local.state, &repo, &models, false, None, &[])
+        place_task(&p.local.state, &repo, &models, Requirements::default(), &[])
             .await
             .unwrap()
             .unwrap()
@@ -815,20 +815,25 @@ async fn placement_leaves_out_the_excluded_hosts() {
     let (repo, _) = both(&p).await;
     let repo = p.local.store.get_repository(&repo.id).await.unwrap();
     let models = [p.model.clone()];
-    let chosen = place_task(&p.local.state, &repo, &models, false, None, &[])
+    let chosen = place_task(&p.local.state, &repo, &models, Requirements::default(), &[])
         .await
         .unwrap();
     assert_eq!(chosen.unwrap(), "far");
-    let chosen = place_task(&p.local.state, &repo, &models, false, None, &["far".into()])
-        .await
-        .unwrap();
+    let chosen = place_task(
+        &p.local.state,
+        &repo,
+        &models,
+        Requirements::default(),
+        &["far".into()],
+    )
+    .await
+    .unwrap();
     assert_eq!(chosen.unwrap(), LOCAL_HOST);
     let refused = place_task(
         &p.local.state,
         &repo,
         &models,
-        false,
-        None,
+        Requirements::default(),
         &["far".into(), LOCAL_HOST.into()],
     )
     .await
@@ -836,4 +841,48 @@ async fn placement_leaves_out_the_excluded_hosts() {
     .unwrap_err();
     let hosts: Vec<&str> = refused.iter().map(|r| r.host.as_str()).collect();
     assert_eq!(hosts, ["dead"]);
+}
+
+#[tokio::test]
+async fn a_named_base_goes_to_no_host_without_support() {
+    let (p, repo, _) = running().await;
+    crate::far_tasks::without_named_base_support(&p).await;
+    let body = json!({
+        "repo_id":repo.id, "title":"Named base", "base_branch":"next",
+        "agents":[{"model":p.model}],
+    });
+    let task: TaskDto = p
+        .local
+        .json(post_json("/v1/tasks", body.clone()), StatusCode::CREATED)
+        .await;
+    assert_eq!(placed(&p, &task).await, LOCAL_HOST);
+    p.local
+        .store
+        .set_model_enabled(&p.model, false)
+        .await
+        .unwrap();
+    let error = p
+        .local
+        .error(post_json("/v1/tasks", body), StatusCode::CONFLICT)
+        .await;
+    assert!(
+        error
+            .error
+            .message
+            .contains("upgrade Ariadne on host far: named-base-v1 is required"),
+        "{error:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_task_with_no_named_base_still_goes_to_an_older_host() {
+    let (p, repo, _) = running().await;
+    crate::far_tasks::without_named_base_support(&p).await;
+    p.local
+        .store
+        .set_model_enabled(&p.model, false)
+        .await
+        .unwrap();
+    let task = create_loose(&p, &repo, "Repository base").await;
+    assert_eq!(placed(&p, &task).await, "far");
 }

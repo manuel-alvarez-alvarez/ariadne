@@ -117,12 +117,18 @@ async fn place(state: &AppState, id: &str) -> Result<Placed, StoreError> {
         task => task?,
     };
     // The scheduler asks again for a task that is ready later.
-    if task.status() != TaskStatus::Ready
-        || !state.store.task_unplaced(id).await?
-        || state.store.task_goal(&task).await?.status() != GoalStatus::Active
-    {
+    if task.status() != TaskStatus::Ready || !state.store.task_unplaced(id).await? {
         return Ok(Placed::Done);
     }
+    let goal = state.store.task_goal(&task).await?;
+    if goal.status() != GoalStatus::Active {
+        return Ok(Placed::Done);
+    }
+    let requirements = super::placement::Requirements {
+        goal_less: task.goal_id.is_none(),
+        title_source: task.title_source.as_deref(),
+        named_base: goal.base_branch.is_some(),
+    };
     let repo = state.store.get_repository(&task.repo_id).await?;
     let models: Vec<String> = state
         .store
@@ -146,9 +152,7 @@ async fn place(state: &AppState, id: &str) -> Result<Placed, StoreError> {
     };
     let mut refused = Vec::new();
     loop {
-        let goal_less = task.goal_id.is_none();
-        let titled = task.title_source.as_deref();
-        let host = match place_task(state, &repo, &models, goal_less, titled, &exclude).await? {
+        let host = match place_task(state, &repo, &models, requirements, &exclude).await? {
             Ok(host) => host,
             Err(refusals) => {
                 refused.extend(refusals);

@@ -203,8 +203,9 @@ async fn a_base_that_is_no_branch_name_is_refused() {
 /// A host other than `local` takes no named base yet, and a create that names
 /// one says so and does not drop the base.
 #[tokio::test]
-async fn a_named_base_on_another_host_is_refused() {
+async fn a_named_base_on_an_older_host_is_refused() {
     let p = pair().await;
+    crate::far_tasks::without_named_base_support(&p).await;
     let repo = forge_repository(&p.local, "source", "owner/solo").await;
     forge_repository(&p.far, "worker", "owner/solo").await;
     let mut body = json!({"title": "Alone", "repo_id": repo.id, "host": "far",
@@ -215,7 +216,7 @@ async fn a_named_base_on_another_host_is_refused() {
         .await;
     let message = refused.error.message;
     assert!(
-        message.contains("far") && message.contains("next"),
+        message.contains("far") && message.contains("named-base-v1"),
         "{message}"
     );
     nothing_was_made(&p.local).await;

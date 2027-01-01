@@ -665,3 +665,20 @@ async fn a_task_with_no_host_needs_one_host_for_all_its_models() {
         .await;
     assert_eq!(problems(&document), [(6, refusal.error.message.as_str())]);
 }
+
+#[tokio::test]
+async fn a_host_without_named_base_support_is_a_problem() {
+    let p = pair().await;
+    let repo = forge_repository(&p.local, "mine", "acme/widgets").await;
+    forge_repository(&p.far, "theirs", "acme/widgets").await;
+    crate::far_tasks::without_named_base_support(&p).await;
+    let goal = crate::far_tasks::named_goal(&p.local, &repo).await;
+    let text = PLAN
+        .replace("Host: local", "Host: far")
+        .replace("stub:one", &p.model);
+    let checked = saved(&p.local, save(&goal.id, 0, &text)).await;
+    assert_eq!(
+        problems(&checked),
+        [(7, "upgrade Ariadne on host far: named-base-v1 is required")]
+    );
+}

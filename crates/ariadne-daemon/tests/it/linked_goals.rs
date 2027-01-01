@@ -408,3 +408,28 @@ async fn the_openapi_schema_describes_linked_goals() {
         "string"
     );
 }
+
+#[tokio::test]
+async fn a_repeated_linked_create_keeps_the_named_base() {
+    let h = harness().await;
+    let checkout = h.git_repo("repo");
+    let repo = h.repository(&checkout).await;
+    let body = |base| {
+        json!({
+            "title":"Linked", "repository_id":repo.id, "model":test_pin().model,
+            "linked":{"origin_goal_id":ORIGIN}, "base_branch":base,
+        })
+    };
+    let goal: Value = h
+        .json(
+            post_json("/v1/goals", body("release/2.1")),
+            StatusCode::CREATED,
+        )
+        .await;
+    let again: Value = h
+        .json(post_json("/v1/goals", body("release/2.2")), StatusCode::OK)
+        .await;
+    assert_eq!(again["id"], goal["id"]);
+    assert_eq!(again["base_branch"], "release/2.1");
+    assert_eq!(sh(&checkout, "git branch --list 'release/*'"), "");
+}

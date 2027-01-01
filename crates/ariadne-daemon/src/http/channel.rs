@@ -244,7 +244,7 @@ pub(super) async fn task_base(
     if !git.has_commit(dir, &tracking).await.unwrap_or(false) {
         return Ok(base);
     }
-    let ahead = goal.origin_goal_id.is_some()
+    let ahead = state.launcher.uses_worker_base(task, &goal).await?
         || git
             .is_ancestor(dir, &base, &tracking)
             .await

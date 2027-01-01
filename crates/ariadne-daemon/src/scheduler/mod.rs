@@ -34,6 +34,7 @@ use tracing::{debug, info, warn};
 use ariadne_core::{GoalStatus, PromptKind, Seat};
 use ariadne_store::{AgentSession, SessionFilter, Store, TaskCleanup, TaskFilter};
 
+use crate::gitwt::WorkerBaseFetch;
 use crate::launcher::{Launcher, MissingBase};
 use crate::sleep::SleepInhibitor;
 use crate::timeouts::Timeouts;
@@ -814,9 +815,12 @@ fn spawn_failure(error: &anyhow::Error) -> SpawnFailure {
         false => SpawnFailure {
             // Only the user can bring a deleted base back, so the task says
             // which branch it is.
-            reason: match error.downcast_ref::<MissingBase>() {
-                Some(missing) => missing.to_string().into(),
-                None => SPAWN_FAILURE_REASON.into(),
+            reason: if let Some(missing) = error.downcast_ref::<MissingBase>() {
+                missing.to_string().into()
+            } else if let Some(fetch) = error.downcast_ref::<WorkerBaseFetch>() {
+                fetch.to_string().into()
+            } else {
+                SPAWN_FAILURE_REASON.into()
             },
             retry: None,
         },

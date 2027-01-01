@@ -930,6 +930,7 @@ async fn a_reserved_task_of_no_goal_is_pushed_while_its_worker_has_not_answered(
                 id: "reserved".into(),
                 goal_id: String::new(),
                 repo_id: "repo".into(),
+                base_branch: None,
                 host: "far".into(),
                 worker_id: "w".into(),
                 request: Some("{}".into()),

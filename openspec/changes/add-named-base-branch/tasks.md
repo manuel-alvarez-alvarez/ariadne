@@ -60,18 +60,18 @@ the item says that the test exists. Run the Rust tests with
 
 ## 5. named-base-hosts
 
-- [ ] 5.1 Advertise `named-base-v1`; verify with `remote_tasks.rs` `the_protocol_lists_named_base_support`
-- [ ] 5.2 Store the named base with a source reference in a migration; verify with `named_base_migration.rs` `existing_references_have_no_named_base` in the store tests and `scripts/check-migrations.sh`
-- [ ] 5.3 Send the named base with the draft of a goal task and of a goal-less task, and send none for other work; verify with `remote_tasks.rs` `a_draft_carries_the_named_base` and `a_draft_with_no_named_base_has_no_such_field`
-- [ ] 5.4 Send the named base with a linked goal, and keep that of the goal in a repeated create; verify with `far_tasks.rs` `a_linked_goal_carries_the_named_base` and `linked_goals.rs` `a_repeated_linked_create_keeps_the_named_base`
-- [ ] 5.5 Start the branch on the worker at the fetched named base, and use it for the gates, the diff and the request; verify with `remote_tasks.rs` `a_worker_runs_a_task_on_the_named_base`, with the worker repository on another base, and `a_goal_less_remote_task_compares_with_the_fetched_base`, with no local branch of that name
-- [ ] 5.6 Make no base on a worker, and fail a start whose remote lacks it with the name of the branch; verify with `remote_tasks.rs` `a_worker_makes_no_base_branch` and `a_base_that_the_remote_lacks_fails_the_start_on_a_worker`
-- [ ] 5.7 Leave a host with no support out of the placement, and name the capability in its reason; verify with `placement.rs` `a_named_base_goes_to_no_host_without_support` and `a_task_with_no_named_base_still_goes_to_an_older_host`
-- [ ] 5.8 Refuse a create and a move that name such a host with 409 and the upgrade, and report it in the check of a plan; verify with `remote_tasks.rs` `a_create_on_a_host_without_named_base_support_is_refused`, `task_moves.rs` `a_move_to_a_host_without_named_base_support_is_refused` and `plan_documents.rs` `a_host_without_named_base_support_is_a_problem`
-- [ ] 5.9 Fail a legacy far task of a goal with a named base before its send to such a host; verify with `far_tasks.rs` `a_legacy_far_task_with_a_named_base_needs_support`
-- [ ] 5.10 Keep the named base through moves between `local` and workers, also for a branch that was never pushed; verify with `task_moves.rs` `a_moved_task_keeps_its_named_base` and `a_moved_branch_never_pushed_restarts_from_the_named_base`
-- [ ] 5.11 Give `base_branch` in a projection before the first answer and for a worker of an older release; verify with `remote_tasks.rs` `a_projection_always_has_a_base`
-- [ ] 5.12 Take a draft of a source of an older release on the base of the worker's repository; verify with `remote_tasks.rs` `a_draft_of_an_older_source_uses_the_repository_base`
+- [x] 5.1 Advertise `named-base-v1`; verify with `remote_tasks.rs` `the_protocol_lists_named_base_support`
+- [x] 5.2 Store the named base with a source reference in a migration; verify with `named_base_migration.rs` `existing_references_have_no_named_base` in the store tests and `scripts/check-migrations.sh`
+- [x] 5.3 Send the named base with the draft of a goal task and of a goal-less task, and send none for other work; verify with `remote_tasks.rs` `a_draft_carries_the_named_base` and `a_draft_with_no_named_base_has_no_such_field`
+- [x] 5.4 Send the named base with a linked goal, and keep that of the goal in a repeated create; verify with `far_tasks.rs` `a_linked_goal_carries_the_named_base` and `linked_goals.rs` `a_repeated_linked_create_keeps_the_named_base`
+- [x] 5.5 Start the branch on the worker at the fetched named base, and use it for the gates, the diff and the request; verify with `remote_tasks.rs` `a_worker_runs_a_task_on_the_named_base`, with the worker repository on another base, and `a_goal_less_remote_task_compares_with_the_fetched_base`, with no local branch of that name
+- [x] 5.6 Make no base on a worker, and fail a start whose remote lacks it with the name of the branch; verify with `remote_tasks.rs` `a_worker_makes_no_base_branch` and `a_base_that_the_remote_lacks_fails_the_start_on_a_worker`
+- [x] 5.7 Leave a host with no support out of the placement, and name the capability in its reason; verify with `placement.rs` `a_named_base_goes_to_no_host_without_support` and `a_task_with_no_named_base_still_goes_to_an_older_host`
+- [x] 5.8 Refuse a create and a move that name such a host with 409 and the upgrade, and report it in the check of a plan; verify with `remote_tasks.rs` `a_create_on_a_host_without_named_base_support_is_refused`, `task_moves.rs` `a_move_to_a_host_without_named_base_support_is_refused` and `plan_documents.rs` `a_host_without_named_base_support_is_a_problem`
+- [x] 5.9 Fail a legacy far task of a goal with a named base before its send to such a host; verify with `far_tasks.rs` `a_legacy_far_task_with_a_named_base_needs_support`
+- [x] 5.10 Keep the named base through moves between `local` and workers, also for a branch that was never pushed; verify with `task_moves.rs` `a_moved_task_keeps_its_named_base` and `a_moved_branch_never_pushed_restarts_from_the_named_base`
+- [x] 5.11 Give `base_branch` in a projection before the first answer and for a worker of an older release; verify with `remote_tasks.rs` `a_projection_always_has_a_base`
+- [x] 5.12 Take a draft of a source of an older release on the base of the worker's repository; verify with `remote_tasks.rs` `a_draft_of_an_older_source_uses_the_repository_base`
 
 ## 6. archive-named-base
 
