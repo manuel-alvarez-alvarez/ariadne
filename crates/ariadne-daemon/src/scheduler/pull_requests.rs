@@ -282,7 +282,8 @@ impl super::Scheduler {
         self.keep_pass(&pull, tick_now).await
     }
 
-    /// Arm GitHub auto-merge once on an open request with no failed check.
+    /// Arm GitHub auto-merge once on an open request, out of draft, with no
+    /// failed check.
     async fn enable_task_auto_merge(
         &self,
         row: &ariadne_store::PullRequestRow,
@@ -297,6 +298,11 @@ impl super::Scheduler {
         // for the checks the base branch requires, and the head it was
         // armed on is the one that passed them (`expectedHeadOid`).
         if read.pull.state != "open" || read.pull.checks == "failure" {
+            return Ok(());
+        }
+        // GitHub refuses auto-merge on a draft, and a task's request opens as
+        // one: the attempt is kept for the read that shows it marked ready.
+        if read.pull.draft {
             return Ok(());
         }
         let task = self.store.get_task(task_id).await?;
