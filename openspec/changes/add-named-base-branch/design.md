@@ -63,8 +63,17 @@ Uses that change to the base in effect:
 | Request of a task with no forge answer | `http/pull_requests.rs` `held_base` |
 | Briefings of the orchestrator, a column and a stepless task | `agents/prompts.rs` |
 | Draft and move | `http/source_tasks.rs`, `http/moves.rs`, `far.rs` |
-| `goal ls`, `goal inspect` | `commands/goal.rs` `goal_repo_label` |
+| `goal inspect` | `commands/goal.rs` `goal_repo_label` |
 | Goal facts and goal tooltip | `goal-panel.tsx`, `goal-board.tsx` |
+
+`task_worktree` and `task_base` find a linked task by `goal.origin_goal_id`, which
+is empty for a remote task without a goal. Both must also take each task that has a
+`remote_task_context`. Else such a task starts at, and compares against, a local
+branch that the worker does not have.
+
+`goal ls` prints the path of the repository alone, and stays so. Its `repo` column
+has 40 characters and is cut at the end, so a base after the path would be lost
+first.
 
 Uses that stay, because they are about the base of a repository:
 
