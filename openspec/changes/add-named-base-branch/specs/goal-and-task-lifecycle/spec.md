@@ -149,13 +149,20 @@ in effect of the task, as it is fetched from the remote.
 - **THEN** its branch starts at the fetched `feature/search` of the remote
 
 ### Requirement: Gate and diff of a linked task
-The commit gate and the task diff of a linked task SHALL compare against its
-fetched base in effect, not the local base branch.
+The commit gate and the task diff of a task of a linked goal or of a remote task,
+with a goal or with none, SHALL compare against its fetched base in effect, not
+the local base branch.
 
 #### Scenario: A linked diff
 - **GIVEN** another host advanced the base
 - **WHEN** the diff of a linked task is read
 - **THEN** it holds only the task's own commits
+
+#### Scenario: A remote task without a goal
+- **GIVEN** a remote task without a goal, with the named base `release/2.1`, on a
+  worker whose checkout has no local `release/2.1`
+- **WHEN** its commit gate runs or its diff is read
+- **THEN** each compares against the fetched `release/2.1` of the remote
 
 ### Requirement: Base of the comparison of other tasks
 Any other task SHALL compare against its base in effect: the tracking ref of the
