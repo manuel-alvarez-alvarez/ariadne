@@ -131,7 +131,8 @@ async fn an_absent_base_is_made_from_the_repository_base() {
     // The local base is what counts, and the checkout is on another branch.
     sh(
         &path,
-        "git commit -q --allow-empty -m local && git checkout -q next",
+        "git -c user.name=Test -c user.email=test@test commit -q --allow-empty -m local && \
+         git checkout -q next",
     );
     for (request, name) in creates(&repo, BASE).into_iter().zip(["goal", "task"]) {
         let made = create(&h, request).await;
