@@ -307,12 +307,7 @@ pub(super) async fn create(
     }
     if req.origin_task_id.is_none()
         && let Some(id) = &req.repo_id
-        && state
-            .store
-            .list_goal_repositories(&goal.id)
-            .await?
-            .first()
-            .is_none_or(|repo| &repo.id != id)
+        && id != &goal.repository_id
     {
         return Err(ApiError::bad_request(format!(
             "repo {id} is not the repository of goal {}",
@@ -366,22 +361,13 @@ pub(super) async fn prepare(
     manual: bool,
 ) -> ApiResult<PreparedTask> {
     check_staffing_shape(&req.agents, true)?;
-    let repos = state.store.list_goal_repositories(&goal.id).await?;
-    let repo_id = match &req.repo_id {
-        Some(id) => {
-            if !repos.iter().any(|r| &r.id == id) {
-                return Err(ApiError::bad_request(format!(
-                    "repo {id} does not belong to goal {}",
-                    goal.id
-                )));
-            }
+    // A linked task can keep a different repository through an upgrade.
+    let repo_id = match (&req.origin_task_id, &req.repo_id) {
+        (Some(_), Some(id)) if id != &goal.repository_id => {
+            state.store.get_repository(id).await?;
             id.clone()
         }
-        None => repos
-            .first()
-            .ok_or_else(|| ApiError::bad_request("goal has no repository"))?
-            .id
-            .clone(),
+        _ => goal.repository_id.clone(),
     };
 
     // The task that runs the far task of another daemon stays here: only this

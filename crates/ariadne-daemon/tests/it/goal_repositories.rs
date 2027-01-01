@@ -20,9 +20,12 @@ use ariadne_api::goals::GoalDto;
 use ariadne_api::repositories::RepositoryDto;
 use ariadne_api::tasks::TaskDto;
 use ariadne_core::TaskStatus;
-use ariadne_store::AgentSession;
+use ariadne_store::{AgentSession, NewWorkflow, Repository, RepositoryUpdate, Task};
+use serde_json::json;
 
-use common::{Harness, delete, harness, post_json, put_json, sh};
+use common::{
+    Harness, TIMEOUT, as_session, delete, eventually, harness, post_json, put_json, sh, test_pin,
+};
 
 /// The pin every goal and every agent here is created with: the harness's
 /// own stub agent. What is under test here is the worktree a start cuts, not
@@ -109,7 +112,6 @@ async fn a_new_task_works_in_the_repository_of_its_goal() {
     assert_eq!(task.repo_id, registered.id, "the goal has one repository");
 
     let other = register(&h, &h.git_repo("z-repo"), "main").await;
-    h.add_legacy_goal_repository(&goal.id, &other.id).await;
     let err = h
         .error(
             post_json(
@@ -235,21 +237,151 @@ async fn a_goal_carries_its_repository_as_registered() {
     let h = harness().await;
     let path = h.git_repo("a");
     let later_path = register(&h, &h.git_repo("z"), "main").await;
-    let later_branch = register(&h, &path, "next").await;
-    let first = register(&h, &path, "main").await;
+    register(&h, &path, "next").await;
+    let earlier_path = register(&h, &path, "main").await;
     let goal = goal_on(&h, &later_path.id).await;
     assert_eq!(goal.repository.id, later_path.id);
-    h.add_legacy_goal_repository(&goal.id, &later_branch.id)
-        .await;
-    h.add_legacy_goal_repository(&goal.id, &first.id).await;
-
+    let other = goal_on(&h, &earlier_path.id).await;
     let read: serde_json::Value = h.get(&format!("/v1/goals/{}", goal.id)).await;
     let list: Vec<serde_json::Value> = h.get("/v1/goals").await;
-    for answer in [&read, &list[0]] {
-        assert_eq!(answer["repository"], serde_json::to_value(&first).unwrap());
+    let listed = |id: &str| list.iter().find(|answer| answer["id"] == id).unwrap();
+    assert_eq!(
+        listed(&other.id)["repository"],
+        serde_json::to_value(&earlier_path).unwrap()
+    );
+    for answer in [&read, listed(&goal.id)] {
+        assert_eq!(
+            answer["repository"],
+            serde_json::to_value(&later_path).unwrap()
+        );
         assert!(answer.get("repos").is_none());
         assert!(answer.get("repositories").is_none());
     }
+}
+
+/// A pending task that kept a different repository through an upgrade.
+async fn old_task(h: &Harness, gate: Option<&str>) -> (Task, Repository) {
+    let home = h.repository(&h.git_repo("goal")).await;
+    let other = h.repository(&h.git_repo("old-task")).await;
+    let other = h
+        .store
+        .update_repository(
+            &other.id,
+            RepositoryUpdate {
+                base_branch: Some("next".into()),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    let mut document = String::from("workflow old-task\n  build[Build]\n");
+    if let Some(gate) = gate {
+        document.push_str(&format!("    gate: {gate}\n"));
+    }
+    h.store
+        .create_workflow(NewWorkflow {
+            name: "old-task".into(),
+            document,
+        })
+        .await
+        .unwrap();
+    let goal = h.goal_running(&home, test_pin(), Some("old-task")).await;
+    let task = h.task_on(&goal, &home, "Old task", test_pin()).await;
+    let task = h.legacy_task_repository(&task.id, &other.id).await;
+    h.activate(&goal).await;
+    (task, other)
+}
+
+#[tokio::test]
+async fn an_old_task_in_another_repository_lands_there_under_the_merged_gate() {
+    let h = pinned_harness().await;
+    let (task, repo) = old_task(&h, Some("merged")).await;
+    let session = h.step_session(&task, "build").await;
+    let tree = Path::new(session.worktree_path.as_deref().unwrap());
+    let checkout = Path::new(&repo.path);
+    assert_eq!(
+        sh(tree, "git rev-parse HEAD"),
+        sh(checkout, "git rev-parse next")
+    );
+    sh(
+        tree,
+        "echo old > old.txt && git add old.txt && git -c user.name=Test -c user.email=test@test commit -qm 'Implement old task'",
+    );
+    let commit = sh(tree, "git rev-parse HEAD");
+    let uri = format!("/v1/tasks/{}/step/complete", task.id);
+    let report = json!({"reason": "The change is on the base.", "merge_commit": commit});
+    let refused = h
+        .error(
+            as_session(&uri, &session.id, report.clone()),
+            StatusCode::CONFLICT,
+        )
+        .await;
+    assert_eq!(refused.error.code, "step_gate_failed");
+
+    sh(
+        checkout,
+        &format!(
+            "git checkout -q next && git merge --ff-only {}",
+            task.branch
+        ),
+    );
+    let finished: TaskDto = h
+        .json(as_session(&uri, &session.id, report), StatusCode::OK)
+        .await;
+    assert_eq!(finished.status, TaskStatus::Finished);
+    assert_eq!(finished.repo_id, repo.id);
+    assert_eq!(finished.merge_commit.as_deref(), Some(commit.as_str()));
+}
+
+#[tokio::test]
+async fn an_old_task_in_another_repository_finishes_with_no_gate() {
+    let h = pinned_harness().await;
+    let (task, repo) = old_task(&h, None).await;
+    let session = h.step_session(&task, "build").await;
+    let finished = h.complete_step(&task, &session, "The work is done.").await;
+    assert_eq!(finished["status"], "finished");
+    assert_eq!(finished["repo_id"], repo.id);
+    assert!(finished["merge_commit"].is_null());
+}
+
+#[tokio::test]
+async fn a_failed_old_task_retries_in_its_own_repository() {
+    let h = pinned_harness().await;
+    let (task, repo) = old_task(&h, None).await;
+    let session = h.step_session(&task, "build").await;
+    let failed: TaskDto = h
+        .json(
+            as_session(
+                &format!("/v1/tasks/{}/step/fail", task.id),
+                &session.id,
+                json!({"reason": "An input is missing."}),
+            ),
+            StatusCode::OK,
+        )
+        .await;
+    assert_eq!(failed.status, TaskStatus::Failed);
+    eventually(TIMEOUT, "the failed agent to stop", || async {
+        !h.launcher.acp.is_running(&session.id)
+    })
+    .await;
+
+    let retried: TaskDto = h
+        .json(
+            post_json(&format!("/v1/tasks/{}/retry", task.id), json!({})),
+            StatusCode::OK,
+        )
+        .await;
+    assert_eq!(retried.repo_id, repo.id);
+    eventually(TIMEOUT, "the old task to start again", || async {
+        h.status(&task.id).await == TaskStatus::InProgress
+            && h.prompted(&session).contains("retried the task")
+    })
+    .await;
+    let tree = Path::new(session.worktree_path.as_deref().unwrap());
+    assert_eq!(
+        sh(tree, "git rev-parse HEAD"),
+        sh(Path::new(&repo.path), "git rev-parse next")
+    );
 }
 
 #[tokio::test]

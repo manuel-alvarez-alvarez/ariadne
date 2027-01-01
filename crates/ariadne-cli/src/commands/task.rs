@@ -163,7 +163,7 @@ pub(crate) enum TaskCommand {
         depends_on: Vec<String>,
         /// Which repository the task works in, by id or by its registered
         /// path. With a goal, defaults to its repository. Otherwise required
-        #[arg(long, add = clap_complete::engine::ArgValueCandidates::new(crate::complete::goal_repositories))]
+        #[arg(long, add = clap_complete::engine::ArgValueCandidates::new(crate::complete::goal_repository))]
         repo: Option<String>,
     },
     /// Edit a task that has not started, or failed

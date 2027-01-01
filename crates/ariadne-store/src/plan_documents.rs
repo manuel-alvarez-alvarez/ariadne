@@ -216,7 +216,8 @@ impl Store {
             mut tasks,
         } = approval;
         let steps = self.goal_steps(&goal_id).await?;
-        let repositories = self.list_goal_repositories(&goal_id).await?;
+        let mut tx = self.w().begin().await?;
+        let goal: Goal = Self::fetch_by_in_tx(&mut tx, "goal", "goals", &goal_id).await?;
         for task in &mut tasks {
             if let PlanTaskWork::Here { task, .. } = &mut task.work {
                 Self::check_step_staffing(
@@ -224,11 +225,9 @@ impl Store {
                     &mut task.agents,
                     Some(GoalStatus::Active.as_str()),
                 )?;
-                Self::check_goal_repository(&goal_id, &repositories, &task.repo_id)?;
+                Self::check_goal_repository(&goal, &task.repo_id)?;
             }
         }
-        let mut tx = self.w().begin().await?;
-        let goal: Goal = Self::fetch_by_in_tx(&mut tx, "goal", "goals", &goal_id).await?;
         if goal.status() != GoalStatus::Planning {
             return Err(StoreError::Conflict(format!(
                 "goal is {}, expected planning",

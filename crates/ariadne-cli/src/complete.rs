@@ -491,7 +491,7 @@ pub(crate) fn repo_ids() -> Vec<CompletionCandidate> {
 ///
 /// The goal id comes off the
 /// command line, where the goal was named as a positional.
-pub(crate) fn goal_repositories() -> Vec<CompletionCandidate> {
+pub(crate) fn goal_repository() -> Vec<CompletionCandidate> {
     let words: Vec<String> = std::env::args().collect();
     let Some(goal) = goal_on_the_line(&words) else {
         return Vec::new();

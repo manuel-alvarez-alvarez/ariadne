@@ -472,6 +472,7 @@ impl AgentPin {
 
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct Goal {
+    pub repository_id: String,
     /// The workflow every task of this goal runs on (workflows): a name of the
     /// catalog, whose columns the goal snapshotted into its `goal_steps` when
     /// it was created. Read with [`crate::Store::goal_steps`].

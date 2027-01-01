@@ -127,7 +127,7 @@ async fn stepped(h: &Harness) -> Task {
             title: "Run the columns".into(),
             description: "Build and land a change.".into(),
             issue_url: None,
-            repository_ids: vec![repo.id.clone()],
+            repository_id: repo.id.clone(),
             pin: test_pin(),
             workflow: Some("develop-review-merge".into()),
         })
@@ -576,7 +576,7 @@ async fn a_runnable_task_with_an_unstaffed_column_fails_before_it_starts() {
             title: "Run the columns".into(),
             description: "Build and land a change.".into(),
             issue_url: None,
-            repository_ids: vec![repo.id.clone()],
+            repository_id: repo.id.clone(),
             pin: test_pin(),
             workflow: Some("develop-review-merge".into()),
         })
@@ -900,7 +900,7 @@ async fn gated_task(h: &Harness, gate: &str) -> (Task, AgentSession) {
             title: "Gate the result".into(),
             description: "Check the branch.".into(),
             issue_url: None,
-            repository_ids: vec![repo.id.clone()],
+            repository_id: repo.id.clone(),
             pin: test_pin(),
         })
         .await
@@ -1263,7 +1263,7 @@ async fn merge_then_deploy(h: &Harness) -> (Task, AgentSession, AgentSession) {
             title: "Ship it".into(),
             description: "Land the change.".into(),
             issue_url: None,
-            repository_ids: vec![repo.id.clone()],
+            repository_id: repo.id.clone(),
             pin: test_pin(),
         })
         .await
@@ -1660,7 +1660,7 @@ async fn held_turn(h: &Harness, ignores_cancel: bool) -> (Task, AgentSession, st
             title: "End the task".into(),
             description: "Do the work.".into(),
             issue_url: None,
-            repository_ids: vec![repo.id.clone()],
+            repository_id: repo.id.clone(),
             pin: test_pin(),
         })
         .await
@@ -1895,7 +1895,7 @@ pub(crate) async fn shared_task(h: &Harness) -> Task {
             title: "Run a shared column".into(),
             description: "Check the change in the session that built it.".into(),
             issue_url: None,
-            repository_ids: vec![repo.id.clone()],
+            repository_id: repo.id.clone(),
             pin: test_pin(),
             workflow: Some("shared".into()),
         })

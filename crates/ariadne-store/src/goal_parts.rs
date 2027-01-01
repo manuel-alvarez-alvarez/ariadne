@@ -1,6 +1,6 @@
 //! Everything a goal is read with beside its own row, for many goals at once.
 //!
-//! A goal as the API answers it carries its repositories, its columns, what
+//! A goal as the API answers it carries its repository, its columns, what
 //! each seat spent, and what every agent of every task spent. Read goal by
 //! goal and task by task, that is hundreds of queries for a list of goals,
 //! each a round trip to the database thread, and a busy machine makes every
@@ -19,9 +19,6 @@ use crate::{AgentUsage, GoalStep, Result, SeatUsage, Store, TaskParts};
 /// one of the maps has nothing of that kind.
 #[derive(Debug, Default)]
 pub struct GoalParts {
-    /// The ids of the repositories each goal references, in the order
-    /// [`Store::list_goal_repositories`] answers them.
-    pub repository_ids: HashMap<String, Vec<String>>,
     /// The columns of each goal, as [`Store::goal_steps`] answers them.
     pub steps: HashMap<String, Vec<GoalStep>>,
     /// What each goal spent, one entry per seat that has a session on it —
@@ -34,30 +31,14 @@ pub struct GoalParts {
 }
 
 impl Store {
-    /// Read [`GoalParts`] for every goal in `goal_ids`, in eight queries.
+    /// Read [`GoalParts`] for every goal in `goal_ids` with a fixed number of queries.
     pub async fn goal_parts(&self, goal_ids: &[String]) -> Result<GoalParts> {
         if goal_ids.is_empty() {
             return Ok(GoalParts::default());
         }
         let ids = ids_json(goal_ids.iter().map(String::as_str));
 
-        let pairs: Vec<(String, String)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-            "SELECT gr.goal_id, r.id FROM goal_repositories gr
-               JOIN repositories r ON r.id = gr.repository_id
-              WHERE gr.goal_id IN ({IDS})
-              ORDER BY gr.goal_id, r.path, r.base_branch"
-        )))
-        .bind(&ids)
-        .fetch_all(self.r())
-        .await?;
         let mut parts = GoalParts::default();
-        for (goal_id, repository_id) in pairs {
-            parts
-                .repository_ids
-                .entry(goal_id)
-                .or_default()
-                .push(repository_id);
-        }
 
         let steps: Vec<GoalStep> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
             "SELECT * FROM goal_steps WHERE goal_id IN ({IDS}) ORDER BY goal_id, ordinal"

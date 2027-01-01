@@ -137,10 +137,9 @@ async fn session_repo(store: &Store, session: &AgentSession) -> String {
         return repo_name(store, &task.repo_id).await;
     }
     if let Some(goal_id) = &session.goal_id
-        && let Ok(repos) = store.list_goal_repositories(goal_id).await
-        && let Some(one) = repos.first()
+        && let Ok(goal) = store.get_goal(goal_id).await
     {
-        return repo_name(store, &one.id).await;
+        return repo_name(store, &goal.repository_id).await;
     }
     NONE.into()
 }
@@ -383,14 +382,7 @@ pub async fn record_goal_ended(store: &Store, goal: &Goal) {
     if !matches!(goal.status(), GoalStatus::Completed | GoalStatus::Cancelled) {
         return;
     }
-    let repos = store
-        .list_goal_repositories(&goal.id)
-        .await
-        .unwrap_or_default();
-    let repo = match repos.first() {
-        Some(repo) => repo_name(store, &repo.id).await,
-        None => NONE.into(),
-    };
+    let repo = repo_name(store, &goal.repository_id).await;
     counter("ariadne.goals.ended").add(
         1,
         &[

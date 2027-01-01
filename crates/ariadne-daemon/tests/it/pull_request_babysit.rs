@@ -1575,7 +1575,7 @@ async fn asking_is_refused_with_no_model_an_unknown_one_an_untaskable_skill_or_t
             title: "Widgets".into(),
             description: "d".into(),
             issue_url: None,
-            repository_ids: vec![repo.clone()],
+            repository_id: repo.clone(),
             pin: ariadne_store::AgentPin {
                 model: "stub:m".into(),
                 effort: None,

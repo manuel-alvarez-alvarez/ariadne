@@ -223,12 +223,7 @@ impl World {
 
     /// Another task on the same goal, with the same agents behind it.
     async fn extra_task(&self, title: &str) -> Task {
-        let repo = self
-            .store
-            .list_goal_repositories(&self.goal.id)
-            .await
-            .unwrap()[0]
-            .clone();
+        let repo = self.store.get_goal_repository(&self.goal.id).await.unwrap();
         self.store
             .create_task(ariadne_store::NewTask {
                 goal_id: self.goal.id.clone(),

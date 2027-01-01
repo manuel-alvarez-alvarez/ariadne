@@ -1675,10 +1675,35 @@ async fn a_lost_answer_of_the_host_makes_no_second_goal_or_task() {
 #[tokio::test]
 async fn a_far_task_in_another_repository_joins_the_same_linked_goal() {
     let p = pair().await;
+    let (goal, _, second, far_gadgets) = send_old_task_in_another_repository(&p, None).await;
+    let linked = linked_goals(&p.far, &goal).await;
+    assert_eq!(linked.len(), 1, "{linked:?}");
+    assert_eq!(second.goal_id.as_ref(), Some(&linked[0].id));
+    assert_eq!(second.repo_id, far_gadgets.id);
+}
+
+async fn send_old_task_in_another_repository(
+    p: &Pair,
+    workflow: Option<&str>,
+) -> (GoalDto, TaskDto, TaskDto, RepositoryDto) {
     let widgets = forge_repository(&p.local, "widgets", "acme/widgets").await;
     let gadgets = forge_repository(&p.local, "gadgets", "acme/gadgets").await;
-    let far_widgets = forge_repository(&p.far, "far-widgets", "acme/widgets").await;
-    let goal = goal_on(&p.local, &widgets).await;
+    let far_widgets = legacy_worker_repository(&p.far, "widgets").await;
+    let goal: GoalDto = p
+        .local
+        .json(
+            post_json(
+                "/v1/goals",
+                json!({
+                    "title": "Ship the widgets",
+                    "repository_id": widgets.id,
+                    "model": test_pin().model,
+                    "workflow": workflow,
+                }),
+            ),
+            StatusCode::CREATED,
+        )
+        .await;
     let first = create_task(
         &p.local,
         &goal,
@@ -1697,26 +1722,76 @@ async fn a_far_task_in_another_repository_joins_the_same_linked_goal() {
     assert_eq!(linked[0].repository.id, far_widgets.id);
 
     // Reproduce an unsent legacy task in another repository.
-    let far_gadgets = forge_repository(&p.far, "far-gadgets", "acme/gadgets").await;
-    p.local
-        .add_legacy_goal_repository(&goal.id, &gadgets.id)
-        .await;
-    create_task(
+    go_away(p).await;
+    let far_gadgets = legacy_worker_repository(&p.far, "gadgets").await;
+    let old = create_task(
         &p.local,
         &goal,
         task_body(
             &goal,
             "Gadgets",
             &p.model,
-            json!({"host": "far", "repo_id": gadgets.id}),
+            json!({"host": "far", "repo_id": widgets.id}),
         ),
     )
     .await;
+    p.local.legacy_task_repository(&old.id, &gadgets.id).await;
+    back(p).await;
     let second = far_task(&p.far, &goal, "Gadgets").await;
-    let linked = linked_goals(&p.far, &goal).await;
-    assert_eq!(linked.len(), 1, "{linked:?}");
-    assert_eq!(second.goal_id.as_ref(), Some(&linked[0].id));
-    assert_eq!(second.repo_id, far_gadgets.id);
+    (goal, old, second, far_gadgets)
+}
+
+async fn legacy_worker_repository(h: &Harness, name: &str) -> RepositoryDto {
+    let forge_name = format!("acme/{name}");
+    let repository = forge_repository(h, &format!("far-{name}"), &forge_name).await;
+    let origin = h.forge_origin(&forge_name);
+    sh(
+        std::path::Path::new(&repository.path),
+        &format!(
+            "git config 'url.{}.insteadOf' 'https://github.com/{forge_name}.git'",
+            origin.display(),
+        ),
+    );
+    repository
+}
+
+#[tokio::test]
+async fn an_unsent_far_task_in_another_repository_runs_on_its_host() {
+    let p = pair_concurrent(false, harness().scheduler(), "", pair_timeouts()).await;
+    for h in [&p.local, &p.far] {
+        h.store
+            .create_workflow(ariadne_store::NewWorkflow {
+                name: "ship".into(),
+                document: "workflow ship\n  build[Build]\n".into(),
+            })
+            .await
+            .unwrap();
+    }
+    ariadne_daemon::far::start(&p.local.state, p.local.timeouts);
+    let (_, old, sent, far_repo) = send_old_task_in_another_repository(&p, Some("ship")).await;
+    let task_on_host = p.far.store.get_task(&sent.id).await.unwrap();
+    let session = p.far.step_session(&task_on_host, "build").await;
+    let tree = std::path::Path::new(session.worktree_path.as_deref().unwrap());
+    let checkout = std::path::Path::new(&far_repo.path);
+    let common = sh(
+        tree,
+        "git rev-parse --path-format=absolute --git-common-dir",
+    );
+    assert_eq!(
+        std::fs::canonicalize(common).unwrap(),
+        std::fs::canonicalize(checkout.join(".git")).unwrap(),
+    );
+    let finished = p
+        .far
+        .complete_step(&task_on_host, &session, "Gadgets are done.")
+        .await;
+    assert_eq!(finished["status"], "finished");
+    eventually(
+        TIMEOUT,
+        "the source to see the old task finish on its host",
+        || async { task(&p.local, &old.id).await.status == TaskStatus::Finished },
+    )
+    .await;
 }
 
 #[tokio::test]

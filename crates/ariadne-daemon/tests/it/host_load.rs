@@ -92,7 +92,7 @@ async fn stepped(h: &Harness) -> Task {
             title: "Run the columns".into(),
             description: "Build and land a change.".into(),
             issue_url: None,
-            repository_ids: vec![repo.id.clone()],
+            repository_id: repo.id.clone(),
             pin: test_pin(),
             workflow: Some("develop-review-merge".into()),
         })
@@ -500,7 +500,7 @@ async fn the_first_sample_is_in_before_the_scheduler_starts() {
             title: "Run the columns".into(),
             description: "Build and land a change.".into(),
             issue_url: None,
-            repository_ids: vec![repo.id.clone()],
+            repository_id: repo.id.clone(),
             pin: test_pin(),
             workflow: Some("develop-review-merge".into()),
         })

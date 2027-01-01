@@ -343,13 +343,8 @@ impl Launcher {
             }
             None if session.goal_id.is_some() => Some(
                 self.store
-                    .list_goal_repositories(
-                        session.goal_id.as_deref().context("session has no goal")?,
-                    )
-                    .await?
-                    .into_iter()
-                    .next()
-                    .context("the session's goal has no repository")?,
+                    .get_goal_repository(session.goal_id.as_deref().context("session has no goal")?)
+                    .await?,
             ),
             None => anyhow::bail!("session has no repository"),
         }
@@ -597,11 +592,10 @@ impl Launcher {
         ))
     }
 
-    /// Spawn the orchestrator for a goal (cwd = first repo).
+    /// Spawn the orchestrator in the goal's repository checkout.
     pub async fn spawn_orchestrator(&self, goal_id: &str) -> Result<AgentSession> {
         let goal = self.store.get_goal(goal_id).await?;
-        let repos = self.store.list_goal_repositories(goal_id).await?;
-        let repo = repos.first().context("goal has no repos")?;
+        let repo = self.store.get_repository(&goal.repository_id).await?;
         self.assert_no_live_session(Some(goal_id), None, Seat::Orchestrator, None)
             .await?;
 
@@ -619,7 +613,7 @@ impl Launcher {
             })
             .await?;
 
-        let briefing = self.orchestrator_briefing(&goal, repo).await?;
+        let briefing = self.orchestrator_briefing(&goal, &repo).await?;
         self.spawn(&session, PathBuf::from(&repo.path), briefing)
             .await?;
         self.store
@@ -641,8 +635,7 @@ impl Launcher {
         goal_id: &str,
         instruction: &str,
     ) -> Result<AgentSession> {
-        let repos = self.store.list_goal_repositories(goal_id).await?;
-        let repo = repos.first().context("goal has no repos")?;
+        let repo = self.store.get_goal_repository(goal_id).await?;
         let sessions = self
             .store
             .list_sessions(SessionFilter {
@@ -1026,15 +1019,9 @@ impl Launcher {
                     PathBuf::from(self.store.get_repository(&pull.repository_id).await?.path)
                 }
                 None => match &goal {
-                    Some(goal) => PathBuf::from(
-                        &self
-                            .store
-                            .list_goal_repositories(&goal.id)
-                            .await?
-                            .first()
-                            .context("goal has no repositories")?
-                            .path,
-                    ),
+                    Some(goal) => {
+                        PathBuf::from(self.store.get_repository(&goal.repository_id).await?.path)
+                    }
                     None => anyhow::bail!("session has no goal, task or pull request"),
                 },
             },
@@ -1302,14 +1289,13 @@ impl Launcher {
         }
     }
 
-    /// The orchestrator's switch: the first repository, the goal's briefing,
+    /// The orchestrator's switch: the goal's repository and briefing,
     /// and the nudge a quiet orchestrator gets.
     async fn orchestrator_switch(&self, old: &AgentSession) -> Result<SwitchPlan> {
         let goal_id = old.goal_id.as_deref().context("session has no goal")?;
         let goal = self.store.get_goal(goal_id).await?;
-        let repos = self.store.list_goal_repositories(goal_id).await?;
-        let repo = repos.first().context("goal has no repos")?;
-        let briefing = self.orchestrator_briefing(&goal, repo).await?;
+        let repo = self.store.get_repository(&goal.repository_id).await?;
+        let briefing = self.orchestrator_briefing(&goal, &repo).await?;
         let template = prompts::template_for(PromptKind::OrchestratorResume);
         let resume = prompts::orchestrator_resume_briefing(template, &goal);
         Ok(SwitchPlan {

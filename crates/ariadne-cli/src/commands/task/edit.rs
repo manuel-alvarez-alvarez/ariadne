@@ -3,7 +3,7 @@
 //! Both are refused here rather than by the daemon where the answer is already
 //! known: an update with nothing in it, an agent slot that names no column,
 //! one whose model is missing or names no agent, one whose `@` is followed by
-//! no effort, and a `--repo` that names none of the goal's repositories.
+//! no effort, and a `--repo` that differs from the goal's repository.
 
 use anyhow::{Result, bail};
 

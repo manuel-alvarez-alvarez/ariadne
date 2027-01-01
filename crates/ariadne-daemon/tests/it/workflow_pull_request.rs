@@ -195,7 +195,7 @@ async fn request_column_with_full_reconcile(
             title: "Ship widgets".into(),
             description: "Build and open a request.".into(),
             issue_url: None,
-            repository_ids: vec![repo.id.clone()],
+            repository_id: repo.id.clone(),
             pin: test_pin(),
             workflow: Some(workflow.into()),
         })

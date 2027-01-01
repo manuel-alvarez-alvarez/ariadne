@@ -32,6 +32,7 @@ async fn an_upgrade_preserves_goal_tasks_and_accepts_a_null_goal() {
     previous.run(&pool).await.unwrap();
     sqlx::raw_sql("INSERT INTO repositories (id,path,base_branch,created_at,updated_at) VALUES ('repo','/repo','main','then','then');
         INSERT INTO goals (id,title,description,status,orchestrated,model,workflow,created_at,updated_at) VALUES ('goal','Goal','Instructions','active',1,'stub:model','develop-review-merge','then','then');
+        INSERT INTO goal_repositories (goal_id,repository_id) VALUES ('goal','repo');
         INSERT INTO tasks (id,goal_id,repo_id,title,description,branch,created_at,updated_at) VALUES ('old','goal','repo','Old work','Instructions','old-branch','then','then');").execute(&pool).await.unwrap();
     pool.close().await;
     let store = Store::open(&path).await.unwrap();

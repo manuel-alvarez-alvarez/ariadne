@@ -25,7 +25,7 @@ TASK_TABLES = {
     "task_agent_skills": "agent_id", "agent_sessions": "task_id", "session_usage": "session_id",
     "task_transitions": "task_id", "task_workflows": "task_id", "remote_task_steps": "task_id",
 }
-GOAL_TABLES = {"goals": "id", "goal_repositories": "goal_id", "goal_steps": "goal_id"}
+GOAL_TABLES = {"goals": "id", "goal_steps": "goal_id"}
 # Unique columns that a clone leaves empty.
 UNIQUE = ("origin_task_id", "origin_goal_id", "internal_session_id")
 

@@ -128,6 +128,25 @@ async fn a_local_task_moves_to_a_far_host_with_its_id_ticket_agents_and_dependen
 }
 
 #[tokio::test]
+async fn an_old_task_moves_to_a_host_with_its_own_repository() {
+    let p = pair().await;
+    p.local.state.agent_registry.seed_default_stub().await;
+    let home = forge_repository(&p.local, "widgets", "owner/widgets").await;
+    let gadgets = forge_repository(&p.local, "gadgets", "owner/gadgets").await;
+    let worker = forge_repository(&p.far, "far-gadgets", "owner/gadgets").await;
+    let goal = goal_on(&p.local, &home).await;
+    let old = create(&p, &goal, "Old task", json!({"host": LOCAL_HOST})).await;
+    p.local.legacy_task_repository(&old.id, &gadgets.id).await;
+
+    let answer = moved(&p.local, &old.id, Some("far")).await;
+    assert_eq!(answer.repo_id, gadgets.id);
+    assert_eq!(answer.host, "far");
+    let copy = task(&p.far, &old.id).await;
+    assert_eq!(copy.repo_id, worker.id);
+    assert_eq!(copy.branch, old.branch);
+}
+
+#[tokio::test]
 async fn a_far_task_moves_to_this_daemon_and_its_copy_on_the_host_is_cancelled() {
     let (p, goal) = setup().await;
     let mover = create(&p, &goal, "Home", json!({"host": "far"})).await;

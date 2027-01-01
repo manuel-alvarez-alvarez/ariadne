@@ -86,6 +86,100 @@ async fn a_linked_goal_keeps_its_origin_id_in_the_goal_api() {
 }
 
 #[tokio::test]
+async fn a_repeated_linked_create_keeps_the_repository_of_the_goal() {
+    let h = harness().await;
+    let widgets = h.repository(&h.at("widgets")).await;
+    let gadgets = h.repository(&h.at("gadgets")).await;
+    let goal = create_goal(&h, &widgets.id, true).await;
+    let again: Value = h
+        .json(
+            post_json(
+                "/v1/goals",
+                json!({
+                    "title": "Ship it",
+                    "repository_id": gadgets.id,
+                    "model": test_pin().model,
+                    "linked": {"origin_goal_id": ORIGIN},
+                }),
+            ),
+            StatusCode::OK,
+        )
+        .await;
+    assert_eq!(again["id"], goal["id"]);
+    assert_eq!(again["repository"]["id"], widgets.id);
+    h.store.delete_repository(&gadgets.id).await.unwrap();
+}
+
+fn linked_task_body(goal: &Value, repo_id: &str) -> Value {
+    let mut body = task_body(goal);
+    body["repo_id"] = json!(repo_id);
+    body["origin_task_id"] = json!("01arz3ndektsv4rrffq69g5fa1");
+    body
+}
+
+#[tokio::test]
+async fn a_linked_goal_takes_a_linked_task_in_another_repository() {
+    let h = harness().await;
+    let widgets = h.repository(&h.at("widgets")).await;
+    let gadgets = h.repository(&h.at("gadgets")).await;
+    let goal = create_goal(&h, &widgets.id, true).await;
+    let task: TaskDto = h
+        .json(
+            post_json(
+                &format!("/v1/goals/{}/tasks", goal_id(&goal)),
+                linked_task_body(&goal, &gadgets.id),
+            ),
+            StatusCode::CREATED,
+        )
+        .await;
+    assert_eq!(task.repo_id, gadgets.id);
+    let read: Value = h.get(&format!("/v1/goals/{}", goal_id(&goal))).await;
+    assert_eq!(read["repository"]["id"], widgets.id);
+}
+
+#[tokio::test]
+async fn an_ended_linked_goal_refuses_a_new_task_in_another_repository() {
+    let h = harness().await;
+    let widgets = h.repository(&h.at("widgets")).await;
+    let gadgets = h.repository(&h.at("gadgets")).await;
+    let goal = create_goal(&h, &widgets.id, true).await;
+    let id = goal_id(&goal);
+    h.store.end_goal(id, GoalStatus::Completed).await.unwrap();
+
+    let refusal: ErrorBody = h
+        .json(
+            post_json(
+                &format!("/v1/goals/{id}/tasks"),
+                linked_task_body(&goal, &gadgets.id),
+            ),
+            StatusCode::CONFLICT,
+        )
+        .await;
+    assert!(refusal.error.message.contains("takes no more tasks"));
+    assert!(h.tasks(&format!("/v1/tasks?goal={id}")).await.is_empty());
+}
+
+#[tokio::test]
+async fn a_repeated_task_create_in_another_repository_answers_the_held_task() {
+    let h = harness().await;
+    let widgets = h.repository(&h.at("widgets")).await;
+    let gadgets = h.repository(&h.at("gadgets")).await;
+    let goal = create_goal(&h, &widgets.id, true).await;
+    let id = goal_id(&goal);
+    let uri = format!("/v1/goals/{id}/tasks");
+    let body = linked_task_body(&goal, &gadgets.id);
+    let task: TaskDto = h
+        .json(post_json(&uri, body.clone()), StatusCode::CREATED)
+        .await;
+    h.store.end_goal(id, GoalStatus::Cancelled).await.unwrap();
+
+    let again: TaskDto = h.json(post_json(&uri, body), StatusCode::OK).await;
+    assert_eq!(again.id, task.id);
+    assert_eq!(again.repo_id, gadgets.id);
+    assert_eq!(h.tasks(&format!("/v1/tasks?goal={id}")).await.len(), 1);
+}
+
+#[tokio::test]
 async fn a_linked_goal_starts_active_without_an_orchestrator() {
     let h = harness().scheduler().await;
     let repo = h.repository(&h.git_repo("repo")).await;

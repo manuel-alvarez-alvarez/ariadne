@@ -263,8 +263,7 @@ async fn a_cancelled_goal_counts_one_ending() {
 async fn a_goal_is_counted_under_its_repository() {
     let h = harness().await;
     let (goal, repo) = h.goal().await;
-    let other = h.repository(&h.at("z-other")).await;
-    h.add_legacy_goal_repository(&goal.id, &other.id).await;
+    h.repository(&h.at("a-other")).await;
 
     let (status, _) = h.send(post(&format!("/v1/goals/{}/cancel", goal.id))).await;
     assert_eq!(status, StatusCode::OK);

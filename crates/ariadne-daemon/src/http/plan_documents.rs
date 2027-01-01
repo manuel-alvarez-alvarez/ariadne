@@ -450,12 +450,12 @@ async fn prepared(
     document: &PlanDocument,
     author: PlanDocumentAuthor,
 ) -> ApiResult<Vec<PlannedTask>> {
-    let repositories = state.store.list_goal_repositories(&goal.id).await?;
+    let repository = state.store.get_repository(&goal.repository_id).await?;
     let mut plan = Vec::with_capacity(document.tasks.len());
     for task in &document.tasks {
-        let repository = resolve_repository(&repositories, task)
+        check_repository(&repository, task)
             .map_err(|problem| ApiError::conflict(problem.message))?;
-        let request = creation(task, repository.id);
+        let request = creation(task, repository.id.clone());
         let manual = author == PlanDocumentAuthor::User;
         let work = prepare(state, goal, request, manual)
             .await
@@ -604,7 +604,7 @@ async fn check(
     let mut check = Check {
         state,
         author,
-        repositories: state.store.list_goal_repositories(goal_id).await?,
+        repository: state.store.get_goal_repository(goal_id).await?,
         steps: state.store.goal_steps(goal_id).await?,
         skills: state
             .store
@@ -652,14 +652,12 @@ struct NamedSkill {
 struct Check<'a> {
     state: &'a AppState,
     author: PlanDocumentAuthor,
-    repositories: Vec<Repository>,
+    repository: Repository,
     steps: Vec<GoalStep>,
     /// The skills of this daemon.
     skills: HashSet<String>,
-    /// By host and repository id.
-    hosts: HashMap<(String, String), Result<Far, String>>,
-    /// By repository id and models.
-    runnable: HashMap<(String, Vec<String>), Result<bool, String>>,
+    hosts: HashMap<String, Result<Far, String>>,
+    runnable: HashMap<Vec<String>, Result<bool, String>>,
     problems: Vec<PlanProblem>,
 }
 
@@ -669,24 +667,19 @@ impl Check<'_> {
     }
 
     async fn task(&mut self, task: &PlanTask) -> ApiResult<()> {
-        let repositories = match resolve_repository(&self.repositories, task) {
-            Ok(repository) => vec![repository],
-            Err(problem) => {
-                self.problems.push(problem);
-                // The rest of the task holds where one of them can run it.
-                self.repositories.clone()
-            }
-        };
+        if let Err(problem) = check_repository(&self.repository, task) {
+            self.problems.push(problem);
+        }
         self.columns(task);
         if let Some(host) = &task.host
             && host.value != LOCAL_HOST
         {
-            return self.far_task(task, host, &repositories).await;
+            return self.far_task(task, host).await;
         }
         let skills = self.skills.clone();
         self.staffed_skills(task, &skills)?;
         if task.host.is_none() {
-            return self.unplaced_task(task, &repositories).await;
+            return self.unplaced_task(task).await;
         }
         for agent in &task.agents {
             self.local_pin(agent).await?;
@@ -767,67 +760,47 @@ impl Check<'_> {
     /// it holds the repository, and it has the skills, the models and the
     /// efforts. A far host turns down a model that is off there, whoever
     /// staffs it.
-    async fn far_task(
-        &mut self,
-        task: &PlanTask,
-        host: &Located<String>,
-        repositories: &[Repository],
-    ) -> ApiResult<()> {
-        let mut found = Err(String::new());
-        for repository in repositories {
-            let key = (host.value.clone(), repository.id.clone());
-            if !self.hosts.contains_key(&key) {
-                let far = refusal(far(self.state, &host.value, repository).await)?;
-                self.hosts.insert(key.clone(), far);
-            }
-            match &self.hosts[&key] {
-                Ok(_) => {
-                    found = Ok(key);
-                    break;
-                }
-                Err(why) => found = Err(why.clone()),
-            }
+    async fn far_task(&mut self, task: &PlanTask, host: &Located<String>) -> ApiResult<()> {
+        let key = &host.value;
+        if !self.hosts.contains_key(key) {
+            let far = refusal(far(self.state, key, &self.repository).await)?;
+            self.hosts.insert(key.clone(), far);
         }
-        let key = match found {
-            Ok(key) => key,
+        let result = self.hosts.remove(key).expect("the host was checked");
+        let far = match &result {
+            Ok(far) => far,
             Err(why) => {
-                self.problem(host.line, why);
+                self.problem(host.line, why.clone());
+                self.hosts.insert(key.clone(), result);
                 return Ok(());
             }
         };
-        let far = self.hosts.remove(&key).expect("the host was found");
-        if let Ok(far) = &far {
-            self.staffed_skills(task, &far.skills)?;
-            for agent in &task.agents {
-                let Some(model) = &agent.model else { continue };
-                let entry = match refusal(far.host.model(&model.value, true))? {
-                    Ok(entry) => entry,
-                    Err(why) => {
-                        self.problem(model.line, why);
-                        continue;
-                    }
-                };
-                let efforts: Vec<String> = entry.efforts.iter().map(|e| e.id.clone()).collect();
-                if let Some(effort) = &agent.effort
-                    && effort.value != "default"
-                    && let Some(why) = effort_error(Some(&efforts), &effort.value)
-                {
-                    self.problem(effort.line, why);
+        self.staffed_skills(task, &far.skills)?;
+        for agent in &task.agents {
+            let Some(model) = &agent.model else { continue };
+            let entry = match refusal(far.host.model(&model.value, true))? {
+                Ok(entry) => entry,
+                Err(why) => {
+                    self.problem(model.line, why);
+                    continue;
                 }
+            };
+            let efforts: Vec<String> = entry.efforts.iter().map(|e| e.id.clone()).collect();
+            if let Some(effort) = &agent.effort
+                && effort.value != "default"
+                && let Some(why) = effort_error(Some(&efforts), &effort.value)
+            {
+                self.problem(effort.line, why);
             }
         }
-        self.hosts.insert(key, far);
+        self.hosts.insert(key.clone(), result);
         Ok(())
     }
 
     /// A task that names no host: one host must be able to run all its
     /// models. Where none can, each model that no host runs is a problem; if
     /// each one alone has a host, the task is.
-    async fn unplaced_task(
-        &mut self,
-        task: &PlanTask,
-        repositories: &[Repository],
-    ) -> ApiResult<()> {
+    async fn unplaced_task(&mut self, task: &PlanTask) -> ApiResult<()> {
         let mut agents = Vec::new();
         for agent in &task.agents {
             let Some(model) = &agent.model else { continue };
@@ -837,15 +810,15 @@ impl Check<'_> {
             }
         }
         let models: Vec<String> = agents.iter().map(|(_, m)| m.value.clone()).collect();
-        if models.is_empty() || repositories.is_empty() {
+        if models.is_empty() {
             return Ok(());
         }
-        let together = self.runs(repositories, models).await?;
+        let together = self.runs(models).await?;
         let mut alone = true;
         for (agent, model) in agents {
             let here = match &together {
                 Ok(here) => *here,
-                Err(_) => match self.runs(repositories, vec![model.value.clone()]).await? {
+                Err(_) => match self.runs(vec![model.value.clone()]).await? {
                     Ok(here) => here,
                     Err(why) => {
                         alone = false;
@@ -866,32 +839,21 @@ impl Check<'_> {
         Ok(())
     }
 
-    /// Whether a host can run `models` on one of `repositories`: true where
+    /// Whether a host can run `models` in the goal's repository: true where
     /// this daemon can, false where only a far host can, else why none can.
-    async fn runs(
-        &mut self,
-        repositories: &[Repository],
-        models: Vec<String>,
-    ) -> ApiResult<Result<bool, String>> {
-        let mut verdict = Err(String::new());
-        for repository in repositories {
-            let key = (repository.id.clone(), models.clone());
-            if !self.runnable.contains_key(&key) {
-                let runs =
-                    placement::runnable(self.state, repository, &models, false, None).await?;
-                let runs = runs.map_err(|refusals| {
-                    format!(
-                        "no host is eligible for this task. {}",
-                        placement::reasons(refusals)
-                    )
-                });
-                self.runnable.insert(key.clone(), runs);
-            }
-            verdict = self.runnable[&key].clone();
-            if verdict.is_ok() {
-                break;
-            }
+    async fn runs(&mut self, models: Vec<String>) -> ApiResult<Result<bool, String>> {
+        if let Some(verdict) = self.runnable.get(&models) {
+            return Ok(verdict.clone());
         }
+        let verdict = placement::runnable(self.state, &self.repository, &models, false, None)
+            .await?
+            .map_err(|refusals| {
+                format!(
+                    "no host is eligible for this task. {}",
+                    placement::reasons(refusals)
+                )
+            });
+        self.runnable.insert(models, verdict.clone());
         Ok(verdict)
     }
 }
@@ -911,50 +873,22 @@ async fn far(state: &AppState, name: &str, repository: &Repository) -> ApiResult
     })
 }
 
-/// The repository of `task` among the `repositories` of the goal, or the
-/// problem. A task names one by its id, its path, its folder, or its name on
-/// the forge, alone or after its owner; a goal with one needs no name.
-fn resolve_repository(
-    repositories: &[Repository],
-    task: &PlanTask,
-) -> Result<Repository, PlanProblem> {
-    let known = || {
-        let paths: Vec<&str> = repositories.iter().map(|r| r.path.as_str()).collect();
-        paths.join(", ")
-    };
+/// If the task names a repository, check its id, path, folder or forge name.
+fn check_repository(repository: &Repository, task: &PlanTask) -> Result<(), PlanProblem> {
     let Some(named) = &task.repository else {
-        return match repositories {
-            [only] => Ok(only.clone()),
-            _ => Err(PlanProblem::new(
-                task.line,
-                format!(
-                    "the goal has {} repositories; name one with `Repository:`: {}",
-                    repositories.len(),
-                    known()
-                ),
-            )),
-        };
+        return Ok(());
     };
     let name = named.value.as_str();
-    let exact = repositories.iter().find(|r| r.id == name || r.path == name);
-    let matches: Vec<&Repository> = match exact {
-        Some(repository) => vec![repository],
-        None => repositories.iter().filter(|r| goes_by(r, name)).collect(),
-    };
-    match matches[..] {
-        [only] => Ok(only.clone()),
-        [] => Err(PlanProblem::new(
-            named.line,
-            format!(
-                "repository {name} does not belong to the goal; it has {}",
-                known()
-            ),
-        )),
-        _ => Err(PlanProblem::new(
-            named.line,
-            format!("more than one repository of the goal is called {name}; name its path"),
-        )),
+    if repository.id == name || repository.path == name || goes_by(repository, name) {
+        return Ok(());
     }
+    Err(PlanProblem::new(
+        named.line,
+        format!(
+            "repository {name} does not belong to the goal; it has {}",
+            repository.path
+        ),
+    ))
 }
 
 /// Whether `name` is the folder of `repository` or its name on the forge.

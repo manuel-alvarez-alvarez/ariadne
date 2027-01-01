@@ -34,6 +34,7 @@ async fn an_upgrade_records_the_start_of_a_task_unless_its_dependencies_may_have
     sqlx::raw_sql(
         "INSERT INTO repositories (id,path,base_branch,created_at,updated_at) VALUES ('repo','/repo','main','then','then');
         INSERT INTO goals (id,title,description,status,orchestrated,model,workflow,created_at,updated_at) VALUES ('goal','Goal','Instructions','active',1,'stub:model','develop-review-pr','then','then');
+        INSERT INTO goal_repositories (goal_id,repository_id) VALUES ('goal','repo');
         INSERT INTO tasks (id,goal_id,repo_id,title,description,status,branch,created_at,updated_at) VALUES ('up','goal','repo','Up','d','in_progress','up-b','then','then');
         INSERT INTO tasks (id,goal_id,repo_id,title,description,status,branch,created_at,updated_at) VALUES ('other','goal','repo','Other','d','in_progress','other-b','then','then');
         INSERT INTO tasks (id,goal_id,repo_id,title,description,status,branch,created_at,updated_at) VALUES ('once','goal','repo','Once','d','in_progress','once-b','then','then');

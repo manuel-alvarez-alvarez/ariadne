@@ -39,8 +39,8 @@ async fn database_one_migration_behind(path: &Path, dangling: bool) {
         .unwrap();
     if dangling {
         sqlx::query(
-            "INSERT INTO goal_repositories (goal_id, repository_id) \
-             VALUES ('no-such-goal', 'no-such-repository')",
+            "INSERT INTO goal_steps (goal_id, ordinal, id, title, description, skills, ranks)
+             VALUES ('no-such-goal', 0, 'work', 'Work', '', '[]', '[]')",
         )
         .execute(&mut connection)
         .await
