@@ -108,6 +108,10 @@ the command palette open it too.
 - A **goal** starts an orchestrator, which plans the tasks with you. Its console
   opens when the orchestrator is up.
 
+A goal and a task also have the field `Base branch`. Name there the branch that
+the work starts from and lands on. Leave it empty to use the base branch of the
+repository, which the field shows. The dialog does not save this field.
+
 If the agent does not start in one minute, the app shows the task or the goal
 with its reason.
 

@@ -483,3 +483,21 @@ it("closes an untouched dialog with no question, and asks about a changed settin
   fireEvent.click(screen.getByRole("button", { name: "Cancel" }))
   expect(await screen.findByRole("dialog", { name: "Discard changes?" })).toBeTruthy()
 })
+
+it("does not keep the base of the last goal", async () => {
+  stub()
+  openNewDialog({ kind: "goal" })
+  await pickRepository(/^\/src\/widgets/)
+  await pickModel(MODEL.id)
+  describeWork("Ship it")
+  fireEvent.change(screen.getByRole("textbox", { name: "Base branch" }), {
+    target: { value: "feature/search" },
+  })
+  submit("goal")
+  await closed()
+
+  openAgain()
+  await dialog("goal")
+  expect(await screen.findByTitle("/src/widgets")).toBeTruthy()
+  expect(screen.getByRole("textbox", { name: "Base branch" })).toHaveProperty("value", "")
+})

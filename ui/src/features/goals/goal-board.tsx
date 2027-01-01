@@ -816,7 +816,7 @@ function GoalTitle({
         <span className="font-medium">{goal.title}</span>
         {repo ? (
           <span className="text-background/70">
-            {repo.path} [{repo.base_branch}]
+            {repo.path} [{goal.base_branch || repo.base_branch}]
           </span>
         ) : null}
         <span className="text-background/70">created {formatAbsolute(goal.created_at)}</span>

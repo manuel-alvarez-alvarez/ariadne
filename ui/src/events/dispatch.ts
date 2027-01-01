@@ -235,6 +235,9 @@ export function dispatchDomainEvent(
       // goal that works in it until the goals are read again. This is the one
       // case that reaches outside its own entity, and the reason it has to.
       void queryClient.invalidateQueries({ queryKey: qk.goals.all(host) })
+      // A task with no named base has the base of its repository, and its diff
+      // is read against it.
+      void queryClient.invalidateQueries({ queryKey: qk.tasks.all(host) })
       // A forge fetch error is a configuration recovery item's own evidence.
       void queryClient.invalidateQueries({ queryKey: qk.attention.lists(host) })
       break
