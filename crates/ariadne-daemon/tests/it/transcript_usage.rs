@@ -247,6 +247,35 @@ async fn a_running_turns_figure_moves_before_its_stop() {
     assert!(!release.exists(), "the turn is still held open");
 }
 
+/// No poll comes in this turn, so only the end of the agent reads its rollout.
+#[tokio::test]
+async fn a_failed_turn_keeps_the_requests_written_before_it_ended() {
+    let agent_dir = tempfile::tempdir().unwrap();
+    let release = agent_dir.path().join("release");
+    let mut scripted = held_script(&release);
+    scripted["prompts"][0]["end_error"] =
+        json!({"code": -32603, "message": "the model limit was reached"});
+    let stub = stub_acp_agent(agent_dir.path(), scripted);
+    let h = harness()
+        .home(registry_home(&stub))
+        .timeouts(Timeouts {
+            transcript_poll: TIMEOUT,
+            ..Timeouts::default()
+        })
+        .await;
+    append(&rollout(&h), &[token_count(100, 50, 10)]);
+    let cast = cast(&h).await;
+    let session = started(&h, &cast).await;
+    held_open(&release).await;
+    append(&rollout(&h), &[token_count(500, 300, 40)]);
+    std::fs::write(&release, "go").unwrap();
+
+    eventually(TIMEOUT, "the failed turn to be counted", || async {
+        usage(&h, &session.id).await == tokens(500, 300, 40)
+    })
+    .await;
+}
+
 #[tokio::test]
 async fn two_launches_of_one_codex_session_add_up() {
     let agent_dir = tempfile::tempdir().unwrap();

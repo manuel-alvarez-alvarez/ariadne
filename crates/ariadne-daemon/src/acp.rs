@@ -3591,11 +3591,10 @@ impl AcpRuntime {
                 tracing::warn!(session = %launch.session_id, %error, "stopping relay pane failed");
             }
         }
-        // The last lines of an Antigravity transcript, or all of it, can be on
-        // disk only now.
-        if sink.runs_antigravity().await {
-            sink.record_spend(None).await;
-        }
+        // No `stop` read what a failed turn wrote since the last poll, and the
+        // last lines of an Antigravity transcript, or all of it, can be on disk
+        // only now.
+        sink.record_spend(None).await;
         // A call still open when the agent ends ends with it.
         abandon_open_calls(&turn, &sink, "session_ended").await;
         // The queue went with the protocol.
@@ -7690,6 +7689,9 @@ fn usage_for_prompt_response(response: &Value) -> Option<TokenUsage> {
 /// cache reads, named by `read_field`: a cache write is a token the model read
 /// for the first time, not a cache hit. Codex's quota names the cache writes
 /// `cacheWriteInputTokens`; every other object names them `cachedWriteTokens`.
+///
+/// Output holds the reasoning. OpenCode reports it apart, in `thoughtTokens`,
+/// and Codex reports there a part of its output: the total says which.
 fn adapter_usage(usage: &Value, read_field: &str) -> Option<TokenUsage> {
     let input_tokens = usage.get("inputTokens").and_then(Value::as_u64)?;
     let output_tokens = usage.get("outputTokens").and_then(Value::as_u64)?;
@@ -7699,13 +7701,22 @@ fn adapter_usage(usage: &Value, read_field: &str) -> Option<TokenUsage> {
         .or_else(|| usage.get("cacheWriteInputTokens"))
         .and_then(Value::as_u64)
         .unwrap_or(0);
+    let input_tokens = input_tokens
+        .checked_add(cached_input_tokens)?
+        .checked_add(cache_write_input_tokens)?;
+    let with_thoughts = usage
+        .get("thoughtTokens")
+        .and_then(Value::as_u64)
+        .and_then(|thoughts| output_tokens.checked_add(thoughts))
+        .filter(|output| {
+            let total = usage.get("totalTokens").and_then(Value::as_u64);
+            total.is_some() && total == input_tokens.checked_add(*output)
+        });
     Some(TokenUsage {
-        input_tokens: input_tokens
-            .checked_add(cached_input_tokens)?
-            .checked_add(cache_write_input_tokens)?,
+        input_tokens,
         cached_input_tokens,
         cache_write_input_tokens,
-        output_tokens,
+        output_tokens: with_thoughts.unwrap_or(output_tokens),
         ..TokenUsage::default()
     })
 }
@@ -9089,5 +9100,24 @@ mod tests {
             })
         );
         assert_eq!(usage_for_prompt_response(&json!({})), None);
+    }
+
+    /// OpenCode 2.5.1 counts the reasoning apart from the output, and Codex
+    /// inside it. Only the total tells the two apart.
+    #[test]
+    fn reasoning_apart_from_the_output_is_output() {
+        let output = |total: u64| {
+            usage_for_prompt_response(&json!({"usage": {
+                "totalTokens": total,
+                "inputTokens": 123,
+                "cachedReadTokens": 5952,
+                "outputTokens": 30,
+                "thoughtTokens": 11,
+            }}))
+            .unwrap()
+            .output_tokens
+        };
+        assert_eq!(output(6116), 41, "the total holds the reasoning apart");
+        assert_eq!(output(6105), 30, "the output holds the reasoning");
     }
 }
