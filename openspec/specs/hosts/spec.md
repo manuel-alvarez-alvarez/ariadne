@@ -6054,25 +6054,43 @@ A failed `validate` step of a release source SHALL have no manual action.
 - **THEN** it has no `manual`
 
 ### Requirement: Additive fields
-All new fields SHALL be additive.
+All new fields SHALL be additive, except `GoalDto.repository`, which comes in
+place of the list `repos` (`http-api-event-stream-and-usage`, "Repository of a
+goal answer").
 
 #### Scenario: An older reader
-- **WHEN** it reads a response with new fields
+- **WHEN** it reads a response with new fields that is not a `GoalDto`
 - **THEN** the old fields keep their form
 
+#### Scenario: A goal answer
+- **WHEN** an older reader reads a `GoalDto`
+- **THEN** the answer has `repository` and no `repos`
+- **AND** the other old fields keep their form
+
 ### Requirement: Request formats
-Existing request formats SHALL be unchanged.
+Existing request formats SHALL be unchanged, except `POST /v1/goals`, which takes
+`repository_id` in place of `repository_ids` (`http-api-event-stream-and-usage`,
+"Repository of a goal request").
 
 #### Scenario: An older request
-- **WHEN** a client sends it
+- **WHEN** a client sends it to a route other than `POST /v1/goals`
 - **THEN** the daemon accepts it
 
+#### Scenario: An older goal request
+- **WHEN** a client sends `POST /v1/goals` with `repository_ids`
+- **THEN** the daemon refuses it
+
 ### Requirement: CLI without the new fields
-The CLI SHALL read responses without the new fields.
+The CLI SHALL read responses without the new fields, except a `GoalDto` with no
+`repository`, which an older daemon sends.
 
 #### Scenario: An older daemon
-- **WHEN** a response has no new field
+- **WHEN** a response that is not a `GoalDto` has no new field
 - **THEN** the CLI reads it
+
+#### Scenario: A goal of an older daemon
+- **WHEN** a `GoalDto` has no `repository`
+- **THEN** the CLI reports that it cannot read the answer
 
 ### Requirement: Step without a group
 A step without `group` SHALL be `manual` when it has `manual`.
@@ -6284,12 +6302,18 @@ A send SHALL end when the task is found on the host.
 
 ### Requirement: Linked goal on the host
 `POST /v1/goals` with `linked: { origin_goal_id }` SHALL give the workflow,
-title, description and issue URL of the goal, and the ids on the host of each
-goal repository that the host has, the task's own first.
+title, description and issue URL of the goal, and as `repository_id` the id on
+the host of the repository of the task.
 
 #### Scenario: The first far task of a goal
 - **WHEN** the daemon sends it
 - **THEN** the host gets a linked goal with these fields
+
+#### Scenario: A later far task in another repository
+- **GIVEN** an `active` linked goal on the host in the repository `widgets`, and
+  an unsent legacy far task from before the upgrade in `gadgets`
+- **WHEN** the daemon sends that task
+- **THEN** the host has the task in `gadgets`, in the same linked goal
 
 ### Requirement: Model of the linked goal
 The model of the linked goal SHALL be the one of the first agent of the task.
@@ -6304,13 +6328,6 @@ The host SHALL have one linked goal for the goal.
 #### Scenario: Two tasks of a goal
 - **WHEN** two tasks of one goal go to one host
 - **THEN** they are in one linked goal
-
-### Requirement: Later repository of a linked goal
-A repository set up on the host since the first send SHALL join the linked goal.
-
-#### Scenario: A repository set up later
-- **WHEN** a later send needs a repository set up since the first one
-- **THEN** it joins the same linked goal
 
 ### Requirement: Task in the linked goal
 `POST /v1/goals/{id}/tasks` in that linked goal SHALL send, with no session

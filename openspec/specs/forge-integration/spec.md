@@ -244,12 +244,12 @@ The `forge` of a repository SHALL be `kind`, `host`, `owner`, `name`, `remote`,
 - **WHEN** a repository with no forge row is read
 - **THEN** `forge` is null
 
-### Requirement: Forge of a goal's repositories
-Goals SHALL carry their repositories with the same `forge`.
+### Requirement: Forge of a goal's repository
+A goal SHALL carry its repository with the same `forge`.
 
 #### Scenario: A goal with a forge repository
 - **WHEN** a goal is read
-- **THEN** its repositories have the same `forge`
+- **THEN** its repository has the same `forge`
 
 ### Requirement: Forge field of a repository write
 The requests that create and update a repository SHALL take `forge`, an update of

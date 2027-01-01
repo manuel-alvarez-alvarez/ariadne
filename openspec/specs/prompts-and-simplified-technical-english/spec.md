@@ -141,8 +141,9 @@ and where to answer it (`posts-to-a-session`).
   reason one time
 
 #### Scenario: Repository ids
-- **WHEN** a goal has more than one repository
-- **THEN** the briefing of the orchestrator shows each repository id
+- **WHEN** the orchestrator of a goal gets its briefing
+- **THEN** the briefing shows the path and the base branch of the one repository,
+  and no repository id
 
 #### Scenario: Request briefings
 - **WHEN** a review, keeper or explainer briefing renders

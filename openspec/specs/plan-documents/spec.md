@@ -49,7 +49,6 @@ document has this outline:
 ## Decisions
 
 ## Task <key>: <title>
-Repository: <name>
 Host: <name>
 Depends on: <key>, <key>
 
@@ -166,13 +165,13 @@ Each task key SHALL be unique in the document.
 - **THEN** the heading of the second task is a problem
 
 ### Requirement: Place of the task fields
-The fields of a task, `Repository:`, `Host:` and `Depends on:`, SHALL stand
-between its heading and its Objective section.
+The fields of a task, `Host:` and `Depends on:`, SHALL stand between its heading
+and its Objective section.
 
 #### Scenario: Fields below the heading of a task
-- **WHEN** a save has `Repository: widgets` and `Host: build-1` between a task
-  heading and its Objective section
-- **THEN** the task has the repository `widgets` and the host `build-1`
+- **WHEN** a save has `Host: build-1` and `Depends on: store` between a task
+  heading and its Objective section, and a task with the key `store`
+- **THEN** the task has the host `build-1` and depends on the task `store`
 
 #### Scenario: A line that is no field
 - **WHEN** a save has the line `Hosts: build-1` between a task heading and its
@@ -183,15 +182,14 @@ between its heading and its Objective section.
 Each field of a task SHALL be optional.
 
 #### Scenario: A task with no fields
-- **WHEN** a save has a task with no `Repository:`, no `Host:` and no
-  `Depends on:`
+- **WHEN** a save has a task with no `Host:` and no `Depends on:`
 - **THEN** no absent field is a problem of the format
 
 ### Requirement: Free order of the task fields
 The daemon SHALL accept the fields of a task in each order.
 
 #### Scenario: Dependencies first
-- **WHEN** a save has a task with `Depends on:` before `Host:` and `Repository:`
+- **WHEN** a save has a task with `Depends on:` before `Host:`
 - **THEN** the order of the fields is no problem
 
 ### Requirement: Dependencies of a task
@@ -634,46 +632,6 @@ agent, or on the title.
 #### Scenario: A task with no Criteria section
 - **WHEN** a save has a task with no `### Criteria` heading
 - **THEN** the problem has the line of the heading of that task
-
-### Requirement: Name of a repository
-`Repository:` SHALL name a repository of the goal by its id, its path, the
-folder of its path, or its name on the forge, alone or as `owner/name`.
-
-#### Scenario: The name on the forge
-- **GIVEN** a goal with a repository that is `acme/gears` on the forge, and one
-  more repository
-- **WHEN** a save has a task with `Repository: gears`
-- **THEN** the task has that repository
-
-#### Scenario: A repository of no goal
-- **GIVEN** a repository that is not one of the goal
-- **WHEN** a save has a task that names that repository
-- **THEN** the `Repository:` line is a problem
-
-### Requirement: Repository name that two repositories have
-A repository name that two repositories of the goal have SHALL be a problem.
-
-#### Scenario: Two folders with one name
-- **GIVEN** a goal with repositories in the paths `one/widgets` and
-  `two/widgets`
-- **WHEN** a save has a task with `Repository: widgets`
-- **THEN** the `Repository:` line is a problem
-
-### Requirement: Goal with one repository
-In a goal with one repository, a task SHALL need no `Repository:` field.
-
-#### Scenario: A task that names no repository
-- **GIVEN** a goal with one repository
-- **WHEN** a save has a task with no `Repository:` field
-- **THEN** the absent field is no problem
-
-### Requirement: Goal with more than one repository
-In a goal with more than one repository, each task MUST name its repository.
-
-#### Scenario: A task that names none of two repositories
-- **GIVEN** a goal with two repositories
-- **WHEN** a save has a task with no `Repository:` field
-- **THEN** the absent repository is a problem on the heading of the task
 
 ### Requirement: Agent for each column
 Each column that takes an agent SHALL have one.
@@ -1939,3 +1897,31 @@ revision.
 - **GIVEN** the user saved each revision
 - **WHEN** the user looks at the tab
 - **THEN** `Changes` is off
+
+### Requirement: Repository line of a task
+A `Repository:` line between the heading of a task and its Objective section
+SHALL be a problem: a goal has one repository, so a task has none to name.
+
+#### Scenario: A line that names the repository of the goal
+- **GIVEN** a goal in the repository `widgets`
+- **WHEN** a save has `Repository: widgets` below a task heading
+- **THEN** that line is a problem
+
+#### Scenario: A line that names another repository
+- **GIVEN** a goal in the repository `widgets`, and the registered repository
+  `gears`
+- **WHEN** a save has `Repository: gears` below a task heading
+- **THEN** that line is a problem
+
+#### Scenario: A revision from before the upgrade
+- **GIVEN** a revision with a `Repository:` line that had no problem at its save
+- **WHEN** the user approves the revision
+- **THEN** the daemon refuses the approval and names that line
+
+### Requirement: Repository of a task from a plan
+Each task that an approval creates SHALL work in the repository of the goal.
+
+#### Scenario: An approved plan
+- **GIVEN** a goal in the repository `widgets` and a plan with two tasks
+- **WHEN** the user approves the plan
+- **THEN** both tasks work in `widgets`
