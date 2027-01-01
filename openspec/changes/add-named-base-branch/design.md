@@ -66,6 +66,11 @@ Uses that change to the base in effect:
 | `goal ls`, `goal inspect` | `commands/goal.rs` `goal_repo_label` |
 | Goal facts and goal tooltip | `goal-panel.tsx`, `goal-board.tsx` |
 
+`task_worktree` and `task_base` find a linked task by `goal.origin_goal_id`, which
+is empty for a remote task without a goal. Both must also take each task that has a
+`remote_task_context`. Else such a task starts at, and compares against, a local
+branch that the worker does not have.
+
 Uses that stay, because they are about the base of a repository:
 
 - the registration, its edit and its unique pair: `http/repositories.rs`, the
