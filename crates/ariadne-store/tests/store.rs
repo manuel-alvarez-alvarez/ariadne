@@ -1406,6 +1406,43 @@ async fn task_branch_is_named_after_the_title() {
     assert!(!task.branch.contains("ariadne"), "{}", task.branch);
 }
 
+/// A start records the branches in conflict for the column that it enters,
+/// and the next start replaces them: a retry that merged cleanly has none.
+#[tokio::test]
+async fn a_start_replaces_the_merge_conflicts_of_the_start_before() {
+    let w = World::new().await;
+    let store = &w.store;
+    let to = async |status: TaskStatus| {
+        store
+            .transition_task(&w.task.id, status, Actor::Daemon, None, None)
+            .await
+            .unwrap()
+    };
+    let conflict = |branch: &str, files: &[&str]| MergeConflict {
+        branch: branch.into(),
+        commit: format!("tip-of-{branch}"),
+        files: files.iter().map(|file| file.to_string()).collect(),
+    };
+    let first = [
+        conflict("engine", &["a, b.rs", "c.rs"]),
+        conflict("aft", &[]),
+    ];
+
+    to(TaskStatus::Ready).await;
+    store
+        .start_first_step_in_conflict(&w.task.id, &first)
+        .await
+        .unwrap();
+    let of = async |step: &str| store.merge_conflicts(&w.task.id, step).await.unwrap();
+    assert_eq!(of("develop").await, first);
+    assert_eq!(of("review").await, []);
+
+    to(TaskStatus::Failed).await;
+    to(TaskStatus::Ready).await;
+    store.start_first_step(&w.task.id).await.unwrap();
+    assert_eq!(of("develop").await, []);
+}
+
 /// The happy path of a stepped task, one move at a time: the daemon readies
 /// it and starts it at its first column, the agent of each column moves it
 /// to the next one, and the last column's agent ends it as finished with the

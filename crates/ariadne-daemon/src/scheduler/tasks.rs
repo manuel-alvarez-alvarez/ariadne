@@ -8,7 +8,7 @@ use ariadne_core::workflow::StepGate;
 use ariadne_core::{
     Actor, AttentionReason, GoalStatus, PromptKind, Seat, SessionStatus, TaskStatus,
 };
-use ariadne_store::{AgentSession, SessionFilter, Store, StoreError, Task};
+use ariadne_store::{AgentSession, MergeConflict, SessionFilter, Store, StoreError, Task};
 
 use crate::agents::prompts;
 use crate::launcher;
@@ -66,6 +66,15 @@ pub(crate) async fn stacked_upstreams(
         }
     }
     Ok(Some(unfinished))
+}
+
+/// Each branch in conflict and its files, for the log.
+fn named(conflicts: &[MergeConflict]) -> String {
+    let named: Vec<String> = conflicts
+        .iter()
+        .map(|conflict| format!("{} on {}", conflict.branch, conflict.files.join(", ")))
+        .collect();
+    named.join("; ")
 }
 
 /// Why a request column waits (workflows): its request opens once every
@@ -264,27 +273,28 @@ impl super::Scheduler {
                 return Ok(());
             }
             // A stacked start cuts the branch from the base and merges every
-            // upstream branch into it. One that does not merge cleanly keeps
-            // the task from starting, and its failure tells the orchestrator.
-            let upstreams = self.store.task_dependencies_unfinished(&task.id).await?;
-            if !upstreams.is_empty() {
-                let branches: Vec<String> = upstreams.into_iter().map(|u| u.branch).collect();
-                if let Some(conflict) = self.launcher.merge_into_task(&task, &branches).await? {
-                    let reason = format!("the upstream branches do not merge cleanly: {conflict}");
-                    warn!(task = %task.id, %reason, "a stacked start failed");
-                    self.store
-                        .transition_task(
-                            &task.id,
-                            TaskStatus::Failed,
-                            Actor::Daemon,
-                            Some(&reason),
-                            None,
-                        )
-                        .await?;
-                    return Ok(());
-                }
+            // upstream branch into it. One that conflicts starts the task all
+            // the same: the agent of its first column merges it
+            // (goal-and-task-lifecycle, "Conflict of the upstream branches").
+            let branches: Vec<String> = self
+                .store
+                .task_dependencies_unfinished(&task.id)
+                .await?
+                .into_iter()
+                .map(|upstream| upstream.branch)
+                .collect();
+            let conflicts = if branches.is_empty() {
+                Vec::new()
+            } else {
+                self.launcher.merge_into_task(&task, &branches).await?
+            };
+            if !conflicts.is_empty() {
+                warn!(task = %task.id, conflicts = %named(&conflicts), "upstream branches conflict, the agent of the first column merges them");
             }
-            task = self.store.start_first_step(&task.id).await?;
+            task = self
+                .store
+                .start_first_step_in_conflict(&task.id, &conflicts)
+                .await?;
         }
         if task.status() != TaskStatus::InProgress {
             return Ok(());
@@ -316,7 +326,7 @@ impl super::Scheduler {
         }
         if step.gate.as_deref() == Some(StepGate::RequestMerged.as_str())
             && task.pr_url.is_none()
-            && Box::pin(self.hold_request(&task, &entry.id)).await?
+            && Box::pin(self.hold_request(&task, &step.id, &entry.id)).await?
         {
             return Ok(());
         }
@@ -438,6 +448,13 @@ impl super::Scheduler {
         let resume =
             prompts::agent_resume(prompts::template_for(PromptKind::AgentResume), &task, step);
         if launched {
+            // A turn that a stop of the daemon cut short can have lost the
+            // conflict of the briefing, and a fresh conversation never had it
+            // (workflows, "Conflict in a restarted column").
+            let resume = match self.launcher.open_merge_conflicts(&task, step).await? {
+                Some(conflicts) => format!("{conflicts}\n\n{resume}"),
+                None => resume,
+            };
             // Whatever the user is owed comes back up with the agent
             // ([`Self::keep_waiting_user`]): starting the agent again is the
             // recovery for the agent, and no answer at all to a message
@@ -700,8 +717,9 @@ impl super::Scheduler {
     /// Hold a task's request column until every upstream finishes, then
     /// merge the base branch into a stacked task's branch before the
     /// column's agent starts, so its request shows only its own change
-    /// (pull-requests, workflows). Answers whether the task waits or failed.
-    async fn hold_request(&self, task: &Task, entry: &str) -> anyhow::Result<bool> {
+    /// (pull-requests, workflows). A base that conflicts is the column's agent
+    /// to merge, and holds nothing. Answers whether the task waits.
+    async fn hold_request(&self, task: &Task, step: &str, entry: &str) -> anyhow::Result<bool> {
         if !self
             .store
             .task_dependencies_unfinished(&task.id)
@@ -720,28 +738,17 @@ impl super::Scheduler {
             return Ok(false);
         }
         let base = self.store.task_base_branch(task).await?;
-        let Some(conflict) = self
+        let conflicts = self
             .launcher
             .merge_into_task(task, std::slice::from_ref(&base))
-            .await?
-        else {
-            return Ok(false);
-        };
-        let reason = format!(
-            "the base branch does not merge cleanly into the task branch: {conflict}; \
-             merge it on the first column and retry"
-        );
-        warn!(task = %task.id, %reason, "the request column cannot start");
-        self.store
-            .transition_task(
-                &task.id,
-                TaskStatus::Failed,
-                Actor::Daemon,
-                Some(&reason),
-                None,
-            )
             .await?;
-        Ok(true)
+        if !conflicts.is_empty() {
+            warn!(task = %task.id, conflicts = %named(&conflicts), "the base branch conflicts, the agent of the request column merges it");
+        }
+        self.store
+            .set_merge_conflicts(&task.id, step, &conflicts)
+            .await?;
+        Ok(false)
     }
 
     /// One pass over a far task (hosts). A merged one lets its dependents

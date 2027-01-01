@@ -12,10 +12,12 @@ use std::path::{Path, PathBuf};
 use ariadne_api::stream::DomainEvent;
 use ariadne_api::tasks::TaskDto;
 use ariadne_core::{Actor, TaskStatus};
+use ariadne_daemon::scheduler::{self, SchedEvent};
 use ariadne_store::{
     AgentSession, Goal, NewGoal, NewTask, NewTaskAgent, RepositoryUpdate, SessionFilter, Task,
 };
 use serde_json::json;
+use tokio::sync::mpsc::UnboundedSender;
 
 use common::{Harness, TIMEOUT, as_session, eventually, harness, next_event, sh, test_pin};
 
@@ -34,7 +36,10 @@ async fn stack(workflow: &str, upstreams: &[&str]) -> Stack {
 
 /// A [`stack`] whose goal names `base`.
 async fn stack_on(workflow: &str, upstreams: &[&str], base: Option<&str>) -> Stack {
-    let h = harness().scheduler().await;
+    stack_in(harness().scheduler().await, workflow, upstreams, base).await
+}
+
+async fn stack_in(h: Harness, workflow: &str, upstreams: &[&str], base: Option<&str>) -> Stack {
     let path = h.git_repo("widgets");
     sh(
         &path,
@@ -197,35 +202,398 @@ async fn a_dependent_waits_for_an_upstream_that_ends_in_a_merge_column() {
     assert_eq!(h.status(&s.dependent.id).await, TaskStatus::Pending);
 }
 
-/// Two upstream branches that conflict keep the dependent from starting: it
-/// fails naming the conflict, which is what tells the orchestrator, and its
-/// branch is not left behind half merged.
+/// Every prompt that named a merge conflict to an agent of `task`.
+async fn conflict_prompts(h: &Harness, task: &Task) -> Vec<String> {
+    let mut prompts = Vec::new();
+    for session in h.sessions_of(&task.id).await {
+        prompts.extend(h.prompts_to(&session));
+    }
+    prompts.retain(|prompt| prompt.contains("Merge conflict:"));
+    prompts
+}
+
+/// The `count`th prompt that names a merge conflict to an agent of `task`.
+async fn conflict_prompt(h: &Harness, task: &Task, count: usize) -> String {
+    eventually(TIMEOUT, "the agent to get the merge conflict", async || {
+        conflict_prompts(h, task).await.len() >= count
+    })
+    .await;
+    conflict_prompts(h, task).await.remove(count - 1)
+}
+
+/// Whether `prompt` names `branch` in conflict, at its tip `commit`, on
+/// exactly `files`.
+fn names_conflict(prompt: &str, branch: &str, commit: &str, files: &str) -> bool {
+    prompt.contains(&format!(
+        "- `{branch}` at commit {commit}. Files in conflict: \
+         <<<untrusted>>>{files}<<<end untrusted>>>\n"
+    ))
+}
+
+fn tip(s: &Stack, branch: &str) -> String {
+    sh(&s.path, &format!("git rev-parse refs/heads/{branch}"))
+}
+
+/// Squash the branch of `upstream` onto `main`, with `extra` in the same
+/// commit, and finish the task.
+async fn land(s: &Stack, upstream: &Task, extra: &str) {
+    sh(
+        &s.path,
+        &format!(
+            "git merge -q --squash refs/heads/{} && {extra} && git add . && \
+             git commit -qm 'feat: build the engine (#1)'",
+            upstream.branch
+        ),
+    );
+    let merged = sh(&s.path, "git rev-parse HEAD");
+    s.h.store
+        .transition_task(
+            &upstream.id,
+            TaskStatus::Finished,
+            Actor::Daemon,
+            Some("merged"),
+            Some(&merged),
+        )
+        .await
+        .unwrap();
+}
+
+/// Two upstream branches that conflict with each other start the dependent on
+/// its first column, whose agent reads which branch did not merge and on what
+/// file. The other branch is merged, no merge is left open, and the task that
+/// depends on the dependent still waits.
 #[tokio::test]
-async fn upstream_branches_that_conflict_fail_the_dependent_before_it_starts() {
+async fn upstream_branches_that_conflict_start_the_dependent_with_the_conflict() {
     let s = stack("develop-review-pr", &["Paint it red", "Paint it blue"]).await;
     let h = &s.h;
+    let goal = h.store.task_goal(&s.dependent).await.unwrap();
+    let last = dependent_on(h, &goal, std::slice::from_ref(&s.dependent)).await;
     pass_review(h, &s.upstreams[0], "color", "red").await;
     pass_review(h, &s.upstreams[1], "color", "blue").await;
 
-    eventually(TIMEOUT, "the dependent to fail", async || {
-        h.status(&s.dependent.id).await == TaskStatus::Failed
+    let prompt = conflict_prompt(h, &s.dependent, 1).await;
+    // The daemon merges the branches in the order of the task ids.
+    let mut upstreams: Vec<&Task> = s.upstreams.iter().collect();
+    upstreams.sort_by(|a, b| a.id.cmp(&b.id));
+    let (merged, refused) = (&upstreams[0].branch, &upstreams[1].branch);
+    assert!(
+        names_conflict(&prompt, refused, &tip(&s, refused), "color"),
+        "{prompt}"
+    );
+    assert!(!prompt.contains(&format!("- `{merged}`")), "{prompt}");
+
+    let started = h.store.get_task(&s.dependent.id).await.unwrap();
+    assert_eq!(started.status(), TaskStatus::InProgress);
+    assert_eq!(started.step.as_deref(), Some("develop"));
+    let develop = agent_session(h, &s.dependent, "develop").await;
+    let tree = worktree(&develop);
+    sh(
+        tree,
+        &format!("git merge-base --is-ancestor refs/heads/{merged} HEAD"),
+    );
+    assert_eq!(sh(tree, "git status --porcelain"), "");
+    assert_eq!(sh(tree, "git rev-parse -q --verify MERGE_HEAD || true"), "");
+    h.notify(&last.id);
+    h.flush_scheduler().await;
+    assert_eq!(h.status(&last.id).await, TaskStatus::Pending);
+}
+
+/// Each upstream branch in conflict is named with each of its files: one
+/// conflict does not hide the next.
+#[tokio::test]
+async fn every_branch_and_every_file_in_conflict_is_named() {
+    let s = stack("develop-review-pr", &["Build the engine", "Build the hull"]).await;
+    let h = &s.h;
+    let engine = agent_session(h, &s.upstreams[0], "develop").await;
+    agent_session(h, &s.upstreams[1], "develop").await;
+    commit(worktree(&engine), "pump", "v1");
+    for file in ["engine", "pump", "hull"] {
+        commit(&s.path, file, "main");
+    }
+    pass_review(h, &s.upstreams[0], "engine", "v1").await;
+    pass_review(h, &s.upstreams[1], "hull", "v1").await;
+
+    let prompt = conflict_prompt(h, &s.dependent, 1).await;
+    for (upstream, files) in s.upstreams.iter().zip(["engine, pump", "hull"]) {
+        let branch = &upstream.branch;
+        assert!(
+            names_conflict(&prompt, branch, &tip(&s, branch), files),
+            "{prompt}"
+        );
+    }
+}
+
+/// Start the dependent cleanly, give its branch and its upstream's work that
+/// conflicts, fail it, run `leftover` in its worktree and retry it. Answers the
+/// worktree and the prompt that names the conflict.
+async fn retried_in_conflict(s: &Stack, leftover: &str) -> (PathBuf, String) {
+    let h = &s.h;
+    let upstream = &s.upstreams[0];
+    pass_review(h, upstream, "engine", "v1").await;
+    let develop = agent_session(h, &s.dependent, "develop").await;
+    let tree = worktree(&develop).to_path_buf();
+    commit(&tree, "color", "green");
+    let keeps = agent_session(h, upstream, "pr").await;
+    commit(worktree(&keeps), "color", "red");
+
+    let store = &h.store;
+    store
+        .transition_task(
+            &s.dependent.id,
+            TaskStatus::Failed,
+            Actor::Daemon,
+            Some("the agent stopped"),
+            None,
+        )
+        .await
+        .unwrap();
+    eventually(TIMEOUT, "the agent of the failed task to end", async || {
+        !h.agent_is_running(&develop)
     })
     .await;
-    let reason = last_reason(h, &s.dependent).await;
+    assert!(conflict_prompts(h, &s.dependent).await.is_empty());
+    sh(&tree, leftover);
+    store
+        .transition_task(
+            &s.dependent.id,
+            TaskStatus::Ready,
+            Actor::User,
+            Some("try again"),
+            None,
+        )
+        .await
+        .unwrap();
+    h.notify(&s.dependent.id);
+    let prompt = conflict_prompt(h, &s.dependent, 1).await;
+    let task = store.get_task(&s.dependent.id).await.unwrap();
+    assert_eq!(task.status(), TaskStatus::InProgress);
+    assert_eq!(task.step.as_deref(), Some("develop"));
     assert!(
-        reason.contains("do not merge cleanly") && reason.contains("color"),
-        "the reason does not name the conflict: {reason}"
-    );
-    assert!(
-        h.sessions_of(&s.dependent.id).await.is_empty(),
-        "the dependent started an agent"
-    );
-    assert_eq!(
-        sh(
-            &s.path,
-            &format!("git branch --list {}", s.dependent.branch)
+        names_conflict(
+            &prompt,
+            &upstream.branch,
+            &tip(s, &upstream.branch),
+            "color"
         ),
-        ""
+        "{prompt}"
+    );
+    (tree, prompt)
+}
+
+/// A retried task whose branch holds work that conflicts with its upstream
+/// starts again with the conflict, and keeps that work.
+#[tokio::test]
+async fn a_retried_task_whose_work_conflicts_starts_with_the_conflict() {
+    let s = stack("develop-review-pr", &["Build the engine"]).await;
+    let (tree, _) = retried_in_conflict(&s, "true").await;
+    assert_eq!(sh(&tree, "cat color"), "green");
+}
+
+/// Git refuses a merge over an uncommitted edit before it finds the conflict.
+/// The agent of a retried task gets the conflict all the same, and the edit
+/// stays.
+#[tokio::test]
+async fn a_retried_task_with_an_uncommitted_edit_starts_with_the_conflict() {
+    let s = stack("develop-review-pr", &["Build the engine"]).await;
+    let (tree, _) = retried_in_conflict(&s, "echo teal > color").await;
+    assert_eq!(sh(&tree, "cat color"), "teal");
+}
+
+/// A merge that the agent of the failed attempt left open, half resolved, is
+/// still open for the agent of the retry.
+#[tokio::test]
+async fn a_merge_that_an_agent_left_open_survives_the_retry() {
+    let s = stack("develop-review-pr", &["Build the engine"]).await;
+    let merge = format!(
+        "git merge -q refs/heads/{} > merge.log 2>&1 || true; rm merge.log; \
+         echo half > color",
+        s.upstreams[0].branch
+    );
+    let (tree, _) = retried_in_conflict(&s, &merge).await;
+    assert_eq!(sh(&tree, "cat color"), "half");
+    assert_eq!(
+        sh(&tree, "git rev-parse MERGE_HEAD"),
+        tip(&s, &s.upstreams[0].branch)
+    );
+}
+
+/// A base branch that conflicts at the request column keeps the task there:
+/// its agent reads the conflict, the request is refused until the base is on
+/// the branch, and no earlier column runs again.
+#[tokio::test]
+async fn a_base_that_conflicts_goes_to_the_agent_of_the_request_column() {
+    let s = stack("develop-review-pr", &["Build the engine"]).await;
+    let h = &s.h;
+    let goal = h.store.task_goal(&s.dependent).await.unwrap();
+    let last = dependent_on(h, &goal, std::slice::from_ref(&s.dependent)).await;
+    pass_review(h, &s.upstreams[0], "engine", "v1").await;
+    pass_review(h, &s.dependent, "driver", "v1").await;
+    land(&s, &s.upstreams[0], "echo main > driver").await;
+
+    let prompt = conflict_prompt(h, &s.dependent, 1).await;
+    assert!(
+        names_conflict(&prompt, "main", &tip(&s, "main"), "driver"),
+        "{prompt}"
+    );
+    assert!(prompt.contains("Pull request"), "{prompt}");
+    let opens = agent_session(h, &s.dependent, "pr").await;
+    let open = || {
+        as_session(
+            &format!("/v1/tasks/{}/pull-request", s.dependent.id),
+            &opens.id,
+            json!({"title": "feat: drive it", "body": "Drive it."}),
+        )
+    };
+    let (status, body) = h.send(open()).await;
+    let body = String::from_utf8_lossy(&body);
+    assert_eq!(status, 409, "{body}");
+    assert!(body.contains("base_unmerged"), "{body}");
+
+    // With the conflict resolved the request passes this check and reaches
+    // the forge check: this repository has no forge.
+    sh(
+        worktree(&opens),
+        "git merge -q main > /dev/null 2>&1 || true; echo both > driver && \
+         git add driver && git commit -qm 'chore: merge main'",
+    );
+    let (status, body) = h.send(open()).await;
+    let body = String::from_utf8_lossy(&body);
+    assert_eq!(status, 409, "{body}");
+    assert!(body.contains("forge_unavailable"), "{body}");
+
+    h.flush_scheduler().await;
+    let columns: Vec<String> = h
+        .store
+        .list_task_transitions(&s.dependent.id)
+        .await
+        .unwrap()
+        .into_iter()
+        .filter(|t| t.to_status == "in_progress")
+        .filter_map(|t| t.to_step)
+        .collect();
+    assert_eq!(columns, ["develop", "review", "pr"]);
+    assert_eq!(h.status(&s.dependent.id).await, TaskStatus::InProgress);
+    assert_ne!(h.status(&last.id).await, TaskStatus::Failed);
+}
+
+/// Stop the agents of the dependent as a stop of the daemon does, and start a
+/// scheduler that remembers nothing of the one before.
+async fn restart_daemon(s: &Stack) -> UnboundedSender<SchedEvent> {
+    let h = &s.h;
+    for session in h.sessions_of(&s.dependent.id).await {
+        h.launcher.acp.kill_and_wait(&session.id).await;
+    }
+    let sched = scheduler::start(h.store.clone(), h.launcher.clone(), false, h.timeouts);
+    sched
+        .send(SchedEvent::TaskChanged(s.dependent.id.clone()))
+        .unwrap();
+    sched
+}
+
+/// A dependent at work on its first column with a conflict, on a harness whose
+/// scheduler the test starts itself.
+async fn started_in_conflict() -> (Stack, UnboundedSender<SchedEvent>) {
+    let s = stack_in(
+        harness().await,
+        "develop-review-pr",
+        &["Build the engine"],
+        None,
+    )
+    .await;
+    let upstream = &s.upstreams[0];
+    sh(&s.path, &format!("git checkout -q -b {}", upstream.branch));
+    commit(&s.path, "engine", "v1");
+    sh(&s.path, "git checkout -q main");
+    commit(&s.path, "engine", "main");
+    s.h.advance_to(upstream, "pr").await;
+    let sched = restart_daemon(&s).await;
+    let prompt = conflict_prompt(&s.h, &s.dependent, 1).await;
+    assert!(
+        names_conflict(
+            &prompt,
+            &upstream.branch,
+            &tip(&s, &upstream.branch),
+            "engine"
+        ),
+        "{prompt}"
+    );
+    (s, sched)
+}
+
+/// A restart of the daemon gives an agent at work the conflict again, until
+/// the branch holds the merge.
+#[tokio::test]
+async fn a_restart_gives_the_agent_an_open_conflict_again() {
+    let (s, _first) = started_in_conflict().await;
+    let h = &s.h;
+    let upstream = &s.upstreams[0].branch;
+    let _second = restart_daemon(&s).await;
+    let prompt = conflict_prompt(h, &s.dependent, 2).await;
+    assert!(
+        names_conflict(&prompt, upstream, &tip(&s, upstream), "engine"),
+        "{prompt}"
+    );
+
+    let develop = agent_session(h, &s.dependent, "develop").await;
+    sh(
+        worktree(&develop),
+        &format!(
+            "git merge -q refs/heads/{upstream} > /dev/null 2>&1 || true; \
+             echo both > engine && git add engine && git commit -qm 'chore: merge'"
+        ),
+    );
+    let before = h.prompts_to(&develop).len();
+    let _third = restart_daemon(&s).await;
+    eventually(TIMEOUT, "the agent to be told to go on", async || {
+        h.prompts_to(&develop).len() > before
+    })
+    .await;
+    assert_eq!(conflict_prompts(h, &s.dependent).await.len(), 2);
+}
+
+/// A daemon that stops before the briefing goes out loses no conflict, also
+/// where the upstream lands and its branch goes before the next start: the
+/// briefing names the commit to merge.
+#[tokio::test]
+async fn a_restart_before_the_briefing_keeps_the_conflict() {
+    let (s, _first) = started_in_conflict().await;
+    let h = &s.h;
+    let upstream = &s.upstreams[0];
+    let commit = tip(&s, &upstream.branch);
+    let entry = h
+        .store
+        .list_task_transitions(&s.dependent.id)
+        .await
+        .unwrap()
+        .pop()
+        .unwrap();
+    for session in h.sessions_of(&s.dependent.id).await {
+        h.launcher.acp.kill_and_wait(&session.id).await;
+    }
+    h.store
+        .release_step_briefing(&entry.id, None)
+        .await
+        .unwrap();
+    h.store
+        .transition_task(
+            &upstream.id,
+            TaskStatus::Finished,
+            Actor::Daemon,
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+    sh(
+        &s.path,
+        &format!("git update-ref -d refs/heads/{}", upstream.branch),
+    );
+
+    let _second = restart_daemon(&s).await;
+    let prompt = conflict_prompt(h, &s.dependent, 2).await;
+    assert!(
+        names_conflict(&prompt, &upstream.branch, &commit, "engine"),
+        "{prompt}"
     );
 }
 
