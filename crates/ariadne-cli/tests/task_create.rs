@@ -275,6 +275,63 @@ async fn the_local_host_sends_no_host_in_the_body() {
 }
 
 #[tokio::test]
+async fn a_goal_less_task_sends_its_base() {
+    let (endpoint, seen, server) = daemon().await;
+    let line = [
+        "task",
+        "create",
+        "--title",
+        "x",
+        "--repo",
+        REPO,
+        "--agent",
+        "=codex-acp:o3",
+    ];
+    let mut named = line.to_vec();
+    named.extend(["--base", "release/2.1"]);
+    let (code, _, stderr) = ariadne(&endpoint, &named).await;
+    assert_eq!(code, Some(0), "{stderr}");
+    assert_eq!(body(&seen, "POST /v1/tasks")["base_branch"], "release/2.1");
+
+    seen.lock().unwrap().clear();
+    let (code, _, stderr) = ariadne(&endpoint, &line).await;
+    server.abort();
+    assert_eq!(code, Some(0), "{stderr}");
+    let sent = body(&seen, "POST /v1/tasks");
+    assert!(sent.get("base_branch").is_none(), "{sent}");
+}
+
+#[tokio::test]
+async fn a_goal_task_takes_no_base_flag() {
+    let (endpoint, seen, server) = daemon().await;
+    let (code, _, stderr) = ariadne(
+        &endpoint,
+        &[
+            "task",
+            "create",
+            GOAL,
+            "--title",
+            "x",
+            "--agent",
+            "develop=codex-acp:o3",
+            "--base",
+            "feature/search",
+        ],
+    )
+    .await;
+    server.abort();
+    assert_eq!(code, Some(2), "{stderr}");
+    assert!(
+        stderr.contains("a task of a goal uses the base of its goal"),
+        "{stderr}"
+    );
+    assert!(
+        seen.lock().unwrap().is_empty(),
+        "nothing reached the daemon"
+    );
+}
+
+#[tokio::test]
 async fn ls_refuses_a_goal_together_with_no_goal() {
     let (endpoint, seen, server) = daemon().await;
     let (code, _, stderr) = ariadne(&endpoint, &["task", "ls", "--goal", GOAL, "--no-goal"]).await;
