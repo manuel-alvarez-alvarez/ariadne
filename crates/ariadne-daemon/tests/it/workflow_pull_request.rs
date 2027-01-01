@@ -979,6 +979,95 @@ async fn auto_merge_does_not_arm_a_failed_head() {
     assert!(failures.is_empty());
 }
 
+/// A draft is not asked for and spends no attempt: the read that shows it
+/// marked ready arms it, once.
+#[tokio::test]
+async fn auto_merge_waits_for_a_draft_to_be_marked_ready() {
+    let RequestColumn {
+        h, forge, task, id, ..
+    } = request_column(false, false).await;
+    let answers = |draft: bool| {
+        let mut answers = script_rollup("OPEN", &task.branch, &[], &[], Some("PENDING"));
+        for answer in answers.as_array_mut().unwrap() {
+            if answer["args"][0] == "api" && answer["args"][1] == "graphql" {
+                let mut body: Value =
+                    serde_json::from_str(answer["stdout"].as_str().unwrap()).unwrap();
+                body["data"]["enablePullRequestAutoMerge"] = json!({"pullRequest":{"id":"PR_1"}});
+                answer["stdout"] = json!(body.to_string());
+            }
+            if answer["args"][0] == "pr" && answer["args"][1] == "view" {
+                let mut pull: Value =
+                    serde_json::from_str(answer["stdout"].as_str().unwrap()).unwrap();
+                pull["isDraft"] = json!(draft);
+                answer["stdout"] = json!(pull.to_string());
+            }
+        }
+        answers
+    };
+    let read = async |draft: bool| {
+        forge.reprogram(answers(draft));
+        let fetched = forge.fetches();
+        h.state.forge_poll.wake(&task.repo_id);
+        eventually(TIMEOUT, "the head read", async || forge.fetches() > fetched).await;
+    };
+    let pass = || {
+        h.sched
+            .as_ref()
+            .unwrap()
+            .send(ariadne_daemon::scheduler::SchedEvent::PullRequestChanged(
+                id.clone(),
+            ))
+            .unwrap();
+    };
+    let mutations = || {
+        forge
+            .invocations()
+            .iter()
+            .filter(|c| {
+                c.args
+                    .iter()
+                    .any(|arg| arg.contains("enablePullRequestAutoMerge"))
+            })
+            .count()
+    };
+
+    read(true).await;
+    h.store
+        .update_repository(
+            &task.repo_id,
+            ariadne_store::RepositoryUpdate {
+                auto_merge: Some(true),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    pass();
+    h.flush_scheduler().await;
+    assert_eq!(mutations(), 0, "a draft is not asked for");
+
+    read(false).await;
+    pass();
+    eventually(TIMEOUT, "the auto-merge mutation", async || mutations() > 0).await;
+    pass();
+    h.flush_scheduler().await;
+    assert_eq!(mutations(), 1);
+    let events = h
+        .store
+        .list_events(ariadne_store::EventFilter {
+            task_id: Some(task.id.clone()),
+            limit: 200,
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    assert!(
+        !events
+            .iter()
+            .any(|event| event.payload.contains("GitHub auto-merge failed"))
+    );
+}
+
 #[tokio::test]
 async fn repository_auto_merge_http_round_trip() {
     let h = harness().await;
