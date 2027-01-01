@@ -114,9 +114,7 @@ goal keeps.
 ### Requirement: Dependencies that keep the wait for finished
 A dependency on a host, a dependency whose repository is not the one of the task,
 or a workflow that ends in another gate, SHALL keep the wait for `finished`: its
-branch is not in the task's repository. Two tasks of one goal differ in
-repository only where one is from before the upgrade (see "Goal task in another
-repository at an upgrade").
+branch is not in the task's repository.
 
 #### Scenario: Another repository
 - **GIVEN** a task in the repository of its goal, and an upstream from before the
@@ -128,7 +126,9 @@ repository at an upgrade").
   on the same host, one of which depends on the other
 - **AND** a workflow that ends in a `request-merged` column
 - **WHEN** the upstream passes its review and is in that last column
-- **THEN** the dependent starts on the branch of the upstream
+- **THEN** the dependent starts, and its own branch is the base of `/src/beta`
+  with the branch of the upstream merged into it (see "Branch of a stacked
+  task")
 
 #### Scenario: Another gate
 - **GIVEN** an upstream whose workflow ends in another gate

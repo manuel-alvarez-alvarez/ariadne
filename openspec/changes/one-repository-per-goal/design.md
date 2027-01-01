@@ -85,8 +85,10 @@ goal:
    check against the repository of the goal goes into them.
 4. A dependency waits for `finished` where the repositories of its two tasks
    differ. Where both tasks are in the same other repository, the usual rule of
-   the stacked start applies. The scheduler already compares the `repo_id` of the
-   two tasks, and not the repository of the goal.
+   the stacked start applies: the dependent gets its own branch from the base of
+   that repository, with the branch of the upstream merged into it. The
+   scheduler already compares the `repo_id` of the two tasks, and not the
+   repository of the goal.
 5. The delete of its repository is refused while the task is there, because the
    delete check also counts tasks.
 
