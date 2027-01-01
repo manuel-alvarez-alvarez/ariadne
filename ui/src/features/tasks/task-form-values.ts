@@ -11,24 +11,21 @@ import { modelRefField } from "@/features/models/model-ref"
 import { parseSkillNames as parseSkills } from "@/features/skills/parse"
 import { isShared } from "./steps"
 
-export function makeTaskFormSchema(opts: { requireRepo: boolean }) {
-  return z.object({
-    title: z.string().trim().min(1, "Give the task a title."),
-    description: z.string(),
-    agents: z.array(
-      z.object({
-        step: z.string(),
-        skills: z.string(),
-        model: modelRefField(),
-        effort: z.string(),
-      }),
-    ),
-    repo_id: opts.requireRepo ? z.string().min(1, "Choose a repository.") : z.string(),
-    depends_on: z.array(z.object({ task: z.string() })),
-  })
-}
+export const taskFormSchema = z.object({
+  title: z.string().trim().min(1, "Give the task a title."),
+  description: z.string(),
+  agents: z.array(
+    z.object({
+      step: z.string(),
+      skills: z.string(),
+      model: modelRefField(),
+      effort: z.string(),
+    }),
+  ),
+  depends_on: z.array(z.object({ task: z.string() })),
+})
 
-export type TaskFormValues = z.infer<ReturnType<typeof makeTaskFormSchema>>
+export type TaskFormValues = z.infer<typeof taskFormSchema>
 
 export function taskToFormValues(
   task: TaskDto | undefined,
@@ -49,7 +46,6 @@ export function taskToFormValues(
           effort: agent?.effort ?? "",
         }
       }),
-    repo_id: "",
     depends_on: (task?.depends_on ?? []).map((dependency) => ({ task: dependency })),
   }
 }
@@ -71,7 +67,6 @@ export function toCreateTaskRequest(values: TaskFormValues): CreateTaskRequest {
   return {
     title: values.title.trim(),
     description: values.description,
-    ...(values.repo_id ? { repo_id: values.repo_id } : {}),
     agents: assignments(values),
     depends_on: dependsOn(values),
   }

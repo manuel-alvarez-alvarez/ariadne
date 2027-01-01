@@ -5,20 +5,23 @@ Each section is one task of the goal, with the same key. Run the Rust tests with
 
 ## 1. api-contract
 
-- [ ] 1.1 Replace `CreateGoalRequest.repository_ids` with `repository_id: String` and `GoalDto.repos` with `repository: RepositoryDto`; verify with `goal_repositories.rs` `a_goal_create_takes_one_repository_id_and_refuses_a_list` and `a_goal_carries_its_repository_as_registered` in the daemon tests
-- [ ] 1.2 Refuse an unknown and an absent repository; verify with `goal_repositories.rs` `a_goal_cannot_be_created_on_an_unknown_repository`, which exists, and `a_goal_create_with_no_repository_names_the_field`
-- [ ] 1.3 Describe both fields in OpenAPI; verify with `goal_repositories.rs` `the_openapi_schema_requires_the_repository_of_a_goal`
-- [ ] 1.4 Create each task of a goal in its repository, and refuse a different `repo_id`; verify with `goal_repositories.rs` `a_new_task_works_in_the_repository_of_its_goal`
+Item 1.5 moves to the store-model column. The existing store adds repository
+references on linked goal replay and uses those references to admit linked tasks.
+
+- [x] 1.1 Replace `CreateGoalRequest.repository_ids` with `repository_id: String` and `GoalDto.repos` with `repository: RepositoryDto`; verify with `goal_repositories.rs` `a_goal_create_takes_one_repository_id_and_refuses_a_list` and `a_goal_carries_its_repository_as_registered` in the daemon tests
+- [x] 1.2 Refuse an unknown and an absent repository; verify with `goal_repositories.rs` `a_goal_cannot_be_created_on_an_unknown_repository`, which exists, and `a_goal_create_with_no_repository_names_the_field`
+- [x] 1.3 Describe both fields in OpenAPI; verify with `goal_repositories.rs` `the_openapi_schema_requires_the_repository_of_a_goal`
+- [x] 1.4 Create each task of a goal in its repository, and refuse a different `repo_id`; verify with `goal_repositories.rs` `a_new_task_works_in_the_repository_of_its_goal`
 - [ ] 1.5 Answer a repeated linked create with no new repository, and accept a linked task in each registered repository; verify with `linked_goals.rs` `a_repeated_linked_create_keeps_the_repository_of_the_goal`, `a_linked_goal_takes_a_linked_task_in_another_repository`, `an_ended_linked_goal_refuses_a_new_task_in_another_repository` and `a_repeated_task_create_in_another_repository_answers_the_held_task`
-- [ ] 1.6 Send `repository_id` with a legacy far task; verify with `far_tasks.rs` `a_far_task_in_another_repository_joins_the_same_linked_goal`, in place of `a_repository_set_up_later_joins_the_same_linked_goal`
-- [ ] 1.7 Read `id`, `status` and `linked` alone where the daemon ends a linked goal; verify with `far_tasks.rs` `a_linked_goal_of_an_older_host_still_ends`
-- [ ] 1.8 Take the briefing, the checkout, the permission mode and the `repo` label from the repository of the goal; verify with `prompts.rs` `the_orchestrator_sees_its_repository_and_no_id` in `crates/ariadne-daemon/src/agents/`, and with `goal_planning.rs` `an_orchestrator_runs_in_the_checkout_and_the_mode_of_its_repository` and `metrics.rs` `a_goal_is_counted_under_its_repository` in the daemon tests
-- [ ] 1.9 Take `goal create --repo` one time, show one repository in `goal ls` and `goal inspect`, and complete `task create --repo` from `repository`; verify with `cli/tests.rs` `a_goal_takes_one_repository_flag` and `commands/goal.rs` `goal_inspect_names_the_repository_by_path_branch_and_id` in `crates/ariadne-cli/src/`
-- [ ] 1.10 Correct the description of `repo_id` in the `create_task` tool, which speaks of a goal in several repositories; verify that `grep -rn "works in several" crates/ariadne-cli/src` finds nothing
-- [ ] 1.11 Generate the API schema of the app again; verify with `npm run typecheck` in `ui/`
-- [ ] 1.12 Take one repository in the New dialog on Goal, and the first one of a saved goal; verify with `new-dialog.test.tsx` "takes one repository for a goal, and sends its id", `last-choices.test.tsx` "opens on the first repository of a goal that an older app saved" and `new-dialog-hosts.test.tsx` "asks for another repository when the new host lacks the saved one"
-- [ ] 1.13 Show the repository of the goal in the task form, the goal panel and the goal line; verify with `task-form-dialog.test.tsx` "shows the repository of the goal, and allows no change", `goal-panel.test.tsx` "shows the repository of the goal on the full width" and "shows a goal of an older host without its repository", and `goal-board.test.tsx` "names the one repository in the tooltip of a goal"
-- [ ] 1.14 Correct `docs/how-it-works.md`, `docs/workflows.md`, `docs/permissions.md` and `docs/cli.md`; verify that `grep -rn "first repository" docs` finds nothing
+- [x] 1.6 Send `repository_id` with a legacy far task; verify with `far_tasks.rs` `a_far_task_in_another_repository_joins_the_same_linked_goal`, in place of `a_repository_set_up_later_joins_the_same_linked_goal`
+- [x] 1.7 Read `id`, `status` and `linked` alone where the daemon ends a linked goal; verify with `far_tasks.rs` `a_linked_goal_of_an_older_host_still_ends`
+- [x] 1.8 Take the briefing, the checkout, the permission mode and the `repo` label from the repository of the goal; verify with `prompts.rs` `the_orchestrator_sees_its_repository_and_no_id` in `crates/ariadne-daemon/src/agents/`, and with `goal_planning.rs` `an_orchestrator_runs_in_the_checkout_and_the_mode_of_its_repository` and `metrics.rs` `a_goal_is_counted_under_its_repository` in the daemon tests
+- [x] 1.9 Take `goal create --repo` one time, show one repository in `goal ls` and `goal inspect`, and complete `task create --repo` from `repository`; verify with `cli/tests.rs` `a_goal_takes_one_repository_flag` and `commands/goal.rs` `goal_inspect_names_the_repository_by_path_branch_and_id` in `crates/ariadne-cli/src/`
+- [x] 1.10 Correct the description of `repo_id` in the `create_task` tool, which speaks of a goal in several repositories; verify that `grep -rn "works in several" crates/ariadne-cli/src` finds nothing
+- [x] 1.11 Generate the API schema of the app again; verify with `npm run typecheck` in `ui/`
+- [x] 1.12 Take one repository in the New dialog on Goal, and the first one of a saved goal; verify with `new-dialog.test.tsx` "takes one repository for a goal, and sends its id", `last-choices.test.tsx` "opens on the first repository of a goal that an older app saved" and `new-dialog-hosts.test.tsx` "asks for another repository when the new host lacks the saved one"
+- [x] 1.13 Show the repository of the goal in the task form, the goal panel and the goal line; verify with `task-form-dialog.test.tsx` "shows the repository of the goal, and allows no change", `goal-panel.test.tsx` "shows the repository of the goal on the full width" and "shows a goal of an older host without its repository", and `goal-board.test.tsx` "names the one repository in the tooltip of a goal"
+- [x] 1.14 Correct `docs/how-it-works.md`, `docs/workflows.md`, `docs/permissions.md` and `docs/cli.md`; verify that `grep -rn "first repository" docs` finds nothing
 
 ## 2. store-model
 

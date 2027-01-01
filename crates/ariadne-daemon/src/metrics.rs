@@ -129,8 +129,7 @@ pub(crate) async fn repo_name(store: &Store, repo_id: &str) -> String {
         .unwrap_or_else(|| NONE.into())
 }
 
-/// The repository of a session: its task's, else its goal's where the goal
-/// works in one repository alone.
+/// The repository of a session: its task's, else its goal's.
 async fn session_repo(store: &Store, session: &AgentSession) -> String {
     if let Some(task_id) = &session.task_id
         && let Ok(task) = store.get_task(task_id).await
@@ -139,7 +138,7 @@ async fn session_repo(store: &Store, session: &AgentSession) -> String {
     }
     if let Some(goal_id) = &session.goal_id
         && let Ok(repos) = store.list_goal_repositories(goal_id).await
-        && let [one] = repos.as_slice()
+        && let Some(one) = repos.first()
     {
         return repo_name(store, &one.id).await;
     }
@@ -384,9 +383,13 @@ pub async fn record_goal_ended(store: &Store, goal: &Goal) {
     if !matches!(goal.status(), GoalStatus::Completed | GoalStatus::Cancelled) {
         return;
     }
-    let repo = match store.list_goal_repositories(&goal.id).await.as_deref() {
-        Ok([one]) => repo_name(store, &one.id).await,
-        _ => NONE.into(),
+    let repos = store
+        .list_goal_repositories(&goal.id)
+        .await
+        .unwrap_or_default();
+    let repo = match repos.first() {
+        Some(repo) => repo_name(store, &repo.id).await,
+        None => NONE.into(),
     };
     counter("ariadne.goals.ended").add(
         1,

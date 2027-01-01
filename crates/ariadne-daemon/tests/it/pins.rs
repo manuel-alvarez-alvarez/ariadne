@@ -28,7 +28,7 @@ use common::{Harness, TIMEOUT, eventually, get, harness, patch_json, post_json, 
 /// A goal on `pin`, in a repository of its own.
 async fn goal_on(h: &Harness, pin: serde_json::Value) -> GoalDto {
     let repo = h.repository(&h.git_repo("repo")).await;
-    let mut body = serde_json::json!({ "title": "Ship it", "repository_ids": [repo.id] });
+    let mut body = serde_json::json!({ "title": "Ship it", "repository_id": repo.id });
     merge(&mut body, pin);
     h.json(post_json("/v1/goals", body), StatusCode::CREATED)
         .await
@@ -137,7 +137,7 @@ async fn a_request_with_no_model_is_refused_because_a_model_is_required() {
         .error(
             post_json(
                 "/v1/goals",
-                serde_json::json!({ "title": "Ship it", "repository_ids": [repo.id] }),
+                serde_json::json!({ "title": "Ship it", "repository_id": repo.id }),
             ),
             StatusCode::UNPROCESSABLE_ENTITY,
         )
@@ -157,7 +157,7 @@ async fn a_request_with_no_model_is_refused_because_a_model_is_required() {
                     "/v1/goals",
                     serde_json::json!({
                         "title": "Ship it",
-                        "repository_ids": [repo.id],
+                        "repository_id": repo.id,
                         "model": model,
                     }),
                 ),
@@ -264,7 +264,7 @@ async fn a_bare_agent_is_refused_wherever_a_model_is_written() {
                 "/v1/goals",
                 serde_json::json!({
                     "title": "Ship it",
-                    "repository_ids": [repo.id],
+                    "repository_id": repo.id,
                     "model": "stub",
                 }),
             ),
@@ -344,7 +344,7 @@ async fn a_model_naming_no_agent_is_refused_by_name() {
     let h = harness().await;
     let repo = h.repository(&h.dir.path().join("repo")).await;
     let goal_with = |pin: serde_json::Value| {
-        let mut body = serde_json::json!({ "title": "Ship it", "repository_ids": [repo.id] });
+        let mut body = serde_json::json!({ "title": "Ship it", "repository_id": repo.id });
         merge(&mut body, pin);
         post_json("/v1/goals", body)
     };
@@ -406,7 +406,7 @@ async fn an_effort_is_checked_against_the_model_it_runs_at() {
                 "/v1/goals",
                 serde_json::json!({
                     "title": "Ship it",
-                    "repository_ids": [repo.id],
+                    "repository_id": repo.id,
                     "model": "stub:old-model",
                     "effort": "nonsense",
                 }),
@@ -506,7 +506,7 @@ async fn a_model_that_is_turned_off_is_manual_only() {
                 "/v1/goals",
                 serde_json::json!({
                     "title": "Ship it",
-                    "repository_ids": [repo.id],
+                    "repository_id": repo.id,
                     "model": off,
                 }),
             ),
@@ -669,7 +669,7 @@ async fn a_discovered_models_effort_choices_bound_its_pin() {
                 "/v1/goals",
                 serde_json::json!({
                     "title": "Ship it",
-                    "repository_ids": [repo.id],
+                    "repository_id": repo.id,
                     "model": "stub:old-model",
                     "effort": "wild",
                 }),
@@ -720,7 +720,7 @@ async fn a_discovered_model_turned_off_can_be_manually_pinned() {
                 "/v1/goals",
                 serde_json::json!({
                     "title": "Ship it",
-                    "repository_ids": [repo.id],
+                    "repository_id": repo.id,
                     "model": "stub:old-model",
                 }),
             ),

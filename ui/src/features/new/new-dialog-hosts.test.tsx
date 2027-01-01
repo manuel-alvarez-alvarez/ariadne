@@ -249,7 +249,7 @@ it("keeps the picked repository of a goal when the host changes, and creates on 
   await waitFor(() => expect(posted(seen)).toHaveLength(1))
   await closed()
   expect(posted(seen)[0]?.origin).toBe(BOX_ORIGIN)
-  expect(body(seen).repository_ids).toEqual(["r-box"])
+  expect(body(seen).repository_id).toBe("r-box")
 })
 
 it.each([
@@ -315,7 +315,7 @@ it("starts the workflow of a goal again when the host changes from the saved one
   await waitFor(async () => expect(await shown("combobox", "Workflow")).toContain("wf-box"))
 })
 
-it("keeps and names a saved repository that the new host lacks, and creates nothing until it is removed", async () => {
+it("asks for another repository when the new host lacks the saved one", async () => {
   const plain = aRepository({ id: "r-plain", path: "/src/plain", forge: null })
   const seen = stubHosts({
     local: {
@@ -328,7 +328,7 @@ it("keeps and names a saved repository that the new host lacks, and creates noth
     newChoices: {
       goal: {
         host: "local",
-        repositories: ["r-local", "r-plain", "r-gone"].map((id) => ({ host: "local", id })),
+        repositories: ["r-plain", "r-local", "r-gone"].map((id) => ({ host: "local", id })),
         workflow: "wf-local",
         agents: {},
       },
@@ -349,10 +349,11 @@ it("keeps and names a saved repository that the new host lacks, and creates noth
 
   fireEvent.click(screen.getByRole("button", { name: "Remove /src/plain" }))
   await waitFor(() => expect(screen.queryByRole("alert")).toBeNull())
+  await pickRepository(/box\/widgets/)
   submit("goal")
   await waitFor(() => expect(posted(seen)).toHaveLength(1))
   await closed()
-  expect(body(seen).repository_ids).toEqual(["r-box"])
+  expect(body(seen).repository_id).toBe("r-box")
 })
 
 it("matches a repository with no forge to none on another host, and names its path", async () => {
@@ -369,7 +370,7 @@ it("matches a repository with no forge to none on another host, and names its pa
   expect(refusal.textContent).toContain("box has no checkout of /src/plain")
 })
 
-it("matches one checkout to one of two picks made on different hosts, and names the other", async () => {
+it("keeps the pick when the new checkout matches another local repository", async () => {
   const lists = { "/v1/models": [MODEL], "/v1/workflows": [] }
   const checkout = (host: string, branch: string) =>
     aRepository({
@@ -378,25 +379,17 @@ it("matches one checkout to one of two picks made on different hosts, and names 
       base_branch: branch,
       forge: WIDGETS,
     })
-  stubHosts(
-    {
-      local: { ...lists, "/v1/repositories": [checkout("local", "main")] },
-      box: { ...lists, "/v1/repositories": [checkout("box", "main"), checkout("box", "dev")] },
-      at: { "http://far.test:7676": { ...lists, "/v1/repositories": [checkout("far", "dev")] } },
-    },
-    [LOCAL, BOX, { ...BOX, name: "far", endpoint: "http://far.test:7676" }],
-  )
+  stubHosts({
+    local: { ...lists, "/v1/repositories": [checkout("local", "main"), checkout("local", "dev")] },
+    box: { ...lists, "/v1/repositories": [checkout("box", "dev")] },
+  })
   openNewDialog({ kind: "goal" })
   await pickRepository(/local\/main/)
   await choose("Host", "box")
-  await screen.findByTitle("/box/main")
-  await pickRepository(/box\/dev/)
-  await choose("Host", "far")
 
-  // The checkout goes to the pick on its own branch.
-  expect(await screen.findByTitle("/far/dev")).toBeTruthy()
+  expect((await screen.findByRole("alert")).textContent).toContain("box has no checkout of")
   expect(screen.getByTitle("/local/main")).toBeTruthy()
-  expect(screen.getByRole("alert").textContent).toContain("far has no checkout of")
+  expect(screen.queryByTitle("/box/dev")).toBeNull()
 })
 
 it("shows the daemon's reason when it refuses the host of a task", async () => {

@@ -63,7 +63,7 @@ it("pins a column's model and effort through the three-column picker", async () 
 it("shows the sole repository and names agents that need models", async () => {
   daemonFetch.mockImplementation(async () => jsonResponse([]))
   const goal = aGoal({
-    repos: [aRepository()],
+    repository: aRepository(),
     steps: [{ id: "build", title: "Build", description: "", skills: [], ranks: [] }],
   })
   renderScreen(<CreateTaskDialog host="local" goal={goal} open onOpenChange={vi.fn()} />)
@@ -72,17 +72,14 @@ it("shows the sole repository and names agents that need models", async () => {
   expect(screen.getByRole("button", { name: "Create task" }).hasAttribute("disabled")).toBe(true)
 })
 
-it("selects one repository and closes the search", async () => {
+it("shows the repository of the goal, and allows no change", async () => {
   daemonFetch.mockImplementation(async () => jsonResponse([]))
-  const first = aRepository({ id: "first", path: "/first" })
-  const second = aRepository({ id: "second", path: "/second" })
-  const goal = aGoal({ repos: [first, second] })
-  const user = userEvent.setup({ delay: null })
+  const repository = aRepository({ id: "first", path: "/first" })
+  const goal = aGoal({ repository })
   renderScreen(<CreateTaskDialog host="local" goal={goal} open onOpenChange={vi.fn()} />)
-  await user.click(await screen.findByRole("combobox", { name: "Repository" }))
-  await user.click(await screen.findByText("/second"))
-  expect(screen.queryByPlaceholderText("Search repositories…")).toBeNull()
-  expect(screen.getByText("/second")).toBeTruthy()
+  const picker = await screen.findByRole("combobox", { name: "Repository" })
+  expect(picker.hasAttribute("disabled")).toBe(true)
+  expect(screen.getByText(repository.path)).toBeTruthy()
 })
 
 it("shows no inputs for a column with session, and names the column whose agent works it", async () => {

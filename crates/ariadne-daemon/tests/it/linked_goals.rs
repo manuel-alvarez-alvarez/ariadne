@@ -21,7 +21,7 @@ const ORIGIN: &str = "01arz3ndektsv4rrffq69g5fav";
 async fn create_goal(h: &Harness, repo_id: &str, linked: bool) -> Value {
     let mut body = json!({
         "title": "Ship it",
-        "repository_ids": [repo_id],
+        "repository_id": repo_id,
         "model": test_pin().model,
     });
     if linked {

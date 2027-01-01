@@ -151,7 +151,7 @@ async fn an_approval_creates_every_task_and_starts_the_goal() {
          ## Interfaces\n\nThe route of `store`.\n\n## Out of scope\n\nThe colours."
     );
     assert_eq!(ui.status, TaskStatus::Pending);
-    assert_eq!(ui.repo_id, started.repos[0].id);
+    assert_eq!(ui.repo_id, started.repository.id);
     let mut upstream = ui.depends_on.clone();
     upstream.sort();
     let mut expected = vec![store.clone(), docs.clone()];
@@ -179,24 +179,22 @@ async fn an_approval_creates_every_task_and_starts_the_goal() {
     assert_eq!(docs.depends_on, Vec::<String>::new());
 }
 
-/// A task of the document is what a task creation makes of the same values,
-/// also in a second repository.
+/// A task of the document is what a task creation makes of the same values.
 #[tokio::test]
 async fn a_task_is_what_a_task_creation_makes_of_it() {
     let (_dir, h) = planner().await;
-    let one = h.repository(&h.at("one")).await;
-    let two = h.repository(&h.at("two")).await;
+    let repo = h.repository(&h.at("repo")).await;
     let goal: GoalDto = h
         .json(
             post_json(
                 "/v1/goals",
-                json!({"title": "Two", "description": "", "repository_ids": [one.id, two.id],
+                json!({"title": "Ship it", "description": "", "repository_id": repo.id,
                     "model": "stub:one"}),
             ),
             StatusCode::CREATED,
         )
         .await;
-    let text = plan("Host: local", "Repository: two\nHost: local");
+    let text = plan("Host: local", "Host: local");
     let document = saved(&h, save(&goal.id, 0, &text)).await;
     assert_eq!(document.problems, []);
 
@@ -209,7 +207,7 @@ async fn a_task_is_what_a_task_creation_makes_of_it() {
                     "title": "Store the widget",
                     "description": "## Objective\n\nA widget is stored.\n\n## Criteria\n\n\
                         1. It is stored.\n\n## Interfaces\n\nNone\n\n## Out of scope\n\nNone",
-                    "repo_id": two.id,
+                    "repo_id": repo.id,
                     "host": "local",
                     "agents": [
                         {"step": "develop", "model": "stub:one", "effort": "low",
@@ -225,7 +223,7 @@ async fn a_task_is_what_a_task_creation_makes_of_it() {
     let planned = task(&h, &approval.tasks[0].id).await;
     let created = task(&h, &created.id).await;
     assert_eq!(stated(&planned), stated(&created));
-    assert_eq!(planned.repo_id, two.id);
+    assert_eq!(planned.repo_id, repo.id);
 }
 
 /// The call is the user's: no agent of the goal or of another one approves.

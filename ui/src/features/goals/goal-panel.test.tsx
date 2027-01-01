@@ -114,15 +114,15 @@ function openGoal(overrides: Partial<GoalDto>) {
   })
 }
 
-it("lists the facts of the goal, with a short issue link and each repository on the full width", async () => {
+it("shows the repository of the goal on the full width", async () => {
   openGoal({
     effort: "high",
     issue_url: "https://github.com/acme/widgets/issues/12",
-    repos: [aRepository({ path: "/home/me/dev/ariadne", base_branch: "main" })],
+    repository: aRepository({ path: "/home/me/dev/ariadne", base_branch: "main" }),
   })
-  await screen.findByText("Repositories")
+  await screen.findByText("Repository")
 
-  expect(factLabels()).toEqual(["Orchestrator", "Tokens", "Issue", "Repositories"])
+  expect(factLabels()).toEqual(["Orchestrator", "Tokens", "Issue", "Repository"])
   const facts = factsOf()
   expect(facts.get("Orchestrator")?.textContent).toBe("claude-agent-acp:claude-sonnet-5 @ high")
   // A count of zero is a value.
@@ -132,7 +132,7 @@ it("lists the facts of the goal, with a short issue link and each repository on 
   expect(issue.getAttribute("href")).toBe("https://github.com/acme/widgets/issues/12")
   expect(issue.className).toContain("hover:underline")
 
-  const repositories = facts.get("Repositories") as HTMLElement
+  const repositories = facts.get("Repository") as HTMLElement
   expect(isWide(repositories)).toBe(true)
   expect(within(repositories).getByText("ariadne").className).toContain("font-mono")
   expect(within(repositories).getByRole("button", { name: "Copy repository path" })).toBeTruthy()
@@ -140,8 +140,8 @@ it("lists the facts of the goal, with a short issue link and each repository on 
   expect(repositories.querySelector(".lucide-git-branch")).toBeTruthy()
 })
 
-it("shows no goal fact that has no value", async () => {
-  openGoal({ orchestrated: false })
+it("shows a goal of an older host without its repository", async () => {
+  openGoal({ orchestrated: false, repository: undefined })
   await screen.findByText("Tokens")
 
   expect(factLabels()).toEqual(["Tokens"])

@@ -38,7 +38,7 @@ async fn a_goal_takes_the_repository_default_and_snapshots_its_workflow() {
                 "/v1/goals",
                 json!({
                     "title": "Build a change", "description": "Run its workflow.",
-                    "repository_ids": [repo.id], "model": "stub:test-model",
+                    "repository_id": repo.id, "model": "stub:test-model",
                     "workflow": "develop-review-pr"
                 }),
             ),
@@ -1946,7 +1946,7 @@ async fn a_column_with_a_session_takes_no_agent_and_its_skills_join_the_named_co
         .json(
             post_json(
                 "/v1/goals",
-                json!({"title": "Ship it", "repository_ids": [repo.id],
+                json!({"title": "Ship it", "repository_id": repo.id,
                        "model": "stub:test-model", "workflow": "shared"}),
             ),
             StatusCode::CREATED,

@@ -821,6 +821,6 @@ it.each([
     await user.click(await screen.findByRole("menuitem", { name: "Create goal" }))
     const dialog = await screen.findByRole("dialog")
     expect(within(dialog).getByRole("combobox", { name: "Host" }).textContent).toContain(host)
-    expect(await within(dialog).findByRole("button", { name: `Remove ${path}` })).toBeTruthy()
+    expect(await within(dialog).findByTitle(path)).toBeTruthy()
   },
 )

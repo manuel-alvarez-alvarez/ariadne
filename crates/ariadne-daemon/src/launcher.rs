@@ -581,16 +581,19 @@ impl Launcher {
     }
 
     /// The briefing an orchestrator starts on, for a spawn and a switch
-    /// alike: the goal, its workflow with every column, and its repositories.
+    /// alike: the goal, its workflow with every column, and its repository.
     async fn orchestrator_briefing(
         &self,
         goal: &ariadne_store::Goal,
-        repos: &[Repository],
+        repo: &Repository,
     ) -> Result<String> {
         let template = prompts::template_for(PromptKind::OrchestratorBriefing);
         let steps = self.store.goal_steps(&goal.id).await?;
         Ok(prompts::orchestrator_briefing(
-            template, goal, repos, &steps,
+            template,
+            goal,
+            std::slice::from_ref(repo),
+            &steps,
         ))
     }
 
@@ -616,7 +619,7 @@ impl Launcher {
             })
             .await?;
 
-        let briefing = self.orchestrator_briefing(&goal, &repos).await?;
+        let briefing = self.orchestrator_briefing(&goal, repo).await?;
         self.spawn(&session, PathBuf::from(&repo.path), briefing)
             .await?;
         self.store
@@ -1306,7 +1309,7 @@ impl Launcher {
         let goal = self.store.get_goal(goal_id).await?;
         let repos = self.store.list_goal_repositories(goal_id).await?;
         let repo = repos.first().context("goal has no repos")?;
-        let briefing = self.orchestrator_briefing(&goal, &repos).await?;
+        let briefing = self.orchestrator_briefing(&goal, repo).await?;
         let template = prompts::template_for(PromptKind::OrchestratorResume);
         let resume = prompts::orchestrator_resume_briefing(template, &goal);
         Ok(SwitchPlan {

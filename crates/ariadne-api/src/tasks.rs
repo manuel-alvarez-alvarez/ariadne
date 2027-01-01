@@ -224,8 +224,7 @@ pub struct CreateTaskRequest {
     pub title: String,
     #[serde(default)]
     pub description: String,
-    /// Id of one of the goal's repositories; may be omitted when the goal
-    /// works in exactly one.
+    /// Repository id. Defaults to the goal's repository.
     pub repo_id: Option<String>,
     /// The agents to staff: one per column of the goal's workflow, each with
     /// its own model. A column left out is refused by its name.

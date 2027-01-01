@@ -260,9 +260,8 @@ async fn the_same_path_and_branch_cannot_be_registered_twice() {
     .await;
 }
 
-/// A repository supplies the workflow for a goal that does not name one —
-/// the first repository's, in the order the goal's repositories are read —
-/// and a repository created without one is on `develop-review-merge`. A
+/// A repository supplies the workflow for a goal that does not name one.
+/// A repository created without one is on `develop-review-merge`. A
 /// goal that does name one keeps it, and an edit of the repository changes
 /// neither goal: a goal snapshots its workflow when it is created.
 #[tokio::test]
@@ -303,7 +302,7 @@ async fn a_repository_defaults_new_goals_without_changing_existing_ones() {
                 "/v1/goals",
                 serde_json::json!({
                     "title": "Take the default",
-                    "repository_ids": [second.id, created.id],
+                    "repository_id": created.id,
                     "model": common::test_pin().model,
                 }),
             ),
@@ -323,7 +322,7 @@ async fn a_repository_defaults_new_goals_without_changing_existing_ones() {
                 "/v1/goals",
                 serde_json::json!({
                     "title": "Keep the choice",
-                    "repository_ids": [created.id],
+                    "repository_id": created.id,
                     "model": common::test_pin().model,
                     "workflow": "develop-review-merge",
                 }),
@@ -347,7 +346,7 @@ async fn a_repository_defaults_new_goals_without_changing_existing_ones() {
     let unchanged: GoalDto = h.get(&format!("/v1/goals/{}", goal.id)).await;
     assert_eq!(unchanged.workflow, "develop-review-pr");
     assert_eq!(
-        unchanged.repos[0].default_workflow, "develop-review-merge",
+        unchanged.repository.default_workflow, "develop-review-merge",
         "the goal reads its repository live, and its own workflow stays"
     );
     let unchanged: GoalDto = h.get(&format!("/v1/goals/{}", explicit.id)).await;

@@ -162,8 +162,7 @@ pub(crate) enum TaskCommand {
         #[arg(long = "depends-on", add = clap_complete::engine::ArgValueCandidates::new(crate::complete::task_ids))]
         depends_on: Vec<String>,
         /// Which repository the task works in, by id or by its registered
-        /// path. With a goal: one of the goal's, only needed when it has
-        /// several. With no goal: required
+        /// path. With a goal, defaults to its repository. Otherwise required
         #[arg(long, add = clap_complete::engine::ArgValueCandidates::new(crate::complete::goal_repositories))]
         repo: Option<String>,
     },
@@ -373,10 +372,7 @@ pub(crate) async fn run(
                         repo,
                         host,
                     )?;
-                    let repo_spec = body.repo_id.clone();
-                    let repo_id = super::goal::resolve_repositories(client, &[repo_spec])
-                        .await?
-                        .remove(0);
+                    let repo_id = super::goal::resolve_repository(client, &body.repo_id).await?;
                     client
                         .post_json(
                             "/v1/tasks",

@@ -199,10 +199,13 @@ export function NewDialog({
 
   async function create() {
     // The chord submits past a disabled button.
-    if (!written || !form.ready || !form.agents || !form.host || pending) return
+    if (!written || !form.ready || !form.agents || !form.host || !form.repositoryId || pending)
+      return
     const choices = choicesOf(form)
     try {
-      const created = await (kind === "goal" ? sendGoal(form.agents, form.host) : sendTask())
+      const created = await (kind === "goal"
+        ? sendGoal(form.agents, form.host, form.repositoryId)
+        : sendTask(form.repositoryId))
       saveChoices(kind, choices)
       onOpenChange(false)
       onCreated(created)
@@ -211,7 +214,11 @@ export function NewDialog({
     }
   }
 
-  async function sendGoal([orchestrator]: AgentRow[], host: Host): Promise<Created> {
+  async function sendGoal(
+    [orchestrator]: AgentRow[],
+    host: Host,
+    repositoryId: string,
+  ): Promise<Created> {
     const goal = await createGoal.mutateAsync({
       host,
       body: {
@@ -219,7 +226,7 @@ export function NewDialog({
         description,
         model: orchestrator?.model ?? "",
         ...(orchestrator?.effort ? { effort: orchestrator.effort } : {}),
-        repository_ids: form.repositoryIds,
+        repository_id: repositoryId,
         ...(form.workflow && form.workflow !== REPOSITORY_DEFAULT
           ? { workflow: form.workflow }
           : {}),
@@ -235,12 +242,12 @@ export function NewDialog({
     return { kind, host: goal.host, id: goal.id }
   }
 
-  async function sendTask(): Promise<Created> {
+  async function sendTask(repositoryId: string): Promise<Created> {
     const task = await createTask.mutateAsync(
       toCreateStandaloneTaskRequest({
         title: issue?.title,
         description,
-        repo_id: form.repositoryIds[0] ?? "",
+        repo_id: repositoryId,
         workflow: form.workflow ?? NO_WORKFLOW,
         host: form.host ?? LOCAL_HOST,
         agents: form.agents ?? [],
@@ -375,43 +382,26 @@ function Settings({ kind, form, onEdit }: { kind: NewKind; form: NewForm; onEdit
       >
         <Setting
           id="new-repositories"
-          label={orchestrated ? "Repositories" : "Repository"}
+          label="Repository"
           loading={!resolved && !form.repositories.isError ? "Loading repositories" : null}
           invalid={missing.length > 0}
         >
           <RepositoryCombobox
             id="new-repositories"
             compact
-            single={!orchestrated}
+            single
             repositories={form.repositories.data ?? []}
-            value={form.repositoryIds}
-            onChange={(ids) => {
-              // A pick that stays keeps the host it was made on.
-              const kept = orchestrated
-                ? (resolved ?? []).filter(
-                    ({ pick, id }) =>
-                      (id !== null && ids.includes(id)) || missing.some((one) => one.pick === pick),
-                  )
-                : []
-              const added = ids.filter((id) => !kept.some((one) => one.id === id))
+            value={form.repositoryId ? [form.repositoryId] : []}
+            onChange={([id]) =>
               onEdit((edits) => ({
                 ...edits,
-                repositories: [
-                  ...kept.map((one) => one.pick),
-                  ...added.map((id) => ({ host: owner ?? LOCAL_HOST, id })),
-                ],
+                repositories: id ? [{ host: owner ?? LOCAL_HOST, id }] : [],
               }))
-            }}
+            }
             missing={missing.map(({ pick, row }) => ({
               key: `${pick.host}:${pick.id}`,
               path: row?.path ?? pick.id,
-              onRemove: () =>
-                onEdit((edits) => ({
-                  ...edits,
-                  repositories: (resolved ?? [])
-                    .map((one) => one.pick)
-                    .filter((one) => one !== pick),
-                })),
+              onRemove: () => onEdit((edits) => ({ ...edits, repositories: [] })),
             }))}
             invalid={missing.length > 0}
           />
@@ -472,10 +462,7 @@ function Settings({ kind, form, onEdit }: { kind: NewKind; form: NewForm; onEdit
               row?.forge ? `${row.forge.owner}/${row.forge.name}` : (row?.path ?? pick.id),
             )
             .join(", ")}
-          .{" "}
-          {orchestrated
-            ? "Remove it here, add it on that host, or pick another host."
-            : "Pick another repository, or add it on that host."}
+          . Pick another repository, add it on that host, or pick another host.
         </FieldError>
       ) : null}
     </div>

@@ -23,7 +23,7 @@ pub(super) struct GoalListQuery {
     pub status: Option<String>,
 }
 
-/// A goal with the repositories it references and what its agents have
+/// A goal with the repository it references and what its agents have
 /// spent, which is how every one of these endpoints answers.
 async fn to_dto(state: &AppState, goal: Goal) -> ApiResult<Json<GoalDto>> {
     Ok(Json(goal_dto_of(&state.store, goal).await?))
@@ -42,20 +42,17 @@ impl GoalListQuery {
     }
 }
 
-/// Create a goal on registered repositories. The scheduler starts its
-/// orchestrator unless the goal is linked.
-///
-/// The repos are referenced, not copied: whatever `POST /v1/repositories`
-/// validated about a checkout holds for every goal that names it, and an edit
-/// there moves this goal too. The workflow is the one the request names, or
-/// the first repository's default, and its columns are copied onto the goal.
+/// Create a goal in a registered repository. The scheduler starts its
+/// orchestrator unless the goal is linked. The workflow is the one the
+/// request names, or the repository's default.
 #[utoipa::path(post, path = "/v1/goals", tag = "goals",
     request_body = CreateGoalRequest,
     responses(
         (status = 201, body = GoalDto),
         (status = 200, body = GoalDto,
-            description = "the oldest active goal linked to the same origin goal, with the repositories added"),
+            description = "the oldest active goal linked to the same origin goal"),
         (status = 400),
+        (status = 422, description = "invalid request fields"),
         (status = 404, description = "no such repository or workflow"),
         (status = 409, description = "every goal linked to the same origin goal has ended")
     ))]
@@ -65,9 +62,6 @@ pub(super) async fn create(
 ) -> ApiResult<(StatusCode, Json<GoalDto>)> {
     let title = req.title.unwrap_or_default();
     ariadne_store::creation_title(&title, &req.description)?;
-    if req.repository_ids.is_empty() {
-        return Err(ApiError::bad_request("a goal needs at least one repo"));
-    }
     // Refused before anything is looked up: a missing model, or one that
     // names no registry agent, is a fact about the request rather than about
     // anything it refers to.
@@ -75,9 +69,7 @@ pub(super) async fn create(
 
     // Resolved here as well as in the store, so an unknown id is a 404 about
     // the repository rather than a goal that half-exists.
-    for id in &req.repository_ids {
-        state.store.get_repository(id).await?;
-    }
+    state.store.get_repository(&req.repository_id).await?;
     let pin = pins::chosen(
         &state.store,
         &state.agent_registry,
@@ -91,7 +83,7 @@ pub(super) async fn create(
         title,
         description: req.description,
         issue_url: req.issue_url,
-        repository_ids: req.repository_ids,
+        repository_ids: vec![req.repository_id],
         pin,
     };
     // A repeated create answers the oldest active linked goal of its origin

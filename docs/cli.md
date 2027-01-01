@@ -1089,7 +1089,7 @@ the document whole, through `$PAGER`; `--format json` prints the DTO.
 ### Running a goal through a workflow
 
 Every goal runs through a workflow. `goal create --workflow <name>` picks
-it; left out, the goal takes its first repository's default workflow.
+it; left out, the goal takes its repository's default workflow.
 `repo add --workflow <name>` and `repo update --workflow <name>` set that
 default:
 
@@ -1114,7 +1114,8 @@ ariadne task update <task-id> --agent develop=codex-acp:<other-model-id>
 Leaving the `:SKILLS` half out stages the column's own skills. `task update
 --agent` replaces the whole staffing.
 
-With `goal create`, you can omit `--title` and give a description. The
+With `goal create`, give `--repo REPO` once. `--from-issue` can supply the
+repository when you omit `--repo`. You can omit `--title` and give a description. The
 daemon uses its first line with text, and the orchestrator can give the goal a
 more specific title as it starts. A task in a goal still needs `--title`.
 
@@ -1562,7 +1563,7 @@ the built-in help screen.
 | `skill` | `ls`, `get NAME`, `inspect NAME`, `create NAME [--file FILE]`, `set NAME [--file FILE]`, `reset NAME [-y]`, `rm NAME [-y]`. |
 | `workflow` | `ls`, `show NAME`, `check [--file FILE]`, `create NAME [--file FILE]`, `update NAME [--file FILE]`, `reset NAME [-y]`, `rm NAME [-y]`. |
 | `repo` | `ls`, `inspect ID`, `add PATH`, `update ID`, `rm ID [-y]`. Add and update use `--branch`, `--description`, `--permission-mode auto\|ask\|learn\|ai`, `--workflow`, and `--forge on\|off`; update also uses `--path`. |
-| `goal` | `create --model AGENT:MODEL [--title] [-d\|--description] [--from-issue] [--repo]... [--effort] [--workflow]`; `ls [--status STATUS,...] [-a] [--watch]`; `inspect`, `complete`, `cancel [-y]`, `rm [-y]`, and `attach` take an ID. |
+| `goal` | `create --model AGENT:MODEL [--title] [-d\|--description] [--from-issue] [--repo REPO] [--effort] [--workflow]`; `ls [--status STATUS,...] [-a] [--watch]`; `inspect`, `complete`, `cancel [-y]`, `rm [-y]`, and `attach` take an ID. |
 | `task` | `create [GOAL] [--title TEXT] --agent [STEP][:SKILLS]=MODEL[@EFFORT] [--description] [--depends-on]... [--repo]` (the title is required with `GOAL`); `update ID` accepts `--title`, `--description`, repeatable `--agent` and `--depends-on`, or `--clear-depends-on`; `ls` accepts `--goal`, repeatable `--status`, `-a`, `--step`, and `--watch`; `inspect`, `history`, `cancel [-y]`, `retry`, `move [--to HOST]`, `diff`, `attach [--seat] [--step]`, and `logs [--seat] [-f] [--steps] [--tail] [--since] [--kind]...` take an ID. |
 | `session` | `ls` accepts `--agent`, `--task`, `--goal`, `--pull-request`, repeatable `--status`, `--seat`, `--attention`, `--dir`, `--since`, `--until`, `--search`, `--limit`, `--cursor`, `-a`, and `--watch`; `switch ID --model AGENT:MODEL [--effort]`; `inspect ID`; `send ID TEXT`; `logs ID [-f] [--steps] [--tail] [--since] [--kind]...`; `resume ID`; `kill ID [-y]`. |
 | `events`, `attention`, `attach` | `events [-f] [--goal] [--task] [--session] [--kind]...`; `attention [--watch]`; `attach ID [--seat orchestrator\|agent\|reviewer\|keeper]`. |

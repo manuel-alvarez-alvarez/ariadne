@@ -74,7 +74,7 @@ pub(super) struct CreateTaskReq {
     pub agents: Vec<AgentReq>,
     /// Ids of the tasks that must merge before this one starts.
     pub depends_on: Option<Vec<String>>,
-    /// Repository id. Pass it only where the goal works in several.
+    /// Repository id. Defaults to the repository of the goal.
     pub repo_id: Option<String>,
     /// Omit it to let the daemon pick the host when the task can start. Pass `local` or the `name`
     /// of a `ready` host only where the task must run there.

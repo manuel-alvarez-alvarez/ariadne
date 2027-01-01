@@ -37,8 +37,8 @@ import {
 } from "./queries"
 import { SharedColumnNote } from "./shared-column-note"
 import {
-  makeTaskFormSchema,
   type TaskFormValues,
+  taskFormSchema,
   taskToFormValues,
   toCreateTaskRequest,
   toUpdateTaskRequest,
@@ -132,13 +132,11 @@ function TaskFormDialog({
   const create = useCreateTask(host, goalId)
   const update = useUpdateTask(host, editing?.id ?? "")
   const submit = editing ? update : create
-  const multiRepo = (actualGoal?.repos.length ?? 0) > 1
-  const schema = useMemo(
-    () => makeTaskFormSchema({ requireRepo: multiRepo && !editing }),
-    [multiRepo, editing],
-  )
   const defaults = useMemo(() => taskToFormValues(editing, steps), [editing, steps])
-  const form = useForm<TaskFormValues>({ resolver: zodResolver(schema), defaultValues: defaults })
+  const form = useForm<TaskFormValues>({
+    resolver: zodResolver(taskFormSchema),
+    defaultValues: defaults,
+  })
   const dependencies = useFieldArray({ control: form.control, name: "depends_on" })
   useResetOnOpen(open, form, defaults, submit)
   useClearErrorOnEdit(form, submit)
@@ -148,7 +146,10 @@ function TaskFormDialog({
     () => (skills.data ?? []).filter((skill) => skill.seat === "task").map((skill) => skill.name),
     [skills.data],
   )
-  const soleRepository = actualGoal?.repos.length === 1 ? actualGoal.repos[0] : undefined
+  const repository = editing
+    ? (repositories.data?.find((repo) => repo.id === editing.repo_id) ??
+      (actualGoal?.repository?.id === editing.repo_id ? actualGoal.repository : undefined))
+    : actualGoal?.repository
   const taskItems = tasks.rows
     .filter((task) => task.id !== editing?.id)
     .map((task) => ({ label: task.title, value: task.id }))
@@ -214,30 +215,16 @@ function TaskFormDialog({
           />
           <Field>
             <FieldLabel htmlFor="task-repo">Repository</FieldLabel>
-            {goalPending || (!actualGoal && repositories.isPending) ? (
+            {goalPending || (editing && !repository && repositories.isPending) ? (
               <Skeleton aria-label="Loading repository" className="h-9 w-full" />
             ) : (
-              <Controller
-                control={form.control}
-                name="repo_id"
-                render={({ field }) => (
-                  <RepositoryCombobox
-                    id="task-repo"
-                    repositories={actualGoal?.repos ?? repositories.data ?? []}
-                    value={
-                      editing
-                        ? [editing.repo_id]
-                        : field.value
-                          ? [field.value]
-                          : soleRepository
-                            ? [soleRepository.id]
-                            : []
-                    }
-                    onChange={(ids) => field.onChange(ids[0] ?? "")}
-                    single
-                    disabled={!!editing}
-                  />
-                )}
+              <RepositoryCombobox
+                id="task-repo"
+                repositories={repository ? [repository] : []}
+                value={repository ? [repository.id] : []}
+                onChange={() => {}}
+                single
+                disabled
               />
             )}
           </Field>

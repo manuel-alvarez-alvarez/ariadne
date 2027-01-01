@@ -67,7 +67,7 @@ async fn planned(p: &Pair, goal: &GoalDto, title: &str) -> TaskDto {
     let columns = goal.steps.iter().filter(|step| step.session.is_none());
     let new = ariadne_store::NewTask {
         goal_id: goal.id.clone(),
-        repo_id: goal.repos[0].id.clone(),
+        repo_id: goal.repository.id.clone(),
         title: title.into(),
         description: String::new(),
         agents: columns
@@ -247,7 +247,7 @@ async fn stacked_goal(p: &Pair) -> GoalDto {
                 "/v1/goals",
                 json!({
                     "title": "Stacked", "description": "On a branch.",
-                    "repository_ids": [repo.id], "model": p.model,
+                    "repository_id": repo.id, "model": p.model,
                     "workflow": "develop-review-pr",
                 }),
             ),
@@ -656,7 +656,7 @@ async fn a_linked_goal_places_each_task_but_the_one_with_an_origin_task() {
                 "/v1/goals",
                 json!({
                     "title": "Linked", "description": "From elsewhere.",
-                    "repository_ids": [repo.id], "model": p.model,
+                    "repository_id": repo.id, "model": p.model,
                     "workflow": goal.workflow,
                     "linked": {"origin_goal_id": "origin"},
                 }),

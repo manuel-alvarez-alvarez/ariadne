@@ -86,7 +86,7 @@ async fn an_issue_goal_keeps_its_url_and_briefs_the_orchestrator_to_close_it() {
                 "/v1/goals",
                 json!({
                     "title": "Fix issue", "description": "Issue body", "issue_url": url,
-                    "repository_ids": [repository.id], "model": "stub:test-model"
+                    "repository_id": repository.id, "model": "stub:test-model"
                 }),
             ),
             StatusCode::CREATED,

@@ -1592,7 +1592,7 @@ impl Harness {
     }
 
     /// A goal on the named workflow: None is what a goal gets when its
-    /// creator says nothing, which is its first repository's default.
+    /// creator says nothing, which is its repository's default.
     pub(crate) async fn goal_running(
         &self,
         repo: &Repository,
@@ -1610,6 +1610,16 @@ impl Harness {
             })
             .await
             .unwrap()
+    }
+
+    /// Reproduce the extra repository reference of a goal from an older release.
+    pub(crate) async fn add_legacy_goal_repository(&self, goal_id: &str, repo_id: &str) {
+        sqlx::query("INSERT INTO goal_repositories (goal_id, repository_id) VALUES (?, ?)")
+            .bind(goal_id)
+            .bind(repo_id)
+            .execute(&self.db)
+            .await
+            .unwrap();
     }
 
     /// A task on a goal, staffed with one agent per column of the goal's

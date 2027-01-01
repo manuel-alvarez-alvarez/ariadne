@@ -97,7 +97,7 @@ export function aGoal(overrides: Partial<GoalDto> = {}): GoalDto {
     model: "claude-agent-acp:claude-sonnet-5",
     orchestrated: true,
     workflow: "build-test",
-    repos: [],
+    repository: aRepository(),
     steps: [],
     status: "active",
     usage: {

@@ -30,7 +30,7 @@ use crate::output::{
 /// counts to the digit, are in `goal inspect`.
 ///
 /// What the goal is and where it got to stay whatever the terminal's width;
-/// the repositories are the widest cell and the first to go.
+/// the repository is the widest cell and the first to go.
 const LS: &[Column] = &[
     col("id", UNCAPPED).id(),
     col("title", 48).title(),
@@ -38,7 +38,7 @@ const LS: &[Column] = &[
     col("tasks", UNCAPPED).rank(3),
     col("age", UNCAPPED).rank(2),
     col("tokens", UNCAPPED).rank(1),
-    col("repos", 40).rank(0),
+    col("repo", 40).rank(0),
 ];
 
 /// A field of the `goal inspect` block, in its printed order.
@@ -52,7 +52,7 @@ enum InspectField {
     Workflow,
     Columns,
     Orchestrator,
-    Repos,
+    Repository,
     Tokens,
     Created,
     Description,
@@ -68,7 +68,7 @@ const INSPECT_FIELDS: &[InspectField] = &[
     InspectField::Workflow,
     InspectField::Columns,
     InspectField::Orchestrator,
-    InspectField::Repos,
+    InspectField::Repository,
     InspectField::Tokens,
     InspectField::Created,
     InspectField::Description,
@@ -85,17 +85,13 @@ Examples:
   # an orchestrator reasoned deeply
   ariadne goal create --title \"Add rate limiting\" --repo ~/projects/api \\
       --model codex-acp:gpt-5.6-sol --effort xhigh
-
-  # a goal that works in two repositories
-  ariadne goal create --title \"Split the API\" --repo ~/projects/api \\
-      --repo ~/projects/ui --model claude-acp:claude-sonnet-5
 ";
 
 #[derive(Subcommand)]
 pub(crate) enum GoalCommand {
     /// Create a goal
     ///
-    /// Names what is to be achieved and the registered repositories it is to
+    /// Names what is to be achieved and the registered repository it is to
     /// be achieved in, and spawns the orchestrator that breaks it into tasks.
     /// Nothing runs until you approve the plan document in the app. Prints the
     /// new goal id.
@@ -111,9 +107,9 @@ pub(crate) enum GoalCommand {
         #[arg(long)]
         from_issue: Option<String>,
         /// Registered repository, by id or by the path it was added with
-        /// (`ariadne repo add`); repeatable
+        /// (`ariadne repo add`)
         #[arg(long = "repo", add = clap_complete::engine::ArgValueCandidates::new(crate::complete::repo_ids))]
-        repos: Vec<String>,
+        repo: Option<String>,
         /// What the orchestrator runs on: AGENT:MODEL — the id of an agent of
         /// the ACP registry and, after the colon, one model of it
         /// (codex-acp:gpt-5.3-codex). Required: a model is required, and no
@@ -127,7 +123,7 @@ pub(crate) enum GoalCommand {
         effort: Option<String>,
         /// Run every task of the goal through this workflow's columns, whose
         /// gates say how each task ends. Fixed once the goal is created.
-        /// Default: the first repository's own default workflow
+        /// Default: the repository's default workflow
         #[arg(long, add = clap_complete::engine::ArgValueCandidates::new(crate::complete::workflow_names))]
         workflow: Option<String>,
     },
@@ -200,7 +196,7 @@ pub(crate) async fn run(client: &Client, cmd: GoalCommand, format: Format) -> Re
             title,
             description,
             from_issue,
-            repos,
+            repo,
             model,
             effort,
             workflow,
@@ -221,10 +217,9 @@ pub(crate) async fn run(client: &Client, cmd: GoalCommand, format: Format) -> Re
             let description = description
                 .or_else(|| issue.as_ref().map(|issue| issue.body.clone()))
                 .unwrap_or_default();
-            let repository_ids = if repos.is_empty() {
-                vec![issue_repository.ok_or_else(|| anyhow::anyhow!("--repo is required"))?]
-            } else {
-                resolve_repositories(client, &repos).await?
+            let repository_id = match repo {
+                Some(spec) => resolve_repository(client, &spec).await?,
+                None => issue_repository.ok_or_else(|| anyhow::anyhow!("--repo is required"))?,
             };
             let goal: GoalDto = client
                 .post_json(
@@ -234,7 +229,7 @@ pub(crate) async fn run(client: &Client, cmd: GoalCommand, format: Format) -> Re
                         workflow,
                         title,
                         description,
-                        repository_ids,
+                        repository_id,
                         issue_url: issue.map(|issue| issue.url),
                         model,
                         effort,
@@ -461,11 +456,7 @@ pub(crate) async fn list(client: &Client, statuses: &[GoalStatus], all: bool) ->
                 )),
                 age(&g.created_at, now),
                 spend_cell(&g.usage.total),
-                g.repos
-                    .iter()
-                    .map(|r| r.path.as_str())
-                    .collect::<Vec<_>>()
-                    .join(","),
+                g.repository.path.clone(),
             ]
         },
         // An empty list under a filter is not an empty system, and telling the
@@ -547,14 +538,10 @@ async fn goal_tasks(client: &Client, goal_id: &str) -> Vec<TaskRowDto> {
     client.all_tasks(&query).await.unwrap_or_default()
 }
 
-/// The ids the `--repo` arguments name, among the registered repositories:
-/// nothing here registers one on the fly.
-pub(super) async fn resolve_repositories(client: &Client, specs: &[String]) -> Result<Vec<String>> {
+/// Resolve a registered repository by the spelling the user gave.
+pub(super) async fn resolve_repository(client: &Client, spec: &str) -> Result<String> {
     let registered: Vec<RepositoryDto> = client.get_json("/v1/repositories").await?;
-    specs
-        .iter()
-        .map(|spec| pick_repository(&registered, spec))
-        .collect()
+    pick_repository(&registered, spec)
 }
 
 /// The repository a `--repo` argument names: by id, or by the absolute path it
@@ -615,7 +602,7 @@ fn pin_label(model: &str, effort: Option<&str>) -> String {
 
 /// One repository of the goal, as `goal inspect` names it: the path, the base
 /// branch its tasks branch off, and the id `task create --repo` takes.
-fn goal_repo_label(repo: &RepositoryDto) -> String {
+pub(super) fn goal_repo_label(repo: &RepositoryDto) -> String {
     format!("{} [{}] ({})", repo.path, repo.base_branch, repo.id)
 }
 
@@ -733,7 +720,7 @@ impl InspectField {
             Self::Workflow => "workflow",
             Self::Columns => "columns",
             Self::Orchestrator => "orchestrator",
-            Self::Repos => "repos",
+            Self::Repository => "repository",
             Self::Tokens => "tokens",
             Self::Created => "created",
             Self::Description => "description",
@@ -751,13 +738,7 @@ impl InspectField {
             Self::Workflow => g.workflow.clone().into(),
             Self::Columns => workflow_columns(&g.steps, indent).into(),
             Self::Orchestrator => pin_label(&g.model, g.effort.as_deref()).into(),
-            Self::Repos => g
-                .repos
-                .iter()
-                .map(goal_repo_label)
-                .collect::<Vec<_>>()
-                .join(indent)
-                .into(),
+            Self::Repository => goal_repo_label(&g.repository).into(),
             Self::Tokens => usage_lines(g).into(),
             Self::Created => Kv::meta(moment(&g.created_at)),
             Self::Description => format!("\n---\n{}", g.description).into(),
@@ -861,7 +842,7 @@ mod tests {
                 title: None,
                 description: None,
                 from_issue: Some("https://github.com/acme/widgets/issues/12".into()),
-                repos: vec![],
+                repo: None,
                 model: "stub:test-model".into(),
                 effort: None,
                 workflow: None,
@@ -878,7 +859,7 @@ mod tests {
             body.issue_url.as_deref(),
             Some("https://github.com/acme/widgets/issues/12")
         );
-        assert_eq!(body.repository_ids, ["repo-1"]);
+        assert_eq!(body.repository_id, "repo-1");
     }
 
     fn repos() -> Vec<RepositoryDto> {
@@ -951,16 +932,6 @@ mod tests {
                 "              agents        ↑0 ↓0",
             ]
             .join("\n")
-        );
-    }
-
-    /// A repository of the goal is named by the three things `task create
-    /// --repo` and a reader need: its path, its base branch and its id.
-    #[test]
-    fn goal_inspect_names_each_repository_by_path_branch_and_id() {
-        assert_eq!(
-            goal_repo_label(&repository("01REPO", "/home/me/api", "main")),
-            "/home/me/api [main] (01REPO)"
         );
     }
 
@@ -1090,27 +1061,20 @@ mod tests {
     }
 
     #[test]
-    fn goal_inspect_continuations_align_under_the_longest_key() {
+    fn goal_inspect_names_the_repository_by_path_branch_and_id() {
         let g = GoalDto {
-            repos: vec![
-                repository("01REPOA", "/home/me/api", "main"),
-                repository("01REPOB", "/home/me/ui", "main"),
-            ],
+            repository: repository("01REPO", "/home/me/api", "main"),
             ..goal("01GOAL", "Ship the board")
         };
         let block = kv_block(&inspect_pairs(&g, &[]), &View::default());
-
-        let width = inspect_pairs(&g, &[])
-            .iter()
-            .map(|(key, _)| key.len())
-            .max()
+        let row = block
+            .lines()
+            .find(|line| line.starts_with("repository "))
             .unwrap();
-        let continuation = format!(
-            "\n{}{}",
-            " ".repeat(width + 2),
-            "/home/me/ui [main] (01REPOB)"
+        assert_eq!(
+            row.strip_prefix("repository").unwrap().trim(),
+            "/home/me/api [main] (01REPO)"
         );
-        assert!(block.contains(&continuation), "{block}");
     }
 
     #[test]

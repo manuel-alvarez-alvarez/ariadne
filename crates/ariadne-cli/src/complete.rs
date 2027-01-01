@@ -487,9 +487,9 @@ pub(crate) fn repo_ids() -> Vec<CompletionCandidate> {
     fetch("/v1/repositories").iter().map(repository).collect()
 }
 
-/// Repositories of the goal being created in (`task create <goal> --repo`).
+/// Repository of the goal named in `task create <goal> --repo`.
 ///
-/// Only that goal's repositories are candidates, so the id has to come off the
+/// The goal id comes off the
 /// command line, where the goal was named as a positional.
 pub(crate) fn goal_repositories() -> Vec<CompletionCandidate> {
     let words: Vec<String> = std::env::args().collect();
@@ -498,8 +498,8 @@ pub(crate) fn goal_repositories() -> Vec<CompletionCandidate> {
     };
     fetch_value(&format!("/v1/goals/{goal}"))
         .as_ref()
-        .and_then(|g| g.get("repos")?.as_array())
-        .map(|repos| repos.iter().map(repository).collect())
+        .and_then(|g| g.get("repository"))
+        .map(|repo| vec![repository(repo)])
         .unwrap_or_default()
 }
 

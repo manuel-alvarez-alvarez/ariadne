@@ -172,20 +172,16 @@ pub(crate) fn update_request(edits: Edits) -> Result<UpdateTaskRequest> {
 
 /// A `--repo` argument as the repo id the API wants.
 ///
-/// The goal's repositories answer to their id or to their registered path —
+/// The goal's repository answers to its id or to its registered path —
 /// the two spellings `goal inspect` prints — because nobody types a ULID they
 /// have not been given.
 pub(crate) async fn resolve_repo(client: &Client, goal_id: &str, spec: &str) -> Result<String> {
     let g: GoalDto = client.get_json(&format!("/v1/goals/{goal_id}")).await?;
-    match pick_repo(&g.repos, spec) {
+    match pick_repo(std::slice::from_ref(&g.repository), spec) {
         Some(id) => Ok(id),
         None => bail!(
             "goal {goal_id} has no repo \"{spec}\" — it has {}",
-            g.repos
-                .iter()
-                .map(|r| format!("{} ({})", r.path, r.id))
-                .collect::<Vec<_>>()
-                .join(", ")
+            super::super::goal::goal_repo_label(&g.repository)
         ),
     }
 }

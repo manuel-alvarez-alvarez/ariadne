@@ -15,7 +15,7 @@ use axum::http::StatusCode;
 use serde_json::{Value, json};
 
 use ariadne_api::tasks::TaskDto;
-use ariadne_core::{GoalStatus, Seat, SessionStatus, TaskStatus};
+use ariadne_core::{AttentionReason, GoalStatus, PermissionMode, Seat, SessionStatus, TaskStatus};
 use ariadne_daemon::attention::work_is_active;
 
 use crate::plan_documents::{approve_a_plan, by};
@@ -147,11 +147,11 @@ async fn a_task_of_a_goal_in_planning_waits_for_the_approval() {
     .await;
 }
 
-/// A goal created with no workflow of its own runs its first repository's
+/// A goal created with no workflow of its own runs its repository's
 /// default, and its columns are that workflow's: the workflow is settled at
 /// the goal before planning starts, so the orchestrator never has to ask.
 #[tokio::test]
-async fn a_goal_created_without_a_workflow_runs_its_first_repositorys_default() {
+async fn a_goal_created_without_a_workflow_runs_its_repositorys_default() {
     let h = harness().await;
     let repo = h.repository(&h.at("repo")).await;
     let updated: Value = h
@@ -171,7 +171,7 @@ async fn a_goal_created_without_a_workflow_runs_its_first_repositorys_default() 
                 "/v1/goals",
                 json!({
                     "title": "Ship the board", "description": "Land it through a request.",
-                    "repository_ids": [repo.id], "model": "stub:test-model"
+                    "repository_id": repo.id, "model": "stub:test-model"
                 }),
             ),
             StatusCode::CREATED,
@@ -194,6 +194,42 @@ async fn a_goal_created_without_a_workflow_runs_its_first_repositorys_default() 
             .workflow,
         "develop-review-pr"
     );
+}
+
+#[tokio::test]
+async fn an_orchestrator_runs_in_the_checkout_and_the_mode_of_its_repository() {
+    use common::acp::{registry_home, script, stub_acp_agent};
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut scripted = script();
+    scripted["prompts"][0]["permission"] = json!({
+        "toolCall": {"toolCallId": "ask", "title": "Write", "kind": "write"},
+        "options": [{"optionId": "yes", "name": "Allow", "kind": "allow_once"}],
+    });
+    let stub = stub_acp_agent(dir.path(), scripted);
+    let h = harness().home(registry_home(&stub)).await;
+    let (goal, repo) = h.goal().await;
+    let other = h.repository(&h.at("z-other")).await;
+    h.set_permission_mode(&repo, PermissionMode::Ask).await;
+    h.set_permission_mode(&other, PermissionMode::Auto).await;
+    h.add_legacy_goal_repository(&goal.id, &other.id).await;
+
+    let session = h.launcher.spawn_orchestrator(&goal.id).await.unwrap();
+    eventually(
+        TIMEOUT,
+        "the orchestrator waiting for permission",
+        || async { h.attention(&session).await == Some(AttentionReason::WaitingPermission) },
+    )
+    .await;
+    assert!(
+        stub.calls_of("session/new")
+            .iter()
+            .any(|call| call["cwd"] == repo.path)
+    );
+    let briefing = h.launch_file(&session.id).unwrap().initial_prompt.unwrap();
+    assert!(briefing.contains(&repo.path));
+    assert!(!briefing.contains(&repo.id));
+    assert!(!briefing.contains(&other.path));
 }
 
 /// The orchestrator is the agent work waits on for the whole goal, not only

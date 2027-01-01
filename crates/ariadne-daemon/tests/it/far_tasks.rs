@@ -37,6 +37,7 @@ use crate::common::{
 /// records each request it passes, and each it answers, by its [`kind`].
 #[derive(Clone)]
 pub(crate) struct Front {
+    old_goal_answers: Arc<AtomicBool>,
     pub(crate) health_off: Arc<AtomicBool>,
     pub(crate) protocol_override: Arc<Mutex<Option<Value>>>,
     pub(crate) stream_cut: Arc<watch::Sender<bool>>,
@@ -130,6 +131,7 @@ fn kind(method: &axum::http::Method, path: &str) -> &'static str {
 impl Default for Front {
     fn default() -> Self {
         Self {
+            old_goal_answers: Arc::default(),
             health_off: Arc::default(),
             protocol_override: Arc::default(),
             stream_cut: Arc::new(watch::Sender::new(false)),
@@ -379,6 +381,26 @@ impl Front {
                         // The far daemon made it; its answer never arrives.
                         return StatusCode::BAD_GATEWAY.into_response();
                     }
+                    if matches!(kind, "list goals" | "end goal")
+                        && front.old_goal_answers.load(Ordering::SeqCst)
+                        && answer.status().is_success()
+                    {
+                        let bytes = axum::body::to_bytes(answer.into_body(), usize::MAX)
+                            .await
+                            .unwrap();
+                        let mut value: Value = serde_json::from_slice(&bytes).unwrap();
+                        let older = |goal: &mut Value| {
+                            let fields = goal.as_object_mut().unwrap();
+                            let repository = fields.remove("repository").unwrap();
+                            fields.insert("repos".into(), json!([repository]));
+                        };
+                        if let Some(goals) = value.as_array_mut() {
+                            goals.iter_mut().for_each(older);
+                        } else {
+                            older(&mut value);
+                        }
+                        return axum::Json(value).into_response();
+                    }
                     if kind == "stream" {
                         use futures_util::StreamExt;
                         let cut = front.stream_cut.subscribe();
@@ -618,18 +640,13 @@ pub(crate) async fn forge_repository(h: &Harness, dir: &str, owner_name: &str) -
 }
 
 pub(crate) async fn goal_on(h: &Harness, repo: &RepositoryDto) -> GoalDto {
-    goal_on_all(h, &[repo]).await
-}
-
-async fn goal_on_all(h: &Harness, repos: &[&RepositoryDto]) -> GoalDto {
-    let ids: Vec<&str> = repos.iter().map(|repo| repo.id.as_str()).collect();
     h.json(
         post_json(
             "/v1/goals",
             json!({
                 "title": "Ship the widgets",
                 "description": "Across the machines.",
-                "repository_ids": ids,
+                "repository_id": repo.id,
                 "model": test_pin().model,
             }),
         ),
@@ -672,7 +689,10 @@ pub(crate) async fn create_task(h: &Harness, goal: &GoalDto, body: Value) -> Tas
             .create_far_task(
                 ariadne_store::NewTask {
                     goal_id: goal.id.clone(),
-                    repo_id: body["repo_id"].as_str().unwrap_or(&goal.repos[0].id).into(),
+                    repo_id: body["repo_id"]
+                        .as_str()
+                        .unwrap_or(&goal.repository.id)
+                        .into(),
                     title: body["title"].as_str().unwrap().into(),
                     description: body["description"].as_str().unwrap_or_default().into(),
                     agents: agents
@@ -740,7 +760,7 @@ pub(crate) async fn held(h: &Harness, goal: &GoalDto) -> Vec<String> {
     if stored.status() == GoalStatus::Planning {
         let hold = ariadne_store::NewTask {
             goal_id: goal.id.clone(),
-            repo_id: goal.repos[0].id.clone(),
+            repo_id: goal.repository.id.clone(),
             title: HOLD.into(),
             description: String::new(),
             agents: vec![],
@@ -927,7 +947,7 @@ async fn retrying_a_sent_far_task_retries_it_on_its_host() {
 }
 
 #[tokio::test]
-async fn cancelling_a_goal_cancels_its_linked_goal() {
+async fn a_linked_goal_of_an_older_host_still_ends() {
     let p = pair().await;
     let repo = forge_repository(&p.local, "mine", "acme/widgets").await;
     forge_repository(&p.far, "theirs", "acme/widgets").await;
@@ -941,6 +961,7 @@ async fn cancelling_a_goal_cancels_its_linked_goal() {
     activate(&p.local, &goal).await;
     let far = far_task(&p.far, &goal, "Close").await;
     until_sent(&p.local, &local, &far).await;
+    p.front.old_goal_answers.store(true, Ordering::SeqCst);
     let _: GoalDto = p
         .local
         .json(
@@ -1241,7 +1262,7 @@ async fn a_task_with_no_other_host_runs_on_the_goals_own_daemon() {
         .json(
             post_json(
                 "/v1/goals",
-                json!({"title": "Here", "repository_ids": [repo.id], "model": test_pin().model}),
+                json!({"title": "Here", "repository_id": repo.id, "model": test_pin().model}),
             ),
             StatusCode::CREATED,
         )
@@ -1652,12 +1673,12 @@ async fn a_lost_answer_of_the_host_makes_no_second_goal_or_task() {
 }
 
 #[tokio::test]
-async fn a_repository_set_up_later_joins_the_same_linked_goal() {
+async fn a_far_task_in_another_repository_joins_the_same_linked_goal() {
     let p = pair().await;
     let widgets = forge_repository(&p.local, "widgets", "acme/widgets").await;
     let gadgets = forge_repository(&p.local, "gadgets", "acme/gadgets").await;
-    forge_repository(&p.far, "far-widgets", "acme/widgets").await;
-    let goal = goal_on_all(&p.local, &[&widgets, &gadgets]).await;
+    let far_widgets = forge_repository(&p.far, "far-widgets", "acme/widgets").await;
+    let goal = goal_on(&p.local, &widgets).await;
     let first = create_task(
         &p.local,
         &goal,
@@ -1673,10 +1694,13 @@ async fn a_repository_set_up_later_joins_the_same_linked_goal() {
     let sent = far_task(&p.far, &goal, "Widgets").await;
     until_sent(&p.local, &first, &sent).await;
     let linked = linked_goals(&p.far, &goal).await;
-    assert_eq!(linked[0].repos.len(), 1);
+    assert_eq!(linked[0].repository.id, far_widgets.id);
 
-    // The host gets the second repository, and a task on it.
+    // Reproduce an unsent legacy task in another repository.
     let far_gadgets = forge_repository(&p.far, "far-gadgets", "acme/gadgets").await;
+    p.local
+        .add_legacy_goal_repository(&goal.id, &gadgets.id)
+        .await;
     create_task(
         &p.local,
         &goal,
@@ -1693,7 +1717,6 @@ async fn a_repository_set_up_later_joins_the_same_linked_goal() {
     assert_eq!(linked.len(), 1, "{linked:?}");
     assert_eq!(second.goal_id.as_ref(), Some(&linked[0].id));
     assert_eq!(second.repo_id, far_gadgets.id);
-    assert!(linked[0].repos.iter().any(|repo| repo.id == far_gadgets.id));
 }
 
 #[tokio::test]
@@ -2024,7 +2047,7 @@ async fn a_linked_task_takes_no_host_beside_its_origin_task() {
                 "/v1/goals",
                 json!({
                     "title": "Fed",
-                    "repository_ids": [repo.id],
+                    "repository_id": repo.id,
                     "model": test_pin().model,
                     "linked": {"origin_goal_id": "01arz3ndektsv4rrffq69g5fav"},
                 }),
@@ -2055,7 +2078,7 @@ async fn a_linked_task_takes_no_host_beside_its_origin_task() {
 fn linked_body(repo: &ariadne_store::Repository, origin: &str) -> Value {
     json!({
         "title": "Fed",
-        "repository_ids": [repo.id],
+        "repository_id": repo.id,
         "model": test_pin().model,
         "linked": {"origin_goal_id": origin},
     })

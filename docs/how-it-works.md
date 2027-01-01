@@ -11,7 +11,7 @@ its own git worktree.
 1. Register a repository and create a goal with a discovered model, and
    optionally a workflow. A model is written `<agent-id>:<model-id>`;
    `ariadne models ls` provides the valid names. A goal with no workflow of
-   its own takes the default workflow of its first repository.
+   its own takes the default workflow of its repository.
 2. Connect to the orchestrator with `ariadne goal attach <goal-id>`. It asks
    about anything the goal leaves open. Your answers are console input, not
    commands for an underlying agent CLI. After your last answer it writes the

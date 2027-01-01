@@ -941,7 +941,15 @@ impl Follower<'_> {
     }
 
     async fn close_goals(&self) -> bool {
-        let goals: Vec<GoalDto> = match self.fenced(self.client.get_json("/v1/goals")).await {
+        // Older hosts answer without the current repository field.
+        #[derive(serde::Deserialize)]
+        struct LinkedGoal {
+            id: String,
+            status: GoalStatus,
+            linked: Option<LinkedGoalDto>,
+        }
+
+        let goals: Vec<LinkedGoal> = match self.fenced(self.client.get_json("/v1/goals")).await {
             Some(Ok(goals)) => goals,
             _ => return false,
         };
@@ -961,7 +969,7 @@ impl Follower<'_> {
                 continue;
             }
             let path = format!("/v1/goals/{}", far.id);
-            let result: Option<Result<GoalDto, ClientError>> = self
+            let result: Option<Result<LinkedGoal, ClientError>> = self
                 .fenced(
                     self.client
                         .post_json(&format!("{path}/{action}"), &serde_json::json!({})),
@@ -1066,19 +1074,8 @@ impl Follower<'_> {
                 brief: agent.brief.clone(),
             })
             .collect();
-        // Every send makes the same two requests, and both are idempotent on
-        // the host: the goal for the origin goal, the task for the origin
-        // task. A send whose answer was lost finds what the host made, and a
-        // repository set up on the host since joins the goal.
-        let goal_repos = store.list_goal_repositories(&goal.id).await?;
-        let repository_ids = std::iter::once(far_repo.clone())
-            .chain(
-                goal_repos
-                    .iter()
-                    .filter(|repo| repo.id != task.repo_id)
-                    .filter_map(|repo| paired.get(&repo.id).cloned()),
-            )
-            .collect();
+        // A linked goal is shared by the origin goal's tasks. Send the
+        // checkout of this task so the host can create the goal if needed.
         let model = agents
             .first()
             .map(|agent| agent.model.clone())
@@ -1091,7 +1088,7 @@ impl Follower<'_> {
             title: Some(goal.title.clone()),
             description: goal.description.clone(),
             issue_url: goal.issue_url.clone(),
-            repository_ids,
+            repository_id: far_repo.clone(),
             model,
             effort: None,
         };
