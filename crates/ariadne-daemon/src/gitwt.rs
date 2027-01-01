@@ -15,6 +15,8 @@ use tokio::io::AsyncReadExt;
 use tokio::process::Command;
 use tokio::sync::OwnedMutexGuard;
 
+use ariadne_store::MergeConflict;
+
 use crate::keyed_lock::KeyedLocks;
 
 static WORKTREE_REGISTRATIONS: LazyLock<KeyedLocks<PathBuf>> = LazyLock::new(KeyedLocks::default);
@@ -49,6 +51,15 @@ pub(crate) struct DiffView<'a> {
     pub path: Option<&'a [u8]>,
     /// Name renamed files as [`path_name`] does, not as they are.
     pub quoted: bool,
+}
+
+/// The entries of a NUL-separated git listing, as text.
+fn paths(listing: &[u8]) -> Vec<String> {
+    listing
+        .split(|byte| *byte == 0)
+        .filter(|path| !path.is_empty())
+        .map(|path| String::from_utf8_lossy(path).into_owned())
+        .collect()
 }
 
 /// One path a change touches, as [`GitManager::changed_paths`] lists it.
@@ -1075,11 +1086,45 @@ impl GitManager {
 
     /// Merge `branch` into the branch `worktree` has checked out, with a
     /// merge and never a rebase, so no published commit is rewritten
-    /// (repositories-branches-and-worktrees). A merge that stops on a conflict
-    /// is aborted, and the paths it conflicted on come back; an empty list is a
-    /// clean merge.
-    pub(crate) async fn merge_branch(&self, worktree: &Path, branch: &str) -> Result<Vec<String>> {
+    /// (repositories-branches-and-worktrees). `None` is a clean merge. A merge
+    /// that stops on a conflict is aborted, and comes back with the paths it
+    /// conflicted on.
+    ///
+    /// A merge that an agent left open in `worktree` is never touched: what
+    /// it resolved so far is its work. `branch` then comes back unmerged,
+    /// with the paths that it would conflict on.
+    pub(crate) async fn merge_branch(
+        &self,
+        worktree: &Path,
+        branch: &str,
+    ) -> Result<Option<MergeConflict>> {
         let reference = format!("refs/heads/{branch}");
+        let commit = self
+            .git(
+                worktree,
+                &["rev-parse", "--verify", "--end-of-options", &reference],
+            )
+            .await?;
+        let conflict = |files| {
+            Ok(Some(MergeConflict {
+                branch: branch.to_string(),
+                commit: commit.clone(),
+                files,
+            }))
+        };
+        let merging = self
+            .git(
+                worktree,
+                &["rev-parse", "--verify", "--quiet", "MERGE_HEAD"],
+            )
+            .await
+            .is_ok();
+        if merging {
+            if self.is_ancestor(worktree, &commit, "HEAD").await? {
+                return Ok(None);
+            }
+            return conflict(self.conflicting_paths(worktree, &commit).await?);
+        }
         let merged = self
             .git(
                 worktree,
@@ -1093,16 +1138,57 @@ impl GitManager {
             )
             .await;
         let Err(error) = merged else {
-            return Ok(Vec::new());
+            return Ok(None);
         };
-        let conflicts = self
-            .git(worktree, &["diff", "--name-only", "--diff-filter=U"])
-            .await?;
-        if conflicts.is_empty() {
+        let files = paths(
+            &self
+                .git_bytes(worktree, &["diff", "--name-only", "--diff-filter=U", "-z"])
+                .await?,
+        );
+        if !files.is_empty() {
+            self.git(worktree, &["merge", "--abort"]).await?;
+            return conflict(files);
+        }
+        // Git refuses a merge over uncommitted edits before it looks for a
+        // conflict: a retried task can hold both.
+        let files = self
+            .conflicting_paths(worktree, &commit)
+            .await
+            .unwrap_or_default();
+        if files.is_empty() {
             return Err(error);
         }
-        self.git(worktree, &["merge", "--abort"]).await?;
-        Ok(conflicts.lines().map(str::to_string).collect())
+        conflict(files)
+    }
+
+    /// The paths that a merge of `commit` into HEAD conflicts on, read with no
+    /// change to the worktree.
+    async fn conflicting_paths(&self, worktree: &Path, commit: &str) -> Result<Vec<String>> {
+        let output = Command::new("git")
+            .arg("-C")
+            .arg(worktree)
+            .args([
+                "merge-tree",
+                "--write-tree",
+                "--name-only",
+                "--no-messages",
+                "-z",
+                "HEAD",
+                commit,
+            ])
+            .output()
+            .await
+            .context("running git merge-tree")?;
+        match output.status.code() {
+            Some(0) => Ok(Vec::new()),
+            // The first entry is the tree that the merge makes.
+            Some(1) => Ok(paths(&output.stdout).into_iter().skip(1).collect()),
+            _ => bail!(
+                "git merge-tree failed in {}: {}",
+                worktree.display(),
+                String::from_utf8_lossy(&output.stderr).trim()
+            ),
+        }
     }
 
     pub async fn delete_branch(&self, repo: &Path, branch: &str) -> Result<()> {
