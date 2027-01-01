@@ -831,16 +831,14 @@ impl Launcher {
         Ok(prompts::task_briefing(&task, &repo, &base))
     }
 
-    /// Legacy linked goals and worker drafts of goals use the forge remote.
-    /// A named base also opts a goal-less worker draft into this behavior.
+    /// Legacy linked goals and all worker drafts use the fetched base.
     pub(crate) async fn uses_worker_base(
         &self,
         task: &Task,
         goal: &Goal,
     ) -> Result<bool, StoreError> {
         Ok(goal.origin_goal_id.is_some()
-            || (task.base_branch.is_some()
-                && self.store.remote_task_context(&task.id).await?.is_some()))
+            || self.store.remote_task_context(&task.id).await?.is_some())
     }
 
     /// The task's one worktree, checked out on its branch: created on the

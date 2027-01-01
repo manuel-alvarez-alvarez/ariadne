@@ -950,17 +950,43 @@ async fn a_draft_of_an_older_source_uses_the_repository_base() {
     let h = harness().scheduler().await;
     let checkout = h.git_repo("repo");
     let repo = h.repository(&checkout).await;
+    let origin = h.forge_origin("acme/widgets");
+    sh(
+        &checkout,
+        &format!("git remote add origin '{}'", origin.display()),
+    );
+    sh(&checkout, "git push origin next:main");
+    sh(&checkout, "git update-ref -d refs/remotes/origin/main");
+    // Make the checkout's main diverge so a comparison against it would
+    // show the remote base commit as part of the task.
+    sh(
+        &checkout,
+        "git -c user.email=t@t -c user.name=t commit --allow-empty -qm local",
+    );
     let mut body = draft(&repo.id);
     body["source_goal"] = Value::Null;
     body["source_daemon_id"] = json!("older-source");
+    body["workflow"]["steps"][0]["gate"] = json!("committed");
     start_named_draft(&h, body).await;
     let running = running_draft(&h).await;
     assert_eq!(running["base_branch"], "main");
     let worktree = std::path::Path::new(running["worktree_path"].as_str().unwrap());
     assert_eq!(
         sh(worktree, "git rev-parse HEAD"),
-        sh(&checkout, "git rev-parse main")
+        sh(&checkout, "git rev-parse next")
     );
+    let (status, diff) = h.send(get(&format!("/v1/tasks/{TASK}/diff"))).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(diff.is_empty(), "{}", String::from_utf8_lossy(&diff));
+    h.json::<Value>(
+        as_session(
+            &format!("/v1/tasks/{TASK}/step/complete"),
+            running["agents"][0]["session_id"].as_str().unwrap(),
+            json!({"reason":"Already on the base","no_change":true}),
+        ),
+        StatusCode::OK,
+    )
+    .await;
 }
 
 #[tokio::test]

@@ -221,15 +221,14 @@ pub(super) async fn request(
 }
 
 /// The ref a task's work is compared against, which is its base in effect as
-/// the checkout or the remote has it. A linked task starts at the
-/// fetched remote base, which can be ahead of the local base branch: compare
-/// against that tracking ref, so work that merged on other hosts is neither a
-/// task commit nor part of the task's diff. Any other task compares against
-/// the tracking ref only where it holds the local base branch: an agent that
-/// merges the remote base into its branch fetches that ref and leaves the
-/// local base behind, and against the local base all that merged work would
-/// read as the task's own. A local base with commits the tracking ref lacks
-/// stands, and so does one with no tracking ref.
+/// the checkout or the remote has it. A linked task or a worker draft starts
+/// at the fetched remote base. Compare against that tracking ref so work that
+/// merged on other hosts is neither a task commit nor part of the task's diff.
+/// Any other task compares against the tracking ref only where it holds the
+/// local base branch. An agent that merges the remote base into its branch
+/// fetches that ref and leaves the local base behind. Against the local base,
+/// the merged work would read as the task's own. A local base with commits
+/// the tracking ref lacks stands, and so does one with no tracking ref.
 pub(super) async fn task_base(
     state: &AppState,
     repo: &ariadne_store::Repository,
