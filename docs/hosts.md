@@ -185,8 +185,11 @@ branch yourself. Else the start fails on the host and names the branch.
 An older Ariadne on a host cannot take a task with a named base. Upgrade it:
 
 ```sh
-ariadne host update <host>
+ariadne host update <host> --request <file>
 ```
+
+The request file says what to update. See
+[Update an SSH worker](cli.md#update-an-ssh-worker).
 
 Until then:
 
