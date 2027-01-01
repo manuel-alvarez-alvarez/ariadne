@@ -38,12 +38,12 @@ the item says that the test exists. Run the Rust tests with
 
 ## 3. named-base-cli
 
-- [ ] 3.1 Send `goal create --base`, also with `--from-issue`, and print the refusal of the daemon; verify with `commands/goal.rs` `a_goal_create_sends_its_base` and `a_refused_base_prints_the_message_of_the_daemon` in `crates/ariadne-cli/src/`
-- [ ] 3.2 Send `task create --base` with no goal; verify with `crates/ariadne-cli/tests/task_create.rs` `a_goal_less_task_sends_its_base`
-- [ ] 3.3 Refuse `--base` with a goal, and send nothing; verify with `task_create.rs` `a_goal_task_takes_no_base_flag`
-- [ ] 3.4 Show the base in effect in `goal inspect`, and the base of the repository for a goal of an older daemon; verify with `commands/goal.rs` `goal_inspect_names_the_base_in_effect` and `a_goal_of_an_older_daemon_shows_the_repository_base`
-- [ ] 3.5 Print `base` after `branch` in `task inspect`, and no such line for a review task, a babysit task or a task of an older daemon; verify with `commands/task.rs` `task_inspect_names_the_base_in_effect` and `an_operation_task_and_an_older_task_print_no_base`
-- [ ] 3.6 Document `--base` on both commands in `docs/cli.md`; verify that `grep -n -- "--base" docs/cli.md` finds both
+- [x] 3.1 Send `goal create --base`, also with `--from-issue`, and print the refusal of the daemon; verify with `commands/goal.rs` `a_goal_create_sends_its_base` and `a_refused_base_prints_the_message_of_the_daemon` in `crates/ariadne-cli/src/`
+- [x] 3.2 Send `task create --base` with no goal; verify with `crates/ariadne-cli/tests/task_create.rs` `a_goal_less_task_sends_its_base`
+- [x] 3.3 Refuse `--base` with a goal, and send nothing; verify with `task_create.rs` `a_goal_task_takes_no_base_flag`
+- [x] 3.4 Show the base in effect in `goal inspect`, and the base of the repository for a goal of an older daemon; verify with `commands/goal.rs` `goal_inspect_names_the_base_in_effect` and `a_goal_of_an_older_daemon_shows_the_repository_base`
+- [x] 3.5 Print `base` after `branch` in `task inspect`, and no such line for a review task, a babysit task or a task of an older daemon; verify with `commands/task.rs` `task_inspect_names_the_base_in_effect` and `an_operation_task_and_an_older_task_print_no_base`
+- [x] 3.6 Document `--base` on both commands in `docs/cli.md`; verify that `grep -n -- "--base" docs/cli.md` finds both
 
 ## 4. named-base-desktop
 
