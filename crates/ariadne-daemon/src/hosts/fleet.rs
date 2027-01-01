@@ -220,7 +220,8 @@ fn note(event: &DomainEvent, dirty: &mut bool, work_stale: &mut bool) {
         | DomainEvent::GoalUpdated(_)
         | DomainEvent::GoalDeleted(_)
         | DomainEvent::TaskCreated(_)
-        | DomainEvent::TaskUpdated(_) => {
+        | DomainEvent::TaskUpdated(_)
+        | DomainEvent::TaskDeleted(_) => {
             *dirty = true;
             *work_stale = true;
         }

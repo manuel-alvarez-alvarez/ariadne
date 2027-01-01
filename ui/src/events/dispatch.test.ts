@@ -159,6 +159,23 @@ describe("goal events", () => {
   })
 })
 
+describe("a deleted task", () => {
+  it("leaves the cache, and the lists that held it are read again", () => {
+    const queryClient = seeded()
+    queryClient.setQueryData(qk.tasks.detail("local", TASK.id), TASK)
+    queryClient.setQueryData(qk.tasks.list("local"), aTaskList(aTaskPage([TASK])))
+    queryClient.setQueryData(qk.sessions.list("local"), [])
+    queryClient.setQueryData(qk.attention.list("local"), { items: [], complete: true })
+
+    dispatch(queryClient, { event: "task_deleted", data: { id: TASK.id } })
+
+    expect(queryClient.getQueryData(qk.tasks.detail("local", TASK.id))).toBeUndefined()
+    expect(stale(queryClient, qk.tasks.list("local"))).toBe(true)
+    expect(stale(queryClient, qk.sessions.list("local"))).toBe(true)
+    expect(stale(queryClient, qk.attention.list("local"))).toBe(true)
+  })
+})
+
 describe("task events", () => {
   /** A client showing the diff tab of a task, next to everything else. */
   function withDiff(): QueryClient {
@@ -362,7 +379,11 @@ describe("task lists", () => {
     moved(client, { ...ofGoal, status: "finished" })
     expect(ids(client, { live: true })).toEqual(["01B", "01A"])
 
+    moved(client, { ...ofGoal, status: "failed" })
+    expect(ids(client, { live: true })).toEqual(["01B", "01A"])
     moved(client, { ...alone, status: "failed" })
+    expect(ids(client, { live: true })).toEqual(["01B"])
+    moved(client, { ...alone, status: "ready" })
     expect(ids(client, { live: true })).toEqual(["01B", "01A"])
     moved(client, { ...alone, status: "cancelled" })
     expect(ids(client, { live: true })).toEqual(["01B"])

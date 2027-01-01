@@ -301,6 +301,15 @@ pub(crate) fn cancellable_task_ids() -> Vec<CompletionCandidate> {
     tasks_by_id(None, task_is_open)
 }
 
+/// What `task rm` can act on: every task that ended, a failed one too.
+pub(crate) fn deletable_task_ids() -> Vec<CompletionCandidate> {
+    tasks_by_id(None, task_has_ended)
+}
+
+fn task_has_ended(row: &Value) -> bool {
+    status::<TaskStatus>(row).is_some_and(|s| s.is_terminal() || s == TaskStatus::Failed)
+}
+
 fn task_is_open(row: &Value) -> bool {
     status::<TaskStatus>(row).is_some_and(|s| !s.is_terminal())
 }

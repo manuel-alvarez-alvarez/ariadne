@@ -504,7 +504,10 @@ pub(super) async fn list(
             && q.status.is_none_or(|status| task.status() == status)
             && live_goals.as_ref().is_none_or(|live| match &task.goal_id {
                 Some(goal) => live.contains(goal),
-                None => !matches!(task.status(), TaskStatus::Finished | TaskStatus::Cancelled),
+                None => !matches!(
+                    task.status(),
+                    TaskStatus::Finished | TaskStatus::Cancelled | TaskStatus::Failed
+                ),
             })
     });
     let total = tasks.len();
@@ -996,6 +999,92 @@ pub(super) async fn retry(
     )
     .await?;
     Ok(Json(task_dto_of(&state.store, task).await?))
+}
+
+/// Delete a task that ended, with its sessions, events and usage. Only the
+/// user deletes one. The branch and the worktree stay on disk
+/// (goal-and-task-lifecycle, "Branch and worktree of a deleted task").
+#[utoipa::path(delete, path = "/v1/tasks/{id}", tag = "tasks",
+    params(("id" = String, Path, description = "task id")),
+    responses(
+        (status = 204),
+        (status = 403),
+        (status = 404),
+        (status = 409, description = "the task has not ended, a task that can still run depends on it, or its host cannot delete it")
+    ))]
+pub(super) async fn delete(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+) -> ApiResult<StatusCode> {
+    let ctx = call_ctx(&state.store, &headers).await?;
+    if ctx.actor != Actor::User {
+        return Err(ApiError::forbidden("only the user may delete a task"));
+    }
+    let task = state.store.get_task(&id).await?;
+    if state.store.remote_task_context(&id).await?.is_some() {
+        return Err(ApiError::conflict(
+            "another daemon owns this task; delete it there",
+        ));
+    }
+    state.store.check_task_deletable(&task).await?;
+    if let (Some(host), Some(far_id)) = (&task.host, &task.far_task_id) {
+        delete_far(&state, host, &format!("/v1/tasks/{far_id}")).await?;
+    }
+    delete_here(&state, &id).await
+}
+
+/// Take down what still runs for task `id`, then delete its record. The rows
+/// of its sessions go with it, and an agent that outlived them is one the
+/// daemon can no longer name.
+pub(super) async fn delete_here(state: &AppState, id: &str) -> ApiResult<StatusCode> {
+    for session in state
+        .store
+        .list_sessions(ariadne_store::SessionFilter {
+            task_id: Some(id.to_string()),
+            live_only: true,
+            ..Default::default()
+        })
+        .await?
+    {
+        let ended = if session.seat() == Some(ariadne_core::Seat::Explainer) {
+            state
+                .launcher
+                .end_explainer(&session, "the task was deleted")
+                .await
+        } else {
+            state.launcher.kill_session(&session.id).await
+        };
+        ended.map_err(|e| ApiError::conflict(e.to_string()))?;
+    }
+    state.launcher.branches.unwatch(id);
+    state.store.delete_task(id).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Delete the copy of a task at `path` on `host`. A copy that is gone is
+/// deleted already, and a host that is no longer configured keeps its copy.
+pub(super) async fn delete_far(state: &AppState, host: &str, path: &str) -> ApiResult<()> {
+    if !state.hosts.list().iter().any(|item| item.name == host) {
+        return Ok(());
+    }
+    match far_client(state, host)?
+        .send_no_content::<()>(axum::http::Method::DELETE, path, None)
+        .await
+    {
+        Ok(()) => Ok(()),
+        Err(ariadne_client::ClientError::Api { status, .. }) if status == StatusCode::NOT_FOUND => {
+            Ok(())
+        }
+        Err(ariadne_client::ClientError::Api { status, .. })
+            if status == StatusCode::METHOD_NOT_ALLOWED =>
+        {
+            Err(ApiError::conflict(format!(
+                "the Ariadne of host {host} cannot delete a task; upgrade Ariadne on host {host}"
+            )))
+        }
+        Err(error) => Err(far_error(host, error)),
+    }
 }
 
 /// Transition audit log of a task.

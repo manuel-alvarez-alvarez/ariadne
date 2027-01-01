@@ -1,9 +1,18 @@
 import type { InfiniteData } from "@tanstack/react-query"
 
-import type { TaskDto, TaskPageDto, TaskRowDto } from "./types"
+import type { TaskDto, TaskPageDto, TaskRowDto, TaskStatus } from "./types"
 
 /** The cached pages of one task list. */
 export type TaskPages = InfiniteData<TaskPageDto>
+
+/**
+ * Nothing works on the task now: it finished, it was cancelled, or it failed
+ * and waits for a retry. The Active board and the daemon's `live` list leave
+ * it out, and the user may delete it.
+ */
+export function hasEnded(status: TaskStatus): boolean {
+  return status === "finished" || status === "cancelled" || status === "failed"
+}
 
 /** The list row of a whole task, as `GET /v1/tasks` gives it. */
 export function taskRow(task: TaskDto): TaskRowDto {

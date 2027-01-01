@@ -42,6 +42,7 @@ mod skills;
 mod source_tasks;
 mod task_agents;
 mod task_cleanups;
+mod task_deletes;
 mod task_moves;
 mod task_parts;
 mod tasks;

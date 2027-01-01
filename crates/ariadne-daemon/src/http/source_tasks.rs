@@ -446,6 +446,36 @@ async fn route(
     if suffix == "explanations" && request.method() == axum::http::Method::POST {
         super::explanations::only_the_user(state, request.headers()).await?;
     }
+    if suffix.is_empty() && request.method() == axum::http::Method::DELETE {
+        if ctx.actor != ariadne_core::Actor::User {
+            return Err(ApiError::forbidden("only the user may delete a task"));
+        }
+        state
+            .store
+            .check_task_deletable(&state.store.get_task(id).await?)
+            .await?;
+        // The worker of the reference, and not another one that now answers
+        // under the name of its host.
+        if state
+            .hosts
+            .list()
+            .iter()
+            .any(|host| host.name == reference.host)
+        {
+            let protocol: ariadne_api::tasks::RemoteTaskProtocol =
+                super::tasks::far_client(state, &reference.host)?
+                    .get_json("/v1/remote-tasks/protocol")
+                    .await
+                    .map_err(|e| super::tasks::far_error(&reference.host, e))?;
+            if protocol.daemon_id != reference.worker_id {
+                return Err(ApiError::conflict(
+                    "host now names a different worker; restore the original worker",
+                ));
+            }
+        }
+        super::tasks::delete_far(state, &reference.host, &format!("/v1/remote-tasks/{id}")).await?;
+        return Ok(super::tasks::delete_here(state, id).await?.into_response());
+    }
     if suffix == "cancel" && request.method() == axum::http::Method::POST {
         let task = state.store.request_source_cancel(id).await?;
         state.notify_scheduler(id);

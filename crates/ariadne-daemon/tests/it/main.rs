@@ -88,6 +88,7 @@ mod subagents;
 mod switch;
 mod task_branches;
 mod task_browse;
+mod task_delete;
 mod task_failure;
 mod task_list;
 mod task_moves;

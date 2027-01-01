@@ -408,7 +408,12 @@ fn goal_path(id: &str) -> String {
 fn relevant(frame: &SseEvent) -> bool {
     matches!(
         frame.event.as_str(),
-        "goal_created" | "goal_updated" | "goal_deleted" | "task_created" | "task_updated"
+        "goal_created"
+            | "goal_updated"
+            | "goal_deleted"
+            | "task_created"
+            | "task_updated"
+            | "task_deleted"
     )
 }
 

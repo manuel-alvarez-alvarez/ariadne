@@ -122,6 +122,17 @@ export function dropRow(queryClient: QueryClient, keys: EntityKeys, host: Host, 
   void queryClient.invalidateQueries({ queryKey: keys.lists(host) })
 }
 
+/**
+ * A deleted task: its own entries go, and the lists that held it or its
+ * sessions are read again, with the attention list and the goals that count it.
+ */
+export function dropTask(queryClient: QueryClient, host: Host, id: string): void {
+  dropRow(queryClient, qk.tasks, host, id)
+  void queryClient.invalidateQueries({ queryKey: qk.goals.lists(host) })
+  void queryClient.invalidateQueries({ queryKey: qk.sessions.all(host) })
+  void queryClient.invalidateQueries({ queryKey: qk.attention.lists(host) })
+}
+
 // ── One list over several hosts ───────────────────────────────────────────
 
 /** A row and the host it was read from. */

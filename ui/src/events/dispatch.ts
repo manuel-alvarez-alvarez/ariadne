@@ -37,9 +37,11 @@ import {
   cacheExplanation,
   cachePlanDocument,
   type DomainEvent,
+  dropTask,
   type GoalDto,
   type Host,
   type HostDto,
+  hasEnded,
   heldRow,
   hostBaseUrl,
   LOCAL_HOST,
@@ -157,6 +159,10 @@ export function dispatchDomainEvent(
       }
       // A failed task is a machine-resource recovery item's own evidence.
       void queryClient.invalidateQueries({ queryKey: qk.attention.lists(host) })
+      break
+    }
+    case "task_deleted": {
+      dropTask(queryClient, host, event.data.id)
       break
     }
     case "task_branch_updated": {
@@ -474,7 +480,7 @@ interface TaskListKeyFilters {
  * the cache counts as live.
  */
 function isLive(queryClient: QueryClient, host: Host, task: TaskDto): boolean {
-  if (!task.goal_id) return task.status !== "finished" && task.status !== "cancelled"
+  if (!task.goal_id) return !hasEnded(task.status)
   const goal = queryClient.getQueryData<GoalDto>(qk.goals.detail(host, task.goal_id))
   return goal?.status !== "completed" && goal?.status !== "cancelled"
 }

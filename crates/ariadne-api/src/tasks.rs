@@ -317,7 +317,7 @@ pub struct TaskListQuery {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub no_goal: bool,
     /// List the tasks of the goals that are planning or active, ended tasks
-    /// too, and the tasks with no goal that are neither finished nor cancelled.
+    /// too, and the tasks with no goal that are pending, ready or in progress.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub live: bool,
     /// Filter by goal id.

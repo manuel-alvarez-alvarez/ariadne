@@ -4962,6 +4962,29 @@
           "400": {},
           "409": {}
         }
+      },
+      "delete": {
+        "tags": [
+          "tasks"
+        ],
+        "summary": "Delete the copy of a task that its source deletes (hosts, \"Deletion of a\nfar task\").",
+        "operationId": "delete",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "403": {},
+          "404": {},
+          "409": {}
+        }
       }
     },
     "/v1/remote-tasks/{id}/authorize": {
@@ -7007,7 +7030,7 @@
           {
             "name": "live",
             "in": "query",
-            "description": "List the tasks of the goals that are planning or active, ended tasks\ntoo, and the tasks with no goal that are neither finished nor cancelled.",
+            "description": "List the tasks of the goals that are planning or active, ended tasks\ntoo, and the tasks with no goal that are pending, ready or in progress.",
             "required": false,
             "schema": {
               "type": "boolean"
@@ -7153,6 +7176,32 @@
             }
           },
           "404": {}
+        }
+      },
+      "delete": {
+        "tags": [
+          "tasks"
+        ],
+        "summary": "Delete a task that ended, with its sessions, events and usage. Only the\nuser deletes one. The branch and the worktree stay on disk\n(goal-and-task-lifecycle, \"Branch and worktree of a deleted task\").",
+        "operationId": "delete",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "task id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "403": {},
+          "404": {},
+          "409": {
+            "description": "the task has not ended, a task that can still run depends on it, or its host cannot delete it"
+          }
         }
       },
       "patch": {
@@ -10812,6 +10861,26 @@
                 "type": "string",
                 "enum": [
                   "task_updated"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "A task that ended was deleted, its sessions with it.",
+            "required": [
+              "data",
+              "event"
+            ],
+            "properties": {
+              "data": {
+                "$ref": "#/components/schemas/DeletedDto",
+                "description": "A task that ended was deleted, its sessions with it."
+              },
+              "event": {
+                "type": "string",
+                "enum": [
+                  "task_deleted"
                 ]
               }
             }

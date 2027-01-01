@@ -467,3 +467,37 @@ async fn a_pending_move_says_it_finishes_by_itself_and_exits_with_the_conflict_c
         "{stderr}"
     );
 }
+
+/// `task rm` deletes a task that ended, and names the cancel for one that has
+/// not (command-line-interface, "Task rm").
+#[tokio::test]
+async fn task_rm_deletes_an_ended_task_and_refuses_another() {
+    for (status, deleted) in [("failed", 1), ("in_progress", 0)] {
+        let mut shown = task(MOVED, "Broken", "local", false);
+        shown["status"] = json!(status);
+        let calls = Arc::new(Mutex::new(0));
+        let seen = calls.clone();
+        let app = Router::new().route(
+            "/v1/tasks/{id}",
+            get(move || async move { Json(shown) }).delete(move || async move {
+                *seen.lock().unwrap() += 1;
+                StatusCode::NO_CONTENT
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = format!("http://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+        let (code, stdout, stderr) =
+            ariadne(&endpoint, "local", &["task", "rm", MOVED, "--yes"]).await;
+        server.abort();
+        assert_eq!(*calls.lock().unwrap(), deleted, "{status}: {stderr}");
+        if deleted == 1 {
+            assert_eq!(code, Some(0), "{stderr}");
+            assert!(stdout.contains(&MOVED.to_lowercase()), "{stdout}");
+        } else {
+            assert_ne!(code, Some(0));
+            assert!(stderr.contains("ariadne task cancel"), "{stderr}");
+        }
+    }
+}
