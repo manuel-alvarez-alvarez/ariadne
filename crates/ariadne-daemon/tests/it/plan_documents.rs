@@ -530,8 +530,7 @@ async fn a_column_with_no_agent_is_a_problem_of_the_task() {
     );
 }
 
-/// One thing that is wrong hides no other: a task with no repository that the
-/// goal has, a dependency on no task, and an effort, a skill and a model that
+/// One thing that is wrong hides no other: a task with a repository line, a dependency on no task, and an effort, a skill and a model that
 /// nothing knows are found in one save.
 #[tokio::test]
 async fn one_save_finds_every_problem() {
@@ -547,40 +546,6 @@ async fn one_save_finds_every_problem() {
     let document = saved(&h, save(&goal.id, 0, &text)).await;
     let lines: Vec<usize> = document.problems.iter().map(|p| p.line).collect();
     assert_eq!(lines, [7, 8, 19, 20, 22], "{:?}", document.problems);
-}
-
-/// The plan can give the goal's repository by path, id, folder or forge name.
-#[tokio::test]
-async fn a_task_names_a_repository_of_the_goal() {
-    let (_dir, h) = planner().await;
-    let one = forge_repository(&h, "one/widgets", "acme/widgets").await;
-    let outside = forge_repository(&h, "outside", "acme/outside").await;
-    let goal: GoalDto = h
-        .json(
-            post_json(
-                "/v1/goals",
-                json!({"title": "Ship it", "repository_id": one.id,
-                    "model": "stub:one"}),
-            ),
-            StatusCode::CREATED,
-        )
-        .await;
-
-    let mut base = 0;
-    let mut lines_of = async |text: &str| {
-        let document = saved(&h, save(&goal.id, base, text)).await;
-        base = document.revision;
-        let lines: Vec<usize> = document.problems.iter().map(|p| p.line).collect();
-        lines
-    };
-    let named = |name: &str| plan("Host: local", &format!("Host: local\nRepository: {name}"));
-    for name in [&one.id, &one.path, "widgets", "acme/widgets"] {
-        assert!(lines_of(&named(name)).await.is_empty(), "{name}");
-    }
-    for name in ["outside", &outside.id, "nowhere"] {
-        assert_eq!(lines_of(&named(name)).await, [8], "{name}");
-    }
-    assert!(lines_of(PLAN).await.is_empty());
 }
 
 /// A pair of daemons with the repository of a goal on both.

@@ -32,7 +32,6 @@ The plan document has this form. Keep the order of the headings:
 ## Decisions
 
 ## Task <key>: <title>
-Repository: <name>
 Host: <name>
 Depends on: <key>, <key>
 
@@ -50,5 +49,4 @@ Brief: <text>
 - Write one task section for each task. Staff one agent on every column that takes one.
 - Write a key in lowercase, with hyphens and 32 characters at most.
 - Omit each field that has no value. Only `Model:` is required.
-- Name the repository where the goal has more than one.
 - Put `Brief:` last. It can have many lines.

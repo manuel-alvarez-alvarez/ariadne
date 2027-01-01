@@ -138,6 +138,9 @@ the reason. The button is off while you have unsaved edits or the revision has
 problems. After the approval, the tab keeps the approved revision as a record that
 nobody can edit.
 
+Each task of a plan works in the repository of the goal. The document names no
+repository, and a `Repository:` line is a problem.
+
 This is a document with one task:
 
 ```markdown

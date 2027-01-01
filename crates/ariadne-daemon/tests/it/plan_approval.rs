@@ -13,7 +13,9 @@ use ariadne_api::goals::GoalDto;
 use ariadne_api::plan_documents::{PlanApprovalDto, PlanDocumentDto};
 use ariadne_api::stream::DomainEvent;
 use ariadne_api::tasks::TaskDto;
+use ariadne_core::plan_document::PlanDocumentAuthor;
 use ariadne_core::{GoalStatus, SessionStatus, TaskStatus};
+use ariadne_store::NewPlanRevision;
 
 use crate::common::{
     Harness, TIMEOUT, delete, eventually, eventually_some, harness, next_event, post_json,
@@ -224,6 +226,46 @@ async fn a_task_is_what_a_task_creation_makes_of_it() {
     let created = task(&h, &created.id).await;
     assert_eq!(stated(&planned), stated(&created));
     assert_eq!(planned.repo_id, repo.id);
+}
+
+/// A task of a plan names no repository: it takes the one of its goal.
+#[tokio::test]
+async fn each_task_of_a_plan_works_in_the_repository_of_the_goal() {
+    let (_dir, h) = planner().await;
+    let goal = h.planning_goal().await;
+    saved(&h, save(&goal.id, 0, THREE)).await;
+
+    let approval = approved(&h, &goal.id, 1).await;
+
+    for created in &approval.tasks {
+        assert_eq!(task(&h, &created.id).await.repo_id, goal.repository_id);
+    }
+    assert_eq!(approval.tasks.len(), 3);
+}
+
+/// A revision from before a goal had one repository was saved with no
+/// problem: the approval checks it again and refuses its line.
+#[tokio::test]
+async fn an_old_revision_with_a_repository_line_is_refused_at_the_approval() {
+    let (_dir, h) = planner().await;
+    let goal = h.planning_goal().await;
+    h.store
+        .save_plan_document(NewPlanRevision {
+            goal_id: goal.id.clone(),
+            base_revision: 0,
+            author: PlanDocumentAuthor::User,
+            text: plan("Host: local", "Repository: repo\nHost: local"),
+            problems: Vec::new(),
+        })
+        .await
+        .unwrap();
+
+    let why = refused(&h, &goal.id, 1).await;
+
+    assert!(
+        why.ends_with("line 7: a goal has one repository; remove this `Repository:` line"),
+        "{why}"
+    );
 }
 
 /// The call is the user's: no agent of the goal or of another one approves.

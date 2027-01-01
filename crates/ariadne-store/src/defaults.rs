@@ -628,7 +628,7 @@ const EXPLAINER_BRIEFING: &str = r#"# Explain this change: {title}
 Explain this change. Then end your turn."#;
 
 /// Initial briefing of an orchestrator session: the goal, its workflow with
-/// every column, and the repositories it works in.
+/// every column, and the repository it works in.
 ///
 /// No numbers. How many tasks a goal takes is what the conversation with the
 /// user settles (planning-a-goal), and a cap written down before that
@@ -645,7 +645,7 @@ const ORCHESTRATOR_BRIEFING: &str = r#"# Goal: {goal_title}
 Workflow: {workflow}
 {columns}
 
-## Repositories
+## Repository
 {repositories}
 
 In planning, you run in plan mode if your agent has one. The Ariadne tools are permitted in plan mode. The user's approval of the plan ends plan mode. Do not call `ExitPlanMode`."#;
@@ -1667,7 +1667,6 @@ pub(crate) mod tests {
                  ### Interfaces\n### Out of scope\n### Agents\n#### develop\nModel: a:m\n\n\
                  ## Task top: Second",
             )
-            .replace("Repository: <name>", "Repository: widgets")
             .replace("Host: <name>", "Host: local")
             .replace("<key>, <key>", "base")
             .replace(
@@ -1684,13 +1683,21 @@ pub(crate) mod tests {
         assert_eq!(problems, [], "{filled}");
         let task = &document.tasks[1];
         assert_eq!(task.depends_on, ["base"]);
-        assert_eq!(task.repository.as_ref().unwrap().value, "widgets");
         assert_eq!(task.host.as_ref().unwrap().value, "local");
         let agent = &task.agents[0];
         assert_eq!(agent.model.as_ref().unwrap().value, "a:m");
         assert_eq!(agent.effort.as_ref().unwrap().value, "high");
         assert_eq!(agent.skills.as_ref().unwrap().value, ["coding", "review"]);
         assert_eq!(agent.brief.as_deref(), Some("Read the spec."));
+    }
+
+    /// A goal has one repository: the form of the plan document has no line
+    /// for it, and no rule asks the orchestrator to name it.
+    #[test]
+    fn the_plan_form_has_no_repository_line() {
+        let supplement = skill_supplement(ORCHESTRATION_SKILL, Seat::Orchestrator).unwrap();
+        assert!(!supplement.contains("Repository:"), "{supplement}");
+        assert!(!supplement.contains("Name the repository"), "{supplement}");
     }
 
     /// The orchestrator's own texts name no forge: which way a task lands is

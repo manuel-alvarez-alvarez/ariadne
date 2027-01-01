@@ -15,9 +15,9 @@ Use `research` when the user asks a question and wants no plan.
 
 ## Steps
 
-1. Read the goal and its stages. Explore each repository it names.
+1. Read the goal and its stages. Explore the repository of the goal.
 
-   Done when you can name each repository the goal touches.
+   Done when you can name each part of the repository that the goal touches.
 2. Ask the user every open point, one question at a time. Ask only where
    the answer changes what gets built. Ask each question with the question
    tool, not in turn text. Ask one question in each call of the tool.

@@ -8,7 +8,6 @@
 //! becomes a problem on the line that causes it, and the revision keeps them.
 
 use std::collections::{HashMap, HashSet};
-use std::path::Path as FilePath;
 use std::sync::Arc;
 
 use axum::extract::{Path, Query, State};
@@ -450,12 +449,9 @@ async fn prepared(
     document: &PlanDocument,
     author: PlanDocumentAuthor,
 ) -> ApiResult<Vec<PlannedTask>> {
-    let repository = state.store.get_repository(&goal.repository_id).await?;
     let mut plan = Vec::with_capacity(document.tasks.len());
     for task in &document.tasks {
-        check_repository(&repository, task)
-            .map_err(|problem| ApiError::conflict(problem.message))?;
-        let request = creation(task, repository.id.clone());
+        let request = creation(task, goal.repository_id.clone());
         let manual = author == PlanDocumentAuthor::User;
         let work = prepare(state, goal, request, manual)
             .await
@@ -667,9 +663,6 @@ impl Check<'_> {
     }
 
     async fn task(&mut self, task: &PlanTask) -> ApiResult<()> {
-        if let Err(problem) = check_repository(&self.repository, task) {
-            self.problems.push(problem);
-        }
         self.columns(task);
         if let Some(host) = &task.host
             && host.value != LOCAL_HOST
@@ -871,32 +864,4 @@ async fn far(state: &AppState, name: &str, repository: &Repository) -> ApiResult
         host,
         skills: skills.into_iter().map(|skill| skill.name).collect(),
     })
-}
-
-/// If the task names a repository, check its id, path, folder or forge name.
-fn check_repository(repository: &Repository, task: &PlanTask) -> Result<(), PlanProblem> {
-    let Some(named) = &task.repository else {
-        return Ok(());
-    };
-    let name = named.value.as_str();
-    if repository.id == name || repository.path == name || goes_by(repository, name) {
-        return Ok(());
-    }
-    Err(PlanProblem::new(
-        named.line,
-        format!(
-            "repository {name} does not belong to the goal; it has {}",
-            repository.path
-        ),
-    ))
-}
-
-/// Whether `name` is the folder of `repository` or its name on the forge.
-fn goes_by(repository: &Repository, name: &str) -> bool {
-    FilePath::new(&repository.path)
-        .file_name()
-        .is_some_and(|folder| folder == name)
-        || repository.forge.as_ref().is_some_and(|forge| {
-            forge.name == name || format!("{}/{}", forge.owner, forge.name) == name
-        })
 }

@@ -584,12 +584,7 @@ impl Launcher {
     ) -> Result<String> {
         let template = prompts::template_for(PromptKind::OrchestratorBriefing);
         let steps = self.store.goal_steps(&goal.id).await?;
-        Ok(prompts::orchestrator_briefing(
-            template,
-            goal,
-            std::slice::from_ref(repo),
-            &steps,
-        ))
+        Ok(prompts::orchestrator_briefing(template, goal, repo, &steps))
     }
 
     /// Spawn the orchestrator in the goal's repository checkout.
