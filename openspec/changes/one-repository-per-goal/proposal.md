@@ -19,8 +19,9 @@ rule.
   of a plan works in the repository of the goal.
 - The orchestrator, the default workflow, the permission mode and the `repo`
   label of a goal come from its one repository.
-- A repeated create of a linked goal adds no repository. A linked goal accepts a
-  linked task in each repository that its daemon has registered.
+- A repeated create of a linked goal adds no repository. An `active`
+  linked goal accepts a linked task in each repository that its daemon has
+  registered.
 - The upgrade keeps the first repository of each goal, by path and then base
   branch. A task that is already in another repository runs to its end there.
 - The New dialog and the goal panel of the desktop app show one repository.

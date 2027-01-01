@@ -25,8 +25,8 @@ the host of the repository of the task.
 - **THEN** the host gets a linked goal with these fields
 
 #### Scenario: A later far task in another repository
-- **GIVEN** a linked goal on the host in the repository `widgets`, and an unsent
-  legacy far task from before the upgrade in `gadgets`
+- **GIVEN** an `active` linked goal on the host in the repository `widgets`, and
+  an unsent legacy far task from before the upgrade in `gadgets`
 - **WHEN** the daemon sends that task
 - **THEN** the host has the task in `gadgets`, in the same linked goal
 
@@ -35,5 +35,5 @@ the host of the repository of the task.
 ### Requirement: Later repository of a linked goal
 **Reason**: A linked goal has exactly one repository, so no other one joins it.
 
-**Migration**: A send names the repository of its own task, and the linked goal
-accepts it (`goal-and-task-lifecycle`, "Repository of a linked task").
+**Migration**: A send names the repository of its own task, and an `active`
+linked goal accepts it (`goal-and-task-lifecycle`, "Repository of a linked task").

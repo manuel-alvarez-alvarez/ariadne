@@ -4,12 +4,20 @@
 
 ### Requirement: Repository of a goal request
 `CreateGoalRequest` SHALL take the repository of the goal as `repository_id`, a
-required string with the id of a registered repository.
+required string with the id of a registered repository. A repeated create of a
+linked goal answers the goal that exists, which keeps its own repository
+(`goal-and-task-lifecycle`, "Repeated create of a linked goal").
 
 #### Scenario: A registered repository
-- **WHEN** a client sends `POST /v1/goals` with the `repository_id` of a
+- **WHEN** `POST /v1/goals` makes a new goal with the `repository_id` of a
   registered repository
-- **THEN** the goal has that repository
+- **THEN** the new goal has that repository
+
+#### Scenario: A repeated linked create
+- **GIVEN** an `active` linked goal in the repository `widgets`
+- **WHEN** a client repeats its create with the `repository_id` of the registered
+  repository `gadgets`
+- **THEN** the answer is `200` with that goal, and its `repository` is `widgets`
 
 #### Scenario: An unknown repository
 - **WHEN** a client sends `POST /v1/goals` with a `repository_id` that no

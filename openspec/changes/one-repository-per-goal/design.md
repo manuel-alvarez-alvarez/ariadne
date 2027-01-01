@@ -78,12 +78,15 @@ goal:
 
 1. A `pending` or `ready` task starts. Its worktree and its branch come from its
    own repository.
-2. Its columns, its diff, its request, its landing and its `repo` label use its
-   own repository.
+2. Its columns, its diff and its `repo` label use its own repository, and so does
+   the request or the landing where its workflow has one. The gates of its
+   workflow do not change.
 3. A retry, an edit and a move check the repository of the task alone. So no
    check against the repository of the goal goes into them.
-4. A task that depends on it waits for `finished`, because the two repositories
-   differ. The stacked start already compares the `repo_id` of the two tasks.
+4. A dependency waits for `finished` where the repositories of its two tasks
+   differ. Where both tasks are in the same other repository, the usual rule of
+   the stacked start applies. The scheduler already compares the `repo_id` of the
+   two tasks, and not the repository of the goal.
 5. The delete of its repository is refused while the task is there, because the
    delete check also counts tasks.
 
@@ -102,8 +105,10 @@ the approval of a plan, which make new tasks only.
   the repository of that task, as the host names it. The host answers the
   `active` linked goal where there is one, in whatever repository. The task
   create then names its own `repo_id` with `origin_task_id`, and the linked goal
-  accepts it. So the check against the repository of the goal does not apply to a
-  create with an `origin_task_id`.
+  accepts it. So a create with an `origin_task_id` skips the check against the
+  repository of the goal, and that check alone. An ended linked goal still
+  refuses a new task with `409`, and a repeated create still answers the task that
+  the host holds.
 - **A move to another host:** the source checks that the new host has the
   repository of the task, as it does now.
 
