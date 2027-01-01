@@ -76,6 +76,8 @@ A host is eligible only when all of these are true:
 - It lists every model of the task, and each model is on there.
 - Its daemon can take a task from this daemon. An old daemon cannot, so
   upgrade it.
+- For a task with a [named base](#a-named-base-on-another-host), it supports
+  named bases.
 
 The daemon ranks the eligible hosts in this order:
 
@@ -136,7 +138,8 @@ off this daemon loses its local sessions and posts.
 
 On the new host, the task waits for its dependencies again and then starts on
 the column it was in. Its branch starts from the copy on the forge if the
-branch was pushed, otherwise from the base branch. `ariadne task ls` and the
+branch was pushed, otherwise from the base branch of the task. A task keeps its
+named base through each move. `ariadne task ls` and the
 app show the new host at once.
 
 The move hands the task off in this order, so two copies never run:
@@ -167,6 +170,33 @@ cancel is for, so the daemon cancels that copy only after you upgrade the host.
 
 Delete a far task on the machine that made it. Its copy on the host goes too, so
 the host must answer. If you removed the host, only the record here goes.
+
+## A named base on another host
+
+A goal or a task with no goal can [name its base branch](how-it-works.md#name-a-base-branch).
+This machine sends that name to the host with the task. The host starts the task
+branch at the named base of its remote, also when its own repository is on
+another base.
+
+The host makes and pushes no base branch. The remote must hold the base before
+the task starts there. If the forge integration was off at the create, push the
+branch yourself. Else the start fails on the host and names the branch.
+
+An older Ariadne on a host cannot take a task with a named base. Upgrade it:
+
+```sh
+ariadne host update <host>
+```
+
+Until then:
+
+- The daemon places such a task on another host or on `local`. Its reason for
+  the old host names `named-base-v1`.
+- A create or a move that names the old host answers `409` and asks for the
+  upgrade.
+- The check of a plan document reports the old host as a problem.
+
+Work with no named base still goes to an older host.
 
 ## The agents of a host
 

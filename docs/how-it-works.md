@@ -51,6 +51,78 @@ Every task the orchestrator writes is one ticket, in four sections.
 outcomes. `## Interfaces` names any contract with another task.
 `## Out of scope` draws the task's boundaries.
 
+## Name a base branch
+
+Work starts from the base branch of its repository and lands on it. To use
+another branch, such as a feature or release branch, name it when you create the
+work. You do not register the checkout a second time. This is a named base.
+
+```sh
+ariadne goal create --title "Add search" --repo ~/projects/api \
+    --model claude-acp:<model-id> --base feature/search
+ariadne task create -d "Backport the fix" --repo ~/projects/api \
+    --agent :coding=codex-acp:<model-id> --base release/2.1
+```
+
+In Ariadne Desktop, fill in **Base branch** in the New dialog, on Goal or on
+Task. Leave it empty to use the base branch of the repository.
+
+- A goal and a task with no goal can have a named base. Each task of a goal uses
+  the base of its goal, and takes none of its own.
+- You cannot change a named base after the create. An edit of the repository
+  does not move it. Work with no named base follows the edit.
+- Each task branch starts from the named base. Its diff, its gates, its landing
+  and its pull request use that branch too.
+
+### How the base is made
+
+The create checks the name as `git check-ref-format --branch` does. Then:
+
+| Where the branch is | What the create does |
+| --- | --- |
+| In your checkout | Takes it as it is. It moves nothing and pushes nothing. |
+| Only on the remote | Makes the local branch at the tip of the remote one. |
+| Nowhere | Makes the branch at the tip of the local base branch of the repository, and does not check it out. |
+
+The remote is the forge remote of the repository, `origin` by default. The
+daemon pushes only a branch that it made from the base branch of the repository.
+It pushes it only where the
+[forge integration](forge.md) is on, and never with force. The push runs your
+Git hooks. The new branch also holds each commit of your local base that the
+remote lacks.
+
+The create is refused, and makes no goal, task or branch, when:
+
+- the name is not a branch name, such as `main~1` or `HEAD`;
+- the remote does not answer, and your checkout lacks the branch;
+- Git cannot make the branch, for example `feature/search` beside a branch
+  `feature`, or in a repository with no commits;
+- the push of the new branch is refused.
+
+The message names the branch and the cause. If you delete a named base while
+its work is under way, the next start of a task fails and names the branch. Make
+the branch again, and retry the task.
+
+### The first landing on it
+
+A base that you made with the integration off, or never pushed, is not on the
+remote. In `develop-review-merge`, the first landing then makes the branch on
+the remote with its push. A checkout with no remote lands on the local branch.
+
+If you turn the integration on after such a create, push the base yourself.
+Else the forge refuses a pull request onto it.
+
+GitHub closes an issue only when a merge reaches the default branch. So the
+`Closes` line of a request onto another base does not close its issue. Close the
+issue yourself.
+
+The rules are in
+[`goal-and-task-lifecycle`](../openspec/specs/goal-and-task-lifecycle/spec.md)
+and
+[`repositories-branches-and-worktrees`](../openspec/specs/repositories-branches-and-worktrees/spec.md).
+For work on another host, see
+[A named base on another host](hosts.md#a-named-base-on-another-host).
+
 ## Skills
 
 A skill is one document that says how to do one kind of work, such as

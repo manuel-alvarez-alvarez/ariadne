@@ -47,7 +47,8 @@ id, title, skills, capability band, and description.
 
 #### Scenario: The repository
 - **WHEN** the orchestrator is briefed
-- **THEN** the briefing names the repository of the goal with its base branch
+- **THEN** the briefing names the repository of the goal with the base of the goal
+  (`prompts-and-simplified-technical-english`, "Base in a briefing")
 
 #### Scenario: Every repository
 - **GIVEN** a goal that had several repositories before the upgrade
