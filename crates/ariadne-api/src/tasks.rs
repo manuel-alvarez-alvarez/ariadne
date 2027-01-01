@@ -601,6 +601,9 @@ pub struct TaskExecutionContext {
 #[serde(deny_unknown_fields)]
 pub struct CreateRemoteTaskRequest {
     pub repo_id: String,
+    /// The named base to fetch on the worker. None uses its repository base.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_branch: Option<String>,
     pub title: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title_source: Option<String>,
@@ -741,6 +744,9 @@ pub const SOURCE_DEPENDENCY_CONTROLS: &str = "source-dependency-controls-v1";
 /// A worker takes a moved task, `CreateRemoteTaskRequest.moved`, and revokes
 /// a copy with `POST /v1/remote-tasks/{id}/revoke` (hosts).
 pub const TASK_MOVES: &str = "task-moves-v1";
+
+/// A worker takes and fetches the named base of a remote draft or linked goal.
+pub const NAMED_BASE: &str = "named-base-v1";
 
 /// The worker accepts title provenance for standalone tasks.
 pub const TASK_TITLES: &str = "task-titles-v1";

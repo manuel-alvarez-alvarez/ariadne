@@ -33,7 +33,7 @@ use super::AppState;
 use super::caller::{call_ctx, ensure_task_scope};
 use super::convert::task_dto_of;
 use super::error::{ApiError, ApiResult, Json};
-use super::placement::{Needs, check_named_base, place_task};
+use super::placement::{Needs, place_task};
 use super::tasks::{check_host, far_client, far_error, resolve_agents};
 use crate::far::{CopyRevoke, revoke_copy, takes_moves};
 
@@ -90,6 +90,10 @@ async fn run(
     };
     check_movable(&state, &task, &dto, reference.as_ref(), goal.as_ref()).await?;
     let assignments = assignments(&dto, reference.as_ref())?;
+    let base_branch = task
+        .base_branch
+        .as_deref()
+        .or_else(|| goal.as_ref().and_then(|goal| goal.base_branch.as_deref()));
     let repo = state.store.get_repository(&task.repo_id).await?;
     let models: Vec<String> = assignments.iter().map(|a| a.model.clone()).collect();
     let needs = Needs {
@@ -97,10 +101,7 @@ async fn run(
         models: &models,
         goal_less: goal.is_none(),
         title_source: dto.title_source.as_deref(),
-        named_base: match &goal {
-            Some(goal) => goal.base_branch.as_deref(),
-            None => task.base_branch.as_deref(),
-        },
+        named_base: base_branch,
     };
     // A task with no host yet is on none, so any host can take it.
     let from = (!dto.host_pending).then_some(dto.host.as_str());
@@ -113,7 +114,6 @@ async fn run(
         Some(LOCAL_HOST) => LOCAL_HOST.to_string(),
         Some(host) => {
             check_host(&state, host, &repo, &models, ctx.actor != Actor::User).await?;
-            check_named_base(host, needs.named_base)?;
             host.to_string()
         }
         None => {
@@ -142,7 +142,15 @@ async fn run(
             task
         }
         None => {
-            let request = remote_request(&state, &dto, goal.as_ref(), assignments, &start).await?;
+            let request = remote_request(
+                &state,
+                &dto,
+                goal.as_ref(),
+                base_branch,
+                assignments,
+                &start,
+            )
+            .await?;
             send_local(&state, &task, &to, &repo, request, &start).await?
         }
         Some(reference) => {
@@ -160,8 +168,15 @@ async fn run(
                 };
                 (target, None)
             } else {
-                let request =
-                    remote_request(&state, &dto, goal.as_ref(), assignments, &start).await?;
+                let request = remote_request(
+                    &state,
+                    &dto,
+                    goal.as_ref(),
+                    base_branch,
+                    assignments,
+                    &start,
+                )
+                .await?;
                 let draft = send(
                     &state,
                     &id,
@@ -251,8 +266,9 @@ async fn send_local(
     request: CreateRemoteTaskRequest,
     start: &Start,
 ) -> ApiResult<Task> {
+    let base_branch = request.base_branch.clone();
     let draft = send(state, &task.id, to, repo, request, None, start).await?;
-    let reference = new_reference(task, &draft, start);
+    let reference = new_reference(task, &draft, start, base_branch);
     match state
         .store
         .move_local_task_to_source(&task.id, &MoveSnapshot::of(task), reference)
@@ -287,7 +303,11 @@ pub(super) async fn send_unplaced(state: &AppState, task: &Task, to: &str) -> Ap
         branch: task.branch.clone(),
     };
     let agents = assignments(&dto, None)?;
-    let request = remote_request(state, &dto, goal.as_ref(), agents, &start).await?;
+    let base_branch = task
+        .base_branch
+        .as_deref()
+        .or_else(|| goal.as_ref().and_then(|goal| goal.base_branch.as_deref()));
+    let request = remote_request(state, &dto, goal.as_ref(), base_branch, agents, &start).await?;
     send_local(state, task, to, &repo, request, &start).await?;
     Ok(())
 }
@@ -499,6 +519,7 @@ async fn remote_request(
     state: &AppState,
     dto: &TaskDto,
     goal: Option<&Goal>,
+    base_branch: Option<&str>,
     agents: Vec<AgentAssignment>,
     start: &Start,
 ) -> ApiResult<CreateRemoteTaskRequest> {
@@ -522,6 +543,7 @@ async fn remote_request(
     Ok(CreateRemoteTaskRequest {
         // The host's id of the repository replaces this in `send`.
         repo_id: dto.repo_id.clone(),
+        base_branch: base_branch.map(str::to_owned),
         title: dto.title.clone(),
         title_source: dto.title_source.clone(),
         title_session_id: dto.title_session_id.clone(),
@@ -567,6 +589,7 @@ async fn send(
     start: &Start,
 ) -> ApiResult<Draft> {
     let (client, protocol) = target(state, host, request.source_goal.is_none(), current).await?;
+    super::source_tasks::check_named_base_support(host, &protocol, request.base_branch.is_some())?;
     super::source_tasks::check_title_support(host, &protocol, request.title_source.as_deref())?;
     let local = state
         .store
@@ -1007,12 +1030,18 @@ fn old_copy(reference: &SourceTaskReference) -> RevokedTaskCopy {
 }
 
 /// The source reference of local task `task`, moved to the worker of `draft`.
-fn new_reference(task: &Task, draft: &Draft, start: &Start) -> SourceTaskReference {
+fn new_reference(
+    task: &Task,
+    draft: &Draft,
+    start: &Start,
+    base_branch: Option<String>,
+) -> SourceTaskReference {
     let ts = chrono::Utc::now().to_rfc3339();
     SourceTaskReference {
         id: task.id.clone(),
         goal_id: task.goal_id.clone().unwrap_or_default(),
         repo_id: task.repo_id.clone(),
+        base_branch,
         host: draft.copy.host.clone(),
         worker_id: draft.copy.worker_id.clone(),
         request: None,

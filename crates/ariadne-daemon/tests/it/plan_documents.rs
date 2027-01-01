@@ -666,11 +666,11 @@ async fn a_task_with_no_host_needs_one_host_for_all_its_models() {
     assert_eq!(problems(&document), [(6, refusal.error.message.as_str())]);
 }
 
-/// The tasks of a goal with a named base stay on `local`: a `Host:` line that
-/// names another host is a problem, and so is a model that only it has.
+/// A named base requires worker support for explicit and automatic placement.
 #[tokio::test]
-async fn a_task_on_a_far_host_in_a_goal_with_a_named_base_is_a_problem() {
+async fn a_named_base_on_an_older_host_is_a_problem_for_either_placement() {
     let p = pair().await;
+    crate::far_tasks::without_named_base_support(&p).await;
     let repo = forge_repository(&p.local, "mine", "acme/widgets").await;
     forge_repository(&p.far, "theirs", "acme/widgets").await;
     let create = json!({"title": "Ship it", "repository_id": repo.id,
@@ -689,8 +689,25 @@ async fn a_task_on_a_far_host_in_a_goal_with_a_named_base_is_a_problem() {
         let found: Vec<usize> = document.problems.iter().map(|p| p.line).collect();
         assert_eq!(found, lines, "{:?}", document.problems);
         for problem in &document.problems {
-            let why = "host far does not support a named base branch";
+            let why = "upgrade Ariadne on host far: named-base-v1 is required";
             assert!(problem.message.contains(why), "{}", problem.message);
         }
     }
+}
+
+#[tokio::test]
+async fn a_host_without_named_base_support_is_a_problem() {
+    let p = pair().await;
+    let repo = forge_repository(&p.local, "mine", "acme/widgets").await;
+    forge_repository(&p.far, "theirs", "acme/widgets").await;
+    crate::far_tasks::without_named_base_support(&p).await;
+    let goal = crate::far_tasks::named_goal(&p.local, &repo).await;
+    let text = PLAN
+        .replace("Host: local", "Host: far")
+        .replace("stub:one", &p.model);
+    let checked = saved(&p.local, save(&goal.id, 0, &text)).await;
+    assert_eq!(
+        problems(&checked),
+        [(7, "upgrade Ariadne on host far: named-base-v1 is required")]
+    );
 }

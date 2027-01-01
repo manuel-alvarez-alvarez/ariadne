@@ -10274,6 +10274,13 @@
               "$ref": "#/components/schemas/AgentAssignment"
             }
           },
+          "base_branch": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The named base to fetch on the worker. None uses its repository base."
+          },
           "description": {
             "type": "string"
           },

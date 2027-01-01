@@ -424,6 +424,7 @@ async fn work(
             epoch,
             link: ready.clone(),
             worker_id: None,
+            named_base: false,
         };
         let agreed = follower.agree().await;
         let lost = loop {
@@ -514,6 +515,7 @@ struct Follower<'a> {
     /// for each `ready` (daemon-link, "One read of the protocol for each
     /// ready").
     worker_id: Option<String>,
+    named_base: bool,
 }
 
 /// What a follower found the host to speak.
@@ -551,6 +553,17 @@ impl Follower<'_> {
         self.current().then_some(answer)
     }
 
+    fn check_named_base(&self, named_base: bool) -> Result<(), Unsent> {
+        if named_base && !self.named_base {
+            return Err(Unsent::Refused(format!(
+                "upgrade Ariadne on host {}: {} is required",
+                self.host,
+                ariadne_api::tasks::NAMED_BASE,
+            )));
+        }
+        Ok(())
+    }
+
     /// Read `GET /v1/remote-tasks/protocol` once for this `ready` (daemon-link,
     /// "Host without part A"). A host that answers `404`, or lists no
     /// `link-stream-v1`, speaks `hosts`.
@@ -565,16 +578,22 @@ impl Follower<'_> {
             .await;
         match protocol {
             None => Agreed::Left,
-            Some(Ok(protocol))
+            Some(Ok(protocol)) => {
+                self.named_base = protocol
+                    .capabilities
+                    .iter()
+                    .any(|c| c == ariadne_api::tasks::NAMED_BASE);
                 if protocol
                     .capabilities
                     .iter()
-                    .any(|c| c == ariadne_api::tasks::LINK_STREAM) =>
-            {
-                self.worker_id = Some(protocol.daemon_id);
-                Agreed::Link
+                    .any(|c| c == ariadne_api::tasks::LINK_STREAM)
+                {
+                    self.worker_id = Some(protocol.daemon_id);
+                    Agreed::Link
+                } else {
+                    Agreed::Old
+                }
             }
-            Some(Ok(_)) => Agreed::Old,
             Some(Err(ClientError::Api { status, .. })) if status == StatusCode::NOT_FOUND => {
                 Agreed::Old
             }
@@ -1054,6 +1073,7 @@ impl Follower<'_> {
         if let Some(far) = made {
             return self.remember(task, &far).await;
         }
+        self.check_named_base(goal.base_branch.is_some())?;
         let paired = self
             .fenced(host_repositories(local, &self.client))
             .await
@@ -1081,7 +1101,7 @@ impl Follower<'_> {
             .map(|agent| agent.model.clone())
             .unwrap_or_else(|| goal.model.clone());
         let goal_request = CreateGoalRequest {
-            base_branch: None,
+            base_branch: goal.base_branch.clone(),
             linked: Some(LinkedGoalDto {
                 origin_goal_id: goal.id.clone(),
             }),
@@ -1375,6 +1395,15 @@ impl Follower<'_> {
                 ));
             }
             let mut far: TaskDto = if let Some(request) = &reference.request {
+                if reference.base_branch.is_some()
+                    && !protocol
+                        .capabilities
+                        .iter()
+                        .any(|c| c == ariadne_api::tasks::NAMED_BASE)
+                {
+                    // A replay still needs the capability that the first send checked.
+                    continue;
+                }
                 let request: serde_json::Value =
                     serde_json::from_str(request).map_err(|e| Unsent::Refused(e.to_string()))?;
                 self.fenced(

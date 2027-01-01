@@ -9,6 +9,7 @@ pub struct SourceTaskReference {
     pub id: String,
     pub goal_id: String,
     pub repo_id: String,
+    pub base_branch: Option<String>,
     pub host: String,
     pub worker_id: String,
     pub request: Option<String>,
@@ -117,10 +118,10 @@ impl Store {
         tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
         reference: &SourceTaskReference,
     ) -> Result<()> {
-        sqlx::query("INSERT INTO source_task_references (id, goal_id, repo_id, host, worker_id, request, cache, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
+        sqlx::query("INSERT INTO source_task_references (id, goal_id, repo_id, host, worker_id, request, cache, created_at, updated_at, base_branch) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
             .bind(&reference.id).bind(&reference.goal_id).bind(&reference.repo_id).bind(&reference.host)
             .bind(&reference.worker_id).bind(&reference.request).bind(&reference.cache)
-            .bind(&reference.created_at).bind(&reference.updated_at).execute(&mut **tx).await?;
+            .bind(&reference.created_at).bind(&reference.updated_at).bind(&reference.base_branch).execute(&mut **tx).await?;
         Ok(())
     }
 

@@ -870,8 +870,8 @@ async fn far(
     named_base: Option<&str>,
 ) -> ApiResult<Far> {
     let host = far_host(state, name, repository).await?;
-    placement::check_named_base(name, named_base)?;
-    source_tasks::worker_protocol(state, name, &host.client, false).await?;
+    let protocol = source_tasks::worker_protocol(state, name, &host.client, false).await?;
+    source_tasks::check_named_base_support(name, &protocol, named_base.is_some())?;
     let skills: Vec<NamedSkill> = host
         .client
         .get_json("/v1/skills")

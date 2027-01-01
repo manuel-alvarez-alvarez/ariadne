@@ -50,7 +50,7 @@ impl Store {
             "SELECT r.path FROM goals g JOIN repositories r ON r.id = g.repository_id
               WHERE g.base_branch = ?1 AND g.status NOT IN ('completed', 'cancelled')
              UNION
-             SELECT r.path FROM tasks t JOIN repositories r ON r.id = t.repo_id
+             SELECT r.path FROM task_index t JOIN repositories r ON r.id = t.repo_id
               WHERE t.base_branch = ?1 AND t.status NOT IN ('finished', 'cancelled')",
         )
         .bind(branch)

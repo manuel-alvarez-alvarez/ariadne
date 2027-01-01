@@ -1102,6 +1102,7 @@ impl Follower<'_> {
         let id = reference.id.as_str();
         // A reservation whose create was not answered: the send is due.
         if let Some(request) = &reference.request {
+            self.check_named_base(reference.base_branch.is_some())?;
             let request: serde_json::Value =
                 serde_json::from_str(request).map_err(|e| Unsent::Refused(e.to_string()))?;
             let far: TaskDto = self

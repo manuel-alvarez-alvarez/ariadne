@@ -13,9 +13,9 @@ use anyhow::{Context, Result, anyhow};
 use ariadne_core::models::agent_of;
 use ariadne_core::{GoalStatus, PromptKind, Seat, SessionStatus, TaskStatus};
 use ariadne_store::{
-    AgentPin, AgentSession, Explanation, MergeConflict, NewAgentEvent, NewExplanation, NewSession,
-    PrOperationOwner, PullRequest, Repository, SessionFilter, Store, Task, TaskAgent, TaskCleanup,
-    TaskFilter,
+    AgentPin, AgentSession, Explanation, Goal, MergeConflict, NewAgentEvent, NewExplanation,
+    NewSession, PrOperationOwner, PullRequest, Repository, SessionFilter, Store, StoreError, Task,
+    TaskAgent, TaskCleanup, TaskFilter,
 };
 
 use crate::acp::{AcpLaunch, AcpRuntime, Setup};
@@ -852,6 +852,16 @@ impl Launcher {
         Ok(prompts::task_briefing(&task, &repo, &base))
     }
 
+    /// Legacy linked goals and all worker drafts use the fetched base.
+    pub(crate) async fn uses_worker_base(
+        &self,
+        task: &Task,
+        goal: &Goal,
+    ) -> Result<bool, StoreError> {
+        Ok(goal.origin_goal_id.is_some()
+            || self.store.remote_task_context(&task.id).await?.is_some())
+    }
+
     /// The task's one worktree, checked out on its branch: created on the
     /// first column's first launch, and created again whenever it has been
     /// cleaned up under a task that is still going. Every column works in it
@@ -898,10 +908,17 @@ impl Launcher {
             let base = self.store.task_base_branch(task).await?;
             let repo_path = Path::new(&repo.path);
             std::fs::create_dir_all(worktree.parent().unwrap())?;
-            if goal.origin_goal_id.is_some() {
+            if self.uses_worker_base(task, &goal).await? {
                 let remote = repo.forge.as_ref().map_or("origin", |f| f.remote.as_str());
                 self.git
-                    .add_linked_worktree(repo_path, &worktree, &task.branch, &base, remote)
+                    .add_linked_worktree(
+                        repo_path,
+                        &worktree,
+                        &task.branch,
+                        &base,
+                        remote,
+                        goal.base_branch.is_some(),
+                    )
                     .await?;
             } else {
                 // A missing base would cut an orphan branch: right only on the

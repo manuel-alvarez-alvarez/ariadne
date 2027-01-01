@@ -387,7 +387,6 @@ pub(super) async fn prepare(
         Some(host) => {
             let repo = state.store.get_repository(&repo_id).await?;
             check_host(state, host, &repo, &models_of(&req.agents), !manual).await?;
-            placement::check_named_base(host, goal.base_branch.as_deref())?;
             Some(host.to_string())
         }
         None => None,
@@ -412,8 +411,16 @@ pub(super) async fn prepare(
                 .map(super::convert::step_dto)
                 .collect::<Result<Vec<_>, _>>()?,
         };
-        let draft =
-            super::source_tasks::draft(state, Some(goal), workflow, &repo_id, host, req).await?;
+        let draft = super::source_tasks::draft(
+            state,
+            Some(goal),
+            goal.base_branch.as_deref(),
+            workflow,
+            &repo_id,
+            host,
+            req,
+        )
+        .await?;
         return Ok(PreparedTask::Worker(Box::new(draft)));
     }
     Ok(PreparedTask::Here {
@@ -668,9 +675,12 @@ pub(super) async fn update(
                 Some(_) => None,
                 None => current.title_source.as_deref(),
             };
-            let base = state.store.task_goal(&current).await?.base_branch;
-            let (repo, base) = (&current.repo_id, base.as_deref());
-            Some(unplaced_agents(&state, repo, a, goal_less, titled, base, manual).await?)
+            let goal = state.store.task_goal(&current).await?;
+            let base = goal.base_branch.as_deref();
+            Some(
+                unplaced_agents(&state, &current.repo_id, a, goal_less, titled, base, manual)
+                    .await?,
+            )
         }
         Some(a) => Some(resolve_agents(&state, a, ctx.actor == Actor::User).await?),
         None => None,
@@ -1151,7 +1161,6 @@ async fn run_create_standalone(
         Some(host) => {
             let repo = state.store.get_repository(&req.repo_id).await?;
             check_host(&state, host, &repo, &models_of(&req.agents), false).await?;
-            placement::check_named_base(host, req.base_branch.as_deref())?;
             Some(host.to_string())
         }
     };
@@ -1177,8 +1186,28 @@ async fn run_create_standalone(
             host: Some(host.clone()),
             origin_task_id: None,
         };
-        return super::source_tasks::create(&state, None, workflow, &req.repo_id, host, request)
-            .await;
+        let draft = super::source_tasks::draft(
+            &state,
+            None,
+            req.base_branch.as_deref(),
+            workflow,
+            &req.repo_id,
+            host,
+            request,
+        )
+        .await?;
+        let named_base = if let Some(base) = &req.base_branch {
+            let repo = state.store.get_repository(&req.repo_id).await?;
+            super::repositories::valid_base(&state, &repo, base).await?;
+            Some(super::repositories::take_base(&state, &repo, base).await?)
+        } else {
+            None
+        };
+        let made = super::source_tasks::create_draft(&state, draft).await;
+        if let (Err(_), Some(named_base)) = (&made, named_base) {
+            state.launcher.git.drop_base(named_base).await;
+        }
+        return made;
     }
     let unplaced = req.host.is_none();
     let agents = match unplaced {

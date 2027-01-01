@@ -10,8 +10,8 @@ use ariadne_store::{Repository, StoreError};
 use futures_util::future::join_all;
 
 use super::AppState;
-use super::error::{ApiError, ApiResult};
-use super::source_tasks::{check_title_support, worker_protocol};
+use super::error::ApiError;
+use super::source_tasks::{check_named_base_support, check_title_support, worker_protocol};
 use super::tasks::{check_host, far_client};
 
 /// `refusals` as one text: each host with its reason. A reason that a host
@@ -44,19 +44,6 @@ pub struct Needs<'a> {
     pub title_source: Option<&'a str>,
     /// The base branch that the task or its goal names.
     pub named_base: Option<&'a str>,
-}
-
-/// Refuse far host `name` for work on `named_base`. The draft of a worker
-/// carries no named base yet: without this, the task would run on the base
-/// branch of the repository there.
-pub(super) fn check_named_base(name: &str, named_base: Option<&str>) -> ApiResult<()> {
-    match named_base {
-        None => Ok(()),
-        Some(base) => Err(ApiError::conflict(format!(
-            "host {name} does not support a named base branch, so it cannot run the task on \
-             {base}; name host local"
-        ))),
-    }
 }
 
 /// Whether some host can run a task with `needs`, now or once its hold lifts:
@@ -187,11 +174,11 @@ fn local_capable(catalog: &HashMap<String, bool>, models: &[String]) -> Result<(
 /// [`eligible`] for far host `name`, whatever its hold.
 async fn far_capable(state: &AppState, name: &str, needs: Needs<'_>) -> Result<(), String> {
     let far = async {
-        check_named_base(name, needs.named_base)?;
         check_host(state, name, needs.repo, needs.models, true).await?;
         let client = far_client(state, name)?;
         let protocol = worker_protocol(state, name, &client, needs.goal_less).await?;
         super::moves::check_takes_moves(name, &protocol)?;
+        check_named_base_support(name, &protocol, needs.named_base.is_some())?;
         check_title_support(name, &protocol, needs.title_source)
     };
     far.await

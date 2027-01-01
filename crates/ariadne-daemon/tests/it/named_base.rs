@@ -203,11 +203,11 @@ async fn a_base_that_is_no_branch_name_is_refused() {
     nothing_was_made(&h).await;
 }
 
-/// A host other than `local` takes no named base yet, and a create that names
-/// one says so and does not drop the base.
+/// A worker without the capability still accepts work with no named base.
 #[tokio::test]
-async fn a_named_base_on_another_host_is_refused() {
+async fn a_named_base_on_an_older_host_is_refused() {
     let p = pair().await;
+    crate::far_tasks::without_named_base_support(&p).await;
     let repo = forge_repository(&p.local, "source", "owner/solo").await;
     forge_repository(&p.far, "worker", "owner/solo").await;
     let mut body = json!({"title": "Alone", "repo_id": repo.id, "host": "far",
@@ -218,7 +218,7 @@ async fn a_named_base_on_another_host_is_refused() {
         .await;
     let message = refused.error.message;
     assert!(
-        message.contains("far") && message.contains("next"),
+        message.contains("far") && message.contains("named-base-v1"),
         "{message}"
     );
     nothing_was_made(&p.local).await;
@@ -234,6 +234,7 @@ async fn a_named_base_on_another_host_is_refused() {
 /// `p` with one repository on both hosts, and an active goal on its `next`.
 /// The models of the far host are on `local` too where `shared`.
 async fn on_next(p: &Pair, shared: bool) -> (RepositoryDto, GoalDto) {
+    far_tasks::without_named_base_support(p).await;
     if shared {
         p.local.state.agent_registry.seed_default_stub().await;
     }
@@ -273,8 +274,7 @@ fn creates_on_next(
 async fn refused_for_far(h: &Harness, request: Request<Body>) {
     let message = h.error(request, StatusCode::CONFLICT).await.error.message;
     assert!(
-        message.contains("host far does not support a named base branch")
-            && message.contains("next"),
+        message.contains("upgrade Ariadne on host far: named-base-v1 is required"),
         "{message}"
     );
 }
@@ -284,10 +284,10 @@ async fn the_far_host_has_no_task(p: &Pair) {
     assert!(tasks.is_empty());
 }
 
-/// A task has the base of its goal, so a create of it on another host is
+/// A task has the base of its goal, so a create of it on an older host is
 /// refused as one of a task without a goal.
 #[tokio::test]
-async fn a_goal_task_with_a_named_base_on_another_host_is_refused() {
+async fn a_goal_task_with_a_named_base_on_an_older_host_is_refused() {
     let p = pair().await;
     let (repo, goal) = on_next(&p, true).await;
     let [of_goal, _] = creates_on_next(&p, &repo, &goal, Some("far"));
@@ -304,7 +304,7 @@ async fn nothing_but_the_goal(h: &Harness) {
 /// A move that names the other host is refused, and so is one that names none
 /// where that host is the only other one. The task keeps its host and base.
 #[tokio::test]
-async fn a_move_of_a_named_base_to_another_host_is_refused() {
+async fn a_move_of_a_named_base_to_an_older_host_is_refused() {
     let p = pair().await;
     let (repo, goal) = on_next(&p, true).await;
     for create in creates_on_next(&p, &repo, &goal, Some(LOCAL_HOST)) {
@@ -322,7 +322,7 @@ async fn a_move_of_a_named_base_to_another_host_is_refused() {
     the_far_host_has_no_task(&p).await;
 }
 
-/// `far` is the first host by name, so it gets a task with no named base.
+/// The only worker lacks support, so work with a named base goes to `local`.
 #[tokio::test]
 async fn a_task_with_a_named_base_and_no_host_is_placed_on_local() {
     let p = pair_on(true).await;

@@ -4852,6 +4852,8 @@ export interface components {
         /** @description Repeatable creation of a blocked worker draft. Use PATCH /v1/tasks/{id} to edit it. */
         CreateRemoteTaskRequest: {
             agents: components["schemas"]["AgentAssignment"][];
+            /** @description The named base to fetch on the worker. None uses its repository base. */
+            base_branch?: string | null;
             description?: string;
             moved?: components["schemas"]["RemoteTaskMove"] | null;
             repo_id: string;

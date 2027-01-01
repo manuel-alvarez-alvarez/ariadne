@@ -27,6 +27,7 @@ pub(super) struct Draft {
 pub(super) async fn draft(
     state: &AppState,
     goal: Option<&Goal>,
+    base_branch: Option<&str>,
     workflow: TaskWorkflowContext,
     repo_id: &str,
     host: &str,
@@ -47,6 +48,7 @@ pub(super) async fn draft(
     let connection = Connection::new(state, host);
     let client = super::tasks::far_client(state, host)?;
     let protocol = worker_protocol(state, host, &client, goal.is_none()).await?;
+    check_named_base_support(host, &protocol, base_branch.is_some())?;
     check_title_support(host, &protocol, title_source)?;
     let local = state
         .store
@@ -67,6 +69,7 @@ pub(super) async fn draft(
     let source_id = state.store.daemon_id().await?;
     let request = CreateRemoteTaskRequest {
         repo_id: worker_repo.clone(),
+        base_branch: base_branch.map(str::to_owned),
         title: title.into(),
         title_source: title_source.map(str::to_owned),
         title_session_id: None,
@@ -95,6 +98,7 @@ pub(super) async fn draft(
             id: id.clone(),
             goal_id: goal.map(|g| g.id.clone()).unwrap_or_default(),
             repo_id: repo_id.into(),
+            base_branch: request.base_branch.clone(),
             host: host.into(),
             worker_id: protocol.daemon_id.clone(),
             request: Some(serde_json::to_string(&request).unwrap()),
@@ -159,18 +163,6 @@ impl Draft {
 /// answer is no refusal.
 pub(super) fn refused(error: &ariadne_client::ClientError) -> bool {
     matches!(error, ariadne_client::ClientError::Api { status, .. } if status.is_client_error())
-}
-
-pub(super) async fn create(
-    state: &AppState,
-    goal: Option<&Goal>,
-    workflow: TaskWorkflowContext,
-    repo_id: &str,
-    host: &str,
-    request: ariadne_api::tasks::CreateTaskRequest,
-) -> ApiResult<(StatusCode, Json<TaskDto>)> {
-    let draft = draft(state, goal, workflow, repo_id, host, request).await?;
-    create_draft(state, draft).await
 }
 
 /// Create the task of `draft`: reserve it here, then send it to its worker.
@@ -281,27 +273,36 @@ pub(super) fn check_title_support(
     Ok(())
 }
 
+pub(super) fn check_named_base_support(
+    host: &str,
+    protocol: &ariadne_api::tasks::RemoteTaskProtocol,
+    named_base: bool,
+) -> ApiResult<()> {
+    let capability = ariadne_api::tasks::NAMED_BASE;
+    if named_base && !protocol.capabilities.iter().any(|c| c == capability) {
+        return Err(ApiError::conflict(format!(
+            "upgrade Ariadne on host {host}: {capability} is required"
+        )));
+    }
+    Ok(())
+}
+
 pub(crate) async fn project(store: &Store, task: &Task) -> Result<TaskDto, StoreError> {
     let reference = store
         .source_task_reference(&task.id)
         .await?
         .ok_or_else(|| StoreError::Invalid("missing source reference".into()))?;
-    project_reference(store, &task.id, reference).await
-}
-
-/// [`project`] from a reference already read: a move that swaps the record
-/// meanwhile does not make the read fail.
-pub(crate) async fn project_reference(
-    store: &Store,
-    id: &str,
-    reference: SourceTaskReference,
-) -> Result<TaskDto, StoreError> {
+    let id = &task.id;
     let depends_on = store.list_task_dependencies(id).await?;
     let stacked_on = store.task_stacked_on(id).await?;
-    reference_dto(id, reference, depends_on, stacked_on)
+    let mut dto = reference_dto(id, reference, depends_on, stacked_on)?;
+    if dto.base_branch.is_empty() {
+        dto.base_branch = store.task_base_branch(task).await?;
+    }
+    Ok(dto)
 }
 
-/// [`project_reference`] with the dependencies the caller loaded.
+/// [`project`] with the dependencies the caller loaded.
 pub(crate) fn reference_dto(
     id: &str,
     reference: SourceTaskReference,

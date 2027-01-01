@@ -142,18 +142,28 @@ pub(super) async fn complete(
                 .filter(|s| !s.trim().is_empty())
                 .ok_or_else(|| gate_failed("provide the merge commit on the base branch"))?;
             let branch = state.store.task_base_branch(&task).await?;
-            let base = match repo.forge.as_ref() {
-                Some(forge) => {
-                    if let Err(error) = git.fetch_branch(path, &forge.remote, &branch).await {
+            let goal = state.store.task_goal(&task).await?;
+            let remote = match repo.forge.as_ref() {
+                Some(forge) => Some(forge.remote.as_str()),
+                None if goal.base_branch.is_some()
+                    && state.launcher.uses_worker_base(&task, &goal).await? =>
+                {
+                    Some("origin")
+                }
+                None => None,
+            };
+            let base = match remote {
+                Some(remote) => {
+                    if let Err(error) = git.fetch_branch(path, remote, &branch).await {
                         tracing::warn!(
                             task = %task.id,
-                            remote = %forge.remote,
+                            %remote,
                             base = %branch,
                             %error,
                             "merge gate could not fetch the remote base; checking its current ref"
                         );
                     }
-                    format!("{}/{branch}", forge.remote)
+                    format!("refs/remotes/{remote}/{branch}")
                 }
                 None => branch.clone(),
             };
@@ -163,7 +173,6 @@ pub(super) async fn complete(
                     .await
                     .unwrap_or(false)
             {
-                let remote = repo.forge.as_ref().map(|forge| forge.remote.as_str());
                 let fix = remote.map_or_else(
                     || format!("push HEAD:{branch} to the base branch and try again"),
                     |remote| format!("push HEAD:{branch} to {remote} and try again"),

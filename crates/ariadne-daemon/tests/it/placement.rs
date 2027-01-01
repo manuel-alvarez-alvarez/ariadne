@@ -845,3 +845,47 @@ async fn placement_leaves_out_the_excluded_hosts() {
     let hosts: Vec<&str> = refused.iter().map(|r| r.host.as_str()).collect();
     assert_eq!(hosts, ["dead"]);
 }
+
+#[tokio::test]
+async fn a_named_base_goes_to_no_host_without_support() {
+    let (p, repo, _) = running().await;
+    crate::far_tasks::without_named_base_support(&p).await;
+    let body = json!({
+        "repo_id":repo.id, "title":"Named base", "base_branch":"next",
+        "agents":[{"model":p.model}],
+    });
+    let task: TaskDto = p
+        .local
+        .json(post_json("/v1/tasks", body.clone()), StatusCode::CREATED)
+        .await;
+    assert_eq!(placed(&p, &task).await, LOCAL_HOST);
+    p.local
+        .store
+        .set_model_enabled(&p.model, false)
+        .await
+        .unwrap();
+    let error = p
+        .local
+        .error(post_json("/v1/tasks", body), StatusCode::CONFLICT)
+        .await;
+    assert!(
+        error
+            .error
+            .message
+            .contains("upgrade Ariadne on host far: named-base-v1 is required"),
+        "{error:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_task_with_no_named_base_still_goes_to_an_older_host() {
+    let (p, repo, _) = running().await;
+    crate::far_tasks::without_named_base_support(&p).await;
+    p.local
+        .store
+        .set_model_enabled(&p.model, false)
+        .await
+        .unwrap();
+    let task = create_loose(&p, &repo, "Repository base").await;
+    assert_eq!(placed(&p, &task).await, "far");
+}

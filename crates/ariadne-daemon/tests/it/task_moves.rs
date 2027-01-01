@@ -907,6 +907,7 @@ async fn an_unacknowledged_create_moves_with_its_branch() {
                 id: id.into(),
                 goal_id: goal.id.clone(),
                 repo_id: goal.repository.id.clone(),
+                base_branch: None,
                 host: "far".into(),
                 worker_id: p.far.store.daemon_id().await.unwrap(),
                 request: Some(
@@ -1667,4 +1668,89 @@ async fn a_failed_far_task_is_kept_while_its_host_is_away() {
     p.local.error(gone(&far.id), StatusCode::CONFLICT).await;
     assert_eq!(task(&p.local, &far.id).await.status, TaskStatus::Failed);
     assert_eq!(task(&p.far, &far.id).await.status, TaskStatus::Failed);
+}
+
+async fn named_standalone(p: &Pair, goal: &GoalDto) -> TaskDto {
+    let staffing = task_body(goal, "Named base", &p.model, json!({}));
+    p.local
+        .json(
+            post_json(
+                "/v1/tasks",
+                json!({
+                    "repo_id":goal.repository.id, "title":"Named base", "base_branch":"next",
+                    "host":"local", "workflow":goal.workflow, "agents":staffing["agents"],
+                }),
+            ),
+            StatusCode::CREATED,
+        )
+        .await
+}
+
+#[tokio::test]
+async fn a_move_to_a_host_without_named_base_support_is_refused() {
+    let (p, goal) = setup().await;
+    crate::far_tasks::without_named_base_support(&p).await;
+    let original = named_standalone(&p, &goal).await;
+    let message = refused(&p.local, &original.id, Some("far"), StatusCode::CONFLICT).await;
+    assert_eq!(
+        message,
+        "upgrade Ariadne on host far: named-base-v1 is required"
+    );
+    let current = task(&p.local, &original.id).await;
+    assert_eq!(current.host, LOCAL_HOST);
+    assert_eq!(current.base_branch, "next");
+    assert!(!p.front.seen.lock().unwrap().contains(&"create remote task"));
+}
+
+#[tokio::test]
+async fn a_moved_task_keeps_its_named_base() {
+    // Let each move own the copy. A follower can authorize a standalone
+    // draft at any time and change it while the next move is in progress.
+    let (p, goal) = on(crate::far_tasks::pair_setup(false).await).await;
+    let (far2, _front) = add_far2(&p).await;
+    let original = named_standalone(&p, &goal).await;
+    for (host, worker) in [("far", &p.far), ("far2", &far2), (LOCAL_HOST, &p.local)] {
+        let current = moved(&p.local, &original.id, Some(host)).await;
+        assert_eq!(current.base_branch, "next", "{host}");
+        let copy = task(worker, &original.id).await;
+        assert_eq!(copy.base_branch, "next", "{host}");
+        assert_eq!(copy.branch, original.branch, "{host}");
+    }
+    let local = p.local.store.get_task(&original.id).await.unwrap();
+    assert_eq!(local.base_branch.as_deref(), Some("next"));
+}
+
+#[tokio::test]
+async fn a_moved_branch_never_pushed_restarts_from_the_named_base() {
+    use crate::common::sh;
+    let (p, goal) = setup().await;
+    let original = named_standalone(&p, &goal).await;
+    let checkout = p.far.at("worker");
+    let origin = p.far.forge_origin("owner/moves");
+    sh(
+        &checkout,
+        &format!("git remote set-url origin '{}'", origin.display()),
+    );
+    sh(&checkout, &format!("git branch {} main", original.branch));
+    let expected = sh(&checkout, "git rev-parse next");
+    sh(&checkout, "git branch -D next");
+
+    let new = moved(&p.local, &original.id, Some("far")).await;
+    assert_eq!(new.base_branch, "next");
+    let copy = task(&p.far, &original.id).await;
+    let context = copy.execution_context.unwrap();
+    p.far
+        .json::<Value>(
+            post_json(
+                &format!("/v1/remote-tasks/{}/authorize", original.id),
+                json!({"revision":context.revision, "move_id":context.move_id}),
+            ),
+            StatusCode::OK,
+        )
+        .await;
+    let stored = p.far.store.get_task(&original.id).await.unwrap();
+    let agent = p.far.start_agent(&stored, &goal.steps[0].id).await;
+    let tree = std::path::Path::new(agent.worktree_path.as_deref().unwrap());
+    assert_eq!(sh(tree, "git rev-parse HEAD"), expected);
+    assert_eq!(sh(&checkout, "git branch --list next"), "");
 }

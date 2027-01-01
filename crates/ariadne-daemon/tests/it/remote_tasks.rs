@@ -694,3 +694,452 @@ async fn a_remote_task_without_a_workflow_finishes_or_fails_at_its_agent_call() 
         assert!(ended["step"].is_null());
     }
 }
+
+#[tokio::test]
+async fn the_protocol_lists_named_base_support() {
+    let h = harness().await;
+    let protocol: Value = h.get("/v1/remote-tasks/protocol").await;
+    assert!(
+        protocol["capabilities"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("named-base-v1")),
+        "{protocol}"
+    );
+}
+
+#[tokio::test]
+async fn a_worker_makes_no_base_branch() {
+    let h = harness().await;
+    let checkout = h.git_repo("repo");
+    let repo = h.repository(&checkout).await;
+    let mut body = draft(&repo.id);
+    body["base_branch"] = json!("release/2.1");
+    let task: Value = h
+        .json(
+            put_json(&format!("/v1/remote-tasks/{TASK}"), body),
+            StatusCode::CREATED,
+        )
+        .await;
+    assert_eq!(task["base_branch"], "release/2.1");
+    assert_eq!(
+        crate::common::sh(&checkout, "git branch --list release/2.1"),
+        ""
+    );
+}
+
+const BASE: &str = "release/2.1";
+
+async fn start_named_draft(h: &crate::common::Harness, body: Value) {
+    h.json::<Value>(
+        put_json(&format!("/v1/remote-tasks/{TASK}"), body),
+        StatusCode::CREATED,
+    )
+    .await;
+    h.json::<Value>(
+        post_json(
+            &format!("/v1/remote-tasks/{TASK}/authorize"),
+            json!({"revision":1}),
+        ),
+        StatusCode::OK,
+    )
+    .await;
+}
+
+async fn running_draft(h: &crate::common::Harness) -> Value {
+    eventually_some(TIMEOUT, "worker session", || async {
+        let task: Value = h.get(&format!("/v1/tasks/{TASK}")).await;
+        assert_ne!(task["status"], "failed", "{task}");
+        (task["worktree_path"].is_string() && task["agents"][0]["session_id"].is_string())
+            .then_some(task)
+    })
+    .await
+}
+
+#[tokio::test]
+async fn a_worker_runs_a_task_on_the_named_base() {
+    use crate::common::forge::stub_forge_cli;
+    use crate::common::{sh, with_forge};
+    use std::path::Path;
+
+    let forge = stub_forge_cli(crate::workflow_pull_request::script(
+        "OPEN",
+        "unused",
+        &[],
+        &[],
+    ));
+    let h = harness().scheduler().forge_cli(&forge).await;
+    let checkout = h.git_repo("repo");
+    let repo = h.repository(&checkout).await;
+    with_forge(&h, &repo).await;
+    sh(&checkout, "git remote rename origin upstream");
+    sh(&checkout, "git push upstream next:release/2.1");
+    sh(
+        &checkout,
+        "git update-ref -d refs/remotes/upstream/release/2.1",
+    );
+    h.store
+        .set_forge_integration(ariadne_store::SetForgeIntegration {
+            repository_id: repo.id.clone(),
+            kind: ariadne_core::ForgeKind::Github,
+            host: "github.com".into(),
+            owner: "acme".into(),
+            name: "widgets".into(),
+            remote: "upstream".into(),
+            enabled: true,
+            login: Some("me".into()),
+            webhook_enabled: true,
+            poll_interval_minutes: None,
+        })
+        .await
+        .unwrap();
+    // The local branch is deliberately behind the copy on the forge.
+    sh(&checkout, "git branch release/2.1 main");
+    let mut body = draft(&repo.id);
+    body["base_branch"] = json!(BASE);
+    body["workflow"]["steps"][0]["gate"] = json!("committed");
+    start_named_draft(&h, body).await;
+
+    let running = running_draft(&h).await;
+    assert_eq!(running["base_branch"], BASE);
+    let worktree = Path::new(running["worktree_path"].as_str().unwrap());
+    assert_eq!(
+        sh(worktree, "git rev-parse HEAD"),
+        sh(&checkout, "git rev-parse next")
+    );
+    let session = running["agents"][0]["session_id"].as_str().unwrap();
+    h.error(
+        as_session(
+            &format!("/v1/tasks/{TASK}/step/complete"),
+            session,
+            json!({"reason":"Complete"}),
+        ),
+        StatusCode::CONFLICT,
+    )
+    .await;
+
+    sh(
+        worktree,
+        "echo work > work.txt && git add work.txt && git -c user.email=t@t -c user.name=t commit -qm work",
+    );
+    let (status, diff) = h.send(get(&format!("/v1/tasks/{TASK}/diff"))).await;
+    assert_eq!(status, StatusCode::OK);
+    let diff = String::from_utf8(diff).unwrap();
+    assert!(diff.contains("+++ b/work.txt"), "{diff}");
+    assert_eq!(diff.matches("+++ b/").count(), 1, "{diff}");
+
+    let branch = running["branch"].as_str().unwrap();
+    sh(worktree, "git push upstream HEAD");
+    forge.reprogram(crate::workflow_pull_request::script(
+        "OPEN",
+        branch,
+        &[],
+        &[],
+    ));
+    h.json::<Value>(
+        as_session(
+            &format!("/v1/tasks/{TASK}/pull-request"),
+            session,
+            json!({"title":"Build widgets","body":"Task change"}),
+        ),
+        StatusCode::OK,
+    )
+    .await;
+    let create = forge
+        .invocations()
+        .into_iter()
+        .find(|call| call.args.starts_with(&["pr".into(), "create".into()]))
+        .unwrap();
+    let base = create.args.iter().position(|arg| arg == "--base").unwrap();
+    assert_eq!(create.args[base + 1], BASE);
+
+    h.json::<Value>(
+        as_session(
+            &format!("/v1/tasks/{TASK}/step/complete"),
+            session,
+            json!({"reason":"Complete"}),
+        ),
+        StatusCode::OK,
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn a_goal_less_remote_task_compares_with_the_fetched_base() {
+    use crate::common::sh;
+
+    let h = harness().scheduler().await;
+    let checkout = h.git_repo("repo");
+    let repo = h.repository(&checkout).await;
+    let origin = h.forge_origin("acme/widgets");
+    sh(
+        &checkout,
+        &format!("git remote add origin '{}'", origin.display()),
+    );
+    sh(&checkout, "git push origin next:release/2.1");
+    sh(
+        &checkout,
+        "git update-ref -d refs/remotes/origin/release/2.1",
+    );
+    let mut body = draft(&repo.id);
+    body["source_goal"] = Value::Null;
+    body["source_daemon_id"] = json!("source-daemon");
+    body["base_branch"] = json!(BASE);
+    body["workflow"]["steps"][0]["gate"] = json!("committed");
+    start_named_draft(&h, body).await;
+    let running = running_draft(&h).await;
+    let worktree = std::path::Path::new(running["worktree_path"].as_str().unwrap());
+    assert_eq!(
+        sh(worktree, "git rev-parse HEAD"),
+        sh(&checkout, "git rev-parse next")
+    );
+    assert_eq!(sh(&checkout, "git branch --list release/2.1"), "");
+    let (status, diff) = h.send(get(&format!("/v1/tasks/{TASK}/diff"))).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(diff.is_empty(), "{}", String::from_utf8_lossy(&diff));
+    h.json::<Value>(
+        as_session(
+            &format!("/v1/tasks/{TASK}/step/complete"),
+            running["agents"][0]["session_id"].as_str().unwrap(),
+            json!({"reason":"Already on the base","no_change":true}),
+        ),
+        StatusCode::OK,
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn a_base_that_the_remote_lacks_fails_the_start_on_a_worker() {
+    let h = harness().scheduler().await;
+    let checkout = h.git_repo("repo");
+    let repo = h.repository(&checkout).await;
+    with_forge_enabled(&h, &repo, false).await;
+    crate::common::sh(&checkout, "git branch release/2.1 next");
+    crate::common::sh(&checkout, "git push origin release/2.1");
+    crate::common::sh(
+        &checkout,
+        &format!(
+            "git --git-dir='{}' branch -D release/2.1",
+            h.at("remote.git").display()
+        ),
+    );
+    let mut body = draft(&repo.id);
+    body["base_branch"] = json!(BASE);
+    start_named_draft(&h, body).await;
+    let task = eventually_some(TIMEOUT, "worker start fails", || async {
+        crate::agent_starts::full_pass(&h).await;
+        let task: Value = h.get(&format!("/v1/tasks/{TASK}")).await;
+        (task["status"] == "failed").then_some(task)
+    })
+    .await;
+    assert!(task["reason"].as_str().unwrap().contains(BASE), "{task}");
+    assert!(task["worktree_path"].is_null(), "{task}");
+    assert_eq!(
+        crate::common::sh(
+            &checkout,
+            &format!("git branch --list {}", task["branch"].as_str().unwrap())
+        ),
+        ""
+    );
+}
+
+#[tokio::test]
+async fn a_draft_of_an_older_source_uses_the_repository_base() {
+    use crate::common::sh;
+
+    let h = harness().scheduler().await;
+    let checkout = h.git_repo("repo");
+    let repo = h.repository(&checkout).await;
+    let origin = h.forge_origin("acme/widgets");
+    sh(
+        &checkout,
+        &format!("git remote add origin '{}'", origin.display()),
+    );
+    sh(&checkout, "git push origin next:main");
+    sh(&checkout, "git update-ref -d refs/remotes/origin/main");
+    // Make the checkout's main diverge so a comparison against it would
+    // show the remote base commit as part of the task.
+    sh(
+        &checkout,
+        "git -c user.email=t@t -c user.name=t commit --allow-empty -qm local",
+    );
+    let mut body = draft(&repo.id);
+    body["source_goal"] = Value::Null;
+    body["source_daemon_id"] = json!("older-source");
+    body["workflow"]["steps"][0]["gate"] = json!("committed");
+    start_named_draft(&h, body).await;
+    let running = running_draft(&h).await;
+    assert_eq!(running["base_branch"], "main");
+    let worktree = std::path::Path::new(running["worktree_path"].as_str().unwrap());
+    assert_eq!(
+        sh(worktree, "git rev-parse HEAD"),
+        sh(&checkout, "git rev-parse next")
+    );
+    let (status, diff) = h.send(get(&format!("/v1/tasks/{TASK}/diff"))).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(diff.is_empty(), "{}", String::from_utf8_lossy(&diff));
+    h.json::<Value>(
+        as_session(
+            &format!("/v1/tasks/{TASK}/step/complete"),
+            running["agents"][0]["session_id"].as_str().unwrap(),
+            json!({"reason":"Already on the base","no_change":true}),
+        ),
+        StatusCode::OK,
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn a_draft_carries_the_named_base() {
+    use crate::far_tasks::{forge_repository, named_goal, pair_setup, task, task_body};
+
+    let p = pair_setup(false).await;
+    let repo = forge_repository(&p.local, "mine", "acme/widgets").await;
+    forge_repository(&p.far, "theirs", "acme/widgets").await;
+    let goal = named_goal(&p.local, &repo).await;
+    p.local.takes_tasks(&goal.id).await;
+    let planned: ariadne_api::tasks::TaskDto = p
+        .local
+        .json(
+            post_json(
+                &format!("/v1/goals/{}/tasks", goal.id),
+                task_body(&goal, "Goal task", &p.model, json!({"host":"far"})),
+            ),
+            StatusCode::CREATED,
+        )
+        .await;
+    let alone: ariadne_api::tasks::TaskDto = p
+        .local
+        .json(
+            post_json(
+                "/v1/tasks",
+                json!({
+                    "repo_id":repo.id, "title":"Standalone", "base_branch":"next",
+                    "host":"far", "agents":[{"model":p.model}],
+                }),
+            ),
+            StatusCode::CREATED,
+        )
+        .await;
+    for id in [planned.id, alone.id] {
+        assert_eq!(task(&p.far, &id).await.base_branch, "next");
+        let context = p.far.store.remote_task_context(&id).await.unwrap().unwrap();
+        let request: Value = serde_json::from_str(&context.request).unwrap();
+        assert_eq!(request["base_branch"], "next");
+    }
+}
+
+#[tokio::test]
+async fn a_draft_with_no_named_base_has_no_such_field() {
+    use crate::far_tasks::{forge_repository, pair_setup, without_named_base_support};
+
+    let p = pair_setup(false).await;
+    without_named_base_support(&p).await;
+    let repo = forge_repository(&p.local, "mine", "acme/widgets").await;
+    forge_repository(&p.far, "theirs", "acme/widgets").await;
+    p.front.refuse.lock().unwrap().push("create remote task");
+    let task: ariadne_api::tasks::TaskDto = p.local.json(
+        post_json("/v1/tasks", json!({
+            "repo_id":repo.id, "title":"Standalone", "host":"far", "agents":[{"model":p.model}],
+        })),
+        StatusCode::CREATED,
+    ).await;
+    let reference = p
+        .local
+        .store
+        .source_task_reference(&task.id)
+        .await
+        .unwrap()
+        .unwrap();
+    let request: Value = serde_json::from_str(reference.request.as_deref().unwrap()).unwrap();
+    assert!(request.get("base_branch").is_none(), "{request}");
+}
+
+#[tokio::test]
+async fn a_create_on_a_host_without_named_base_support_is_refused() {
+    use crate::far_tasks::{
+        forge_repository, named_goal, pair_setup, task_body, without_named_base_support,
+    };
+
+    let p = pair_setup(false).await;
+    without_named_base_support(&p).await;
+    let repo = forge_repository(&p.local, "mine", "acme/widgets").await;
+    forge_repository(&p.far, "theirs", "acme/widgets").await;
+    let goal = named_goal(&p.local, &repo).await;
+    p.local.takes_tasks(&goal.id).await;
+    let requests = [
+        post_json(
+            &format!("/v1/goals/{}/tasks", goal.id),
+            task_body(&goal, "Goal task", &p.model, json!({"host":"far"})),
+        ),
+        post_json(
+            "/v1/tasks",
+            json!({
+                "repo_id":repo.id, "title":"Standalone", "base_branch":"next",
+                "host":"far", "agents":[{"model":p.model}],
+            }),
+        ),
+    ];
+    for request in requests {
+        let error = p.local.error(request, StatusCode::CONFLICT).await;
+        assert_eq!(
+            error.error.message,
+            "upgrade Ariadne on host far: named-base-v1 is required"
+        );
+    }
+    assert!(
+        p.local
+            .store
+            .source_task_references("far")
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert!(!p.front.seen.lock().unwrap().contains(&"create remote task"));
+}
+
+#[tokio::test]
+async fn a_projection_always_has_a_base() {
+    use crate::far_tasks::{forge_repository, pair_setup, task};
+
+    let p = pair_setup(false).await;
+    let repo = forge_repository(&p.local, "mine", "acme/widgets").await;
+    forge_repository(&p.far, "theirs", "acme/widgets").await;
+    for (named, expected) in [(Some("next"), "next"), (None, "main")] {
+        if named.is_some() {
+            p.front.refuse.lock().unwrap().push("create remote task");
+        }
+        let created: ariadne_api::tasks::TaskDto = p
+            .local
+            .json(
+                post_json(
+                    "/v1/tasks",
+                    json!({
+                        "repo_id":repo.id, "title":"Standalone", "base_branch":named,
+                        "host":"far", "agents":[{"model":p.model}],
+                    }),
+                ),
+                StatusCode::CREATED,
+            )
+            .await;
+        assert_eq!(created.base_branch, expected);
+        let reference = p
+            .local
+            .store
+            .source_task_reference(&created.id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(reference.base_branch.as_deref(), named);
+        if named.is_none() {
+            let mut older_answer: Value = serde_json::from_str(&reference.cache).unwrap();
+            older_answer.as_object_mut().unwrap().remove("base_branch");
+            p.local
+                .store
+                .cache_source_task(&created.id, &reference.worker_id, &older_answer, true)
+                .await
+                .unwrap();
+        }
+        assert_eq!(task(&p.local, &created.id).await.base_branch, expected);
+    }
+}

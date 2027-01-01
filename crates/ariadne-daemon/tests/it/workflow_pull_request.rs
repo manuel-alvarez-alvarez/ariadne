@@ -19,7 +19,7 @@ use crate::common::{
 const URL: &str = "https://github.com/acme/widgets/pull/1";
 const HOST: &str = "github.com";
 
-fn script(state: &str, head: &str, comments: &[Value], failed: &[Value]) -> Value {
+pub(super) fn script(state: &str, head: &str, comments: &[Value], failed: &[Value]) -> Value {
     script_rollup(state, head, comments, failed, None)
 }
 
