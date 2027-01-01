@@ -12,6 +12,13 @@ export function TaskFacts({ task, steps = [] }: { task: TaskDto; steps?: Workflo
       <Fact label="Branch" wide>
         <BranchValue branch={task.branch} />
       </Fact>
+      {/* A review or babysit task works on a request, which has its own base. An
+          older host sends none. */}
+      {task.base_branch && !task.operation ? (
+        <Fact label="Base" wide>
+          <BranchValue branch={task.base_branch} label="base branch" />
+        </Fact>
+      ) : null}
       {task.worktree_path ? (
         <Fact label="Worktree" wide>
           <CopyableId value={task.worktree_path} label="worktree path" wrap />

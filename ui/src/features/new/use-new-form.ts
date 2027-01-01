@@ -189,6 +189,8 @@ export function useNewForm({
     repositories,
     resolved,
     repositoryId,
+    /** The base branch of the picked repository, which work with no named base uses. */
+    repositoryBase: repository?.base_branch,
     missing,
     shownPicks,
     workflows,

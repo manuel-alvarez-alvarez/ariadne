@@ -45,6 +45,8 @@ export interface Edits {
   host?: Host
   repositories?: RepositoryPick[]
   workflow?: string
+  /** The text of `Base branch`, never saved; left out while it is empty. */
+  base?: string
   /**
    * The repositories a goal showed when its host changed. They stay picked on
    * the new host, and the saved workflow does not come back there. It is no
@@ -200,6 +202,7 @@ export function isEdited(edits: Edits): boolean {
     edits.host !== undefined ||
     edits.repositories !== undefined ||
     edits.workflow !== undefined ||
+    edits.base !== undefined ||
     Object.keys(edits.agents).length > 0
   )
 }
