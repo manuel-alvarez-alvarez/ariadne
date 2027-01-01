@@ -60,6 +60,7 @@ fn goal(total: TokenUsageDto, orchestrator: TokenUsageDto, agent: TokenUsageDto)
             created_at: NOW.into(),
             updated_at: NOW.into(),
         },
+        base_branch: "main".into(),
         usage: GoalUsageDto {
             total,
             orchestrator,
@@ -89,6 +90,7 @@ fn task(total: TokenUsageDto) -> TaskDto {
         depends_on: Vec::new(),
         stacked_on: Vec::new(),
         branch: "branch".into(),
+        base_branch: "main".into(),
         worktree_path: None,
         stalled: false,
         merge_commit: None,

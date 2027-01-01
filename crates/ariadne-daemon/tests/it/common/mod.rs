@@ -1600,6 +1600,7 @@ impl Harness {
     ) -> Goal {
         self.store
             .create_goal(NewGoal {
+                base_branch: None,
                 workflow: workflow.map(str::to_string),
                 issue_url: None,
                 title: "Ship the UI".into(),

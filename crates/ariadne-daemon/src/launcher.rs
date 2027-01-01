@@ -28,6 +28,15 @@ use crate::branch::BranchWatchers;
 use crate::config::Config;
 use crate::gitwt::GitManager;
 
+/// The named base of a task is not in its checkout, so its worktree has nothing
+/// to start from.
+#[derive(Debug, thiserror::Error)]
+#[error("the base branch {base} does not exist in {repo_path}; make it again and retry")]
+pub(crate) struct MissingBase {
+    base: String,
+    repo_path: String,
+}
+
 pub struct Launcher {
     pub cfg: Arc<Config>,
     pub forge_poll: std::sync::OnceLock<crate::forge::poll::ForgePoll>,
@@ -736,6 +745,7 @@ impl Launcher {
             prompts::template_for(PromptKind::StepBriefing),
             &task,
             &repo,
+            &self.store.task_base_branch(&task).await?,
             step,
             previous,
         ))
@@ -817,7 +827,8 @@ impl Launcher {
     pub async fn task_first_briefing(&self, task: &Task) -> Result<String> {
         let task = self.store.get_task(&task.id).await?;
         let repo = self.store.get_repository(&task.repo_id).await?;
-        Ok(prompts::task_briefing(&task, &repo))
+        let base = self.store.task_base_branch(&task).await?;
+        Ok(prompts::task_briefing(&task, &repo, &base))
     }
 
     /// The task's one worktree, checked out on its branch: created on the
@@ -863,22 +874,33 @@ impl Launcher {
         }
         if !worktree.exists() {
             let goal = self.store.task_goal(task).await?;
+            let base = self.store.task_base_branch(task).await?;
             let repo_path = Path::new(&repo.path);
             std::fs::create_dir_all(worktree.parent().unwrap())?;
             if goal.origin_goal_id.is_some() {
                 let remote = repo.forge.as_ref().map_or("origin", |f| f.remote.as_str());
                 self.git
-                    .add_linked_worktree(
-                        repo_path,
-                        &worktree,
-                        &task.branch,
-                        &repo.base_branch,
-                        remote,
-                    )
+                    .add_linked_worktree(repo_path, &worktree, &task.branch, &base, remote)
                     .await?;
             } else {
+                // A missing base would cut an orphan branch: right only on the
+                // unborn base of the repository, never on a named base that is
+                // gone (repositories-branches-and-worktrees, "Named base that is
+                // gone at a start").
+                if goal.base_branch.is_some()
+                    && !self
+                        .git
+                        .has_base(repo_path, &base, &repo.base_branch)
+                        .await?
+                {
+                    return Err(MissingBase {
+                        base,
+                        repo_path: repo.path.clone(),
+                    }
+                    .into());
+                }
                 self.git
-                    .add_worktree(repo_path, &worktree, &task.branch, &repo.base_branch)
+                    .add_worktree(repo_path, &worktree, &task.branch, &base)
                     .await?;
             }
         }
@@ -1595,7 +1617,8 @@ impl Launcher {
         if removed_a_worktree {
             self.git.prune_worktrees(&repo_path).await.ok();
         }
-        // The base branch is never the task's own to delete. A branch that a
+        // The base branch is never the task's own to delete, and neither is a
+        // branch that unfinished work names as its base. A branch that a
         // recorded cleanup took down is not asked about again, and one whose
         // repository directory is gone went with it.
         if delete_branch
@@ -1608,26 +1631,9 @@ impl Launcher {
                 .await?
                 .is_some_and(|done| done.branch)
         {
-            let deleted = match self.git.branch_exists(&repo_path, &task.branch).await {
-                // A worktree of the task that is still there has the branch
-                // too, and its removal is what the next pass tries again.
-                Ok(true) if !complete => self.git.delete_branch(&repo_path, &task.branch).await,
-                Ok(true) => match self.release_branch(&repo_path, &task).await {
-                    Ok(held) if held.is_empty() => {
-                        self.git.delete_branch(&repo_path, &task.branch).await
-                    }
-                    // The branch is no longer the task's to delete: whoever
-                    // has it checked out keeps it, and the cleanup is
-                    // complete without it. So this is said once.
-                    Ok(held) => {
-                        let held: Vec<String> =
-                            held.iter().map(|wt| wt.display().to_string()).collect();
-                        tracing::warn!(task = %task.id, branch = %task.branch, worktrees = %held.join(", "), "cleanup: the branch is checked out in a worktree that stays, keeping the branch");
-                        Ok(())
-                    }
-                    Err(e) => Err(e),
-                },
-                Ok(false) => Ok(()),
+            let deleted = match self.is_base_of_unfinished_work(&repo_path, &task).await {
+                Ok(true) => Ok(()),
+                Ok(false) => self.delete_task_branch(&repo_path, &task, complete).await,
                 Err(e) => Err(e),
             };
             if let Err(e) = deleted {
@@ -1643,6 +1649,63 @@ impl Launcher {
             self.store.record_task_cleanup(&task.id, done).await?;
         }
         Ok(())
+    }
+
+    /// Delete the branch of an ended task, unless a worktree that stays has it
+    /// checked out. `worktrees_gone` tells if the worktrees of the task are
+    /// down.
+    async fn delete_task_branch(
+        &self,
+        repo_path: &Path,
+        task: &Task,
+        worktrees_gone: bool,
+    ) -> Result<()> {
+        match self.git.branch_exists(repo_path, &task.branch).await {
+            // A worktree of the task that is still there has the branch
+            // too, and its removal is what the next pass tries again.
+            Ok(true) if !worktrees_gone => self.git.delete_branch(repo_path, &task.branch).await,
+            Ok(true) => match self.release_branch(repo_path, task).await {
+                Ok(held) if held.is_empty() => {
+                    self.git.delete_branch(repo_path, &task.branch).await
+                }
+                // The branch is no longer the task's to delete: whoever
+                // has it checked out keeps it, and the cleanup is
+                // complete without it. So this is said once.
+                Ok(held) => {
+                    let held: Vec<String> =
+                        held.iter().map(|wt| wt.display().to_string()).collect();
+                    tracing::warn!(task = %task.id, branch = %task.branch, worktrees = %held.join(", "), "cleanup: the branch is checked out in a worktree that stays, keeping the branch");
+                    Ok(())
+                }
+                Err(e) => Err(e),
+            },
+            Ok(false) => Ok(()),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// Whether the branch of `task` is the named base of a goal or of a task
+    /// that has not ended in the same checkout. One checkout can have two
+    /// registrations, so the checkouts compare by their Git common directory.
+    async fn is_base_of_unfinished_work(&self, repo_path: &Path, task: &Task) -> Result<bool> {
+        let paths = self.store.checkouts_based_on(&task.branch).await?;
+        if paths.is_empty() {
+            return Ok(false);
+        }
+        let common = self.checkout_id(repo_path).await?;
+        for path in paths {
+            let path = Path::new(&path);
+            if path.is_dir() && self.checkout_id(path).await? == common {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    async fn checkout_id(&self, repo_path: &Path) -> Result<PathBuf> {
+        Ok(std::fs::canonicalize(
+            self.git.common_dir(repo_path).await?,
+        )?)
     }
 
     /// Take the branch of an ended task out of every worktree that still

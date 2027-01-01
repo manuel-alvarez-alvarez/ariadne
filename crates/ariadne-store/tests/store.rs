@@ -792,6 +792,7 @@ async fn seed_goal(store: &Store) -> (Goal, Repository) {
     let repo = seed_repository(store).await;
     let goal = store
         .create_goal(NewGoal {
+            base_branch: None,
             workflow: None,
             issue_url: None,
             title: "Test goal".into(),
@@ -1222,6 +1223,7 @@ async fn a_goal_created_with_no_workflow_takes_its_repositorys_default() {
     .await;
     let by_merge = register(&store, format!("/tmp/b-{suffix}"), None).await;
     let goal_on = |workflow: Option<&str>, repository_id: String| NewGoal {
+        base_branch: None,
         workflow: workflow.map(str::to_string),
         issue_url: None,
         title: "Ship it".into(),
@@ -1284,6 +1286,7 @@ async fn a_goal_reads_its_repository_live() {
 
     let goal = store
         .create_goal(NewGoal {
+            base_branch: None,
             workflow: None,
             issue_url: None,
             title: "Goal".into(),
@@ -1321,6 +1324,7 @@ async fn a_goal_needs_a_repository_that_exists() {
     let (store, _dir) = test_store().await;
     let repo = seed_repository(&store).await;
     let new_goal = |repository_id: String| NewGoal {
+        base_branch: None,
         workflow: None,
         issue_url: None,
         title: "Goal".into(),
@@ -3610,6 +3614,7 @@ async fn a_merged_skill_is_renamed_in_workflow_documents_and_goal_columns_on_ope
         .unwrap();
     let goal = store
         .create_goal(NewGoal {
+            base_branch: None,
             workflow: Some("custom-wf".into()),
             issue_url: None,
             title: "Test goal".into(),
@@ -4766,6 +4771,7 @@ async fn a_skill_a_goals_snapshot_still_names_cannot_be_deleted() {
         .unwrap();
     store
         .create_goal(NewGoal {
+            base_branch: None,
             workflow: Some("custom-wf".into()),
             issue_url: None,
             title: "Test goal".into(),
@@ -4952,6 +4958,7 @@ async fn concurrent_goal_creation_never_outruns_a_workflow_edit_or_skill_deletio
     );
     let delete = store.delete_skill("custom-check");
     let create = store.create_goal(NewGoal {
+        base_branch: None,
         workflow: Some("custom-flow".into()),
         issue_url: None,
         title: "Test goal".into(),
@@ -6737,6 +6744,7 @@ async fn stepped_goal(store: &Store) -> (Goal, Repository) {
     let repo = seed_repository(store).await;
     let goal = store
         .create_goal(NewGoal {
+            base_branch: None,
             workflow: Some(DEFAULT_WORKFLOW.into()),
             title: "Run columns".into(),
             description: "Build a change.".into(),
@@ -6923,6 +6931,7 @@ async fn workflow_snapshots_keep_their_columns_and_references_prevent_deletion()
         Err(StoreError::WorkflowInUse(_))
     ));
     let make = || NewGoal {
+        base_branch: None,
         workflow: None,
         title: "Keep columns".into(),
         description: "Use the default.".into(),
@@ -6989,6 +6998,7 @@ async fn a_workflow_named_only_by_a_terminal_goal_can_be_deleted() {
     let repo = seed_repository(&store).await;
     let goal = store
         .create_goal(NewGoal {
+            base_branch: None,
             workflow: Some("custom".into()),
             title: "Use it then stop".into(),
             description: "desc".into(),
@@ -7053,6 +7063,7 @@ async fn concurrent_goal_creation_never_outruns_a_workflow_deletion() {
 
     let delete = store.delete_workflow("custom-flow");
     let create = store.create_goal(NewGoal {
+        base_branch: None,
         workflow: Some("custom-flow".into()),
         issue_url: None,
         title: "Test goal".into(),
@@ -7384,6 +7395,7 @@ async fn pull_request_operations_run_on_no_workflow_of_the_catalog() {
     for (name, column) in [("pr-review", "review"), ("pr-babysit", "babysit")] {
         let goal = store
             .create_goal(NewGoal {
+                base_branch: None,
                 workflow: Some(name.into()),
                 title: "A goal".into(),
                 description: "d".into(),

@@ -4803,6 +4803,13 @@ export interface components {
             name: string;
         };
         CreateGoalRequest: {
+            /**
+             * @description The branch every task of the goal starts from and lands on, one that
+             *     the checkout has. Omitted or null = the base branch of the repository,
+             *     as it is at each use. It cannot change once the goal is created.
+             * @example feature/search
+             */
+            base_branch?: string | null;
             description?: string;
             /**
              * @description The reasoning effort to run that model at, one of the efforts `GET
@@ -4890,6 +4897,13 @@ export interface components {
         /** @description Create user-owned local work with its own saved columns. */
         CreateStandaloneTaskRequest: {
             agents: components["schemas"]["AgentAssignment"][];
+            /**
+             * @description The branch the task starts from and lands on, one that the checkout
+             *     has. Omitted or null = the base branch of the repository, as it is at
+             *     each use. It cannot change once the task is created.
+             * @example release/2.1
+             */
+            base_branch?: string | null;
             description?: string;
             /**
              * @description The host to run the task on: `local` for this daemon, else a `ready`
@@ -5546,6 +5560,13 @@ export interface components {
             content: components["schemas"]["ContentBlockDto"][];
         };
         GoalDto: {
+            /**
+             * @description The base in effect: the base branch that the create of the goal named,
+             *     else the base branch of `repository` as it stands now. Empty only from
+             *     a daemon of an older release, which sends none.
+             * @example main
+             */
+            base_branch: string;
             created_at: string;
             description: string;
             /**
@@ -7712,6 +7733,14 @@ export interface components {
              *     do is the skills it carries.
              */
             agents: components["schemas"]["TaskAgentDto"][];
+            /**
+             * @description The base in effect, which the branch starts from and lands on: the
+             *     base branch named at the create of the goal, or of a task without a
+             *     goal, else the base branch of the repository as it stands now. Empty
+             *     only from a daemon of an older release, which sends none.
+             * @example main
+             */
+            base_branch: string;
             /** @description The branch every column works on, in the one worktree the task has. */
             branch: string;
             created_at: string;
@@ -9793,6 +9822,7 @@ export interface operations {
                     "application/json": components["schemas"]["GoalDto"];
                 };
             };
+            /** @description invalid request, such as a base that is no branch name */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -9806,7 +9836,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description every goal linked to the same origin goal has ended */
+            /** @description the checkout lacks the named base branch, or every goal linked to the same origin goal has ended */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -13889,6 +13919,7 @@ export interface operations {
                     "application/json": components["schemas"]["TaskDto"];
                 };
             };
+            /** @description invalid request, such as a base that is no branch name */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -13902,6 +13933,13 @@ export interface operations {
                 content?: never;
             };
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description the checkout lacks the named base branch */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

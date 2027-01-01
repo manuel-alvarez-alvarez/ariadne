@@ -1516,7 +1516,7 @@ async fn current_base(
 /// The base of the request as the repository at `dir` holds it, or what the
 /// merge of a merged one landed on. Only a repository with
 /// no copy of the base branch fetches one. With no `pull`, the forge did not
-/// answer: a task opens its request on the repository's base branch, and the
+/// answer: a task opens its request onto its base in effect, and the
 /// base of any other is not known. No other base stands in for one that
 /// cannot be had: the read is refused and says why.
 pub(super) async fn held_base(
@@ -1529,10 +1529,13 @@ pub(super) async fn held_base(
     let repo = state.store.get_repository(&row.repository_id).await?;
     let (branch, merge) = match (pull, &row.origin_task_id) {
         (Some(pull), _) => (pull.base_branch.clone(), pull.merge_sha.clone()),
-        (None, Some(id)) => (
-            repo.base_branch.clone(),
-            state.store.get_task(id).await?.merge_commit,
-        ),
+        (None, Some(id)) => {
+            let task = state.store.get_task(id).await?;
+            (
+                state.store.task_base_branch(&task).await?,
+                task.merge_commit,
+            )
+        }
         (None, None) => {
             return Err(range_unknown(
                 row,

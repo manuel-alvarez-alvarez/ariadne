@@ -623,6 +623,7 @@ fn standalone_request(
         workflow,
         agents,
         host: host.filter(|h| *h != "local").map(str::to_owned),
+        base_branch: None,
     })
 }
 

@@ -46,6 +46,8 @@ pub struct TaskListParts {
     pub references: HashMap<String, SourceTaskReference>,
     /// As [`Store::list_task_dependencies`] answers it.
     pub depends_on: HashMap<String, Vec<String>>,
+    /// As [`Store::task_base_branch`] answers it.
+    pub base_branches: HashMap<String, String>,
     /// As [`Store::task_stacked_on`] answers it.
     pub stacked_on: HashMap<String, Vec<String>>,
     /// The agents and the spend of every task asked for.
@@ -137,6 +139,8 @@ impl Store {
         .bind(&ids)
         .fetch_all(self.r())
         .await?;
+
+        let base_branches = self.task_base_branches(&task_ids).await?;
 
         let depends_on = self
             .pairs(
@@ -241,6 +245,7 @@ impl Store {
         Ok(TaskListParts {
             unplaced: unplaced.into_iter().collect(),
             references: references.into_iter().map(|r| (r.id.clone(), r)).collect(),
+            base_branches,
             depends_on,
             stacked_on,
             staffing,

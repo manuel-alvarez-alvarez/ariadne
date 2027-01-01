@@ -406,6 +406,7 @@ async fn an_unstaffed_columns_agent_still_gets_the_shared_skills_link() {
     let goal = h
         .store
         .create_goal(NewGoal {
+            base_branch: None,
             title: "Run it bare".into(),
             description: "No skill at all.".into(),
             issue_url: None,

@@ -29,6 +29,11 @@ struct Stack {
 }
 
 async fn stack(workflow: &str, upstreams: &[&str]) -> Stack {
+    stack_on(workflow, upstreams, None).await
+}
+
+/// A [`stack`] whose goal names `base`.
+async fn stack_on(workflow: &str, upstreams: &[&str], base: Option<&str>) -> Stack {
     let h = harness().scheduler().await;
     let path = h.git_repo("widgets");
     sh(
@@ -36,7 +41,19 @@ async fn stack(workflow: &str, upstreams: &[&str]) -> Stack {
         "git config user.name Test && git config user.email test@test",
     );
     let repo = h.repository(&path).await;
-    let goal = h.goal_running(&repo, test_pin(), Some(workflow)).await;
+    let goal = h
+        .store
+        .create_goal(NewGoal {
+            base_branch: base.map(Into::into),
+            title: "Ship the UI".into(),
+            description: "desc".into(),
+            issue_url: None,
+            repository_id: repo.id.clone(),
+            pin: test_pin(),
+            workflow: Some(workflow.into()),
+        })
+        .await
+        .unwrap();
     let mut tasks = Vec::new();
     for title in upstreams {
         tasks.push(h.task_on(&goal, &repo, title, test_pin()).await);
@@ -524,6 +541,7 @@ async fn a_retry_with_new_dependencies_keeps_what_the_task_started_on() {
     let goal = h
         .store
         .create_goal(NewGoal {
+            base_branch: None,
             workflow: Some("develop-review-pr".into()),
             issue_url: None,
             title: "Ship the UI".into(),
@@ -581,4 +599,58 @@ async fn a_retry_with_new_dependencies_keeps_what_the_task_started_on() {
         .await
         .unwrap();
     assert_eq!(dto(&h, &dependent).await.stacked_on, vec![first.id.clone()]);
+}
+
+/// A stacked task of a goal with a named base starts on that base with the
+/// upstream merged in, and its request column takes that base in, not the base
+/// branch of the repository.
+#[tokio::test]
+async fn a_stacked_task_starts_from_and_merges_the_named_base() {
+    let s = stack_on("develop-review-pr", &["Build the engine"], Some("next")).await;
+    let h = &s.h;
+    let upstream = &s.upstreams[0];
+    pass_review(h, upstream, "engine", "v1").await;
+    let develop = agent_session(h, &s.dependent, "develop").await;
+    let tree = worktree(&develop);
+    assert_eq!(sh(tree, "cat engine"), "v1");
+    sh(tree, "git merge-base --is-ancestor next HEAD");
+    commit(tree, "driver", "v1");
+
+    // The upstream lands on the named base, and `main` moves on apart from it.
+    sh(
+        &s.path,
+        &format!(
+            "echo main > only-main && git add only-main && git commit -qm 'feat: main' && \
+             git checkout -q next && git merge -q --squash refs/heads/{} && \
+             git commit -qm 'feat: build the engine (#1)'",
+            upstream.branch
+        ),
+    );
+    let merged = sh(&s.path, "git rev-parse next");
+    h.store
+        .transition_task(
+            &upstream.id,
+            TaskStatus::Finished,
+            Actor::Daemon,
+            Some("merged"),
+            Some(&merged),
+        )
+        .await
+        .unwrap();
+    h.complete_step(&s.dependent, &develop, "The change is committed.")
+        .await;
+    let review = agent_session(h, &s.dependent, "review").await;
+    h.complete_step(&s.dependent, &review, "The change passes review.")
+        .await;
+    let opens = agent_session(h, &s.dependent, "pr").await;
+    eventually(TIMEOUT, "the request column's briefing", || async {
+        h.prompts_to(&opens)
+            .iter()
+            .any(|prompt| prompt.contains("Pull request"))
+    })
+    .await;
+
+    sh(tree, &format!("git merge-base --is-ancestor {merged} HEAD"));
+    assert!(!tree.join("only-main").exists(), "`main` was merged in");
+    assert_eq!(sh(tree, "git diff --name-only next...HEAD"), "driver");
 }

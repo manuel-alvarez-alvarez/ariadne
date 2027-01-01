@@ -46,6 +46,7 @@ async fn ariadne_session(h: &Harness, title: &str, agent: &str) -> ariadne_store
     let goal = h
         .store
         .create_goal(ariadne_store::NewGoal {
+            base_branch: None,
             workflow: None,
             issue_url: None,
             title: title.into(),

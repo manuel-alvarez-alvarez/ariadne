@@ -141,23 +141,21 @@ pub(super) async fn complete(
                 .as_deref()
                 .filter(|s| !s.trim().is_empty())
                 .ok_or_else(|| gate_failed("provide the merge commit on the base branch"))?;
+            let branch = state.store.task_base_branch(&task).await?;
             let base = match repo.forge.as_ref() {
                 Some(forge) => {
-                    if let Err(error) = git
-                        .fetch_branch(path, &forge.remote, &repo.base_branch)
-                        .await
-                    {
+                    if let Err(error) = git.fetch_branch(path, &forge.remote, &branch).await {
                         tracing::warn!(
                             task = %task.id,
                             remote = %forge.remote,
-                            base = %repo.base_branch,
+                            base = %branch,
                             %error,
                             "merge gate could not fetch the remote base; checking its current ref"
                         );
                     }
-                    format!("{}/{}", forge.remote, repo.base_branch)
+                    format!("{}/{branch}", forge.remote)
                 }
-                None => repo.base_branch.clone(),
+                None => branch.clone(),
             };
             if !git.is_ancestor(path, sha, &base).await.unwrap_or(false)
                 || !git
@@ -167,13 +165,8 @@ pub(super) async fn complete(
             {
                 let remote = repo.forge.as_ref().map(|forge| forge.remote.as_str());
                 let fix = remote.map_or_else(
-                    || {
-                        format!(
-                            "push HEAD:{} to the base branch and try again",
-                            repo.base_branch
-                        )
-                    },
-                    |remote| format!("push HEAD:{} to {remote} and try again", repo.base_branch),
+                    || format!("push HEAD:{branch} to the base branch and try again"),
+                    |remote| format!("push HEAD:{branch} to {remote} and try again"),
                 );
                 return Err(gate_failed(fix));
             }

@@ -473,6 +473,9 @@ impl AgentPin {
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct Goal {
     pub repository_id: String,
+    /// The base branch its create named, which never changes. None = the
+    /// base branch of its repository. Read through [`Goal::base_in_effect`].
+    pub base_branch: Option<String>,
     /// The workflow every task of this goal runs on (workflows): a name of the
     /// catalog, whose columns the goal snapshotted into its `goal_steps` when
     /// it was created. Read with [`crate::Store::goal_steps`].
@@ -525,6 +528,10 @@ pub struct Task {
     pub description: String,
     pub status: String,
     pub branch: String,
+    /// The base branch the create of a goal-less task named, which never
+    /// changes. None = the base of its goal or of its repository. Read
+    /// through [`crate::Store::task_base_branch`].
+    pub base_branch: Option<String>,
     pub worktree_path: Option<String>,
     pub stalled: i64,
     /// The commit the task landed as, where its last column reported one.

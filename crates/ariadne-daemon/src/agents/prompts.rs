@@ -234,7 +234,8 @@ pub(crate) fn orchestrator_briefing(
 ) -> String {
     let line = format!(
         "- {} (base branch: {})",
-        repository.path, repository.base_branch
+        repository.path,
+        goal.base_in_effect(repository)
     );
     let repo_line = match repository.description.as_deref().map(str::trim) {
         Some(d) if !d.is_empty() => format!("{line} — {d}"),
@@ -525,11 +526,13 @@ pub(crate) fn explainer_briefing(
     )
 }
 
-/// Fill every value carried by a workflow column's first briefing.
+/// Fill every value carried by a workflow column's first briefing. `base` is the
+/// base in effect of the task.
 pub(crate) fn step_briefing(
     template: &str,
     task: &Task,
     repo: &Repository,
+    base: &str,
     step: &GoalStep,
     previous: &str,
 ) -> String {
@@ -546,7 +549,7 @@ pub(crate) fn step_briefing(
             ("task_description", &task.description),
             ("worktree_path", task.worktree_path.as_deref().unwrap_or("")),
             ("branch", &task.branch),
-            ("base_branch", &repo.base_branch),
+            ("base_branch", base),
             ("repo_path", &repo.path),
             ("step_id", &step.id),
             ("step_title", &step.title),
@@ -570,8 +573,8 @@ pub(crate) fn step_skills(step: &GoalStep) -> String {
 
 /// The briefing of the one agent of a task with no workflow: the task, where it
 /// works, and the two calls that end it. The task has no column, so the text
-/// names none.
-pub(crate) fn task_briefing(task: &Task, repo: &Repository) -> String {
+/// names none. `base` is the base in effect of the task.
+pub(crate) fn task_briefing(task: &Task, repo: &Repository, base: &str) -> String {
     render(
         "# {task_title}\n{task_description}\nWorktree: {worktree_path}\nBranch: {branch}\nBase: {base_branch}\nRepo: {repo_path}\nDo this task now. Call `complete_step` when it is done: that finishes the task. Call `fail_step` when you cannot do it: that fails the task.",
         &[
@@ -579,7 +582,7 @@ pub(crate) fn task_briefing(task: &Task, repo: &Repository) -> String {
             ("task_description", &task.description),
             ("worktree_path", task.worktree_path.as_deref().unwrap_or("")),
             ("branch", &task.branch),
-            ("base_branch", &repo.base_branch),
+            ("base_branch", base),
             ("repo_path", &repo.path),
         ],
     )
@@ -641,6 +644,7 @@ mod tests {
     fn goal() -> Goal {
         Goal {
             repository_id: repo().id,
+            base_branch: None,
             title_source: None,
             workflow: "develop-review-merge".into(),
             issue_url: None,
@@ -688,6 +692,7 @@ mod tests {
             description: "Read them from the store.".into(),
             status: "in_progress".into(),
             branch: "render-prompts-from-the-database-xxxxxx".into(),
+            base_branch: None,
             worktree_path: Some("/worktrees/task-eng".into()),
             stalled: 0,
             merge_commit: None,
@@ -821,7 +826,7 @@ mod tests {
                 .join("\n");
             let rendered = match kind {
                 PromptKind::StepBriefing => {
-                    step_briefing(&template, &task, &repo, &steps[0], "summary")
+                    step_briefing(&template, &task, &repo, "main", &steps[0], "summary")
                 }
                 PromptKind::StepReturn => {
                     step_return(&template, &task, &steps[0], "back", "fix it")
@@ -1127,6 +1132,7 @@ mod tests {
                     default(PromptKind::StepBriefing),
                     &task,
                     &repo,
+                    "main",
                     &steps[1],
                     "The change is committed.",
                 ),
@@ -1180,6 +1186,40 @@ mod tests {
                 "the {} briefing left a placeholder unfilled: {rendered}",
                 kind.as_str()
             );
+        }
+    }
+
+    /// Each briefing names the base in effect, and not the base branch of the
+    /// repository (prompts-and-simplified-technical-english, "Base in a
+    /// briefing").
+    #[test]
+    fn each_briefing_names_the_base_in_effect() {
+        let named = Goal {
+            base_branch: Some("feature/search".into()),
+            ..goal()
+        };
+        let template = default(PromptKind::OrchestratorBriefing);
+        for (goal, base) in [(&named, "feature/search"), (&goal(), "main")] {
+            let briefing = orchestrator_briefing(template, goal, &repo(), &steps());
+            let line = format!("- /repos/ariadne (base branch: {base})");
+            assert!(briefing.contains(&line), "{briefing}");
+        }
+
+        let template = default(PromptKind::StepBriefing);
+        let column = step_briefing(
+            template,
+            &task(),
+            &repo(),
+            "feature/search",
+            &steps()[0],
+            "",
+        );
+        let plain = task_briefing(&task(), &repo(), "release/2.1");
+        for (briefing, line) in [
+            (&column, "Base: feature/search"),
+            (&plain, "Base: release/2.1"),
+        ] {
+            assert!(briefing.lines().any(|l| l == line), "{briefing}");
         }
     }
 
@@ -1371,7 +1411,7 @@ mod tests {
     fn a_task_with_no_workflow_is_briefed_without_a_column() {
         use ariadne_store::defaults::ste;
 
-        let briefing = task_briefing(&task(), &repo());
+        let briefing = task_briefing(&task(), &repo(), "main");
         let nudge = task_resume(&task());
         assert!(briefing.starts_with("# Render prompts from the database\n"));
         assert!(briefing.contains("Worktree: /worktrees/task-eng\n"));
@@ -1435,6 +1475,7 @@ mod tests {
             default(PromptKind::StepBriefing),
             &task,
             &repo,
+            "main",
             &steps()[0],
             "",
         );
@@ -1455,6 +1496,7 @@ mod tests {
             default(PromptKind::StepBriefing),
             &task,
             &repo,
+            "main",
             &steps[1],
             "",
         );
@@ -1466,6 +1508,7 @@ mod tests {
             default(PromptKind::StepBriefing),
             &task,
             &repo,
+            "main",
             &steps[2],
             "",
         );

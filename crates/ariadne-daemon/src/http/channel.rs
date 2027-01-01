@@ -78,6 +78,7 @@ pub(super) async fn open_pull_request(
         ));
     }
     let repo = state.store.get_repository(&task.repo_id).await?;
+    let base = state.store.task_base_branch(&task).await?;
     let repo_path = std::path::PathBuf::from(&repo.path);
     // Its branch holds the upstream commits unsquashed: the request waits
     // until the base merge brought in each upstream's merge commit.
@@ -102,7 +103,7 @@ pub(super) async fn open_pull_request(
                 "base_unmerged",
                 format!(
                     "merge {} into {} first: the upstream task \"{}\" merged into it",
-                    repo.base_branch, task.branch, upstream.title
+                    base, task.branch, upstream.title
                 ),
             ));
         }
@@ -157,14 +158,7 @@ pub(super) async fn open_pull_request(
     // human reads.
     let body = pulls::strip_trailers(&req.body);
     let url = client
-        .open(
-            &slug,
-            &task.branch,
-            &repo.base_branch,
-            &req.title,
-            &body,
-            true,
-        )
+        .open(&slug, &task.branch, &base, &req.title, &body, true)
         .await
         .map_err(unresolved)?;
 
@@ -226,7 +220,8 @@ pub(super) async fn request(
         .map_err(unresolved)
 }
 
-/// The ref a task's work is compared against. A linked task starts at the
+/// The ref a task's work is compared against, which is its base in effect as
+/// the checkout or the remote has it. A linked task starts at the
 /// fetched remote base, which can be ahead of the local base branch: compare
 /// against that tracking ref, so work that merged on other hosts is neither a
 /// task commit nor part of the task's diff. Any other task compares against
@@ -241,20 +236,21 @@ pub(super) async fn task_base(
     task: &Task,
 ) -> ApiResult<String> {
     let goal = state.store.task_goal(task).await?;
+    let base = state.store.task_base_branch(task).await?;
     let git = &state.launcher.git;
     let dir = std::path::Path::new(&repo.path);
     let remote = repo.forge.as_ref().map_or("origin", |f| f.remote.as_str());
-    let tracking = format!("refs/remotes/{remote}/{}", repo.base_branch);
+    let tracking = format!("refs/remotes/{remote}/{base}");
     if !git.has_commit(dir, &tracking).await.unwrap_or(false) {
-        return Ok(repo.base_branch.clone());
+        return Ok(base);
     }
     let ahead = goal.origin_goal_id.is_some()
         || git
-            .is_ancestor(dir, &repo.base_branch, &tracking)
+            .is_ancestor(dir, &base, &tracking)
             .await
             .unwrap_or(false);
     Ok(match ahead {
         true => tracking,
-        false => repo.base_branch.clone(),
+        false => base,
     })
 }

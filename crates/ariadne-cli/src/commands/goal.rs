@@ -230,6 +230,7 @@ pub(crate) async fn run(client: &Client, cmd: GoalCommand, format: Format) -> Re
                         title,
                         description,
                         repository_id,
+                        base_branch: None,
                         issue_url: issue.map(|issue| issue.url),
                         model,
                         effort,

@@ -139,11 +139,13 @@ dto! {
         repository: RepositoryDto,
         usage: GoalUsageDto,
         steps: Vec<WorkflowStepDto>,
+        base_branch: String,
     ) -> GoalDto {
         status: g.status(),
         linked: g.origin_goal_id.map(|origin_goal_id| LinkedGoalDto { origin_goal_id }),
         steps: steps,
         repository: repository,
+        base_branch: base_branch,
         usage: usage,
         .. id, title, title_source, description, issue_url, orchestrated, model, effort, workflow,
            created_at, updated_at
@@ -178,6 +180,7 @@ dto! {
         execution_context: None,
         workflow: None,
         steps: Vec::new(),
+        base_branch: String::new(),
         status: t.status(),
         operation: operation,
         stalled: t.is_stalled(),
@@ -340,13 +343,20 @@ pub(crate) async fn task_dtos_of(
             let id = task.id.clone();
             let depends_on = parts.depends_on.get(&id).cloned().unwrap_or_default();
             let stacked_on = parts.stacked_on.get(&id).cloned().unwrap_or_default();
+            let base_branch = parts.base_branches.get(&id).cloned().unwrap_or_default();
             if let Some(reference) = parts.references.get(&id) {
-                return super::source_tasks::reference_dto(
+                let mut dto = super::source_tasks::reference_dto(
                     &id,
                     reference.clone(),
                     depends_on,
                     stacked_on,
-                );
+                )?;
+                // The cache of a worker that has not answered, or of one of an
+                // older release, holds no base.
+                if dto.base_branch.is_empty() {
+                    dto.base_branch = base_branch;
+                }
+                return Ok(dto);
             }
             let staffing = parts.staffing.get(&id).cloned().unwrap_or_default();
             let usage =
@@ -385,6 +395,7 @@ pub(crate) async fn task_dtos_of(
             dto.host_daemon_id = daemon_id.clone();
             dto.host_pending = parts.unplaced.contains(&id);
             dto.stacked_on = stacked_on;
+            dto.base_branch = base_branch;
             dto.workflow = workflow;
             dto.steps = steps;
             if let Some(remote) = parts.remote_contexts.get(&id).cloned() {
@@ -533,11 +544,11 @@ pub(crate) async fn goal_dtos_of(
             let repository = repositories
                 .iter()
                 .find(|repo| repo.id == goal.repository_id)
-                .cloned()
-                .map(repository_dto)
                 .ok_or_else(|| {
                     StoreError::Invalid(format!("goal {} has no repository", goal.id))
                 })?;
+            let base_branch = goal.base_in_effect(repository).to_string();
+            let repository = repository_dto(repository.clone());
             let usage = goal_usage(
                 parts.seats.remove(&goal.id).unwrap_or_default(),
                 parts.tasks.remove(&goal.id).unwrap_or_default(),
@@ -549,7 +560,7 @@ pub(crate) async fn goal_dtos_of(
                 .into_iter()
                 .map(step_dto)
                 .collect::<Result<Vec<_>, StoreError>>()?;
-            Ok(goal_dto(goal, repository, usage, steps))
+            Ok(goal_dto(goal, repository, usage, steps, base_branch))
         })
         .collect()
 }

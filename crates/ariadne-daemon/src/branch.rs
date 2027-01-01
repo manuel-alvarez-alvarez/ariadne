@@ -478,6 +478,7 @@ mod tests {
 
     fn task(repo: &Path) -> Task {
         Task {
+            base_branch: None,
             title_source: None,
             title_session_id: None,
             step: None,

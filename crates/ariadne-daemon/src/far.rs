@@ -1081,6 +1081,7 @@ impl Follower<'_> {
             .map(|agent| agent.model.clone())
             .unwrap_or_else(|| goal.model.clone());
         let goal_request = CreateGoalRequest {
+            base_branch: None,
             linked: Some(LinkedGoalDto {
                 origin_goal_id: goal.id.clone(),
             }),

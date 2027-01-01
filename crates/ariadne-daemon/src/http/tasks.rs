@@ -16,7 +16,7 @@ use ariadne_api::tasks::{
     TaskTransitionDto, TransitionRequest, UpdateTaskRequest,
 };
 use ariadne_core::{Actor, GoalStatus, TaskStatus};
-use ariadne_store::{Goal, NewTask, NewTaskAgent, Task, TaskFilter, TaskUpdate};
+use ariadne_store::{Goal, NewStandaloneTask, NewTask, NewTaskAgent, Task, TaskFilter, TaskUpdate};
 
 use super::AppState;
 use super::caller::{CallCtx, call_ctx, ensure_task_scope};
@@ -1103,7 +1103,10 @@ pub(super) async fn list_transitions(
 /// Create a local task without a goal. Only the user can create one.
 #[utoipa::path(post, path = "/v1/tasks", tag = "tasks",
     request_body = ariadne_api::tasks::CreateStandaloneTaskRequest,
-    responses((status = 201, body = TaskDto), (status = 400), (status = 403), (status = 404)))]
+    responses((status = 201, body = TaskDto),
+        (status = 400, description = "invalid request, such as a base that is no branch name"),
+        (status = 403), (status = 404),
+        (status = 409, description = "the checkout lacks the named base branch")))]
 pub(super) async fn create_standalone(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -1127,6 +1130,14 @@ pub(super) async fn create_standalone(
         }
     };
     if let Some(host) = &host {
+        // The draft of a worker carries no named base yet: without this, the
+        // task would run on the base branch of the repository there.
+        if let Some(base) = &req.base_branch {
+            return Err(ApiError::conflict(format!(
+                "host {host} does not support a named base branch, so it cannot run the task on \
+                 {base}; name host local"
+            )));
+        }
         let mut agents = far_agents(&req.agents)?;
         let steps = state
             .store
@@ -1151,19 +1162,29 @@ pub(super) async fn create_standalone(
         return super::source_tasks::create(&state, None, workflow, &req.repo_id, host, request)
             .await;
     }
-    let (repo, title, description) = (&req.repo_id, title.as_str(), &req.description);
-    let workflow = req.workflow.as_deref();
-    let store = &state.store;
-    let task = if req.host.is_none() {
-        let agents = unplaced_agents(&state, repo, &req.agents, true, title_source, true).await?;
-        store
-            .create_unplaced_standalone_task(repo, title, description, workflow, agents)
-            .await?
-    } else {
-        let agents = resolve_agents(&state, &req.agents, true).await?;
-        store
-            .create_standalone_task(repo, title, description, workflow, agents)
-            .await?
+    let unplaced = req.host.is_none();
+    let agents = match unplaced {
+        true => {
+            let (repo, agents) = (&req.repo_id, &req.agents);
+            unplaced_agents(&state, repo, agents, true, title_source, true).await?
+        }
+        false => resolve_agents(&state, &req.agents, true).await?,
+    };
+    if let Some(base) = &req.base_branch {
+        let repo = state.store.get_repository(&req.repo_id).await?;
+        super::repositories::check_base(&state, &repo, base).await?;
+    }
+    let new = NewStandaloneTask {
+        repo_id: req.repo_id,
+        title,
+        description: req.description,
+        workflow: req.workflow,
+        agents,
+        base_branch: req.base_branch,
+    };
+    let task = match unplaced {
+        true => state.store.create_unplaced_standalone_task(new).await?,
+        false => state.store.create_standalone_task(new).await?,
     };
     // The answer is the task as it was made: the wake can give it a host.
     let dto = task_dto_of(&state.store, task).await?;

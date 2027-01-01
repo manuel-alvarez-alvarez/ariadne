@@ -749,6 +749,20 @@ impl GitManager {
         )
     }
 
+    /// Whether work can start from `base`: the checkout has the branch, or it
+    /// is the unborn base branch of the repository, which HEAD names before the
+    /// first commit.
+    pub(crate) async fn has_base(
+        &self,
+        repo: &Path,
+        base: &str,
+        repository_base: &str,
+    ) -> Result<bool> {
+        Ok(self.branch_exists(repo, base).await?
+            || (base == repository_base
+                && self.current_branch(repo).await.ok().as_deref() == Some(base)))
+    }
+
     /// The commit `branch` points at, as a full sha.
     pub(crate) async fn branch_tip(&self, repo: &Path, branch: &str) -> Result<String> {
         self.git(

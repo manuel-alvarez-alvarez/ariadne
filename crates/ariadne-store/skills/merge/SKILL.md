@@ -17,7 +17,14 @@ The report can say that the work is on the base already. Where the branch
 then holds no commit past `<upstream>`, skip steps 2 to 6. Pass the work with
 nothing to land.
 
-1. Where a remote exists, run `git fetch <remote> <base>`.
+1. Where a remote exists, run
+   `git ls-remote --exit-code --heads <remote> refs/heads/<base>`. Take the
+   case of its exit code:
+   - 0: run `git fetch <remote> <base>`.
+   - 2: the remote lacks the base. Fetch nothing. The push of step 5 makes
+     the branch.
+   - Any other code is no proof that the remote lacks the base. Run it again.
+     Where it fails again, send the error to the requester. Land nothing.
 
    Done when the upstream ref is current.
 2. Read the repository's history rules first. Then run
@@ -70,7 +77,8 @@ nothing to land.
 ### Names
 
 `<repo>` is the primary checkout of the repository. `<upstream>` is
-`<remote>/<base>` where `git remote -v` names a remote, else `<base>`.
+`<remote>/<base>` where `git remote -v` names a remote that has the base, else
+the local `<base>`.
 
 ### Where a failure goes
 

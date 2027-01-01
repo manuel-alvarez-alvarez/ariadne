@@ -203,3 +203,76 @@ async fn a_checkout_with_no_such_remote_reads_the_refs_on_disk() {
     sh(&r.path, "git update-ref refs/remotes/origin/main fix");
     assert_eq!(r.diff().await, "", "the tracking ref, where there is one");
 }
+
+/// With no answer of the forge and no read held, the request of a task is read
+/// against the base in effect of the task.
+#[tokio::test]
+async fn a_task_request_with_no_forge_answer_reads_the_named_base() {
+    let stub = stub_forge_cli(json!([]));
+    let h = request_harness().forge_cli(&stub).await;
+    let (path, first) = checkout(&h);
+    sh(&path, &format!("git branch release {first}"));
+    let second = push(&path);
+    stub.reprogram(script(&Shown::open(&second)));
+    let repo = repository(&h, &path).await;
+    let goal: Value = h
+        .json(
+            crate::common::post_json(
+                "/v1/goals",
+                json!({"title": "Ship it", "repository_id": repo, "model": PIN,
+                       "base_branch": "release"}),
+            ),
+            StatusCode::CREATED,
+        )
+        .await;
+    let goal = h
+        .store
+        .get_goal(goal["id"].as_str().unwrap())
+        .await
+        .unwrap();
+    let record = h.store.get_repository(&repo).await.unwrap();
+    let task = h
+        .task_on(&goal, &record, "Keep", crate::common::test_pin())
+        .await;
+    h.advance(&task, ariadne_core::TaskStatus::InProgress).await;
+    let task = h.store.get_task(&task.id).await.unwrap();
+    let agent = h.store.current_column_agent(&task).await.unwrap().unwrap();
+    // The stub forge has no entry for this request.
+    let (pull, _) = h
+        .store
+        .upsert_pull_request(ariadne_store::NewPullRequest {
+            repository_id: repo,
+            number: 2,
+            url: "https://github.com/acme/widgets/pull/2".into(),
+            role: "author".into(),
+            origin_task_id: Some(task.id.clone()),
+        })
+        .await
+        .unwrap();
+    let worktree = h.at("task-worktree");
+    sh(
+        &path,
+        &format!(
+            "git worktree add -q --detach {} {second}",
+            worktree.display()
+        ),
+    );
+    h.store
+        .create_session(ariadne_store::NewSession {
+            goal_id: Some(goal.id),
+            task_id: Some(task.id),
+            seat: Some(ariadne_core::Seat::Agent),
+            task_agent_id: Some(agent.id),
+            model: PIN.into(),
+            effort: None,
+            worktree_path: Some(worktree.display().to_string()),
+            pull_request_id: None,
+        })
+        .await
+        .unwrap();
+
+    let tree: Value = h.get(&format!("/v1/pull-requests/{}/tree", pull.id)).await;
+
+    assert_eq!(tree["head_sha"], second);
+    assert_eq!(tree["base_sha"], first, "the tip of `release`");
+}

@@ -124,16 +124,17 @@ async fn fill(h: &Harness, goal: &Goal, repo: &Repository, number: i64) -> Fille
 
     let standalone = h
         .store
-        .create_standalone_task(
-            &repo.id,
-            "standalone",
-            "do things",
-            Some(&goal.workflow),
-            vec![
+        .create_standalone_task(ariadne_store::NewStandaloneTask {
+            repo_id: repo.id.clone(),
+            title: "standalone".into(),
+            description: "do things".into(),
+            workflow: Some(goal.workflow.clone()),
+            agents: vec![
                 staffing("develop", &["coding"]),
                 staffing("review", &["code-review"]),
             ],
-        )
+            base_branch: None,
+        })
         .await
         .unwrap();
 
@@ -141,7 +142,14 @@ async fn fill(h: &Harness, goal: &Goal, repo: &Repository, number: i64) -> Fille
     agent.pin.effort = Some("high".into());
     let plain = h
         .store
-        .create_standalone_task(&repo.id, "plain", "do things", None, vec![agent])
+        .create_standalone_task(ariadne_store::NewStandaloneTask {
+            repo_id: repo.id.clone(),
+            title: "plain".into(),
+            description: "do things".into(),
+            workflow: None,
+            agents: vec![agent],
+            base_branch: None,
+        })
         .await
         .unwrap();
 
@@ -467,13 +475,14 @@ async fn a_full_page_of_tasks_with_no_workflow_stays_below_100_kb() {
         agent.pin.model = "claude-agent-acp:claude-sonnet-5".into();
         agent.pin.effort = Some("medium".into());
         h.store
-            .create_standalone_task(
-                &repo.id,
-                &format!("Bump the dependencies of crate {number}"),
-                "do things",
-                None,
-                vec![agent],
-            )
+            .create_standalone_task(ariadne_store::NewStandaloneTask {
+                repo_id: repo.id.clone(),
+                title: format!("Bump the dependencies of crate {number}"),
+                description: "do things".into(),
+                workflow: None,
+                agents: vec![agent],
+                base_branch: None,
+            })
             .await
             .unwrap();
     }
@@ -621,7 +630,14 @@ async fn the_live_tasks_are_those_of_live_goals_and_the_unended_ones_with_no_goa
         ];
         let task = h
             .store
-            .create_standalone_task(&repo.id, title, "do", Some(&live.workflow), steps)
+            .create_standalone_task(ariadne_store::NewStandaloneTask {
+                repo_id: repo.id.clone(),
+                title: title.into(),
+                description: "do".into(),
+                workflow: Some(live.workflow.clone()),
+                agents: steps,
+                base_branch: None,
+            })
             .await
             .unwrap();
         alone.push(task.id);

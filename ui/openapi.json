@@ -1458,12 +1458,14 @@
               }
             }
           },
-          "400": {},
+          "400": {
+            "description": "invalid request, such as a base that is no branch name"
+          },
           "404": {
             "description": "no such repository or workflow"
           },
           "409": {
-            "description": "every goal linked to the same origin goal has ended"
+            "description": "the checkout lacks the named base branch, or every goal linked to the same origin goal has ended"
           },
           "422": {
             "description": "invalid request fields"
@@ -7141,9 +7143,14 @@
               }
             }
           },
-          "400": {},
+          "400": {
+            "description": "invalid request, such as a base that is no branch name"
+          },
           "403": {},
-          "404": {}
+          "404": {},
+          "409": {
+            "description": "the checkout lacks the named base branch"
+          }
         }
       }
     },
@@ -10152,6 +10159,14 @@
           "model"
         ],
         "properties": {
+          "base_branch": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The branch every task of the goal starts from and lands on, one that\nthe checkout has. Omitted or null = the base branch of the repository,\nas it is at each use. It cannot change once the goal is created.",
+            "example": "feature/search"
+          },
           "description": {
             "type": "string"
           },
@@ -10410,6 +10425,14 @@
             "items": {
               "$ref": "#/components/schemas/AgentAssignment"
             }
+          },
+          "base_branch": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The branch the task starts from and lands on, one that the checkout\nhas. Omitted or null = the base branch of the repository, as it is at\neach use. It cannot change once the task is created.",
+            "example": "release/2.1"
           },
           "description": {
             "type": "string"
@@ -12271,11 +12294,17 @@
           "orchestrated",
           "model",
           "repository",
+          "base_branch",
           "usage",
           "created_at",
           "updated_at"
         ],
         "properties": {
+          "base_branch": {
+            "type": "string",
+            "description": "The base in effect: the base branch that the create of the goal named,\nelse the base branch of `repository` as it stands now. Empty only from\na daemon of an older release, which sends none.",
+            "example": "main"
+          },
           "created_at": {
             "type": "string"
           },
@@ -17616,6 +17645,7 @@
           "agents",
           "depends_on",
           "branch",
+          "base_branch",
           "stalled",
           "usage",
           "created_at",
@@ -17628,6 +17658,11 @@
               "$ref": "#/components/schemas/TaskAgentDto"
             },
             "description": "The agents staffed on the task, one per column of its goal's\nworkflow, in the order the orchestrator listed them. What each one can\ndo is the skills it carries."
+          },
+          "base_branch": {
+            "type": "string",
+            "description": "The base in effect, which the branch starts from and lands on: the\nbase branch named at the create of the goal, or of a task without a\ngoal, else the base branch of the repository as it stands now. Empty\nonly from a daemon of an older release, which sends none.",
+            "example": "main"
           },
           "branch": {
             "type": "string",
