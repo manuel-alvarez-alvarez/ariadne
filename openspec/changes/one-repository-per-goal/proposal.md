@@ -51,7 +51,8 @@ None.
 - `acp-runtime`: the permission mode of an orchestrator.
 - `repositories-branches-and-worktrees`: the default workflow and the checkout of
   an orchestrator.
-- `hosts`: the request of a linked goal, and the one request format that changes.
+- `hosts`: the request of a linked goal, and the exceptions of the goal request and
+  the goal answer to the compatibility rules.
 - `metrics`: the `repo` label of a goal.
 - `prompts-and-simplified-technical-english`: the repository in the briefing of
   the orchestrator.

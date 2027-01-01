@@ -2,6 +2,20 @@
 
 ## MODIFIED Requirements
 
+### Requirement: Additive fields
+All new fields SHALL be additive, except `GoalDto.repository`, which comes in
+place of the list `repos` (`http-api-event-stream-and-usage`, "Repository of a
+goal answer").
+
+#### Scenario: An older reader
+- **WHEN** it reads a response with new fields that is not a `GoalDto`
+- **THEN** the old fields keep their form
+
+#### Scenario: A goal answer
+- **WHEN** an older reader reads a `GoalDto`
+- **THEN** the answer has `repository` and no `repos`
+- **AND** the other old fields keep their form
+
 ### Requirement: Request formats
 Existing request formats SHALL be unchanged, except `POST /v1/goals`, which takes
 `repository_id` in place of `repository_ids` (`http-api-event-stream-and-usage`,
@@ -14,6 +28,18 @@ Existing request formats SHALL be unchanged, except `POST /v1/goals`, which take
 #### Scenario: An older goal request
 - **WHEN** a client sends `POST /v1/goals` with `repository_ids`
 - **THEN** the daemon refuses it
+
+### Requirement: CLI without the new fields
+The CLI SHALL read responses without the new fields, except a `GoalDto` with no
+`repository`, which an older daemon sends.
+
+#### Scenario: An older daemon
+- **WHEN** a response that is not a `GoalDto` has no new field
+- **THEN** the CLI reads it
+
+#### Scenario: A goal of an older daemon
+- **WHEN** a `GoalDto` has no `repository`
+- **THEN** the CLI reports that it cannot read the answer
 
 ### Requirement: Linked goal on the host
 `POST /v1/goals` with `linked: { origin_goal_id }` SHALL give the workflow,
