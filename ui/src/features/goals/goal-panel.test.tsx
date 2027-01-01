@@ -140,6 +140,22 @@ it("shows the repository of the goal on the full width", async () => {
   expect(repositories.querySelector(".lucide-git-branch")).toBeTruthy()
 })
 
+const baseOf = async () => {
+  await screen.findByText("Repository")
+  const fact = factsOf().get("Repository") as HTMLElement
+  return within(fact).getByRole("button", { name: "Copy base branch" }).parentElement?.textContent
+}
+
+it("shows the named base of the goal", async () => {
+  openGoal({ base_branch: "feature/search", repository: aRepository({ base_branch: "main" }) })
+  expect(await baseOf()).toBe("feature/search")
+})
+
+it("shows the repository base of a goal of an older host", async () => {
+  openGoal({ base_branch: undefined, repository: aRepository({ base_branch: "trunk" }) })
+  expect(await baseOf()).toBe("trunk")
+})
+
 it("shows a goal of an older host without its repository", async () => {
   openGoal({ orchestrated: false, repository: undefined })
   await screen.findByText("Tokens")

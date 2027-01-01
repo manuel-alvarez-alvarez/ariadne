@@ -33,6 +33,7 @@ use super::AppState;
 use super::caller::{call_ctx, ensure_task_scope};
 use super::convert::task_dto_of;
 use super::error::{ApiError, ApiResult, Json};
+use super::placement::{Needs, place_task};
 use super::tasks::{check_host, far_client, far_error, resolve_agents};
 use crate::far::{CopyRevoke, revoke_copy, takes_moves};
 
@@ -93,13 +94,15 @@ async fn run(
         .base_branch
         .as_deref()
         .or_else(|| goal.as_ref().and_then(|goal| goal.base_branch.as_deref()));
-    let requirements = super::placement::Requirements {
-        goal_less: goal.is_none(),
-        title_source: dto.title_source.as_deref(),
-        named_base: base_branch.is_some(),
-    };
     let repo = state.store.get_repository(&task.repo_id).await?;
     let models: Vec<String> = assignments.iter().map(|a| a.model.clone()).collect();
+    let needs = Needs {
+        repo: &repo,
+        models: &models,
+        goal_less: goal.is_none(),
+        title_source: dto.title_source.as_deref(),
+        named_base: base_branch,
+    };
     // A task with no host yet is on none, so any host can take it.
     let from = (!dto.host_pending).then_some(dto.host.as_str());
     let to = match req.host.as_deref() {
@@ -115,7 +118,7 @@ async fn run(
         }
         None => {
             let worker = reference.as_ref().map(|r| r.worker_id.as_str());
-            placed(&state, &repo, &models, requirements, from, worker).await?
+            placed(&state, needs, from, worker).await?
         }
     };
     // A create that its worker has not acknowledged has no branch in the
@@ -448,19 +451,16 @@ fn assignments(
 /// `current`, the worker the task is on (hosts).
 async fn placed(
     state: &AppState,
-    repo: &Repository,
-    models: &[String],
-    requirements: super::placement::Requirements<'_>,
+    needs: Needs<'_>,
     from: Option<&str>,
     current: Option<&str>,
 ) -> ApiResult<String> {
     let mut exclude: Vec<String> = from.into_iter().map(str::to_string).collect();
     let mut reasons = Vec::new();
     loop {
-        let place = super::placement::place_task(state, repo, models, requirements, &exclude);
-        match place.await? {
+        match place_task(state, needs, &exclude).await? {
             Ok(host) if host == LOCAL_HOST => return Ok(host),
-            Ok(host) => match target(state, &host, requirements.goal_less, current).await {
+            Ok(host) => match target(state, &host, needs.goal_less, current).await {
                 Ok(_) => return Ok(host),
                 Err(error) => {
                     reasons.push(format!("{host}: {}", error.body.error.message));

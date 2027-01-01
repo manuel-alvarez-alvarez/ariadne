@@ -1119,16 +1119,34 @@ repository when you omit `--repo`. You can omit `--title` and give a description
 daemon uses its first line with text, and the orchestrator can give the goal a
 more specific title as it starts. A task in a goal still needs `--title`.
 
+`goal create --base BRANCH` names the branch that every task of the goal starts
+from and lands on. Without it, the goal uses the base branch of its repository.
+The named base is fixed at the create:
+
+```sh
+ariadne goal create --title "Add search" --repo ~/projects/api \
+    --model codex-acp:<model-id> --base feature/search
+```
+
+A task of a goal takes no `--base` of its own, and `task create <goal-id>`
+refuses the flag. `goal inspect` shows the repository with the base in effect.
+`task inspect` prints it as `base`, except for a review or babysit
+task. See [`goal-and-task-lifecycle`](../openspec/specs/goal-and-task-lifecycle/spec.md).
+
 A task needs no goal. Leave the goal out and give `--repo`, a repository id or
 registered path. `--workflow NAME` is optional; `--host NAME` names a ready
 host. Without it, the daemon [picks the host](hosts.md#how-the-daemon-places-a-task).
 `--host local` also leaves the choice to the daemon. `--depends-on` is refused,
 since no other task is there to wait for. With a workflow, `--agent` staffs each
-column as above. Without one, give exactly one `--agent` with no column:
+column as above. Without one, give exactly one `--agent` with no column.
+`--base BRANCH` names the branch that the task starts from and lands on, in
+place of the base branch of the repository:
 
 ```sh
 ariadne task create -d "Bump the lockfile for the next release" --repo ~/projects/api \
     --agent :coding=codex-acp:<model-id>@high --host build
+ariadne task create -d "Backport the fix" --repo ~/projects/api \
+    --agent :coding=codex-acp:<model-id> --base release/2.1
 ariadne task ls --no-goal
 ```
 
@@ -1563,8 +1581,8 @@ the built-in help screen.
 | `skill` | `ls`, `get NAME`, `inspect NAME`, `create NAME [--file FILE]`, `set NAME [--file FILE]`, `reset NAME [-y]`, `rm NAME [-y]`. |
 | `workflow` | `ls`, `show NAME`, `check [--file FILE]`, `create NAME [--file FILE]`, `update NAME [--file FILE]`, `reset NAME [-y]`, `rm NAME [-y]`. |
 | `repo` | `ls`, `inspect ID`, `add PATH`, `update ID`, `rm ID [-y]`. Add and update use `--branch`, `--description`, `--permission-mode auto\|ask\|learn\|ai`, `--workflow`, and `--forge on\|off`; update also uses `--path`. |
-| `goal` | `create --model AGENT:MODEL [--title] [-d\|--description] [--from-issue] [--repo REPO] [--effort] [--workflow]`; `ls [--status STATUS,...] [-a] [--watch]`; `inspect`, `complete`, `cancel [-y]`, `rm [-y]`, and `attach` take an ID. |
-| `task` | `create [GOAL] [--title TEXT] --agent [STEP][:SKILLS]=MODEL[@EFFORT] [--description] [--depends-on]... [--repo]` (the title is required with `GOAL`); `update ID` accepts `--title`, `--description`, repeatable `--agent` and `--depends-on`, or `--clear-depends-on`; `ls` accepts `--goal`, repeatable `--status`, `-a`, `--step`, and `--watch`; `inspect`, `history`, `cancel [-y]`, `retry`, `rm [-y]` (a failed, finished or cancelled task), `move [--to HOST]`, `diff`, `attach [--seat] [--step]`, and `logs [--seat] [-f] [--steps] [--tail] [--since] [--kind]...` take an ID. |
+| `goal` | `create --model AGENT:MODEL [--title] [-d\|--description] [--from-issue] [--repo REPO] [--effort] [--workflow] [--base BRANCH]`; `ls [--status STATUS,...] [-a] [--watch]`; `inspect`, `complete`, `cancel [-y]`, `rm [-y]`, and `attach` take an ID. |
+| `task` | `create [GOAL] [--title TEXT] --agent [STEP][:SKILLS]=MODEL[@EFFORT] [--description] [--depends-on]... [--repo] [--base BRANCH]` (the title is required with `GOAL`, and `--base` is only for a task with no goal); `update ID` accepts `--title`, `--description`, repeatable `--agent` and `--depends-on`, or `--clear-depends-on`; `ls` accepts `--goal`, repeatable `--status`, `-a`, `--step`, and `--watch`; `inspect`, `history`, `cancel [-y]`, `retry`, `rm [-y]` (a failed, finished or cancelled task), `move [--to HOST]`, `diff`, `attach [--seat] [--step]`, and `logs [--seat] [-f] [--steps] [--tail] [--since] [--kind]...` take an ID. |
 | `session` | `ls` accepts `--agent`, `--task`, `--goal`, `--pull-request`, repeatable `--status`, `--seat`, `--attention`, `--dir`, `--since`, `--until`, `--search`, `--limit`, `--cursor`, `-a`, and `--watch`; `switch ID --model AGENT:MODEL [--effort]`; `inspect ID`; `send ID TEXT`; `logs ID [-f] [--steps] [--tail] [--since] [--kind]...`; `resume ID`; `kill ID [-y]`. |
 | `events`, `attention`, `attach` | `events [-f] [--goal] [--task] [--session] [--kind]...`; `attention [--watch]`; `attach ID [--seat orchestrator\|agent\|reviewer\|keeper]`. |
 | `query` | `query EXPR [--at RFC3339\|SPAN \| --since RFC3339\|SPAN [--step SPAN]]`; evaluates the supported PromQL subset at now, at `--at`, or as a range from `--since`. |

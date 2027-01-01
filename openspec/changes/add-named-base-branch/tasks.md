@@ -38,25 +38,25 @@ the item says that the test exists. Run the Rust tests with
 
 ## 3. named-base-cli
 
-- [ ] 3.1 Send `goal create --base`, also with `--from-issue`, and print the refusal of the daemon; verify with `commands/goal.rs` `a_goal_create_sends_its_base` and `a_refused_base_prints_the_message_of_the_daemon` in `crates/ariadne-cli/src/`
-- [ ] 3.2 Send `task create --base` with no goal; verify with `crates/ariadne-cli/tests/task_create.rs` `a_goal_less_task_sends_its_base`
-- [ ] 3.3 Refuse `--base` with a goal, and send nothing; verify with `task_create.rs` `a_goal_task_takes_no_base_flag`
-- [ ] 3.4 Show the base in effect in `goal inspect`, and the base of the repository for a goal of an older daemon; verify with `commands/goal.rs` `goal_inspect_names_the_base_in_effect` and `a_goal_of_an_older_daemon_shows_the_repository_base`
-- [ ] 3.5 Print `base` after `branch` in `task inspect`, and no such line for a review task, a babysit task or a task of an older daemon; verify with `commands/task.rs` `task_inspect_names_the_base_in_effect` and `an_operation_task_and_an_older_task_print_no_base`
-- [ ] 3.6 Document `--base` on both commands in `docs/cli.md`; verify that `grep -n -- "--base" docs/cli.md` finds both
+- [x] 3.1 Send `goal create --base`, also with `--from-issue`, and print the refusal of the daemon; verify with `commands/goal.rs` `a_goal_create_sends_its_base` and `a_refused_base_prints_the_message_of_the_daemon` in `crates/ariadne-cli/src/`
+- [x] 3.2 Send `task create --base` with no goal; verify with `crates/ariadne-cli/tests/task_create.rs` `a_goal_less_task_sends_its_base`
+- [x] 3.3 Refuse `--base` with a goal, and send nothing; verify with `task_create.rs` `a_goal_task_takes_no_base_flag`
+- [x] 3.4 Show the base in effect in `goal inspect`, and the base of the repository for a goal of an older daemon; verify with `commands/goal.rs` `goal_inspect_names_the_base_in_effect` and `a_goal_of_an_older_daemon_shows_the_repository_base`
+- [x] 3.5 Print `base` after `branch` in `task inspect`, and no such line for a review task, a babysit task or a task of an older daemon; verify with `commands/task.rs` `task_inspect_names_the_base_in_effect` and `an_operation_task_and_an_older_task_print_no_base`
+- [x] 3.6 Document `--base` on both commands in `docs/cli.md`; verify that `grep -n -- "--base" docs/cli.md` finds both
 
 ## 4. named-base-desktop
 
-- [ ] 4.1 Add the field `Base branch` to the New dialog on Goal and on Task, and none on Session; verify with `ui/src/features/new/new-dialog.test.tsx` "sends the base of a goal and of a task" and "has no base field on Session"
-- [ ] 4.2 Send no base for an empty field, and trim a name; verify with `new-dialog.test.tsx` "sends no base for an empty field" and "trims the base"
-- [ ] 4.3 Show the base of the picked repository as the placeholder; verify with `new-dialog.test.tsx` "shows the base of the picked repository as the placeholder"
-- [ ] 4.4 Keep the text through a change of repository, host and kind, and do not save it; verify with `new-dialog.test.tsx` "keeps the base through a change of repository, host and kind" and `last-choices.test.tsx` "does not keep the base of the last goal"
-- [ ] 4.5 Show a refused base in the dialog with the text kept; verify with `new-dialog.test.tsx` "shows the reason of a refused base and keeps the text"
-- [ ] 4.6 Show the field whole in a window of 900 by 600 pixels; verify with `new-dialog.browser.test.tsx` "shows the base field whole in the smallest window"
-- [ ] 4.7 Show the base in effect in the goal facts and the goal tooltip, and the base of the repository for a goal of an older host; verify with `ui/src/features/goals/goal-panel.test.tsx` "shows the named base of the goal" and "shows the repository base of a goal of an older host", and `goal-board.test.tsx` "names the base of the goal in its tooltip"
-- [ ] 4.8 Add the fact `Base` after `Branch` in the task panel, and none for a review task, a babysit task or a task of an older host; verify with `ui/src/features/tasks/task-panel.test.tsx` "shows the base of the task after its branch" and "shows no base for a request operation or an older host"
-- [ ] 4.9 Read the goals and the tasks again after an edit of a repository; verify with `ui/src/events/dispatch.test.ts` "reads the tasks again when a repository changes"
-- [ ] 4.10 Keep the base of the repository in the Repositories screen and in the repository picker; verify with `ui/src/features/repositories/repositories-page.test.tsx`, which exists
+- [x] 4.1 Add the field `Base branch` to the New dialog on Goal and on Task, and none on Session; verify with `ui/src/features/new/new-dialog.test.tsx` "sends the base of a goal and of a task" and "has no base field on Session"
+- [x] 4.2 Send no base for an empty field, and trim a name; verify with `new-dialog.test.tsx` "sends no base for an empty field" and "trims the base"
+- [x] 4.3 Show the base of the picked repository as the placeholder; verify with `new-dialog.test.tsx` "shows the base of the picked repository as the placeholder"
+- [x] 4.4 Keep the text through a change of repository, host and kind, and do not save it; verify with `new-dialog.test.tsx` "keeps the base through a change of repository, host and kind" and `last-choices.test.tsx` "does not keep the base of the last goal"
+- [x] 4.5 Show a refused base in the dialog with the text kept; verify with `new-dialog.test.tsx` "shows the reason of a refused base and keeps the text"
+- [x] 4.6 Show the field whole in a window of 900 by 600 pixels; verify with `new-dialog.browser.test.tsx` "shows the base field whole in the smallest window"
+- [x] 4.7 Show the base in effect in the goal facts and the goal tooltip, and the base of the repository for a goal of an older host; verify with `ui/src/features/goals/goal-panel.test.tsx` "shows the named base of the goal" and "shows the repository base of a goal of an older host", and `goal-board.test.tsx` "names the base of the goal in its tooltip"
+- [x] 4.8 Add the fact `Base` after `Branch` in the task panel, and none for a review task, a babysit task or a task of an older host; verify with `ui/src/features/tasks/task-panel.test.tsx` "shows the base of the task after its branch" and "shows no base for a request operation or an older host"
+- [x] 4.9 Read the goals and the tasks again after an edit of a repository; verify with `ui/src/events/dispatch.test.ts` "reads the tasks again when a repository changes"
+- [x] 4.10 Keep the base of the repository in the Repositories screen and in the repository picker; verify with `ui/src/features/repositories/repositories-page.test.tsx`, which exists
 
 ## 5. named-base-hosts
 

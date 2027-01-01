@@ -829,10 +829,9 @@ impl GitManager {
             .git(repo, &["remote", "get-url", "--end-of-options", remote])
             .await
             .is_ok();
-        // The full ref: a bare name also matches a branch that only ends in it.
         let on_remote = has_remote
             && self
-                .remote_branch_tip(repo, remote, &format!("refs/heads/{base}"))
+                .remote_branch_tip(repo, remote, base)
                 .await
                 .with_context(|| format!("cannot look for it on the remote {remote}"))?
                 .is_some();
@@ -1170,17 +1169,25 @@ impl GitManager {
         remote: &str,
         branch: &str,
     ) -> Result<Option<String>> {
+        let reference = format!("refs/heads/{branch}");
         let refs = self
             .git(
                 repo,
-                &["ls-remote", "--heads", "--end-of-options", remote, branch],
+                &[
+                    "ls-remote",
+                    "--heads",
+                    "--end-of-options",
+                    remote,
+                    &reference,
+                ],
             )
             .await?;
+        // Git matches the end of a ref name, so each line names its own.
         Ok(refs
             .lines()
-            .next()
-            .and_then(|line| line.split_whitespace().next())
-            .map(str::to_string))
+            .filter_map(|line| line.split_once('\t'))
+            .find(|(_, name)| *name == reference)
+            .map(|(sha, _)| sha.to_string()))
     }
 
     /// Whether `worktree` holds no uncommitted change: a keeper's own

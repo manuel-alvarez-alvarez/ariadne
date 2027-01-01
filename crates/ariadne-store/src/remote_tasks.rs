@@ -220,6 +220,15 @@ impl Store {
             }
         };
         Self::check_step_staffing(&steps, agents, Some("active"))?;
+        // An agent loads a skill once: the table refuses a second row.
+        for agent in agents.iter() {
+            let mut named = std::collections::HashSet::new();
+            if let Some(skill) = agent.skills.iter().find(|skill| !named.insert(*skill)) {
+                return Err(StoreError::Invalid(format!(
+                    "an agent names the skill {skill} twice"
+                )));
+            }
+        }
         Ok(steps)
     }
 

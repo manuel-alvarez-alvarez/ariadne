@@ -34,6 +34,7 @@ import { HostSelect } from "@/components/host-select"
 import { MarkdownField } from "@/components/markdown-field"
 import { Button } from "@/components/ui/button"
 import { Field, FieldError, FieldLabel } from "@/components/ui/field"
+import { Input } from "@/components/ui/input"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { useCreateGoal } from "@/features/goals/queries"
@@ -202,10 +203,12 @@ export function NewDialog({
     if (!written || !form.ready || !form.agents || !form.host || !form.repositoryId || pending)
       return
     const choices = choicesOf(form)
+    const base = edits.base?.trim()
     try {
       const created = await (kind === "goal"
-        ? sendGoal(form.agents, form.host, form.repositoryId)
-        : sendTask(form.repositoryId))
+        ? sendGoal(form.agents, form.host, form.repositoryId, base)
+        : // A session has no base field: a base typed for another kind stays there.
+          sendTask(form.repositoryId, kind === "task" ? base : undefined))
       saveChoices(kind, choices)
       onOpenChange(false)
       onCreated(created)
@@ -218,6 +221,7 @@ export function NewDialog({
     [orchestrator]: AgentRow[],
     host: Host,
     repositoryId: string,
+    base: string | undefined,
   ): Promise<Created> {
     const goal = await createGoal.mutateAsync({
       host,
@@ -227,6 +231,7 @@ export function NewDialog({
         model: orchestrator?.model ?? "",
         ...(orchestrator?.effort ? { effort: orchestrator.effort } : {}),
         repository_id: repositoryId,
+        ...(base ? { base_branch: base } : {}),
         ...(form.workflow && form.workflow !== REPOSITORY_DEFAULT
           ? { workflow: form.workflow }
           : {}),
@@ -242,12 +247,13 @@ export function NewDialog({
     return { kind, host: goal.host, id: goal.id }
   }
 
-  async function sendTask(repositoryId: string): Promise<Created> {
+  async function sendTask(repositoryId: string, base: string | undefined): Promise<Created> {
     const task = await createTask.mutateAsync(
       toCreateStandaloneTaskRequest({
         title: issue?.title,
         description,
         repo_id: repositoryId,
+        base_branch: base,
         workflow: form.workflow ?? NO_WORKFLOW,
         host: form.host ?? LOCAL_HOST,
         agents: form.agents ?? [],
@@ -320,6 +326,25 @@ export function NewDialog({
             ref={descriptionRef}
           />
           <Settings kind={kind} form={form} onEdit={edit} />
+          {kind === "session" ? null : (
+            <Field className="gap-1">
+              <FieldLabel htmlFor="new-base" className="text-xs text-muted-foreground">
+                Base branch
+              </FieldLabel>
+              <Input
+                id="new-base"
+                autoCapitalize="off"
+                autoCorrect="off"
+                spellCheck={false}
+                placeholder={form.repositoryBase}
+                value={edits.base ?? ""}
+                onChange={(event) => {
+                  const base = event.target.value || undefined
+                  edit((edits) => ({ ...edits, base }))
+                }}
+              />
+            </Field>
+          )}
           {form.failed.map((one) => (
             <ErrorState
               key={one.what}

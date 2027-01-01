@@ -131,7 +131,8 @@ async fn an_absent_base_is_made_from_the_repository_base() {
     // The local base is what counts, and the checkout is on another branch.
     sh(
         &path,
-        "git commit -q --allow-empty -m local && git checkout -q next",
+        "git -c user.name=Test -c user.email=test@test commit -q --allow-empty -m local && \
+         git checkout -q next",
     );
     for (request, name) in creates(&repo, BASE).into_iter().zip(["goal", "task"]) {
         let made = create(&h, request).await;
@@ -168,10 +169,11 @@ async fn a_base_that_only_the_remote_has_becomes_a_local_branch() {
 #[tokio::test]
 async fn a_new_base_is_on_the_forge_remote_when_the_create_answers() {
     let (h, repo, path, remote) = toy_with_remote(true).await;
-    // A branch whose name only ends like the base is another branch.
+    // `git ls-remote` also lists a branch whose ref only ends like that of
+    // the base: it is another branch.
     sh(
         &path,
-        &format!("git push -q origin next:refs/heads/team/{BASE}"),
+        &format!("git push -q origin next:refs/heads/team/refs/heads/{BASE}"),
     );
     create(&h, task_create(&repo, BASE)).await;
     assert_eq!(tip(&path, BASE), tip(&path, "main"));
@@ -261,6 +263,10 @@ async fn a_refused_create_leaves_no_new_branch() {
     let body = json!({"title": "Alone", "repo_id": repo.id, "host": "local", "base_branch": BASE,
                       "agents": [{"model": test_pin().model, "skills": ["no-such-skill"]}]});
     h.error(post_json("/v1/tasks", body), StatusCode::CONFLICT)
+        .await;
+    let body = json!({"title": "Alone", "repo_id": repo.id, "host": "local", "base_branch": BASE,
+                      "agents": [{"model": test_pin().model, "skills": ["coding", "coding"]}]});
+    h.error(post_json("/v1/tasks", body), StatusCode::BAD_REQUEST)
         .await;
     assert!(!branch_exists(&path, BASE));
     assert!(!branch_exists(&remote, BASE));

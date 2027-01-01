@@ -55,6 +55,8 @@ export function useUpdateRepository() {
       // this one until the goals are read again. The dispatcher does the same
       // for `repository_updated`.
       void queryClient.invalidateQueries({ queryKey: qk.goals.all("local") })
+      // A task with no named base has the base of its repository.
+      void queryClient.invalidateQueries({ queryKey: qk.tasks.all("local") })
     },
   })
 }

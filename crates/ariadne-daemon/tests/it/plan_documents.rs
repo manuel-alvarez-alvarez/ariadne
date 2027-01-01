@@ -666,6 +666,35 @@ async fn a_task_with_no_host_needs_one_host_for_all_its_models() {
     assert_eq!(problems(&document), [(6, refusal.error.message.as_str())]);
 }
 
+/// A named base requires worker support for explicit and automatic placement.
+#[tokio::test]
+async fn a_named_base_on_an_older_host_is_a_problem_for_either_placement() {
+    let p = pair().await;
+    crate::far_tasks::without_named_base_support(&p).await;
+    let repo = forge_repository(&p.local, "mine", "acme/widgets").await;
+    forge_repository(&p.far, "theirs", "acme/widgets").await;
+    let create = json!({"title": "Ship it", "repository_id": repo.id,
+                        "model": test_pin().model, "base_branch": "next"});
+    let goal: GoalDto = p
+        .local
+        .json(post_json("/v1/goals", create), StatusCode::CREATED)
+        .await;
+    let text = PLAN
+        .replace("Effort: low\nSkills: coding\n", "")
+        .replace("stub:one", &p.model);
+    let on_far = text.replace("Host: local", "Host: far");
+    let no_host = text.replace("Host: local\n", "");
+    for (version, text, lines) in [(0, on_far, vec![7]), (1, no_host, vec![16, 18])] {
+        let document = saved(&p.local, save(&goal.id, version, &text)).await;
+        let found: Vec<usize> = document.problems.iter().map(|p| p.line).collect();
+        assert_eq!(found, lines, "{:?}", document.problems);
+        for problem in &document.problems {
+            let why = "upgrade Ariadne on host far: named-base-v1 is required";
+            assert!(problem.message.contains(why), "{}", problem.message);
+        }
+    }
+}
+
 #[tokio::test]
 async fn a_host_without_named_base_support_is_a_problem() {
     let p = pair().await;

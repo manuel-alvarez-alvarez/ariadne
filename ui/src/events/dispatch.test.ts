@@ -129,6 +129,19 @@ describe("repository events", () => {
     expect(stale(queryClient, qk.goals.list("local"))).toBe(true)
   })
 
+  it("reads the tasks again when a repository changes", () => {
+    const queryClient = seeded()
+    queryClient.setQueryData(qk.tasks.detail("local", TASK.id), TASK)
+
+    dispatch(queryClient, {
+      event: "repository_updated",
+      data: { ...REPOSITORY, base_branch: "trunk" },
+    })
+
+    expect(stale(queryClient, qk.tasks.detail("local", TASK.id))).toBe(true)
+    expect(stale(queryClient, qk.goals.list("local"))).toBe(true)
+  })
+
   it("drops a removed repository rather than leaving it in the cache", () => {
     const queryClient = seeded()
 

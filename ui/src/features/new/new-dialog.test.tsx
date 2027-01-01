@@ -307,3 +307,107 @@ it("says a list that did not load, and reads it again", async () => {
   await pickModel(MODEL.id)
   expect(screen.queryByText(/no catalog/)).toBeNull()
 })
+
+const baseField = () => screen.getByRole("textbox", { name: "Base branch" })
+const typeBase = (value: string) => fireEvent.change(baseField(), { target: { value } })
+
+/** A dialog on `kind` with each setting and a description. */
+async function filled(kind: "task" | "goal") {
+  openNewDialog({ kind })
+  await pickRepository(/^\/work\/ariadne/)
+  if (kind === "goal") await pickModel(MODEL.id)
+  else await pickModel(MODEL.id, undefined, "Agent runs on")
+  describeWork("Ship it")
+}
+
+it.each([
+  ["goal", "/v1/goals", "feature/search"],
+  ["task", "/v1/tasks", "release/2.1"],
+] as const)("sends the base of a goal and of a task: %s", async (kind, path, base) => {
+  const seen = stubDaemon()
+  await filled(kind)
+  typeBase(base)
+  submit(kind)
+
+  await waitFor(() => expect(posted(seen)).toHaveLength(1))
+  await closed()
+  expect(posted(seen)[0]?.url.pathname).toBe(path)
+  expect(sent(seen).base_branch).toBe(base)
+})
+
+it("has no base field on Session", async () => {
+  const seen = stubDaemon()
+  await filled("goal")
+  typeBase("feature/search")
+  fireEvent.click(screen.getByRole("tab", { name: "Session" }))
+  await dialog("session")
+  expect(screen.queryByRole("textbox", { name: "Base branch" })).toBeNull()
+  submit("session")
+
+  await waitFor(() => expect(posted(seen)).toHaveLength(1))
+  expect(sent(seen)).not.toHaveProperty("base_branch")
+})
+
+it.each(["", "   "])("sends no base for an empty field: %j", async (text) => {
+  const seen = stubDaemon()
+  await filled("goal")
+  typeBase("x")
+  typeBase(text)
+  submit("goal")
+
+  await waitFor(() => expect(posted(seen)).toHaveLength(1))
+  expect(sent(seen)).not.toHaveProperty("base_branch")
+})
+
+it("trims the base", async () => {
+  const seen = stubDaemon()
+  await filled("goal")
+  typeBase(" feature/search ")
+  submit("goal")
+
+  await waitFor(() => expect(posted(seen)).toHaveLength(1))
+  expect(sent(seen).base_branch).toBe("feature/search")
+})
+
+it("shows the base of the picked repository as the placeholder", async () => {
+  stubDaemon({
+    "/v1/repositories": [REPO, aRepository({ id: "t", path: "/work/trunk", base_branch: "trunk" })],
+  })
+  openNewDialog({ kind: "goal" })
+  await dialog("goal")
+  expect(baseField().getAttribute("placeholder") ?? "").toBe("")
+  await pickRepository(/^\/work\/ariadne/)
+  expect(baseField().getAttribute("placeholder")).toBe("main")
+  await pickRepository(/work\/trunk/)
+  expect(baseField().getAttribute("placeholder")).toBe("trunk")
+})
+
+it("keeps the base through a change of repository, host and kind", async () => {
+  stubDaemon()
+  openNewDialog({ kind: "goal" })
+  await pickRepository(/^\/work\/ariadne/)
+  typeBase("feature/search")
+
+  await pickRepository(/work\/website/)
+  expect(baseField()).toHaveProperty("value", "feature/search")
+  await choose("Host", /box/)
+  expect(baseField()).toHaveProperty("value", "feature/search")
+  fireEvent.click(screen.getByRole("tab", { name: "Task" }))
+  await dialog("task")
+  expect(baseField()).toHaveProperty("value", "feature/search")
+})
+
+it("shows the reason of a refused base and keeps the text", async () => {
+  stubDaemon({
+    "/v1/goals": (_url: URL, one: Request) =>
+      one.method === "POST"
+        ? errorResponse(400, "bad_request", "main~1 is no branch name")
+        : undefined,
+  })
+  await filled("goal")
+  typeBase("main~1")
+  submit("goal")
+
+  expect(await screen.findByText(/main~1 is no branch name/)).toBeTruthy()
+  expect(baseField()).toHaveProperty("value", "main~1")
+})
