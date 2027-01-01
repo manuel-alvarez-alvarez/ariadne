@@ -418,30 +418,34 @@ branches").
 - **THEN** the branch is the base with each unfinished dependency branch merged
 
 ### Requirement: Conflict of the upstream branches
-A merge of the upstream branches that conflicts SHALL fail the task before it
-starts.
+A merge of the upstream branches that conflicts SHALL NOT fail the task. The task
+starts on its first column, on a branch that has every upstream branch without a
+conflict merged in, and the agent of that column merges the others. This is the
+exception to "Branch of a stacked task".
 
 #### Scenario: Conflicting upstreams
-- **GIVEN** two upstream branches that conflict
-- **WHEN** the dependent is about to start
-- **THEN** it is `failed` and no agent starts
+- **GIVEN** two upstream branches that conflict with each other
+- **WHEN** the dependent starts
+- **THEN** it is `in_progress` on its first column
+- **AND** its branch has one of the two merged in
 
-### Requirement: Reason of an upstream conflict
-The failure reason of an upstream merge conflict SHALL name the branch and the
-files.
+#### Scenario: A retried task with work of its own
+- **GIVEN** a failed task whose branch holds a commit that conflicts with the
+  branch of its unfinished upstream
+- **WHEN** the task is retried
+- **THEN** it is `in_progress` on its first column
+- **AND** its branch still holds that commit
+
+### Requirement: Briefing of an upstream conflict
+The agent of the first column SHALL get the name of each upstream branch in
+conflict, and of each file in conflict (`workflows`, "Conflict in the briefing of
+a column").
 
 #### Scenario: The named files
-- **GIVEN** upstream branches that conflict
-- **WHEN** the dependent fails
-- **THEN** its reason names the branch and the files
-
-### Requirement: Notice of an upstream conflict
-The failure of a task by an upstream merge conflict SHALL tell the orchestrator.
-
-#### Scenario: The orchestrator
-- **GIVEN** upstream branches that conflict
-- **WHEN** the dependent fails
-- **THEN** the orchestrator is told
+- **GIVEN** an upstream branch that conflicts with the base on `engine` and
+  `pump`, and another one that conflicts with it on `hull`
+- **WHEN** the dependent starts
+- **THEN** the briefing of its agent names both branches, each with its own files
 
 ### Requirement: Dependencies that keep the wait for finished
 A dependency on a host, a dependency whose repository is not the one of the task,
@@ -1672,3 +1676,11 @@ goal keeps.
   `/src/beta`
 - **WHEN** the task moves to a host that has a checkout of `/src/beta`
 - **THEN** its repository on that host is that checkout
+
+### Requirement: Dependents of a task in conflict
+A merge conflict on the branch of a task SHALL NOT fail a task that depends on it.
+
+#### Scenario: A chain of three tasks
+- **GIVEN** a task that waits on a stacked task
+- **WHEN** the stacked task starts with a conflict
+- **THEN** the waiting task stays `pending`

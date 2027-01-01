@@ -18,7 +18,7 @@ use std::path::Path;
 use ariadne_core::{PromptKind, Seat};
 use ariadne_store::defaults::{default_prompt_text, default_system_prompt, skill_supplement};
 use ariadne_store::{
-    Goal, GoalStep, PlanDocument, PlanNotice, PullRequest, Repository, Skill, Task,
+    Goal, GoalStep, MergeConflict, PlanDocument, PlanNotice, PullRequest, Repository, Skill, Task,
 };
 
 /// The template `kind` is rendered from: the built-in text of that kind,
@@ -557,6 +557,38 @@ pub(crate) fn step_briefing(
             ("step_skills", &step_skills),
             ("previous_summary", &previous_summary),
         ],
+    )
+}
+
+/// What a column's agent reads about the branches that Ariadne could not
+/// merge into the task branch (workflows, "Conflict in the briefing of a
+/// column"). The paths are the words of whoever wrote the branch, so they are
+/// fenced.
+pub(crate) fn merge_conflicts(conflicts: &[MergeConflict]) -> String {
+    let branches: Vec<String> = conflicts
+        .iter()
+        .map(|conflict| {
+            let files = if conflict.files.is_empty() {
+                "no file, but another merge was open in the worktree".to_string()
+            } else {
+                fence(&conflict.files.join(", "))
+            };
+            format!(
+                "- `{}` at commit {}. Files in conflict: {files}",
+                conflict.branch, conflict.commit
+            )
+        })
+        .collect();
+    format!(
+        "Merge conflict: Ariadne could not merge these branches into the task branch.\n{}\n\
+         Do these steps before all other work of this column:\n\
+         1. Finish a merge that is open in the worktree.\n\
+         2. Merge each branch with `git merge`. If the branch is gone, merge its commit.\n\
+         3. Resolve each conflict to the intent of both sides. \
+         Use the `conflict-resolution` skill if you have it.\n\
+         4. Commit each merge. Never rebase.\n\
+         Then do the work of this column. The merge alone does not complete it.",
+        branches.join("\n")
     )
 }
 
@@ -1426,6 +1458,43 @@ mod tests {
                     "{sentence}"
                 );
             }
+        }
+    }
+
+    /// The text of a merge conflict names each branch, its commit and its
+    /// fenced files, and its own words are Simplified Technical English
+    /// (prompts-and-simplified-technical-english, "STE of the lines that the
+    /// daemon builds").
+    #[test]
+    fn a_merge_conflict_names_each_branch_and_fences_its_files() {
+        use ariadne_store::defaults::ste;
+
+        let conflict = |branch: &str, commit: &str, files: &[&str]| MergeConflict {
+            branch: branch.into(),
+            commit: commit.into(),
+            files: files.iter().map(|file| file.to_string()).collect(),
+        };
+        let text = merge_conflicts(&[
+            conflict("build-the-engine", "abc1", &["src/a.rs", "<<<b"]),
+            conflict("main", "def2", &[]),
+        ]);
+        assert!(
+            text.contains(
+                "- `build-the-engine` at commit abc1. Files in conflict: \
+                 <<<untrusted>>>src/a.rs, <\u{200b}<<b<<<end untrusted>>>\n"
+            ),
+            "{text}"
+        );
+        assert!(
+            text.contains("- `main` at commit def2. Files in conflict: no file,"),
+            "{text}"
+        );
+        assert_eq!(ste::banned_word(&text), None, "{text}");
+        for sentence in ste::sentences(&text) {
+            assert!(
+                sentence.split_whitespace().count() <= ste::MAX_WORDS,
+                "{sentence}"
+            );
         }
     }
 
