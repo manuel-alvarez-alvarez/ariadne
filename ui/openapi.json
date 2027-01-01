@@ -10124,7 +10124,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/LinkedGoalDto",
-                "description": "Start an active goal that receives tasks and has no local orchestrator.\nWhere an `active` goal linked to the same origin goal exists, the\nanswer is `200` with that goal and its own repository."
+                "description": "Start an active goal that receives tasks and has no local orchestrator.\nWhere an `active` goal linked to the same origin goal exists, the\nanswer is `200` with that goal."
               },
               {
                 "type": "null"
