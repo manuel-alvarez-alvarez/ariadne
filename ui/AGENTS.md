@@ -659,7 +659,7 @@ cached sessions lists" and the requirements after it):
 | `workflow_created`, `workflow_updated` | patch `workflows.detail`, invalidate `workflows.lists` |
 | `workflow_deleted` | remove `workflows.detail`, invalidate `workflows.lists` |
 | `repository_created` | patch `repositories.detail`, invalidate `repositories.lists` |
-| `repository_updated` | the same, plus every goal key — goals carry their repositories inline — and `attention.lists`, a forge fetch error being a configuration recovery item's own evidence |
+| `repository_updated` | the same, plus every goal key — each goal carries its repository inline — and `attention.lists`, a forge fetch error being a configuration recovery item's own evidence |
 | `repository_deleted` | remove `repositories.detail`, invalidate `repositories.lists` and `attention.lists` |
 | `ai_permissions_updated` | patch `permissions.ai()` whole — the one settings row, no list beside it |
 | `forge_settings_updated` | patch `forge.tunnel()` whole — the tunnel switch and state, no list beside it |

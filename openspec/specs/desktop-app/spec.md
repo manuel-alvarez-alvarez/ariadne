@@ -8826,7 +8826,7 @@ The keyboard SHALL reach the chevron and the link of a goal line.
 - **THEN** the focus comes to the chevron and to the title link
 
 ### Requirement: Tooltip of a goal title
-The tooltip of the title on a goal line SHALL give the full title, each
+The tooltip of the title on a goal line SHALL give the full title, its
 repository as `path [base_branch]`, the created time, and the progress as done
 against failed and stalled.
 
@@ -9673,26 +9673,6 @@ The repository picker SHALL search the paths.
 - **WHEN** the user types `sec` in the picker
 - **THEN** the picker shows `/second` and not `/first`
 
-### Requirement: Pick order of the repositories of a goal
-A goal SHALL keep the order in which the user picked its repositories.
-
-#### Scenario: Two repositories
-- **WHEN** the user picks `/second` and then `/first` for a goal
-- **THEN** the order of the repositories is `/second`, `/first`
-
-### Requirement: Repository of a new task
-A new task SHALL pick one repository.
-
-#### Scenario: A pick
-- **GIVEN** a goal with the repositories `/first` and `/second`
-- **WHEN** the user picks `/second` for a new task
-- **THEN** the search closes and the picker shows `/second`
-
-#### Scenario: A goal with one repository
-- **GIVEN** a goal with one repository
-- **WHEN** the user opens the form of a new task
-- **THEN** the form shows that repository
-
 ### Requirement: Repository of an edited task
 An edited task SHALL show its assigned repository, and the picker allows no
 change.
@@ -9701,6 +9681,12 @@ change.
 - **GIVEN** a task in the repository `/first`
 - **WHEN** the user opens its edit form
 - **THEN** the picker shows `/first` and the user cannot change it
+
+#### Scenario: A task from before the upgrade
+- **GIVEN** a goal in the repository `/first`, and a task of it in `/second` from
+  before a goal had one repository
+- **WHEN** the user opens its edit form
+- **THEN** the picker shows `/second`
 
 ### Requirement: Name of the agent that needs a model
 Each required model picker SHALL name the agent that needs a model.
@@ -9735,11 +9721,11 @@ workflows.
 
 ### Requirement: Default of the workflow picker of a new goal
 The workflow picker of the New dialog on Goal SHALL start on the
-`default_workflow` of the first picked repository.
+`default_workflow` of the picked repository.
 
 #### Scenario: A repository with a default workflow
 - **GIVEN** a repository whose `default_workflow` is `build-test`
-- **WHEN** the user picks it as the first repository of a new goal
+- **WHEN** the user picks it as the repository of a new goal
 - **THEN** the workflow picker shows `build-test`
 
 ### Requirement: Workflow in the request of a new goal
@@ -15271,10 +15257,10 @@ and the effort.
 - **WHEN** the user picks the host `box`
 - **THEN** the dialog has no picked model and no picked effort
 
-### Requirement: Repositories after a host change
-A change of host in the New dialog on Goal SHALL keep the picked repositories.
-Each one becomes the checkout of the new host for the same forge repository
-(`hosts`, "Forge repository match").
+### Requirement: Repository after a host change
+A change of host in the New dialog on Goal SHALL keep the picked repository.
+It becomes the checkout of the new host for the same forge repository (`hosts`,
+"Forge repository match").
 
 #### Scenario: A checkout on box
 - **GIVEN** the picked repository `/src/widgets` on `local`, and the same forge
@@ -15282,27 +15268,9 @@ Each one becomes the checkout of the new host for the same forge repository
 - **WHEN** the user picks the host `box` and creates the goal
 - **THEN** the field shows `/box/widgets`, and `box` gets its own repository id
 
-### Requirement: One checkout for one pick
-One checkout SHALL stand for one picked repository, also for picks made on
-different hosts.
-
-#### Scenario: Two picks and one checkout
-- **GIVEN** the picks `/local/main` on the branch `main` and `/box/dev` on the
-  branch `dev` of one forge repository, and the host `far` with one checkout,
-  `/far/dev`, on `dev`
-- **WHEN** the user picks the host `far`
-- **THEN** `/far/dev` stands for `/box/dev`
-- **AND** the dialog says that `far` has no checkout for `/local/main`
-
-#### Scenario: A repository that is not picked
-- **GIVEN** the repositories `main` and `dev` of one forge repository on
-  `local`, with `main` picked, and `far` with one checkout on `dev`
-- **WHEN** the user picks the host `far`
-- **THEN** the checkout of `far` does not stand for the pick
-
 ### Requirement: Workflow after a host change
 After a change of host in the New dialog on Goal, the workflow SHALL start again
-from the first repository.
+from the repository.
 
 #### Scenario: Two default workflows
 - **GIVEN** a picked repository with the default workflow `wf-local` on `local`
@@ -15331,16 +15299,16 @@ has no checkout of, and the host.
 - **THEN** the dialog says "box has no checkout of acme/widgets"
 
 ### Requirement: Create with a repository that the host does not have
-The New dialog on Goal SHALL send nothing until the user removes the repository
-that the host has no checkout of, or the host changes.
+The New dialog on Goal SHALL send nothing until the user picks a repository that
+the host has, or the host changes.
 
 #### Scenario: The user removes a saved repository
-- **GIVEN** the saved repositories `/src/widgets` and `/src/plain`, and `box`
-  with a checkout of the first one only
+- **GIVEN** the saved repository `/src/plain`, and `box` with the checkout
+  `/box/widgets` of a different repository only
 - **WHEN** the user picks `box` and submits the dialog
 - **THEN** the app sends nothing
-- **AND** after the user removes `/src/plain`, a submit creates the goal with
-  the checkout of `box`
+- **AND** after the user removes `/src/plain` and picks `/box/widgets`, a submit
+  creates the goal in that checkout
 
 #### Scenario: The host changes back
 - **GIVEN** a dialog that names a repository that `box` does not have
@@ -26632,7 +26600,7 @@ One compact row under the description SHALL hold the settings of the kind:
 ```
 | Kind    | Settings                                              |
 | Session | repository, model with effort, host                   |
-| Goal    | repositories, workflow, model with effort, host       |
+| Goal    | repository, workflow, model with effort, host         |
 | Task    | repository, workflow, host, with its agent rows under |
 |         | them                                                  |
 ```
@@ -26644,7 +26612,7 @@ with a workflow").
 - **WHEN** the user goes through the three kinds
 - **THEN** Session shows Repository, Model and Host
 - **AND** Task shows Repository, Workflow and Host
-- **AND** Goal shows Repositories, Workflow, Model and Host
+- **AND** Goal shows Repository, Workflow, Model and Host
 
 #### Scenario: List that did not load
 - **GIVEN** a daemon that answers the read of the models with an error
@@ -26849,13 +26817,19 @@ The New dialog SHALL open on the choices of the last create of its kind.
 - **THEN** the new session has the same repository, model and effort
 
 ### Requirement: Choices of each kind
-Session, Task and Goal SHALL each keep their own repositories, workflow, host,
+Session, Task and Goal SHALL each keep their own repository, workflow, host,
 and models with their efforts.
 
 #### Scenario: Two kinds with different repositories
 - **GIVEN** a last session in `site` and a last goal in `widgets`
 - **WHEN** the user opens the dialog on Session, and then opens it on Goal
 - **THEN** Session shows `site`, and Goal shows `widgets`
+
+#### Scenario: Saved goal with two repositories
+- **GIVEN** a goal that an older app saved with the repositories `widgets` and
+  `site`, in that order
+- **WHEN** the user opens the dialog on Goal
+- **THEN** Goal shows `widgets` alone
 
 ### Requirement: Agent rows of each workflow
 Task SHALL keep its agent rows for each workflow.
@@ -26925,7 +26899,7 @@ default.
 #### Scenario: Goal with a workflow that is gone
 - **GIVEN** a saved goal with a workflow that no longer exists
 - **WHEN** the dialog opens on Goal
-- **THEN** the workflow is the default of the first repository
+- **THEN** the workflow is the default of the repository
 
 #### Scenario: Task with a workflow that is gone
 - **GIVEN** a saved task with a workflow that no longer exists
@@ -26945,9 +26919,9 @@ A saved choice that does not count SHALL never reach a create.
 - **WHEN** the user writes a description and creates
 - **THEN** the app sends nothing, and the dialog says `Choose a model.`
 
-### Requirement: Saved repositories after a change of host
-After the user changes the host of a goal, the saved repositories on screen
-SHALL count as picks (see "Repositories after a host change").
+### Requirement: Saved repository after a change of host
+After the user changes the host of a goal, the saved repository on screen
+SHALL count as a pick (see "Repository after a host change").
 
 #### Scenario: Saved repository with a checkout on the new host
 - **GIVEN** a goal on `local` with a saved repository that `box` also has
@@ -27773,26 +27747,6 @@ A link in a facts block SHALL have one style: an underline on hover.
 - **WHEN** the user points at the issue link of a goal
 - **THEN** the link gets an underline
 
-### Requirement: Long value in a facts block
-One long value (a path, a branch, a key, a text over 40 characters) or a list
-SHALL take the full width of a facts block. The limit holds for each free text,
-such as a title, a model pin with its effort or an owner.
-
-#### Scenario: Text at the limit
-- **GIVEN** a facts block 544px wide
-- **WHEN** it shows a text of 40 characters and a text of 41 characters
-- **THEN** the first takes one column, and the second the full width
-
-#### Scenario: Orchestrator with a long model name
-- **WHEN** a goal panel shows the pin
-  `claude-agent-acp:claude-sonnet-5-with-a-long-name`
-- **THEN** `Orchestrator` takes the full width
-- **AND** the short pin `stub:model` takes one column
-
-#### Scenario: List of repositories
-- **WHEN** a goal panel shows the repositories of the goal
-- **THEN** `Repositories` takes the full width
-
 ### Requirement: Title in a facts block
 A title in a facts block SHALL wrap and is not cut.
 
@@ -27804,8 +27758,14 @@ A title in a facts block SHALL wrap and is not cut.
 ### Requirement: Fact with no value
 A fact with no value SHALL NOT show. No block shows a dash or placeholder words.
 
+#### Scenario: Goal with no orchestrator and no issue
+- **WHEN** a goal panel shows a goal that has only its tokens and its repository
+- **THEN** the block has `Tokens` and `Repository` alone, with no text
+  `No orchestrator`
+
 #### Scenario: Goal with no orchestrator, issue and repositories
-- **WHEN** a goal panel shows a goal that has only its tokens
+- **GIVEN** a host of an older release, whose goals have no `repository` field
+- **WHEN** a goal panel shows a goal of that host that has only its tokens
 - **THEN** the block has the fact `Tokens` alone, with no text `No orchestrator`
 
 #### Scenario: Task with no worktree, commit and request
@@ -27843,7 +27803,7 @@ A facts block SHALL always show.
 
 ### Requirement: Facts of the goal panel
 The goal panel SHALL show these facts, in this order: `Orchestrator`, `Tokens`,
-`Issue`, `Repositories`.
+`Issue`, `Repository`.
 
 #### Scenario: Goal with each fact
 - **GIVEN** a goal with an orchestrator, an issue and a repository
@@ -27939,14 +27899,14 @@ The `Issue` link SHALL show `#<number>`, or `Issue` where the URL has no number.
 - **WHEN** the user opens its panel
 - **THEN** the link shows `Issue`
 
-### Requirement: Repositories in the goal facts
-`Repositories` SHALL show the folder of each repository and its base branch.
+### Requirement: Repository in the goal facts
+`Repository` SHALL show the folder of the repository and its base branch.
 
 #### Scenario: Goal with one repository
 - **GIVEN** a goal with the repository `/home/me/dev/ariadne` and the base
   branch `main`
 - **WHEN** the user opens its panel
-- **THEN** `Repositories` shows `ariadne` and `main`
+- **THEN** `Repository` shows `ariadne` and `main`
 
 ### Requirement: Session facts inside a goal or a task
 A session inside the panel of a goal or a task SHALL leave out the facts that
@@ -28659,3 +28619,58 @@ sessions and attention items again.
 - **GIVEN** a board that shows a failed task
 - **WHEN** a `task_deleted` event names the task
 - **THEN** the board shows no row of the task
+
+### Requirement: One repository of a new goal
+The repository field of the New dialog on Goal SHALL take one repository.
+
+#### Scenario: A second pick
+- **GIVEN** a New dialog on Goal with the repository `/second`
+- **WHEN** the user picks `/first` in the repository field
+- **THEN** the repository of the goal is `/first` alone
+- **AND** the body of `POST /v1/goals` has the id of `/first` as `repository_id`
+
+#### Scenario: No repository
+- **GIVEN** a New dialog on Goal with no repository
+- **WHEN** the user looks under the form
+- **THEN** the dialog says `Pick a repository.`
+
+### Requirement: Repository in the form of a new task
+The form of a new task of a goal SHALL show the repository of the goal, and the
+picker allows no change.
+
+#### Scenario: The repository of the goal
+- **GIVEN** a goal in the repository `/first`
+- **WHEN** the user opens the form of a new task
+- **THEN** the picker shows `/first` and the user cannot change it
+
+### Requirement: Checkout of a repository that is not picked
+After a change of host, a checkout of the new host that matches a repository
+that is not picked SHALL NOT stand for the pick of the New dialog on Goal.
+
+#### Scenario: A checkout on another branch
+- **GIVEN** the repositories `main` and `dev` of one forge repository on
+  `local`, with `main` picked, and `far` with one checkout on `dev`
+- **WHEN** the user picks the host `far`
+- **THEN** the checkout of `far` does not stand for the pick
+- **AND** the dialog says that `far` has no checkout of it
+
+### Requirement: Full width of a value in a facts block
+One long value (a path, a branch, a key, a text over 40 characters) or a list
+SHALL take the full width of a facts block. The limit holds for each free text,
+such as a title, a model pin with its effort or an owner.
+
+#### Scenario: Text at the limit
+- **GIVEN** a facts block 544px wide
+- **WHEN** it shows a text of 40 characters and a text of 41 characters
+- **THEN** the first takes one column, and the second the full width
+
+#### Scenario: Orchestrator with a long model name
+- **WHEN** a goal panel shows the pin
+  `claude-agent-acp:claude-sonnet-5-with-a-long-name`
+- **THEN** `Orchestrator` takes the full width
+- **AND** the short pin `stub:model` takes one column
+
+#### Scenario: Repository of a goal
+- **WHEN** a goal panel shows the repository of the goal, a path with its base
+  branch
+- **THEN** `Repository` takes the full width
