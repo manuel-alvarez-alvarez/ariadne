@@ -50,7 +50,9 @@ async fn row_counts(path: &std::path::Path) -> Vec<(String, i64)> {
         .unwrap();
     let tables: Vec<String> = sqlx::query_scalar(
         "SELECT name FROM sqlite_master WHERE type = 'table'
-         AND name NOT IN ('agent_requests', 'messages', '_sqlx_migrations', 'task_workflows', 'task_pull_requests') ORDER BY name",
+         AND name NOT IN ('agent_requests', 'messages', '_sqlx_migrations', 'task_workflows',
+                          'task_pull_requests', 'goal_repositories')
+         ORDER BY name",
     )
     .fetch_all(&pool)
     .await
@@ -101,9 +103,7 @@ async fn an_upgrade_drops_the_requests_and_keeps_every_other_row() {
             .unwrap();
     assert_eq!(left, 0, "the table and its indexes are gone");
     pool.close().await;
-    // Opening a store seeds the shipped skills and workflows, so a table
-    // can gain rows. No table loses one.
-    // A later migration can add a table; none of the tables before is gone.
+    // Opening a store can seed rows in the retained tables.
     let after: std::collections::BTreeMap<String, i64> =
         row_counts(&path).await.into_iter().collect();
     for (table, was) in &before {

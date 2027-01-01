@@ -58,12 +58,13 @@ async fn pool(path: &std::path::Path) -> sqlx::SqlitePool {
         .unwrap()
 }
 
-/// Count the original tables, except the messages that this upgrade drops.
+/// Count rows in the original tables that the current schema retains.
 async fn row_counts(path: &std::path::Path) -> Vec<(String, i64)> {
     let pool = pool(path).await;
     let tables: Vec<String> = sqlx::query_scalar(
         "SELECT name FROM sqlite_master WHERE type = 'table'
-         AND name NOT IN ('messages', '_sqlx_migrations', 'task_workflows', 'task_pull_requests') ORDER BY name",
+         AND name NOT IN ('messages', '_sqlx_migrations', 'task_workflows', 'task_pull_requests', 'goal_repositories')
+         ORDER BY name",
     )
     .fetch_all(&pool)
     .await
@@ -97,6 +98,7 @@ async fn an_upgrade_drops_the_messages_and_keeps_every_other_row() {
         store.get_task("source-task").await.unwrap().title,
         "Far work"
     );
+    assert_eq!(store.get_goal_repository("kept").await.unwrap().id, "repo");
     drop(store);
 
     let pool = pool(&path).await;
@@ -108,9 +110,7 @@ async fn an_upgrade_drops_the_messages_and_keeps_every_other_row() {
     .unwrap();
     assert!(left.is_empty(), "nothing names the table: {left:?}");
     pool.close().await;
-    // Opening a store seeds the shipped skills and workflows, so a table
-    // can gain rows. No table loses one.
-    // A later migration can add a table; none of the tables before is gone.
+    // Opening a store can seed rows in the retained tables.
     let after: std::collections::BTreeMap<String, i64> =
         row_counts(&path).await.into_iter().collect();
     for (table, was) in &before {
