@@ -2679,7 +2679,11 @@ export interface paths {
         get?: never;
         put: operations["remote-tasks_put"];
         post?: never;
-        delete?: never;
+        /**
+         * Delete the copy of a task that its source deletes (hosts, "Deletion of a
+         *     far task").
+         */
+        delete: operations["remote-tasks_delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -3580,7 +3584,12 @@ export interface paths {
         get: operations["tasks_get"];
         put?: never;
         post?: never;
-        delete?: never;
+        /**
+         * Delete a task that ended, with its sessions, events and usage. Only the
+         *     user deletes one. The branch and the worktree stay on disk
+         *     (goal-and-task-lifecycle, "Branch and worktree of a deleted task").
+         */
+        delete: operations["tasks_delete"];
         options?: never;
         head?: never;
         /**
@@ -5049,6 +5058,11 @@ export interface components {
             data: components["schemas"]["TaskUpdatedDto"];
             /** @enum {string} */
             event: "task_updated";
+        } | {
+            /** @description A task that ended was deleted, its sessions with it. */
+            data: components["schemas"]["DeletedDto"];
+            /** @enum {string} */
+            event: "task_deleted";
         } | {
             /**
              * @description Covers commits made in the task's worktree: the branch head moved, so
@@ -12115,6 +12129,43 @@ export interface operations {
             };
         };
     };
+    "remote-tasks_delete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     tasks_authorize: {
         parameters: {
             query?: never;
@@ -13778,7 +13829,7 @@ export interface operations {
                 no_goal?: boolean;
                 /**
                  * @description List the tasks of the goals that are planning or active, ended tasks
-                 *     too, and the tasks with no goal that are neither finished nor cancelled.
+                 *     too, and the tasks with no goal that are pending, ready or in progress.
                  */
                 live?: boolean;
                 /** @description Filter by goal id. */
@@ -13879,6 +13930,45 @@ export interface operations {
                 };
             };
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    tasks_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description task id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description the task has not ended, a task that can still run depends on it, or its host cannot delete it */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

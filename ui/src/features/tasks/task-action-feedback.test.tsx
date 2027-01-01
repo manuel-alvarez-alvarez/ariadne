@@ -105,3 +105,59 @@ it("explains what Retry task keeps in the menu", async () => {
     "Retry with the same branch and worktree",
   )
 })
+
+async function askToDelete(answer: () => Response) {
+  feedback.mockClear()
+  const user = userEvent.setup({ delay: null })
+  const onClose = vi.fn()
+  const task = aTask({ status: "failed" })
+  const deleted: string[] = []
+  daemonFetch.mockImplementation(async (request: Request) => {
+    if (request.method !== "DELETE") return jsonResponse([])
+    deleted.push(new URL(request.url).pathname)
+    return answer()
+  })
+  renderScreen(<TaskPanel host="local" taskId={task.id} onClose={onClose} />, {
+    seed: (client) => client.setQueryData(qk.tasks.detail("local", task.id), task),
+  })
+  await user.click(await screen.findByRole("button", { name: "More task actions" }))
+  await user.click(await screen.findByRole("menuitem", { name: "Delete task" }))
+  await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Delete task" }))
+  return { task, deleted, onClose }
+}
+
+it("deletes a failed task and closes its panel", async () => {
+  const { task, deleted, onClose } = await askToDelete(() => new Response(null, { status: 204 }))
+  await waitFor(() => expect(onClose).toHaveBeenCalled())
+  expect(deleted).toEqual([`/v1/tasks/${task.id}`])
+  expect(feedback).toHaveBeenCalledWith("Task deleted", { description: task.title })
+})
+
+it("shows why the daemon refuses a deletion, and keeps the panel", async () => {
+  const message = "these tasks depend on it: Second; delete or cancel them first"
+  const { onClose } = await askToDelete(() =>
+    jsonResponse({ error: { code: "conflict", message } }, 409),
+  )
+  expect(await screen.findByText(message)).toBeTruthy()
+  expect(onClose).not.toHaveBeenCalled()
+})
+
+it.each([
+  ["pending", false],
+  ["ready", false],
+  ["in_progress", false],
+  ["failed", true],
+  ["finished", true],
+  ["cancelled", true],
+] as const)("offers Delete task for a %s task: %s", async (status, offered) => {
+  const task = aTask({ status })
+  daemonFetch.mockImplementation(async () => jsonResponse([]))
+  renderScreen(<TaskPanel host="local" taskId={task.id} onClose={() => {}} />, {
+    seed: (client) => client.setQueryData(qk.tasks.detail("local", task.id), task),
+  })
+  await userEvent
+    .setup({ delay: null })
+    .click(await screen.findByRole("button", { name: "More task actions" }))
+  await screen.findByRole("menuitem", { name: "Move to host" })
+  expect(screen.queryByRole("menuitem", { name: "Delete task" }) !== null).toBe(offered)
+})

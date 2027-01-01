@@ -165,6 +165,9 @@ takes moved tasks. Upgrade an older host first. A copy left on an older host
 that did not answer cannot start. An older host cannot check which worker a
 cancel is for, so the daemon cancels that copy only after you upgrade the host.
 
+Delete a far task on the machine that made it. Its copy on the host goes too, so
+the host must answer. If you removed the host, only the record here goes.
+
 ## The agents of a host
 
 Each host gets the agents that are installed on this machine, at the same

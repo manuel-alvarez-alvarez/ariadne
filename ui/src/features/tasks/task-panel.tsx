@@ -135,7 +135,7 @@ export function TaskPanel({
         </>
       ) : (
         <>
-          <TaskHeader host={host} task={task.data} />
+          <TaskHeader host={host} task={task.data} onDeleted={onClose} />
           <PaneBody>
             {task.error ? (
               <RefreshWarning
@@ -196,7 +196,15 @@ export function TaskPanel({
  * from — a task with a goal has one, whatever opened this panel — and clicking it
  * replaces this panel with the goal's in the same pane.
  */
-function TaskHeader({ host, task }: { host: Host; task: TaskDto }) {
+function TaskHeader({
+  host,
+  task,
+  onDeleted,
+}: {
+  host: Host
+  task: TaskDto
+  onDeleted: () => void
+}) {
   const goal = useQuery({
     ...goalQueryOptions(host, task.goal_id ?? ""),
     enabled: !task.execution_context && !!task.goal_id,
@@ -234,6 +242,7 @@ function TaskHeader({ host, task }: { host: Host; task: TaskDto }) {
           host={host}
           task={taskRow(task)}
           variant="outline"
+          onDeleted={onDeleted}
           leading={[
             {
               label: "Open console",

@@ -3364,6 +3364,18 @@ daemon SHALL NOT be required to do it.
 - **WHEN** a user creates a task in a goal with no `--title`
 - **THEN** it is refused
 
+### Requirement: Task rm
+`task rm` SHALL delete a failed, a finished or a cancelled task, behind the
+usual confirmation.
+
+#### Scenario: A confirmed deletion
+- **WHEN** a user confirms the deletion of a failed task
+- **THEN** the task is deleted, and the command prints its id
+
+#### Scenario: A task that has not ended
+- **WHEN** a user runs `task rm` on a task in progress
+- **THEN** the command fails and names `ariadne task cancel`
+
 ### Requirement: Repository of a new goal
 `goal create --repo <id|path>` SHALL name the one repository of the goal.
 Without it, a goal from an issue takes the repository of the issue

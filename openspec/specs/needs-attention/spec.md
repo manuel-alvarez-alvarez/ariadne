@@ -1043,6 +1043,7 @@ that already carry its evidence, rather than on a dedicated event. A fresh
 ```
 session_updated
 task_updated
+task_deleted
 repository_updated
 repository_deleted
 goal_deleted
@@ -1059,6 +1060,11 @@ pull_requests_changed  the reviewer's give-up mark
 - **THEN** Desktop reads the attention list again
 - **AND** `--watch` of the CLI draws the list again on a `goal_updated` or a
   `pull_requests_changed` event
+
+#### Scenario: A deleted failed task
+- **GIVEN** a failed task with an item
+- **WHEN** a `task_deleted` event names the task
+- **THEN** Desktop reads the attention list again, and the item is gone
 
 ### Requirement: Events of a mark write
 Every store write to one of these marks SHALL publish the same fat event as the

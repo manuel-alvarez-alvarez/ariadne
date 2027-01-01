@@ -665,7 +665,7 @@ fn session_path(id: &str) -> String {
 fn relevant(frame: &SseEvent) -> bool {
     matches!(
         frame.event.as_str(),
-        "session_created" | "session_updated" | "goal_deleted"
+        "session_created" | "session_updated" | "goal_deleted" | "task_deleted"
     )
 }
 

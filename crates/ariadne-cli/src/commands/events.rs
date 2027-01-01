@@ -707,6 +707,7 @@ fn domain_line(event: &DomainEvent) -> Line {
             status: None,
         },
         DomainEvent::GoalDeleted(DeletedDto { id })
+        | DomainEvent::TaskDeleted(DeletedDto { id })
         | DomainEvent::SkillDeleted(DeletedDto { id })
         | DomainEvent::WorkflowDeleted(DeletedDto { id })
         | DomainEvent::RepositoryDeleted(DeletedDto { id }) => Line {

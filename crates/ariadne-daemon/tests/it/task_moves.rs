@@ -1621,3 +1621,50 @@ async fn a_stacked_task_on_another_host_keeps_stacked_on_in_the_source_read() {
         vec![upstream.id.clone()]
     );
 }
+
+fn gone(id: &str) -> axum::http::Request<axum::body::Body> {
+    crate::common::delete(&format!("/v1/tasks/{id}"))
+}
+
+/// hosts, "Deletion of a far task" and "Deletion of a copy on its worker".
+#[tokio::test]
+async fn deleting_a_failed_far_task_deletes_its_copy_on_the_worker() {
+    let (p, goal) = setup().await;
+    let far = authorized_copy(&p, &goal, "Broken").await;
+    let refused = p.local.error(gone(&far.id), StatusCode::CONFLICT).await;
+    assert!(refused.error.message.contains("cancel"), "{refused:?}");
+    fail_on_far(&p, &far.id, "develop").await;
+
+    let refused = p.far.error(gone(&far.id), StatusCode::CONFLICT).await;
+    assert!(
+        refused.error.message.contains("another daemon owns"),
+        "{refused:?}"
+    );
+
+    let (status, body) = p.local.send(gone(&far.id)).await;
+    assert_eq!(
+        status,
+        StatusCode::NO_CONTENT,
+        "{}",
+        String::from_utf8_lossy(&body)
+    );
+    for h in [&p.local, &p.far] {
+        h.error(
+            crate::common::get(&format!("/v1/tasks/{}", far.id)),
+            StatusCode::NOT_FOUND,
+        )
+        .await;
+    }
+}
+
+/// hosts, "Deletion of a far task while its host is away".
+#[tokio::test]
+async fn a_failed_far_task_is_kept_while_its_host_is_away() {
+    let (p, goal) = setup().await;
+    let far = authorized_copy(&p, &goal, "Broken").await;
+    fail_on_far(&p, &far.id, "develop").await;
+    go_away(&p).await;
+    p.local.error(gone(&far.id), StatusCode::CONFLICT).await;
+    assert_eq!(task(&p.local, &far.id).await.status, TaskStatus::Failed);
+    assert_eq!(task(&p.far, &far.id).await.status, TaskStatus::Failed);
+}

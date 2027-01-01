@@ -276,6 +276,25 @@ pub(super) async fn revoke(
     }))
 }
 
+/// Delete the copy of a task that its source deletes (hosts, "Deletion of a
+/// far task").
+#[utoipa::path(delete, path = "/v1/remote-tasks/{id}", tag = "tasks",
+    params(("id" = String, Path)),
+    responses((status = 204), (status = 403), (status = 404), (status = 409)))]
+pub(super) async fn delete(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+) -> ApiResult<StatusCode> {
+    source_only(&headers)?;
+    let task = state.store.get_task(&id).await?;
+    if state.store.remote_task_context(&id).await?.is_none() {
+        return Err(ApiError::conflict("the task is no copy of a source's task"));
+    }
+    state.store.check_task_deletable(&task).await?;
+    super::tasks::delete_here(&state, &id).await
+}
+
 #[utoipa::path(post, path = "/v1/remote-tasks/{id}/authorize", tag = "tasks",
     request_body = AuthorizeRemoteTaskRequest, params(("id" = String, Path)),
     responses((status = 200, body = TaskDto), (status = 400), (status = 409)))]

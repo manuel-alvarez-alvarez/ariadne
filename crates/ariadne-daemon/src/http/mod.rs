@@ -222,8 +222,8 @@ impl AppState {
         goals::create, goals::set_title, goals::list, goals::get, goals::delete,
         goals::cancel, goals::complete,
         plan_documents::get, plan_documents::save, plan_documents::approve, plan_documents::review,
-        tasks::create, tasks::create_standalone, tasks::set_title, tasks::list, tasks::get, tasks::update,
-        remote_tasks::protocol, remote_tasks::read, remote_tasks::create, remote_tasks::revoke, remote_tasks::authorize, remote_tasks::dependency_failure, remote_tasks::retry_dependency,
+        tasks::create, tasks::create_standalone, tasks::set_title, tasks::list, tasks::get, tasks::update, tasks::delete,
+        remote_tasks::protocol, remote_tasks::read, remote_tasks::create, remote_tasks::revoke, remote_tasks::delete, remote_tasks::authorize, remote_tasks::dependency_failure, remote_tasks::retry_dependency,
         tasks::transition, tasks::cancel, tasks::retry, moves::move_task, tasks::list_transitions,
         posts::post_to_session, posts::post_from_source, browse::diff, browse::tree, browse::file,
         explanations::start_of_task, explanations::of_task, explanations::start_of_pull_request,
@@ -552,10 +552,16 @@ pub fn router(state: AppState) -> Router {
         // tasks
         .route("/v1/tasks/{id}/title", put(tasks::set_title))
         .route("/v1/tasks", get(tasks::list).post(tasks::create_standalone))
-        .route("/v1/tasks/{id}", get(tasks::get).patch(tasks::update))
+        .route(
+            "/v1/tasks/{id}",
+            get(tasks::get).patch(tasks::update).delete(tasks::delete),
+        )
         .route("/v1/remote-tasks/protocol", get(remote_tasks::protocol))
         .route("/v1/remote-tasks/read", post(remote_tasks::read))
-        .route("/v1/remote-tasks/{id}", put(remote_tasks::create))
+        .route(
+            "/v1/remote-tasks/{id}",
+            put(remote_tasks::create).delete(remote_tasks::delete),
+        )
         .route(
             "/v1/remote-tasks/{id}/authorize",
             post(remote_tasks::authorize),

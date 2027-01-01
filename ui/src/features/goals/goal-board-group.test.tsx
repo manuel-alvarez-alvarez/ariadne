@@ -157,7 +157,7 @@ it("sorts by the activity of a task's session where that is newer than the task"
   await board({ activeOnly: true })
 
   await waitFor(() =>
-    expect(titles()).toEqual(["broke", "idle", "runs", "runs later", "next", "queued", "asks"]),
+    expect(titles()).toEqual(["idle", "runs", "runs later", "next", "queued", "asks"]),
   )
 })
 
@@ -366,7 +366,13 @@ it("links each task to its goal in a Goal column under State and None, outside t
 })
 
 it.each<[string, BoardProps, string[]]>([
-  ["the Active filter", { activeOnly: true }, TASKS.slice(0, 7).map((one) => one.title)],
+  [
+    "the Active filter",
+    { activeOnly: true },
+    TASKS.slice(0, 7)
+      .filter((one) => one.status !== "failed")
+      .map((one) => one.title),
+  ],
   // The page searches the goals; the board narrows the tasks with no goal.
   [
     "the title search",

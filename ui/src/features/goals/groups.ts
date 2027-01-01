@@ -11,7 +11,7 @@
  * says.
  */
 
-import type { HostRow, TaskRowDto, TaskStatus } from "@/api"
+import { type HostRow, hasEnded, type TaskRowDto, type TaskStatus } from "@/api"
 import { plural } from "@/lib/format"
 
 /** What the board orders a group by: one goal with its tasks, or one task with no goal. */
@@ -203,7 +203,7 @@ export function goallessTasks<T extends TaskRowDto>(
   return rows.filter(
     (row) =>
       !row.goal_id &&
-      (!activeOnly || (row.status !== "finished" && row.status !== "cancelled")) &&
+      (!activeOnly || !hasEnded(row.status)) &&
       (!needle || row.title.toLowerCase().includes(needle)),
   )
 }

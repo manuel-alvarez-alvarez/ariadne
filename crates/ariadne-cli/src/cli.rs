@@ -682,6 +682,7 @@ const QUIET_OUTPUT: &[&str] = &[
     "task ls",
     "task move",
     "task retry",
+    "task rm",
     "task update",
     "workflow create",
     "workflow ls",

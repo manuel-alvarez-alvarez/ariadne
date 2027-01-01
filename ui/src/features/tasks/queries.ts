@@ -22,6 +22,7 @@ import {
   type CreateStandaloneTaskRequest,
   type CreateTaskRequest,
   cacheRow,
+  dropTask,
   type Host,
   type HostRow,
   hostStates,
@@ -46,7 +47,7 @@ interface TaskListFilters {
   status?: TaskStatus
   /**
    * Only the tasks of planning and active goals, ended ones too, and the tasks
-   * with no goal that are neither finished nor cancelled. A host with an older
+   * with no goal that are pending, ready or in progress. A host with an older
    * Ariadne does not know it, and lists every task.
    */
   live?: true
@@ -273,6 +274,20 @@ export function useRetryTask(host: Host, taskId: string) {
   return useTaskAction(host, taskId, () =>
     unwrap(api(host).POST("/v1/tasks/{id}/retry", { params: { path: { id: taskId } } })),
   )
+}
+
+/**
+ * `DELETE /v1/tasks/{id}` — a task that ended, with its sessions. Not
+ * optimistic: the daemon refuses a task that another one waits for. The cache
+ * work is what the dispatcher does for `task_deleted`.
+ */
+export function useDeleteTask(host: Host, taskId: string) {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: () =>
+      unwrap(api(host).DELETE("/v1/tasks/{id}", { params: { path: { id: taskId } } })),
+    onSuccess: () => dropTask(queryClient, host, taskId),
+  })
 }
 
 /** The move route by its contract: the generated schema does not list it yet. */

@@ -120,6 +120,7 @@ fn relevant(frame: &SseEvent) -> bool {
             | "goal_deleted"
             | "task_created"
             | "task_updated"
+            | "task_deleted"
             | "session_created"
             | "session_updated"
             // A repository's forge fetch error is a configuration recovery

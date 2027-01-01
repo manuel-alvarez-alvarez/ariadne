@@ -114,6 +114,8 @@ pub enum DomainEvent {
     TaskCreated(TaskDto),
     /// Covers status transitions, edits, stall flags and worktree changes.
     TaskUpdated(TaskUpdatedDto),
+    /// A task that ended was deleted, its sessions with it.
+    TaskDeleted(DeletedDto),
     /// Covers commits made in the task's worktree: the branch head moved, so
     /// the task's diff against its base is no longer the one a client holds.
     TaskBranchUpdated(TaskBranchDto),
@@ -193,6 +195,7 @@ impl DomainEvent {
             Self::PlanDocumentUpdated(_) => "plan_document_updated",
             Self::TaskCreated(_) => "task_created",
             Self::TaskUpdated(_) => "task_updated",
+            Self::TaskDeleted(_) => "task_deleted",
             Self::TaskBranchUpdated(_) => "task_branch_updated",
             Self::SessionCreated(_) => "session_created",
             Self::SessionUpdated(_) => "session_updated",
@@ -245,6 +248,7 @@ impl DomainEvent {
             Self::PlanDocumentUpdated(p) => json(p),
             Self::TaskCreated(t) => json(t),
             Self::TaskUpdated(t) => json(t),
+            Self::TaskDeleted(d) => json(d),
             Self::TaskBranchUpdated(b) => json(b),
             Self::SessionCreated(s) | Self::SessionUpdated(s) => json(s),
             Self::AgentEvent(e) => json(e),

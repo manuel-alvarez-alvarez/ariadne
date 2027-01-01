@@ -1,13 +1,14 @@
-import { BanIcon, PencilIcon, RotateCcwIcon, ServerIcon } from "lucide-react"
+import { BanIcon, PencilIcon, RotateCcwIcon, ServerIcon, Trash2Icon } from "lucide-react"
 import { useRef, useState } from "react"
 import { toast } from "sonner"
 
-import type { Host, TaskRowDto } from "@/api"
+import { type Host, hasEnded, LOCAL_HOST, type TaskRowDto } from "@/api"
 import { ConfirmDialog } from "@/components/confirm-dialog"
+import { DeleteDialog } from "@/components/delete-dialog"
 import { type HeaderAction, HeaderActions } from "@/components/header-actions"
 import { describeError } from "@/lib/format"
 import { MoveTaskDialog } from "./move-task"
-import { useCancelTask, useRetryTask } from "./queries"
+import { useCancelTask, useDeleteTask, useRetryTask } from "./queries"
 import { canCancel, canEdit, canMove, canRetry, TASK_STATUS_META } from "./status"
 import { EditTaskDialog } from "./task-form-dialog"
 
@@ -22,6 +23,7 @@ export function TaskMenu({
   className,
   waitForCancel = false,
   leading = [],
+  onDeleted,
 }: {
   /** The daemon the task was read from, which receives the actions. */
   host: Host
@@ -35,10 +37,13 @@ export function TaskMenu({
   waitForCancel?: boolean
   /** Actions of the surface itself, ahead of the task's own. */
   leading?: HeaderAction[]
+  /** The task is gone: the panel that shows it closes. */
+  onDeleted?: () => void
 }) {
   const cancel = useCancelTask(host, task.id, !waitForCancel && !task.execution_context)
   const retry = useRetryTask(host, task.id)
-  const [open, setOpen] = useState<"edit" | "cancel" | "move" | null>(null)
+  const deletion = useDeleteTask(host, task.id)
+  const [open, setOpen] = useState<"edit" | "cancel" | "move" | "delete" | null>(null)
 
   const control = useRef<HTMLButtonElement>(null)
 
@@ -121,6 +126,16 @@ export function TaskMenu({
             disabled: !canMove(task),
             onSelect: () => setOpen("move"),
           },
+          ...(hasEnded(task.status)
+            ? [
+                {
+                  label: "Delete task",
+                  icon: <Trash2Icon />,
+                  destructive: true,
+                  onSelect: () => setOpen("delete"),
+                },
+              ]
+            : []),
         ]}
       />
 
@@ -154,6 +169,33 @@ export function TaskMenu({
         pending={cancel.isPending}
         error={cancel.error}
         onConfirm={() => void confirmCancel()}
+      />
+
+      <DeleteDialog
+        open={open === "delete"}
+        onOpenChange={(next) => {
+          if (!next) close()
+        }}
+        finalFocus={control}
+        title="Delete this task?"
+        description={
+          <>
+            <span className="font-medium text-foreground">{task.title}</span> and every session that
+            ran it are removed for good. Its branch and its worktree stay on disk.
+          </>
+        }
+        confirmLabel="Delete task"
+        errorTitle="Could not delete the task"
+        pending={deletion.isPending}
+        inUseTitle="This task cannot be deleted now"
+        inUseDescription="Nothing was deleted."
+        onDelete={async () => {
+          await deletion.mutateAsync()
+          toast.success(host === LOCAL_HOST ? "Task deleted" : `Task deleted on ${host}`, {
+            description: task.title,
+          })
+        }}
+        onDeleted={onDeleted}
       />
     </>
   )

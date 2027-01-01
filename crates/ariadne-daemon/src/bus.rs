@@ -528,6 +528,12 @@ async fn fatten(store: &Store, change: Change) -> Result<BusEvent> {
             recorded: None,
             event: DomainEvent::PlanDocumentUpdated(plan_document_dto(document, None)),
         },
+        Change::TaskDeleted { id, goal_id } => BusEvent {
+            goal_id,
+            task_id: Some(id.clone()),
+            recorded: None,
+            event: DomainEvent::TaskDeleted(DeletedDto { id }),
+        },
         Change::TaskCreated(task) => {
             let (dto, keys) = task_event_of(store, task).await?;
             BusEvent {

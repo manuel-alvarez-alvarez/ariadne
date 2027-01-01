@@ -31,7 +31,14 @@ import {
 } from "react"
 import { Link } from "react-router-dom"
 
-import { type GoalDto, type Host, type HostRow, type TaskRowDto, taskActivity } from "@/api"
+import {
+  type GoalDto,
+  type Host,
+  type HostRow,
+  hasEnded,
+  type TaskRowDto,
+  taskActivity,
+} from "@/api"
 import { RefreshWarning } from "@/components/error-state"
 import { HeaderToggle } from "@/components/header-toggle"
 import { HostName } from "@/components/host-label"
@@ -155,9 +162,9 @@ function useBoardTasks(hosts: readonly Host[], activeOnly: boolean) {
   return { ...read, rows }
 }
 
-/** Whether the board shows a goal's task: `Active` hides the ended ones. */
+/** Whether the board shows a goal's task: `Active` hides the ended and the failed ones. */
 function isShown(task: TaskRowDto, activeOnly: boolean): boolean {
-  return !activeOnly || (task.status !== "finished" && task.status !== "cancelled")
+  return !activeOnly || !hasEnded(task.status)
 }
 
 /** One task as the board draws it. */

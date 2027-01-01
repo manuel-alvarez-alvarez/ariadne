@@ -871,6 +871,24 @@ it("sorts the groups: what needs the user, then live, then finished, newest chan
   ])
 })
 
+it("hides a failed task under Active, in a goal and with no goal, and shows it in the other views", async () => {
+  const goal = aGoal({ id: "g-failed", title: GOAL_TITLE })
+  stubDaemon([
+    aTask({ id: "t-run", goal_id: goal.id, title: "Runs", status: "in_progress" }),
+    aTask({ id: "t-broke", goal_id: goal.id, title: "Broke", status: "failed" }),
+    aTask({ id: "t-loose", goal_id: null, title: "Loose broke", status: "failed", steps: [] }),
+  ])
+  board([goal], { activeOnly: true })
+  await rowOf("Runs")
+  expect(rowTitles()).not.toContain("Broke")
+  expect(rowTitles()).not.toContain("Loose broke")
+  cleanup()
+
+  board([goal])
+  await rowOf("Broke")
+  await rowOf("Loose broke")
+})
+
 it("lifts a goal with a failed task, and leaves one with a stalled task in its place", async () => {
   const goals = ["plain", "stalled", "failed"].map((id, index) =>
     aGoal({ id, title: id, updated_at: `2026-01-0${3 - index}T00:00:00Z` }),

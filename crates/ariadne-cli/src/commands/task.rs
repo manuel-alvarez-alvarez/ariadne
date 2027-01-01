@@ -248,6 +248,18 @@ pub(crate) enum TaskCommand {
         #[arg(add = clap_complete::engine::ArgValueCandidates::new(crate::complete::retryable_task_ids))]
         id: String,
     },
+    /// Delete a task that ended, with every session that ran it
+    ///
+    /// Only a failed, finished or cancelled task can go: `task cancel` ends
+    /// any other first. Its branch and its worktree stay on disk.
+    Rm {
+        /// Task id
+        #[arg(add = clap_complete::engine::ArgValueCandidates::new(crate::complete::deletable_task_ids))]
+        id: String,
+        /// Do not ask for confirmation
+        #[arg(short, long)]
+        yes: bool,
+    },
     /// Move a task with no running agent to another host
     ///
     /// The task keeps its id, branch, agents and dependencies; its column
@@ -463,6 +475,28 @@ pub(crate) async fn run(
             let t: TaskDto = client.post_empty(&format!("/v1/tasks/{id}/retry")).await?;
             print_status(&t, format)?;
         }
+        TaskCommand::Rm { id, yes } => {
+            let id = resolve::id(client, Kind::Task, &id).await?;
+            let t: TaskDto = client.get_json(&task_path(&id)).await?;
+            // The daemon decides this too; asking here turns its refusal into
+            // the command that unblocks it.
+            if !t.status.is_terminal() && t.status != TaskStatus::Failed {
+                return Err(
+                    Failure::conflict(format!("task {id} is {}", t.status.as_str()))
+                        .hint(format!("cancel it first: ariadne task cancel {id}"))
+                        .err(),
+                );
+            }
+            let subject = Subject::new("task", &t.title, &t.id);
+            let question = format!("Delete task {} and its sessions?", subject.named());
+            confirm("delete", &subject, &question, yes)?;
+            client
+                .send_no_content::<()>(http::Method::DELETE, &task_path(&id), None)
+                .await?;
+            print(format, &json!({"task": id, "deleted": true}), || {
+                outln!("{}", ok_id_line(view().color, view().quiet, "deleted", &id))
+            })?;
+        }
         TaskCommand::Move { id, to } => {
             let id = resolve::id(client, Kind::Task, &id).await?;
             let t: TaskDto = client
@@ -624,7 +658,7 @@ fn task_path(id: &str) -> String {
 fn relevant(frame: &SseEvent) -> bool {
     matches!(
         frame.event.as_str(),
-        "task_created" | "task_updated" | "goal_deleted"
+        "task_created" | "task_updated" | "task_deleted" | "goal_deleted"
     )
 }
 

@@ -250,6 +250,12 @@ Any column's agent can fail the task with a reason instead of moving it.
 Ariadne keeps that reason with the task so the orchestrator and user can
 decide whether to retry, change the task, or cancel it.
 
+You can delete a task that failed, finished or was cancelled. Use "Delete task"
+in the task menu of the desktop app, or `ariadne task rm <task-id>`. The task
+and its sessions go for good. Its branch and its worktree stay on disk. Ariadne
+refuses the deletion while another unfinished task depends on the task. The
+Active view of the Goals board hides such tasks, and All shows them.
+
 For Ariadne, direct landing squashes each task into one Conventional Commit on main.
 Only main requires linear history. Direct pushes remain permitted.
 Merge main into published PR branches and push normally. Never rebase their published commits.

@@ -29,6 +29,11 @@ pub enum Change {
         task: Task,
         transition: Option<TaskTransition>,
     },
+    /// A task that ended was deleted; its goal, where it has one, stays.
+    TaskDeleted {
+        id: String,
+        goal_id: Option<String>,
+    },
     SessionCreated(AgentSession),
     SessionUpdated(AgentSession),
     AgentEventCreated(AgentEvent),
