@@ -675,10 +675,7 @@ async fn a_named_base_on_an_older_host_is_a_problem_for_either_placement() {
     forge_repository(&p.far, "theirs", "acme/widgets").await;
     let create = json!({"title": "Ship it", "repository_id": repo.id,
                         "model": test_pin().model, "base_branch": "next"});
-    let goal: GoalDto = p
-        .local
-        .json(post_json("/v1/goals", create), StatusCode::CREATED)
-        .await;
+    let goal: GoalDto = p.local.create_goal(create).await;
     let text = PLAN
         .replace("Effort: low\nSkills: coding\n", "")
         .replace("stub:one", &p.model);

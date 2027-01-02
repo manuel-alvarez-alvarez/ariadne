@@ -193,6 +193,7 @@ pub(super) async fn create(
             title_source: req.title_source,
             title_session_id: req.title_session_id,
             description: req.description.clone(),
+            issue_url: req.issue_url,
             source_daemon_id: source_daemon,
             source_goal_id: source
                 .as_ref()

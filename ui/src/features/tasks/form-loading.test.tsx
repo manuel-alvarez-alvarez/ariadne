@@ -27,10 +27,10 @@ it("shows a skeleton for the tunnel switch until its query answers", () => {
 })
 it("shows skeletons for every setting of the New dialog until its lists answer", () => {
   pending()
-  openNewDialog({ kind: "goal" })
+  openNewDialog()
   skeleton("Loading repositories")
   skeleton("Loading workflows")
-  skeleton("Loading models")
+  skeleton("Loading agents")
   skeleton("Loading hosts")
 })
 it("shows skeletons for task fields until goal detail answers", () => {

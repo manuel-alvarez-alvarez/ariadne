@@ -607,18 +607,12 @@ async fn a_save_waiting_in_check_is_refused_when_a_review_starts_meanwhile() {
 
     let repo = forge_repository(&local, "ours", "acme/widgets").await;
     let goal: GoalDto = local
-        .json(
-            post_json(
-                "/v1/goals",
-                json!({
-                    "title": "Race",
-                    "description": "",
-                    "repository_id": repo.id,
-                    "model": test_pin().model,
-                }),
-            ),
-            StatusCode::CREATED,
-        )
+        .create_goal(json!({
+            "title": "Race",
+            "description": "",
+            "repository_id": repo.id,
+            "model": test_pin().model,
+        }))
         .await;
     local.notify_goal(&goal.id);
     let orchestrator = eventually_some(TIMEOUT, "the orchestrator to be idle", || async {

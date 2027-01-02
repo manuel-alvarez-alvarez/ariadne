@@ -166,6 +166,15 @@ it("shows no columns for a goal-less task with no workflow", async () => {
   expect(screen.queryByRole("list", { name: /column|step/i })).toBeNull()
 })
 
+it("links to the issue of the task", async () => {
+  const url = "https://github.com/acme/widgets/issues/12"
+  const task = aTask({ goal_id: null, issue_url: url })
+  renderScreen(<TaskPanel host="local" taskId={task.id} onClose={() => {}} />, {
+    seed: (client) => client.setQueryData(qk.tasks.detail("local", task.id), task),
+  })
+  expect((await screen.findByRole("link", { name: "#12" })).getAttribute("href")).toBe(url)
+})
+
 it("explains a pending task by the dependencies it waits for", async () => {
   const dependency = aTask({ id: "dep-1", title: "Lay the schema", status: "in_progress" })
   const task = aTask({ status: "pending", step: null, depends_on: [dependency.id] })

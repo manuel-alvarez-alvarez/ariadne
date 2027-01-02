@@ -578,9 +578,8 @@ export interface paths {
         get: operations["goals_list"];
         put?: never;
         /**
-         * Create a goal in a registered repository. The scheduler starts its
-         *     orchestrator unless the goal is linked. The workflow is the one the
-         *     request names, or the repository's default.
+         * Make the linked goal of a far task, for the daemon that sends the task
+         *     (hosts). No other goal can be created: each piece of work is a task.
          */
         post: operations["goals_create"];
         delete?: never;
@@ -3565,7 +3564,11 @@ export interface paths {
         /** List tasks as short rows, one page at a time, newest first. */
         get: operations["tasks_list"];
         put?: never;
-        /** Create a local task without a goal. Only the user can create one. */
+        /**
+         * Create a task. The user creates one with no parent, which runs the
+         *     workflow that the request names, else the default of its repository. The
+         *     agent of a fan-out step creates a subtask.
+         */
         post: operations["tasks_create_standalone"];
         delete?: never;
         options?: never;
@@ -4855,6 +4858,10 @@ export interface components {
             document: unknown;
             name: string;
         };
+        /**
+         * @description What a daemon sends to make the goal of its far task on this one (hosts).
+         *     Nobody else creates a goal: each piece of work is a task (`POST /v1/tasks`).
+         */
         CreateGoalRequest: {
             /**
              * @description The branch every task of the goal starts from and lands on, one that
@@ -4872,7 +4879,12 @@ export interface components {
              */
             effort?: string | null;
             issue_url?: string | null;
-            linked?: components["schemas"]["LinkedGoalDto"] | null;
+            /**
+             * @description The goal of the daemon that sends the work. The goal made here is
+             *     active, receives tasks and has no local orchestrator. Where an `active` goal linked to the same origin goal exists, the
+             *     answer is `200` with that goal.
+             */
+            linked: components["schemas"]["LinkedGoalDto"];
             /**
              * @description What the orchestrator runs on, `<agent>:<model>` — the id of an agent
              *     in the ACP registry and, after the `:`, the model of it:
@@ -4908,6 +4920,8 @@ export interface components {
             /** @description The named base to fetch on the worker. None uses its repository base. */
             base_branch?: string | null;
             description?: string;
+            /** @description The issue that the task came from. Needs `task-tree-v1`. */
+            issue_url?: string | null;
             landing?: components["schemas"]["Landing"] | null;
             moved?: components["schemas"]["RemoteTaskMove"] | null;
             repo_id: string;
@@ -4955,6 +4969,10 @@ export interface components {
         };
         /** @description Create user-owned local work with its own saved columns. */
         CreateStandaloneTaskRequest: {
+            /**
+             * @description One agent for each step and each member of the workflow that takes one.
+             *     A step with a `session` takes none, and so do the steps of a subflow.
+             */
             agents: components["schemas"]["AgentAssignment"][];
             /**
              * @description The branch the task starts from and lands on, one that the checkout
@@ -4976,10 +4994,16 @@ export interface components {
              */
             host?: string | null;
             /**
+             * @description The issue that the task comes from. Its first agent is told to close it
+             *     with the landing. A subtask takes none.
+             * @example https://github.com/acme/widgets/issues/12
+             */
+            issue_url?: string | null;
+            /**
              * @description The task that this one is a subtask of. The parent is `in_progress`
              *     on a fan-out step; the subtask runs the subflow of that step, lands
              *     by `merge` on the branch of the parent, and takes no `workflow`,
-             *     `repo_id`, `base_branch` or `host` of its own. Its title is required.
+             *     `repo_id`, `base_branch`, `issue_url` or `host` of its own. Its title is required.
              */
             parent_id?: string | null;
             /**
@@ -4996,8 +5020,8 @@ export interface components {
             /** @description Omit or leave blank to start with a title from the description. */
             title?: string | null;
             /**
-             * @description The workflow the task runs. Omitted or null = no workflow: `agents`
-             *     holds exactly one agent with no `step`, and its step calls end the task.
+             * @description The workflow the task runs. Omitted or null = the default workflow of
+             *     the repository. It cannot change once the task is created.
              */
             workflow?: string | null;
         };
@@ -7956,6 +7980,12 @@ export interface components {
             host_unreachable?: boolean;
             id: string;
             /**
+             * @description The issue that the task came from. Null for a task that came from none,
+             *     and for each subtask.
+             * @example https://github.com/acme/widgets/issues/12
+             */
+            issue_url: string | null;
+            /**
              * @description How the task lands, fixed at its creation: `merge` for a squash merge
              *     onto its base, `pr` for a request into it.
              */
@@ -10141,14 +10171,14 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description the named base branch cannot be looked up, made or pushed, or every goal linked to the same origin goal has ended */
+            /** @description every goal linked to the same origin goal has ended */
             409: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content?: never;
             };
-            /** @description invalid request fields */
+            /** @description invalid request fields, such as no `linked` */
             422: {
                 headers: {
                     [name: string]: unknown;

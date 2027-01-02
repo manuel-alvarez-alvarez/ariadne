@@ -41,11 +41,10 @@ export function openAgain() {
 /** Forget the last choices and the host pick, as a first run has them. */
 export function forgetChoices() {
   localStorage.clear()
-  useSettingsStore.setState({ hostFilter: "", lastNewKind: "goal", newChoices: {} })
+  useSettingsStore.setState({ hostFilter: "", newChoices: null })
 }
 
-export const dialog = (kind: "session" | "task" | "goal") =>
-  screen.findByRole("dialog", { name: `New ${kind}` })
+export const dialog = () => screen.findByRole("dialog", { name: "New task" })
 
 export function describeWork(text: string) {
   fireEvent.change(screen.getByRole("textbox", { name: "Description" }), {
@@ -63,16 +62,15 @@ export async function choose(name: string, option: string | RegExp) {
 
 /** Pick the repository whose path matches, and close the search. */
 export async function pickRepository(path: RegExp) {
-  const field = await screen.findByRole("combobox", { name: /^Repositor(y|ies)$/ })
+  const field = await screen.findByRole("combobox", { name: "Repository" })
   fireEvent.click(field)
   fireEvent.click(await screen.findByRole("option", { name: path }))
-  if (field.getAttribute("aria-expanded") === "true") fireEvent.click(field)
   await waitFor(() => expect(screen.queryByPlaceholderText("Search repositories…")).toBeNull())
 }
 
-/** Pick `model`, and `effort` of it where one is named, in the picker named `name`. */
-export async function pickModel(model: string, effort?: string, name = "Model") {
-  const pin = await screen.findByRole("button", { name })
+/** Pick `model`, and `effort` of it where one is named, in the row of the step `title`. */
+export async function pickModel(title: string, model: string, effort?: string) {
+  const pin = await screen.findByRole("button", { name: `${title} runs on` })
   fireEvent.click(pin)
   fireEvent.click(within(await screen.findByRole("listbox", { name: "Models" })).getByText(model))
   if (effort)
@@ -85,8 +83,8 @@ export async function pickModel(model: string, effort?: string, name = "Model") 
   await waitFor(() => expect(screen.queryByRole("listbox", { name: "Models" })).toBeNull())
 }
 
-export function submit(kind: "session" | "task" | "goal") {
-  fireEvent.click(screen.getByRole("button", { name: `Create ${kind}` }))
+export function submit() {
+  fireEvent.click(screen.getByRole("button", { name: "Create task" }))
 }
 
 /** What the control named `name` reads as. */

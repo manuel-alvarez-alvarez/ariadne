@@ -374,11 +374,11 @@ async fn deliver(
                     .into_iter()
                     .find(|agent| Some(&agent.id) == session.task_agent_id.as_ref())
                     .ok_or_else(|| ApiError::bad_request("your session is staffed on no column"))?;
-                agent_sender(&agent.step, own, &own_task.title)
+                agent_sender(&agent.step, own, &prompts::task_title(&own_task))
             }
             None => {
                 let column = column_of(session)?;
-                agent_sender(&column, id, &task.title)
+                agent_sender(&column, id, &prompts::task_title(task))
             }
         },
     };

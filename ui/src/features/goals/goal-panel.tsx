@@ -23,9 +23,10 @@ import { ApiError, type GoalDto, type Host } from "@/api"
 import { CopyableId, CopyableIdMenu } from "@/components/copyable-id"
 import { EmptyState } from "@/components/empty-state"
 import { ErrorState, hostTitle, RefreshWarning } from "@/components/error-state"
-import { FACT_LINK, Fact, FactList } from "@/components/fact-list"
+import { Fact, FactList } from "@/components/fact-list"
 import { BranchValue } from "@/components/git-value"
 import { HostLabel } from "@/components/host-label"
+import { IssueLink } from "@/components/issue-link"
 import { Markdown } from "@/components/markdown"
 import { PaneTabsList } from "@/components/pane-tabs"
 import { PanelHeader } from "@/components/panel-header"
@@ -325,15 +326,7 @@ function GoalMetadata({ goal }: { goal: GoalDto }) {
       </Fact>
       {goal.issue_url ? (
         <Fact label="Issue">
-          <a
-            href={goal.issue_url}
-            target="_blank"
-            rel="noreferrer"
-            title={goal.issue_url}
-            className={FACT_LINK}
-          >
-            {issueText(goal.issue_url)}
-          </a>
+          <IssueLink url={goal.issue_url} />
         </Fact>
       ) : null}
       {goal.repository ? (
@@ -355,10 +348,4 @@ function GoalMetadata({ goal }: { goal: GoalDto }) {
       ) : null}
     </FactList>
   )
-}
-
-/** The short text of a forge's issue link: `#12`, or `Issue` where the URL names no number. */
-function issueText(url: string): string {
-  const number = /\/issues\/(\d+)(?:[/?#]|$)/.exec(url)?.[1]
-  return number ? `#${number}` : "Issue"
 }

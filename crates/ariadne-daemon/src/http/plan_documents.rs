@@ -853,6 +853,7 @@ impl Check<'_> {
             goal_less: false,
             title_source: None,
             named_base: self.named_base.as_deref(),
+            issue: false,
         };
         let verdict = placement::runnable(self.state, needs)
             .await?

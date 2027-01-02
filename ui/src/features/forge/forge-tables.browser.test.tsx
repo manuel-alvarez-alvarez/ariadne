@@ -623,12 +623,12 @@ it("loads request actions on first open and returns keyboard focus after the men
   expect(reads).toBe(1)
 })
 
-it("returns focus to the issue actions after dismissing Create goal", async () => {
+it("returns focus to the issue actions after dismissing Create task", async () => {
   await mount("issues", NARROWEST)
   const trigger = page.getByRole("button", { name: `Actions for #12 ${issue.title}` })
   await trigger.click()
-  await page.getByRole("menuitem", { name: "Create goal" }).click()
-  const dialog = page.getByRole("dialog", { name: "New goal" })
+  await page.getByRole("menuitem", { name: "Create task" }).click()
+  const dialog = page.getByRole("dialog", { name: "New task" })
   await expect.element(dialog).toBeVisible()
   await userEvent.keyboard("{Escape}")
   await expect.element(dialog).not.toBeInTheDocument()
@@ -697,8 +697,8 @@ it.each([
     await mount("issues", NARROWEST, "light", { readWorkerIssues: () => workerIssues })
     const trigger = page.getByRole("button", { name: `Actions for #12 ${issue.title}` })
     await trigger.click()
-    const item = page.getByRole("menuitem", { name: "Create goal" })
-    const dialog = page.getByRole("dialog", { name: "New goal" })
+    const item = page.getByRole("menuitem", { name: "Create task" })
+    const dialog = page.getByRole("dialog", { name: "New task" })
     if (surface === "dialog") await item.click()
     const open = surface === "menu" ? item : dialog
     await expect.element(open).toBeVisible()

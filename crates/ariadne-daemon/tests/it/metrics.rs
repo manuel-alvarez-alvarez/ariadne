@@ -947,8 +947,8 @@ struct Live {
 }
 
 impl Live {
-    /// Start the daemon and a goal on `agent:model`, and wait until its
-    /// orchestrator shows `cost`.
+    /// Start the daemon and a task on `agent:model`, and wait until its first
+    /// agent shows `cost`.
     async fn spent(agent: &str, model: &str, turn: serde_json::Value, cost: f64) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let mut scripted = script();
@@ -980,19 +980,20 @@ impl Live {
             )
             .await
             .unwrap();
-        let goal: serde_json::Value = live
+        let task: serde_json::Value = live
             .client
             .post_json(
-                "/v1/goals",
-                &json!({"title": "Spend", "description": "Spend",
-                        "repository_id": repo["id"], "model": format!("{agent}:{model}")}),
+                "/v1/tasks",
+                &json!({"title": "Spend", "description": "Spend", "host": "local",
+                        "repo_id": repo["id"],
+                        "agents": crate::common::staffed(&format!("{agent}:{model}"))}),
             )
             .await
             .unwrap();
-        let goal = format!("/v1/goals/{}", goal["id"].as_str().unwrap());
+        let task = format!("/v1/tasks/{}", task["id"].as_str().unwrap());
         eventually(TIMEOUT, "the session to show its cost", || async {
-            let goal: serde_json::Value = live.client.get_json(&goal).await.unwrap();
-            goal["usage"]["orchestrator"]["cost_usd"] == json!(cost)
+            let task: serde_json::Value = live.client.get_json(&task).await.unwrap();
+            task["usage"]["total"]["cost_usd"] == json!(cost)
         })
         .await;
         live
@@ -1010,7 +1011,7 @@ impl Live {
                 return false;
             };
             series["metric"]["model"] == model
-                && series["metric"]["seat"] == "orchestrator"
+                && series["metric"]["seat"] == "agent"
                 && series["metric"]["repo"] == "repo"
                 && series["value"][1].as_str().unwrap().parse() == Ok(cost)
         })

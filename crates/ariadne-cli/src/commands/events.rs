@@ -850,6 +850,7 @@ mod tests {
 
     fn task() -> TaskDto {
         TaskDto {
+            issue_url: None,
             title: "Wire the screen".into(),
             status: TaskStatus::InProgress,
             updated_at: AT.into(),
@@ -939,6 +940,7 @@ mod tests {
     #[test]
     fn a_title_that_echoes_the_status_does_not_steal_the_paint() {
         let echoing = TaskDto {
+            issue_url: None,
             title: "Investigate [in_progress]".into(),
             ..task()
         };

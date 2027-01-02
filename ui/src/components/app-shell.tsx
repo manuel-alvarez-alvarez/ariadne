@@ -132,7 +132,7 @@ function Shell() {
   const openPalette = useCallback(() => setPaletteOpen(true), [])
   const openSettings = useCallback(() => setSettingsOpen(true), [])
   const openNew = useOpenNew()
-  const openLastNew = useCallback(() => openNew({}), [openNew])
+  const openNewTask = useCallback(() => openNew({}), [openNew])
   const openLogs = useCallback(() => {
     setLogsHost(null)
     setLogsOpen(true)
@@ -146,7 +146,7 @@ function Shell() {
   useGlobalShortcuts({
     onOpenPalette: openPalette,
     onOpenSettings: openSettings,
-    onNew: openLastNew,
+    onNew: openNewTask,
     onOpenShortcuts: openShortcuts,
     onNavigate: goToScreen,
     onToggleSidebar: toggleSidebar,

@@ -603,6 +603,7 @@ impl AriadneMcp {
                         parent_step: None,
                         depends_on: req.depends_on.unwrap_or_default(),
                         workflow: None,
+                        issue_url: None,
                         agents,
                         host: req.host,
                         base_branch: None,

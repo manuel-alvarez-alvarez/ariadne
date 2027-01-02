@@ -149,12 +149,13 @@ ariadne daemon start                   # unix socket at ~/.ariadne/ariadne.sock
 ariadne models ls                      # choose an available <agent-id>:<model-id>
 
 ariadne repo add ~/projects/api --description "the public API"
-ariadne goal create --title "Add rate limiting" --repo ~/projects/api \
+ariadne task create -d "Add rate limiting" --repo ~/projects/api \
     --model codex-acp:<model-id>
-ariadne goal attach <goal-id>          # answer the orchestrator's questions
+ariadne task attach <task-id>          # answer the questions of its first agent
+ariadne task approve <task-id>         # accept the specification it wrote
 
-ariadne attention                      # what is waiting for you, across every goal
-ariadne task ls --goal <goal-id>       # what is going on
+ariadne attention                      # what is waiting for you, across every task
+ariadne task ls                        # what is going on
 ```
 
 > [!TIP]

@@ -9,14 +9,7 @@
  * without a refresh.
  */
 
-import {
-  ChevronDownIcon,
-  FilterIcon,
-  ListPlusIcon,
-  PlusIcon,
-  SearchIcon,
-  TargetIcon,
-} from "lucide-react"
+import { FilterIcon, PlusIcon, SearchIcon, TargetIcon } from "lucide-react"
 import { useMemo } from "react"
 import { useSearchParams } from "react-router-dom"
 
@@ -33,20 +26,17 @@ import {
   DropdownMenu,
   DropdownMenuCheckboxItem,
   DropdownMenuContent,
-  DropdownMenuItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { Input } from "@/components/ui/input"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
-import type { NewKind } from "@/features/new/choices"
 import { useOpenNew } from "@/features/new/open-new-context"
 import { NEW_SHORTCUT } from "@/hooks/use-global-shortcuts"
 import { useHostSelection } from "@/hooks/use-host-filter"
 import { useRowsShowHost } from "@/hooks/use-host-label"
 import { keySequenceLabel } from "@/lib/shortcuts"
 import { TAB_ICONS } from "@/lib/tab-icons"
-import { useSettingsStore } from "@/stores/settings"
 import {
   DEFAULT_GOAL_STATUS_FILTER,
   NO_STATUS_FILTER,
@@ -63,13 +53,6 @@ import { useStatusFilter } from "./use-status-filter"
 
 const ACTIVE_FILTER = readStatusFilter(new URLSearchParams({ status: DEFAULT_GOAL_STATUS_FILTER }))
 const FINISHED_FILTER = GOAL_STATUSES.filter(isTerminalGoalStatus)
-
-/** The New menu: the kinds of the New dialog, in the order of its switch. */
-const NEW_ITEMS = [
-  { kind: "session", label: "Session", icon: TAB_ICONS.sessions },
-  { kind: "task", label: "Task", icon: ListPlusIcon },
-  { kind: "goal", label: "Goal", icon: TargetIcon },
-] as const satisfies readonly { kind: NewKind; label: string; icon: typeof TargetIcon }[]
 
 function sameFilter(a: StatusFilter, b: StatusFilter): boolean {
   return serializeStatusFilter(a) === serializeStatusFilter(b)
@@ -98,8 +81,6 @@ export function GoalsListPage() {
   const [search, setSearch] = useSearchParams()
   const { statuses, filterBy } = useStatusFilter()
   const openNew = useOpenNew()
-  /** The kind `N` opens the New dialog on, whose item shows the chord. */
-  const lastKind = useSettingsStore((state) => state.lastNewKind)
   const query = search.get("q") ?? ""
   function setQuery(value: string) {
     const next = new URLSearchParams(search)
@@ -202,30 +183,13 @@ export function GoalsListPage() {
                 </DropdownMenuContent>
               </DropdownMenu>
             </div>
-            <DropdownMenu>
-              <DropdownMenuTrigger render={<Button />}>
-                <PlusIcon />
-                New
-                <ChevronDownIcon />
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="w-44">
-                {NEW_ITEMS.map(({ kind, label, icon: Icon }) => (
-                  <DropdownMenuItem
-                    key={kind}
-                    aria-keyshortcuts={kind === lastKind ? NEW_SHORTCUT.key : undefined}
-                    onClick={() => openNew({ kind })}
-                  >
-                    <Icon />
-                    {label}
-                    {kind === lastKind ? (
-                      <kbd aria-hidden className="ml-auto font-sans text-xs text-muted-foreground">
-                        {keySequenceLabel(NEW_SHORTCUT)}
-                      </kbd>
-                    ) : null}
-                  </DropdownMenuItem>
-                ))}
-              </DropdownMenuContent>
-            </DropdownMenu>
+            <Button aria-keyshortcuts={NEW_SHORTCUT.key} onClick={() => openNew({})}>
+              <PlusIcon />
+              New
+              <kbd aria-hidden className="font-sans text-xs opacity-70">
+                {keySequenceLabel(NEW_SHORTCUT)}
+              </kbd>
+            </Button>
           </>
         }
       />
@@ -292,9 +256,9 @@ export function GoalsListPage() {
               title={empty.title}
               description={empty.description}
               action={
-                <Button variant="outline" size="sm" onClick={() => openNew({ kind: "goal" })}>
+                <Button variant="outline" size="sm" onClick={() => openNew({})}>
                   <PlusIcon />
-                  New goal
+                  New task
                 </Button>
               }
             />

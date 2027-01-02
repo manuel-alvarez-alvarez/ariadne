@@ -2357,7 +2357,7 @@ async fn a_reservation_without_a_goal_is_tried_again() {
                 "/v1/tasks",
                 json!({
                     "title": "Alone", "repo_id": repo.id, "host": "far",
-                    "agents": [{"model": p.model}],
+                    "agents": crate::common::staffed(&p.model),
                 }),
             ),
             StatusCode::CREATED,

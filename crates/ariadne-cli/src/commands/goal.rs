@@ -5,8 +5,7 @@ use clap::Subcommand;
 use serde::Serialize;
 use serde_json::json;
 
-use ariadne_api::goals::{CreateGoalRequest, GoalDto};
-use ariadne_api::issues::IssueDto;
+use ariadne_api::goals::GoalDto;
 use ariadne_api::repositories::RepositoryDto;
 use ariadne_api::tasks::{TaskListQuery, TaskRowDto};
 use ariadne_api::usage::TokenUsageDto;
@@ -16,7 +15,7 @@ use ariadne_core::GoalStatus;
 use super::follow;
 use super::query_path;
 use super::resolve::{self, Kind};
-use super::{Subject, confirm, parse_effort, parse_model, ranks_label};
+use super::{Subject, confirm, ranks_label};
 use crate::cli::values::Spelling;
 use crate::output::listing::Listing;
 use crate::output::{
@@ -74,63 +73,8 @@ const INSPECT_FIELDS: &[InspectField] = &[
     InspectField::Description,
 ];
 
-/// What `goal create --help` ends with: a first goal, then the two things
-/// most often said on the same line.
-const CREATE_EXAMPLES: &str = "\
-Examples:
-  # a goal in one registered repository
-  ariadne goal create --title \"Add rate limiting\" --repo ~/projects/api \\
-      --model claude-acp:claude-sonnet-5
-
-  # an orchestrator reasoned deeply
-  ariadne goal create --title \"Add rate limiting\" --repo ~/projects/api \\
-      --model codex-acp:gpt-5.6-sol --effort xhigh
-";
-
 #[derive(Subcommand)]
 pub(crate) enum GoalCommand {
-    /// Create a goal
-    ///
-    /// Names what is to be achieved and the registered repository it is to
-    /// be achieved in, and spawns the orchestrator that breaks it into tasks.
-    /// Nothing runs until you approve the plan document in the app. Prints the
-    /// new goal id.
-    #[command(after_help = CREATE_EXAMPLES)]
-    Create {
-        /// Short goal title. Omit it to use the issue title or start with a title from the description.
-        #[arg(long)]
-        title: Option<String>,
-        /// Goal description (what should be achieved)
-        #[arg(short = 'd', long)]
-        description: Option<String>,
-        /// Create the goal from a GitHub issue URL
-        #[arg(long)]
-        from_issue: Option<String>,
-        /// Registered repository, by id or by the path it was added with
-        /// (`ariadne repo add`)
-        #[arg(long = "repo", add = clap_complete::engine::ArgValueCandidates::new(crate::complete::repo_ids))]
-        repo: Option<String>,
-        /// What the orchestrator runs on: AGENT:MODEL — the id of an agent of
-        /// the ACP registry and, after the colon, one model of it
-        /// (codex-acp:gpt-5.3-codex). Required: a model is required, and no
-        /// agent default stands in for one
-        #[arg(long, value_name = "MODEL", value_parser = parse_model, add = clap_complete::engine::ArgValueCandidates::new(crate::complete::models))]
-        model: String,
-        /// The reasoning effort that model is run at: one of the efforts
-        /// `ariadne models ls` lists for it. Default: whatever the agent runs
-        /// it at
-        #[arg(long, value_name = "EFFORT", value_parser = parse_effort, add = clap_complete::engine::ArgValueCandidates::new(crate::complete::efforts))]
-        effort: Option<String>,
-        /// Run every task of the goal through this workflow's columns, whose
-        /// gates say how each task ends. Fixed once the goal is created.
-        /// Default: the repository's default workflow
-        #[arg(long, add = clap_complete::engine::ArgValueCandidates::new(crate::complete::workflow_names))]
-        workflow: Option<String>,
-        /// The branch every task of the goal starts from and lands on. Fixed
-        /// once the goal is created. Default: the repository's base branch
-        #[arg(long, value_name = "BRANCH")]
-        base: Option<String>,
-    },
     /// List goals: the live ones, newest first (--all includes finished)
     Ls {
         /// Filter by status, at the daemon; repeatable and comma-separated,
@@ -196,59 +140,6 @@ pub(crate) enum GoalCommand {
 
 pub(crate) async fn run(client: &Client, cmd: GoalCommand, format: Format) -> Result<()> {
     match cmd {
-        GoalCommand::Create {
-            title,
-            description,
-            from_issue,
-            repo,
-            model,
-            effort,
-            workflow,
-            base,
-        } => {
-            let (issue, issue_repository) = match from_issue.as_deref() {
-                Some(url) => {
-                    let (repository, number) = issue_reference(client, url).await?;
-                    let issue: IssueDto = client
-                        .get_json(&format!("/v1/repositories/{repository}/issues/{number}"))
-                        .await?;
-                    (Some(issue), Some(repository))
-                }
-                None => (None, None),
-            };
-            let title = title
-                .filter(|title| !title.trim().is_empty())
-                .or_else(|| issue.as_ref().map(|issue| issue.title.clone()));
-            let description = description
-                .or_else(|| issue.as_ref().map(|issue| issue.body.clone()))
-                .unwrap_or_default();
-            let repository_id = match repo {
-                Some(spec) => resolve_repository(client, &spec).await?,
-                None => issue_repository.ok_or_else(|| anyhow::anyhow!("--repo is required"))?,
-            };
-            let goal: GoalDto = client
-                .post_json(
-                    "/v1/goals",
-                    &CreateGoalRequest {
-                        linked: None,
-                        workflow,
-                        title,
-                        description,
-                        repository_id,
-                        base_branch: base,
-                        issue_url: issue.map(|issue| issue.url),
-                        model,
-                        effort,
-                    },
-                )
-                .await?;
-            print(format, &goal, || {
-                outln!(
-                    "{}",
-                    ok_id_line(view().color, view().quiet, "created", &goal.id)
-                )
-            })?;
-        }
         GoalCommand::Ls {
             statuses,
             all,
@@ -324,7 +215,7 @@ pub(crate) async fn run(client: &Client, cmd: GoalCommand, format: Format) -> Re
 }
 
 /// Match an issue URL to one enabled registered repository and its issue number.
-async fn issue_reference(client: &Client, url: &str) -> Result<(String, i64)> {
+pub(super) fn issue_reference(repositories: &[RepositoryDto], url: &str) -> Result<(String, i64)> {
     let (_, rest) = url
         .split_once("://")
         .ok_or_else(|| anyhow::anyhow!("invalid issue URL"))?;
@@ -338,9 +229,8 @@ async fn issue_reference(client: &Client, url: &str) -> Result<(String, i64)> {
         .parse()
         .map_err(|_| anyhow::anyhow!("invalid issue number"))?;
     let repository_path = repository_path.trim_end_matches("/-");
-    let repositories: Vec<RepositoryDto> = client.get_json("/v1/repositories").await?;
     let repository = repositories
-        .into_iter()
+        .iter()
         .find(|repository| {
             repository.forge.as_ref().is_some_and(|forge| {
                 forge.enabled
@@ -350,7 +240,7 @@ async fn issue_reference(client: &Client, url: &str) -> Result<(String, i64)> {
             })
         })
         .ok_or_else(|| anyhow::anyhow!("no enabled repository matches {url}"))?;
-    Ok((repository.id, number))
+    Ok((repository.id.clone(), number))
 }
 
 /// What the goal cost, seat by seat: every session of it summed, then the
@@ -474,7 +364,7 @@ pub(crate) async fn list(client: &Client, statuses: &[GoalStatus], all: bool) ->
         // reader to create a goal would hide the ones that are right there.
         match (statuses.is_empty(), all) {
             (false, _) => empty_state("No goals match that filter.", Some("ariadne goal ls")),
-            (true, true) => empty_state("No goals yet.", Some("ariadne goal create --help")),
+            (true, true) => empty_state("No goals.", None),
             (true, false) => empty_state("No goals are under way.", Some("ariadne goal ls --all")),
         },
     )
@@ -549,16 +439,10 @@ async fn goal_tasks(client: &Client, goal_id: &str) -> Vec<TaskRowDto> {
     client.all_tasks(&query).await.unwrap_or_default()
 }
 
-/// Resolve a registered repository by the spelling the user gave.
-pub(super) async fn resolve_repository(client: &Client, spec: &str) -> Result<String> {
-    let registered: Vec<RepositoryDto> = client.get_json("/v1/repositories").await?;
-    pick_repository(&registered, spec)
-}
-
 /// The repository a `--repo` argument names: by id, or by the absolute path it
 /// was registered with. The same checkout can be registered once per base
 /// branch, so a path that names several says so instead of picking one.
-fn pick_repository(repos: &[RepositoryDto], spec: &str) -> Result<String> {
+pub(super) fn pick_repository(repos: &[RepositoryDto], spec: &str) -> Result<String> {
     if let Some(repo) = repos.iter().find(|r| r.id == spec) {
         return Ok(repo.id.clone());
     }
@@ -792,169 +676,6 @@ mod tests {
 
     use crate::commands::fixtures::{goal, repository, task_row};
     use crate::output::{View, kv_block};
-
-    #[tokio::test]
-    async fn create_from_issue_reads_its_title_and_body_through_the_route() {
-        use axum::{
-            Json, Router,
-            routing::{get, post},
-        };
-        use std::sync::{Arc, Mutex};
-
-        let request = Arc::new(Mutex::new(None::<CreateGoalRequest>));
-        let saved = request.clone();
-        let repositories = get(|| async {
-            let mut repository = repository("repo-1", "/work/widgets", "main");
-            repository.forge = Some(ariadne_api::repositories::ForgeDto {
-                webhook: ariadne_api::repositories::WebhookDto {
-                    state: "polling".into(),
-                    url: None,
-                    error: None,
-                    last_delivery_at: None,
-                    fetch_error: None,
-                    rights_refused: false,
-                },
-                kind: ariadne_core::ForgeKind::Github,
-                host: "github.com".into(),
-                owner: "acme".into(),
-                name: "widgets".into(),
-                remote: "origin".into(),
-                enabled: true,
-                login: Some("octocat".into()),
-                webhook_enabled: true,
-                poll_interval_minutes: None,
-            });
-            Json(vec![repository])
-        });
-        let issue = get(|| async {
-            Json(IssueDto {
-                number: 12,
-                title: "Fix widget".into(),
-                body: "The widget fails.".into(),
-                url: "https://github.com/acme/widgets/issues/12".into(),
-                labels: vec![],
-                assignees: vec![],
-                updated_at: "2026-10-01T00:00:00Z".into(),
-            })
-        });
-        let app = Router::new()
-            .route("/v1/repositories", repositories)
-            .route("/v1/repositories/repo-1/issues/12", issue)
-            .route(
-                "/v1/goals",
-                post(move |Json(body): Json<CreateGoalRequest>| {
-                    let saved = saved.clone();
-                    async move {
-                        *saved.lock().unwrap() = Some(body);
-                        Json(goal("goal-1", "Fix widget"))
-                    }
-                }),
-            );
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let address = listener.local_addr().unwrap();
-        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-        let result = run(
-            &Client::tcp(format!("http://{address}")),
-            GoalCommand::Create {
-                title: None,
-                description: None,
-                from_issue: Some("https://github.com/acme/widgets/issues/12".into()),
-                repo: None,
-                model: "stub:test-model".into(),
-                effort: None,
-                workflow: None,
-                base: Some("feature/search".into()),
-            },
-            Format::Json,
-        )
-        .await;
-        server.abort();
-        result.unwrap();
-        let body = request.lock().unwrap().take().unwrap();
-        assert_eq!(body.title.as_deref(), Some("Fix widget"));
-        assert_eq!(body.description, "The widget fails.");
-        assert_eq!(
-            body.issue_url.as_deref(),
-            Some("https://github.com/acme/widgets/issues/12")
-        );
-        assert_eq!(body.repository_id, "repo-1");
-        assert_eq!(body.base_branch.as_deref(), Some("feature/search"));
-    }
-
-    /// A daemon that keeps each body of `POST /v1/goals`, and answers it with
-    /// `answer`.
-    async fn goals_daemon(
-        status: http::StatusCode,
-        answer: serde_json::Value,
-    ) -> (
-        Client,
-        std::sync::Arc<std::sync::Mutex<Vec<serde_json::Value>>>,
-        tokio::task::JoinHandle<()>,
-    ) {
-        use axum::{Json, Router, routing::post};
-
-        let seen: std::sync::Arc<std::sync::Mutex<Vec<serde_json::Value>>> = Default::default();
-        let saved = seen.clone();
-        let app = Router::new()
-            .route(
-                "/v1/repositories",
-                axum::routing::get(|| async {
-                    Json(vec![repository("repo-1", "/work/widgets", "main")])
-                }),
-            )
-            .route(
-                "/v1/goals",
-                post(move |Json(body): Json<serde_json::Value>| {
-                    saved.lock().unwrap().push(body);
-                    async move { (status, Json(answer)) }
-                }),
-            );
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let address = listener.local_addr().unwrap();
-        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-        (Client::tcp(format!("http://{address}")), seen, server)
-    }
-
-    fn create(base: Option<&str>) -> GoalCommand {
-        GoalCommand::Create {
-            title: Some("Search".into()),
-            description: None,
-            from_issue: None,
-            repo: Some("repo-1".into()),
-            model: "stub:test-model".into(),
-            effort: None,
-            workflow: None,
-            base: base.map(Into::into),
-        }
-    }
-
-    #[tokio::test]
-    async fn a_goal_create_sends_its_base() {
-        let answer = serde_json::to_value(goal("goal-1", "Search")).unwrap();
-        let (client, seen, server) = goals_daemon(http::StatusCode::OK, answer).await;
-        for base in [Some("feature/search"), None] {
-            run(&client, create(base), Format::Json).await.unwrap();
-        }
-        server.abort();
-        let seen = seen.lock().unwrap();
-        assert_eq!(seen[0]["base_branch"], "feature/search");
-        assert!(seen[1].get("base_branch").is_none(), "{}", seen[1]);
-    }
-
-    #[tokio::test]
-    async fn a_refused_base_prints_the_message_of_the_daemon() {
-        let answer = serde_json::json!({"error": {
-            "code": "bad_request",
-            "message": "\"main~1\" is not a branch name",
-        }});
-        let (client, _, server) = goals_daemon(http::StatusCode::BAD_REQUEST, answer).await;
-        let err = run(&client, create(Some("main~1")), Format::Json)
-            .await
-            .unwrap_err();
-        server.abort();
-        let line = crate::error::human_line(&err);
-        assert!(line.contains("\"main~1\" is not a branch name"), "{line}");
-    }
 
     /// The `repository` line of `goal inspect`.
     fn repository_line(g: &GoalDto) -> String {

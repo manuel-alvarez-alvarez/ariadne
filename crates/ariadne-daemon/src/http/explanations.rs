@@ -68,7 +68,7 @@ pub(super) async fn start_of_task(
             prompts::fence(&task.title),
             prompts::fence(&task.description),
         ),
-        None => (task.title.clone(), task.description.clone()),
+        None => (prompts::task_title(&task), prompts::task_description(&task)),
     };
     start(
         &state,

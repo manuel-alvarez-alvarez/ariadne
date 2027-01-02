@@ -11,7 +11,9 @@ use futures_util::future::join_all;
 
 use super::AppState;
 use super::error::ApiError;
-use super::source_tasks::{check_named_base_support, check_title_support, worker_protocol};
+use super::source_tasks::{
+    check_issue_support, check_named_base_support, check_title_support, worker_protocol,
+};
 use super::tasks::{check_host, far_client};
 
 /// `refusals` as one text: each host with its reason. A reason that a host
@@ -44,6 +46,8 @@ pub struct Needs<'a> {
     pub title_source: Option<&'a str>,
     /// The base branch that the task or its goal names.
     pub named_base: Option<&'a str>,
+    /// It came from an issue, which the host must tell its first agent.
+    pub issue: bool,
 }
 
 /// Whether some host can run a task with `needs`, now or once its hold lifts:
@@ -137,7 +141,7 @@ async fn local_catalog(state: &AppState) -> Result<HashMap<String, bool>, StoreE
 /// Whether `host` can take the task: it is `ready`, it is not held, it holds
 /// a checkout of the repository, it lists each model, turned on, and a far
 /// one speaks the protocol of far tasks, takes moved ones and takes the
-/// `title_source` and the named base of the task.
+/// `title_source`, the named base and the issue of the task.
 async fn eligible(
     state: &AppState,
     host: &HostDto,
@@ -179,7 +183,8 @@ async fn far_capable(state: &AppState, name: &str, needs: Needs<'_>) -> Result<(
         let protocol = worker_protocol(state, name, &client, needs.goal_less).await?;
         super::moves::check_takes_moves(name, &protocol)?;
         check_named_base_support(name, &protocol, needs.named_base.is_some())?;
-        check_title_support(name, &protocol, needs.title_source)
+        check_title_support(name, &protocol, needs.title_source)?;
+        check_issue_support(name, &protocol, needs.issue)
     };
     far.await
         .map_err(|error: ApiError| error.body.error.message)

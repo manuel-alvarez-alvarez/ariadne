@@ -24,9 +24,10 @@ async fn create_goal(h: &Harness, repo_id: &str, linked: bool) -> Value {
         "repository_id": repo_id,
         "model": test_pin().model,
     });
-    if linked {
-        body["linked"] = json!({"origin_goal_id": ORIGIN});
+    if !linked {
+        return h.create_goal(body).await;
     }
+    body["linked"] = json!({"origin_goal_id": ORIGIN});
     h.json(post_json("/v1/goals", body), StatusCode::CREATED)
         .await
 }

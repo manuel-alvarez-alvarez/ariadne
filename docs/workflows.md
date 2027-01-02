@@ -460,22 +460,22 @@ ariadne repo update <repo-id> --workflow develop-review-land
 
 In the desktop app, the repository dialog has a default workflow picker.
 
-A goal takes a workflow of its own, or its repository's default
+A task takes a workflow of its own, or the default of its repository
 where it names none:
 
 ```sh
-ariadne goal create --title "Add rate limiting" --repo ~/projects/api \
+ariadne task create -d "Add rate limiting" --repo ~/projects/api \
     --model codex-acp:<model-id> --workflow my-workflow
 ```
 
-In the desktop app, the workflow of a new goal starts at the workflow of your
-last goal, else at the picked repository's default. Pick another to
-replace it. A
-goal's workflow is fixed once the goal is created, and a repository's later
-change to its own default changes no goal already running.
+In the desktop app, the workflow of a new task starts at the default of the
+picked repository. The picker shows the description and the steps of each
+workflow. Pick another to replace it. A task's workflow is fixed once the task
+is created, and a repository's later change to its own default changes no task
+already running.
 
-Creating the goal copies the workflow's columns into it, so a later edit to
-the catalog affects only goals created afterwards.
+Creating the task copies the workflow's columns into it, so a later edit to
+the catalog affects only tasks created afterwards.
 
 ## Staffing a task
 

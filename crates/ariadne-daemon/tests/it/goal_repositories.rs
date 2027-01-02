@@ -52,13 +52,9 @@ async fn register(h: &Harness, path: &Path, base_branch: &str) -> RepositoryDto 
 }
 
 async fn goal_on(h: &Harness, repository_id: &str) -> GoalDto {
-    h.json(
-        post_json(
-            "/v1/goals",
-            serde_json::json!({"title": "Ship it", "repository_id": repository_id,
+    h.create_goal(
+        serde_json::json!({"title": "Ship it", "repository_id": repository_id,
                                "model": pinned()}),
-        ),
-        StatusCode::CREATED,
     )
     .await
 }
@@ -215,7 +211,7 @@ async fn a_goal_cannot_be_created_on_an_unknown_repository() {
         .error(
             post_json(
                 "/v1/goals",
-                serde_json::json!({"title": "Ship it", "model": pinned(),
+                serde_json::json!({"linked": {"origin_goal_id": "01arz3ndektsv4rrffq69g5fav"}, "title": "Ship it", "model": pinned(),
                                    "repository_id": "01nosuchrepository"}),
             ),
             StatusCode::NOT_FOUND,
@@ -390,10 +386,9 @@ async fn a_goal_create_takes_one_repository_id_and_refuses_a_list() {
     let registered = register(&h, &h.git_repo("repo"), "main").await;
     let mut body = serde_json::json!({
         "title": "Ship it", "model": pinned(), "repository_id": registered.id,
+        "linked": {"origin_goal_id": "01arz3ndektsv4rrffq69g5fav"},
     });
-    let goal: serde_json::Value = h
-        .json(post_json("/v1/goals", body.clone()), StatusCode::CREATED)
-        .await;
+    let goal: serde_json::Value = h.create_goal(body.clone()).await;
     assert_eq!(goal["repository"]["id"], registered.id);
 
     body.as_object_mut().unwrap().remove("repository_id");
@@ -414,7 +409,7 @@ async fn a_goal_create_with_no_repository_names_the_field() {
         .error(
             post_json(
                 "/v1/goals",
-                serde_json::json!({"title": "Ship it", "model": pinned()}),
+                serde_json::json!({"linked": {"origin_goal_id": "01arz3ndektsv4rrffq69g5fav"}, "title": "Ship it", "model": pinned()}),
             ),
             StatusCode::UNPROCESSABLE_ENTITY,
         )

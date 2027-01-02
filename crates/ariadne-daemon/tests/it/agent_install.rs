@@ -1971,7 +1971,8 @@ async fn an_available_agent_has_no_flags_no_models_and_no_pin() {
     let request = put_json("/v1/agents/goose", json!({"extra_flags": []}));
     h.error(request, StatusCode::BAD_REQUEST).await;
     let repo = h.repository(&h.git_repo("repo")).await;
-    let goal = json!({"title": "Ship it", "repository_id": repo.id, "model": "goose:any"});
+    let goal = json!({"title": "Ship it", "repository_id": repo.id, "model": "goose:any",
+                      "linked": {"origin_goal_id": "01arz3ndektsv4rrffq69g5fav"}});
     let refusal = h
         .error(post_json("/v1/goals", goal), StatusCode::BAD_REQUEST)
         .await;

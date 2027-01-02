@@ -14,7 +14,7 @@ use super::caller::call_ctx;
 use super::convert::{goal_dto_of, goal_dtos_of};
 use super::error::{ApiError, ApiResult, Json};
 use super::pins;
-use super::repositories::{take_base, valid_base};
+use super::repositories::valid_base;
 
 #[derive(Debug, Default, Deserialize, IntoParams)]
 pub(super) struct GoalListQuery {
@@ -43,9 +43,8 @@ impl GoalListQuery {
     }
 }
 
-/// Create a goal in a registered repository. The scheduler starts its
-/// orchestrator unless the goal is linked. The workflow is the one the
-/// request names, or the repository's default.
+/// Make the linked goal of a far task, for the daemon that sends the task
+/// (hosts). No other goal can be created: each piece of work is a task.
 #[utoipa::path(post, path = "/v1/goals", tag = "goals",
     request_body = CreateGoalRequest,
     responses(
@@ -53,26 +52,13 @@ impl GoalListQuery {
         (status = 200, body = GoalDto,
             description = "the oldest active goal linked to the same origin goal"),
         (status = 400, description = "invalid request, such as a base that is no branch name"),
-        (status = 422, description = "invalid request fields"),
+        (status = 422, description = "invalid request fields, such as no `linked`"),
         (status = 404, description = "no such repository or workflow"),
-        (status = 409, description = "the named base branch cannot be looked up, made or \
-                                       pushed, or every goal linked to the same origin goal \
-                                       has ended")
+        (status = 409, description = "every goal linked to the same origin goal has ended")
     ))]
 pub(super) async fn create(
     State(state): State<AppState>,
     Json(req): Json<CreateGoalRequest>,
-) -> ApiResult<(StatusCode, Json<GoalDto>)> {
-    // The create runs to its end in a task of its own: a caller that hangs up
-    // during a slow push cannot leave a base branch with no goal.
-    tokio::spawn(run_create(state, req))
-        .await
-        .map_err(|error| ariadne_store::StoreError::Invalid(error.to_string()))?
-}
-
-async fn run_create(
-    state: AppState,
-    req: CreateGoalRequest,
 ) -> ApiResult<(StatusCode, Json<GoalDto>)> {
     let title = req.title.unwrap_or_default();
     ariadne_store::creation_title(&title, &req.description)?;
@@ -91,48 +77,29 @@ async fn run_create(
         req.effort.as_deref(),
     )
     .await?;
-
-    let mut named_base = None;
+    // The daemon of the origin goal owns the base of the goal, and each start
+    // fetches it: the checkout here can lack it.
     if let Some(base) = &req.base_branch {
         valid_base(&state, &repo, base).await?;
-        // The daemon of the origin goal owns the base of a linked one, and each
-        // start fetches it: the checkout here can lack it.
-        if req.linked.is_none() {
-            // The store refuses an unknown workflow, but only after the push.
-            let workflow = req.workflow.as_ref().unwrap_or(&repo.default_workflow);
-            state.store.get_workflow(workflow).await?;
-            named_base = Some(take_base(&state, &repo, base).await?);
-        }
     }
 
-    let new = NewGoal {
-        workflow: req.workflow,
-        title,
-        description: req.description,
-        issue_url: req.issue_url,
-        repository_id: req.repository_id,
-        base_branch: req.base_branch,
-        pin,
-    };
     // A repeated create answers the oldest active linked goal of its origin
     // goal (hosts). Where every linked goal has ended, the create is a conflict.
-    let (goal, created) = match req.linked {
-        Some(link) => {
-            state
-                .store
-                .create_linked_goal(new, &link.origin_goal_id)
-                .await?
-        }
-        None => {
-            let made = state.store.create_goal(new).await;
-            if let (Err(_), Some(named_base)) = (&made, named_base) {
-                state.launcher.git.drop_base(named_base).await;
-            }
-            let goal = made?;
-            state.notify_scheduler_goal(&goal.id);
-            (goal, true)
-        }
-    };
+    let (goal, created) = state
+        .store
+        .create_linked_goal(
+            NewGoal {
+                workflow: req.workflow,
+                title,
+                description: req.description,
+                issue_url: req.issue_url,
+                repository_id: req.repository_id,
+                base_branch: req.base_branch,
+                pin,
+            },
+            &req.linked.origin_goal_id,
+        )
+        .await?;
     let status = if created {
         StatusCode::CREATED
     } else {

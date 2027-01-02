@@ -34,6 +34,7 @@ fn attention(complete: bool) -> AttentionListDto {
 
 async fn listed(args: &[&str], attention: AttentionListDto) -> Output {
     let failed = TaskDto {
+        issue_url: None,
         base_branch: "main".into(),
         landing: Default::default(),
         wait: None,

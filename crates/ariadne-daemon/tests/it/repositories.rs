@@ -306,17 +306,11 @@ async fn a_repository_defaults_new_goals_without_changing_existing_ones() {
     );
 
     let goal: GoalDto = h
-        .json(
-            post_json(
-                "/v1/goals",
-                serde_json::json!({
-                    "title": "Take the default",
-                    "repository_id": created.id,
-                    "model": common::test_pin().model,
-                }),
-            ),
-            StatusCode::CREATED,
-        )
+        .create_goal(serde_json::json!({
+            "title": "Take the default",
+            "repository_id": created.id,
+            "model": common::test_pin().model,
+        }))
         .await;
     assert_eq!(goal.workflow, "by-request");
     assert_eq!(
@@ -326,18 +320,12 @@ async fn a_repository_defaults_new_goals_without_changing_existing_ones() {
     );
 
     let explicit: GoalDto = h
-        .json(
-            post_json(
-                "/v1/goals",
-                serde_json::json!({
-                    "title": "Keep the choice",
-                    "repository_id": created.id,
-                    "model": common::test_pin().model,
-                    "workflow": "develop-review-land",
-                }),
-            ),
-            StatusCode::CREATED,
-        )
+        .create_goal(serde_json::json!({
+            "title": "Keep the choice",
+            "repository_id": created.id,
+            "model": common::test_pin().model,
+            "workflow": "develop-review-land",
+        }))
         .await;
     assert_eq!(explicit.workflow, "develop-review-land");
 

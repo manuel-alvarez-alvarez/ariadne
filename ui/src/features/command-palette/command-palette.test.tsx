@@ -275,11 +275,7 @@ it("replaces the open goal with a task picked from the palette, and Escape empti
   )
 })
 
-it.each([
-  ["New session", "New session"],
-  ["New task", "New task"],
-  ["New goal", "New goal"],
-])("opens the New dialog on its kind from %s, over an open goal too", async (row, title) => {
+it("opens the New dialog from New task, over an open goal too", async () => {
   const user = userEvent.setup({ delay: null })
   renderScreen(
     <NewDialogProvider>
@@ -287,8 +283,9 @@ it.each([
     </NewDialogProvider>,
     { route: `/goals?goal=${GOAL.id}` },
   )
-  await user.click(await screen.findByText(row))
-  expect(await screen.findByRole("dialog", { name: title })).toBeTruthy()
+  await user.click(await screen.findByText("New task"))
+  expect(screen.queryByText(/^New (goal|session)$/)).toBeNull()
+  expect(await screen.findByRole("dialog", { name: "New task" })).toBeTruthy()
 })
 
 it("offers both consoles for the session the screen has open", async () => {

@@ -187,13 +187,9 @@ async fn a_task_is_what_a_task_creation_makes_of_it() {
     let (_dir, h) = planner().await;
     let repo = h.repository(&h.at("repo")).await;
     let goal: GoalDto = h
-        .json(
-            post_json(
-                "/v1/goals",
-                json!({"title": "Ship it", "description": "", "repository_id": repo.id,
+        .create_goal(
+            json!({"title": "Ship it", "description": "", "repository_id": repo.id,
                     "model": "stub:one"}),
-            ),
-            StatusCode::CREATED,
         )
         .await;
     let text = plan("Host: local", "Host: local");

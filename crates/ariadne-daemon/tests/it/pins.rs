@@ -30,8 +30,7 @@ async fn goal_on(h: &Harness, pin: serde_json::Value) -> GoalDto {
     let repo = h.repository(&h.git_repo("repo")).await;
     let mut body = serde_json::json!({ "title": "Ship it", "repository_id": repo.id });
     merge(&mut body, pin);
-    h.json(post_json("/v1/goals", body), StatusCode::CREATED)
-        .await
+    h.create_goal(body).await
 }
 
 /// The staffing of a task's `develop` and `review` columns, each agent on
@@ -137,7 +136,7 @@ async fn a_request_with_no_model_is_refused_because_a_model_is_required() {
         .error(
             post_json(
                 "/v1/goals",
-                serde_json::json!({ "title": "Ship it", "repository_id": repo.id }),
+                serde_json::json!({"linked": {"origin_goal_id": "01arz3ndektsv4rrffq69g5fav"}, "title": "Ship it", "repository_id": repo.id }),
             ),
             StatusCode::UNPROCESSABLE_ENTITY,
         )
@@ -155,8 +154,7 @@ async fn a_request_with_no_model_is_refused_because_a_model_is_required() {
             .error(
                 post_json(
                     "/v1/goals",
-                    serde_json::json!({
-                        "title": "Ship it",
+                    serde_json::json!({"linked": {"origin_goal_id": "01arz3ndektsv4rrffq69g5fav"}, "title": "Ship it",
                         "repository_id": repo.id,
                         "model": model,
                     }),
@@ -262,8 +260,7 @@ async fn a_bare_agent_is_refused_wherever_a_model_is_written() {
         .error(
             post_json(
                 "/v1/goals",
-                serde_json::json!({
-                    "title": "Ship it",
+                serde_json::json!({"linked": {"origin_goal_id": "01arz3ndektsv4rrffq69g5fav"}, "title": "Ship it",
                     "repository_id": repo.id,
                     "model": "stub",
                 }),
@@ -344,7 +341,8 @@ async fn a_model_naming_no_agent_is_refused_by_name() {
     let h = harness().await;
     let repo = h.repository(&h.dir.path().join("repo")).await;
     let goal_with = |pin: serde_json::Value| {
-        let mut body = serde_json::json!({ "title": "Ship it", "repository_id": repo.id });
+        let mut body = serde_json::json!({ "title": "Ship it", "repository_id": repo.id,
+            "linked": {"origin_goal_id": "01arz3ndektsv4rrffq69g5fav"} });
         merge(&mut body, pin);
         post_json("/v1/goals", body)
     };
@@ -404,8 +402,7 @@ async fn an_effort_is_checked_against_the_model_it_runs_at() {
         .error(
             post_json(
                 "/v1/goals",
-                serde_json::json!({
-                    "title": "Ship it",
+                serde_json::json!({"linked": {"origin_goal_id": "01arz3ndektsv4rrffq69g5fav"}, "title": "Ship it",
                     "repository_id": repo.id,
                     "model": "stub:old-model",
                     "effort": "nonsense",
@@ -501,17 +498,11 @@ async fn a_model_that_is_turned_off_is_manual_only() {
     // A manually created goal keeps the disabled choice disabled.
     let repo = h.repository(&h.git_repo("second")).await;
     let manual_goal: GoalDto = h
-        .json(
-            post_json(
-                "/v1/goals",
-                serde_json::json!({
-                    "title": "Ship it",
-                    "repository_id": repo.id,
-                    "model": off,
-                }),
-            ),
-            StatusCode::CREATED,
-        )
+        .create_goal(serde_json::json!({
+            "title": "Ship it",
+            "repository_id": repo.id,
+            "model": off,
+        }))
         .await;
     assert_eq!(manual_goal.model, off);
     let catalog: Vec<ModelDto> = h.json(get("/v1/models"), StatusCode::OK).await;
@@ -667,8 +658,7 @@ async fn a_discovered_models_effort_choices_bound_its_pin() {
         .error(
             post_json(
                 "/v1/goals",
-                serde_json::json!({
-                    "title": "Ship it",
+                serde_json::json!({"linked": {"origin_goal_id": "01arz3ndektsv4rrffq69g5fav"}, "title": "Ship it",
                     "repository_id": repo.id,
                     "model": "stub:old-model",
                     "effort": "wild",
@@ -715,17 +705,11 @@ async fn a_discovered_model_turned_off_can_be_manually_pinned() {
 
     let repo = h.repository(&h.dir.path().join("plain-repo")).await;
     let goal: GoalDto = h
-        .json(
-            post_json(
-                "/v1/goals",
-                serde_json::json!({
-                    "title": "Ship it",
-                    "repository_id": repo.id,
-                    "model": "stub:old-model",
-                }),
-            ),
-            StatusCode::CREATED,
-        )
+        .create_goal(serde_json::json!({
+            "title": "Ship it",
+            "repository_id": repo.id,
+            "model": "stub:old-model",
+        }))
         .await;
     assert_eq!(goal.model, "stub:old-model");
 }

@@ -541,7 +541,7 @@ room. The sessions that ran on it stay, with their history and spend.
 Nothing adds or removes a request by hand, in the desktop app or the CLI:
 it all happens on its own.
 
-## The issues screen and `goal create --from-issue`
+## The issues screen and `task create --from-issue`
 
 ```sh
 ariadne issue ls --repo <repo-id>
@@ -555,26 +555,28 @@ with a repository filter, an "Assigned to me" toggle on by default, a text
 box over the title and description. Its rows have the look of the Pull
 requests rows: the title links to the issue, with its number and repository
 under it, then the labels as plain text, the assignees, the age and **Create
-goal**. On a narrow window, or beside a pinned panel, the rows of both tabs
+task**. On a narrow window, or beside a pinned panel, the rows of both tabs
 fold into lines rather than scroll sideways. It reads the issues again on
 its own when a fetch finds they moved, and offers **Refresh** only while a
 repository in view polls or its webhook is down.
 
 ```sh
-ariadne goal create --from-issue https://github.com/owner/repo/issues/7 \
+ariadne task create --from-issue https://github.com/owner/repo/issues/7 \
     --model claude-acp:<model-id>
 ```
 
 reads the issue and uses its title and body where `--title` and `-d` are
-not given, and keeps the issue's URL on the goal: the orchestrator is
-briefed to require every author's request body to say `Closes <url>`, so
-merging the request closes the issue with it. A merge into a
+not given, and keeps the issue's URL on the task. The agent that opens the
+request is told to say `Closes <url>` in its body, so merging the request
+closes the issue with it. A merge into a
 [named base](how-it-works.md#the-first-landing-on-it) other than the default
-branch does not close the issue. `ariadne goal inspect` and the
-goal panel both link the issue. In the desktop app, **Create goal** on an
-Issues row opens the New dialog on Goal, with the description, repository and
-host of the issue. The goal takes the title of the issue. The model starts at
-the model of your last goal, where that host has it.
+branch does not close the issue. `ariadne task inspect` and the
+task panel both give the issue. In the desktop app, **Create task** on an
+Issues row opens the New dialog with the description, the repository and the
+host of the issue. The task takes the title of the issue, and the default
+workflow of the repository. Each model starts at the one of your last task on
+that workflow, where that host has it. `local` creates each task, so **Create
+task** is disabled where `local` has no checkout of the repository.
 
 ## Troubleshooting
 

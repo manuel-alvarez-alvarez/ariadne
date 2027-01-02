@@ -1295,15 +1295,14 @@ async fn a_goal_less_far_task_has_no_source_goal_and_accepts_cancel_and_retry() 
                 "/v1/tasks",
                 json!({
                     "title":"Independent remote work", "repo_id":repo.id, "host":"far",
-                    "agents":[{"model":p.model}]
+                    "agents": crate::common::staffed(&p.model)
                 }),
             ),
             StatusCode::CREATED,
         )
         .await;
     assert!(task.goal_id.is_none());
-    assert!(task.workflow.is_none());
-    assert!(task.steps.is_empty());
+    assert_eq!(task.workflow.as_deref(), Some("develop-review-land"));
     eventually(TIMEOUT, "worker authorization", async || {
         let worker: TaskDto = p.far.get(&format!("/v1/tasks/{}", task.id)).await;
         assert!(worker.goal_id.is_none());
@@ -1373,7 +1372,7 @@ async fn a_goal_less_far_task_wakes_no_goal_reconciliation() {
                 "/v1/tasks",
                 json!({
                     "title":"Independent remote work", "repo_id":repo.id, "host":"far",
-                    "agents":[{"model":p.model}]
+                    "agents": crate::common::staffed(&p.model)
                 }),
             ),
             StatusCode::CREATED,
@@ -1451,7 +1450,7 @@ async fn a_goal_less_task_is_refused_on_a_host_that_lacks_its_repository() {
     let p = pair().await;
     let lacking = forge_repository(&p.local, "lacking", "acme/gadgets").await;
     let body = json!({"title":"Gadgets", "repo_id":lacking.id, "host":"far",
-        "agents":[{"model":p.model}]});
+        "agents": crate::common::staffed(&p.model)});
 
     let (status, bytes) = p.local.send(post_json("/v1/tasks", body)).await;
 

@@ -1342,7 +1342,7 @@ async fn an_omitted_host_skips_a_worker_without_task_titles() {
     let repos: Vec<Value> = p.local.get("/v1/repositories").await;
     let loose = json!({
         "repo_id": repos[0]["id"], "description": "Name me",
-        "host": LOCAL_HOST, "agents": [{"model": p.model}],
+        "host": LOCAL_HOST, "agents": crate::common::staffed(&p.model),
     });
     // A task with no goal counts as active at once, so far2 ranks first.
     let mut filler = loose.clone();
@@ -1422,19 +1422,13 @@ async fn a_task_that_moves_here_and_starts_stacked_shows_its_upstreams() {
     p.local.land_by_request(&repo.id).await;
     let goal: GoalDto = p
         .local
-        .json(
-            post_json(
-                "/v1/goals",
-                json!({
-                    "title": "Ship the widgets",
-                    "description": "Across the machines.",
-                    "repository_id": repo.id,
-                    "model": crate::common::test_pin().model,
-                    "workflow": "develop-review-land",
-                }),
-            ),
-            StatusCode::CREATED,
-        )
+        .create_goal(json!({
+            "title": "Ship the widgets",
+            "description": "Across the machines.",
+            "repository_id": repo.id,
+            "model": crate::common::test_pin().model,
+            "workflow": "develop-review-land",
+        }))
         .await;
     let upstream = create(&p, &goal, "Upstream", json!({"host": LOCAL_HOST})).await;
     let mover = create(

@@ -18,8 +18,6 @@ import { queryOptions, useMutation, useQueryClient } from "@tanstack/react-query
 
 import {
   api,
-  type CreateGoalRequest,
-  cacheRow,
   dropRow,
   type GoalDto,
   type GoalStatus,
@@ -62,21 +60,6 @@ export function goalQueryOptions(host: Host, goalId: string) {
 }
 
 /** Orchestrator profiles, for the orchestrator picker on the create form. */
-
-/**
- * `POST /v1/goals` on the host the goal is to live on: its tasks and its
- * agents run there. The created goal comes back tagged with that host.
- */
-export function useCreateGoal() {
-  const queryClient = useQueryClient()
-  return useMutation({
-    mutationFn: async ({ host, body }: { host: Host; body: CreateGoalRequest }) => ({
-      ...(await unwrap(api(host).POST("/v1/goals", { body }))),
-      host,
-    }),
-    onSuccess: ({ host, ...goal }) => cacheRow(queryClient, qk.goals, host, goal),
-  })
-}
 
 /**
  * Cancelling is optimistic on the goal itself: the user confirmed it, the

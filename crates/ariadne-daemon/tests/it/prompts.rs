@@ -18,13 +18,12 @@
 
 use crate::common;
 
-use crate::common::{post_json, sh, test_pin};
+use crate::common::{sh, test_pin};
 use ariadne_core::{GoalStatus, PromptKind, Seat};
 use ariadne_daemon::scheduler::QUIET_NUDGE_SECS;
 use ariadne_daemon::timeouts::Timeouts;
 use ariadne_store::defaults::default_prompt_text;
 use ariadne_store::{NewGoal, NewTask, NewTaskAgent, NewWorkflow};
-use axum::http::StatusCode;
 use serde_json::json;
 
 use common::{Cast, Harness, RUNS_OUT, TIMEOUT, eventually, harness};
@@ -81,16 +80,10 @@ async fn an_issue_goal_keeps_its_url_and_briefs_the_orchestrator_to_close_it() {
     let (_, repository) = h.goal().await;
     let url = "https://github.com/acme/widgets/issues/12";
     let goal: ariadne_api::goals::GoalDto = h
-        .json(
-            post_json(
-                "/v1/goals",
-                json!({
-                    "title": "Fix issue", "description": "Issue body", "issue_url": url,
-                    "repository_id": repository.id, "model": "stub:test-model"
-                }),
-            ),
-            StatusCode::CREATED,
-        )
+        .create_goal(json!({
+            "title": "Fix issue", "description": "Issue body", "issue_url": url,
+            "repository_id": repository.id, "model": "stub:test-model"
+        }))
         .await;
     let read = h.store.get_goal(&goal.id).await.unwrap();
     assert_eq!(read.issue_url.as_deref(), Some(url));

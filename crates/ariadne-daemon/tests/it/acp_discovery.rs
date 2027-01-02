@@ -13,7 +13,7 @@ use axum::http::StatusCode;
 use serde_json::{Value, json};
 
 use common::acp::{option, script, stub_acp_agent};
-use common::{Harness, HarnessBuilder, RUNS_OUT, TIMEOUT, eventually, harness, post, post_json};
+use common::{Harness, HarnessBuilder, RUNS_OUT, TIMEOUT, eventually, harness, post};
 
 fn home_with_agent(id: &str, bin: &str) -> std::path::PathBuf {
     let home = empty_home(std::path::Path::new(bin).parent().unwrap());
@@ -1098,17 +1098,11 @@ async fn a_registry_id_that_spells_a_cli_name_is_an_agent_like_any_other() {
 
     let repo = h.repository(&dir.path().join("plain-repo")).await;
     let goal: Value = h
-        .json(
-            post_json(
-                "/v1/goals",
-                json!({
-                    "title": "Ship it",
-                    "repository_id": repo.id,
-                    "model": "codex:old-model",
-                }),
-            ),
-            StatusCode::CREATED,
-        )
+        .create_goal(json!({
+            "title": "Ship it",
+            "repository_id": repo.id,
+            "model": "codex:old-model",
+        }))
         .await;
     assert_eq!(goal["model"], "codex:old-model");
 }

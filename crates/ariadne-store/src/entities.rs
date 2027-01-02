@@ -590,6 +590,9 @@ pub struct Task {
     /// The place of the subtask among the subtasks of its parent, in the
     /// order of their creation.
     pub subtask_ordinal: Option<i64>,
+    /// The issue that a task with no parent came from (issues-and-goals,
+    /// "Issue URL of a task").
+    pub issue_url: Option<String>,
 }
 
 impl Task {

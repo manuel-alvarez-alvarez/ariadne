@@ -1061,7 +1061,7 @@ async fn a_draft_carries_the_named_base() {
                 "/v1/tasks",
                 json!({
                     "repo_id":repo.id, "title":"Standalone", "base_branch":"next",
-                    "host":"far", "agents":[{"model":p.model}],
+                    "host":"far", "agents": crate::common::staffed(&p.model),
                 }),
             ),
             StatusCode::CREATED,
@@ -1086,7 +1086,7 @@ async fn a_draft_with_no_named_base_has_no_such_field() {
     p.front.refuse.lock().unwrap().push("create remote task");
     let task: ariadne_api::tasks::TaskDto = p.local.json(
         post_json("/v1/tasks", json!({
-            "repo_id":repo.id, "title":"Standalone", "host":"far", "agents":[{"model":p.model}],
+            "repo_id":repo.id, "title":"Standalone", "host":"far", "agents": crate::common::staffed(&p.model),
         })),
         StatusCode::CREATED,
     ).await;
@@ -1122,7 +1122,7 @@ async fn a_create_on_a_host_without_named_base_support_is_refused() {
             "/v1/tasks",
             json!({
                 "repo_id":repo.id, "title":"Standalone", "base_branch":"next",
-                "host":"far", "agents":[{"model":p.model}],
+                "host":"far", "agents": crate::common::staffed(&p.model),
             }),
         ),
     ];
@@ -1162,7 +1162,7 @@ async fn a_projection_always_has_a_base() {
                     "/v1/tasks",
                     json!({
                         "repo_id":repo.id, "title":"Standalone", "base_branch":named,
-                        "host":"far", "agents":[{"model":p.model}],
+                        "host":"far", "agents": crate::common::staffed(&p.model),
                     }),
                 ),
                 StatusCode::CREATED,

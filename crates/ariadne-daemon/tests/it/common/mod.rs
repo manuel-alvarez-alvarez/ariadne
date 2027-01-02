@@ -1230,6 +1230,12 @@ pub(crate) fn shared_script(script: &str) -> PathBuf {
 
 // -- the stub agent, from the test's side -------------------------------------
 
+/// The agents of a task on `develop-review-land`, the default workflow of a
+/// test repository, each one on `model`.
+pub(crate) fn staffed(model: &str) -> serde_json::Value {
+    serde_json::json!([{"step": "develop", "model": model}, {"step": "review", "model": model}])
+}
+
 impl Harness {
     /// Where this harness's agents keep their transcripts.
     pub(crate) fn transcript_homes(&self) -> TranscriptHomes {
@@ -1634,6 +1640,74 @@ impl Harness {
             })
             .await
             .unwrap()
+    }
+
+    /// A goal as an earlier release created it from `body`, and as the route of
+    /// the goal answers it. No route creates one any more, so it is written in
+    /// the store.
+    pub(crate) async fn create_goal<T: serde::de::DeserializeOwned>(
+        &self,
+        body: serde_json::Value,
+    ) -> T {
+        let text = |field: &str| body[field].as_str().map(str::to_string);
+        let goal = self
+            .store
+            .create_goal(NewGoal {
+                base_branch: text("base_branch"),
+                workflow: text("workflow"),
+                issue_url: text("issue_url"),
+                title: text("title").unwrap_or_default(),
+                description: text("description").unwrap_or_default(),
+                repository_id: text("repository_id").unwrap(),
+                pin: AgentPin {
+                    model: text("model").unwrap(),
+                    effort: text("effort"),
+                },
+            })
+            .await
+            .unwrap();
+        if self.sched.is_some() {
+            self.notify_goal(&goal.id);
+        }
+        self.get(&format!("/v1/goals/{}", goal.id)).await
+    }
+
+    /// A task with no workflow as an earlier release created it from the body
+    /// of `POST /v1/tasks`, and as the route of the task answers it. No route
+    /// creates one any more (workflows, "Task with no workflow").
+    pub(crate) async fn create_workflowless_task<T: serde::de::DeserializeOwned>(
+        &self,
+        body: serde_json::Value,
+    ) -> T {
+        let text = |value: &serde_json::Value| value.as_str().map(str::to_string);
+        let agent = &body["agents"][0];
+        let skills: Vec<String> = agent["skills"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(text)
+            .collect();
+        let pin = AgentPin {
+            model: text(&agent["model"]).unwrap(),
+            effort: text(&agent["effort"]),
+        };
+        let task = self
+            .store
+            .create_standalone_task(ariadne_store::NewStandaloneTask {
+                repo_id: text(&body["repo_id"]).unwrap(),
+                title: text(&body["title"]).unwrap_or_default(),
+                description: text(&body["description"]).unwrap_or_default(),
+                workflow: None,
+                agents: vec![NewTaskAgent::new("", skills, pin)],
+                base_branch: text(&body["base_branch"]),
+                issue_url: None,
+            })
+            .await
+            .unwrap();
+        if self.sched.is_some() {
+            self.notify(&task.id);
+        }
+        self.get(&format!("/v1/tasks/{}", task.id)).await
     }
 
     /// Set up a task that kept its own repository through an upgrade.

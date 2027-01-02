@@ -201,7 +201,10 @@ impl super::Scheduler {
                         ExhaustedNotice {
                             goal_id: goal_id.clone(),
                             column,
-                            task_title: task.map_or_else(|| task_id.clone(), |task| task.title),
+                            task_title: task.as_ref().map_or_else(
+                                || task_id.clone(),
+                                crate::agents::prompts::task_title,
+                            ),
                             old_model: session.model.clone(),
                             new_model: model,
                         },

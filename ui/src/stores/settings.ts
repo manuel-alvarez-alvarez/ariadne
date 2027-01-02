@@ -12,7 +12,7 @@ import { persist } from "zustand/middleware"
 
 import { DEFAULT_BASE_URL, normalizeBaseUrl, setApiBaseUrl } from "@/api"
 import { DEFAULT_GOAL_STATUS_FILTER } from "@/features/goals/filters"
-import type { NewKind, SavedChoices } from "@/features/new/choices"
+import type { SavedChoices } from "@/features/new/choices"
 
 const SETTINGS_STORAGE_KEY = "ariadne.settings"
 
@@ -92,16 +92,14 @@ interface SettingsState {
   explainModel: string
   explainEffort: string
   setExplainPin: (pin: { model: string; effort: string }) => void
-  /** The kind of the last create of the New dialog, which `N` opens it on. */
-  lastNewKind: NewKind
   /**
-   * What the last create of each kind was made with. The New dialog checks
-   * each value against the live lists before it uses it. See
-   * `features/new/choices.ts`.
+   * What the last create of the New dialog was made with, or null before the
+   * first one. The dialog checks each value against the live lists before it
+   * uses it. See `features/new/choices.ts`.
    */
-  newChoices: Partial<Record<NewKind, SavedChoices>>
+  newChoices: SavedChoices | null
   /** Keep the choices of a create that succeeded. */
-  saveNewChoices: (kind: NewKind, choices: SavedChoices) => void
+  saveNewChoices: (choices: SavedChoices) => void
   /**
    * The host the host picker selected: a host's name from
    * `GET /v1/hosts`, or `""` for All. Read it through `useHostFilter`, which
@@ -109,6 +107,18 @@ interface SettingsState {
    */
   hostFilter: string
   setHostFilter: (host: string) => void
+}
+
+/** The choices of a task as version 2 has them, beside those of a session and a goal. */
+interface TaskChoicesOfKinds extends Pick<SavedChoices, "host" | "agents"> {
+  repositories: { id: string }[]
+}
+
+/** The last choices of a task of version 2. Those of the other kinds do not count. */
+function taskChoices(task: TaskChoicesOfKinds | undefined): SavedChoices | null {
+  return task
+    ? { host: task.host, repository: task.repositories[0]?.id ?? "", agents: task.agents }
+    : null
 }
 
 export const useSettingsStore = create<SettingsState>()(
@@ -142,16 +152,11 @@ export const useSettingsStore = create<SettingsState>()(
       explainModel: "",
       explainEffort: "",
       setExplainPin: ({ model, effort }) => set({ explainModel: model, explainEffort: effort }),
-      lastNewKind: "goal",
-      newChoices: {},
-      saveNewChoices: (kind, choices) =>
+      newChoices: null,
+      saveNewChoices: (choices) =>
         set(({ newChoices }) => ({
-          lastNewKind: kind,
-          newChoices: {
-            ...newChoices,
-            // The agent rows of the other workflows stay remembered.
-            [kind]: { ...choices, agents: { ...newChoices[kind]?.agents, ...choices.agents } },
-          },
+          // The agent rows of the other workflows stay remembered.
+          newChoices: { ...choices, agents: { ...newChoices?.agents, ...choices.agents } },
         })),
       hostFilter: "",
       setHostFilter: (hostFilter) => set({ hostFilter }),
@@ -161,15 +166,23 @@ export const useSettingsStore = create<SettingsState>()(
       // Version 0 (the implicit default of the first releases) has
       // `sessionRoleFilter`, which version 1 renamed: without the migration the
       // user loses the seat the sessions screen was filtered to. Version 1 has
-      // `sessionFactsOpen`, the removed fold of the session facts.
-      version: 2,
+      // `sessionFactsOpen`, the removed fold of the session facts. Version 2
+      // has the last choices of the New dialog for each kind of work.
+      version: 3,
       migrate: (persisted, version) => {
-        if (version >= 2 || !persisted || typeof persisted !== "object") return persisted
-        const { sessionRoleFilter, sessionFactsOpen, ...rest } = persisted as {
-          sessionRoleFilter?: string
-          sessionFactsOpen?: boolean
-        } & Record<string, unknown>
-        return version < 1 ? { ...rest, sessionSeatFilter: sessionRoleFilter ?? "" } : rest
+        if (version >= 3 || !persisted || typeof persisted !== "object") return persisted
+        const { sessionRoleFilter, sessionFactsOpen, lastNewKind, newChoices, ...rest } =
+          persisted as {
+            sessionRoleFilter?: string
+            sessionFactsOpen?: boolean
+            lastNewKind?: string
+            newChoices?: { task?: TaskChoicesOfKinds }
+          } & Record<string, unknown>
+        return {
+          ...rest,
+          newChoices: taskChoices(newChoices?.task),
+          ...(version < 1 ? { sessionSeatFilter: sessionRoleFilter ?? "" } : {}),
+        }
       },
       partialize: (state) => ({
         baseUrl: state.baseUrl,
@@ -186,7 +199,6 @@ export const useSettingsStore = create<SettingsState>()(
         showDisabledModels: state.showDisabledModels,
         explainModel: state.explainModel,
         explainEffort: state.explainEffort,
-        lastNewKind: state.lastNewKind,
         newChoices: state.newChoices,
         hostFilter: state.hostFilter,
       }),

@@ -92,6 +92,7 @@ pub(crate) async fn ended_task(
             workflow: None,
             agents: vec![NewTaskAgent::new("", Vec::<String>::new(), test_pin())],
             base_branch: None,
+            issue_url: None,
         })
         .await
         .unwrap();

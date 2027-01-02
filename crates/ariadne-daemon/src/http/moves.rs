@@ -120,6 +120,7 @@ async fn run(
         goal_less: goal.is_none(),
         title_source: dto.title_source.as_deref(),
         named_base: base_branch,
+        issue: dto.issue_url.is_some(),
     };
     // A task with no host yet is on none, so any host can take it.
     let from = (!dto.host_pending).then_some(dto.host.as_str());
@@ -179,6 +180,7 @@ async fn run(
                     title_source: dto.title_source.clone(),
                     title_session_id: dto.title_session_id.clone(),
                     description: dto.description.clone(),
+                    issue_url: dto.issue_url.clone(),
                     branch: start.branch.clone(),
                     agents: agents.iter().map(PlanAgent::of).collect(),
                     workflow: dto.workflow.clone(),
@@ -567,6 +569,7 @@ async fn remote_request(
         title_source: dto.title_source.clone(),
         title_session_id: dto.title_session_id.clone(),
         description: dto.description.clone(),
+        issue_url: dto.issue_url.clone(),
         source_goal: goal.map(|goal| SourceGoalReference {
             daemon_id: source_id.clone(),
             goal_id: goal.id.clone(),
@@ -610,6 +613,7 @@ async fn send(
     let (client, protocol) = target(state, host, request.source_goal.is_none(), current).await?;
     super::source_tasks::check_named_base_support(host, &protocol, request.base_branch.is_some())?;
     super::source_tasks::check_title_support(host, &protocol, request.title_source.as_deref())?;
+    super::source_tasks::check_issue_support(host, &protocol, request.issue_url.is_some())?;
     let local = state
         .store
         .list_repositories()
@@ -701,6 +705,8 @@ enum PlanTarget {
         #[serde(default)]
         title_session_id: Option<String>,
         description: String,
+        #[serde(default)]
+        issue_url: Option<String>,
         branch: String,
         agents: Vec<PlanAgent>,
         workflow: Option<String>,
@@ -905,6 +911,7 @@ async fn finish(
             title_source,
             title_session_id,
             description,
+            issue_url,
             branch,
             agents,
             workflow,
@@ -915,6 +922,7 @@ async fn finish(
                 title_source,
                 title_session_id,
                 description,
+                issue_url,
                 branch,
                 agents: agents.iter().map(PlanAgent::agent).collect(),
                 workflow,

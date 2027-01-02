@@ -1,28 +1,15 @@
 /**
- * The repositories field of the New dialog and the task form: the registered checkouts, searched
- * rather than scrolled.
+ * The repository field of the New dialog and the task form: the registered
+ * checkouts, searched rather than scrolled, because the registry is unbounded.
  *
- * The registry is unbounded, so the list this replaces — every repository as a
- * checkbox in a scroll box — stopped being readable well before it stopped
- * fitting. The pattern is `profiles/model-combobox.tsx` turned multi-select:
- * the same Base UI popover over a cmdk list, except the input lives *inside*
- * the popup (there is no free text here — a goal is created against ids), a
- * pick toggles instead of commits, and the popup stays open so several can be
- * made in a row.
- *
- * What is chosen stays visible with the popup closed: one chip per repository
- * in the field itself, each removable on its own, so the set never has to be
- * reopened to be read. The chips are ordered by when they were picked, which
- * is the order that goes on the wire.
- *
- * The trigger is a button and the chips' removes are buttons beside it rather
- * than inside it — nested buttons are not markup — which is also what lets the
- * field carry an ordinary `<label for>`.
+ * It is the same Base UI popover over a cmdk list as the model picker, with the
+ * search inside the popup. A pick closes the search, and the field shows the
+ * picked checkout as a chip beside the trigger.
  */
 
 import { Popover } from "@base-ui/react/popover"
-import { ChevronsUpDownIcon, XIcon } from "lucide-react"
-import { useMemo, useRef, useState } from "react"
+import { ChevronsUpDownIcon } from "lucide-react"
+import { useRef, useState } from "react"
 
 import type { RepositoryDto } from "@/api"
 import { Badge } from "@/components/ui/badge"
@@ -40,9 +27,6 @@ export function RepositoryCombobox({
   repositories,
   value,
   onChange,
-  missing = [],
-  invalid,
-  single = false,
   disabled = false,
   compact = false,
 }: {
@@ -50,94 +34,38 @@ export function RepositoryCombobox({
   id: string
   /** Everything registered; the popup filters this, never the value. */
   repositories: RepositoryDto[]
-  /** Picked ids, in pick order. */
-  value: string[]
-  onChange: (ids: string[]) => void
-  /** Picks the list does not have, drawn as chips after the others that can only be removed. */
-  missing?: { key: string; path: string; onRemove: () => void }[]
-  invalid?: boolean
-  single?: boolean
+  /** The picked id, or null for none. */
+  value: string | null
+  onChange: (id: string) => void
   disabled?: boolean
-  /** Name each pick by its folder, with the path in its title: for a narrow field. */
+  /** Name the pick by its folder, with the path in its title: for a narrow field. */
   compact?: boolean
 }) {
   const [open, setOpen] = useState(false)
   const fieldRef = useRef<HTMLDivElement>(null)
   const searchRef = useRef<HTMLInputElement>(null)
 
-  // Chips follow the value, not the catalog: an id the registry no longer has
-  // simply has no chip, rather than a chip with nothing to say.
-  const byId = useMemo(
-    () => new Map(repositories.map((repository) => [repository.id, repository])),
-    [repositories],
-  )
-  const picked = value.map((one) => byId.get(one)).filter((one) => one !== undefined)
-
-  const named = (path: string) => (compact ? folderName(path) : path)
-  const chips = picked.length + missing.length
-
-  function toggle(repositoryId: string) {
-    if (single) {
-      onChange([repositoryId])
-      setOpen(false)
-      return
-    }
-    onChange(
-      value.includes(repositoryId)
-        ? value.filter((one) => one !== repositoryId)
-        : [...value, repositoryId],
-    )
-  }
+  // An id the registry no longer has shows no chip.
+  const picked = repositories.find(({ id }) => id === value)
 
   return (
     <Popover.Root open={open} onOpenChange={setOpen} modal={false}>
       <div
         ref={fieldRef}
-        data-invalid={invalid ? "" : undefined}
-        className="flex min-h-8 w-full flex-wrap items-center gap-1 rounded-lg border border-input bg-transparent p-1 transition-colors focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/50 data-invalid:border-destructive data-invalid:ring-3 data-invalid:ring-destructive/20 dark:bg-input/30 dark:data-invalid:border-destructive/50 dark:data-invalid:ring-destructive/40"
+        className="flex min-h-8 w-full flex-wrap items-center gap-1 rounded-lg border border-input bg-transparent p-1 transition-colors focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/50 dark:bg-input/30"
       >
-        {picked.map((repository) => (
-          <Badge
-            key={repository.id}
-            variant="secondary"
-            className="max-w-full gap-1 pr-1 font-mono"
-          >
-            <span className="truncate" title={compact ? repository.path : undefined}>
-              {named(repository.path)}
+        {picked ? (
+          <Badge variant="secondary" className="max-w-full font-mono">
+            <span className="truncate" title={compact ? picked.path : undefined}>
+              {compact ? folderName(picked.path) : picked.path}
             </span>
-            {!disabled && !single ? (
-              <button
-                type="button"
-                aria-label={`Remove ${repository.path}`}
-                onClick={() => toggle(repository.id)}
-                className="rounded-full opacity-60 transition-opacity outline-none hover:opacity-100 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring"
-              >
-                <XIcon />
-              </button>
-            ) : null}
           </Badge>
-        ))}
-        {missing.map(({ key, path, onRemove }) => (
-          <Badge key={key} variant="destructive" className="max-w-full gap-1 pr-1 font-mono">
-            <span className="truncate" title={compact ? path : undefined}>
-              {named(path)}
-            </span>
-            <button
-              type="button"
-              aria-label={`Remove ${path}`}
-              onClick={onRemove}
-              className="rounded-full opacity-60 transition-opacity outline-none hover:opacity-100 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring"
-            >
-              <XIcon />
-            </button>
-          </Badge>
-        ))}
+        ) : null}
         <Popover.Trigger
           id={id}
           disabled={disabled}
           role="combobox"
           aria-haspopup="listbox"
-          aria-invalid={invalid ? true : undefined}
           // Filling the rest of the row keeps the whole field clickable, which
           // is what the box would do if it were the control it looks like.
           className={cn(
@@ -145,15 +73,7 @@ export function RepositoryCombobox({
             compact ? "min-w-7" : "min-w-32",
           )}
         >
-          <span className="truncate">
-            {chips === 0
-              ? single
-                ? "Select a repository…"
-                : "Select repositories…"
-              : single || compact
-                ? ""
-                : "Add another…"}
-          </span>
+          <span className="truncate">{picked ? "" : "Select a repository…"}</span>
           <ChevronsUpDownIcon className="size-4 shrink-0 opacity-50" />
         </Popover.Trigger>
       </div>
@@ -171,16 +91,10 @@ export function RepositoryCombobox({
           >
             <Command label="Search repositories">
               <CommandInput ref={searchRef} placeholder="Search repositories…" />
-              <CommandList
-                label="Repositories"
-                className="max-h-64"
-                // A pick must not take focus off the search box, or the next
-                // one would have to reach for it again.
-                onMouseDown={(event) => event.preventDefault()}
-              >
+              <CommandList label="Repositories" className="max-h-64">
                 <CommandEmpty>No matching repositories.</CommandEmpty>
                 {repositories.map((repository) => {
-                  const selected = value.includes(repository.id)
+                  const selected = repository.id === value
                   return (
                     <CommandItem
                       key={repository.id}
@@ -193,7 +107,10 @@ export function RepositoryCombobox({
                         ...(repository.description ? [repository.description] : []),
                       ]}
                       data-checked={selected ? "true" : "false"}
-                      onSelect={() => toggle(repository.id)}
+                      onSelect={() => {
+                        onChange(repository.id)
+                        setOpen(false)
+                      }}
                     >
                       <div className="flex min-w-0 flex-1 flex-col">
                         <span className="flex flex-wrap items-baseline gap-x-2">

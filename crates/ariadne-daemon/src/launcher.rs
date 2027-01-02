@@ -800,6 +800,15 @@ impl Launcher {
             step,
             previous,
         );
+        let briefing = match &task.issue_url {
+            Some(url) if self.is_first_agent(&task, step).await? => {
+                format!(
+                    "{briefing}\n\n{}",
+                    prompts::issue_briefing(url, task.landing())
+                )
+            }
+            _ => briefing,
+        };
         // The agent of a fan-out step staffs each subtask on the steps of the
         // subflow, so its briefing names them (planning-a-goal, "Content of
         // the orchestrator briefing").
@@ -815,6 +824,14 @@ impl Launcher {
             "{briefing}\n\n{}",
             prompts::subflow_briefing(&workflow, step, subflow)
         ))
+    }
+
+    /// Whether `step` is the work of the first agent of `task`.
+    async fn is_first_agent(&self, task: &Task, step: &ariadne_store::GoalStep) -> Result<bool> {
+        let steps = self.store.task_steps(task).await?;
+        Ok(ariadne_store::agent_parts(&steps)
+            .next()
+            .is_some_and(|first| first.id == step.id))
     }
 
     /// The repository of `task` as a briefing names it. The `Repo:` line of a

@@ -701,6 +701,7 @@ mod tests {
             parent_id: None,
             parent_step: None,
             subtask_ordinal: None,
+            issue_url: None,
             title_source: None,
             title_session_id: None,
             step: None,

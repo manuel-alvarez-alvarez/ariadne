@@ -1,5 +1,5 @@
 //! Tasks that own a workflow without a goal.
-use crate::common::{harness, patch_json, post_json, test_pin};
+use crate::common::{harness, patch_json, post_json, put_json, staffed, test_pin};
 use ariadne_core::{Actor, TaskStatus};
 use axum::http::StatusCode;
 use serde_json::{Value, json};
@@ -56,6 +56,60 @@ async fn a_user_creates_a_ready_task_without_a_goal() {
     let listed = page["tasks"].as_array().unwrap();
     assert_eq!(listed.len(), 1);
     assert_eq!(listed[0]["id"], task["id"]);
+}
+
+/// A create with no workflow, or with a null one, takes the default of its
+/// repository, and its agents must staff that workflow.
+#[tokio::test]
+async fn a_create_with_no_workflow_takes_the_default() {
+    let h = harness().await;
+    let solo = ariadne_store::NewWorkflow {
+        name: "solo".into(),
+        document: "name: solo\nsteps:\n  - id: build\n    title: Build\n".into(),
+    };
+    h.store.create_workflow(solo).await.unwrap();
+    let repo = h.repository(&h.git_repo("repo")).await;
+    let _: Value = h
+        .json(
+            put_json(
+                &format!("/v1/repositories/{}", repo.id),
+                json!({"default_workflow": "solo"}),
+            ),
+            StatusCode::OK,
+        )
+        .await;
+    let body = json!({"title": "Alone", "host": "local", "repo_id": repo.id,
+        "agents": [{"step": "build", "model": test_pin().model}]});
+    let mut null = body.clone();
+    null["workflow"] = Value::Null;
+    for create in [body.clone(), null] {
+        let task: Value = h
+            .json(post_json("/v1/tasks", create), StatusCode::CREATED)
+            .await;
+        assert_eq!(task["workflow"], "solo");
+        assert_eq!(task["steps"][0]["id"], "build");
+    }
+
+    // A named workflow wins over the default.
+    let mut named = body.clone();
+    named["workflow"] = json!("develop-review-land");
+    named["agents"] = staffed(&test_pin().model);
+    let task: Value = h
+        .json(post_json("/v1/tasks", named), StatusCode::CREATED)
+        .await;
+    assert_eq!(task["workflow"], "develop-review-land");
+
+    // An agent with no step is none of the default.
+    let mut stepless = body;
+    stepless["agents"] = json!([{"model": test_pin().model}]);
+    let refused = h
+        .error(post_json("/v1/tasks", stepless), StatusCode::BAD_REQUEST)
+        .await;
+    assert!(
+        refused.error.message.contains("names no step"),
+        "{}",
+        refused.error.message
+    );
 }
 
 #[tokio::test]
@@ -428,13 +482,9 @@ async fn a_task_with_no_workflow_is_finished_by_its_agents_complete_step() {
     let h = harness().scheduler().await;
     let repo = h.repository(&h.git_repo("repo")).await;
     let created: Value = h
-        .json(
-            post_json(
-                "/v1/tasks",
-                json!({"title":"Plain work", "host":"local", "repo_id":repo.id, "workflow":null,
+        .create_workflowless_task(
+            json!({"title":"Plain work", "host":"local", "repo_id":repo.id, "workflow":null,
                     "agents":[{"model":test_pin().model}]}),
-            ),
-            StatusCode::CREATED,
         )
         .await;
     assert!(created["workflow"].is_null());
@@ -514,13 +564,9 @@ async fn a_failed_task_with_no_workflow_runs_again_after_a_retry() {
     let h = harness().scheduler().await;
     let repo = h.repository(&h.git_repo("repo")).await;
     let created: Value = h
-        .json(
-            post_json(
-                "/v1/tasks",
-                json!({"title":"Hard work", "host":"local", "repo_id":repo.id,
+        .create_workflowless_task(
+            json!({"title":"Hard work", "host":"local", "repo_id":repo.id,
                     "agents":[{"model":test_pin().model}]}),
-            ),
-            StatusCode::CREATED,
         )
         .await;
     let id = created["id"].as_str().unwrap();
@@ -589,13 +635,9 @@ async fn a_running_task_with_no_workflow_takes_a_cancel() {
     let h = harness().scheduler().await;
     let repo = h.repository(&h.git_repo("repo")).await;
     let created: Value = h
-        .json(
-            post_json(
-                "/v1/tasks",
-                json!({"title":"Stopped work", "host":"local", "repo_id":repo.id,
+        .create_workflowless_task(
+            json!({"title":"Stopped work", "host":"local", "repo_id":repo.id,
                     "agents":[{"model":test_pin().model}]}),
-            ),
-            StatusCode::CREATED,
         )
         .await;
     let path = format!("/v1/tasks/{}", created["id"].as_str().unwrap());
@@ -622,13 +664,9 @@ async fn the_agent_of_a_task_with_no_workflow_loads_its_supplied_skill() {
     let h = harness().scheduler().await;
     let repo = h.repository(&h.git_repo("repo")).await;
     let created: Value = h
-        .json(
-            post_json(
-                "/v1/tasks",
-                json!({"title":"Skilled work", "host":"local", "repo_id":repo.id,
+        .create_workflowless_task(
+            json!({"title":"Skilled work", "host":"local", "repo_id":repo.id,
                     "agents":[{"model":test_pin().model, "skills":["coding"]}]}),
-            ),
-            StatusCode::CREATED,
         )
         .await;
     assert_eq!(created["agents"][0]["skills"], json!(["coding"]));
@@ -663,28 +701,10 @@ async fn the_agent_of_a_task_with_no_workflow_loads_its_supplied_skill() {
 }
 
 #[tokio::test]
-async fn a_no_workflow_task_refuses_any_staffing_but_one_agent_with_no_step() {
+async fn an_agent_with_no_step_is_refused_on_a_workflow() {
     let h = harness().await;
     let repo = h.repository(&h.at("repo")).await;
     let model = test_pin().model;
-    for (agents, reason) in [
-        (json!([]), "exactly one agent"),
-        (
-            json!([{"model":model}, {"model":model}]),
-            "exactly one agent",
-        ),
-        (json!([{"step":"develop","model":model}]), "no step"),
-    ] {
-        let (status, bytes) = h
-            .send(post_json(
-                "/v1/tasks",
-                json!({"title":"Work","host":"local", "repo_id":repo.id,"agents":agents}),
-            ))
-            .await;
-        let text = String::from_utf8_lossy(&bytes);
-        assert_eq!(status, StatusCode::BAD_REQUEST, "{text}");
-        assert!(text.contains(reason), "{text}");
-    }
     let (status, bytes) = h
         .send(post_json(
             "/v1/tasks",

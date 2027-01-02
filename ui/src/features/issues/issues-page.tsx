@@ -1,19 +1,20 @@
 /**
  * Open issues read directly from enabled repository forges (issues-and-goals), the second
  * tab of the Forge screen. A row reads in one order: the issue, its labels,
- * who it is assigned to, its age, and the goal it can start. The issue is its
+ * who it is assigned to, its age, and the task it can start. The issue is its
  * title, a link to the forge, over a line of facts: its number, its
  * repository and, under many hosts, the dot of each host that lists it. The
  * labels are plain text after one tag icon. The look is the
  * Forge tables' own (`forge-table.tsx`), the Pull requests tab's.
  *
  * Under many hosts an issue every host lists is one row, matched by its forge
- * repository and its number, with the newest facts among them. Create goal
- * opens on the picked host if it has the repository, else on `local`, else on
- * the first host that has it.
+ * repository and its number, with the newest facts among them. Create task
+ * opens on the picked host if it has the repository, else on `local`. The task
+ * is created on `local`, so an issue of a repository that `local` has no
+ * checkout of can start none.
  */
 import { useQueries } from "@tanstack/react-query"
-import { CircleDotIcon, RefreshCwIcon, TagIcon, TargetIcon, UsersIcon } from "lucide-react"
+import { CircleDotIcon, ListPlusIcon, RefreshCwIcon, TagIcon, UsersIcon } from "lucide-react"
 import { useRef } from "react"
 
 import {
@@ -43,7 +44,6 @@ import {
   distinctEnabled,
   filterOption,
   forgeItemKey,
-  forgeKey,
   groupForgeItems,
   repositoryOn,
   useHostRepositories,
@@ -60,6 +60,7 @@ import {
   NO_LINE,
 } from "@/features/forge/forge-table"
 import { useOpenNew } from "@/features/new/open-new-context"
+import { resolvePicks } from "@/features/repositories/pairing"
 import { useHostSelection, usePickedHost } from "@/hooks/use-host-filter"
 import { useRowsShowHost } from "@/hooks/use-host-label"
 import { cn } from "@/lib/format"
@@ -67,26 +68,25 @@ import { cn } from "@/lib/format"
 type Row = { host: Host; repository: RepositoryDto; issue: IssueDto }
 
 /**
- * Where Create goal opens for `row`: on `picked` if it has the repository,
- * else on `local`, else on the first host that has it, with that host's id
- * for the repository.
+ * Where Create task opens for `row`: the repository of the issue on `local`, or
+ * null where it has none, and the host, which is `picked` if that one has the
+ * repository too.
  */
-function goalHost(
+function taskStart(
   known: readonly HostRow<RepositoryDto>[],
   row: Row,
   picked: Host | null,
-): { host: Host; repository: string } {
-  const key = forgeKey(row.repository)
-  const having = known.filter((each) =>
-    key === null ? each.host === row.host && each.id === row.repository.id : forgeKey(each) === key,
-  )
-  const on =
-    having.find((each) => each.host === picked) ??
-    having.find((each) => each.host === LOCAL_HOST) ??
-    having[0]
-  return on
-    ? { host: on.host, repository: on.id }
-    : { host: row.host, repository: row.repository.id }
+): { host: Host; repository: string } | null {
+  const on = (host: Host) =>
+    resolvePicks(
+      [{ host: row.host, id: row.repository.id }],
+      host,
+      known.filter((each) => each.host === host),
+      known,
+    )[0]?.id ?? null
+  const repository = on(LOCAL_HOST)
+  if (repository === null) return null
+  return { host: picked !== null && on(picked) !== null ? picked : LOCAL_HOST, repository }
 }
 
 const COLUMNS = [
@@ -113,7 +113,7 @@ export function IssuesPage() {
   const picked = usePickedHost()
   const openNew = useOpenNew()
   /** The row menu that opened the dialog, which takes the keyboard back. */
-  const goalTrigger = useRef<HTMLButtonElement>(null)
+  const taskTrigger = useRef<HTMLButtonElement>(null)
   // The repository filter is one forge repository, whichever host has it.
   const visible = repositories.rows.filter(
     (repository) =>
@@ -121,6 +121,12 @@ export function IssuesPage() {
       (!repositoryId ||
         repositoryOn(repositories.known, repositoryId, repository.host) === repository.id),
   )
+  // `known` has the rows of every host that answered, and `local` is one of them.
+  const noLocalList = repositories.knownPending.includes(LOCAL_HOST)
+    ? "Loading repositories…"
+    : repositories.knownErrors.some(({ host }) => host === LOCAL_HOST)
+      ? "The repositories of local did not load"
+      : null
   const needsRefresh = useNeedsRefresh(visible)
   const assigned = assignedToMe ? "me" : "all"
   const issueQueries = useQueries({
@@ -236,6 +242,7 @@ export function IssuesPage() {
         }}
         renderRow={(group) => {
           const row = group[0] as Row
+          const start = taskStart(repositories.known, row, picked)
           const labelled = row.issue.labels.length > 0
           return (
             <TableRow data-table-row>
@@ -318,18 +325,22 @@ export function IssuesPage() {
               <TableCell className="text-right">
                 <IssueActions
                   issue={row.issue}
+                  disabledReason={
+                    start
+                      ? undefined
+                      : (noLocalList ?? `local has no checkout of ${forgeName(row.repository)}`)
+                  }
                   onCreate={(trigger) => {
-                    goalTrigger.current = trigger
-                    const { host, repository } = goalHost(repositories.known, row, picked)
+                    if (!start) return
+                    taskTrigger.current = trigger
                     openNew({
-                      kind: "goal",
-                      finalFocus: goalTrigger,
+                      finalFocus: taskTrigger,
                       issue: {
                         title: row.issue.title,
                         description: `${row.issue.body}\n\nIssue: ${row.issue.url}`,
-                        repository_id: repository,
+                        repository_id: start.repository,
                         issue_url: row.issue.url,
-                        host,
+                        host: start.host,
                       },
                     })
                   }}
@@ -345,17 +356,21 @@ export function IssuesPage() {
 
 function IssueActions({
   issue,
+  disabledReason,
   onCreate,
 }: {
   issue: IssueDto
+  /** Why this issue can start no task. */
+  disabledReason: string | undefined
   onCreate: (trigger: HTMLButtonElement | null) => void
 }) {
   const trigger = useRef<HTMLButtonElement>(null)
   return (
     <RowMenu name={`#${issue.number} ${issue.title}`} triggerRef={trigger}>
       <RowMenuItem
-        label="Create goal"
-        icon={<TargetIcon />}
+        label="Create task"
+        icon={<ListPlusIcon />}
+        disabledReason={disabledReason}
         onClick={() => onCreate(trigger.current)}
       />
     </RowMenu>

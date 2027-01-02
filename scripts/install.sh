@@ -883,5 +883,5 @@ if [ "$WITH_SERVICE" = 1 ]; then
     printf '  %sthe daemon restarts on failure; stop it with: %s%s\n' \
         "$UI_D" "$STOP_HINT" "$UI_R"
 fi
-printf "  %sTry:%s %sariadne goal create --title '...' --repo /path/to/repo%s\n\n" \
+printf "  %sTry:%s %sariadne task create -d '...' --repo /path/to/repo --model AGENT:MODEL%s\n\n" \
     "$UI_D" "$UI_R" "$UI_CYAN" "$UI_R"

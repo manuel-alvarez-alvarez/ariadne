@@ -32,6 +32,7 @@ fn needs<'a>(repo: &'a ariadne_store::Repository, models: &'a [String]) -> Needs
         goal_less: false,
         title_source: None,
         named_base: None,
+        issue: false,
     }
 }
 
@@ -98,7 +99,8 @@ async fn planned(p: &Pair, goal: &GoalDto, title: &str) -> TaskDto {
 
 /// Create a task with no goal and no host.
 async fn create_loose(p: &Pair, repo: &RepositoryDto, title: &str) -> TaskDto {
-    let body = json!({"repo_id": repo.id, "title": title, "agents": [{"model": p.model}]});
+    let body =
+        json!({"repo_id": repo.id, "title": title, "agents": crate::common::staffed(&p.model)});
     p.local
         .json(post_json("/v1/tasks", body), StatusCode::CREATED)
         .await
@@ -254,17 +256,11 @@ async fn stacked_goal(p: &Pair) -> GoalDto {
     let (repo, _) = both(p).await;
     p.local.land_by_request(&repo.id).await;
     p.local
-        .json(
-            post_json(
-                "/v1/goals",
-                json!({
-                    "title": "Stacked", "description": "On a branch.",
-                    "repository_id": repo.id, "model": p.model,
-                    "workflow": "develop-review-land",
-                }),
-            ),
-            StatusCode::CREATED,
-        )
+        .create_goal(json!({
+            "title": "Stacked", "description": "On a branch.",
+            "repository_id": repo.id, "model": p.model,
+            "workflow": "develop-review-land",
+        }))
         .await
 }
 
@@ -791,7 +787,7 @@ async fn a_host_that_takes_no_daemon_title_gets_only_titled_tasks() {
         .retain(|capability| capability != ariadne_api::tasks::TASK_TITLES);
     *p.front.protocol_override.lock().unwrap() = Some(protocol);
     let untitled = json!({
-        "repo_id": repo.id, "description": "Name me", "agents": [{"model": p.model}],
+        "repo_id": repo.id, "description": "Name me", "agents": crate::common::staffed(&p.model),
     });
     let task: TaskDto = p
         .local
@@ -853,7 +849,7 @@ async fn a_named_base_goes_to_no_host_without_support() {
     crate::far_tasks::without_named_base_support(&p).await;
     let body = json!({
         "repo_id":repo.id, "title":"Named base", "base_branch":"next",
-        "agents":[{"model":p.model}],
+        "agents": crate::common::staffed(&p.model),
     });
     let task: TaskDto = p
         .local

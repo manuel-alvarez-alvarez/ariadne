@@ -23,12 +23,21 @@ pub(super) struct Draft {
     connection: Connection,
 }
 
+/// What the create of a task can name beside its work.
+pub(super) struct Named<'a> {
+    pub(super) base_branch: Option<&'a str>,
+    pub(super) issue_url: Option<String>,
+}
+
 /// Make the draft of a task that `host` runs. Refused where the host cannot
 /// take one from this daemon.
 pub(super) async fn draft(
     state: &AppState,
     goal: Option<&Goal>,
-    base_branch: Option<&str>,
+    Named {
+        base_branch,
+        issue_url,
+    }: Named<'_>,
     workflow: TaskWorkflowContext,
     repo_id: &str,
     host: &str,
@@ -51,6 +60,7 @@ pub(super) async fn draft(
     let protocol = worker_protocol(state, host, &client, goal.is_none()).await?;
     check_named_base_support(host, &protocol, base_branch.is_some())?;
     check_title_support(host, &protocol, title_source)?;
+    check_issue_support(host, &protocol, issue_url.is_some())?;
     let local = state
         .store
         .list_repositories()
@@ -79,6 +89,7 @@ pub(super) async fn draft(
         title_source: title_source.map(str::to_owned),
         title_session_id: None,
         description: description.clone(),
+        issue_url,
         agents,
         source_daemon_id: goal.is_none().then_some(source_id.clone()),
         source_goal: goal.map(|goal| SourceGoalReference {
@@ -92,7 +103,7 @@ pub(super) async fn draft(
     };
     let id = new_id();
     let timestamp = chrono::Utc::now().to_rfc3339();
-    let cache = json!({"id":id,"goal_id":goal.map(|g| &g.id),"repo_id":repo_id,"title":title,"title_source":title_source,"description":description,
+    let cache = json!({"id":id,"goal_id":goal.map(|g| &g.id),"repo_id":repo_id,"title":title,"title_source":title_source,"description":description,"issue_url":request.issue_url,
         "workflow": (!request.workflow.name.is_empty()).then_some(&request.workflow.name), "steps": request.workflow.steps,
         "status":"pending","step":null,"branch":"","landing":landing,"agents":[],"depends_on":dependencies,
         "worktree_path":null,"stalled":false,"merge_commit":null,"pr_url":null,"reason":null,
@@ -301,6 +312,21 @@ pub(super) fn check_title_support(
         return Err(ApiError::conflict(format!(
             "upgrade Ariadne on host {host}: {} is required",
             ariadne_api::tasks::TASK_TITLES
+        )));
+    }
+    Ok(())
+}
+
+/// The worker briefs the agent that closes the issue of the task.
+pub(super) fn check_issue_support(
+    host: &str,
+    protocol: &ariadne_api::tasks::RemoteTaskProtocol,
+    issue: bool,
+) -> ApiResult<()> {
+    if issue && !protocol.takes_tree() {
+        return Err(ApiError::conflict(format!(
+            "upgrade Ariadne on host {host}: {} is required",
+            ariadne_api::tasks::TASK_TREE
         )));
     }
     Ok(())

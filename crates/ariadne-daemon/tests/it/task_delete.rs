@@ -139,7 +139,7 @@ async fn a_failed_task_with_no_goal_leaves_the_live_list_and_keeps_its_work() {
             post_json(
                 "/v1/tasks",
                 json!({"title":"Hard work", "host":"local", "repo_id":repo.id,
-                    "agents":[{"model":test_pin().model}]}),
+                    "agents": crate::common::staffed(&test_pin().model)}),
             ),
             StatusCode::CREATED,
         )

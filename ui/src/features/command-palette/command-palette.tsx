@@ -64,7 +64,6 @@ import {
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { useAttention, useFollowAttention } from "@/features/goals/attention"
 import { goalQueryOptions, goalsQueryOptions } from "@/features/goals/queries"
-import type { NewKind } from "@/features/new/choices"
 import { useOpenNew } from "@/features/new/open-new-context"
 import { repositoriesQueryOptions } from "@/features/repositories/queries"
 import { type ConsoleSubject, useWebConsole } from "@/features/sessions/web-console"
@@ -87,7 +86,6 @@ import { openConsole } from "@/lib/clipboard"
 import { shortId } from "@/lib/format"
 import { keySequenceLabel, shortcutLabel } from "@/lib/shortcuts"
 import { hostOf, paths, shownPanel, taskPanelFrom } from "@/routes/paths"
-import { useSettingsStore } from "@/stores/settings"
 
 import { splitDetail } from "./detail"
 import {
@@ -153,8 +151,6 @@ export function CommandPalette({
   // A closed palette reads no session, so it asks for no console.
   const webConsole = useWebConsole(open ? subject : { kind: "goal", id: null }, panelHost)
   const openNew = useOpenNew()
-  /** The kind `N` opens the New dialog on, whose row shows the chord. */
-  const lastKind = useSettingsStore((state) => state.lastNewKind)
   /**
    * The goal the create-task dialog is open for. Held here rather than by the
    * shell, which knows nothing about which goal is on screen — and held as the
@@ -205,22 +201,16 @@ export function CommandPalette({
             <PaletteAttention onPick={go} />
 
             <CommandGroup heading="Actions">
-              {/* The New dialog, on each of its kinds. Its task belongs to no
-                  goal, on every screen. */}
-              {NEW_ACTIONS.map(({ kind, label, icon: Icon, keywords }) => (
-                <CommandItem
-                  key={kind}
-                  value={label}
-                  keywords={["create", "add", ...keywords]}
-                  onSelect={() => run(() => openNew({ kind }))}
-                >
-                  <Icon />
-                  {label}
-                  {kind === lastKind ? (
-                    <CommandShortcut>{keySequenceLabel(NEW_SHORTCUT)}</CommandShortcut>
-                  ) : null}
-                </CommandItem>
-              ))}
+              {/* The New dialog, whose task has no parent, on every screen. */}
+              <CommandItem
+                value="New task"
+                keywords={["create", "add", "work"]}
+                onSelect={() => run(() => openNew({}))}
+              >
+                <ListPlusIcon />
+                New task
+                <CommandShortcut>{keySequenceLabel(NEW_SHORTCUT)}</CommandShortcut>
+              </CommandItem>
               {/* Only where there is a goal to create it in — its panel, or
                   on the sessions screen the goal that screen is narrowed to —
                   and only while that goal takes a task, which is the rule its
@@ -463,23 +453,6 @@ const PAGES = [
   { label: "Hosts", path: paths.hosts(), icon: ServerIcon },
   { label: "Repositories", path: paths.repositories(), icon: FolderGit2Icon },
 ] as const
-
-/** The kinds of the New dialog, in the order of its switch. */
-const NEW_ACTIONS = [
-  { kind: "session", label: "New session", icon: RadioTowerIcon, keywords: ["agent", "chat"] },
-  {
-    kind: "task",
-    label: "New task",
-    icon: ListPlusIcon,
-    keywords: ["standalone", "goal-less", "outside any goal"],
-  },
-  { kind: "goal", label: "New goal", icon: TargetIcon, keywords: [] },
-] as const satisfies readonly {
-  kind: NewKind
-  label: string
-  icon: typeof TargetIcon
-  keywords: readonly string[]
-}[]
 
 /** The entity groups, in the order they are listed when nothing separates them. */
 const GROUPS = [

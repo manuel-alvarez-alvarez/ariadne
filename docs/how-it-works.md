@@ -9,12 +9,11 @@ its own git worktree. A task can also run with no goal, on the
 
 ## From goal to change
 
-1. Register a repository and create a goal with a discovered model, and
-   optionally a workflow. A model is written `<agent-id>:<model-id>`;
-   `ariadne models ls` provides the valid names. A goal with no workflow of
-   its own takes the default workflow of its repository. A goal cannot run on
-   `specification`, the default of a new repository: name
-   `develop-review-land` for the goal, or set it as the default.
+Each new piece of work is a task, and no command or screen creates a goal. This
+section is about a goal that an earlier release made.
+
+1. The goal has a model and a workflow. A model is written
+   `<agent-id>:<model-id>`; `ariadne models ls` provides the valid names.
 2. Connect to the orchestrator with `ariadne goal attach <goal-id>`. It asks
    about anything the goal leaves open. Your answers are console input, not
    commands for an underlying agent CLI. After your last answer it writes the
@@ -59,7 +58,8 @@ outcomes. `## Interfaces` names any contract with another task.
 `specification` is the default workflow of a new repository, for a change of
 behavior. A task runs on it with no goal and no plan document: the
 specification is the plan, and you approve it before any code is written.
-Create the task with one agent for each of four steps:
+Create the task with one agent for each of four steps, or give `--model` once
+for all of them:
 
 ```sh
 ariadne task create -d "Add notes to a host" --repo ~/projects/api \
@@ -104,14 +104,12 @@ another branch, such as a feature or release branch, name it when you create the
 work. You do not register the checkout a second time. This is a named base.
 
 ```sh
-ariadne goal create --title "Add search" --repo ~/projects/api \
-    --model claude-acp:<model-id> --base feature/search
 ariadne task create -d "Backport the fix" --repo ~/projects/api \
-    --agent :coding=codex-acp:<model-id> --base release/2.1
+    --model codex-acp:<model-id> --base release/2.1
 ```
 
-In Ariadne Desktop, fill in **Base branch** in the New dialog, on Goal or on
-Task. Leave it empty to use the base branch of the repository.
+In Ariadne Desktop, fill in **Base branch** in the New dialog.
+Leave it empty to use the base branch of the repository.
 
 - A goal and a task with no goal can have a named base. Each task of a goal uses
   the base of its goal, and takes none of its own.
@@ -429,8 +427,8 @@ mark that links to that task ("Original task mark" in
   input. Below 33.9rem the board scrolls sideways and cuts no column.
 
 Under Goal, goals and tasks that need you come first, then the work that runs, then the
-finished work. The **New** menu in the header creates a goal or a task with
-no goal. The Active filter hides finished and cancelled tasks. All, Finished,
+finished work. The **New** button in the header opens the New dialog, which
+creates a task. The Active filter hides finished and cancelled tasks. All, Finished,
 and custom filters show all tasks in matching goals. The heading counts the
 shown task rows; goal progress counts include hidden tasks. See
 [`desktop-app`](../openspec/specs/desktop-app/spec.md).

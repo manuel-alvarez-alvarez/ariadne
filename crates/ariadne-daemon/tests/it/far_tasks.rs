@@ -640,18 +640,12 @@ pub(crate) async fn forge_repository(h: &Harness, dir: &str, owner_name: &str) -
 }
 
 pub(crate) async fn goal_on(h: &Harness, repo: &RepositoryDto) -> GoalDto {
-    h.json(
-        post_json(
-            "/v1/goals",
-            json!({
-                "title": "Ship the widgets",
-                "description": "Across the machines.",
-                "repository_id": repo.id,
-                "model": test_pin().model,
-            }),
-        ),
-        StatusCode::CREATED,
-    )
+    h.create_goal(json!({
+        "title": "Ship the widgets",
+        "description": "Across the machines.",
+        "repository_id": repo.id,
+        "model": test_pin().model,
+    }))
     .await
 }
 
@@ -1259,13 +1253,7 @@ async fn a_task_with_no_other_host_runs_on_the_goals_own_daemon() {
     let h = harness().await;
     let repo = h.repository(&h.git_repo("repo")).await;
     let goal: GoalDto = h
-        .json(
-            post_json(
-                "/v1/goals",
-                json!({"title": "Here", "repository_id": repo.id, "model": test_pin().model}),
-            ),
-            StatusCode::CREATED,
-        )
+        .create_goal(json!({"title": "Here", "repository_id": repo.id, "model": test_pin().model}))
         .await;
     let models: Vec<ModelDto> = h.get("/v1/models").await;
     let model = models[0].id.clone();
@@ -1691,18 +1679,12 @@ async fn send_old_task_in_another_repository(
     let far_widgets = legacy_worker_repository(&p.far, "widgets").await;
     let goal: GoalDto = p
         .local
-        .json(
-            post_json(
-                "/v1/goals",
-                json!({
-                    "title": "Ship the widgets",
-                    "repository_id": widgets.id,
-                    "model": test_pin().model,
-                    "workflow": workflow,
-                }),
-            ),
-            StatusCode::CREATED,
-        )
+        .create_goal(json!({
+            "title": "Ship the widgets",
+            "repository_id": widgets.id,
+            "model": test_pin().model,
+            "workflow": workflow,
+        }))
         .await;
     let first = create_task(
         &p.local,
@@ -2466,16 +2448,10 @@ pub(crate) mod posts;
 mod source_references;
 
 pub(crate) async fn named_goal(h: &Harness, repo: &RepositoryDto) -> GoalDto {
-    h.json(
-        post_json(
-            "/v1/goals",
-            json!({
-                "title": "Named base", "repository_id": repo.id,
-                "model": test_pin().model, "base_branch": "next",
-            }),
-        ),
-        StatusCode::CREATED,
-    )
+    h.create_goal(json!({
+        "title": "Named base", "repository_id": repo.id,
+        "model": test_pin().model, "base_branch": "next",
+    }))
     .await
 }
 

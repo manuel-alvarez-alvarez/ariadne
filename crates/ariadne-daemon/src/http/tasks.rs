@@ -167,30 +167,38 @@ fn far_agents(assignments: &[AgentAssignment]) -> ApiResult<Vec<NewTaskAgent>> {
         .collect()
 }
 
+/// What a task that names no host needs of the one that takes it, beside its
+/// models (see [`placement::Needs`]).
+struct UnplacedNeeds<'a> {
+    repo_id: &'a str,
+    goal_less: bool,
+    title_source: Option<&'a str>,
+    named_base: Option<&'a str>,
+    issue: bool,
+}
+
 /// The agents of a task that names no host, pinned as the request names them
 /// (hosts). Refused where no host could run the task, with the reason for each
 /// one: a held host still could, once its hold lifts. The daemon chooses the
 /// host when the task can start.
 async fn unplaced_agents(
     state: &AppState,
-    repo_id: &str,
     agents: &[AgentAssignment],
-    goal_less: bool,
-    title_source: Option<&str>,
-    named_base: Option<&str>,
+    needs: UnplacedNeeds<'_>,
     manual: bool,
 ) -> ApiResult<Vec<NewTaskAgent>> {
     // A model written wrong is refused as such, not as one that no host has.
     for agent in agents {
         pins::spelled(&agent.model)?;
     }
-    let repo = state.store.get_repository(repo_id).await?;
+    let repo = state.store.get_repository(needs.repo_id).await?;
     let needs = placement::Needs {
         repo: &repo,
         models: &models_of(agents),
-        goal_less,
-        title_source,
-        named_base,
+        goal_less: needs.goal_less,
+        title_source: needs.title_source,
+        named_base: needs.named_base,
+        issue: needs.issue,
     };
     match placement::runnable(state, needs).await? {
         Ok(true) => resolve_agents(state, agents, manual).await,
@@ -394,8 +402,14 @@ pub(super) async fn prepare(
     let agents = match &host {
         Some(_) => far_agents(&req.agents)?,
         None if unplaced => {
-            let base = goal.base_branch.as_deref();
-            unplaced_agents(state, &repo_id, &req.agents, false, None, base, manual).await?
+            let needs = UnplacedNeeds {
+                repo_id: &repo_id,
+                goal_less: false,
+                title_source: None,
+                named_base: goal.base_branch.as_deref(),
+                issue: false,
+            };
+            unplaced_agents(state, &req.agents, needs, manual).await?
         }
         None => resolve_agents(state, &req.agents, manual).await?,
     };
@@ -414,7 +428,10 @@ pub(super) async fn prepare(
         let draft = super::source_tasks::draft(
             state,
             Some(goal),
-            goal.base_branch.as_deref(),
+            super::source_tasks::Named {
+                base_branch: goal.base_branch.as_deref(),
+                issue_url: None,
+            },
             workflow,
             &repo_id,
             host,
@@ -720,11 +737,14 @@ pub(super) async fn update(
                 None => current.title_source.as_deref(),
             };
             let goal = state.store.task_goal(&current).await?;
-            let base = goal.base_branch.as_deref();
-            Some(
-                unplaced_agents(&state, &current.repo_id, a, goal_less, titled, base, manual)
-                    .await?,
-            )
+            let needs = UnplacedNeeds {
+                repo_id: &current.repo_id,
+                goal_less,
+                title_source: titled,
+                named_base: goal.base_branch.as_deref(),
+                issue: current.issue_url.is_some(),
+            };
+            Some(unplaced_agents(&state, a, needs, manual).await?)
         }
         Some(a) => Some(resolve_agents(&state, a, ctx.actor == Actor::User).await?),
         None => None,
@@ -1173,7 +1193,9 @@ pub(super) async fn list_transitions(
     Ok(Json(rows.into_iter().map(transition_dto).collect()))
 }
 
-/// Create a local task without a goal. Only the user can create one.
+/// Create a task. The user creates one with no parent, which runs the
+/// workflow that the request names, else the default of its repository. The
+/// agent of a fan-out step creates a subtask.
 #[utoipa::path(post, path = "/v1/tasks", tag = "tasks",
     request_body = ariadne_api::tasks::CreateStandaloneTaskRequest,
     responses((status = 201, body = TaskDto),
@@ -1204,7 +1226,7 @@ async fn run_create_standalone(
     }
     if ctx.actor != Actor::User {
         return Err(ApiError::forbidden(
-            "only the user may create a goal-less task",
+            "only the user may create a task with no parent",
         ));
     }
     if req.parent_step.is_some() || !req.depends_on.is_empty() {
@@ -1218,13 +1240,15 @@ async fn run_create_standalone(
         .ok_or_else(|| ApiError::bad_request("a task with no parent needs a `repo_id`"))?;
     let title = req.title.unwrap_or_default();
     let (_, title_source) = ariadne_store::creation_title(&title, &req.description)?;
-    check_staffing_shape(&req.agents, req.workflow.is_some())?;
+    // Each task runs a workflow (workflows, "Workflow of a task").
+    let workflow = match req.workflow {
+        Some(workflow) => workflow,
+        None => state.store.get_repository(&repo_id).await?.default_workflow,
+    };
+    check_staffing_shape(&req.agents, true)?;
     // A task with a fan-out step keeps its subtasks on its own daemon, so it
     // runs on this one and no placement takes it.
-    let fans_out = match req.workflow.as_deref() {
-        Some(workflow) => state.store.workflow_fans_out(workflow).await?,
-        None => false,
-    };
+    let fans_out = state.store.workflow_fans_out(&workflow).await?;
     let host = match req.host.as_deref() {
         None | Some(ariadne_api::tasks::LOCAL_HOST) => None,
         Some(host) if fans_out => {
@@ -1243,13 +1267,13 @@ async fn run_create_standalone(
         let landing = state.store.get_repository(&repo_id).await?.landing();
         let steps = state
             .store
-            .standalone_task_steps(req.workflow.as_deref(), landing, &mut agents)
+            .standalone_task_steps(Some(&workflow), landing, &mut agents)
             .await?
             .into_iter()
             .map(super::convert::step_dto)
             .collect::<Result<Vec<_>, _>>()?;
         let workflow = ariadne_api::tasks::TaskWorkflowContext {
-            name: req.workflow.unwrap_or_default(),
+            name: workflow,
             steps,
         };
         let request = CreateTaskRequest {
@@ -1264,7 +1288,10 @@ async fn run_create_standalone(
         let draft = super::source_tasks::draft(
             &state,
             None,
-            req.base_branch.as_deref(),
+            super::source_tasks::Named {
+                base_branch: req.base_branch.as_deref(),
+                issue_url: req.issue_url,
+            },
             workflow,
             &repo_id,
             host,
@@ -1287,9 +1314,14 @@ async fn run_create_standalone(
     let unplaced = req.host.is_none() && !fans_out;
     let agents = match unplaced {
         true => {
-            let (repo, agents) = (&repo_id, &req.agents);
-            let base = req.base_branch.as_deref();
-            unplaced_agents(&state, repo, agents, true, title_source, base, true).await?
+            let needs = UnplacedNeeds {
+                repo_id: &repo_id,
+                goal_less: true,
+                title_source,
+                named_base: req.base_branch.as_deref(),
+                issue: req.issue_url.is_some(),
+            };
+            unplaced_agents(&state, &req.agents, needs, true).await?
         }
         false => resolve_agents(&state, &req.agents, true).await?,
     };
@@ -1300,7 +1332,7 @@ async fn run_create_standalone(
         // The store refuses a bad workflow or skill, but only after the push.
         state
             .store
-            .check_standalone_staffing(req.workflow.as_deref(), repo.landing(), &agents)
+            .check_standalone_staffing(Some(&workflow), repo.landing(), &agents)
             .await?;
         named_base = Some(super::repositories::take_base(&state, &repo, base).await?);
     }
@@ -1308,9 +1340,10 @@ async fn run_create_standalone(
         repo_id,
         title,
         description: req.description,
-        workflow: req.workflow,
+        workflow: Some(workflow),
         agents,
         base_branch: req.base_branch,
+        issue_url: req.issue_url,
     };
     let made = match unplaced {
         true => state.store.create_unplaced_standalone_task(new).await,
@@ -1341,6 +1374,11 @@ async fn create_subtask(
         ("workflow", req.workflow.is_some()),
         ("base_branch", req.base_branch.is_some()),
     ];
+    if req.issue_url.is_some() {
+        return Err(ApiError::bad_request(
+            "a subtask takes no `issue_url`: the issue belongs to the task at the top of its tree",
+        ));
+    }
     if let Some((field, _)) = given.iter().find(|(_, named)| *named) {
         return Err(ApiError::bad_request(format!(
             "a subtask takes no `{field}`: its parent gives it"

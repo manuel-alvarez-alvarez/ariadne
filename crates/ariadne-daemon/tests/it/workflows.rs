@@ -73,13 +73,9 @@ async fn goal_on(h: &Harness, workflow: &str) -> GoalDto {
             StatusCode::CREATED,
         )
         .await;
-    h.json(
-        post_json(
-            "/v1/goals",
-            serde_json::json!({"title": "Ship it", "repository_id": registered.id,
+    h.create_goal(
+        serde_json::json!({"title": "Ship it", "repository_id": registered.id,
                                "model": "stub:test-model", "workflow": workflow}),
-        ),
-        StatusCode::CREATED,
     )
     .await
 }
@@ -618,7 +614,8 @@ async fn the_catalog_holds_no_pull_request_operation_workflow() {
             .send(post_json(
                 "/v1/goals",
                 serde_json::json!({"title": "Ship it", "repository_id": registered.id,
-                                   "model": "stub:test-model", "workflow": name}),
+                                   "model": "stub:test-model", "workflow": name,
+                                   "linked": {"origin_goal_id": "01arz3ndektsv4rrffq69g5fav"}}),
             ))
             .await;
         assert!(status.is_client_error(), "{name}: {status}");
@@ -900,7 +897,8 @@ async fn a_form_that_cannot_run_yet_is_refused_at_the_create() {
             post_json(
                 "/v1/goals",
                 serde_json::json!({"title": "Work", "repository_id": repo.id,
-                                   "model": "stub:test-model", "workflow": name}),
+                                   "model": "stub:test-model", "workflow": name,
+                                   "linked": {"origin_goal_id": "01arz3ndektsv4rrffq69g5fav"}}),
             ),
         ] {
             // The create of the task is refused for its missing agents alone.

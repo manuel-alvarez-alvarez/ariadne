@@ -2,6 +2,7 @@ import type { TaskDto, WorkflowStepDto } from "@/api"
 import { CopyableId } from "@/components/copyable-id"
 import { Fact, FactList } from "@/components/fact-list"
 import { BranchValue, CommitValue } from "@/components/git-value"
+import { IssueLink } from "@/components/issue-link"
 import { PrLink } from "@/components/pr-link"
 import { stepUsageRows, TokenFigure } from "@/components/token-figure"
 import { LANDING_MARKS } from "@/features/repositories/repository-options"
@@ -42,6 +43,11 @@ export function TaskFacts({ task, steps = [] }: { task: TaskDto; steps?: Workflo
       {task.pr_url ? (
         <Fact label="Pull request">
           <PrLink url={task.pr_url} context={task.title} />
+        </Fact>
+      ) : null}
+      {task.issue_url ? (
+        <Fact label="Issue">
+          <IssueLink url={task.issue_url} />
         </Fact>
       ) : null}
     </FactList>

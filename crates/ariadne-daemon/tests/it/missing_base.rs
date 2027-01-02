@@ -13,31 +13,26 @@ use axum::http::{Request, StatusCode};
 use serde_json::{Value, json};
 
 use crate::common::{
-    Harness, TIMEOUT, eventually, harness, post_json, sh, test_pin, with_forge_enabled,
+    Harness, TIMEOUT, eventually, harness, post_json, sh, staffed, test_pin, with_forge_enabled,
 };
 use crate::ended_tasks::branch_exists;
 
 const BASE: &str = "feature/search";
 
-/// A create of a goal in `repo` on the base `base`.
-fn goal_create(repo: &Repository, base: &str, workflow: &str) -> Request<Body> {
-    let body = json!({"title": "Ship it", "repository_id": repo.id, "model": test_pin().model,
-                      "workflow": workflow, "base_branch": base});
-    post_json("/v1/goals", body)
-}
-
-/// A create of a task with no goal and no workflow in `repo`, on `base`.
-fn task_create(repo: &Repository, base: &str) -> Request<Body> {
+/// A create of a task in `repo` on the base `base`, on `workflow` or on the
+/// default of the repository.
+fn task_create(repo: &Repository, base: &str, workflow: Option<&str>) -> Request<Body> {
     let body = json!({"title": "Alone", "repo_id": repo.id, "host": "local",
-                      "agents": [{"model": test_pin().model}], "base_branch": base});
+                      "workflow": workflow, "agents": staffed(&test_pin().model),
+                      "base_branch": base});
     post_json("/v1/tasks", body)
 }
 
-/// Both creates that take a base.
+/// A create that names its workflow, and one that takes the default.
 fn creates(repo: &Repository, base: &str) -> [Request<Body>; 2] {
     [
-        goal_create(repo, base, "develop-review-land"),
-        task_create(repo, base),
+        task_create(repo, base, Some("develop-review-land")),
+        task_create(repo, base, None),
     ]
 }
 
@@ -134,7 +129,7 @@ async fn an_absent_base_is_made_from_the_repository_base() {
         "git -c user.name=Test -c user.email=test@test commit -q --allow-empty -m local && \
          git checkout -q next",
     );
-    for (request, name) in creates(&repo, BASE).into_iter().zip(["goal", "task"]) {
+    for (request, name) in creates(&repo, BASE).into_iter().zip(["named", "default"]) {
         let made = create(&h, request).await;
         assert_eq!(made["base_branch"], BASE, "{name}");
         assert_eq!(tip(&path, BASE), tip(&path, "main"), "{name}");
@@ -147,7 +142,7 @@ async fn an_absent_base_is_made_from_the_repository_base() {
 async fn a_checkout_with_no_remote_gets_the_branch() {
     let (h, repo, path) = toy().await;
     assert_eq!(sh(&path, "git remote"), "");
-    create(&h, goal_create(&repo, BASE, "develop-review-land")).await;
+    create(&h, task_create(&repo, BASE, Some("develop-review-land"))).await;
     assert_eq!(tip(&path, BASE), tip(&path, "main"));
 }
 
@@ -175,7 +170,7 @@ async fn a_new_base_is_on_the_forge_remote_when_the_create_answers() {
         &path,
         &format!("git push -q origin next:refs/heads/team/refs/heads/{BASE}"),
     );
-    create(&h, task_create(&repo, BASE)).await;
+    create(&h, task_create(&repo, BASE, None)).await;
     assert_eq!(tip(&path, BASE), tip(&path, "main"));
     assert_eq!(tip(&remote, BASE), tip(&path, "main"));
 }
@@ -183,7 +178,7 @@ async fn a_new_base_is_on_the_forge_remote_when_the_create_answers() {
 #[tokio::test]
 async fn a_new_base_is_not_pushed_with_the_integration_off() {
     let (h, repo, path, remote) = toy_with_remote(false).await;
-    create(&h, goal_create(&repo, BASE, "develop-review-land")).await;
+    create(&h, task_create(&repo, BASE, Some("develop-review-land"))).await;
     assert!(branch_exists(&path, BASE));
     assert!(!branch_exists(&remote, BASE));
 }
@@ -250,22 +245,22 @@ async fn a_refused_create_leaves_no_new_branch() {
     let (h, repo, path, remote) = toy_with_remote(true).await;
 
     // Refused for another reason than the base: nothing is pushed either.
-    let unknown_workflow = goal_create(&repo, BASE, "no-such-workflow");
-    h.error(unknown_workflow, StatusCode::NOT_FOUND).await;
-    let staffed = |workflow: &str, step: Value, skills: Value| {
+    let one_agent = |workflow: &str, step: Value, skills: Value| {
         let agent = json!({"model": test_pin().model, "step": step, "skills": skills});
         let body = json!({"title": "Alone", "repo_id": repo.id, "host": "local",
                           "workflow": workflow, "agents": [agent], "base_branch": BASE});
         post_json("/v1/tasks", body)
     };
-    let unknown_workflow = staffed("no-such-workflow", json!("develop"), json!([]));
+    let unknown_workflow = one_agent("no-such-workflow", json!("develop"), json!([]));
     h.error(unknown_workflow, StatusCode::NOT_FOUND).await;
     let body = json!({"title": "Alone", "repo_id": repo.id, "host": "local", "base_branch": BASE,
-                      "agents": [{"model": test_pin().model, "skills": ["no-such-skill"]}]});
+                      "agents": [{"step": "develop", "model": test_pin().model, "skills": ["no-such-skill"]},
+                                 {"step": "review", "model": test_pin().model}]});
     h.error(post_json("/v1/tasks", body), StatusCode::CONFLICT)
         .await;
     let body = json!({"title": "Alone", "repo_id": repo.id, "host": "local", "base_branch": BASE,
-                      "agents": [{"model": test_pin().model, "skills": ["coding", "coding"]}]});
+                      "agents": [{"step": "develop", "model": test_pin().model, "skills": ["coding", "coding"]},
+                                 {"step": "review", "model": test_pin().model}]});
     h.error(post_json("/v1/tasks", body), StatusCode::BAD_REQUEST)
         .await;
     assert!(!branch_exists(&path, BASE));
@@ -283,7 +278,7 @@ async fn a_refused_create_leaves_no_new_branch() {
 async fn a_refused_create_leaves_an_existing_branch() {
     let (h, repo, path) = toy().await;
     sh(&path, &format!("git branch {BASE} next"));
-    let unknown_workflow = goal_create(&repo, BASE, "no-such-workflow");
+    let unknown_workflow = task_create(&repo, BASE, Some("no-such-workflow"));
     h.error(unknown_workflow, StatusCode::NOT_FOUND).await;
     assert_eq!(tip(&path, BASE), tip(&path, "next"));
 }
@@ -291,8 +286,8 @@ async fn a_refused_create_leaves_an_existing_branch() {
 #[tokio::test]
 async fn two_creates_at_once_make_one_base() {
     let (h, repo, path, remote) = toy_with_remote(true).await;
-    let [goal, task] = creates(&repo, BASE);
-    tokio::join!(create(&h, goal), create(&h, task));
+    let [named, default] = creates(&repo, BASE);
+    tokio::join!(create(&h, named), create(&h, default));
     assert_eq!(tip(&path, BASE), tip(&path, "main"));
     assert_eq!(tip(&remote, BASE), tip(&path, "main"));
 }
@@ -304,7 +299,7 @@ async fn a_caller_that_hangs_up_does_not_cut_a_create_short() {
     let (h, repo, _, remote) = toy_with_remote(true).await;
     let push = HeldPush::on(&h, &remote);
     tokio::select! {
-        _ = h.send(task_create(&repo, BASE)) => panic!("the create did not wait for its push"),
+        _ = h.send(task_create(&repo, BASE, None)) => panic!("the create did not wait for its push"),
         _ = push.started() => {}
     }
 
@@ -323,33 +318,26 @@ async fn a_caller_that_hangs_up_does_not_cut_a_create_short() {
 /// refuses, and the local branch goes with the create.
 #[tokio::test]
 async fn a_create_that_fails_after_its_push_leaves_no_local_branch() {
-    for kind in ["goal", "task"] {
-        let (h, repo, path, remote) = toy_with_remote(true).await;
-        let workflow = NewWorkflow {
-            name: "gone".into(),
-            document: "name: gone\nsteps:\n  - id: build\n    title: Build\n".into(),
-        };
-        h.store.create_workflow(workflow).await.unwrap();
-        let request = match kind {
-            "goal" => goal_create(&repo, BASE, "gone"),
-            _ => {
-                let agent = json!({"model": test_pin().model, "step": "build"});
-                let body = json!({"title": "Alone", "repo_id": repo.id, "host": "local",
-                                  "workflow": "gone", "agents": [agent], "base_branch": BASE});
-                post_json("/v1/tasks", body)
-            }
-        };
-        let push = HeldPush::on(&h, &remote);
-        let delete = async {
-            push.started().await;
-            h.store.delete_workflow("gone").await.unwrap();
-            push.release();
-        };
-        tokio::join!(h.error(request, StatusCode::NOT_FOUND), delete);
+    let (h, repo, path, remote) = toy_with_remote(true).await;
+    let workflow = NewWorkflow {
+        name: "gone".into(),
+        document: "name: gone\nsteps:\n  - id: build\n    title: Build\n".into(),
+    };
+    h.store.create_workflow(workflow).await.unwrap();
+    let agent = json!({"model": test_pin().model, "step": "build"});
+    let body = json!({"title": "Alone", "repo_id": repo.id, "host": "local",
+                      "workflow": "gone", "agents": [agent], "base_branch": BASE});
+    let request = post_json("/v1/tasks", body);
+    let push = HeldPush::on(&h, &remote);
+    let delete = async {
+        push.started().await;
+        h.store.delete_workflow("gone").await.unwrap();
+        push.release();
+    };
+    tokio::join!(h.error(request, StatusCode::NOT_FOUND), delete);
 
-        assert!(!branch_exists(&path, BASE), "{kind}");
-        nothing_was_made(&h).await;
-    }
+    assert!(!branch_exists(&path, BASE));
+    nothing_was_made(&h).await;
 }
 
 /// `@{-1}` passes `git check-ref-format --branch`, which reads it as the

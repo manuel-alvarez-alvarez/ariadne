@@ -82,14 +82,15 @@ pub struct GoalUsageDto {
 #[serde(deny_unknown_fields)]
 pub struct CompleteGoalRequest {}
 
+/// What a daemon sends to make the goal of its far task on this one (hosts).
+/// Nobody else creates a goal: each piece of work is a task (`POST /v1/tasks`).
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CreateGoalRequest {
-    /// Start an active goal that receives tasks and has no local orchestrator.
-    /// Where an `active` goal linked to the same origin goal exists, the
+    /// The goal of the daemon that sends the work. The goal made here is
+    /// active, receives tasks and has no local orchestrator. Where an `active` goal linked to the same origin goal exists, the
     /// answer is `200` with that goal.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub linked: Option<LinkedGoalDto>,
+    pub linked: LinkedGoalDto,
     /// The workflow every task of the goal runs on, a name of the catalog
     /// (`GET /v1/workflows`). Omitted = the repository's default.
     /// It cannot change once the goal is created.

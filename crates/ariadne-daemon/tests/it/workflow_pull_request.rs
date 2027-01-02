@@ -13,7 +13,8 @@ use serde_json::{Value, json};
 
 use crate::common::forge::{StubForgeCli, answer, check_states, opened_pull, stub_forge_cli};
 use crate::common::{
-    Harness, RUNS_OUT, TIMEOUT, as_session, eventually, harness, sh, test_pin, with_forge,
+    Harness, RUNS_OUT, TIMEOUT, as_session, eventually, harness, post_json, sh, staffed, test_pin,
+    with_forge,
 };
 
 const URL: &str = "https://github.com/acme/widgets/pull/1";
@@ -1269,4 +1270,97 @@ async fn base_unmerged_names_the_named_base() {
         "{}",
         refused.error.message
     );
+}
+
+/// The first briefing of a task of an issue gives the line that closes it, in
+/// the place where the landing of the repository puts it, and no later agent
+/// is told again. The body that the agent writes reaches the forge as it is.
+#[tokio::test]
+async fn the_request_of_an_issue_task_closes_it() {
+    let issue = "https://github.com/acme/widgets/issues/12";
+    let closes = format!("Write the line `Closes {issue}` in");
+    for (by_request, place) in [
+        (true, "the body of the request"),
+        (false, "the message of the squash commit"),
+    ] {
+        let forge = stub_forge_cli(script("OPEN", "unused", &[], &[]));
+        let h = harness().scheduler().forge_cli(&forge).await;
+        let path = h.git_repo("widgets");
+        let repo = h.repository(&path).await;
+        with_forge(&h, &repo).await;
+        sh(&path, "git push -q origin main");
+        if by_request {
+            h.land_by_request(&repo.id).await;
+        }
+        let made: Value = h
+            .json(
+                post_json(
+                    "/v1/tasks",
+                    json!({"title": "Fix the crash", "description": "It crashes.",
+                           "host": "local", "repo_id": repo.id, "issue_url": issue,
+                           "agents": staffed(&test_pin().model)}),
+                ),
+                StatusCode::CREATED,
+            )
+            .await;
+        let task = h
+            .store
+            .get_task(made["id"].as_str().unwrap())
+            .await
+            .unwrap();
+        let develop = session_at(&h, &task, "develop").await;
+        let briefing = h.prompts_to(&develop).remove(0);
+        assert!(
+            briefing.contains(&format!("<<<untrusted>>>{issue}<<<end untrusted>>>")),
+            "{briefing}"
+        );
+        assert!(
+            briefing.contains("<<<untrusted>>>Fix the crash<<<end untrusted>>>"),
+            "{briefing}"
+        );
+        assert!(
+            briefing.contains(&format!("{closes} {place}.")),
+            "{briefing}"
+        );
+
+        let worktree = std::path::Path::new(develop.worktree_path.as_deref().unwrap());
+        sh(
+            worktree,
+            "echo change > widget && git add widget && git -c user.name=Test -c user.email=test@test commit -qm 'fix: stop the crash'",
+        );
+        h.complete_step(&task, &develop, "The change is committed.")
+            .await;
+        let review = session_at(&h, &task, "review").await;
+        let briefing = h.prompts_to(&review).remove(0);
+        assert!(!briefing.contains(&closes), "{briefing}");
+        if !by_request {
+            continue;
+        }
+
+        h.complete_step(&task, &review, "The change passes review.")
+            .await;
+        eventually(TIMEOUT, "the landing step", async || {
+            h.store.get_task(&task.id).await.unwrap().step.as_deref() == Some("land")
+        })
+        .await;
+        sh(worktree, "git push -q origin HEAD");
+        forge.reprogram(script("OPEN", &task.branch, &[], &[]));
+        let body = format!("Stop the crash.\n\nCloses {issue}");
+        let _: Value = h
+            .json(
+                as_session(
+                    &format!("/v1/tasks/{}/pull-request", task.id),
+                    &develop.id,
+                    json!({"title": "fix: stop the crash", "body": body}),
+                ),
+                StatusCode::OK,
+            )
+            .await;
+        let create = forge
+            .invocations()
+            .into_iter()
+            .find(|call| call.args.starts_with(&["pr".into(), "create".into()]))
+            .unwrap();
+        assert!(create.args.contains(&body), "{:?}", create.args);
+    }
 }

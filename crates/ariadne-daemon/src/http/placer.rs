@@ -152,6 +152,7 @@ async fn place(state: &AppState, id: &str) -> Result<Placed, StoreError> {
         title_source: task.title_source.as_deref(),
         // The goal of a goal-less task stands for the task, its base too.
         named_base: goal.base_branch.as_deref(),
+        issue: task.issue_url.is_some(),
     };
     let mut refused = Vec::new();
     loop {

@@ -10,16 +10,10 @@ async fn omitted_and_blank_titles_use_description_text() {
     let h = harness().await;
     let repo = h.repository(&h.git_repo("repo")).await;
     let goal: Value = h
-        .json(
-            post_json(
-                "/v1/goals",
-                json!({
-                    "description": "\n  ## > Plan the rollout\nAnother line",
-                    "repository_id": repo.id, "model": test_pin().model
-                }),
-            ),
-            StatusCode::CREATED,
-        )
+        .create_goal(json!({
+            "description": "\n  ## > Plan the rollout\nAnother line",
+            "repository_id": repo.id, "model": test_pin().model
+        }))
         .await;
     assert_eq!(goal["title"], "Plan the rollout");
     assert_eq!(goal["title_source"], "daemon");
@@ -31,7 +25,7 @@ async fn omitted_and_blank_titles_use_description_text() {
                 "/v1/tasks",
                 json!({
                     "title": " \t", "host": "local", "description": format!("\n---\n- [ ] {title} second-word\nIgnored"),
-                    "repo_id": repo.id, "agents": [{"model": test_pin().model}]
+                    "repo_id": repo.id, "agents": crate::common::staffed(&test_pin().model)
                 }),
             ),
             StatusCode::CREATED,
@@ -40,21 +34,12 @@ async fn omitted_and_blank_titles_use_description_text() {
     assert_eq!(task["title"], title);
     assert_eq!(task["title_source"], "daemon");
 
-    for (path, body) in [
-        (
-            "/v1/goals",
-            json!({"repository_id": repo.id, "model": test_pin().model, "description": " \n"}),
-        ),
-        (
-            "/v1/tasks",
-            json!({"repo_id": repo.id, "agents": [{"model": test_pin().model}], "description": " \t"}),
-        ),
-    ] {
-        let error = h
-            .error(post_json(path, body), StatusCode::BAD_REQUEST)
-            .await;
-        assert!(error.error.message.contains("description"));
-    }
+    let blank = json!({"repo_id": repo.id, "agents": crate::common::staffed(&test_pin().model),
+                       "description": " \t"});
+    let error = h
+        .error(post_json("/v1/tasks", blank), StatusCode::BAD_REQUEST)
+        .await;
+    assert!(error.error.message.contains("description"));
 }
 
 #[tokio::test]
@@ -69,7 +54,7 @@ async fn a_worker_agent_title_reaches_both_daemons_without_changing_the_branch()
                 "/v1/tasks",
                 json!({
                     "repo_id": repo.id, "description": "## Temporary title", "host": "far",
-                    "agents": [{"model": p.model}]
+                    "agents": crate::common::staffed(&p.model)
                 }),
             ),
             StatusCode::CREATED,
@@ -92,7 +77,7 @@ async fn a_worker_agent_title_reaches_both_daemons_without_changing_the_branch()
         )
         .await;
     let _worker_scheduler = start_scheduler(&p.far);
-    let (session, briefing) = first_prompt(&p.far, id, "").await;
+    let (session, briefing) = first_prompt(&p.far, id, "develop").await;
     assert_eq!(briefing.matches("`set_title`").count(), 1);
     let mut source_events = p.local.bus.subscribe();
     let mut worker_events = p.far.bus.subscribe();
@@ -133,12 +118,11 @@ fn title_request(path: &str, session: &str, title: &str) -> axum::extract::Reque
 async fn only_the_owning_orchestrator_can_replace_a_provisional_goal_title_once() {
     let h = harness().await;
     let repo = h.repository(&h.git_repo("repo")).await;
-    let goal: ariadne_api::goals::GoalDto = h.json(
-        post_json("/v1/goals", json!({
+    let goal: ariadne_api::goals::GoalDto = h
+        .create_goal(json!({
             "description": "First draft", "repository_id": repo.id, "model": test_pin().model
-        })),
-        StatusCode::CREATED,
-    ).await;
+        }))
+        .await;
     let owning = h.launcher.spawn_orchestrator(&goal.id).await.unwrap();
     let briefing = orchestrator_first_prompt(&h, &owning).await;
     assert!(briefing.contains("Ariadne made the title"));
@@ -276,7 +260,7 @@ async fn a_standalone_agent_can_only_replace_its_own_daemon_title() {
             "/v1/tasks",
             json!({
                 "title": title, "description": "Work to do", "repo_id": repo.id, "host": "local",
-                "agents": [{"model": test_pin().model}]
+                "agents": crate::common::staffed(&test_pin().model)
             }),
         )
     };
@@ -284,9 +268,9 @@ async fn a_standalone_agent_can_only_replace_its_own_daemon_title() {
     let named: ariadne_api::tasks::TaskDto = h
         .json(create(Some("User's title")), StatusCode::CREATED)
         .await;
-    let (owning, briefing) = first_prompt(&h, &original.id, "").await;
+    let (owning, briefing) = first_prompt(&h, &original.id, "develop").await;
     assert_eq!(briefing.matches("`set_title`").count(), 1);
-    let (other, briefing) = first_prompt(&h, &named.id, "").await;
+    let (other, briefing) = first_prompt(&h, &named.id, "develop").await;
     assert!(!briefing.contains("`set_title`"));
 
     let path = format!("/v1/tasks/{}/title", original.id);
@@ -364,12 +348,9 @@ async fn the_first_orchestrator_to_get_a_turn_is_told_to_name_the_goal() {
     let h = harness().await;
     let repo = h.repository(&h.git_repo("repo")).await;
     let goal: ariadne_api::goals::GoalDto = h
-        .json(
-            post_json("/v1/goals", json!({
-                "description": "First draft", "repository_id": repo.id, "model": test_pin().model
-            })),
-            StatusCode::CREATED,
-        )
+        .create_goal(json!({
+            "description": "First draft", "repository_id": repo.id, "model": test_pin().model
+        }))
         .await;
     let mut broken = crate::common::acp::script();
     broken["protocol_version"] = json!(2);
@@ -402,7 +383,7 @@ async fn the_first_task_agent_to_get_a_briefing_is_told_to_name_the_task() {
                 "/v1/tasks",
                 json!({
                     "description": "Work to do", "repo_id": repo.id, "host": "local",
-                    "agents": [{"model": test_pin().model}]
+                    "agents": crate::common::staffed(&test_pin().model)
                 }),
             ),
             StatusCode::CREATED,
@@ -423,7 +404,7 @@ async fn the_first_task_agent_to_get_a_briefing_is_told_to_name_the_task() {
 
     h.agent.reprogram(crate::common::acp::script());
     let _scheduler = start_scheduler(&h);
-    let (replacement, briefing) = first_prompt(&h, &original.id, "").await;
+    let (replacement, briefing) = first_prompt(&h, &original.id, "develop").await;
     assert_ne!(replacement, failed.id);
     assert_eq!(briefing.matches("`set_title`").count(), 1, "{briefing}");
     let latest = task(&h, &original.id).await;
@@ -473,7 +454,7 @@ async fn moving_a_briefed_task_home_preserves_its_naming_session() {
                 "/v1/tasks",
                 json!({
                     "description": "Work to do", "repo_id": mine.id, "host": "far",
-                    "agents": [{"model": p.model}]
+                    "agents": crate::common::staffed(&p.model)
                 }),
             ),
             StatusCode::CREATED,
@@ -496,7 +477,7 @@ async fn moving_a_briefed_task_home_preserves_its_naming_session() {
         )
         .await;
     let _worker_scheduler = start_scheduler(&p.far);
-    let (first, briefing) = first_prompt(&p.far, id, "").await;
+    let (first, briefing) = first_prompt(&p.far, id, "develop").await;
     assert_eq!(briefing.matches("`set_title`").count(), 1, "{briefing}");
     p.far
         .json::<Value>(

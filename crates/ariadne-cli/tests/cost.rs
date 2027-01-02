@@ -75,6 +75,7 @@ fn goal(total: TokenUsageDto, orchestrator: TokenUsageDto, agent: TokenUsageDto)
 
 fn task(total: TokenUsageDto) -> TaskDto {
     TaskDto {
+        issue_url: None,
         title_source: None,
         title_session_id: None,
         workflow: None,

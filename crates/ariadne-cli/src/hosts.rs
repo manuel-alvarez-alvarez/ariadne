@@ -327,7 +327,6 @@ const KINDS: &[(&str, Kind)] = &[
     ("goal attach", Kind::ReadOne),
     ("goal cancel", Kind::Write),
     ("goal complete", Kind::Write),
-    ("goal create", Kind::Write),
     ("goal inspect", Kind::ReadOne),
     ("goal ls", Kind::List),
     ("goal rm", Kind::Write),
@@ -623,7 +622,10 @@ pub(crate) async fn run(cli: Cli, local: Arc<Client>, path: &str) -> Result<Exit
     if matches!(
         cli.command,
         Command::Task {
-            command: commands::task::TaskCommand::Create { goal: None, .. }
+            command: commands::task::TaskCommand::Create(commands::task::create::CreateArgs {
+                goal: None,
+                ..
+            })
         }
     ) {
         return crate::run(cli, local).await;

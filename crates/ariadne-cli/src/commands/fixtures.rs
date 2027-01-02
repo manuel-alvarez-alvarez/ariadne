@@ -58,6 +58,7 @@ pub(crate) fn task_row(id: &str, goal_id: &str) -> TaskRowDto {
 /// its `develop` column.
 pub(crate) fn task(id: &str, goal_id: &str) -> TaskDto {
     TaskDto {
+        issue_url: None,
         title_source: None,
         title_session_id: None,
         workflow: None,

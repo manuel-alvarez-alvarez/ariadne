@@ -577,6 +577,7 @@ mod tests {
 
         async fn task() -> Json<TaskDto> {
             Json(TaskDto {
+                issue_url: None,
                 step: Some("review".into()),
                 agents: vec![
                     fixtures::agent("01A", "develop", &["coding"]),
@@ -668,6 +669,7 @@ mod tests {
 
         async fn task() -> Json<TaskDto> {
             Json(TaskDto {
+                issue_url: None,
                 step: Some("review".into()),
                 agents: vec![
                     ariadne_api::tasks::TaskAgentDto {

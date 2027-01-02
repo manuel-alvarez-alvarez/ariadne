@@ -396,33 +396,16 @@ it("shows terminal tasks when leaving the Active filter", async () => {
   expect(await screen.findByText("Completed task")).toBeTruthy()
 })
 
-it.each([
-  ["Session", "New session"],
-  ["Task", "New task"],
-  ["Goal", "New goal"],
-])("opens the New dialog on %s from its item of the New menu", async (item, title) => {
+it("opens the New dialog from the one New button, which shows the N chord", async () => {
   const user = userEvent.setup({ delay: null })
   renderBoard("/goals")
 
-  await user.click(await screen.findByRole("button", { name: "New" }))
-  await user.click(await screen.findByRole("menuitem", { name: item }))
-  expect(await screen.findByRole("dialog", { name: title })).toBeTruthy()
-})
-
-it("shows the N chord on the kind of the last create in the New menu", async () => {
-  const user = userEvent.setup({ delay: null })
-  useSettingsStore.setState({ lastNewKind: "task" })
-  renderBoard("/goals")
-
-  await user.click(await screen.findByRole("button", { name: "New" }))
-  const task = await screen.findByRole("menuitem", { name: "Task" })
-  expect(task.getAttribute("aria-keyshortcuts")).toBe("n")
-  expect(screen.getAllByRole("menuitem").map((one) => one.textContent)).toEqual([
-    "Session",
-    "TaskN",
-    "Goal",
-  ])
-  useSettingsStore.setState({ lastNewKind: "goal" })
+  const button = await screen.findByRole("button", { name: "New" })
+  expect(button.getAttribute("aria-keyshortcuts")).toBe("n")
+  expect(button.textContent).toBe("NewN")
+  await user.click(button)
+  expect(await screen.findByRole("dialog", { name: "New task" })).toBeTruthy()
+  expect(screen.queryByRole("menu")).toBeNull()
 })
 
 it("shows the rows of goal-less tasks on a board with no goals at all", async () => {
@@ -450,7 +433,7 @@ it("shows only the empty state on a board with no goals and no tasks", async () 
   renderBoard("/goals")
 
   expect(await screen.findByText("No goals yet")).toBeTruthy()
-  expect(screen.getByRole("button", { name: "New goal" })).toBeTruthy()
+  expect(screen.getByRole("button", { name: "New task" })).toBeTruthy()
   expect(screen.queryByRole("heading", { name: /^Tasks/ })).toBeNull()
   expect(screen.queryByRole("region", { name: "Goals board" })).toBeNull()
 })

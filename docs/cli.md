@@ -12,7 +12,7 @@ The CLI does not send prompt or message text.
 
 ## A first run
 
-Choose a model that `ariadne models ls` reports, then create a goal with its
+Choose a model that `ariadne models ls` reports, then create a task with its
 full `<agent-id>:<model-id>` name.
 
 ```sh
@@ -21,14 +21,16 @@ ariadne doctor
 ariadne models ls
 
 ariadne repo add ~/projects/api --description "the public API"
-ariadne goal create --title "Add rate limiting" --repo ~/projects/api \
+ariadne task create -d "Add rate limiting" --repo ~/projects/api \
     --model codex-acp:<model-id>
-ariadne goal attach <goal-id>
+ariadne task attach <task-id>
 ```
 
-The final command opens the orchestrator console. Answer its questions there;
-then it writes the [plan document](how-it-works.md#the-plan-document). Approve the
-plan in Ariadne Desktop to start its tasks.
+The task runs the default workflow of the repository, which is
+[`specification`](workflows.md#the-specification-workflow) for a new one. The
+final command opens the console of its first agent. Answer its questions there.
+The task then waits for you: `ariadne task approve <task-id>` accepts the
+specification, and the work goes on.
 
 ## Install and refresh ACP agents
 
@@ -1002,16 +1004,15 @@ work on one on its own (see [The forge integration](forge.md)).
 ```sh
 ariadne issue ls --repo <repo-id>
 ariadne issue ls --repo <repo-id> --all
-ariadne goal create --from-issue https://github.com/owner/repo/issues/7 \
+ariadne task create --from-issue https://github.com/owner/repo/issues/7 \
     --model codex-acp:<model-id>
 ```
 
 `ariadne issue ls` lists open issues from an enabled repository, assigned to
-your forge login by default, or every open one with `--all`. `goal create
---from-issue` reads one issue and uses its title and body to fill the goal.
-The orchestrator reads them marked as somebody else's words, never yours,
-since the issue could be anybody's; a title and description you type
-yourself reach it in plain text.
+your forge login by default, or every open one with `--all`. `task create
+--from-issue` reads one issue and uses its title, its body and its repository
+to fill the task. The agents read them marked as somebody else's words, never
+yours, since the issue could be anybody's. `task inspect` prints the issue.
 
 ```sh
 ariadne forge tunnel
@@ -1112,27 +1113,32 @@ none is named or where `-` names it. `check` parses a draft without saving it an
 the document's columns, or the line a syntax rule broke on. `show` prints
 the document whole, through `$PAGER`; `--format json` prints the DTO.
 
-### Running a goal through a workflow
+### Create a task
 
-Every goal runs through a workflow. `goal create --workflow <name>` picks
-it; left out, the goal takes its repository's default workflow.
+Each piece of work is a task, and each task runs a workflow. `task create
+--workflow <name>` picks it; left out, the task takes the default workflow of its repository.
 `repo add --workflow <name>` and `repo update --workflow <name>` set that
 default:
 
 ```sh
-ariadne goal create --title "Add rate limiting" --repo ~/projects/api \
+ariadne task create -d "Add rate limiting" --repo ~/projects/api \
     --model codex-acp:<model-id> --workflow develop-review-land
 ariadne repo update <repo-id> --workflow develop-review-land
 ```
 
-The tasks of a goal come from its [plan document](how-it-works.md#the-plan-document).
-`task create <goal-id>` adds a task after you approve the plan, or to a linked
-goal. A goal in planning refuses it. A task is staffed one agent per column with
-`--agent STEP[:SKILLS]=MODEL[@EFFORT]`, repeatable:
+`--repo` takes a repository id or a registered path. With `--from-issue`, you
+can omit it. `--host NAME` names a ready host. Without it, the daemon
+[picks the host](hosts.md#how-the-daemon-places-a-task), and `--host local` also
+leaves the choice to the daemon.
+
+Each step that takes an agent needs a model. `--model`, with an optional
+`--effort`, gives one model to each of them. `--agent
+STEP[:SKILLS]=MODEL[@EFFORT]`, repeatable, gives one step its own. Where a step
+has no model, the command fails and names it:
 
 ```sh
-ariadne task create <goal-id> --title "Add the rate limiter" \
-    --agent develop:coding=codex-acp:<model-id> \
+ariadne task create -d "Add the rate limiter" --repo ~/projects/api \
+    --workflow develop-review-land --model codex-acp:<model-id> \
     --agent review:code-review=claude-acp:<model-id>@high
 ariadne task update <task-id> --agent develop=codex-acp:<other-model-id>
 ```
@@ -1140,44 +1146,26 @@ ariadne task update <task-id> --agent develop=codex-acp:<other-model-id>
 Leaving the `:SKILLS` half out stages the column's own skills. `task update
 --agent` replaces the whole staffing.
 
-With `goal create`, give `--repo REPO` once. `--from-issue` can supply the
-repository when you omit `--repo`. You can omit `--title` and give a description. The
-daemon uses its first line with text, and the orchestrator can give the goal a
-more specific title as it starts. A task in a goal still needs `--title`.
+You can omit `--title` and give a description. The daemon then uses its first
+line with text, and the first agent can give the task a more specific title. The
+task keeps its original branch.
 
-`goal create --base BRANCH` names the branch that every task of the goal starts
-from and lands on. Without it, the goal uses the base branch of its repository.
-The named base is fixed at the create:
+`task create --base BRANCH` names the branch that the task starts from and lands
+on, in place of the base branch of the repository. The named base is fixed at
+the create:
 
 ```sh
-ariadne goal create --title "Add search" --repo ~/projects/api \
-    --model codex-acp:<model-id> --base feature/search
+ariadne task create -d "Backport the fix" --repo ~/projects/api \
+    --model codex-acp:<model-id> --base release/2.1
 ```
 
-A task of a goal takes no `--base` of its own, and `task create <goal-id>`
-refuses the flag. `goal inspect` shows the repository with the base in effect.
-`task inspect` prints it as `base`, except for a review or babysit
+`task inspect` prints the base in effect as `base`, except for a review or babysit
 task. See [`goal-and-task-lifecycle`](../openspec/specs/goal-and-task-lifecycle/spec.md).
 
-A task needs no goal. Leave the goal out and give `--repo`, a repository id or
-registered path. `--workflow NAME` is optional; `--host NAME` names a ready
-host. Without it, the daemon [picks the host](hosts.md#how-the-daemon-places-a-task).
-`--host local` also leaves the choice to the daemon. `--depends-on` is refused,
-since no other task is there to wait for. With a workflow, `--agent` staffs each
-column as above. Without one, give exactly one `--agent` with no column.
-`--base BRANCH` names the branch that the task starts from and lands on, in
-place of the base branch of the repository:
-
-```sh
-ariadne task create -d "Bump the lockfile for the next release" --repo ~/projects/api \
-    --agent :coding=codex-acp:<model-id>@high --host build
-ariadne task create -d "Backport the fix" --repo ~/projects/api \
-    --agent :coding=codex-acp:<model-id> --base release/2.1
-ariadne task ls --no-goal
-```
-
-When you omit `--title` for a standalone task, its first agent can refine
-the title taken from the description. The task keeps its original branch.
+A goal that an earlier release made still takes a task. `task create <goal-id>`
+needs `--title` and one `--agent` for each column. It refuses `--base`, because
+a task of a goal uses the base of its goal. A goal in planning refuses the task.
+`task ls --no-goal` lists the tasks with no goal.
 
 New tasks assigned to a remote host start as blocked worker drafts.
 The source goal keeps their references and cached progress. The worker owns their execution and staffing.
@@ -1646,8 +1634,8 @@ the built-in help screen.
 | `skill` | `ls`, `get NAME`, `inspect NAME`, `create NAME [--file FILE] [--scope orchestrate\|produce\|review\|explain\|operate\|specification]`, `set NAME [--file FILE]`, `reset NAME [-y]`, `rm NAME [-y]`. |
 | `workflow` | `ls`, `show NAME`, `check [--file FILE]`, `create NAME [--file FILE]`, `update NAME [--file FILE]`, `reset NAME [-y]`, `rm NAME [-y]`. |
 | `repo` | `ls`, `inspect ID`, `add PATH`, `update ID`, `rm ID [-y]`. Add and update use `--branch`, `--description`, `--permission-mode auto\|ask\|learn\|ai`, `--workflow`, `--landing merge\|pr`, `--specification openspec`, and `--forge on\|off`; update also uses `--path`. |
-| `goal` | `create --model AGENT:MODEL [--title] [-d\|--description] [--from-issue] [--repo REPO] [--effort] [--workflow] [--base BRANCH]`; `ls [--status STATUS,...] [-a] [--watch]`; `inspect`, `complete`, `cancel [-y]`, `rm [-y]`, and `attach` take an ID. |
-| `task` | `create [GOAL] [--title TEXT] --agent [STEP][:SKILLS]=MODEL[@EFFORT] [--description] [--depends-on]... [--repo] [--base BRANCH]` (the title is required with `GOAL`, and `--base` is only for a task with no goal); `update ID` accepts `--title`, `--description`, repeatable `--agent` and `--depends-on`, or `--clear-depends-on`; `ls` accepts `--goal`, repeatable `--status`, `-a`, `--step`, and `--watch`; `inspect`, `history`, `approve [--note TEXT]`, `send-back --note TEXT`, `cancel [-y]`, `retry`, `rm [-y]` (a failed, finished or cancelled task), `move [--to HOST]`, `diff`, `attach [--seat] [--step]`, and `logs [--seat] [-f] [--steps] [--tail] [--since] [--kind]...` take an ID. |
+| `goal` | `ls [--status STATUS,...] [-a] [--watch]`; `inspect`, `complete`, `cancel [-y]`, `rm [-y]`, and `attach` take an ID. |
+| `task` | `create [GOAL] [--title TEXT] [-d\|--description] [--from-issue URL] [--repo REPO] [--workflow NAME] [--model AGENT:MODEL] [--effort EFFORT] [--agent STEP[:SKILLS]=MODEL[@EFFORT]]... [--base BRANCH] [--parent TASK] [--parent-step STEP] [--depends-on ID]...` (the title is required with `GOAL` and with `--parent`, which both refuse `--base`); `update ID` accepts `--title`, `--description`, repeatable `--agent` and `--depends-on`, or `--clear-depends-on`; `ls` accepts `--goal`, repeatable `--status`, `-a`, `--step`, and `--watch`; `inspect`, `history`, `approve [--note TEXT]`, `send-back --note TEXT`, `cancel [-y]`, `retry`, `rm [-y]` (a failed, finished or cancelled task), `move [--to HOST]`, `diff`, `attach [--seat] [--step]`, and `logs [--seat] [-f] [--steps] [--tail] [--since] [--kind]...` take an ID. |
 | `session` | `ls` accepts `--agent`, `--task`, `--goal`, `--pull-request`, repeatable `--status`, `--seat`, `--attention`, `--dir`, `--since`, `--until`, `--search`, `--limit`, `--cursor`, `-a`, and `--watch`; `switch ID --model AGENT:MODEL [--effort]`; `inspect ID`; `send ID TEXT`; `logs ID [-f] [--steps] [--tail] [--since] [--kind]...`; `resume ID`; `kill ID [-y]`. |
 | `events`, `attention`, `attach` | `events [-f] [--goal] [--task] [--session] [--kind]...`; `attention [--watch]`; `attach ID [--seat orchestrator\|agent\|reviewer\|keeper]`. |
 | `query` | `query EXPR [--at RFC3339\|SPAN \| --since RFC3339\|SPAN [--step SPAN]]`; evaluates the supported PromQL subset at now, at `--at`, or as a range from `--since`. |

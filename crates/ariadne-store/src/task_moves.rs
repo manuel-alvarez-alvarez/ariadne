@@ -63,6 +63,8 @@ pub struct MoveHere {
     pub title_source: Option<String>,
     pub title_session_id: Option<String>,
     pub description: String,
+    /// The issue that the task came from.
+    pub issue_url: Option<String>,
     /// The branch the task works on, kept on every host.
     pub branch: String,
     pub agents: Vec<NewTaskAgent>,
@@ -337,11 +339,11 @@ impl Store {
         } else {
             TaskStatus::Pending
         };
-        sqlx::query("INSERT INTO tasks (id, goal_id, repo_id, title, description, status, branch, created_at, updated_at, title_source, title_session_id, base_branch, landing) VALUES (?, NULLIF(?, ''), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+        sqlx::query("INSERT INTO tasks (id, goal_id, repo_id, title, description, status, branch, created_at, updated_at, title_source, title_session_id, base_branch, landing, issue_url) VALUES (?, NULLIF(?, ''), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
             .bind(id).bind(&reference.goal_id).bind(&reference.repo_id).bind(&here.title)
             .bind(&here.description).bind(status.as_str()).bind(&here.branch)
             .bind(&reference.created_at).bind(now()).bind(&here.title_source).bind(&here.title_session_id)
-            .bind(reference.base_branch.as_deref().filter(|_| goal_less)).bind(&reference.landing).execute(&mut *tx).await?;
+            .bind(reference.base_branch.as_deref().filter(|_| goal_less)).bind(&reference.landing).bind(&here.issue_url).execute(&mut *tx).await?;
         if goal_less {
             if let Some(workflow) = &here.workflow {
                 sqlx::query("INSERT INTO task_workflows (task_id, workflow) VALUES (?, ?)")

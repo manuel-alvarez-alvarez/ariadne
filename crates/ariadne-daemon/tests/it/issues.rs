@@ -1,7 +1,7 @@
 //! Live forge issue routes.
 
 use axum::http::StatusCode;
-use serde_json::json;
+use serde_json::{Value, json};
 
 use ariadne_api::issues::IssueDto;
 use ariadne_api::repositories::RepositoryDto;
@@ -9,7 +9,7 @@ use ariadne_api::repositories::RepositoryDto;
 use crate::common::{
     self,
     forge::{answer, stub_forge_cli},
-    get, post_json, put_json, sh,
+    get, post_json, put_json, sh, staffed, test_pin,
 };
 
 /// The open issues are read live, every page of them, on the
@@ -101,5 +101,49 @@ async fn open_issues_are_live_on_every_page_of_the_integrations_host() {
             .iter()
             .all(|call| !call.args.starts_with(&["issue".into()])),
         "no `gh issue` command, which reads one page"
+    );
+}
+
+/// A task keeps the URL of its issue in the create, the detail and the store.
+/// A task with no issue answers null, and a subtask takes none.
+#[tokio::test]
+async fn a_task_keeps_its_issue() {
+    let h = common::harness().scheduler().await;
+    let url = "https://github.com/acme/widgets/issues/12";
+    let (parent, plan) = crate::subtasks::fanned(&h).await;
+    let body = json!({"title": "Fix the crash", "description": "It crashes.", "host": "local",
+        "repo_id": parent.repo_id, "workflow": "develop-review-land",
+        "agents": staffed(&test_pin().model), "issue_url": url});
+    let made: Value = h
+        .json(post_json("/v1/tasks", body.clone()), StatusCode::CREATED)
+        .await;
+    assert_eq!(made["issue_url"], url);
+    let id = made["id"].as_str().unwrap();
+    let read: Value = h.get(&format!("/v1/tasks/{id}")).await;
+    assert_eq!(read["issue_url"], url);
+
+    let mut plain = body;
+    plain.as_object_mut().unwrap().remove("issue_url");
+    let plain: Value = h
+        .json(post_json("/v1/tasks", plain), StatusCode::CREATED)
+        .await;
+    assert!(plain["issue_url"].is_null(), "{plain}");
+    assert!(plain.as_object().unwrap().contains_key("issue_url"));
+
+    let refused = h
+        .error(
+            common::as_session(
+                "/v1/tasks",
+                &plan.id,
+                json!({"title": "A part", "parent_id": parent.id, "issue_url": url,
+                       "agents": [{"step": "build", "model": test_pin().model}]}),
+            ),
+            StatusCode::BAD_REQUEST,
+        )
+        .await;
+    assert!(
+        refused.error.message.contains("issue_url"),
+        "{}",
+        refused.error.message
     );
 }

@@ -1102,9 +1102,9 @@ impl Follower<'_> {
             .unwrap_or_else(|| goal.model.clone());
         let goal_request = CreateGoalRequest {
             base_branch: goal.base_branch.clone(),
-            linked: Some(LinkedGoalDto {
+            linked: LinkedGoalDto {
                 origin_goal_id: goal.id.clone(),
-            }),
+            },
             workflow: Some(goal.workflow.clone()),
             title: Some(goal.title.clone()),
             description: goal.description.clone(),

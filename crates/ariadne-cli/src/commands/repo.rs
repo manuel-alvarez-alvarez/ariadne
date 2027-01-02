@@ -102,8 +102,8 @@ pub(crate) enum RepoCommand {
         #[arg(long, value_parser = Spelling::<PermissionMode>::new())]
         permission_mode: Option<PermissionMode>,
 
-        /// Run new goals through this workflow by default, where their own
-        /// `goal create` line leaves `--workflow` out (default:
+        /// Run new tasks through this workflow by default, where their own
+        /// `task create` line leaves `--workflow` out (default:
         /// specification)
         #[arg(long, add = clap_complete::engine::ArgValueCandidates::new(crate::complete::workflow_names))]
         workflow: Option<String>,

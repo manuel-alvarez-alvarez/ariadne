@@ -134,6 +134,7 @@ async fn fill(h: &Harness, goal: &Goal, repo: &Repository, number: i64) -> Fille
                 staffing("review", &["code-review"]),
             ],
             base_branch: None,
+            issue_url: None,
         })
         .await
         .unwrap();
@@ -149,6 +150,7 @@ async fn fill(h: &Harness, goal: &Goal, repo: &Repository, number: i64) -> Fille
             workflow: None,
             agents: vec![agent],
             base_branch: None,
+            issue_url: None,
         })
         .await
         .unwrap();
@@ -485,6 +487,7 @@ async fn a_full_page_of_tasks_with_no_workflow_stays_below_100_kb() {
                 workflow: None,
                 agents: vec![agent],
                 base_branch: None,
+                issue_url: None,
             })
             .await
             .unwrap();
@@ -640,6 +643,7 @@ async fn the_live_tasks_are_those_of_live_goals_and_the_unended_ones_with_no_goa
                 workflow: Some(live.workflow.clone()),
                 agents: steps,
                 base_branch: None,
+                issue_url: None,
             })
             .await
             .unwrap();

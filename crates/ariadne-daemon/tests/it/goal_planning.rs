@@ -43,6 +43,30 @@ fn step_ids(goal: &Value) -> Vec<&str> {
         .collect()
 }
 
+/// No caller creates a goal: each piece of work is a task. The one create left
+/// is the one of a daemon that sends a far task of a goal that exists.
+#[tokio::test]
+async fn no_goal_can_be_created() {
+    let h = harness().await;
+    let goal = h.planning_goal().await;
+    let orchestrator = h.orchestrator_session(&goal).await;
+    let body = json!({"title": "Ship it", "description": "All of it.",
+        "repository_id": goal.repository_id, "model": test_pin().model});
+    let goals: Vec<Value> = h.get("/v1/goals").await;
+    for request in [
+        post_json("/v1/goals", body.clone()),
+        as_session("/v1/goals", &orchestrator.id, body),
+    ] {
+        let refused = h.error(request, StatusCode::UNPROCESSABLE_ENTITY).await;
+        assert!(
+            refused.error.message.contains("missing field `linked`"),
+            "{}",
+            refused.error.message
+        );
+    }
+    assert_eq!(h.get::<Vec<Value>>("/v1/goals").await, goals);
+}
+
 /// A goal in planning takes no task from the user, whose call is the one of
 /// the app and of the CLI, and none from its orchestrator. The refusal names
 /// the plan document. Once the user approved that, both can create a task,
@@ -175,16 +199,10 @@ async fn a_goal_created_without_a_workflow_runs_its_repositorys_default() {
     assert_eq!(updated["default_workflow"], "by-request");
 
     let goal: Value = h
-        .json(
-            post_json(
-                "/v1/goals",
-                json!({
-                    "title": "Ship the board", "description": "Land it through a request.",
-                    "repository_id": repo.id, "model": "stub:test-model"
-                }),
-            ),
-            StatusCode::CREATED,
-        )
+        .create_goal(json!({
+            "title": "Ship the board", "description": "Land it through a request.",
+            "repository_id": repo.id, "model": "stub:test-model"
+        }))
         .await;
 
     assert_eq!(goal["workflow"], "by-request");

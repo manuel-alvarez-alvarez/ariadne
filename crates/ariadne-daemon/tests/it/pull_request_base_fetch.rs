@@ -216,13 +216,9 @@ async fn a_task_request_with_no_forge_answer_reads_the_named_base() {
     stub.reprogram(script(&Shown::open(&second)));
     let repo = repository(&h, &path).await;
     let goal: Value = h
-        .json(
-            crate::common::post_json(
-                "/v1/goals",
-                json!({"title": "Ship it", "repository_id": repo, "model": PIN,
+        .create_goal(
+            json!({"title": "Ship it", "repository_id": repo, "model": PIN,
                        "base_branch": "release"}),
-            ),
-            StatusCode::CREATED,
         )
         .await;
     let goal = h

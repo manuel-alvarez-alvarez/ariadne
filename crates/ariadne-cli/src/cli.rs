@@ -25,16 +25,17 @@ use crate::output::{ColorChoice, Format};
 /// command in particular, so they are not filed under any command's options.
 pub(crate) const GLOBAL: &str = "Global options";
 
-/// What `ariadne --help` ends with: the first goal, start to finish, as the
+/// What `ariadne --help` ends with: the first task, start to finish, as the
 /// README's quick start runs it.
 const EXAMPLES: &str = "\
 Examples:
   ariadne daemon start                     # the daemon everything else talks to
   ariadne repo add ~/projects/api          # register a checkout to work in
-  ariadne goal create --title \"Add rate limiting\" --repo ~/projects/api
-  ariadne goal attach <goal-id>            # agree the plan with the orchestrator
-  ariadne attention                        # what is waiting for you, every goal
-  ariadne task ls --goal <goal-id>         # the tasks it was broken into
+  ariadne task create --repo ~/projects/api -d \"Add rate limiting\" \\
+      --model claude-acp:claude-sonnet-5   # start the work
+  ariadne attention                        # what is waiting for you
+  ariadne task approve <task-id>           # approve the step that waits
+  ariadne task ls --tree <task-id>         # the subtasks it was split into
   ariadne attach <id>                      # a session, task or goal id
 ";
 const QUERY_EXAMPLES: &str = "Examples:\n  ariadne query 'sum by (seat) (ariadne_tokens_total)'\n  ariadne query 'rate(ariadne_tokens_total[5m])' --since 6h --step 1m\n  ariadne query up --at 2026-01-01T10:00:00Z --format json";
@@ -100,7 +101,6 @@ Examples:
 
 const GOAL_EXAMPLES: &str = "\
 Examples:
-  ariadne goal create --title \"Add rate limiting\" --repo ~/projects/api
   ariadne goal ls --status planning,active
   ariadne goal attach <goal-id>            # the orchestrator's console
   ariadne goal inspect <goal-id>
@@ -658,7 +658,6 @@ const QUIET_OUTPUT: &[&str] = &[
     "attention",
     "goal cancel",
     "goal complete",
-    "goal create",
     "goal ls",
     "goal rm",
     "models disable",

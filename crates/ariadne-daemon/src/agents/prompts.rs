@@ -15,7 +15,7 @@
 
 use std::path::Path;
 
-use ariadne_core::{PromptKind, Seat};
+use ariadne_core::{Landing, PromptKind, Seat};
 use ariadne_store::defaults::{default_prompt_text, default_system_prompt, skill_supplement};
 use ariadne_store::{
     Goal, GoalStep, MergeConflict, PlanDocument, PlanNotice, PullRequest, Repository, Skill, Task,
@@ -261,6 +261,40 @@ fn goal_description(goal: &Goal) -> String {
         Some(_) => fence(&goal.description),
         None => goal.description.clone(),
     }
+}
+
+/// A task's title: the user's own words, read plain, or the forge's text,
+/// fenced, where the task came from an issue
+/// (prompts-and-simplified-technical-english, "Plain task text").
+pub(crate) fn task_title(task: &Task) -> String {
+    match task.issue_url {
+        Some(_) => fence(&task.title),
+        None => task.title.clone(),
+    }
+}
+
+/// A task's description, fenced the same way its title is.
+pub(crate) fn task_description(task: &Task) -> String {
+    match task.issue_url {
+        Some(_) => fence(&task.description),
+        None => task.description.clone(),
+    }
+}
+
+/// What the first briefing of a task from issue `url` adds: the issue, and the
+/// line that closes it in the `landing` of the task (issues-and-goals, "Closes
+/// line of the landing"). The line has the raw URL, the only text that the
+/// forge closes an issue on.
+pub(crate) fn issue_briefing(url: &str, landing: Landing) -> String {
+    let place = match landing {
+        Landing::Pr => "the body of the request",
+        Landing::Merge => "the message of the squash commit",
+    };
+    format!(
+        "This task comes from {}. The landing of the task must close the issue. \
+         Write the line `Closes {url}` in {place}.",
+        fence(url)
+    )
 }
 
 /// Give the first agent the title call before its work instructions.
@@ -612,8 +646,8 @@ pub(crate) fn step_briefing(
     render(
         template,
         &[
-            ("task_title", &task.title),
-            ("task_description", &task.description),
+            ("task_title", &task_title(task)),
+            ("task_description", &task_description(task)),
             ("worktree_path", task.worktree_path.as_deref().unwrap_or("")),
             ("branch", &task.branch),
             ("base_branch", base),
@@ -686,7 +720,7 @@ pub(crate) fn subtask_failed_notice(subtask: &Task, reason: Option<&str>) -> Str
          Retry it with `retry_task`, or change it with `update_task` and then retry it, \
          or cancel it with `cancel_task`. The step ends when each subtask is finished or \
          cancelled.",
-        subtask.title,
+        task_title(subtask),
         subtask.id,
         fence(reason)
     )
@@ -699,8 +733,8 @@ pub(crate) fn task_briefing(task: &Task, repo: &Repository, base: &str) -> Strin
     render(
         "# {task_title}\n{task_description}\nWorktree: {worktree_path}\nBranch: {branch}\nBase: {base_branch}\nRepo: {repo_path}\nDo this task now. Call `complete_step` when it is done: that finishes the task. Call `fail_step` when you cannot do it: that fails the task.",
         &[
-            ("task_title", &task.title),
-            ("task_description", &task.description),
+            ("task_title", &task_title(task)),
+            ("task_description", &task_description(task)),
             ("worktree_path", task.worktree_path.as_deref().unwrap_or("")),
             ("branch", &task.branch),
             ("base_branch", base),
@@ -714,7 +748,7 @@ pub(crate) fn task_briefing(task: &Task, repo: &Repository, base: &str) -> Strin
 pub(crate) fn task_resume(task: &Task) -> String {
     render(
         "Not a new request: continue \"{task_title}\". Check if the work is done. Call `complete_step` to finish the task, `fail_step` to fail it, or go on. Write no reply about this nudge.",
-        &[("task_title", &task.title)],
+        &[("task_title", &task_title(task))],
     )
 }
 
@@ -731,7 +765,7 @@ pub(crate) fn step_return(
     render(
         template,
         &[
-            ("task_title", &task.title),
+            ("task_title", &task_title(task)),
             ("step_title", &step.title),
             ("direction", direction_sentence(direction)),
             ("reason", &fence(reason)),
@@ -754,7 +788,10 @@ fn direction_sentence(direction: &str) -> &'static str {
 pub(crate) fn agent_resume(template: &str, task: &Task, step: &GoalStep) -> String {
     render(
         template,
-        &[("task_title", &task.title), ("step_title", &step.title)],
+        &[
+            ("task_title", &task_title(task)),
+            ("step_title", &step.title),
+        ],
     )
 }
 
@@ -765,7 +802,10 @@ pub(crate) fn agent_resume(template: &str, task: &Task, step: &GoalStep) -> Stri
 pub(crate) fn orchestrator_step_resume(task: &Task, step: &GoalStep) -> String {
     render(
         "Not a new request: continue \"{task_title}\" at {step_title}. Read the subtasks with `list_tasks`. Make the call that ends the column, or go on. Write no reply about this nudge.",
-        &[("task_title", &task.title), ("step_title", &step.title)],
+        &[
+            ("task_title", &task_title(task)),
+            ("step_title", &step.title),
+        ],
     )
 }
 
@@ -832,6 +872,7 @@ mod tests {
             parent_id: None,
             parent_step: None,
             subtask_ordinal: None,
+            issue_url: None,
             worktree_path: Some("/worktrees/task-eng".into()),
             stalled: 0,
             merge_commit: None,

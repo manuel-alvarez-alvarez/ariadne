@@ -12,6 +12,7 @@ const NOW: &str = "2026-01-01T00:00:00Z";
 /// A task on `host` in progress, whose title is `title` with no space in it.
 fn task(id: &str, title: &str, host: &str, host_unreachable: bool) -> Value {
     serde_json::to_value(TaskDto {
+        issue_url: None,
         title_source: None,
         title_session_id: None,
         workflow: None,
@@ -376,6 +377,7 @@ async fn move_to_a_host_posts_that_host_and_prints_the_task_and_its_host() {
     let (endpoint, sent, server) = move_daemon(
         StatusCode::OK,
         serde_json::to_value(TaskDto {
+            issue_url: None,
             host: "build".into(),
             host_daemon_id: String::new(),
             ..serde_json::from_value(task(MOVED, "moved-task", "build", false)).unwrap()
@@ -401,6 +403,7 @@ async fn move_without_to_posts_no_host_and_prints_the_host_the_daemon_chose() {
     let (endpoint, sent, server) = move_daemon(
         StatusCode::OK,
         serde_json::to_value(TaskDto {
+            issue_url: None,
             host: "build".into(),
             host_daemon_id: String::new(),
             ..serde_json::from_value(task(MOVED, "moved-task", "build", false)).unwrap()

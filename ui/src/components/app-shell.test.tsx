@@ -333,16 +333,8 @@ it("picks the host in Settings, and closes Settings when Manage hosts opens the 
   expect(screen.getByText("Hosts screen")).toBeTruthy()
 })
 
-it("opens the New dialog on N, on Goal at first and then on the kind of the last create", async () => {
-  useSettingsStore.setState({ lastNewKind: "goal" })
+it("opens the New dialog on N", async () => {
   const { user } = mountShell()
   await user.keyboard("n")
-  expect(await screen.findByRole("dialog", { name: "New goal" })).toBeTruthy()
-  await user.keyboard("{Escape}")
-  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
-
-  act(() => useSettingsStore.setState({ lastNewKind: "session" }))
-  await user.keyboard("n")
-  expect(await screen.findByRole("dialog", { name: "New session" })).toBeTruthy()
-  useSettingsStore.setState({ lastNewKind: "goal" })
+  expect(await screen.findByRole("dialog", { name: "New task" })).toBeTruthy()
 })

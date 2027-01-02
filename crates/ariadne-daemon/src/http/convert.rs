@@ -199,7 +199,7 @@ dto! {
         reason: reason,
         landing: t.landing(),
         wait: t.wait(),
-        .. id, goal_id, parent_id, parent_step, repo_id, title, title_source, title_session_id, description, branch, worktree_path, step,
+        .. id, goal_id, parent_id, parent_step, repo_id, title, title_source, title_session_id, description, issue_url, branch, worktree_path, step,
            merge_commit, pr_url, created_at, updated_at
     }
 

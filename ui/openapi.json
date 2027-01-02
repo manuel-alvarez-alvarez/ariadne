@@ -1450,7 +1450,7 @@
         "tags": [
           "goals"
         ],
-        "summary": "Create a goal in a registered repository. The scheduler starts its\norchestrator unless the goal is linked. The workflow is the one the\nrequest names, or the repository's default.",
+        "summary": "Make the linked goal of a far task, for the daemon that sends the task\n(hosts). No other goal can be created: each piece of work is a task.",
         "operationId": "create",
         "requestBody": {
           "content": {
@@ -1489,10 +1489,10 @@
             "description": "no such repository or workflow"
           },
           "409": {
-            "description": "the named base branch cannot be looked up, made or pushed, or every goal linked to the same origin goal has ended"
+            "description": "every goal linked to the same origin goal has ended"
           },
           "422": {
-            "description": "invalid request fields"
+            "description": "invalid request fields, such as no `linked`"
           }
         }
       }
@@ -7190,7 +7190,7 @@
         "tags": [
           "tasks"
         ],
-        "summary": "Create a local task without a goal. Only the user can create one.",
+        "summary": "Create a task. The user creates one with no parent, which runs the\nworkflow that the request names, else the default of its repository. The\nagent of a fan-out step creates a subtask.",
         "operationId": "create_standalone",
         "requestBody": {
           "content": {
@@ -10355,7 +10355,9 @@
       },
       "CreateGoalRequest": {
         "type": "object",
+        "description": "What a daemon sends to make the goal of its far task on this one (hosts).\nNobody else creates a goal: each piece of work is a task (`POST /v1/tasks`).",
         "required": [
+          "linked",
           "repository_id",
           "model"
         ],
@@ -10386,15 +10388,8 @@
             ]
           },
           "linked": {
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/LinkedGoalDto",
-                "description": "Start an active goal that receives tasks and has no local orchestrator.\nWhere an `active` goal linked to the same origin goal exists, the\nanswer is `200` with that goal."
-              },
-              {
-                "type": "null"
-              }
-            ]
+            "$ref": "#/components/schemas/LinkedGoalDto",
+            "description": "The goal of the daemon that sends the work. The goal made here is\nactive, receives tasks and has no local orchestrator. Where an `active` goal linked to the same origin goal exists, the\nanswer is `200` with that goal."
           },
           "model": {
             "type": "string",
@@ -10484,6 +10479,13 @@
           },
           "description": {
             "type": "string"
+          },
+          "issue_url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The issue that the task came from. Needs `task-tree-v1`."
           },
           "landing": {
             "oneOf": [
@@ -10675,7 +10677,8 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/AgentAssignment"
-            }
+            },
+            "description": "One agent for each step and each member of the workflow that takes one.\nA step with a `session` takes none, and so do the steps of a subflow."
           },
           "base_branch": {
             "type": [
@@ -10702,12 +10705,20 @@
             ],
             "description": "The host to run the task on: `local` for this daemon, else a `ready`\nhost of `GET /v1/hosts`. Omitted = the daemon places the task on the\nbest eligible host when the task can start."
           },
+          "issue_url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The issue that the task comes from. Its first agent is told to close it\nwith the landing. A subtask takes none.",
+            "example": "https://github.com/acme/widgets/issues/12"
+          },
           "parent_id": {
             "type": [
               "string",
               "null"
             ],
-            "description": "The task that this one is a subtask of. The parent is `in_progress`\non a fan-out step; the subtask runs the subflow of that step, lands\nby `merge` on the branch of the parent, and takes no `workflow`,\n`repo_id`, `base_branch` or `host` of its own. Its title is required."
+            "description": "The task that this one is a subtask of. The parent is `in_progress`\non a fan-out step; the subtask runs the subflow of that step, lands\nby `merge` on the branch of the parent, and takes no `workflow`,\n`repo_id`, `base_branch`, `issue_url` or `host` of its own. Its title is required."
           },
           "parent_step": {
             "type": [
@@ -10735,7 +10746,7 @@
               "string",
               "null"
             ],
-            "description": "The workflow the task runs. Omitted or null = no workflow: `agents`\nholds exactly one agent with no `step`, and its step calls end the task."
+            "description": "The workflow the task runs. Omitted or null = the default workflow of\nthe repository. It cannot change once the task is created."
           }
         },
         "additionalProperties": false
@@ -18096,6 +18107,7 @@
           "repo_id",
           "title",
           "description",
+          "issue_url",
           "status",
           "agents",
           "depends_on",
@@ -18176,6 +18188,14 @@
           },
           "id": {
             "type": "string"
+          },
+          "issue_url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The issue that the task came from. Null for a task that came from none,\nand for each subtask.",
+            "example": "https://github.com/acme/widgets/issues/12"
           },
           "landing": {
             "$ref": "#/components/schemas/Landing",

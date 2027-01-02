@@ -15,7 +15,6 @@ export type GoalDto = Schemas["GoalDto"]
 export type IssueDto = Schemas["IssueDto"]
 export type GoalUsage = Schemas["GoalUsageDto"]
 export type GoalStatus = Schemas["GoalStatus"]
-export type CreateGoalRequest = Schemas["CreateGoalRequest"]
 
 export type RepositoryDto = Schemas["RepositoryDto"]
 export type CreateRepositoryRequest = Schemas["CreateRepositoryRequest"]

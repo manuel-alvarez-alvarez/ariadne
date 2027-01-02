@@ -499,19 +499,17 @@ pub(crate) fn dashboard_names() -> Vec<CompletionCandidate> {
         .collect()
 }
 
-/// Registered repository ids (repo subcommands, `goal create --repo`).
+/// Registered repository ids (repo subcommands).
 pub(crate) fn repo_ids() -> Vec<CompletionCandidate> {
     fetch("/v1/repositories").iter().map(repository).collect()
 }
 
-/// Repository of the goal named in `task create <goal> --repo`.
-///
-/// The goal id comes off the
-/// command line, where the goal was named as a positional.
-pub(crate) fn goal_repository() -> Vec<CompletionCandidate> {
+/// The registered repositories, for `task create --repo`. Where the line names
+/// a goal, the repository of that goal alone.
+pub(crate) fn task_repository() -> Vec<CompletionCandidate> {
     let words: Vec<String> = std::env::args().collect();
     let Some(goal) = goal_on_the_line(&words) else {
-        return Vec::new();
+        return repo_ids();
     };
     fetch_value(&format!("/v1/goals/{goal}"))
         .as_ref()

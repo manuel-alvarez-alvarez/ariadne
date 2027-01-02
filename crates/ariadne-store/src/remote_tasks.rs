@@ -29,11 +29,15 @@ pub struct NewStandaloneTask {
     /// Blank to take a title from the description.
     pub title: String,
     pub description: String,
-    /// The workflow it runs. None = one agent works all of it.
+    /// The workflow it runs. None = the task that an earlier release made with
+    /// no workflow, whose one agent works all of it. No route makes one
+    /// (workflows, "Task with no workflow").
     pub workflow: Option<String>,
     pub agents: Vec<NewTaskAgent>,
     /// The base branch the create names. None = the one of the repository.
     pub base_branch: Option<String>,
+    /// The issue that the task came from.
+    pub issue_url: Option<String>,
 }
 
 pub struct NewRemoteTask {
@@ -45,6 +49,7 @@ pub struct NewRemoteTask {
     pub title_source: Option<String>,
     pub title_session_id: Option<String>,
     pub description: String,
+    pub issue_url: Option<String>,
     pub source_daemon_id: String,
     pub source_goal_id: String,
     pub source_title: String,
@@ -162,6 +167,7 @@ impl Store {
             workflow,
             mut agents,
             base_branch,
+            issue_url,
         } = new;
         let workflow = workflow.as_deref();
         let landing = self.get_repository(&repo_id).await?.landing();
@@ -170,9 +176,9 @@ impl Store {
         let steps = Self::standalone_steps_in_tx(&mut tx, workflow, landing, &mut agents).await?;
         let id = new_id();
         let ts = now();
-        sqlx::query("INSERT INTO tasks (id, goal_id, repo_id, title, description, status, branch, created_at, updated_at, title_source, base_branch, landing) VALUES (?, NULL, ?, ?, ?, 'ready', ?, ?, ?, ?, ?, ?)")
+        sqlx::query("INSERT INTO tasks (id, goal_id, repo_id, title, description, status, branch, created_at, updated_at, title_source, base_branch, landing, issue_url) VALUES (?, NULL, ?, ?, ?, 'ready', ?, ?, ?, ?, ?, ?, ?)")
             .bind(&id).bind(&repo_id).bind(title).bind(&description)
-            .bind(crate::tasks::branch_name(title, &id)).bind(&ts).bind(&ts).bind(title_source).bind(&base_branch).bind(landing.as_str()).execute(&mut *tx).await?;
+            .bind(crate::tasks::branch_name(title, &id)).bind(&ts).bind(&ts).bind(title_source).bind(&base_branch).bind(landing.as_str()).bind(&issue_url).execute(&mut *tx).await?;
         if unplaced {
             Self::mark_unplaced_in_tx(&mut tx, &id).await?;
         }
@@ -480,9 +486,9 @@ impl Store {
             .bind(&new.id).bind(&new.source_daemon_id).bind(&new.source_goal_id).bind(&new.source_title)
             .bind(&new.source_description).bind(&new.workflow).bind(&new.request).bind(&move_id)
             .execute(&mut *tx).await?;
-        sqlx::query("INSERT INTO tasks (id, goal_id, repo_id, title, description, branch, created_at, updated_at, title_source, title_session_id, base_branch, landing) VALUES (?, NULLIF(?, ''), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+        sqlx::query("INSERT INTO tasks (id, goal_id, repo_id, title, description, branch, created_at, updated_at, title_source, title_session_id, base_branch, landing, issue_url) VALUES (?, NULLIF(?, ''), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
             .bind(&new.id).bind(&new.source_goal_id).bind(&new.repo_id).bind(&new.title).bind(&new.description)
-            .bind(&branch).bind(&ts).bind(&ts).bind(&new.title_source).bind(&new.title_session_id).bind(&new.base_branch).bind(new.landing.as_str()).execute(&mut *tx).await?;
+            .bind(&branch).bind(&ts).bind(&ts).bind(&new.title_source).bind(&new.title_session_id).bind(&new.base_branch).bind(new.landing.as_str()).bind(&new.issue_url).execute(&mut *tx).await?;
         if new.source_goal_id.is_empty() && !new.workflow.is_empty() {
             sqlx::query("INSERT INTO task_workflows (task_id, workflow) VALUES (?, ?)")
                 .bind(&new.id)
@@ -527,8 +533,8 @@ impl Store {
         sqlx::query("UPDATE remote_task_contexts SET source_goal_id=?, source_title=?, source_description=?, workflow=?, request=?, revision=revision+1, authorized_revision=NULL, move_id=? WHERE task_id=?")
             .bind(&new.source_goal_id).bind(&new.source_title).bind(&new.source_description)
             .bind(&new.workflow).bind(&new.request).bind(&moved.id).bind(&new.id).execute(&mut *tx).await?;
-        sqlx::query("UPDATE tasks SET title=?, description=?, branch=?, status='pending', step=NULL, wait=NULL, stalled=0, merge_commit=NULL, pr_url=NULL, updated_at=?, title_source=?, title_session_id=?, base_branch=?, landing=? WHERE id=?")
-            .bind(&new.title).bind(&new.description).bind(&moved.branch).bind(&ts).bind(&new.title_source).bind(&new.title_session_id).bind(&new.base_branch).bind(new.landing.as_str()).bind(&new.id)
+        sqlx::query("UPDATE tasks SET title=?, description=?, branch=?, status='pending', step=NULL, wait=NULL, stalled=0, merge_commit=NULL, pr_url=NULL, updated_at=?, title_source=?, title_session_id=?, base_branch=?, landing=?, issue_url=? WHERE id=?")
+            .bind(&new.title).bind(&new.description).bind(&moved.branch).bind(&ts).bind(&new.title_source).bind(&new.title_session_id).bind(&new.base_branch).bind(new.landing.as_str()).bind(&new.issue_url).bind(&new.id)
             .execute(&mut *tx).await?;
         for table in [
             "remote_task_steps",

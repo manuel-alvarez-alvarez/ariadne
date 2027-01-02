@@ -51,6 +51,11 @@ pub struct TaskDto {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title_session_id: Option<String>,
     pub description: String,
+    /// The issue that the task came from. Null for a task that came from none,
+    /// and for each subtask.
+    #[serde(default)]
+    #[schema(required = true, example = "https://github.com/acme/widgets/issues/12")]
+    pub issue_url: Option<String>,
     pub status: TaskStatus,
     /// The agents staffed on the task, one per column of its goal's
     /// workflow, in the order the orchestrator listed them. What each one can
@@ -796,6 +801,9 @@ pub struct CreateRemoteTaskRequest {
     pub title_session_id: Option<String>,
     #[serde(default)]
     pub description: String,
+    /// The issue that the task came from. Needs `task-tree-v1`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub issue_url: Option<String>,
     /// Null for a task that has no goal.
     pub source_goal: Option<SourceGoalReference>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -981,7 +989,7 @@ pub struct CreateStandaloneTaskRequest {
     /// The task that this one is a subtask of. The parent is `in_progress`
     /// on a fan-out step; the subtask runs the subflow of that step, lands
     /// by `merge` on the branch of the parent, and takes no `workflow`,
-    /// `repo_id`, `base_branch` or `host` of its own. Its title is required.
+    /// `repo_id`, `base_branch`, `issue_url` or `host` of its own. Its title is required.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent_id: Option<String>,
     /// The fan-out step of the parent that the subtask belongs to. Omitted
@@ -992,10 +1000,17 @@ pub struct CreateStandaloneTaskRequest {
     /// one starts. Only a subtask takes dependencies here.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub depends_on: Vec<String>,
-    /// The workflow the task runs. Omitted or null = no workflow: `agents`
-    /// holds exactly one agent with no `step`, and its step calls end the task.
+    /// The workflow the task runs. Omitted or null = the default workflow of
+    /// the repository. It cannot change once the task is created.
     #[serde(default)]
     pub workflow: Option<String>,
+    /// The issue that the task comes from. Its first agent is told to close it
+    /// with the landing. A subtask takes none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(example = "https://github.com/acme/widgets/issues/12")]
+    pub issue_url: Option<String>,
+    /// One agent for each step and each member of the workflow that takes one.
+    /// A step with a `session` takes none, and so do the steps of a subflow.
     pub agents: Vec<AgentAssignment>,
     /// The host to run the task on: `local` for this daemon, else a `ready`
     /// host of `GET /v1/hosts`. Omitted = the daemon places the task on the

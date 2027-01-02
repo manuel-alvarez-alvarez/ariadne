@@ -259,9 +259,8 @@ function TaskFormDialog({
               <RepositoryCombobox
                 id="task-repo"
                 repositories={repository ? [repository] : []}
-                value={repository ? [repository.id] : []}
+                value={repository?.id ?? null}
                 onChange={() => {}}
-                single
                 disabled
               />
             )}

@@ -22,7 +22,7 @@ use crate::common::{
 use crate::ended_tasks::{branch_exists, ended_task, idle_daemon};
 use crate::far_tasks::{self, Pair, forge_repository, pair, pair_on};
 
-/// The body of a goal create in `repo`, with `base` where it is no `Null`.
+/// The values of a goal in `repo`, with `base` where it is no `Null`.
 fn goal_body(repo: &Repository, base: Value) -> Value {
     let mut body = json!({"title": "Ship it", "repository_id": repo.id,
                           "model": test_pin().model, "workflow": "develop-review-land"});
@@ -32,27 +32,26 @@ fn goal_body(repo: &Repository, base: Value) -> Value {
     body
 }
 
-/// The body of a create of a task with no goal and no workflow.
+/// The body of a create of a task on the default workflow.
 fn task_body(repo: &Repository, base: Value) -> Value {
     let mut body = json!({"title": "Alone", "repo_id": repo.id, "host": "local",
-                          "agents": [{"model": test_pin().model}]});
+                          "agents": crate::common::staffed(&test_pin().model)});
     if !base.is_null() {
         body["base_branch"] = base;
     }
     body
 }
 
-/// Both creates that take a base.
+/// A create that names its workflow, and one that takes the default.
 fn creates(repo: &Repository, base: &str) -> [Request<Body>; 2] {
-    [
-        post_json("/v1/goals", goal_body(repo, json!(base))),
-        post_json("/v1/tasks", task_body(repo, json!(base))),
-    ]
+    let mut named = task_body(repo, json!(base));
+    named["workflow"] = json!("develop-review-land");
+    [named, task_body(repo, json!(base))].map(|body| post_json("/v1/tasks", body))
 }
 
+/// A goal of an earlier release in `repo`.
 async fn create_goal(h: &Harness, repo: &Repository, base: Value) -> Value {
-    let create = post_json("/v1/goals", goal_body(repo, base));
-    h.json(create, StatusCode::CREATED).await
+    h.create_goal(goal_body(repo, base)).await
 }
 
 async fn create_task(h: &Harness, repo: &Repository, base: Value) -> Value {
@@ -143,9 +142,7 @@ async fn a_null_base_is_no_named_base() {
     let (h, repo, _) = toy().await;
     let mut body = goal_body(&repo, Value::Null);
     body["base_branch"] = Value::Null;
-    let goal: Value = h
-        .json(post_json("/v1/goals", body), StatusCode::CREATED)
-        .await;
+    let goal: Value = h.create_goal(body).await;
     let mut body = task_body(&repo, Value::Null);
     body["base_branch"] = Value::Null;
     let task: Value = h
@@ -211,7 +208,7 @@ async fn a_named_base_on_an_older_host_is_refused() {
     let repo = forge_repository(&p.local, "source", "owner/solo").await;
     forge_repository(&p.far, "worker", "owner/solo").await;
     let mut body = json!({"title": "Alone", "repo_id": repo.id, "host": "far",
-                          "agents": [{"model": p.model}], "base_branch": "next"});
+                          "agents": crate::common::staffed(&p.model), "base_branch": "next"});
     let refused = p
         .local
         .error(post_json("/v1/tasks", body.clone()), StatusCode::CONFLICT)
@@ -242,10 +239,7 @@ async fn on_next(p: &Pair, shared: bool) -> (RepositoryDto, GoalDto) {
     forge_repository(&p.far, "worker", "owner/solo").await;
     let create = json!({"title": "Ship it", "repository_id": repo.id,
                         "model": test_pin().model, "base_branch": "next"});
-    let goal: GoalDto = p
-        .local
-        .json(post_json("/v1/goals", create), StatusCode::CREATED)
-        .await;
+    let goal: GoalDto = p.local.create_goal(create).await;
     p.local.takes_tasks(&goal.id).await;
     (repo, goal)
 }
@@ -260,7 +254,7 @@ fn creates_on_next(
 ) -> [Request<Body>; 2] {
     let mut of_goal = far_tasks::task_body(goal, "Of a goal", &p.model, json!({}));
     let mut alone = json!({"title": "Alone", "repo_id": repo.id, "base_branch": "next",
-                           "agents": [{"model": p.model}]});
+                           "agents": crate::common::staffed(&p.model)});
     if let Some(host) = host {
         of_goal["host"] = json!(host);
         alone["host"] = json!(host);
@@ -377,10 +371,7 @@ async fn an_edit_of_a_named_base_task_to_a_model_of_another_host_is_refused() {
             .as_array()
             .unwrap()
             .iter()
-            .map(|agent| match task["goal_id"].is_null() {
-                true => json!({"model": p.model}),
-                false => json!({"step": agent["step"], "model": p.model}),
-            })
+            .map(|agent| json!({"step": agent["step"], "model": p.model}))
             .collect();
         refused_for_far(&p.local, patch_json(&uri, json!({"agents": agents}))).await;
     }
@@ -583,7 +574,7 @@ async fn a_task_starts_from_the_named_base() {
         .get_task(alone["id"].as_str().unwrap())
         .await
         .unwrap();
-    let plain = h.step_session(&alone, "").await;
+    let plain = h.step_session(&alone, "develop").await;
 
     let next = sh(&path, "git rev-parse next");
     for session in [&develop, &plain] {
@@ -657,9 +648,7 @@ async fn gated(h: &Harness, repo: &Repository, gate: &str, base: Value) -> (Task
         .unwrap();
     let mut body = goal_body(repo, base);
     body["workflow"] = json!("gated");
-    let goal: Value = h
-        .json(post_json("/v1/goals", body), StatusCode::CREATED)
-        .await;
+    let goal: Value = h.create_goal(body).await;
     let task = task_of(h, &goal, "Gated").await;
     activate(h, &goal).await;
     let session = h.start_agent(&task, "build").await;

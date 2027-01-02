@@ -44,17 +44,11 @@ async fn a_goal_takes_the_repository_default_and_snapshots_its_workflow() {
         )
         .await;
     let goal: Value = h
-        .json(
-            post_json(
-                "/v1/goals",
-                json!({
-                    "title": "Build a change", "description": "Run its workflow.",
-                    "repository_id": repo.id, "model": "stub:test-model",
-                    "workflow": "by-request"
-                }),
-            ),
-            StatusCode::CREATED,
-        )
+        .create_goal(json!({
+            "title": "Build a change", "description": "Run its workflow.",
+            "repository_id": repo.id, "model": "stub:test-model",
+            "workflow": "by-request"
+        }))
         .await;
     assert_eq!(goal["workflow"], "by-request");
     assert_eq!(
@@ -1975,14 +1969,8 @@ async fn a_column_with_a_session_takes_no_agent_and_its_skills_join_the_named_co
     let path = h.git_repo("shared-staffing");
     let repo = h.repository(&path).await;
     let goal: Value = h
-        .json(
-            post_json(
-                "/v1/goals",
-                json!({"title": "Ship it", "repository_id": repo.id,
-                       "model": "stub:test-model", "workflow": "shared"}),
-            ),
-            StatusCode::CREATED,
-        )
+        .create_goal(json!({"title": "Ship it", "repository_id": repo.id,
+                       "model": "stub:test-model", "workflow": "shared"}))
         .await;
     let goal_id = goal["id"].as_str().unwrap();
     h.activate(&h.store.get_goal(goal_id).await.unwrap()).await;

@@ -17,7 +17,7 @@ import { frames } from "@/test/browser-frames"
 import { daemonFetch } from "@/test/browser-setup"
 import { aModel, anEffort, aRepository, aStep, aWorkflow } from "@/test/fixtures"
 import tauri from "../../../src-tauri/tauri.conf.json"
-import type { NewKind, SavedChoices } from "./choices"
+import type { SavedChoices } from "./choices"
 import { NewDialogProvider } from "./new-dialog-provider"
 import { useOpenNew } from "./open-new-context"
 
@@ -62,38 +62,39 @@ const step = (id: string, title: string) =>
   })
 const WORKFLOW = aWorkflow({
   name: "develop-review-babysit-pr",
+  description:
+    "Build the task, review the change, then keep its pull request answered, checked and current until it merges.",
   steps: [step("develop", "Develop"), step("review", "Review"), step("babysit", "Babysit")],
 })
 const REPOSITORIES = ["ariadne", "a-website-with-a-long-folder-name"].map((name) =>
-  aRepository({ id: name, path: `/Users/me/dev/workspace/${name}`, default_workflow: undefined }),
+  aRepository({
+    id: name,
+    path: `/Users/me/dev/workspace/${name}`,
+    default_workflow: WORKFLOW.name,
+  }),
 )
 
 const pin = { host: HOST, model: MODEL.id, effort: "medium" }
 const CHOICES: SavedChoices = {
   host: HOST,
-  repositories: REPOSITORIES.map(({ id }) => ({ host: HOST, id })),
-  workflow: WORKFLOW.name,
+  repository: "a-website-with-a-long-folder-name",
   agents: Object.fromEntries(
-    ["-/", ...["develop", "review", "babysit"].map((id) => `${WORKFLOW.name}/${id}`)].map((key) => [
-      key,
-      { pin, skills: null },
-    ]),
+    ["develop", "review", "babysit"].map((id) => [`${WORKFLOW.name}/${id}`, { pin, skills: null }]),
   ),
 }
 
-function Opener({ kind }: { kind: NewKind }) {
+function Opener() {
   const openNew = useOpenNew()
   return (
-    <button type="button" onClick={() => openNew({ kind })}>
+    <button type="button" onClick={() => openNew({})}>
       Open New
     </button>
   )
 }
 
-async function open(kind: NewKind) {
+async function open() {
   await page.viewport(WINDOW?.minWidth ?? 0, WINDOW?.minHeight ?? 0)
-  const local = { ...CHOICES, repositories: REPOSITORIES.map(({ id }) => ({ host: "local", id })) }
-  useSettingsStore.setState({ newChoices: { session: local, task: local, goal: CHOICES } })
+  useSettingsStore.setState({ newChoices: CHOICES })
   render(
     <QueryClientProvider
       client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
@@ -101,14 +102,14 @@ async function open(kind: NewKind) {
       <TooltipProvider>
         <MemoryRouter>
           <NewDialogProvider>
-            <Opener kind={kind} />
+            <Opener />
           </NewDialogProvider>
         </MemoryRouter>
       </TooltipProvider>
     </QueryClientProvider>,
   )
   fireEvent.click(screen.getByRole("button", { name: "Open New" }))
-  const dialog = await screen.findByRole("dialog", { name: `New ${kind}` })
+  const dialog = await screen.findByRole("dialog", { name: "New task" })
   // Every setting has its value, and the dialog its last size.
   await waitFor(() => expect(dialog.querySelector('[data-slot="skeleton"]')).toBeNull())
   await expect.poll(() => dialog.getAnimations().length).toBe(0)
@@ -134,12 +135,9 @@ beforeEach(() => {
   })
 })
 
-it.each([
-  ["session", 3],
-  ["task", 3],
-  ["goal", 4],
-] as const)("shows every setting of a %s whole at the narrowest window", async (kind, count) => {
-  const dialog = await open(kind)
+it("shows each setting and the last agent row at 900 by 600", async () => {
+  expect([WINDOW?.minWidth, WINDOW?.minHeight]).toEqual([900, 600])
+  const dialog = await open()
   const box = dialog.getBoundingClientRect()
   expect(box.left).toBeGreaterThanOrEqual(0)
   expect(box.right).toBeLessThanOrEqual(window.innerWidth)
@@ -151,7 +149,7 @@ it.each([
   const view = body.getBoundingClientRect()
   expect(body.scrollWidth).toBeLessThanOrEqual(body.clientWidth)
   const settings = [...row.children].map((one) => one.getBoundingClientRect())
-  expect(settings).toHaveLength(count)
+  expect(settings).toHaveLength(3)
   // Side by side, each inside the part of the form on screen.
   expect(new Set(settings.map((one) => Math.round(one.top))).size).toBe(1)
   for (const [index, setting] of settings.entries()) {
@@ -162,11 +160,9 @@ it.each([
     expect(setting.bottom).toBeLessThanOrEqual(view.bottom + 1)
   }
   // A workflow name too long for its setting says so with an ellipsis.
-  const workflow = row.querySelector("#new-workflow [data-slot=select-value]")
-  if (workflow) {
-    expect(getComputedStyle(workflow).textOverflow).toBe("ellipsis")
-    expect(getComputedStyle(workflow).display).toBe("block")
-  }
+  const workflow = row.querySelector("#new-workflow [data-slot=select-value]") as HTMLElement
+  expect(getComputedStyle(workflow).textOverflow).toBe("ellipsis")
+  expect(getComputedStyle(workflow).display).toBe("block")
   // No control is wider than its setting.
   for (const control of row.querySelectorAll("button, [data-slot=badge]")) {
     const setting = control.closest('[data-slot="field"]')?.getBoundingClientRect()
@@ -174,18 +170,19 @@ it.each([
     expect(drawn.left, control.textContent ?? "").toBeGreaterThanOrEqual((setting?.left ?? 0) - 1)
     expect(drawn.right, control.textContent ?? "").toBeLessThanOrEqual((setting?.right ?? 0) + 1)
   }
-})
 
-it("shows the effort of a long model whole, and reaches the last agent row by scrolling", async () => {
-  const dialog = await open("task")
-  const body = dialog.querySelector('[data-slot="field-group"]') as HTMLElement
+  // The last agent row comes into view by scrolling, with its copy action.
   const last = screen.getByRole("button", { name: "Babysit runs on" })
   last.scrollIntoView({ block: "nearest" })
   await frames()
-  const view = body.getBoundingClientRect()
-  const drawn = last.getBoundingClientRect()
-  expect(drawn.bottom).toBeLessThanOrEqual(view.bottom + 1)
-  expect(drawn.right).toBeLessThanOrEqual(view.right + 1)
+  const copy = screen.getByRole("button", { name: "Use for all steps: the model of Babysit" })
+  for (const control of [last, copy]) {
+    const drawn = control.getBoundingClientRect()
+    expect(drawn.width).toBeGreaterThan(0)
+    expect(drawn.bottom).toBeLessThanOrEqual(view.bottom + 1)
+    expect(drawn.right).toBeLessThanOrEqual(view.right + 1)
+  }
+  expect(last.getBoundingClientRect().right).toBeLessThanOrEqual(copy.getBoundingClientRect().left)
 
   const effort = [...last.querySelectorAll("span")].find((one) => one.textContent === "medium")
   const chevron = last.querySelector(":scope > svg") as SVGElement
@@ -194,12 +191,30 @@ it("shows the effort of a long model whole, and reaches the last agent row by sc
   )
 })
 
-it("opens with the keyboard in the description, and changes kind with its chord", async () => {
-  await open("goal")
+it("opens with the keyboard in the description", async () => {
+  await open()
   await expect.element(page.getByRole("textbox", { name: "Description" })).toHaveFocus()
-  await userEvent.keyboard("{Control>}1{/Control}")
-  await expect.element(page.getByRole("dialog", { name: "New session" })).toBeVisible()
-  await expect.element(page.getByRole("textbox", { name: "Description" })).toHaveFocus()
+})
+
+it("shows the description and the steps of a workflow whole in its list", async () => {
+  const dialog = await open()
+  await userEvent.click(within(dialog).getByRole("combobox", { name: "Workflow" }))
+  const option = await screen.findByRole("option", { name: new RegExp(WORKFLOW.name) })
+  await expect
+    .poll(() => option.closest('[data-slot="select-content"]')?.getAnimations().length)
+    .toBe(0)
+  await frames()
+  const row = option.getBoundingClientRect()
+  expect(row.left).toBeGreaterThanOrEqual(0)
+  expect(row.right).toBeLessThanOrEqual(window.innerWidth)
+  for (const text of [WORKFLOW.name, WORKFLOW.description ?? "", "Develop · Review · Babysit"]) {
+    const line = within(option).getByText(text)
+    expect(line.scrollWidth, `${text} is not cut`).toBeLessThanOrEqual(line.clientWidth + 1)
+    const drawn = line.getBoundingClientRect()
+    expect(drawn.width).toBeGreaterThan(0)
+    expect(drawn.right).toBeLessThanOrEqual(row.right + 1)
+    expect(drawn.bottom).toBeLessThanOrEqual(row.bottom + 1)
+  }
 })
 
 /** Every text of a host's row is drawn whole, inside the row and the window. */
@@ -217,19 +232,16 @@ function expectWhole(option: HTMLElement) {
   }
 }
 
-it.each(["session", "task", "goal"] as const)(
-  "shows the load and the hold of a host whole in the host list of a %s, at the narrowest window",
-  async (kind) => {
-    const dialog = await open(kind)
-    await userEvent.click(within(dialog).getByRole("combobox", { name: "Host" }))
-    const option = await screen.findByRole("option", { name: new RegExp(HOST) })
-    await expect
-      .poll(() => option.closest('[data-slot="select-content"]')?.getAnimations().length)
-      .toBe(0)
-    await frames()
-    expectWhole(option)
-  },
-)
+it("shows the load and the hold of a host whole in the host list", async () => {
+  const dialog = await open()
+  await userEvent.click(within(dialog).getByRole("combobox", { name: "Host" }))
+  const option = await screen.findByRole("option", { name: new RegExp(HOST) })
+  await expect
+    .poll(() => option.closest('[data-slot="select-content"]')?.getAnimations().length)
+    .toBe(0)
+  await frames()
+  expectWhole(option)
+})
 
 it("shows the load and the hold of a host whole in the host column of the model picker", async () => {
   await page.viewport(WINDOW?.minWidth ?? 0, WINDOW?.minHeight ?? 0)
@@ -254,21 +266,18 @@ it("shows the load and the hold of a host whole in the host column of the model 
   expect(column.scrollWidth).toBeLessThanOrEqual(column.clientWidth)
 })
 
-it.each(["goal", "task"] as const)(
-  "shows the base field whole in the smallest window: %s",
-  async (kind) => {
-    const dialog = await open(kind)
-    const field = within(dialog).getByRole("textbox", { name: "Base branch" })
-    const body = field.closest('[data-slot="field-group"]') as HTMLElement
-    const view = body.getBoundingClientRect()
-    const drawn = field.getBoundingClientRect()
-    expect(drawn.height).toBeGreaterThan(0)
-    expect(drawn.left).toBeGreaterThanOrEqual(view.left)
-    expect(drawn.right).toBeLessThanOrEqual(view.right + 1)
-    expect(drawn.top).toBeGreaterThanOrEqual(view.top)
-    expect(drawn.bottom).toBeLessThanOrEqual(view.bottom + 1)
-    // On a line of its own, under the settings row.
-    const row = dialog.querySelector('[data-slot="new-settings"]') as HTMLElement
-    expect(drawn.top).toBeGreaterThanOrEqual(row.getBoundingClientRect().bottom)
-  },
-)
+it("shows the base field whole in the smallest window", async () => {
+  const dialog = await open()
+  const field = within(dialog).getByRole("textbox", { name: "Base branch" })
+  const body = field.closest('[data-slot="field-group"]') as HTMLElement
+  const view = body.getBoundingClientRect()
+  const drawn = field.getBoundingClientRect()
+  expect(drawn.height).toBeGreaterThan(0)
+  expect(drawn.left).toBeGreaterThanOrEqual(view.left)
+  expect(drawn.right).toBeLessThanOrEqual(view.right + 1)
+  expect(drawn.top).toBeGreaterThanOrEqual(view.top)
+  expect(drawn.bottom).toBeLessThanOrEqual(view.bottom + 1)
+  // On a line of its own, under the settings row.
+  const row = dialog.querySelector('[data-slot="new-settings"]') as HTMLElement
+  expect(drawn.top).toBeGreaterThanOrEqual(row.getBoundingClientRect().bottom)
+})

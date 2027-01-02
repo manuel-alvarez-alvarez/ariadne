@@ -195,7 +195,7 @@ fn either<'a>(prefixes: Vec<&'a Row>, suffixes: Vec<&'a Row>) -> Vec<&'a Row> {
     out
 }
 
-/// A catalog over rows the caller has already fetched: `goal create --repo`
+/// A catalog over rows the caller has already fetched: `task create --repo`
 /// and `task create --repo` read the repository list for other reasons
 /// anyway, and it is what the tests match against.
 pub(crate) fn among(kind: Kind, rows: impl IntoIterator<Item = Row>) -> Catalog {
