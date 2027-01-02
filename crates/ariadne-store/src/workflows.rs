@@ -11,7 +11,9 @@
 //! name is free to delete. A repository default and an include of another
 //! workflow each keep a reference to the catalog name that blocks a deletion.
 
-use ariadne_core::workflow::{self, WorkflowCatalog, WorkflowEntry, WorkflowParseError};
+use ariadne_core::workflow::{
+    self, WorkflowCatalog, WorkflowEntry, WorkflowParseError, WorkflowStep,
+};
 
 use crate::defaults::{
     BUILTIN_WORKFLOWS, DEFAULT_WORKFLOW, default_workflow_document, is_pr_operation_workflow,
@@ -149,8 +151,9 @@ impl Store {
             Err(StoreError::NotFound { .. }) => return Ok(false),
             Err(error) => return Err(error),
         };
+        let catalog = catalog_of(&self.list_workflows().await?);
         Ok(workflow
-            .runnable_steps()
+            .task_steps(&catalog)
             .is_ok_and(|steps| steps.iter().any(GoalStep::fans_out)))
     }
 
@@ -268,7 +271,7 @@ impl Store {
         Ok(catalog.expand(&parsed).map(|_| parsed))
     }
 
-    async fn workflow_catalog_in_tx(
+    pub(crate) async fn workflow_catalog_in_tx(
         tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
     ) -> Result<WorkflowCatalog> {
         let workflows: Vec<Workflow> = sqlx::query_as("SELECT * FROM workflows")
@@ -371,17 +374,42 @@ fn refuse_broken_include(catalog: &WorkflowCatalog, name: &str) -> Result<()> {
 }
 
 impl Workflow {
-    /// The steps that a task on this workflow saves, each fan-out step with
-    /// its subflow. Refused where the document does not parse, and where it
-    /// has a part that no engine runs yet.
-    pub(crate) fn runnable_steps(&self) -> Result<Vec<GoalStep>> {
-        saved_list(&self.name, &self.readable()?.steps, true)
+    /// The steps that a task on this workflow saves, each include expanded
+    /// with the workflow that `catalog` holds now, each fan-out step with its
+    /// subflow and each parallel step with its members (workflows, "Expansion
+    /// of an include"). Refused where the document does not parse, and where
+    /// its expansion breaks a rule.
+    pub(crate) fn task_steps(&self, catalog: &WorkflowCatalog) -> Result<Vec<GoalStep>> {
+        let steps = catalog
+            .expand(&self.readable()?)
+            .map_err(|e| StoreError::Invalid(format!("workflow {} cannot run: {e}", self.name)))?;
+        Ok(saved_list(&steps.iter().collect::<Vec<_>>()))
     }
 
-    /// The columns that a goal on this workflow saves. A goal runs no subflow:
-    /// its orchestrator creates each of its tasks.
+    /// The columns that a goal on this workflow saves. A goal runs agent steps
+    /// alone: its orchestrator creates each of its tasks.
     pub(crate) fn goal_columns(&self) -> Result<Vec<GoalStep>> {
-        saved_list(&self.name, &self.readable()?.steps, false)
+        let refused = |part: String| {
+            StoreError::Invalid(format!(
+                "a goal on the workflow {} cannot run {part}; create a task on it",
+                self.name
+            ))
+        };
+        let parsed = self.readable()?;
+        let steps = parsed.steps.iter().map(|entry| match entry {
+            WorkflowEntry::Include(include) => {
+                Err(refused(format!("the include of {}", include.workflow)))
+            }
+            WorkflowEntry::Step(step) if !step.members.is_empty() => Err(refused(format!(
+                "the parallel list of the step {}",
+                step.id
+            ))),
+            WorkflowEntry::Step(step) if step.subflow.is_some() => {
+                Err(refused(format!("the subflow of the step {}", step.id)))
+            }
+            WorkflowEntry::Step(step) => Ok(step.as_ref()),
+        });
+        Ok(saved_list(&steps.collect::<Result<Vec<_>>>()?))
     }
 
     fn readable(&self) -> Result<workflow::Workflow> {
@@ -394,38 +422,25 @@ impl Workflow {
     }
 }
 
-/// The saved steps of the list `entries` of workflow `name`. `subflows` says
-/// whether the engine that takes them runs a subflow.
-fn saved_list(name: &str, entries: &[WorkflowEntry], subflows: bool) -> Result<Vec<GoalStep>> {
-    let refused = |part: String| {
-        StoreError::Invalid(format!(
-            "workflow {name} cannot run yet: this release does not run {part}"
-        ))
-    };
-    entries
+/// The saved form of a list of expanded `steps`.
+fn saved_list(steps: &[&WorkflowStep]) -> Vec<GoalStep> {
+    steps
         .iter()
         .enumerate()
-        .map(|(ordinal, entry)| {
-            let step = match entry {
-                WorkflowEntry::Include(include) => {
-                    return Err(refused(format!("the include of {}", include.workflow)));
-                }
-                WorkflowEntry::Step(step) => step,
-            };
-            if !step.members.is_empty() {
-                return Err(refused(format!(
-                    "the parallel list of the step {}",
-                    step.id
-                )));
-            }
+        .map(|(ordinal, step)| {
             let mut saved = GoalStep::of(ordinal, step);
-            if let Some(subflow) = &step.subflow {
-                if !subflows {
-                    return Err(refused(format!("the subflow of the step {}", step.id)));
-                }
-                saved.subflow = Some(saved_list(name, subflow, subflows)?);
-            }
-            Ok(saved)
+            saved.subflow = step.subflow.as_ref().map(|subflow| {
+                // An expanded list holds no include.
+                let steps: Vec<&WorkflowStep> = subflow
+                    .iter()
+                    .filter_map(|entry| match entry {
+                        WorkflowEntry::Step(step) => Some(step.as_ref()),
+                        WorkflowEntry::Include(_) => None,
+                    })
+                    .collect();
+                saved_list(&steps)
+            });
+            saved
         })
         .collect()
 }

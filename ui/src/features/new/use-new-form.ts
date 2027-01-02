@@ -16,7 +16,8 @@ import { resolvePicks } from "@/features/repositories/pairing"
 import { repositoriesQueryOptions } from "@/features/repositories/queries"
 import { skillsQueryOptions } from "@/features/skills/queries"
 import { NO_WORKFLOW } from "@/features/tasks/standalone-task-values"
-import { stepsOf } from "@/features/workflows/entries"
+import { stepTitle } from "@/features/tasks/steps"
+import { expandedSteps } from "@/features/workflows/entries"
 import { workflowsQueryOptions } from "@/features/workflows/queries"
 import { useSettingsStore } from "@/stores/settings"
 
@@ -143,7 +144,7 @@ export function useNewForm({
   const skills = useQuery({ ...skillsQueryOptions(), enabled: open && kind === "task" })
   const catalogRow =
     kind === "task" ? taskWorkflows.data?.find((one) => one.name === taskWorkflow) : undefined
-  const steps = catalogRow ? stepsOf(catalogRow.steps) : null
+  const steps = catalogRow ? expandedSteps(catalogRow, taskWorkflows.data ?? []) : null
   const agentsLoading =
     host === null ||
     (hostDown === null && models.isPending) ||
@@ -172,9 +173,7 @@ export function useNewForm({
     problems.push(`There is no workflow ${workflow}. Pick another.`)
   const unstaffed = (agents ?? []).filter((row) => row.model === "")
   if (unstaffed.length > 0) {
-    const titles = unstaffed.flatMap(
-      (row) => steps?.find((step) => step.id === row.step)?.title ?? [],
-    )
+    const titles = steps ? unstaffed.map((row) => stepTitle(steps, row.step)) : []
     problems.push(titles.length > 0 ? `Choose a model for ${list(titles)}.` : "Choose a model.")
   }
 

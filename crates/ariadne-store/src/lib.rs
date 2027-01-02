@@ -28,6 +28,7 @@ mod goal_parts;
 mod goals;
 mod hosts;
 mod installed_agents;
+mod members;
 mod merge_conflicts;
 mod model_prices;
 mod models;
@@ -75,6 +76,7 @@ pub use forge::{ForgeWrite, SetForgeIntegration};
 pub use goal_parts::GoalParts;
 pub use goals::NewGoal;
 pub use hosts::StoredHost;
+pub use members::{TaskMember, member_entry};
 pub use merge_conflicts::MergeConflict;
 pub use permissions::NewLearnedPermission;
 pub use plan_documents::{NewPlanRevision, NewPlanTask, PlanApproval, PlanNotice, PlanTaskWork};
@@ -98,7 +100,7 @@ pub use task_moves::{MoveHere, MoveSnapshot, RevokedTaskCopy, TaskMove};
 pub use task_parts::{TaskListParts, TaskParts};
 pub use tasks::branch_name;
 pub use tasks::{
-    NewTask, TaskFilter, TaskUpdate, agent_column, staffable_column, staffed_skills,
+    NewTask, TaskFilter, TaskUpdate, agent_column, agent_parts, staffable_column, staffed_skills,
     unstaffed_columns, works_fan_out,
 };
 pub use titles::creation_title;

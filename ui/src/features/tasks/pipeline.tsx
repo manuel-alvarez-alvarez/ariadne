@@ -12,6 +12,10 @@
  * has the count of its subtasks beside its mark, `<done>/<all>`, once it has
  * one (desktop-app, "Mark of a fan-out step").
  *
+ * A parallel step is one mark as wide as the others, which stacks one small
+ * mark for each member with its own state (desktop-app, "Mark of a parallel
+ * step").
+ *
  * Each mark's tooltip says what the step is and who works it, which only the
  * whole task has (`useLookedAtTask`). The marks sit inside the row's link, so
  * none is a tab stop: the row's hidden hints say the same.
@@ -24,20 +28,31 @@ import type { Host, TaskRowDto } from "@/api"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { cn } from "@/lib/format"
 import { APPROVAL_META, needsApproval, waitsForYou } from "./approval"
-import { AgentLines, type LookedAtTask } from "./step-track"
-import { describedSteps, soloAgent, type TrackStep } from "./steps"
-import { type StepState, stepState } from "./workflow-steps"
+import { AgentLines, type LookedAtTask, WorkerLines } from "./step-track"
+import {
+  describedSteps,
+  type MemberState,
+  memberState,
+  type StepState,
+  soloAgent,
+  stepState,
+  type TrackStep,
+} from "./steps"
 
 const NOT_A_STOP = -1
 
 const OPERATION_NAMES = { review: "Review", babysit: "Babysit" } as const
 
-const MARK: Record<StepState, string> = {
+const MARK: Record<MemberState, string> = {
   // A ring inside the mark, not a border, which would keep a small mark at 2 px.
   done: "bg-status-done text-background",
   current: "bg-status-active",
   ahead: "bg-background inset-ring inset-ring-muted-foreground/50",
+  failed: "bg-status-danger",
 }
+
+/** The most small marks in one stack; a step with more members has more stacks. */
+const STACK = 4
 
 /** One mark at its full size, in rem. */
 const MARK_REM = 0.75
@@ -159,6 +174,45 @@ function GateSign() {
   )
 }
 
+/** The small marks of a parallel step, one for each member, inside its one mark. */
+function MemberMarks({
+  task,
+  members,
+  state,
+  mark,
+}: {
+  task: TaskRowDto
+  members: NonNullable<TrackStep["members"]>
+  /** The state of the step itself. */
+  state: StepState
+  /** The part of a unit of the grid that one mark takes. */
+  mark: number
+}) {
+  const rows = Math.min(members.length, STACK)
+  return (
+    <span
+      aria-hidden
+      className="grid size-full grid-flow-col"
+      style={{
+        gridTemplateRows: `repeat(${rows}, minmax(0, 1fr))`,
+        gridAutoColumns: "minmax(0, 1fr)",
+        gap: `calc(var(--unit) * ${mark * 0.1})`,
+      }}
+    >
+      {members.map((member) => {
+        const own = memberState(task, member.id, state)
+        return (
+          <span
+            key={member.id}
+            data-member-state={own}
+            className={cn("min-h-0 min-w-0 rounded-full", MARK[own])}
+          />
+        )
+      })}
+    </span>
+  )
+}
+
 /** The count of the subtasks of a fan-out step: those that ended of all of them. */
 function StepCount({ step, count }: { step: string; count: SubtaskCount }) {
   return (
@@ -271,12 +325,21 @@ export function Pipeline({
                           "flex aspect-square min-h-0 items-center justify-center rounded-full",
                           beside[index] ? "shrink-0" : "w-full",
                           "relative",
-                          state === "current" && waiting ? "bg-status-warn" : MARK[state],
+                          // The small marks of a parallel step have the colours.
+                          step.members
+                            ? undefined
+                            : state === "current" && waiting
+                              ? "bg-status-warn"
+                              : MARK[state],
                         )}
                       />
                     }
                   >
-                    {state === "done" ? <CheckIcon className="size-2/3" strokeWidth={4} /> : null}
+                    {step.members ? (
+                      <MemberMarks task={task} members={step.members} state={state} mark={mark} />
+                    ) : state === "done" ? (
+                      <CheckIcon className="size-2/3" strokeWidth={4} />
+                    ) : null}
                     {needsApproval(step) ? <GateSign /> : null}
                   </TooltipTrigger>
                   <TooltipContent className="max-w-64 flex-col items-start gap-0.5">
@@ -288,7 +351,14 @@ export function Pipeline({
                         Subtasks: {count.done} of {count.all} done, {count.failed} failed
                       </span>
                     ) : null}
-                    <AgentLines looked={looked} host={host} step={step} steps={steps} />
+                    <WorkerLines
+                      task={task}
+                      state={state}
+                      looked={looked}
+                      host={host}
+                      step={step}
+                      steps={steps}
+                    />
                   </TooltipContent>
                 </Tooltip>
                 {count && inline ? <StepCount step={step.id} count={count} /> : null}

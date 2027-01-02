@@ -916,3 +916,60 @@ async fn the_orchestrator_briefing_names_the_subflow() {
     })
     .await;
 }
+
+/// The agent of a member is briefed on its own part: its title, its
+/// description and its skills, and not those of the parallel step or of
+/// another member (workflows, "Entry into a parallel step").
+#[tokio::test]
+async fn a_member_briefing_names_its_own_part() {
+    let h = harness().scheduler().await;
+    let (task, _, [code, security]) = crate::parallel_steps::checked(&h).await;
+    for (session, own, other) in [
+        (
+            &code,
+            [
+                "Review code",
+                "(review-code)",
+                "Read each changed line.",
+                "code-review",
+            ],
+            ["Look for holes.", "architecture-review"],
+        ),
+        (
+            &security,
+            [
+                "Review security",
+                "(review-security)",
+                "Look for holes.",
+                "architecture-review",
+            ],
+            ["Read each changed line.", "code-review"],
+        ),
+    ] {
+        let told = h.prompted(session);
+        for part in own {
+            assert!(told.contains(part), "{part} is not in: {told}");
+        }
+        for part in other.into_iter().chain(["Judge the change."]) {
+            assert!(!told.contains(part), "{part} is in: {told}");
+        }
+    }
+
+    // A quiet member is nudged on its own part.
+    eventually(TIMEOUT, "the member to finish its turn", || async {
+        h.session_status(&code).await == ariadne_core::SessionStatus::Idle
+    })
+    .await;
+    h.backdate(
+        &["last_activity_at", "launched_at"],
+        &code,
+        QUIET_NUDGE_SECS + 5,
+    )
+    .await;
+    h.notify(&task.id);
+    eventually(TIMEOUT, "the nudge of the member", || async {
+        h.prompted(&code)
+            .contains("continue \"Add host notes\" at Review code.")
+    })
+    .await;
+}

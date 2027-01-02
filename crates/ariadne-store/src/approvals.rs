@@ -16,9 +16,14 @@ pub struct PassedCompletion {
 }
 
 /// The step that a failure of step `at` goes to (workflows, "Failure target
-/// of a step"). None where the step has no agent step above it.
+/// of a step"): the nearest step above it that is no parallel step. None where
+/// the step has no agent step above it.
 pub fn failure_target(steps: &[GoalStep], at: usize) -> Option<&GoalStep> {
-    at.checked_sub(1).and_then(|above| steps.get(above))
+    steps
+        .get(..at)?
+        .iter()
+        .rev()
+        .find(|step| !step.is_parallel())
 }
 
 impl Store {

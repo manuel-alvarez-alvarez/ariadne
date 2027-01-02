@@ -130,32 +130,47 @@ fn slug(title: &str) -> String {
     slug
 }
 
-/// The columns of `steps` that no agent of `agents` works, in column order:
-/// what a plan cannot start with, and what a retry cannot start without.
-/// A column that names another in `session:` runs in that column's session
-/// and takes no agent of its own (workflows).
+/// Each part of `steps` that one agent works, in column order: each agent step,
+/// and each member of a parallel step in the place of that step (workflows,
+/// "One agent for each column").
+pub fn agent_parts(steps: &[GoalStep]) -> impl Iterator<Item = &GoalStep> {
+    steps.iter().flat_map(|step| match step.is_parallel() {
+        true => step.members.iter().collect(),
+        false => vec![step],
+    })
+}
+
+/// The columns and the members of `steps` that no agent of `agents` works, in
+/// column order: what a plan cannot start with, and what a retry cannot start
+/// without. A column that names another in `session:` runs in that column's
+/// session and takes no agent of its own (workflows).
 pub fn unstaffed_columns<'a>(steps: &'a [GoalStep], staffed: &[String]) -> Vec<&'a str> {
-    steps
-        .iter()
+    agent_parts(steps)
         .filter(|step| step.session.is_none() && !staffed.contains(&step.id))
         .map(|step| step.id.as_str())
         .collect()
 }
 
-/// The column of `steps` that an agent on `column` works, or why no agent
-/// can be staffed on it.
+/// The column or the member of `steps` that an agent on `column` works, or why
+/// no agent can be staffed on it.
 pub fn staffable_column<'a>(
     steps: &'a [GoalStep],
     column: &str,
 ) -> std::result::Result<&'a GoalStep, String> {
-    let step = steps.iter().find(|s| s.id == column).ok_or_else(|| {
+    let ids = |parts: Vec<&GoalStep>| {
+        let ids: Vec<&str> = parts.iter().map(|part| part.id.as_str()).collect();
+        ids.join(", ")
+    };
+    if let Some(step) = steps.iter().find(|s| s.id == column && s.is_parallel()) {
+        return Err(format!(
+            "column {column} is a parallel step and takes no agent; staff each of its members: {}",
+            ids(step.members.iter().collect())
+        ));
+    }
+    let step = agent_parts(steps).find(|s| s.id == column).ok_or_else(|| {
         format!(
             "the agent names an unknown column {column}; the columns are {}",
-            steps
-                .iter()
-                .map(|s| s.id.as_str())
-                .collect::<Vec<_>>()
-                .join(", ")
+            ids(agent_parts(steps).collect())
         )
     })?;
     match &step.session {
@@ -232,8 +247,13 @@ pub fn agent_column<'a>(steps: &'a [GoalStep], step: &'a str) -> &'a str {
 }
 
 impl Store {
-    /// Whether the prompt for this column entry has reached its agent.
+    /// Whether the prompt for this column entry has reached its agent. The
+    /// entry into a parallel step has one key for each member (see
+    /// [`crate::member_entry`]).
     pub async fn step_briefed(&self, transition: &str) -> Result<bool> {
+        if let Some((transition, member)) = crate::members::entry_of_member(transition) {
+            return self.member_briefed(transition, member).await;
+        }
         Ok(sqlx::query_scalar(
             "SELECT step_briefed_at IS NOT NULL FROM task_transitions WHERE id = ?",
         )
@@ -259,6 +279,11 @@ impl Store {
         session: Option<&str>,
     ) -> Result<Option<bool>> {
         let mut tx = self.w().begin().await?;
+        if let Some((transition, member)) = crate::members::entry_of_member(transition) {
+            let claimed = Self::claim_member_in_tx(&mut tx, transition, member).await?;
+            tx.commit().await?;
+            return Ok(claimed.then_some(false));
+        }
         let task: Option<String> = sqlx::query_scalar("UPDATE task_transitions SET step_briefed_at = ? WHERE id = ? AND step_briefed_at IS NULL AND id = (SELECT tr.id FROM task_transitions tr WHERE tr.task_id = task_transitions.task_id ORDER BY tr.id DESC LIMIT 1) AND EXISTS (SELECT 1 FROM tasks t WHERE t.id = task_transitions.task_id AND t.status = 'in_progress' AND t.wait IS NULL AND t.step IS task_transitions.to_step) RETURNING task_id")
             .bind(now()).bind(transition).fetch_optional(&mut *tx).await?;
         let Some(task) = task else {
@@ -280,6 +305,9 @@ impl Store {
         transition: &str,
         naming_session: Option<&str>,
     ) -> Result<()> {
+        if let Some((transition, member)) = crate::members::entry_of_member(transition) {
+            return self.release_member_briefing(transition, member).await;
+        }
         let mut tx = self.w().begin().await?;
         if let Some(session) = naming_session {
             sqlx::query("UPDATE tasks SET title_session_id=NULL WHERE id=(SELECT task_id FROM task_transitions WHERE id=?) AND title_session_id=? AND title_source='daemon'")
@@ -410,6 +438,25 @@ impl Store {
             .find(|agent| agent.step == column))
     }
 
+    /// Each agent that works where the task is now, each with the part of the
+    /// step that it works: the agent of each member that still runs on a
+    /// parallel step, and [`Store::current_column_agent`] on each other one.
+    pub async fn current_agents(&self, task: &Task) -> Result<Vec<TaskAgent>> {
+        let steps = self.task_steps(task).await?;
+        let on = task.step.as_deref().unwrap_or_default();
+        if !steps.iter().any(|step| step.id == on && step.is_parallel()) {
+            return Ok(self.current_column_agent(task).await?.into_iter().collect());
+        }
+        let members = self.task_members(&task.id).await?;
+        let agents = self.list_task_agents(&task.id).await?;
+        Ok(members
+            .iter()
+            .filter(|member| member.runs())
+            .filter_map(|member| agents.iter().find(|agent| agent.step == member.id))
+            .cloned()
+            .collect())
+    }
+
     /// Start or retry at the first column, with the status and audit in one write.
     pub async fn start_first_step(&self, task_id: &str) -> Result<Task> {
         self.start_first_step_in_conflict(task_id, &[]).await
@@ -483,7 +530,8 @@ impl Store {
         Ok(task)
     }
 
-    /// Move between adjacent columns without changing the task status.
+    /// Move to the next column, or back to the failure target of the current
+    /// one, without changing the task status.
     ///
     /// `merge_commit` carries the request column's own verified commit
     /// forward, where the request column is not the last one: a later
@@ -509,13 +557,10 @@ impl Store {
                 "only a working agent or the daemon can move a step with a reason".into(),
             ));
         }
-        let steps: Vec<String> = Self::task_steps_in_tx(&mut tx, &task)
-            .await?
-            .into_iter()
-            .map(|step| step.id)
-            .collect();
-        let from = steps.iter().position(|s| Some(s) == task.step.as_ref());
-        let to = steps.iter().position(|s| s == to_step);
+        let steps = Self::task_steps_in_tx(&mut tx, &task).await?;
+        let place = |id: &str| steps.iter().position(|step| step.id == id);
+        let from = task.step.as_deref().and_then(place);
+        let to = place(to_step);
         match (from, to) {
             // The daemon ends the step of a task that waits for its subtasks,
             // and the agent of the step can only send the work back.
@@ -525,7 +570,8 @@ impl Store {
                 ));
             }
             (Some(from), Some(to)) => {
-                ariadne_core::state_machine::check_step_move(from, to, steps.len())
+                let back = crate::failure_target(&steps, from).and_then(|step| place(&step.id));
+                ariadne_core::state_machine::check_step_move(from, to, steps.len(), back)
                     .map_err(|e| StoreError::Conflict(e.into()))?
             }
             _ => {
@@ -582,6 +628,7 @@ impl Store {
             .bind(&transition.id).bind(&task.id).bind(&transition.from_status).bind(&transition.to_status)
             .bind(&transition.actor).bind(reason).bind(&transition.from_step).bind(to_step).bind(&transition.created_at)
             .execute(&mut **tx).await?;
+        Self::enter_members_in_tx(tx, &task.id, to_step).await?;
         Ok(transition)
     }
 
@@ -1341,6 +1388,11 @@ impl Store {
         .bind(&transition.to_step)
         .execute(&mut **tx)
         .await?;
+        if to == TaskStatus::InProgress
+            && let Some(step) = &transition.to_step
+        {
+            Self::enter_members_in_tx(tx, &task.id, step).await?;
+        }
 
         // Any move but the daemon's own retry of a failed task ends the
         // automatic retries: a person retried or cancelled it, or it finished.
@@ -1846,6 +1898,7 @@ mod tests {
             session: None,
             gates: "[]".into(),
             subflow: None,
+            members: Vec::new(),
         };
         let steps = [step(0, "develop"), step(1, "review"), step(2, "pr")];
         assert_eq!(

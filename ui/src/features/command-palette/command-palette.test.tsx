@@ -11,7 +11,7 @@
  * pure test can see.
  */
 
-import { screen, waitFor, within } from "@testing-library/react"
+import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { useState } from "react"
 import { beforeEach, expect, it, vi } from "vitest"
@@ -29,6 +29,7 @@ import { NewDialogProvider } from "@/features/new/new-dialog-provider"
 import { useStreamStore } from "@/stores/stream"
 import {
   aGoal,
+  aParallelStep,
   aRepository,
   aSession,
   aSessionPage,
@@ -338,6 +339,58 @@ it("opens the web console on the session of the open task's current column", asy
 
   await waitFor(() => expect(location.url).toContain(`session=${session.id}`))
   expect(location.url).toContain("tab=terminal")
+})
+
+it("opens the web console on the member of a parallel step that asks", async () => {
+  const members = ["Lint", "Code", "Security"]
+  const ids = members.map((title) => title.toLowerCase())
+  const task = aTask({
+    goal_id: null,
+    step: "checks",
+    steps: [aParallelStep(members)],
+    members: members.map((title, index) => ({
+      id: title.toLowerCase(),
+      title,
+      status: index === 0 ? "completed" : "running",
+      report: null,
+    })),
+    agents: ids.map((id) => ({ id: `agent-${id}`, step: id, skills: [], model: "codex-acp:o3" })),
+  })
+  const session = (id: string, asks = false) =>
+    aSession({
+      id: `session-${id}`,
+      goal_id: null,
+      task_id: task.id,
+      task_agent_id: `agent-${id}`,
+      attention_reason: asks ? "waiting_input" : null,
+    })
+  const opened = async (sessions: SessionDto[]) => {
+    daemonFetch.mockImplementation((input: Request | string | URL) => {
+      const { pathname } = new URL(typeof input === "string" ? input : (input as Request).url)
+      const body =
+        pathname === `/v1/tasks/${task.id}`
+          ? task
+          : pathname === "/v1/sessions"
+            ? aSessionPage(sessions)
+            : pathname === "/v1/attention"
+              ? { items: [], complete: true }
+              : []
+      return Promise.resolve(jsonResponse(body))
+    })
+    const location = renderPalette(`/goals?task=${task.id}`)
+    const item = await screen.findByRole("option", { name: /Open web console/ })
+    await waitFor(() => expect(item.getAttribute("aria-disabled")).not.toBe("true"))
+    fireEvent.click(item)
+    await waitFor(() => expect(location.url).toContain("tab=terminal"))
+    cleanup()
+    return new URL(location.url, "http://app").searchParams.get("session")
+  }
+
+  expect(await opened([session("security", true), session("code"), session("lint")])).toBe(
+    "session-security",
+  )
+  // With no question open, the first member that runs, in the order of the step.
+  expect(await opened([session("security"), session("code"), session("lint")])).toBe("session-code")
 })
 
 it("disables the web console of a task with no session in its current column", async () => {

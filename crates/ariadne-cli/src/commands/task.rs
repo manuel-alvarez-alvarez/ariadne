@@ -18,6 +18,7 @@ use ariadne_api::tasks::{
 use ariadne_api::usage::TokenUsageDto;
 use ariadne_api::workflows::WorkflowStepDto;
 use ariadne_client::{Client, ClientError, SseEvent};
+use ariadne_core::models::ModelRank;
 use ariadne_core::{TaskStatus, TaskWait};
 use http::StatusCode;
 
@@ -354,7 +355,8 @@ pub(crate) enum TaskCommand {
         /// current column
         #[arg(long, conflicts_with = "step", value_parser = Spelling::<ariadne_core::Seat>::new())]
         seat: Option<ariadne_core::Seat>,
-        /// Workflow column id; with none, the task's current column
+        /// Workflow column id, or the id of a member of a parallel step; with
+        /// none, the task's current column
         #[arg(long)]
         step: Option<String>,
     },
@@ -692,14 +694,16 @@ pub(crate) async fn run(
                 // Neither flag: the task's own current column says which
                 // agent's session that is — a pending task with no column
                 // yet falls through to the plain seat-based lookup, which
-                // reports the same "nothing to attach to" it always did.
+                // reports the same "nothing to attach to" it always did. A
+                // parallel step has no agent of its own, and the lookup picks
+                // one of its members.
                 (None, None) => {
                     let t: TaskDto = client.get_json(&task_path(&id)).await?;
                     match t.step {
-                        Some(step) => {
+                        Some(step) if t.members.is_empty() => {
                             crate::commands::attach::attach_step(client, &id, &step).await?
                         }
-                        None => crate::commands::attach::attach(client, &id, None).await?,
+                        _ => crate::commands::attach::attach(client, &id, None).await?,
                     }
                 }
             }
@@ -1367,30 +1371,57 @@ async fn open_subtasks(client: &Client, t: &TaskDto) -> Result<usize> {
 }
 
 /// One line per column of the task's workflow, in column order: the column,
-/// the skills its agent carries, the pin it runs on, and its session — a
-/// column nobody has staffed yet reads as unstaffed rather than vanishing
-/// from the block, since it is what a retry is refused for.
+/// the skills its agent carries, the pin it runs on, its session, the ranks
+/// of its band and its gates. A column nobody has staffed yet reads as
+/// unstaffed rather than vanishing from the block, since it is what a retry
+/// is refused for. A parallel step has a line for each member below its own,
+/// with the state of the member while the task is on the step.
 fn step_lines(t: &TaskDto, steps: &[WorkflowStepDto]) -> String {
     if steps.is_empty() {
         return "-".to_string();
     }
-    steps
+    let staffed = |column: &str| match t.agents.iter().find(|a| a.step == column) {
+        Some(a) => format!(
+            "{} · {}",
+            agent_pin_label(&a.skills, &a.model, a.effort.as_deref()),
+            dash(a.session_id.as_deref())
+        ),
+        None => "unstaffed".to_string(),
+    };
+    let band = |ranks: &[ModelRank]| {
+        (!ranks.is_empty()).then(|| format!("ranks {}", super::ranks_label(ranks)))
+    };
+    let line = |parts: Vec<Option<String>>| parts.into_iter().flatten().collect::<Vec<_>>();
+    let mut lines = Vec::new();
+    for s in steps {
+        let title = match &s.subflow {
+            Some(subflow) => format!("{} ({})", s.title, super::workflow::columns_label(subflow)),
+            None => s.title.clone(),
+        };
+        let gates: Vec<&str> = s.gates.iter().map(|gate| gate.as_str()).collect();
+        lines.push(line(vec![
+            Some(title),
+            s.members
+                .is_none()
+                .then(|| staffed(super::attach::session_owner(steps, &s.id))),
+            band(&s.ranks),
+            (!gates.is_empty()).then(|| format!("gates {}", gates.join(", "))),
+        ]));
+        for member in s.members.iter().flatten() {
+            let state = (t.step.as_deref() == Some(s.id.as_str()))
+                .then(|| t.members.iter().find(|m| m.id == member.id))
+                .flatten();
+            lines.push(line(vec![
+                Some(format!("  {}", member.title)),
+                state.map(|m| m.status.as_str().to_string()),
+                Some(staffed(&member.id)),
+                band(&member.ranks),
+            ]));
+        }
+    }
+    lines
         .iter()
-        .map(|s| {
-            match t
-                .agents
-                .iter()
-                .find(|a| a.step == crate::commands::attach::session_owner(steps, &s.id))
-            {
-                Some(a) => format!(
-                    "{} · {} · {}",
-                    s.title,
-                    agent_pin_label(&a.skills, &a.model, a.effort.as_deref()),
-                    dash(a.session_id.as_deref())
-                ),
-                None => format!("{} · unstaffed", s.title),
-            }
-        })
+        .map(|parts| parts.join(" · "))
         .collect::<Vec<_>>()
         .join(INDENT)
 }
@@ -1886,6 +1917,87 @@ mod tests {
             block.contains("Review · code-review · stub:test-model · 01SESSION"),
             "{block}"
         );
+    }
+
+    /// A parallel step has one line for each member with its state, a fan-out
+    /// step names the steps of its subflow, and a step says its band and its
+    /// gates.
+    #[test]
+    fn inspect_prints_each_member() {
+        use ariadne_api::tasks::TaskMemberDto;
+        use ariadne_api::workflows::{StepForm, WorkflowEntryDto, WorkflowMemberDto};
+        use ariadne_core::MemberStatus;
+        use ariadne_core::workflow::StepGate;
+
+        let member = |id: &str, title: &str| WorkflowMemberDto {
+            id: id.into(),
+            title: title.into(),
+            description: String::new(),
+            skills: vec!["code-review".into()],
+            ranks: vec![ModelRank::Flagship],
+        };
+        let state = |id: &str, status: MemberStatus| TaskMemberDto {
+            id: id.into(),
+            title: id.into(),
+            status,
+            report: None,
+        };
+        let t = TaskDto {
+            goal_id: None,
+            workflow: Some("checked".into()),
+            step: Some("checks".into()),
+            steps: vec![
+                WorkflowStepDto {
+                    ranks: vec![ModelRank::Balanced, ModelRank::Flagship],
+                    gates: vec![StepGate::Approved],
+                    ..column("develop", "Develop", "coding")
+                },
+                WorkflowStepDto {
+                    form: StepForm::Parallel,
+                    skills: Vec::new(),
+                    members: Some(vec![member("code", "Code"), member("security", "Security")]),
+                    ..column("checks", "Checks", "")
+                },
+                WorkflowStepDto {
+                    subflow: Some(vec![
+                        WorkflowEntryDto::Step(Box::new(column("build", "Build", "coding"))),
+                        WorkflowEntryDto::Step(Box::new(column("land", "Land", "merge"))),
+                    ]),
+                    ..column("plan", "Plan", "orchestration")
+                },
+            ],
+            members: vec![
+                state("code", MemberStatus::Completed),
+                state("security", MemberStatus::Running),
+            ],
+            agents: vec![TaskAgentDto {
+                session_id: Some("01SESSION".into()),
+                ..fixtures::agent("01CODE", "code", &["code-review"])
+            }],
+            ..dto()
+        };
+        let block = kv_block(&inspect_pairs(&t, None), &View::plain());
+        for line in [
+            "Develop · unstaffed · ranks balanced, flagship · gates approved",
+            "  Code · completed · code-review · stub:test-model · 01SESSION · ranks flagship",
+            "  Security · running · unstaffed · ranks flagship",
+            "Plan (Build → Land) · unstaffed",
+        ] {
+            assert!(block.contains(line), "no {line:?} in {block}");
+        }
+        assert!(
+            block.lines().any(|line| line.trim() == "Checks"),
+            "the step has a line with no agent of its own: {block}"
+        );
+
+        // The states belong to the step that the task is on.
+        let left = TaskDto {
+            step: Some("plan".into()),
+            members: Vec::new(),
+            ..t
+        };
+        let block = kv_block(&inspect_pairs(&left, None), &View::plain());
+        assert!(block.contains("  Security · unstaffed"), "{block}");
     }
 
     /// Each answer of the user prints the id and where the task went.

@@ -206,20 +206,7 @@ impl Store {
             .await?;
         let column = crate::defaults::pr_operation_step(new.operation);
         let step = crate::GoalStep::of(0, &column);
-        sqlx::query(
-            "INSERT INTO remote_task_steps (task_id, ordinal, id, title, description, skills, ranks, session, gates)
-             VALUES (?, 0, ?, ?, ?, ?, ?, ?, ?)",
-        )
-        .bind(&id)
-        .bind(&step.id)
-        .bind(&step.title)
-        .bind(&step.description)
-        .bind(&step.skills)
-        .bind(&step.ranks)
-        .bind(&step.session)
-        .bind(&step.gates)
-        .execute(&mut *tx)
-        .await?;
+        Self::save_steps_in_tx(&mut tx, &id, std::slice::from_ref(&step)).await?;
         Self::staff_agents_in_tx(
             &mut tx,
             &id,

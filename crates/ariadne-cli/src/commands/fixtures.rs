@@ -70,6 +70,7 @@ pub(crate) fn task(id: &str, goal_id: &str) -> TaskDto {
         parent_id: None,
         parent_step: None,
         subtasks: Vec::new(),
+        members: Vec::new(),
         repo_id: "01REPO".into(),
         title: format!("task {id}"),
         description: String::new(),

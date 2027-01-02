@@ -2613,6 +2613,18 @@ impl Harness {
             .unwrap();
     }
 
+    /// Write `document` over that of workflow `name` straight into the
+    /// database, as a release with another shipped document leaves it: no
+    /// save checks the workflows that include it.
+    pub(crate) async fn stored_document(&self, name: &str, document: &str) {
+        sqlx::query("UPDATE workflows SET document = ? WHERE name = ?")
+            .bind(document)
+            .bind(name)
+            .execute(&self.db)
+            .await
+            .unwrap();
+    }
+
     /// Write an attention flag straight into the database, the way a daemon
     /// that did not know better left one behind. It has to go around the
     /// store, which now refuses to raise a prompt on a session that has

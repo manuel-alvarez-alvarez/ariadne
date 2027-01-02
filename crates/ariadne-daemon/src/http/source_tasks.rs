@@ -146,7 +146,9 @@ fn name_tool_skill(
     let steps = super::convert::saved_steps("", &workflow.steps)?;
     for agent in agents {
         let named = agent.skills.clone();
-        let mut skills = match steps.iter().find(|s| Some(&s.id) == agent.step.as_ref()) {
+        let mut skills = match ariadne_store::agent_parts(&steps)
+            .find(|part| Some(&part.id) == agent.step.as_ref())
+        {
             Some(step) => ariadne_store::staffed_skills(&steps, step, landing, named)?,
             None => named,
         };

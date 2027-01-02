@@ -83,6 +83,7 @@ fn task(total: TokenUsageDto) -> TaskDto {
         parent_id: None,
         parent_step: None,
         subtasks: Vec::new(),
+        members: Vec::new(),
         tree_usage: Default::default(),
         step: None,
         operation: None,

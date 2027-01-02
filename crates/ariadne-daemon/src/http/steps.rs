@@ -8,8 +8,8 @@ use ariadne_api::tasks::{
     ApproveStepRequest, CompleteStepRequest, FailStepRequest, SendBackRequest, TaskDto,
 };
 use ariadne_core::workflow::StepGate;
-use ariadne_core::{Actor, TaskStatus};
-use ariadne_store::{GoalStep, PassedCompletion, Task, failure_target};
+use ariadne_core::{Actor, MemberStatus, TaskStatus};
+use ariadne_store::{GoalStep, PassedCompletion, Task, TaskMember, failure_target};
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 
@@ -24,11 +24,55 @@ pub(super) async fn current_agent(state: &AppState, ctx: &CallCtx, task: &Task) 
     let agent_id = session.task_agent_id.as_deref().ok_or_else(refused)?;
     // The agent of the current column, or of the column it runs in the
     // session of (workflows). A task with no workflow has no column, and its
-    // one agent works it whole.
+    // one agent works it whole. On a parallel step, the agent of each member,
+    // also of one that ended: its call is refused by the state of the member.
     match state.store.current_column_agent(task).await? {
         Some(current) if current.id == agent_id => Ok(()),
-        _ => Err(refused()),
+        _ => match current_member(state, task, agent_id).await? {
+            Some(_) => Ok(()),
+            None => Err(refused()),
+        },
     }
+}
+
+/// The member of the parallel step that `task` is on, that the agent
+/// `agent_id` works. None on each other step, and for each other agent.
+async fn current_member(
+    state: &AppState,
+    task: &Task,
+    agent_id: &str,
+) -> ApiResult<Option<TaskMember>> {
+    let members = state.store.task_members(&task.id).await?;
+    if members.is_empty() {
+        return Ok(None);
+    }
+    let agent = state.store.get_task_agent(agent_id).await?;
+    Ok(members.into_iter().find(|member| member.id == agent.step))
+}
+
+/// End the member that the caller works on the parallel step `step`, as `to`
+/// (workflows, "Step calls of a member").
+async fn end_member(
+    state: &AppState,
+    ctx: &CallCtx,
+    task: &Task,
+    step: &GoalStep,
+    to: MemberStatus,
+    reason: &str,
+) -> ApiResult<Json<TaskDto>> {
+    let caller = ctx.session.as_ref();
+    let agent = caller.and_then(|session| session.task_agent_id.as_deref());
+    let member = match agent {
+        Some(agent) => current_member(state, task, agent).await?,
+        None => None,
+    }
+    .ok_or_else(|| ApiError::conflict("the column no longer owns this step call"))?;
+    let task = state
+        .store
+        .end_member(&task.id, &step.id, &member.id, to, reason)
+        .await?;
+    state.notify_scheduler(&task.id);
+    Ok(Json(task_dto_of(&state.store, task).await?))
 }
 
 fn gate_failed(message: impl Into<String>) -> ApiError {
@@ -272,6 +316,10 @@ pub(super) async fn complete(
         .position(|s| Some(&s.id) == task.step.as_ref())
         .ok_or_else(|| ApiError::conflict("the task has no current column"))?;
     let step = &steps[at];
+    if step.is_parallel() {
+        let to = MemberStatus::Completed;
+        return end_member(&state, &ctx, &task, step, to, &req.reason).await;
+    }
     let merge_commit = req.merge_commit.as_deref();
     let verified_merge_commit =
         check_gate(&state, &task, step, merge_commit, req.no_change).await?;
@@ -353,6 +401,10 @@ pub(super) async fn fail(
         .iter()
         .position(|s| Some(&s.id) == task.step.as_ref())
         .ok_or_else(|| ApiError::conflict("the task has no current column"))?;
+    if steps[at].is_parallel() {
+        let to = MemberStatus::Failed;
+        return end_member(&state, &ctx, &task, &steps[at], to, &req.reason).await;
+    }
     let task = match failure_target(&steps, at) {
         None => {
             state

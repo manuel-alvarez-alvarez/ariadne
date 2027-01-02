@@ -867,3 +867,36 @@ async fn the_switch_endpoint_is_in_the_openapi_document() {
     );
     assert!(doc["components"]["schemas"]["SessionDto"]["properties"]["switched_from"].is_object());
 }
+
+/// The agent of a member moves to another model as the agent of a step does,
+/// and its successor is briefed on the part of the member.
+#[tokio::test]
+async fn a_member_switches_its_model() {
+    let h = harness().second_agent().scheduler().await;
+    let (task, _, [code, security]) = crate::parallel_steps::checked(&h).await;
+    first_turn_done(&h, &code).await;
+    let new = switch(&h, &code, TO).await;
+    assert_eq!(new.model, TO);
+    let prompt = first_prompt(&h, &new.id);
+    for part in [HANDOFF, "Read each changed line.", "at Review code."] {
+        assert!(prompt.contains(part), "{part} is not in: {prompt}");
+    }
+    assert!(!prompt.contains("Look for holes."), "{prompt}");
+
+    let agents = h.store.list_task_agents(&task.id).await.unwrap();
+    let model = |step: &str| {
+        let agent = agents.iter().find(|agent| agent.step == step).unwrap();
+        agent.model.clone()
+    };
+    assert_eq!(model("review-code"), TO);
+    assert_eq!(model("review-security"), "stub:test-model");
+    assert!(h.agent_is_running(&security));
+
+    // The successor owns the member, and the scheduler briefs it no more.
+    h.flush_scheduler().await;
+    let new = h.store.get_session(&new.id).await.unwrap();
+    h.complete_step(&task, &new, "Two nits").await;
+    h.complete_step(&task, &security, "No finding").await;
+    let read = h.store.get_task(&task.id).await.unwrap();
+    assert_eq!(read.step.as_deref(), Some("land"));
+}

@@ -78,7 +78,8 @@ Each refusal names the line of the document and what is wrong with it.
 ### A step with subtasks
 
 A step with a `subflow` splits its task into subtasks. Each subtask runs the
-steps of the `subflow`. That list is a scope of its own: an `id` in it can be
+steps of the `subflow`, and can have subtasks of its own where one of them has a
+`subflow` too. That list is a scope of its own: an `id` in it can be
 the same as one in the list above, and a `session` names a step of the same
 list. Such a step takes no gate that waits for a landing.
 
@@ -174,6 +175,28 @@ steps:
         ranks: [frontier]
 ```
 
+The step runs in this order:
+
+1. The agent of each member starts when the task enters the step. Each member
+   has an agent and a session of its own, and all of them work in the one
+   worktree of the task. The briefing of a member names its
+   own part alone.
+2. A member ends with its own `complete_step` or `fail_step`. Its report stays
+   with the task, and the other members work on. A failure does not stop them.
+3. The step ends when each member ended. Where each one completed, the task
+   moves to the next step, and the agent there reads each report. Where one
+   failed, the task goes back to the nearest step above that is not a parallel
+   step, with the report of each failed member and no other.
+
+When the task comes to the step again, each member runs again, also one that
+completed before.
+
+Staff each member as you staff a step, by its `id`: `--agent
+correctness=MODEL`. The parallel step itself takes no agent. The board stacks the
+members in one mark, and the task panel has a row for each one with its state,
+its model and its session. `ariadne task inspect` prints a line for each member,
+and `ariadne task attach <task-id> --step correctness` opens its console.
+
 ### An include
 
 An entry with `include` stands for the steps of another workflow of the
@@ -191,16 +214,21 @@ steps:
     session: develop
 ```
 
+A task copies the included steps when it is created, and runs them as its own:
+it staffs each one that takes an agent, and nothing on the board names the
+include. A later edit of the included workflow changes no task that exists. A
+create is refused where the steps no longer fit together, and the refusal names
+the line of the include.
+
 A save is refused where the included workflow does not exist, where includes
 lead back to the document, and where the change breaks a workflow that
 includes this one. An included workflow cannot be deleted.
 
-### What does not run yet
+### What a goal does not run
 
-This release reads, checks, saves and shows each form above. A task runs a
-`subflow`. No task runs a `parallel` list or an `include` yet, and no goal runs
-a `subflow`. A goal or a task on a workflow with a part that it cannot run is
-refused, and the refusal names the part.
+A task runs each form above. A goal runs no `subflow`, no `parallel` list and no
+`include`. A create of a goal on such a workflow is refused, and the refusal
+names the part. Create a task on the workflow.
 
 ### A document of an earlier release
 
@@ -467,7 +495,8 @@ column's agent can move it:
 - `complete_step`, with a reason and an optional `merge_commit`, checks the
   column's gate, then moves the task to the next column, or finishes it
   from the last one.
-- `fail_step`, with a reason, moves the task back one column for changes.
+- `fail_step`, with a reason, moves the task back one column for changes, or
+  past a [parallel step](#a-parallel-step) to the nearest column above it.
   Called from the first column, there is no column before it to move back
   to, so it fails the task instead.
 

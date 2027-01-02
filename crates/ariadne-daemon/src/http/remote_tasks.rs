@@ -120,8 +120,12 @@ pub(super) async fn create(
         ));
     }
     let mut seen = std::collections::HashSet::new();
-    for step in &req.workflow.steps {
-        if step.id.is_empty() || !seen.insert(&step.id) {
+    let ids = req.workflow.steps.iter().flat_map(|step| {
+        let members = step.members.iter().flatten().map(|member| &member.id);
+        std::iter::once(&step.id).chain(members)
+    });
+    for id in ids {
+        if id.is_empty() || !seen.insert(id) {
             return Err(ApiError::bad_request(
                 "workflow columns need unique nonempty IDs",
             ));

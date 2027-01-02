@@ -38,6 +38,7 @@ import {
   useUpdateTask,
 } from "./queries"
 import { SharedColumnNote } from "./shared-column-note"
+import { agentSteps, stepsNeedGoal, taskSteps } from "./steps"
 import { type SubtaskPlace, subflowSteps } from "./subtasks"
 import {
   type TaskFormValues,
@@ -141,24 +142,25 @@ function TaskFormDialog({
 }) {
   const goalId = goal?.id ?? editing?.goal_id ?? ""
   // A subtask has no goal: its parent gives its steps and its repository.
-  const needsGoal = !goal && !parent && !editing?.execution_context
+  const needsGoal = !goal && !parent && stepsNeedGoal(editing)
   const detail = useQuery({ ...goalQueryOptions(host, goalId), enabled: open && needsGoal })
   const actualGoal = goal ?? detail.data
   const fanOut = parent?.step
   const subflow = useMemo(() => fanOut && subflowSteps(fanOut), [fanOut])
-  const steps = subflow ?? editing?.execution_context?.workflow.steps ?? actualGoal?.steps ?? []
+  const steps = subflow ?? (editing ? taskSteps(editing, actualGoal) : (actualGoal?.steps ?? []))
   const repositories = useQuery({
     ...repositoriesQueryOptions(host),
     enabled: open && (!!editing || !!parent),
   })
   const skills = useQuery({ ...skillsQueryOptions(), enabled: open })
   const models = useQuery({ ...modelsQueryOptions(host), enabled: open })
-  const tasks = useTaskLists(
-    open ? [host] : [],
-    parent ? { parent: parent.task.id } : { goal: goalId },
-  )
   // A task can depend on any task of its goal, and a subtask on any subtask of
-  // its parent, so the choice is every page.
+  // its parent, so the choice is every page. A task with neither has no choice.
+  const parentId = parent?.task.id ?? editing?.parent_id
+  const tasks = useTaskLists(
+    open && (parentId || goalId) ? [host] : [],
+    parentId ? { parent: parentId } : { goal: goalId },
+  )
   useEveryTaskPage(tasks, open)
   const create = useCreateTask(host, goalId)
   const createSubtask = useCreateSubtask(host)
@@ -268,7 +270,7 @@ function TaskFormDialog({
             <FieldLabel>Workflow agents</FieldLabel>
             <div className="flex flex-col gap-3">
               {goalPending ? <Skeleton aria-label="Loading steps" className="h-20 w-full" /> : null}
-              {steps.map((step) => {
+              {agentSteps(steps).map((step) => {
                 const index = agentValues.findIndex((agent) => agent.step === step.id)
                 if (index < 0) {
                   return <SharedColumnNote key={step.id} step={step} steps={steps} />

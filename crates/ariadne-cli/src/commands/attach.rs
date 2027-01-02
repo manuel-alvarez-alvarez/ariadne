@@ -16,8 +16,8 @@ use ariadne_api::sessions::{SessionDto, SessionEntryDto, SessionPageDto, Session
 use ariadne_api::tasks::TaskDto;
 use ariadne_api::trajectory::TrajectoryQuery;
 use ariadne_client::{Client, ClientError};
-use ariadne_core::Seat;
 use ariadne_core::models::agent_of;
+use ariadne_core::{MemberStatus, Seat};
 
 use crate::commands::query_path;
 use crate::output::{note, style, view};
@@ -29,8 +29,9 @@ fn hint(message: &str) -> String {
     style::paint(view().color, style::META, message)
 }
 
-/// Sessions matching the id, plus the seat to attach to: task first (default
-/// agent), then goal (default orchestrator).
+/// The sessions of the id that its console can be, the best one first, plus
+/// the seat they are of: task first (default agent), then goal (default
+/// orchestrator).
 ///
 /// With no sessions on either side the id itself decides the wording — a task
 /// without sessions used to be reported as a missing *orchestrator* session,
@@ -57,15 +58,30 @@ async fn candidates(
             continue;
         }
         let wanted = seat.unwrap_or(default);
-        // Every column's agent sits in the one `agent` seat, and the agents
-        // of the columns a task has left keep their sessions, live or not. A
-        // task's console is its current column's, so the listing is narrowed
-        // to that column's agent before a session is picked from it.
-        if query == "task"
-            && wanted == Seat::Agent
-            && let Some(agent) = current_column_agent(client, id).await?
-        {
-            sessions.retain(|s| s.task_agent_id.as_deref() == Some(agent.as_str()));
+        // The agents of the columns a task has left keep their sessions, live
+        // or not. A task's console is its current column's, so the listing is
+        // narrowed to the agents of that column before a session is picked
+        // from it. The agent of a fan-out step sits in another seat, so the
+        // id of the agent decides, and not the seat.
+        let agents = match query == "task" && wanted == Seat::Agent {
+            true => current_agents(client, id).await?,
+            false => Vec::new(),
+        };
+        if agents.is_empty() {
+            sessions.retain(|s| s.seat == Some(wanted));
+        } else {
+            let place = |s: &SessionEntryDto| {
+                let agent = s.task_agent_id.as_deref()?;
+                agents.iter().position(|a| a == agent)
+            };
+            sessions.retain(|s| place(s).is_some());
+            // The member that asks comes first, then the others in the order
+            // of their list.
+            sessions.sort_by_key(|s| {
+                let asks = s.status.is_some_and(|status| status.is_live())
+                    && s.attention_reason.is_some_and(|reason| reason.is_prompt());
+                (!asks, place(s))
+            });
         }
         return Ok((sessions, wanted));
     }
@@ -80,23 +96,32 @@ async fn candidates(
     bail!("no such task, goal or session: {id}")
 }
 
-/// The agent of the column a task is in, which is the agent its console
-/// belongs to: none while the task has not entered a column, or where the
-/// column has no agent yet.
-async fn current_column_agent(client: &Client, task_id: &str) -> Result<Option<String>> {
+/// The agents of the column a task is in, which are the ones its console can
+/// belong to: one, or the members of a parallel step that run, in their
+/// order. None while the task has not entered a column, or where the column
+/// has no agent yet.
+async fn current_agents(client: &Client, task_id: &str) -> Result<Vec<String>> {
     let Some(task) = found::<TaskDto>(client, &format!("/v1/tasks/{task_id}")).await? else {
-        return Ok(None);
+        return Ok(Vec::new());
     };
     let Some(step) = task.step.as_deref() else {
-        return Ok(None);
+        return Ok(Vec::new());
     };
     let steps = task_steps(client, &task).await;
-    let owner = session_owner(&steps, step);
-    Ok(task
-        .agents
-        .iter()
-        .find(|a| a.step == owner)
-        .map(|a| a.id.clone()))
+    let owners: Vec<&str> = match task.members.is_empty() {
+        true => vec![session_owner(&steps, step)],
+        false => task
+            .members
+            .iter()
+            .filter(|m| m.status == MemberStatus::Running)
+            .map(|m| m.id.as_str())
+            .collect(),
+    };
+    Ok(owners
+        .into_iter()
+        .filter_map(|owner| task.agents.iter().find(|a| a.step == owner))
+        .map(|a| a.id.clone())
+        .collect())
 }
 
 /// What a GET on `path` answers with, or nothing at all when it 404s.
@@ -119,7 +144,7 @@ pub(crate) async fn resolve_live(
     let (sessions, wanted) = candidates(client, id, seat).await?;
     let session = sessions
         .into_iter()
-        .find(|s| s.seat == Some(wanted) && s.status.is_some_and(|status| status.is_live()))
+        .find(|s| s.status.is_some_and(|status| status.is_live()))
         .ok_or_else(|| {
             anyhow::anyhow!(
                 "no live {} session found for {id} (is the agent running?)",
@@ -138,7 +163,7 @@ async fn revive(client: &Client, id: &str, seat: Option<Seat>) -> Result<Session
     let (sessions, wanted) = candidates(client, id, seat).await?;
     let target = sessions
         .into_iter()
-        .find(|s| s.seat == Some(wanted) && s.internal_session_id.is_some())
+        .find(|s| s.internal_session_id.is_some())
         .ok_or_else(|| {
             anyhow::anyhow!(
                 "no {} session (live or finished) found for {id} that can be resumed",
@@ -227,8 +252,8 @@ pub(crate) fn session_owner<'a>(
     current
 }
 
-/// The session of one named workflow column of a stepped task, whether or
-/// not it is the current one — unlike [`resolve_live`], `--step` reaches a
+/// The session of one named workflow column, or of one member of a parallel
+/// step, of a stepped task, whether or not it is the current one — unlike [`resolve_live`], `--step` reaches a
 /// column idle between its turns, which carries a session but no live one.
 pub(crate) async fn resolve_step(client: &Client, task_id: &str, step: &str) -> Result<SessionDto> {
     let t: TaskDto = client.get_json(&format!("/v1/tasks/{task_id}")).await?;

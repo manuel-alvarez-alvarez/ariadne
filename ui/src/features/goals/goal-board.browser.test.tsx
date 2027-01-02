@@ -16,7 +16,15 @@ import { page, userEvent } from "vitest/browser"
 import { createQueryClient, type GoalDto, type TaskDto, type WorkflowStepDto } from "@/api"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { daemonFetch } from "@/test/browser-setup"
-import { aGoal, aSession, aSessionPage, aTask, aTokenUsage, aWorkflow } from "@/test/fixtures"
+import {
+  aGoal,
+  aParallelStep,
+  aSession,
+  aSessionPage,
+  aTask,
+  aTokenUsage,
+  aWorkflow,
+} from "@/test/fixtures"
 import { pagedTasks } from "@/test/paged-tasks"
 import { GoalBoard } from "./goal-board"
 
@@ -813,4 +821,61 @@ it("keeps the columns of a third level at 33.9rem", async () => {
   expect(boxOf(count).left).toBeGreaterThanOrEqual(mark.right - 0.5)
   expect(boxOf(count).right).toBeLessThanOrEqual(next.left + 0.5)
   expect(boxOf(count).right).toBeLessThanOrEqual(boxOf(cellOf(first, "steps")).right + 0.5)
+})
+
+it("keeps a parallel mark in the width of one", async () => {
+  const row = (id: string, title: string, steps: WorkflowStepDto[], rest: Partial<TaskDto> = {}) =>
+    aTask({ id, title, goal_id: null, status: "in_progress", step: "s1", steps, ...rest })
+  const names = (count: number) => Array.from({ length: count }, (_, index) => `Part ${index}`)
+  const parallel = (count: number, members: number) => {
+    const steps = stepsOf(count)
+    steps[1] = aParallelStep(names(members), { id: "s1", title: "Checks" })
+    return steps
+  }
+  await mountBoard({
+    rem: 33.9,
+    goals: [],
+    tasks: [
+      row("t4", "Plain row", stepsOf(3)),
+      row("t3", "Three members", parallel(3, 3), {
+        members: [
+          { id: "part-0", title: "Part 0", status: "completed", report: "Good." },
+          { id: "part-1", title: "Part 1", status: "running", report: null },
+          { id: "part-2", title: "Part 2", status: "failed", report: "Bad." },
+        ],
+      }),
+      row("t2", "Nine members", parallel(3, 9)),
+      row("t1", "Long workflow", parallel(12, 3)),
+    ],
+  })
+  const rowOf = (title: string) => screen.getByText(title).closest("[data-task-row]") as HTMLElement
+  const marksOf = (title: string) => [
+    ...rowOf(title).querySelectorAll<HTMLElement>("[data-step-state] > span:first-child"),
+  ]
+  const plain = marksOf("Plain row").map(boxOf)
+
+  for (const title of ["Three members", "Nine members", "Long workflow"]) {
+    const marks = marksOf(title)
+    const [usual, stack] = [boxOf(marks[0] ?? null), boxOf(marks[1] ?? null)]
+    expect(boxOf(rowOf(title)).height).toBe(28)
+    expect(stack.width).toBeCloseTo(usual.width, 1)
+    expect(stack.height).toBeCloseTo(usual.height, 1)
+    // Each small mark is whole inside the one mark, and none covers another.
+    const small = [...(marks[1]?.querySelectorAll("[data-member-state]") ?? [])].map(boxOf)
+    expect(small).toHaveLength(title === "Nine members" ? 9 : 3)
+    for (const [index, one] of small.entries()) {
+      expect(one.width).toBeGreaterThan(1)
+      expect(one.height).toBeGreaterThan(1)
+      expect(one.left).toBeGreaterThanOrEqual(stack.left - 0.1)
+      expect(one.right).toBeLessThanOrEqual(stack.right + 0.1)
+      expect(one.top).toBeGreaterThanOrEqual(stack.top - 0.1)
+      expect(one.bottom).toBeLessThanOrEqual(stack.bottom + 0.1)
+      const before = small[index - 1]
+      if (before) expect(one.top >= before.bottom || one.left >= before.right).toBe(true)
+    }
+  }
+  // The marks stand where those of a workflow with no parallel step stand.
+  expect(marksOf("Three members").map((mark) => Math.round(boxOf(mark).left))).toEqual(
+    plain.map((box) => Math.round(box.left)),
+  )
 })

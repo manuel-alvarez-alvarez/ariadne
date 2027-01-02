@@ -822,6 +822,7 @@ mod tests {
             session: None,
             gates: "[]".into(),
             subflow: None,
+            members: Vec::new(),
         }
     }
 

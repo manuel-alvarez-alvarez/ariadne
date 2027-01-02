@@ -45,7 +45,7 @@ import { SkillsField } from "@/features/skills/skills-input"
 import { useCreateStandaloneTask } from "@/features/tasks/queries"
 import { SharedColumnNote } from "@/features/tasks/shared-column-note"
 import { NO_WORKFLOW, toCreateStandaloneTaskRequest } from "@/features/tasks/standalone-task-values"
-import { isShared } from "@/features/tasks/steps"
+import { agentSteps, isShared } from "@/features/tasks/steps"
 import { NEW_KIND_SHORTCUTS } from "@/hooks/use-global-shortcuts"
 import { useHostFilter } from "@/hooks/use-host-filter"
 import { cn } from "@/lib/format"
@@ -546,7 +546,7 @@ function RowPin({
   )
 }
 
-/** One row for each column of the task's workflow, or the one agent's row. */
+/** One row for each column and each member of the task's workflow, or the one agent's row. */
 function Agents({ form, onEdit }: { form: NewForm; onEdit: OnEdit }) {
   const { agents, steps } = form
   const row = (agent: AgentRow, title: string) => (
@@ -570,7 +570,7 @@ function Agents({ form, onEdit }: { form: NewForm; onEdit: OnEdit }) {
         <Skeleton aria-label="Loading agents" className="h-8 w-full" />
       ) : steps ? (
         // In column order, a column with `session:` among them with no agent of its own.
-        steps.map((step) => {
+        agentSteps(steps).map((step) => {
           if (isShared(step)) return <SharedColumnNote key={step.id} step={step} steps={steps} />
           const agent = agents.find((one) => one.step === step.id)
           return agent ? row(agent, step.title) : null

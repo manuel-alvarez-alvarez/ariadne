@@ -176,6 +176,7 @@ dto! {
         workflow: None,
         steps: Vec::new(),
         subtasks: Vec::new(),
+        members: Vec::new(),
         tree_usage: usage.total,
         base_branch: String::new(),
         status: t.status(),
@@ -402,6 +403,11 @@ pub(crate) async fn task_dtos_of(
             dto.base_branch = base_branch;
             dto.workflow = workflow;
             dto.steps = steps;
+            dto.members = parts
+                .members
+                .get(&id)
+                .map(|members| members.iter().map(task_member_dto).collect())
+                .unwrap_or_default();
             dto.subtasks = parts
                 .subtasks
                 .get(&id)
@@ -658,8 +664,9 @@ pub(super) fn saved_steps(
         .iter()
         .enumerate()
         .map(|(ordinal, step)| {
+            let members = step.members.as_deref().unwrap_or_default();
             let runs = step.subflow.is_none()
-                && step.form != StepForm::Parallel
+                && (step.form == StepForm::Parallel) == (members.len() > 1)
                 && matches!(
                     &step.gates[..],
                     [] | [_]
@@ -683,12 +690,35 @@ pub(super) fn saved_steps(
                 session: step.session.clone(),
                 gates: serde_json::to_string(&step.gates).expect("gates serialize"),
                 subflow: None,
+                members: members
+                    .iter()
+                    .enumerate()
+                    .map(|(ordinal, member)| saved_member(goal_id, ordinal, member))
+                    .collect(),
             })
         })
         .collect()
 }
 
-/// A column a goal snapshotted, as the API answers it.
+/// A member of a parallel step that another daemon sends, as the store keeps
+/// it.
+fn saved_member(goal_id: &str, ordinal: usize, member: &WorkflowMemberDto) -> store::GoalStep {
+    store::GoalStep {
+        goal_id: goal_id.to_string(),
+        ordinal: ordinal as i64,
+        id: member.id.clone(),
+        title: member.title.clone(),
+        description: member.description.clone(),
+        skills: serde_json::to_string(&member.skills).expect("skill names serialize"),
+        ranks: serde_json::to_string(&member.ranks).expect("ranks serialize"),
+        session: None,
+        gates: "[]".into(),
+        subflow: None,
+        members: Vec::new(),
+    }
+}
+
+/// A step that a goal or a task saved, as the API answers it.
 pub(super) fn step_dto(s: store::GoalStep) -> Result<WorkflowStepDto, StoreError> {
     let invalid = |field| StoreError::Invalid(format!("column {} has invalid {field}", s.id));
     let subflow = match s.subflow.clone() {
@@ -700,7 +730,30 @@ pub(super) fn step_dto(s: store::GoalStep) -> Result<WorkflowStepDto, StoreError
         ),
         None => None,
     };
+    let member_dto = |member: &store::GoalStep| {
+        Ok(WorkflowMemberDto {
+            id: member.id.clone(),
+            title: member.title.clone(),
+            description: member.description.clone(),
+            skills: serde_json::from_str(&member.skills).map_err(|_| invalid("skills"))?,
+            ranks: serde_json::from_str(&member.ranks).map_err(|_| invalid("ranks"))?,
+        })
+    };
+    let (form, members) = match s.is_parallel() {
+        true => (
+            StepForm::Parallel,
+            Some(
+                s.members
+                    .iter()
+                    .map(member_dto)
+                    .collect::<Result<Vec<_>, StoreError>>()?,
+            ),
+        ),
+        false => (StepForm::Agent, None),
+    };
     Ok(WorkflowStepDto {
+        form,
+        members,
         skills: serde_json::from_str(&s.skills).map_err(|_| invalid("skills"))?,
         ranks: serde_json::from_str(&s.ranks).map_err(|_| invalid("ranks"))?,
         gates: s.gates()?,
@@ -709,8 +762,16 @@ pub(super) fn step_dto(s: store::GoalStep) -> Result<WorkflowStepDto, StoreError
         id: s.id,
         title: s.title,
         description: s.description,
-        ..WorkflowStepDto::default()
     })
+}
+
+fn task_member_dto(member: &store::TaskMember) -> ariadne_api::tasks::TaskMemberDto {
+    ariadne_api::tasks::TaskMemberDto {
+        status: member.status(),
+        id: member.id.clone(),
+        title: member.title.clone(),
+        report: member.report.clone(),
+    }
 }
 
 fn subtask_count_dto(count: &store::SubtaskCount) -> ariadne_api::tasks::SubtaskCountDto {

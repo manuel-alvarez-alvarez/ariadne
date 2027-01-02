@@ -2480,3 +2480,196 @@ async fn a_blocked_fast_forward_gives_the_work_back() {
         (before + 1).to_string()
     });
 }
+
+/// A workflow with an include between two steps, and the create of a task on
+/// it with an agent on each of its steps.
+const SHIP: &str = "name: ship
+steps:
+  - id: prepare
+    title: Prepare
+  - include: develop-review-land
+  - id: close
+    title: Close
+";
+
+async fn save_workflow(h: &Harness, name: &str, document: &str) {
+    let _: Value = h
+        .json(
+            post_json("/v1/workflows", json!({"name": name, "document": document})),
+            StatusCode::CREATED,
+        )
+        .await;
+}
+
+fn create_on(
+    repo_id: &str,
+    workflow: &str,
+    steps: &[&str],
+) -> axum::http::Request<axum::body::Body> {
+    let agents: Vec<Value> = steps
+        .iter()
+        .map(|step| json!({"step": step, "model": "stub:test-model"}))
+        .collect();
+    post_json(
+        "/v1/tasks",
+        json!({"title": "Ship it", "repo_id": repo_id, "host": "local",
+               "workflow": workflow, "agents": agents}),
+    )
+}
+
+async fn steps_of(h: &Harness, id: &str) -> Vec<(String, Option<String>)> {
+    let task: ariadne_api::tasks::TaskDto = h.get(&format!("/v1/tasks/{id}")).await;
+    task.steps
+        .into_iter()
+        .map(|step| (step.id, step.session))
+        .collect()
+}
+
+fn walked(steps: &[(&str, Option<&str>)]) -> Vec<(String, Option<String>)> {
+    steps
+        .iter()
+        .map(|(id, session)| (id.to_string(), session.map(str::to_string)))
+        .collect()
+}
+
+/// A task saves the steps of each include of its workflow as its own, and
+/// walks them (workflows, "Expansion of an include").
+#[tokio::test]
+async fn an_include_is_copied_at_the_create() {
+    let h = harness().scheduler().await;
+    let repo = h.repository(&h.git_repo("ship-repo")).await;
+    save_workflow(&h, "ship", SHIP).await;
+    let on_ship = ["prepare", "develop", "review", "close"];
+    let made: ariadne_api::tasks::TaskDto = h
+        .json(create_on(&repo.id, "ship", &on_ship), StatusCode::CREATED)
+        .await;
+    assert_eq!(
+        steps_of(&h, &made.id).await,
+        walked(&[
+            ("prepare", None),
+            ("develop", None),
+            ("review", None),
+            ("land", Some("develop")),
+            ("close", None),
+        ])
+    );
+    let task = h.store.get_task(&made.id).await.unwrap();
+    let prepare = session_at(&h, &task, "prepare").await;
+    h.complete_step(&task, &prepare, "Prepared.").await;
+    let develop = session_at(&h, &task, "develop").await;
+    assert!(h.prompted(&develop).contains("Prepared."));
+    // The failure target of an included step is the step above the include.
+    h.fail_step(&task, &develop, "Prepare the limit too.").await;
+    let back = h.store.get_task(&made.id).await.unwrap();
+    assert_eq!(back.step.as_deref(), Some("prepare"));
+
+    // An include in an included workflow, and one in a subflow.
+    save_workflow(
+        &h,
+        "outer",
+        "name: outer\nsteps:\n  - include: ship\n  - id: plan\n    subflow:\n      - include: develop-review-land\n",
+    )
+    .await;
+    let on_outer = ["prepare", "develop", "review", "close", "plan"];
+    let made: ariadne_api::tasks::TaskDto = h
+        .json(create_on(&repo.id, "outer", &on_outer), StatusCode::CREATED)
+        .await;
+    let ids: Vec<String> = made.steps.iter().map(|step| step.id.clone()).collect();
+    assert_eq!(
+        ids,
+        ["prepare", "develop", "review", "land", "close", "plan"]
+    );
+    let subflow: Vec<Value> = made.steps[5]
+        .subflow
+        .iter()
+        .flatten()
+        .map(|entry| serde_json::to_value(entry).unwrap()["id"].clone())
+        .collect();
+    assert_eq!(subflow, ["develop", "review", "land"]);
+
+    // A stored document that a later release made wrong: the create names the
+    // workflow and the include, and makes no task.
+    let shipped = h
+        .store
+        .get_workflow("develop-review-land")
+        .await
+        .unwrap()
+        .document_text()
+        .to_string();
+    h.stored_document(
+        "develop-review-land",
+        &format!("{shipped}\n  - id: prepare\n    title: Prepare\n"),
+    )
+    .await;
+    let refused = h
+        .error(
+            create_on(&repo.id, "ship", &on_ship),
+            StatusCode::BAD_REQUEST,
+        )
+        .await;
+    for part in ["workflow ship", "develop-review-land", "prepare"] {
+        assert!(refused.error.message.contains(part), "{refused:?}");
+    }
+    let steps = ["develop", "review", "prepare"];
+    let _: Value = h
+        .json(
+            create_on(&repo.id, "develop-review-land", &steps),
+            StatusCode::CREATED,
+        )
+        .await;
+    h.stored_document("ship", "name: ship\nsteps:\n  - include: gone\n")
+        .await;
+    let refused = h
+        .error(create_on(&repo.id, "ship", &[]), StatusCode::BAD_REQUEST)
+        .await;
+    for part in ["workflow ship", "gone"] {
+        assert!(refused.error.message.contains(part), "{refused:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_later_edit_of_an_include_changes_no_task() {
+    let h = harness().await;
+    let repo = h.repository(&h.git_repo("ship-repo")).await;
+    save_workflow(
+        &h,
+        "finish",
+        "name: finish\nsteps:\n  - id: land\n    title: Land\n",
+    )
+    .await;
+    save_workflow(
+        &h,
+        "ship",
+        "name: ship\nsteps:\n  - id: build\n    title: Build\n  - include: finish\n",
+    )
+    .await;
+    let made: ariadne_api::tasks::TaskDto = h
+        .json(
+            create_on(&repo.id, "ship", &["build", "land"]),
+            StatusCode::CREATED,
+        )
+        .await;
+    let _: Value = h
+        .json(
+            crate::common::put_json(
+                "/v1/workflows/finish",
+                json!({"document": "name: finish\nsteps:\n  - id: close\n    title: Close\n"}),
+            ),
+            StatusCode::OK,
+        )
+        .await;
+    assert_eq!(
+        steps_of(&h, &made.id).await,
+        walked(&[("build", None), ("land", None)])
+    );
+    let later: ariadne_api::tasks::TaskDto = h
+        .json(
+            create_on(&repo.id, "ship", &["build", "close"]),
+            StatusCode::CREATED,
+        )
+        .await;
+    assert_eq!(
+        steps_of(&h, &later.id).await,
+        walked(&[("build", None), ("close", None)])
+    );
+}

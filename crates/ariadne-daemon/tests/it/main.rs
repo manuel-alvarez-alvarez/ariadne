@@ -63,6 +63,7 @@ mod missing_base;
 mod model_ranking;
 mod models;
 mod named_base;
+mod parallel_steps;
 mod pins;
 mod plan_approval;
 mod plan_documents;

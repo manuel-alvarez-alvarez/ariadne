@@ -2,18 +2,39 @@
 //! agent of its current column from `ready` to the last column, and the
 //! cleanup its ending owes.
 
+use std::ops::ControlFlow;
+
 use tracing::{debug, info, warn};
 
 use ariadne_core::{
     Actor, AttentionReason, GoalStatus, PromptKind, Seat, SessionStatus, TaskStatus,
 };
-use ariadne_store::{AgentSession, MergeConflict, SessionFilter, Store, StoreError, Task};
+use ariadne_store::{
+    AgentSession, GoalStep, MergeConflict, SessionFilter, Store, StoreError, Task, TaskAgent,
+    TaskTransition,
+};
 
 use crate::agents::prompts;
-use crate::launcher;
+use crate::launcher::{self, StepWork};
 
 use super::SPAWN_RETRY_BUDGET;
 use super::starts::{Item, Rank, Start};
+
+/// What one agent of the current step of a task works, and the key of its
+/// briefing for the entry into that step.
+struct PartWork<'a> {
+    work: StepWork<'a>,
+    agent: &'a TaskAgent,
+    entry: String,
+}
+
+/// The reads of one pass that each agent of the current step shares.
+struct TaskPass<'a> {
+    task: &'a Task,
+    steps: &'a [GoalStep],
+    transitions: &'a [TaskTransition],
+    sessions: &'a [AgentSession],
+}
 
 /// Why a task starts on the branches of its unfinished upstreams
 /// (goal-and-task-lifecycle, "Reason of a stacked start"): each one by title
@@ -344,18 +365,40 @@ impl super::Scheduler {
         {
             return Ok(());
         }
-        // A column with `session:` is worked by the agent of the column it
-        // names, in that agent's session (workflows).
-        let column = ariadne_store::agent_column(&steps, &step.id);
-        let agents = self.store.list_task_agents(&task.id).await?;
-        let agent = agents
-            .iter()
-            .find(|a| a.step == column)
-            .ok_or_else(|| anyhow::anyhow!("column {} has no agent", step.id))?;
-        // A switch of this seat is under way, and wakes a pass at its end.
+        // A switch of a seat of this task is under way, and wakes a pass at
+        // its end.
         let Some(_seats) = self.launcher.acp.try_seats(&task.id) else {
             return Ok(());
         };
+        // A column with `session:` is worked by the agent of the column it
+        // names, in that agent's session, and a parallel step by the agent of
+        // each member that has not ended (workflows).
+        let agents = self.store.list_task_agents(&task.id).await?;
+        let agent_of = |column: &str| {
+            agents
+                .iter()
+                .find(|a| a.step == column)
+                .ok_or_else(|| anyhow::anyhow!("column {column} has no agent"))
+        };
+        let mut works = Vec::new();
+        if step.is_parallel() {
+            let members = self.store.task_members(&task.id).await?;
+            for part in &step.members {
+                if members.iter().any(|m| m.id == part.id && m.runs()) {
+                    works.push(PartWork {
+                        work: StepWork { step, part },
+                        agent: agent_of(&part.id)?,
+                        entry: ariadne_store::member_entry(&entry.id, &part.id),
+                    });
+                }
+            }
+        } else {
+            works.push(PartWork {
+                work: StepWork { step, part: step },
+                agent: agent_of(ariadne_store::agent_column(&steps, &step.id))?,
+                entry: entry.id.clone(),
+            });
+        }
         let sessions = self
             .store
             .list_sessions(SessionFilter {
@@ -368,7 +411,9 @@ impl super::Scheduler {
         // An explainer reads beside the columns, and owns its flag
         // (explanations).
         for session in &sessions {
-            if session.task_agent_id.as_ref() != Some(&agent.id)
+            if !works
+                .iter()
+                .any(|part| session.task_agent_id.as_ref() == Some(&part.agent.id))
                 && session.seat() != Some(Seat::Explainer)
                 && session.attention_reason().is_some()
             {
@@ -378,31 +423,84 @@ impl super::Scheduler {
         // The agent of a task that waited for the user ends with its turn, and
         // work handed to it now would end with it. The end of it wakes a pass,
         // which starts the agent again on this entry.
-        if sessions.iter().any(|s| {
-            s.task_agent_id.as_ref() == Some(&agent.id) && self.launcher.acp.is_kill_held(&s.id)
-        }) {
-            return Ok(());
-        }
-        let live = sessions.iter().rev().find(|s| {
-            s.task_agent_id.as_ref() == Some(&agent.id) && self.launcher.acp.is_running(&s.id)
+        works.retain(|part| {
+            !sessions.iter().any(|s| {
+                s.task_agent_id.as_ref() == Some(&part.agent.id)
+                    && self.launcher.acp.is_kill_held(&s.id)
+            })
         });
         // A column that has no agent up, or whose agent has not had its
         // briefing yet, starts here: a held host starts it once the hold
         // lifts. An agent at work on its column goes on, and so does one
         // that has its briefing in its queue.
-        let starts = match live {
-            Some(session) => {
-                !self.starts.has_entry(&task.id, &entry.id, session)
-                    && !self.store.step_briefed(&entry.id).await?
+        let mut ready = Vec::new();
+        let mut starting = Vec::new();
+        for part in works {
+            let live = sessions.iter().rev().find(|s| {
+                s.task_agent_id.as_ref() == Some(&part.agent.id)
+                    && self.launcher.acp.is_running(&s.id)
+            });
+            let starts = match live {
+                Some(session) => {
+                    !self.starts.has_entry(&task.id, &part.entry, session)
+                        && !self.store.step_briefed(&part.entry).await?
+                }
+                None => true,
+            };
+            match starts {
+                true => starting.push((part, live)),
+                false => ready.push((part, live)),
             }
-            None => true,
-        };
-        if self
-            .task_held(&task, starts, live.map(|s| s.id.as_str()))
-            .await?
-        {
-            return Ok(());
         }
+        // The task has one waiting reason, so its members ask for their starts
+        // one after the other, up to the first that is held.
+        if starting.is_empty() && !ready.is_empty() {
+            self.task_held(&task, false, None).await?;
+        }
+        let pass = TaskPass {
+            task: &task,
+            steps: &steps,
+            transitions: &transitions,
+            sessions: &sessions,
+        };
+        // One member that fails to start stops no other one: the first error
+        // is the answer of the pass, after each member had its turn.
+        let mut outcome = Ok(());
+        let parts = ready.into_iter().map(|part| (false, part));
+        for (starts, (part, live)) in parts.chain(starting.into_iter().map(|part| (true, part))) {
+            if starts
+                && self
+                    .task_held(&task, true, live.map(|s| s.id.as_str()))
+                    .await?
+            {
+                break;
+            }
+            match Box::pin(self.reconcile_part(&pass, &part, live)).await {
+                Ok(ControlFlow::Continue(())) => {}
+                // The budget of the launches ran out, and the task failed.
+                Ok(ControlFlow::Break(())) => return Ok(()),
+                Err(error) => outcome = outcome.and(Err(error)),
+            }
+        }
+        outcome
+    }
+
+    /// One pass over one agent of the step that a task is on: start it where
+    /// it has no live session, hand it the briefing of the entry once, and
+    /// nudge it when it goes quiet. `Break` where the task failed.
+    async fn reconcile_part(
+        &mut self,
+        pass: &TaskPass<'_>,
+        PartWork { work, agent, entry }: &PartWork<'_>,
+        live: Option<&AgentSession>,
+    ) -> anyhow::Result<ControlFlow<()>> {
+        let TaskPass {
+            task,
+            steps,
+            transitions,
+            sessions,
+        } = *pass;
+        let StepWork { step, part } = *work;
         let launched = live.is_none();
         let session = match live {
             Some(session) => {
@@ -425,7 +523,7 @@ impl super::Scheduler {
                     .find(|s| s.task_agent_id.as_ref() == Some(&agent.id))
                 {
                     if last.attention_reason() == Some(AttentionReason::Exhausted) {
-                        return Ok(());
+                        return Ok(ControlFlow::Continue(()));
                     }
                     if self.spent_on_a_dead_launch(&agent.id, &task.id, last)
                         && self
@@ -435,49 +533,49 @@ impl super::Scheduler {
                             )
                             .await
                     {
-                        return Ok(());
+                        return Ok(ControlFlow::Break(()));
                     }
                 }
-                info!(task = %task.id, column = %step.id, "the column has no live agent, starting one");
-                match self.launcher.start_step_agent(&task, agent).await {
+                info!(task = %task.id, column = %part.id, "the column has no live agent, starting one");
+                match self.launcher.start_step_agent(task, agent).await {
                     Ok(session) => session,
                     Err(e) => {
                         // The task still wants this agent and could not get
                         // one: the ended session is the thing the user has to
                         // look at.
-                        self.flag_last_disconnected(&task, &agent.id).await;
+                        self.flag_last_disconnected(task, &agent.id).await;
                         return Err(e);
                     }
                 }
             }
         };
-        if !self.store.step_briefed(&entry.id).await? {
+        if !self.store.step_briefed(entry).await? {
             // A fresh conversation on a column the task has visited before
             // has read nothing: it is briefed on the task first, then told
             // what the return says.
             let fresh = launched && !sessions.iter().any(|s| s.id == session.id);
             let (mut briefing, full) = self
                 .launcher
-                .column_entry_briefing(&task, &steps, step, &transitions, fresh)
+                .column_entry_briefing(task, steps, *work, transitions, fresh)
                 .await?;
             if let Some(brief) = agent.brief.as_ref().filter(|_| full) {
                 briefing.push_str("\n\n");
                 briefing.push_str(brief);
             }
-            self.hand_entry(&task, &session, &entry.id, briefing, launched);
-            return Ok(());
+            self.hand_entry(task, &session, entry, briefing, launched);
+            return Ok(ControlFlow::Continue(()));
         }
         let resume = match step.fans_out() {
-            true => prompts::orchestrator_step_resume(&task, step),
+            true => prompts::orchestrator_step_resume(task, step),
             false => {
-                prompts::agent_resume(prompts::template_for(PromptKind::AgentResume), &task, step)
+                prompts::agent_resume(prompts::template_for(PromptKind::AgentResume), task, part)
             }
         };
         if launched {
             // A turn that a stop of the daemon cut short can have lost the
             // conflict of the briefing, and a fresh conversation never had it
             // (workflows, "Conflict in a restarted column").
-            let resume = match self.launcher.open_merge_conflicts(&task, step).await? {
+            let resume = match self.launcher.open_merge_conflicts(task, step).await? {
                 Some(conflicts) => format!("{conflicts}\n\n{resume}"),
                 None => resume,
             };
@@ -491,7 +589,7 @@ impl super::Scheduler {
             } else {
                 let resume = format!(
                     "{}\n\n{resume}",
-                    self.launcher.step_first_briefing(&task, step, "").await?
+                    self.launcher.step_first_briefing(task, part, "").await?
                 );
                 self.hand_prompt(&session, resume);
             }
@@ -501,13 +599,13 @@ impl super::Scheduler {
             // nudged for it. Only a turn that never ends is watched.
             self.check_session_quiet(
                 &session,
-                entry.id.clone(),
+                entry.clone(),
                 &resume,
                 Some(PromptKind::AgentResume),
             )
             .await?;
         }
-        Ok(())
+        Ok(ControlFlow::Continue(()))
     }
 
     /// Keep the one agent of a task with no workflow at work: start it when it
@@ -948,6 +1046,7 @@ mod tests {
             session: None,
             gates: "[]".into(),
             subflow: None,
+            members: Vec::new(),
         }
     }
 

@@ -333,7 +333,7 @@ fn step_rows(entries: &[WorkflowEntryDto], indent: &str) -> Vec<Vec<String>> {
 
 /// The entries of a workflow as `workflow ls` shows them: each one in order,
 /// joined the way a path is.
-fn columns_label(entries: &[WorkflowEntryDto]) -> String {
+pub(crate) fn columns_label(entries: &[WorkflowEntryDto]) -> String {
     entries
         .iter()
         .map(entry_label)

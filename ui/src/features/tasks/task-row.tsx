@@ -56,7 +56,7 @@ import { Pipeline, stepCounts } from "./pipeline"
 import { useLookedAtTask } from "./queries"
 import { STALLED_META } from "./stalled"
 import { TASK_STATUS_META } from "./status"
-import { findStep, soloAgent, stepTitle, type TrackStep } from "./steps"
+import { agentSteps, findStep, soloAgent, stepTitle, type TrackStep } from "./steps"
 import { TaskMenu } from "./task-actions"
 import { cardHints, cardState, repeatsCard, waitReason } from "./task-card"
 import { LEVEL_REM, TreeLines, type TreePlace } from "./tree-lines"
@@ -72,11 +72,12 @@ export function rowNamesHost(task: TaskRowDto, showHost: boolean): boolean {
   return showHost || task.host === UNKNOWN_HOST
 }
 
-/** One line for each step of the workflow, then what an agent off it spent. */
+/** One line for each step or member of the workflow, then what an agent off it spent. */
 function stepLines(usage: TaskUsage, steps: readonly TrackStep[]): UsageRow[] {
   const spent = stepUsageRows(usage, (step) => stepTitle(steps, step))
   const agentOf = (step: TrackStep) => usage.agents.find((agent) => agent.step === step.id)
-  const lines = steps.map(
+  const parts = agentSteps(steps)
+  const lines = parts.map(
     (step): UsageRow => ({
       key: step.id,
       label: step.title,
@@ -85,7 +86,7 @@ function stepLines(usage: TaskUsage, steps: readonly TrackStep[]): UsageRow[] {
         (step.session ? `shares ${stepTitle(steps, step.session)}` : "not started"),
     }),
   )
-  const onStep = new Set(steps.map((step) => agentOf(step)?.agent_id))
+  const onStep = new Set(parts.map((step) => agentOf(step)?.agent_id))
   return [...lines, ...spent.filter((row) => !onStep.has(row.key))]
 }
 

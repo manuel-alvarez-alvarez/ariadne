@@ -169,6 +169,26 @@ wire_enum! { TaskWait, "task wait", [
     Subtasks = "subtasks",
 ]}
 
+/// The state of one member of the parallel step that a task is on (workflows,
+/// "Entry into a parallel step").
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum MemberStatus {
+    /// Its agent works.
+    Running,
+    /// Its agent passed it with a report.
+    Completed,
+    /// Its agent failed it with a return report.
+    Failed,
+}
+
+wire_enum! { MemberStatus, "member status", [
+    Running = "running",
+    Completed = "completed",
+    Failed = "failed",
+]}
+
 /// The table of the specification tools that Ariadne knows, one entry for each
 /// (specification-tools). The name of a tool is a value of the `specification`
 /// option of a repository, and the name of its skill.

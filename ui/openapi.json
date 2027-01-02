@@ -13808,6 +13808,15 @@
           }
         }
       },
+      "MemberStatus": {
+        "type": "string",
+        "description": "The state of one member of the parallel step that a task is on (workflows,\n\"Entry into a parallel step\").",
+        "enum": [
+          "running",
+          "completed",
+          "failed"
+        ]
+      },
       "MessageStepDto": {
         "type": "object",
         "description": "Text the agent wrote, or a message the user sent into the running turn.",
@@ -18094,6 +18103,7 @@
           "base_branch",
           "landing",
           "wait",
+          "members",
           "stalled",
           "usage",
           "tree_usage",
@@ -18170,6 +18180,13 @@
           "landing": {
             "$ref": "#/components/schemas/Landing",
             "description": "How the task lands, fixed at its creation: `merge` for a squash merge\nonto its base, `pr` for a request into it."
+          },
+          "members": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TaskMemberDto"
+            },
+            "description": "The members of the parallel step that the task is on, in the order of\nits list, each with its state. Empty on each other step."
           },
           "merge_commit": {
             "type": [
@@ -18365,6 +18382,34 @@
           }
         }
       },
+      "TaskMemberDto": {
+        "type": "object",
+        "description": "One member of the parallel step that a task is on.",
+        "required": [
+          "id",
+          "title",
+          "status"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "example": "review-code"
+          },
+          "report": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What its agent passed it or failed it with. Null while it runs."
+          },
+          "status": {
+            "$ref": "#/components/schemas/MemberStatus"
+          },
+          "title": {
+            "type": "string"
+          }
+        }
+      },
       "TaskPageDto": {
         "type": "object",
         "description": "One page of `GET /v1/tasks`, newest task first.",
@@ -18540,6 +18585,13 @@
             ],
             "description": "The latest RFC 3339 activity of a session of this task, ended sessions included."
           },
+          "members": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TaskRowMemberDto"
+            },
+            "description": "The members of the parallel step that the task is on\n(`TaskDto.members`), with no report."
+          },
           "operation": {
             "oneOf": [
               {
@@ -18672,6 +18724,26 @@
           }
         }
       },
+      "TaskRowMemberDto": {
+        "type": "object",
+        "description": "One member of the parallel step that a task is on, in a list.",
+        "required": [
+          "id",
+          "title",
+          "status"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/MemberStatus"
+          },
+          "title": {
+            "type": "string"
+          }
+        }
+      },
       "TaskRowStepDto": {
         "type": "object",
         "description": "One column of a [`TaskRowDto`].",
@@ -18695,12 +18767,35 @@
           "id": {
             "type": "string"
           },
+          "members": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TaskRowStepMemberDto"
+            },
+            "description": "The members of a parallel step, in the order of its list."
+          },
           "session": {
             "type": [
               "string",
               "null"
             ],
             "description": "The column whose session this one shares."
+          },
+          "title": {
+            "type": "string"
+          }
+        }
+      },
+      "TaskRowStepMemberDto": {
+        "type": "object",
+        "description": "One member of a parallel step of a task, in a list.",
+        "required": [
+          "id",
+          "title"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
           },
           "title": {
             "type": "string"

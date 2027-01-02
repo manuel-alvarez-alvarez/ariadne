@@ -1,7 +1,7 @@
 //! Worker tasks retain source context without worker goals.
 use crate::common::{
-    TIMEOUT, as_session, eventually_some, get, harness, patch_json, post_json, put_json, test_pin,
-    with_forge_enabled,
+    TIMEOUT, as_session, eventually, eventually_some, get, harness, patch_json, post_json,
+    put_json, test_pin, with_forge_enabled,
 };
 use ariadne_core::Landing;
 use axum::http::StatusCode;
@@ -1274,4 +1274,92 @@ async fn a_far_task_lands_as_its_draft_says() {
     let row = p.far.store.get_task(&made.id).await.unwrap();
     let steps = p.far.store.task_steps(&row).await.unwrap();
     assert!(row.keeps_request(&steps[2]));
+}
+
+/// A far task carries the members of its parallel step in its draft, and the
+/// source shows the state of each one from the report of the worker (hosts,
+/// "Steps of a far task", "Progress of a far task").
+#[tokio::test]
+async fn a_far_parallel_step_reports_its_members() {
+    use crate::far_tasks::{forge_repository, pair, task};
+    use ariadne_core::{Actor, MemberStatus, TaskStatus};
+
+    let p = pair().await;
+    let repo = forge_repository(&p.local, "mine", "acme/widgets").await;
+    forge_repository(&p.far, "theirs", "acme/widgets").await;
+    let _: Value = p
+        .local
+        .json(
+            post_json(
+                "/v1/workflows",
+                json!({"name":"checks", "document":crate::parallel_steps::CHECKS}),
+            ),
+            StatusCode::CREATED,
+        )
+        .await;
+    let agents: Vec<Value> = ["develop", "review-code", "review-security", "land"]
+        .iter()
+        .map(|step| json!({"step":step, "model":p.model}))
+        .collect();
+    let made: ariadne_api::tasks::TaskDto = p
+        .local
+        .json(
+            post_json(
+                "/v1/tasks",
+                json!({"repo_id":repo.id, "title":"Check it there", "host":"far",
+                       "workflow":"checks", "agents":agents}),
+            ),
+            StatusCode::CREATED,
+        )
+        .await;
+    let far = task(&p.far, &made.id).await;
+    assert_eq!(
+        serde_json::to_value(&far.steps).unwrap(),
+        serde_json::to_value(&made.steps).unwrap()
+    );
+    let members = far.steps[1].members.as_ref().expect("the members");
+    assert_eq!(members[0].skills, ["code-review"]);
+
+    eventually(TIMEOUT, "worker authorization", async || {
+        task(&p.far, &made.id).await.status == TaskStatus::Ready
+    })
+    .await;
+    p.far.store.start_first_step(&made.id).await.unwrap();
+    p.far
+        .store
+        .move_step(&made.id, "check", Actor::Agent, "Ready.", None)
+        .await
+        .unwrap();
+    let shown = async |want: [(MemberStatus, Option<&str>); 2]| {
+        eventually(TIMEOUT, "the members on the source", async || {
+            let read = task(&p.local, &made.id).await;
+            let states: Vec<_> = read
+                .members
+                .iter()
+                .map(|member| (member.status, member.report.as_deref()))
+                .collect();
+            read.step.as_deref() == Some("check") && states == want
+        })
+        .await;
+    };
+    shown([(MemberStatus::Running, None), (MemberStatus::Running, None)]).await;
+    let end = async |member: &str, report: &str| {
+        p.far
+            .store
+            .end_member(&made.id, "check", member, MemberStatus::Completed, report)
+            .await
+            .unwrap()
+    };
+    end("review-security", "No finding").await;
+    shown([
+        (MemberStatus::Running, None),
+        (MemberStatus::Completed, Some("No finding")),
+    ])
+    .await;
+    end("review-code", "Two nits").await;
+    eventually(TIMEOUT, "the next step on the source", async || {
+        let read = task(&p.local, &made.id).await;
+        read.step.as_deref() == Some("land") && read.members.is_empty()
+    })
+    .await;
 }

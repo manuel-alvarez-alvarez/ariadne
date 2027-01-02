@@ -933,3 +933,63 @@ async fn the_orchestration_skill_is_of_the_agent_of_a_fan_out_step() {
         "{refused:?}"
     );
 }
+
+/// A subtask whose subflow has a fan-out step of its own.
+const DEEP: &str = "name: deep
+steps:
+  - id: plan
+    title: Plan
+    subflow:
+      - id: split
+        title: Split
+        subflow:
+          - id: build
+            title: Build
+      - id: check
+        title: Check
+";
+
+/// A subtask with a fan-out step takes subtasks as a task with no parent does
+/// (goal-and-task-lifecycle, "Subtasks of a subtask").
+#[tokio::test]
+async fn a_subtask_has_subtasks_of_its_own() {
+    let h = harness().scheduler().await;
+    let task = task_on(&h, "deep", DEEP, &["plan"]).await;
+    let plan = session_at(&h, &task, "plan").await;
+    let part: TaskDto = h
+        .json(
+            as_session(
+                "/v1/tasks",
+                &plan.id,
+                json!({"title": "The store", "parent_id": task.id,
+                       "agents": staffing(&["split", "check"])}),
+            ),
+            StatusCode::CREATED,
+        )
+        .await;
+    let part = h.store.get_task(&part.id).await.unwrap();
+    h.complete_step(&task, &plan, "One part is planned.").await;
+
+    let split = session_at(&h, &part, "split").await;
+    assert_eq!(split.seat(), Some(Seat::Orchestrator));
+    let item = subtask(&h, &part, &split, "Write the table").await;
+    let made = read(&h, &item.id).await;
+    assert_eq!(made.parent_id.as_deref(), Some(part.id.as_str()));
+    assert_eq!(made.parent_step.as_deref(), Some("split"));
+    assert_eq!(made.workflow.as_deref(), Some("deep/plan/split"));
+    assert_eq!(made.base_branch, part.branch);
+    let ids: Vec<&str> = made.steps.iter().map(|s| s.id.as_str()).collect();
+    assert_eq!(ids, ["build"]);
+
+    // Each level waits for the one below it.
+    h.complete_step(&part, &split, "One item is planned.").await;
+    finish(&h, &item).await;
+    on_step(&h, &part, "check").await;
+    assert_eq!(h.status(&task.id).await, TaskStatus::InProgress);
+    let check = session_at(&h, &part, "check").await;
+    h.complete_step(&part, &check, "The part holds.").await;
+    eventually(TIMEOUT, "the whole tree to end", || async {
+        h.status(&task.id).await == TaskStatus::Finished
+    })
+    .await;
+}

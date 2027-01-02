@@ -204,10 +204,22 @@ async fn deliver(
     // and a post to it reaches that agent's session (workflows).
     let steps = state.store.task_steps(task).await?;
     let current_column = task.step.clone().unwrap_or_default();
-    let current_agent = state.store.current_column_agent(task).await?;
+    let current_agents = state.store.current_agents(task).await?;
+    // A parallel step has one address for each member that runs, and each
+    // other step has its own id.
+    let address_of = |agent: &ariadne_store::TaskAgent| {
+        let parallel = steps
+            .iter()
+            .any(|step| step.id == current_column && step.is_parallel());
+        match parallel {
+            true => agent.step.clone(),
+            false => current_column.clone(),
+        }
+    };
     // A task that waits for the user gives its agent no work.
-    let current = match &current_agent {
-        Some(agent) if !task.waits_for_approval() => live_session(
+    let mut current = Vec::new();
+    for agent in current_agents.iter().filter(|_| !task.waits_for_approval()) {
+        let session = live_session(
             state,
             SessionFilter {
                 task_id: Some(id.clone()),
@@ -221,13 +233,14 @@ async fn deliver(
                     && !state.launcher.acp.is_kill_held(&s.id)
             },
         )
-        .await?
-        .map(|session| (current_column.clone(), session)),
-        _ => None,
-    };
+        .await?;
+        if let Some(session) = session {
+            current.push((address_of(agent), session));
+        }
+    }
     let working = working_addresses(
         orchestrator.is_some(),
-        current.as_ref().map(|c| c.0.as_str()),
+        current.iter().map(|(address, _)| address.as_str()),
     );
     // The column a session speaks for: the current column where its agent
     // works it, else the column of its agent.
@@ -238,10 +251,9 @@ async fn deliver(
             .and_then(|agent_id| agents.iter().find(|a| &a.id == agent_id))
             .ok_or_else(|| ApiError::bad_request("your session is staffed on no column"))?;
         Ok::<_, ApiError>(
-            if current_agent.as_ref().is_some_and(|c| c.id == agent.id) {
-                current_column.clone()
-            } else {
-                agent.step.clone()
+            match current_agents.iter().any(|current| current.id == agent.id) {
+                true => address_of(agent),
+                false => agent.step.clone(),
             },
         )
     };
@@ -290,6 +302,7 @@ async fn deliver(
     } else {
         let column = steps
             .iter()
+            .chain(steps.iter().flat_map(|step| &step.members))
             .find(|s| s.id.eq_ignore_ascii_case(to))
             .map_or(to, |s| s.id.as_str());
         let owner = ariadne_store::agent_column(&steps, column);
@@ -298,7 +311,7 @@ async fn deliver(
                 "task {id} staffs no column {to}. {working}"
             )));
         };
-        if current_agent.as_ref().map(|c| c.id.as_str()) != Some(agent.id.as_str()) {
+        if !current_agents.iter().any(|current| current.id == agent.id) {
             return Err(ApiError::bad_request(format!(
                 "the {column} column is not the current column of task {id}. {working}"
             )));
@@ -310,9 +323,13 @@ async fn deliver(
                 "you cannot post to your own session. {working}"
             )));
         }
-        current.map(|c| c.1).ok_or_else(|| {
-            ApiError::bad_request(format!("the {column} agent has no live session. {working}"))
-        })?
+        current
+            .into_iter()
+            .map(|(_, session)| session)
+            .find(|session| session.task_agent_id.as_deref() == Some(agent.id.as_str()))
+            .ok_or_else(|| {
+                ApiError::bad_request(format!("the {column} agent has no live session. {working}"))
+            })?
     };
     // Read before the post is queued: a post to a recipient between turns
     // starts its next turn at once.
@@ -512,14 +529,12 @@ async fn step_orchestrator(state: &AppState, task: &Task) -> ApiResult<Option<St
 }
 
 /// The sentence that names each address that works now, or says none does.
-fn working_addresses(orchestrator: bool, column: Option<&str>) -> String {
+fn working_addresses<'a>(orchestrator: bool, columns: impl Iterator<Item = &'a str>) -> String {
     let mut addresses = Vec::new();
     if orchestrator {
         addresses.push("`orchestrator`".to_string());
     }
-    if let Some(column) = column {
-        addresses.push(format!("`{column}`"));
-    }
+    addresses.extend(columns.map(|column| format!("`{column}`")));
     match addresses.is_empty() {
         true => "No address works now: no other session of the task is live.".to_string(),
         false => format!("Say {}.", addresses.join(" or ")),

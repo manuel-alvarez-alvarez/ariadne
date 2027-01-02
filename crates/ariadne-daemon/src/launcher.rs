@@ -847,12 +847,12 @@ impl Launcher {
         &self,
         task: &Task,
         steps: &[ariadne_store::GoalStep],
-        step: &ariadne_store::GoalStep,
+        StepWork { step, part }: StepWork<'_>,
         transitions: &[ariadne_store::TaskTransition],
         fresh: bool,
     ) -> Result<(String, bool)> {
         let (mut briefing, full) = self
-            .entry_briefing(task, steps, step, transitions, fresh)
+            .entry_briefing(task, steps, StepWork { step, part }, transitions, fresh)
             .await?;
         if let Some(conflicts) = self.open_merge_conflicts(task, step).await? {
             briefing.push_str("\n\n");
@@ -866,12 +866,12 @@ impl Launcher {
         &self,
         task: &Task,
         steps: &[ariadne_store::GoalStep],
-        step: &ariadne_store::GoalStep,
+        StepWork { step, part }: StepWork<'_>,
         transitions: &[ariadne_store::TaskTransition],
         fresh: bool,
     ) -> Result<(String, bool)> {
         let Some((entry, before)) = transitions.split_last() else {
-            return Ok((self.step_first_briefing(task, step, "").await?, true));
+            return Ok((self.step_first_briefing(task, part, "").await?, true));
         };
         let seen = before.iter().any(|t| t.enters(&step.id));
         let retry = entry.from_status == "ready"
@@ -894,7 +894,7 @@ impl Launcher {
             })
             .unwrap_or("");
         if !seen {
-            return Ok((self.step_first_briefing(task, step, reason).await?, true));
+            return Ok((self.step_first_briefing(task, part, reason).await?, true));
         }
         let direction = if retry {
             "retry"
@@ -911,7 +911,7 @@ impl Launcher {
         let ret = prompts::step_return(
             prompts::template_for(PromptKind::StepReturn),
             task,
-            step,
+            part,
             direction,
             reason,
         );
@@ -920,7 +920,7 @@ impl Launcher {
         }
         // The return reason is in the return part only.
         let previous = previous_report(transitions, steps, step);
-        let first = self.step_first_briefing(task, step, previous).await?;
+        let first = self.step_first_briefing(task, part, previous).await?;
         Ok((format!("{first}\n\n{ret}"), true))
     }
 
@@ -1420,26 +1420,27 @@ impl Launcher {
                 };
                 let task = self.store.get_task(task_id).await?;
                 let steps = self.store.task_steps(&task).await?;
-                if !steps.is_empty() {
+                let text = if steps.is_empty() {
+                    prompts::task_resume(&task)
+                } else {
                     let Some(agent_id) = session.task_agent_id.as_deref() else {
                         return Ok(None);
                     };
-                    let agent = self.store.get_task_agent(agent_id).await?;
-                    // The agent resumes on a column it works: its own, or
-                    // one that runs in its session (workflows).
-                    let column = task.step.as_deref().unwrap_or_default();
-                    if ariadne_store::agent_column(&steps, column) != agent.step {
+                    // The agent resumes on a column it works: its own, one
+                    // that runs in its session, or its member of a parallel
+                    // step while that one runs (workflows).
+                    let current = self.store.current_agents(&task).await?;
+                    let on = steps.iter().find(|s| Some(&s.id) == task.step.as_ref());
+                    let work = current
+                        .iter()
+                        .find(|agent| agent.id == agent_id)
+                        .zip(on)
+                        .and_then(|(agent, step)| StepWork::of(&steps, step, &agent.step));
+                    let Some(work) = work else {
                         return Ok(None);
-                    }
-                }
-                let text = match steps.iter().find(|s| Some(&s.id) == task.step.as_ref()) {
-                    Some(step) => prompts::agent_resume(
-                        prompts::template_for(PromptKind::AgentResume),
-                        &task,
-                        step,
-                    ),
-                    None if steps.is_empty() => prompts::task_resume(&task),
-                    None => return Ok(None),
+                    };
+                    let template = prompts::template_for(PromptKind::AgentResume);
+                    prompts::agent_resume(template, &task, work.part)
                 };
                 Ok(Some((text, PromptKind::AgentResume)))
             }
@@ -1481,13 +1482,16 @@ impl Launcher {
         let steps = self.store.task_steps(&task).await?;
         // A switch while the task is in a column that runs in this agent's
         // session briefs on that column (workflows); else on the agent's own.
-        let current = task
-            .step
-            .as_deref()
-            .filter(|step| ariadne_store::agent_column(&steps, step) == agent.step);
-        let column = current.unwrap_or(agent.step.as_str());
-        let step = steps.iter().find(|s| s.id == column);
-        if step.is_none() && !steps.is_empty() {
+        let work_of = |step| StepWork::of(&steps, step, &agent.step);
+        let work = steps
+            .iter()
+            .find(|step| Some(&step.id) == task.step.as_ref())
+            .and_then(work_of)
+            .or_else(|| {
+                let own = |work: &StepWork<'_>| work.part.id == agent.step;
+                steps.iter().filter_map(work_of).find(own)
+            });
+        if work.is_none() && !steps.is_empty() {
             anyhow::bail!("the agent's column is not one of the task's");
         }
         let repo = self.store.get_repository(&task.repo_id).await?;
@@ -1501,20 +1505,20 @@ impl Launcher {
                     .map(PathBuf::from),
             )
             .await?;
-        let (briefing, resume) = match step {
-            Some(step) => {
+        let (briefing, resume) = match work {
+            Some(work) => {
                 let mut transitions = self.store.list_task_transitions(&task.id).await?;
-                let entry = transitions.iter().rposition(|t| t.enters(&step.id));
+                let entry = transitions.iter().rposition(|t| t.enters(&work.step.id));
                 transitions.truncate(entry.map_or(0, |i| i + 1));
                 let (mut briefing, _) = self
-                    .column_entry_briefing(&task, &steps, step, &transitions, true)
+                    .column_entry_briefing(&task, &steps, work, &transitions, true)
                     .await?;
                 if let Some(brief) = &agent.brief {
                     briefing.push_str("\n\n");
                     briefing.push_str(brief);
                 }
                 let template = prompts::template_for(PromptKind::AgentResume);
-                (briefing, prompts::agent_resume(template, &task, step))
+                (briefing, prompts::agent_resume(template, &task, work.part))
             }
             None => (
                 self.task_first_briefing(&task).await?,
@@ -2949,6 +2953,33 @@ pub(crate) fn previous_report<'a>(
         })
         .and_then(|t| t.reason.as_deref())
         .unwrap_or("")
+}
+
+/// What one agent works: the step that the task is on or enters, and the part
+/// of it that the agent has. The part is a member of a parallel step, and the
+/// step itself elsewhere: the moves of the task name the step, and the texts
+/// for the agent name its part.
+#[derive(Clone, Copy)]
+pub(crate) struct StepWork<'a> {
+    pub(crate) step: &'a ariadne_store::GoalStep,
+    pub(crate) part: &'a ariadne_store::GoalStep,
+}
+
+impl<'a> StepWork<'a> {
+    /// What the agent staffed on `column` has of `step`. None where it works
+    /// no part of it.
+    pub(crate) fn of(
+        steps: &[ariadne_store::GoalStep],
+        step: &'a ariadne_store::GoalStep,
+        column: &str,
+    ) -> Option<Self> {
+        let part = match step.is_parallel() {
+            true => step.members.iter().find(|member| member.id == column)?,
+            false if ariadne_store::agent_column(steps, &step.id) == column => step,
+            false => return None,
+        };
+        Some(Self { step, part })
+    }
 }
 
 struct SwitchPlan {

@@ -15,6 +15,7 @@ import type {
 import { dispatchDomainEvent } from "@/events/dispatch"
 import {
   aGoal,
+  aParallelStep,
   aRepository,
   aSession,
   aSessionPage,
@@ -1376,4 +1377,67 @@ it("marks a task that waits for the user", async () => {
   expect(done.querySelector("[data-gate-sign]")).toBeTruthy()
   // What waits for the user stands first, whatever changed last.
   expect(rowTitles()).toEqual(["Waits", "Passed"])
+})
+
+it("stacks the members in one mark", async () => {
+  const steps = [
+    aStep({ id: "build", title: "Build" }),
+    aParallelStep(["Code", "Security", "Docs"]),
+    aStep({ id: "land", title: "Land" }),
+  ]
+  const agent = (step: string, model: string, session_id: string) => ({
+    id: `agent-${step}`,
+    step,
+    skills: ["code-review"],
+    model,
+    session_id,
+  })
+  stubDaemon([
+    aTask({
+      title: "Ship it",
+      goal_id: null,
+      steps,
+      step: "checks",
+      members: [
+        { id: "code", title: "Code", status: "completed", report: "No defect." },
+        { id: "security", title: "Security", status: "running", report: null },
+        { id: "docs", title: "Docs", status: "failed", report: "No page." },
+      ],
+      agents: [
+        agent("code", "codex-acp:o3", "01JSESSION00000000000CODE"),
+        agent("security", "codex-acp:o4", "01JSESSION000000000000SEC"),
+        agent("docs", "codex-acp:o5", "01JSESSION00000000000DOCS"),
+      ],
+    }),
+  ])
+  board([])
+  const row = await rowOf("Ship it")
+
+  // One mark for each step, and the small marks inside the one of the members.
+  const marks = [...row.querySelectorAll("[data-step-state]")]
+  expect(marks.map((mark) => mark.getAttribute("data-step-state"))).toEqual([
+    "done",
+    "current",
+    "ahead",
+  ])
+  const small = (mark: Element | undefined) =>
+    [...(mark?.querySelectorAll("[data-member-state]") ?? [])].map((one) =>
+      one.getAttribute("data-member-state"),
+    )
+  expect(marks.map(small)).toEqual([[], ["done", "current", "failed"], []])
+
+  // The tooltip names each member with its state, its model and its session.
+  await userEvent.setup({ delay: null }).hover(within(row).getByLabelText("Checks"))
+  const tooltip = (await screen.findByText("Code: done")).closest(
+    "[data-slot=tooltip-content]",
+  ) as HTMLElement
+  expect(within(tooltip).getByText("Security: current")).toBeTruthy()
+  expect(within(tooltip).getByText("Docs: failed")).toBeTruthy()
+  for (const model of ["codex-acp:o3", "codex-acp:o4", "codex-acp:o5"])
+    expect(await within(tooltip).findByText(model)).toBeTruthy()
+  expect(
+    within(tooltip)
+      .getAllByRole("link")
+      .map((link) => link.getAttribute("href")?.match(/01JSESSION\w+/)?.[0]),
+  ).toEqual(["01JSESSION00000000000CODE", "01JSESSION000000000000SEC", "01JSESSION00000000000DOCS"])
 })

@@ -45,6 +45,7 @@ async fn listed(args: &[&str], attention: AttentionListDto) -> Output {
         parent_id: None,
         parent_step: None,
         subtasks: Vec::new(),
+        members: Vec::new(),
         tree_usage: Default::default(),
         id: "dismissed-task".into(),
         goal_id: Some("goal".into()),

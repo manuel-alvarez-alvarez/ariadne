@@ -32,7 +32,8 @@ const newest = (sessions: SessionDto[]): SessionDto | undefined =>
 
 /**
  * The session of the column a task is in: the one its staffed agent runs,
- * where a column that shares a session means the agent of the column it names.
+ * where a column that shares a session means the agent of the column it names,
+ * and a parallel step the member that asks, else the first one that runs.
  * The list rows carry no step of their own, only the agent's id, so the column
  * is read off the task's agents. Of several, a live one first.
  */
@@ -46,9 +47,20 @@ function currentColumnSession(
   const agent = column
     ? stepAgent(task, column)
     : task.agents.find((candidate) => candidate.step === task.step)
-  if (!agent) return undefined
-  const ofAgent = sessions.filter((session) => session.task_agent_id === agent.id)
-  return newest(ofAgent.filter((session) => session.ended_at == null)) ?? newest(ofAgent)
+  const ofAgent = (id: string | undefined) => {
+    const own = sessions.filter((session) => id !== undefined && session.task_agent_id === id)
+    return newest(own.filter((session) => session.ended_at == null)) ?? newest(own)
+  }
+  if (!column?.members) return ofAgent(agent?.id)
+  const running = task.members
+    .filter(({ status }) => status === "running")
+    .flatMap(({ id }) => ofAgent(task.agents.find(({ step }) => step === id)?.id) ?? [])
+  return (
+    running.find(
+      ({ attention_reason }) =>
+        attention_reason === "waiting_permission" || attention_reason === "waiting_input",
+    ) ?? running[0]
+  )
 }
 
 /** The session id "Open web console" opens, or null while there is none. */

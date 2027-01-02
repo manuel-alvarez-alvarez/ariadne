@@ -3,11 +3,12 @@
 
 #![cfg(unix)]
 
+use std::collections::HashMap;
 use std::convert::Infallible;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::sse::{Event, Sse};
 use axum::routing::{get, post};
@@ -416,5 +417,142 @@ async fn run_piped_case(signal: Signal) {
 async fn a_revived_piped_console_exits_and_kills_on_sighup_and_sigterm() {
     for signal in [Signal::TERM, Signal::HUP] {
         run_piped_case(signal).await;
+    }
+}
+
+/// On a parallel step, `--step` opens the member it names. With no `--step`,
+/// `task attach` and `attach` open the member that asks, else the first one
+/// that runs.
+#[tokio::test]
+async fn a_step_flag_opens_a_member() {
+    const TASK: &str = "01m00000000000000000000010";
+    const LINT: &str = "01m00000000000000000000020";
+    const CODE: &str = "01m00000000000000000000021";
+    const SECURITY: &str = "01m00000000000000000000022";
+
+    #[derive(Clone)]
+    struct Members {
+        /// Whether the member `security` asks the user.
+        asks: bool,
+        opened: Arc<Mutex<Vec<String>>>,
+    }
+
+    async fn task(Path(id): Path<String>) -> Json<Value> {
+        let agent = |member: &str, session: &str| {
+            json!({"id": format!("agent-{member}"), "step": member, "skills": [],
+                   "model": "codex-acp:model", "effort": null, "session_id": session})
+        };
+        let member = |id: &str, status: &str| json!({"id": id, "title": id, "status": status, "report": null});
+        let form =
+            |id: &str| json!({"id": id, "title": id, "description": "", "skills": [], "ranks": []});
+        Json(json!({
+            "id": id, "goal_id": null, "repo_id": "r", "title": "t", "description": "",
+            "status": "in_progress", "step": "checks", "workflow": "checked",
+            "steps": [{
+                "form": "parallel", "id": "checks", "title": "Checks", "description": "",
+                "skills": [], "ranks": [], "session": null, "gates": [], "subflow": null,
+                "members": [form("lint"), form("code"), form("security")]
+            }],
+            "members": [
+                member("lint", "completed"), member("code", "running"),
+                member("security", "running")
+            ],
+            "agents": [agent("lint", LINT), agent("code", CODE), agent("security", SECURITY)],
+            "depends_on": [], "branch": "b", "worktree_path": null, "stalled": false,
+            "merge_commit": null, "pr_url": null, "reason": null,
+            "usage": serde_json::to_value(ariadne_api::tasks::TaskUsageDto::default()).unwrap(),
+            "created_at": "2026-12-31T00:00:00Z", "updated_at": "2026-12-31T00:00:00Z",
+            "host": "local", "host_unreachable": false
+        }))
+    }
+
+    async fn sessions(
+        State(stub): State<Members>,
+        Query(query): Query<HashMap<String, String>>,
+    ) -> Json<Value> {
+        // The newest session is first, which is not the order of the members.
+        let listed =
+            [("security", SECURITY), ("code", CODE), ("lint", LINT)].map(|(member, id)| {
+                let mut session = session_json(id, "idle");
+                session["seat"] = "agent".into();
+                session["task_id"] = TASK.into();
+                session["task_agent_id"] = format!("agent-{member}").into();
+                session["attention_reason"] = match stub.asks && member == "security" {
+                    true => "waiting_input".into(),
+                    false => Value::Null,
+                };
+                session
+            });
+        let sessions = match query.contains_key("task") {
+            true => listed.to_vec(),
+            false => Vec::new(),
+        };
+        Json(
+            json!({"sessions": sessions, "next_cursor": null, "total": sessions.len(),
+                    "unreachable_hosts": []}),
+        )
+    }
+
+    async fn session(Path(id): Path<String>) -> Result<Json<Value>, StatusCode> {
+        match id == TASK {
+            true => Err(StatusCode::NOT_FOUND),
+            false => Ok(Json(session_json(&id, "idle"))),
+        }
+    }
+
+    async fn opened(
+        State(stub): State<Members>,
+        Path(id): Path<String>,
+    ) -> Sse<impl futures_util::Stream<Item = Result<Event, Infallible>>> {
+        stub.opened.lock().unwrap().push(id);
+        let opening = Event::default()
+            .event("snapshot")
+            .data(serde_json::to_string(&snapshot_json()).unwrap());
+        Sse::new(stream::once(async move { Ok(opening) }).chain(stream::pending()))
+    }
+
+    for (asks, args, member) in [
+        (
+            true,
+            ["task", "attach", TASK, "--step", "code"].as_slice(),
+            CODE,
+        ),
+        (false, &["task", "attach", TASK, "--step", "lint"], LINT),
+        (true, &["task", "attach", TASK], SECURITY),
+        (false, &["task", "attach", TASK], CODE),
+        (true, &["attach", TASK], SECURITY),
+    ] {
+        let stub = Members {
+            asks,
+            opened: Arc::default(),
+        };
+        let app = Router::new()
+            .route("/v1/tasks/{id}", get(task))
+            .route("/v1/sessions", get(sessions))
+            .route("/v1/sessions/{id}", get(session))
+            .route("/v1/sessions/{id}/trajectory/stream", get(opened))
+            .route("/v1/sessions/{id}/trajectory", get(trajectory))
+            .with_state(stub.clone());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+        // With no more input, the piped console leaves by itself.
+        let output = Command::new(env!("CARGO_BIN_EXE_ariadne"))
+            .args(["--endpoint", &format!("http://{address}")])
+            .args(args)
+            .env("ARIADNE_TELEMETRY", "off")
+            .stdin(std::process::Stdio::null())
+            .kill_on_drop(true)
+            .output()
+            .await
+            .unwrap();
+        server.abort();
+        assert_eq!(
+            *stub.opened.lock().unwrap(),
+            [member],
+            "{args:?}, asks: {asks}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
     }
 }

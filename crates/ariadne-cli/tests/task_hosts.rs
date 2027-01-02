@@ -20,6 +20,7 @@ fn task(id: &str, title: &str, host: &str, host_unreachable: bool) -> Value {
         parent_id: None,
         parent_step: None,
         subtasks: Vec::new(),
+        members: Vec::new(),
         tree_usage: Default::default(),
         step: None,
         operation: None,

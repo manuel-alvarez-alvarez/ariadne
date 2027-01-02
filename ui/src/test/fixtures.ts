@@ -69,6 +69,21 @@ export function aStep(overrides: Partial<WorkflowStepDto> = {}): WorkflowStepDto
   }
 }
 
+/** A parallel step whose members are `titles`, each with its title in kebab case as its id. */
+export function aParallelStep(
+  titles: readonly string[],
+  overrides: Partial<WorkflowStepDto> = {},
+): WorkflowStepDto {
+  const members = titles.map((title) => ({
+    id: title.toLowerCase().replaceAll(" ", "-"),
+    title,
+    description: "",
+    skills: ["code-review"],
+    ranks: [],
+  }))
+  return aStep({ form: "parallel", id: "checks", title: "Checks", members, ...overrides })
+}
+
 export function aWorkflow(overrides: Partial<WorkflowDto> = {}): WorkflowDto {
   return {
     name: "develop-review-land",
@@ -158,6 +173,7 @@ export function aTask(overrides: Partial<TaskDto> = {}): TaskDto {
     base_branch: "main",
     landing: "merge",
     wait: null,
+    members: [],
     repo_id: REPO_ID,
     stalled: false,
     agents: [

@@ -64,6 +64,8 @@ pub struct TaskListParts {
     pub workflows: HashMap<String, String>,
     /// As [`Store::task_steps`] answers it, for each task in `workflows`.
     pub steps: HashMap<String, Vec<GoalStep>>,
+    /// The members of the parallel step that each task is on.
+    pub members: HashMap<String, Vec<crate::TaskMember>>,
     /// The subtasks of each fan-out step, counted, for each task that has
     /// such a step.
     pub subtasks: HashMap<String, Vec<crate::SubtaskCount>>,
@@ -213,7 +215,7 @@ impl Store {
         .collect();
 
         let saved: Vec<SavedStep> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-            "SELECT task_id, fan_out, '' AS goal_id, ordinal, id, title, description, skills,
+            "SELECT task_id, fan_out, parallel, '' AS goal_id, ordinal, id, title, description, skills,
                     ranks, session, gates
                FROM remote_task_steps WHERE task_id IN ({IDS}) ORDER BY task_id, ordinal"
         )))
@@ -253,10 +255,12 @@ impl Store {
             })
             .collect();
 
+        let members = self.members_of_tasks(&task_ids).await?;
         let subtasks = self.subtask_counts(tasks, &steps).await?;
         let tree_usage = self.usage_of_trees(&ids).await?;
 
         Ok(TaskListParts {
+            members,
             subtasks,
             tree_usage,
             unplaced: unplaced.into_iter().collect(),

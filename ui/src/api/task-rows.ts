@@ -28,12 +28,15 @@ export function taskRow(task: TaskDto): TaskRowDto {
     title: task.title,
     status: task.status,
     step: task.step,
-    steps: task.steps?.map(({ id, title, form, session, gates }) => ({
+    // A whole task of an older Ariadne has none.
+    members: task.members?.map(({ id, title, status }) => ({ id, title, status })),
+    steps: task.steps?.map(({ id, title, form, session, gates, members }) => ({
       id,
       title,
       form,
       session,
       gates,
+      members: members?.map(({ id, title }) => ({ id, title })),
     })),
     agent: agent && { model: agent.model, effort: agent.effort },
     stalled: task.stalled,

@@ -79,27 +79,32 @@ pub enum RevokeOutcome {
     Changed,
 }
 
-const TASK_STEPS: &str = "SELECT fan_out, COALESCE(?, '') AS goal_id, ordinal, id, title, description, skills, ranks, session, gates FROM remote_task_steps WHERE task_id = ? UNION ALL SELECT '' AS fan_out, goal_id, ordinal, id, title, description, skills, ranks, session, gates FROM goal_steps WHERE goal_id = ? AND NOT EXISTS (SELECT 1 FROM remote_task_steps WHERE task_id = ?) ORDER BY fan_out, ordinal";
+const TASK_STEPS: &str = "SELECT fan_out, parallel, COALESCE(?, '') AS goal_id, ordinal, id, title, description, skills, ranks, session, gates FROM remote_task_steps WHERE task_id = ? UNION ALL SELECT '' AS fan_out, '' AS parallel, goal_id, ordinal, id, title, description, skills, ranks, session, gates FROM goal_steps WHERE goal_id = ? AND NOT EXISTS (SELECT 1 FROM remote_task_steps WHERE task_id = ?) ORDER BY fan_out, ordinal";
 
 /// A saved step with the fan-out step that holds it: the ids from the list of
 /// the task down to that step, with `/` between them. Empty for a step of the
-/// list of the task.
+/// list of the task. A member of a parallel step names that step, and each
+/// other step names none.
 #[derive(sqlx::FromRow)]
 pub(crate) struct SavedStepRow {
     pub(crate) fan_out: String,
+    pub(crate) parallel: String,
     #[sqlx(flatten)]
     pub(crate) step: GoalStep,
 }
 
-/// The steps of one task from its `rows`, each fan-out step with its subflow.
+/// The steps of one task from its `rows`, each fan-out step with its subflow
+/// and each parallel step with its members.
 pub(crate) fn step_tree(rows: Vec<SavedStepRow>) -> Vec<GoalStep> {
-    fn list(
-        held: &mut std::collections::HashMap<String, Vec<GoalStep>>,
-        path: &str,
-    ) -> Option<Vec<GoalStep>> {
-        let mut steps = held.remove(path)?;
+    type Held = std::collections::HashMap<(String, String), Vec<GoalStep>>;
+    fn list(held: &mut Held, path: &str) -> Option<Vec<GoalStep>> {
+        let mut steps = held.remove(&(path.to_string(), String::new()))?;
         steps.sort_by_key(|step| step.ordinal);
         for step in &mut steps {
+            if let Some(mut members) = held.remove(&(path.to_string(), step.id.clone())) {
+                members.sort_by_key(|member| member.ordinal);
+                step.members = members;
+            }
             let inner = match path {
                 "" => step.id.clone(),
                 _ => format!("{path}/{}", step.id),
@@ -108,9 +113,11 @@ pub(crate) fn step_tree(rows: Vec<SavedStepRow>) -> Vec<GoalStep> {
         }
         Some(steps)
     }
-    let mut held: std::collections::HashMap<String, Vec<GoalStep>> = Default::default();
+    let mut held = Held::default();
     for row in rows {
-        held.entry(row.fan_out).or_default().push(row.step);
+        held.entry((row.fan_out, row.parallel))
+            .or_default()
+            .push(row.step);
     }
     list(&mut held, "").unwrap_or_default()
 }
@@ -185,25 +192,29 @@ impl Store {
     }
 
     /// Write `steps` as the saved steps of task `id`, each fan-out step with
-    /// its subflow (workflows, "Saved steps of a task").
+    /// its subflow and each parallel step with its members (workflows, "Saved
+    /// steps of a task").
     pub(crate) async fn save_steps_in_tx(
         tx: &mut Transaction<'_, Sqlite>,
         id: &str,
         steps: &[GoalStep],
     ) -> Result<()> {
-        let mut lists = vec![(String::new(), steps)];
-        while let Some((fan_out, steps)) = lists.pop() {
+        let mut lists = vec![(String::new(), String::new(), steps)];
+        while let Some((fan_out, parallel, steps)) = lists.pop() {
             for (ordinal, step) in steps.iter().enumerate() {
-                sqlx::query("INSERT INTO remote_task_steps (task_id, fan_out, ordinal, id, title, description, skills, ranks, session, gates) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
-                    .bind(id).bind(&fan_out).bind(ordinal as i64).bind(&step.id).bind(&step.title)
+                sqlx::query("INSERT INTO remote_task_steps (task_id, fan_out, parallel, ordinal, id, title, description, skills, ranks, session, gates) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+                    .bind(id).bind(&fan_out).bind(&parallel).bind(ordinal as i64).bind(&step.id).bind(&step.title)
                     .bind(&step.description).bind(&step.skills).bind(&step.ranks)
                     .bind(&step.session).bind(&step.gates).execute(&mut **tx).await?;
+                if step.is_parallel() {
+                    lists.push((fan_out.clone(), step.id.clone(), &step.members));
+                }
                 if let Some(subflow) = &step.subflow {
                     let inner = match fan_out.as_str() {
                         "" => step.id.clone(),
                         _ => format!("{fan_out}/{}", step.id),
                     };
-                    lists.push((inner, subflow));
+                    lists.push((inner, String::new(), subflow));
                 }
             }
         }
@@ -265,7 +276,7 @@ impl Store {
                         .fetch_optional(&mut **tx)
                         .await?
                         .ok_or_else(|| crate::not_found("workflow", workflow))?;
-                saved.runnable_steps()?
+                saved.task_steps(&Self::workflow_catalog_in_tx(tx).await?)?
             }
         };
         Self::check_step_staffing(&steps, landing, agents, Some("active"))?;
@@ -479,11 +490,7 @@ impl Store {
                 .execute(&mut *tx)
                 .await?;
         }
-        for step in new.steps {
-            sqlx::query("INSERT INTO remote_task_steps (task_id, ordinal, id, title, description, skills, ranks, session, gates) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
-                .bind(&new.id).bind(step.ordinal).bind(step.id).bind(step.title).bind(step.description)
-                .bind(step.skills).bind(step.ranks).bind(step.session).bind(step.gates).execute(&mut *tx).await?;
-        }
+        Self::save_steps_in_tx(&mut tx, &new.id, &new.steps).await?;
         Self::staff_agents_in_tx(&mut tx, &new.id, &new.agents).await?;
         if let Some(moved) = &new.moved {
             Self::record_move_in_tx(&mut tx, &new.id, moved.step.as_deref()).await?;
@@ -523,7 +530,12 @@ impl Store {
         sqlx::query("UPDATE tasks SET title=?, description=?, branch=?, status='pending', step=NULL, wait=NULL, stalled=0, merge_commit=NULL, pr_url=NULL, updated_at=?, title_source=?, title_session_id=?, base_branch=?, landing=? WHERE id=?")
             .bind(&new.title).bind(&new.description).bind(&moved.branch).bind(&ts).bind(&new.title_source).bind(&new.title_session_id).bind(&new.base_branch).bind(new.landing.as_str()).bind(&new.id)
             .execute(&mut *tx).await?;
-        for table in ["remote_task_steps", "task_workflows", "task_auto_retries"] {
+        for table in [
+            "remote_task_steps",
+            "task_members",
+            "task_workflows",
+            "task_auto_retries",
+        ] {
             sqlx::query(sqlx::AssertSqlSafe(format!(
                 "DELETE FROM {table} WHERE task_id = ?"
             )))
@@ -538,11 +550,7 @@ impl Store {
                 .execute(&mut *tx)
                 .await?;
         }
-        for step in &new.steps {
-            sqlx::query("INSERT INTO remote_task_steps (task_id, ordinal, id, title, description, skills, ranks, session, gates) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
-                .bind(&new.id).bind(step.ordinal).bind(&step.id).bind(&step.title).bind(&step.description)
-                .bind(&step.skills).bind(&step.ranks).bind(&step.session).bind(&step.gates).execute(&mut *tx).await?;
-        }
+        Self::save_steps_in_tx(&mut tx, &new.id, &new.steps).await?;
         sqlx::query("DELETE FROM task_agents WHERE task_id = ?")
             .bind(&new.id)
             .execute(&mut *tx)

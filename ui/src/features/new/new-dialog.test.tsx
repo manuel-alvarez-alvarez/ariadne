@@ -13,6 +13,7 @@ import {
   aGoal,
   aModel,
   anEffort,
+  aParallelStep,
   aRepository,
   aSkill,
   aStep,
@@ -446,4 +447,46 @@ it("shows the reason of a refused base and keeps the text", async () => {
 
   expect(await screen.findByText(/main~1 is no branch name/)).toBeTruthy()
   expect(baseField()).toHaveProperty("value", "main~1")
+})
+
+it("has a row for each member of a parallel step and for each step of an include", async () => {
+  const seen = stubDaemon({
+    "/v1/workflows": [
+      WORKFLOW,
+      aWorkflow({
+        name: "checked",
+        steps: [
+          aParallelStep(["Code", "Security"]),
+          { form: "include", workflow: "build-test" },
+          aStep({ id: "land", title: "Land" }),
+        ],
+      }),
+    ],
+  })
+  openNewDialog({ kind: "task" })
+  await pickRepository(/^\/work\/ariadne/)
+  await choose("Workflow", "checked")
+
+  await screen.findByRole("button", { name: "Code runs on" })
+  const rows = screen.getAllByRole("button", { name: / runs on$/ })
+  const titles = ["Code", "Security", "Build", "Test", "Land"]
+  expect(rows.map((row) => row.getAttribute("aria-label"))).toEqual(
+    titles.map((title) => `${title} runs on`),
+  )
+  // The include has the steps of its workflow, the shared one too.
+  expect(screen.getByText("Worked by the agent of Build.")).toBeTruthy()
+
+  for (const title of titles) await pickModel(MODEL.id, undefined, `${title} runs on`)
+  describeWork("Check the typo")
+  submit("task")
+  await waitFor(() => expect(posted(seen)).toHaveLength(1))
+  await closed()
+  expect(sent(seen).workflow).toBe("checked")
+  expect(sent(seen).agents.map(({ step }: { step: string }) => step)).toEqual([
+    "code",
+    "security",
+    "build",
+    "test",
+    "land",
+  ])
 })

@@ -4,12 +4,21 @@ import userEvent from "@testing-library/user-event"
 import { afterEach, expect, it, vi } from "vitest"
 
 import type { TaskDto } from "@/api"
-import { aGoal, aModel, anEffort, aRepository, aSkill, aStep, aTask } from "@/test/fixtures"
+import {
+  aGoal,
+  aModel,
+  anEffort,
+  aParallelStep,
+  aRepository,
+  aSkill,
+  aStep,
+  aTask,
+} from "@/test/fixtures"
 import { daemonFetch, jsonResponse, renderScreen } from "@/test/harness"
 import { forgetHosts, LOCAL, stubHosts } from "@/test/hosts"
 import { pagedTasks } from "@/test/paged-tasks"
 import type { SubtaskPlace } from "./subtasks"
-import { CreateSubtaskDialog, CreateTaskDialog } from "./task-form-dialog"
+import { CreateSubtaskDialog, CreateTaskDialog, EditTaskDialog } from "./task-form-dialog"
 
 afterEach(() => forgetHosts())
 
@@ -372,5 +381,50 @@ it("offers the subtasks of every page as dependencies of a new subtask", async (
     "Subtask 3",
     "Subtask 2",
     "Subtask 1",
+  ])
+})
+
+it("has a row for each member of a parallel step, and saves each one", async () => {
+  const agent = (step: string, skills: string[]) => ({
+    id: `agent-${step}`,
+    step,
+    skills,
+    model: "codex-acp:gpt-5.5",
+  })
+  const task = aTask({
+    goal_id: null,
+    title: "Check the parser",
+    status: "pending",
+    step: null,
+    steps: [aStep({ id: "build", title: "Build" }), aParallelStep(["Code", "Security"])],
+    agents: [
+      agent("build", ["coding"]),
+      agent("code", ["code-review"]),
+      agent("security", ["security-review"]),
+    ],
+  })
+  const seen = stubHosts(
+    { local: { ...EMPTY, "/v1/tasks": pageOf([]), [`/v1/tasks/${task.id}`]: task } },
+    [LOCAL],
+  )
+  renderScreen(<EditTaskDialog host="local" taskId={task.id} open onOpenChange={vi.fn()} />)
+
+  const skills = await screen.findAllByLabelText<HTMLInputElement>(/ skills$/)
+  expect(skills.map((field) => [field.getAttribute("aria-label"), field.value])).toEqual([
+    ["Build skills", "coding"],
+    ["Code skills", "code-review"],
+    ["Security skills", "security-review"],
+  ])
+  // The parallel step has no agent of its own.
+  expect(screen.queryByRole("button", { name: "Checks runs on" })).toBeNull()
+
+  fireEvent.change(screen.getByLabelText("Title"), { target: { value: "Check the lexer" } })
+  fireEvent.click(screen.getByRole("button", { name: "Save changes" }))
+  await waitFor(() => expect(seen.some((one) => one.method === "PATCH")).toBe(true))
+  const body = JSON.parse(seen.find((one) => one.method === "PATCH")?.body ?? "")
+  expect(body.agents.map((one: { step: string }) => one.step)).toEqual([
+    "build",
+    "code",
+    "security",
   ])
 })

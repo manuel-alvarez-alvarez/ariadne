@@ -137,7 +137,8 @@ pub(crate) async fn collect_raw(store: &Store, launcher: &Launcher) -> Attention
 pub async fn work_is_active(store: &Store, session: &AgentSession) -> bool {
     match session.seat() {
         None => session.status().is_live(),
-        // Only the current column's agent is owed anything, and not even it
+        // Only the current column's agent is owed anything (on a parallel
+        // step, the agent of each member that still runs), and not even it
         // once it passed its step and the task waits for the user. The agent
         // of a passed fan-out step still answers for its subtasks
         // (http-api-event-stream-and-usage, "Attention on an awaited agent").
@@ -151,9 +152,9 @@ pub async fn work_is_active(store: &Store, session: &AgentSession) -> bool {
             task.status() == TaskStatus::InProgress
                 && !task.waits_for_approval()
                 && store
-                    .current_column_agent(&task)
+                    .current_agents(&task)
                     .await
-                    .is_ok_and(|a| a.is_some_and(|a| &a.id == id))
+                    .is_ok_and(|agents| agents.iter().any(|a| &a.id == id))
         }
         // The goal is the orchestrator's whole job, and it holds that job
         // for the whole goal: the plan is a hand-off, not an ending. It is
@@ -210,9 +211,10 @@ pub(crate) async fn work_is_active_checked(store: &Store, session: &AgentSession
             task.status() == TaskStatus::InProgress
                 && !task.waits_for_approval()
                 && store
-                    .current_column_agent(&task)
+                    .current_agents(&task)
                     .await?
-                    .is_some_and(|a| &a.id == id)
+                    .iter()
+                    .any(|a| &a.id == id)
         }
         Some(Seat::Orchestrator | Seat::Agent) => {
             let goal_id = session.goal_id.as_deref().unwrap_or_default();

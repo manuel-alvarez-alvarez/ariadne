@@ -121,9 +121,12 @@ ended session alive with no console, revive it with
 ```sh
 ariadne attach <goal-id>                 # the orchestrator
 ariadne attach <task-id>                 # the agent of the task's current column
-ariadne task attach <task-id> --step review   # one column's agent instead
+ariadne task attach <task-id> --step review   # one column's or one member's agent
 ariadne attach <session-id>              # one specific session, live or ended
 ```
+
+On a [parallel step](workflows.md#a-parallel-step), a task id opens the member
+that asks you something, else the first one that runs.
 
 In a terminal the console is full screen. It takes the alternate screen of
 the terminal, and it gives the screen back when you leave. Your shell and its

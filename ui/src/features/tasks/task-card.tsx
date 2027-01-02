@@ -61,7 +61,7 @@ import { StackedBadge, stackedOn } from "./stacked"
 import { STALLED_META } from "./stalled"
 import { TASK_STATUS_META } from "./status"
 import { StepTrack } from "./step-track"
-import { describedSteps, findStep, stepAgent, stepTitle, type TrackStep } from "./steps"
+import { agentSteps, describedSteps, findStep, stepAgent, stepTitle, type TrackStep } from "./steps"
 import { TaskMenu } from "./task-actions"
 
 /**
@@ -438,7 +438,9 @@ export function cardHints(
   },
 ): string[] {
   const steps = describedSteps(columns, whole)
-  const currentAgent = whole && currentStep ? stepAgent(whole, currentStep) : undefined
+  const currentAgents = (whole && currentStep ? agentSteps([currentStep]) : []).flatMap(
+    (step) => (whole && stepAgent(whole, step)) ?? [],
+  )
   const hints: string[] = []
   if (flagged) hints.push(SESSION_ATTENTION_META[flagged].hint)
   if (state) hints.push(`${state.label}. ${state.hint}`)
@@ -447,7 +449,7 @@ export function cardHints(
     hints.push(
       `Workflow: ${steps.map((step) => (step.id === currentStep?.id ? `${step.title} (current)` : step.title)).join(", ")}`,
     )
-  for (const step of steps) {
+  for (const step of agentSteps(steps)) {
     const staffed = whole && stepAgent(whole, step)
     const agent = staffed
       ? `; ${staffed.model} @ ${staffed.effort ?? "default"}; skills ${staffed.skills.length > 0 ? staffed.skills.join(", ") : "none"}${staffed.session_id ? `; session ${staffed.session_id}` : ""}`
@@ -461,7 +463,7 @@ export function cardHints(
     )
   }
   if (currentStep) hints.push(`Current step ${currentStep.title}`)
-  if (currentAgent)
+  for (const currentAgent of currentAgents)
     hints.push(
       `Current model ${currentAgent.model}; reasoning effort ${currentAgent.effort ?? "default"}`,
     )

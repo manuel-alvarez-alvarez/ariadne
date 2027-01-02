@@ -10,7 +10,7 @@ import type {
 } from "@/api"
 import { modelRefField } from "@/features/models/model-ref"
 import { parseSkillNames as parseSkills } from "@/features/skills/parse"
-import { isShared } from "./steps"
+import { agentSteps, isShared } from "./steps"
 
 export const taskFormSchema = z.object({
   title: z.string().trim().min(1, "Give the task a title."),
@@ -35,8 +35,9 @@ export function taskToFormValues(
   return {
     title: task?.title ?? "",
     description: task?.description ?? "",
-    // A column with `session:` has no agent of its own, so it has no row.
-    agents: steps
+    // A column with `session:` has no agent of its own, so it has no row, and a
+    // parallel step has one for each member.
+    agents: agentSteps(steps)
       .filter((step) => !isShared(step))
       .map((step) => {
         const agent = task?.agents.find((candidate) => candidate.step === step.id)

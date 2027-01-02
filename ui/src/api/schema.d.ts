@@ -6189,6 +6189,12 @@ export interface components {
             /** @description Why Ariadne cannot do this, and what to do, in plain words. */
             reason: string;
         };
+        /**
+         * @description The state of one member of the parallel step that a task is on (workflows,
+         *     "Entry into a parallel step").
+         * @enum {string}
+         */
+        MemberStatus: "running" | "completed" | "failed";
         /** @description Text the agent wrote, or a message the user sent into the running turn. */
         MessageStepDto: {
             content: components["schemas"]["ContentBlockDto"][];
@@ -7954,6 +7960,11 @@ export interface components {
              *     onto its base, `pr` for a request into it.
              */
             landing: components["schemas"]["Landing"];
+            /**
+             * @description The members of the parallel step that the task is on, in the order of
+             *     its list, each with its state. Empty on each other step.
+             */
+            members: components["schemas"]["TaskMemberDto"][];
             /** @description The commit the task landed as, where its last column reported one. */
             merge_commit?: string | null;
             operation?: components["schemas"]["PrOperation"] | null;
@@ -8046,6 +8057,15 @@ export interface components {
             source_goal?: components["schemas"]["SourceGoalReference"] | null;
             workflow: components["schemas"]["TaskWorkflowContext"];
         };
+        /** @description One member of the parallel step that a task is on. */
+        TaskMemberDto: {
+            /** @example review-code */
+            id: string;
+            /** @description What its agent passed it or failed it with. Null while it runs. */
+            report?: string | null;
+            status: components["schemas"]["MemberStatus"];
+            title: string;
+        };
         /** @description One page of `GET /v1/tasks`, newest task first. */
         TaskPageDto: {
             /**
@@ -8111,6 +8131,11 @@ export interface components {
             landing: components["schemas"]["Landing"];
             /** @description The latest RFC 3339 activity of a session of this task, ended sessions included. */
             last_activity_at?: string | null;
+            /**
+             * @description The members of the parallel step that the task is on
+             *     (`TaskDto.members`), with no report.
+             */
+            members?: components["schemas"]["TaskRowMemberDto"][];
             operation?: components["schemas"]["PrOperation"] | null;
             /** @description The parent of a subtask (`TaskDto.parent_id`). */
             parent_id?: string | null;
@@ -8146,6 +8171,12 @@ export interface components {
             goal_id: string;
             title: string;
         };
+        /** @description One member of the parallel step that a task is on, in a list. */
+        TaskRowMemberDto: {
+            id: string;
+            status: components["schemas"]["MemberStatus"];
+            title: string;
+        };
         /** @description One column of a [`TaskRowDto`]. */
         TaskRowStepDto: {
             /** @description A daemon of the release before gives none: it has agent steps alone. */
@@ -8153,8 +8184,15 @@ export interface components {
             /** @description The gates of the column, in the order of the document. */
             gates?: components["schemas"]["StepGate"][];
             id: string;
+            /** @description The members of a parallel step, in the order of its list. */
+            members?: components["schemas"]["TaskRowStepMemberDto"][];
             /** @description The column whose session this one shares. */
             session?: string | null;
+            title: string;
+        };
+        /** @description One member of a parallel step of a task, in a list. */
+        TaskRowStepMemberDto: {
+            id: string;
             title: string;
         };
         /**

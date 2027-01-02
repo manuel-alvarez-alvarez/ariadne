@@ -5,7 +5,7 @@ import {
   type WorkflowStepDto,
 } from "@/api"
 import { parseSkillNames as parseSkills } from "@/features/skills/parse"
-import { isShared } from "./steps"
+import { agentSteps, isShared } from "./steps"
 
 /** The workflow field's value for a task that runs no workflow. */
 export const NO_WORKFLOW = "-"
@@ -33,11 +33,12 @@ interface StandaloneTaskValues {
 
 /**
  * The staffing rows of a workflow's columns, or the one row of no workflow. A
- * column with `session:` has no agent of its own, so it has no row.
+ * column with `session:` has no agent of its own, so it has no row, and a parallel
+ * step has one for each member.
  */
 export function staffingRows(steps: readonly WorkflowStepDto[] | null): StaffedAgent[] {
   if (steps === null) return [{ step: "", skills: "", model: "", effort: "" }]
-  return steps
+  return agentSteps(steps)
     .filter((step) => !isShared(step))
     .map((step) => ({
       step: step.id,

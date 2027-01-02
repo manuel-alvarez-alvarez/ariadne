@@ -1244,6 +1244,10 @@ pub struct GoalStep {
     /// None for each other step, and for a column of a goal.
     #[sqlx(skip)]
     pub subflow: Option<Vec<GoalStep>>,
+    /// The members of a parallel step, in the order of its list, as the task
+    /// saved them. Empty for each other step, and for a column of a goal.
+    #[sqlx(skip)]
+    pub members: Vec<GoalStep>,
 }
 
 impl GoalStep {
@@ -1272,11 +1276,33 @@ impl GoalStep {
         self.subflow.is_some()
     }
 
-    /// The row of an agent step, with no subflow. Its task or its goal comes
-    /// with the insert.
+    /// Whether the step has members in place of an agent of its own: the step
+    /// is a parallel step (workflows, "Forms of a step").
+    pub fn is_parallel(&self) -> bool {
+        !self.members.is_empty()
+    }
+
+    /// The row of a step, with its members and with no subflow. Its task or
+    /// its goal comes with the insert.
     pub(crate) fn of(ordinal: usize, step: &ariadne_core::workflow::WorkflowStep) -> Self {
+        let members = step.members.iter().enumerate();
         Self {
             subflow: None,
+            members: members
+                .map(|(ordinal, member)| Self {
+                    subflow: None,
+                    members: Vec::new(),
+                    goal_id: String::new(),
+                    ordinal: ordinal as i64,
+                    id: member.id.clone(),
+                    title: member.title.clone(),
+                    description: member.description.clone(),
+                    skills: serde_json::to_string(&member.skills).expect("skills serialize"),
+                    ranks: serde_json::to_string(&member.ranks).expect("ranks serialize"),
+                    session: None,
+                    gates: "[]".into(),
+                })
+                .collect(),
             goal_id: String::new(),
             ordinal: ordinal as i64,
             id: step.id.clone(),

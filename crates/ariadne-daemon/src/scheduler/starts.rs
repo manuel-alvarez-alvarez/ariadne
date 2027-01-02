@@ -109,9 +109,10 @@ pub(super) struct Starts {
     waiting: BTreeMap<String, (Rank, bool)>,
     /// The tasks whose idle agent waits for a place to take a turn.
     turns: HashSet<String>,
-    /// The column entry handed to each task's agent, and the launch it was
-    /// handed to: the driver marks the entry briefed only once it sends it.
-    handed: HashMap<String, (String, Option<String>)>,
+    /// The column entry handed to each agent of a task, by the task and the
+    /// session of the agent, and the launch it was handed to: the driver marks
+    /// the entry briefed only once it sends it.
+    handed: HashMap<String, HashMap<String, (String, Option<String>)>>,
     pass: Option<Pass>,
     /// When the interval that paced work waits for ends.
     pub(super) interval_ends: Option<Instant>,
@@ -190,8 +191,10 @@ impl Starts {
 
     /// The agent of `session` took the column entry `entry` of `task`.
     pub(super) fn entry_handed(&mut self, task: &str, entry: &str, session: &AgentSession) {
-        self.handed
-            .insert(task.into(), (entry.to_string(), session.launch_id.clone()));
+        self.handed.entry(task.into()).or_default().insert(
+            session.id.clone(),
+            (entry.to_string(), session.launch_id.clone()),
+        );
     }
 
     /// Whether the running agent of `session` has the column entry `entry`
@@ -199,6 +202,7 @@ impl Starts {
     pub(super) fn has_entry(&self, task: &str, entry: &str, session: &AgentSession) -> bool {
         self.handed
             .get(task)
+            .and_then(|sessions| sessions.get(&session.id))
             .is_some_and(|(had, launch)| had == entry && *launch == session.launch_id)
     }
 

@@ -1,7 +1,7 @@
 //! Task DTOs.
 
 use ariadne_core::workflow::StepGate;
-use ariadne_core::{Landing, TaskStatus, TaskWait};
+use ariadne_core::{Landing, MemberStatus, TaskStatus, TaskWait};
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 
@@ -84,6 +84,11 @@ pub struct TaskDto {
     #[serde(default)]
     #[schema(required = true)]
     pub wait: Option<TaskWait>,
+    /// The members of the parallel step that the task is on, in the order of
+    /// its list, each with its state. Empty on each other step.
+    #[serde(default)]
+    #[schema(required = true)]
+    pub members: Vec<TaskMemberDto>,
     pub worktree_path: Option<String>,
     /// Set when the agent went idle without advancing the task.
     pub stalled: bool,
@@ -131,6 +136,17 @@ pub struct TaskDto {
     /// until then.
     #[serde(default)]
     pub host_pending: bool,
+}
+
+/// One member of the parallel step that a task is on.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct TaskMemberDto {
+    #[schema(example = "review-code")]
+    pub id: String,
+    pub title: String,
+    pub status: MemberStatus,
+    /// What its agent passed it or failed it with. Null while it runs.
+    pub report: Option<String>,
 }
 
 /// The subtasks of one fan-out step of a task, counted.
@@ -452,6 +468,10 @@ pub struct TaskRowDto {
     /// What the task waits for on its step (`TaskDto.wait`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wait: Option<TaskWait>,
+    /// The members of the parallel step that the task is on
+    /// (`TaskDto.members`), with no report.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub members: Vec<TaskRowMemberDto>,
     /// The pull or merge request of the task (`TaskDto.pr_url`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pr_url: Option<String>,
@@ -515,6 +535,24 @@ pub struct TaskRowStepDto {
     /// The gates of the column, in the order of the document.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub gates: Vec<StepGate>,
+    /// The members of a parallel step, in the order of its list.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub members: Vec<TaskRowStepMemberDto>,
+}
+
+/// One member of a parallel step of a task, in a list.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct TaskRowStepMemberDto {
+    pub id: String,
+    pub title: String,
+}
+
+/// One member of the parallel step that a task is on, in a list.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct TaskRowMemberDto {
+    pub id: String,
+    pub title: String,
+    pub status: MemberStatus,
 }
 
 /// What the one agent of a task with no workflow runs on.
@@ -578,6 +616,24 @@ impl TaskRowDto {
                     form: step.form,
                     session: step.session,
                     gates: step.gates,
+                    members: step
+                        .members
+                        .into_iter()
+                        .flatten()
+                        .map(|member| TaskRowStepMemberDto {
+                            id: member.id,
+                            title: member.title,
+                        })
+                        .collect(),
+                })
+                .collect(),
+            members: task
+                .members
+                .into_iter()
+                .map(|member| TaskRowMemberDto {
+                    id: member.id,
+                    title: member.title,
+                    status: member.status,
                 })
                 .collect(),
             usage: task.usage.total,

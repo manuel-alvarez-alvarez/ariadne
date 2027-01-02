@@ -665,8 +665,8 @@ async fn orchestration_needs_a_subflow() {
     }
 }
 
-/// A task and a goal alike are refused on a part that no engine runs yet, and
-/// the refusal names the part. A task runs a subflow, and a goal does not.
+/// A goal runs agent steps alone: its create is refused on each other part, and
+/// the refusal names the part. A task runs each of them.
 #[tokio::test]
 async fn a_form_that_cannot_run_yet_is_refused_at_the_create() {
     let h = harness().await;
@@ -698,16 +698,15 @@ async fn a_form_that_cannot_run_yet_is_refused_at_the_create() {
                                    "model": "stub:test-model", "workflow": name}),
             ),
         ] {
-            // A task runs a fan-out step, and a goal does not: the goal is
-            // still refused on it.
+            // The create of the task is refused for its missing agents alone.
             let of_task = request.uri().path() == "/v1/tasks";
             let message = refused(&h, request, StatusCode::BAD_REQUEST).await;
-            if name == "fan-out" && of_task {
-                assert!(!message.contains("cannot run yet"), "{message}");
+            if of_task {
+                assert!(message.contains("none staffs"), "{message}");
                 continue;
             }
             assert!(
-                message.contains(&format!("workflow {name} cannot run yet")),
+                message.contains(&format!("a goal on the workflow {name} cannot run")),
                 "{message}"
             );
             assert!(message.contains(part), "{message}");
