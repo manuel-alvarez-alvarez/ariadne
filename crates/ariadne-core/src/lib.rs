@@ -171,6 +171,45 @@ wire_enum! { SpecificationTool, "specification tool", [
     Openspec = "openspec",
 ]}
 
+impl SpecificationTool {
+    /// What the sessions that hold the skill of the tool have in their
+    /// environment.
+    pub fn env(self) -> &'static [(&'static str, &'static str)] {
+        match self {
+            Self::Openspec => &[("OPENSPEC_TELEMETRY", "0")],
+        }
+    }
+}
+
+/// What a skill is for (skills-and-staffed-agents, "Shipped skill catalog").
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[cfg_attr(
+    feature = "clap",
+    derive(clap::ValueEnum),
+    value(rename_all = "kebab-case")
+)]
+#[serde(rename_all = "snake_case")]
+pub enum SkillScope {
+    /// The split of a work list into tasks, and the care of them.
+    Orchestrate,
+    /// Work that makes something: a spec, code, a page, an answer.
+    Produce,
+    /// A verdict on the work of another agent.
+    Review,
+    /// A walkthrough of a change.
+    Explain,
+    /// The merge of finished work and the upkeep of a request.
+    Operate,
+    /// A specification tool, which the daemon adds (specification-tools).
+    Specification,
+}
+
+wire_enum! { SkillScope, "skill scope", [
+    Orchestrate = "orchestrate", Produce = "produce", Review = "review",
+    Explain = "explain", Operate = "operate", Specification = "specification",
+]}
+
 /// The forge a repository's remote is on (forge-integration): which CLI speaks
 /// to it. An enum, rather than an open string, so that a later forge is added
 /// as a new variant every match arm must answer for, not a string a caller

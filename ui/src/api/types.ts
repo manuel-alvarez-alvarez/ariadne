@@ -60,6 +60,7 @@ export type AttentionCause = Schemas["AttentionCause"]
 export type TokenUsage = Schemas["TokenUsageDto"]
 
 export type SkillDto = Schemas["SkillDto"]
+export type SkillScope = Schemas["SkillScope"]
 export type CreateSkillRequest = Schemas["CreateSkillRequest"]
 export type UpdateSkillRequest = Schemas["UpdateSkillRequest"]
 export type WorkflowDto = Schemas["WorkflowDto"]

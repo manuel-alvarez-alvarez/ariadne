@@ -282,12 +282,17 @@ fn start_hint(manager: Manager, unit: &Path) -> String {
     }
 }
 
-/// What this shell has of the two kinds of tool: git, without which no
-/// session can be spawned at all, and the forge CLIs, which only a task
-/// published to a forge needs.
-pub(super) fn tools(required: &[BinaryDto], forges: &[BinaryDto]) -> Vec<Check> {
+/// What this shell has of the three kinds of tool: git, without which no
+/// session can be spawned at all, the forge CLIs, which only a task published
+/// to a forge needs, and what the pinned OpenSpec runs on.
+pub(super) fn tools(
+    required: &[BinaryDto],
+    forges: &[BinaryDto],
+    node: &[BinaryDto],
+) -> Vec<Check> {
     let mut checks: Vec<Check> = required.iter().map(|t| required_tool(t, HERE)).collect();
     checks.extend(forges.iter().map(|forge| forge_check(forge, HERE)));
+    checks.extend(node.iter().map(|tool| node_check(tool, HERE)));
     checks
 }
 
@@ -375,6 +380,27 @@ pub(super) fn forge_check(forge: &BinaryDto, lookup: &str) -> Check {
     }
 }
 
+/// Whether `name` is one of the two binaries that the pinned OpenSpec runs on
+/// (specification-tools, "Node check of doctor").
+pub(super) fn runs_openspec(name: &str) -> bool {
+    matches!(name, "node" | "npx")
+}
+
+/// `node` or `npx`, wherever it is reported from. A host that runs no
+/// specification needs neither, so a missing one is a warning.
+pub(super) fn node_check(tool: &BinaryDto, lookup: &str) -> Check {
+    Check::when(
+        tool.name.clone(),
+        tool.path.is_some(),
+        describe(tool, lookup),
+        Status::Warn,
+        format!(
+            "the pinned OpenSpec cannot run without {}; install Node.js to write specifications",
+            tool.name
+        ),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -390,6 +416,7 @@ mod tests {
         let checks = tools(
             &[binary("git", false, None)],
             &[binary("gh", true, Some(false))],
+            &[],
         );
         assert_eq!(by_name(&checks, "git").status, Status::Fail);
 
@@ -404,7 +431,7 @@ mod tests {
             "{gh:?}"
         );
         // Not installed at all: also a warning, and about GitHub.
-        let checks = tools(&[], &[binary("gh", false, None)]);
+        let checks = tools(&[], &[binary("gh", false, None)], &[]);
         let gh = by_name(&checks, "gh");
         assert_eq!(gh.status, Status::Warn);
         assert!(
@@ -412,7 +439,7 @@ mod tests {
             "{gh:?}"
         );
         // And signed in is nothing to report.
-        let checks = tools(&[], &[binary("gh", true, Some(true))]);
+        let checks = tools(&[], &[binary("gh", true, Some(true))], &[]);
         assert_eq!(checks[0].status, Status::Ok);
         assert!(checks[0].detail.contains("signed in"), "{:?}", checks[0]);
     }

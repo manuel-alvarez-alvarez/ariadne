@@ -277,6 +277,25 @@ case "$test_case" in
         if grep '^ldconfig ' "$TEST_ROOT/commands"; then exit 1; fi
         if grep 'gh release download.*ariadne-desktop' "$TEST_ROOT/commands"; then exit 1; fi
         ;;
+    no-node)
+        # A PATH that holds only what the installer runs, so the node of this
+        # host is out of its sight.
+        mkdir "$TEST_ROOT/no-node"
+        IFS=: read -ra path_dirs <<< "$PATH"
+        for dir in "${path_dirs[@]}"; do
+            for tool in "$dir"/*; do
+                name="$(basename "$tool")"
+                case "$name" in node|nodejs|npx|corepack) continue ;; esac
+                [ -e "$TEST_ROOT/no-node/$name" ] || ln -s "$tool" "$TEST_ROOT/no-node/$name"
+            done
+        done
+        export PATH="$TEST_ROOT/no-node"
+        if command -v node || command -v npx; then exit 1; fi
+        run_install --no-ui
+        [ ! -e "$prefix/node" ]
+        [ ! -e "$prefix/npx" ]
+        if grep -i 'node' "$TEST_ROOT/commands"; then exit 1; fi
+        ;;
     *) exit 2 ;;
 esac
 test -x "$prefix/ariadne"

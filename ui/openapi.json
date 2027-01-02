@@ -10459,6 +10459,17 @@
             "type": "string",
             "description": "Kebab-case, and free: a name Ariadne already ships is refused.",
             "example": "api-design"
+          },
+          "scope": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SkillScope",
+                "description": "What the skill is for. Absent = the skill has no scope."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false
@@ -10638,7 +10649,7 @@
             "items": {
               "$ref": "#/components/schemas/BinaryDto"
             },
-            "description": "The other binaries the daemon runs: git, without which no worktree can\nbe cut at all, and the forge CLI `gh`, which is what a published\ntask is watched through."
+            "description": "The other binaries the daemon runs: git, without which no worktree can\nbe cut at all, and the forge CLI `gh`, which is what a published\ntask is watched through, and `node` and `npx`, which run the pinned\nOpenSpec."
           },
           "version": {
             "type": "string",
@@ -13128,7 +13139,8 @@
           "supported_credentials",
           "agents",
           "github",
-          "sign_ins"
+          "sign_ins",
+          "warnings"
         ],
         "properties": {
           "agents": {
@@ -13173,6 +13185,13 @@
           },
           "target": {
             "type": "string"
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "What the inspected machine lacks that no selection needs: a setup can\ngo on without it."
           }
         }
       },
@@ -16955,6 +16974,7 @@
         "required": [
           "name",
           "seat",
+          "scope",
           "summary",
           "document",
           "document_is_default",
@@ -16982,6 +17002,17 @@
             "type": "string",
             "description": "Kebab-case; how an agent loads the skill and how a task names it.",
             "example": "code-review"
+          },
+          "scope": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SkillScope",
+                "description": "What the skill is for, or null for a skill of the user's own that\nnames no scope."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "seat": {
             "$ref": "#/components/schemas/SkillSeat",
@@ -17021,6 +17052,18 @@
           }
         },
         "additionalProperties": false
+      },
+      "SkillScope": {
+        "type": "string",
+        "description": "What a skill is for (skills-and-staffed-agents, \"Shipped skill catalog\").",
+        "enum": [
+          "orchestrate",
+          "produce",
+          "review",
+          "explain",
+          "operate",
+          "specification"
+        ]
       },
       "SkillSeat": {
         "type": "string",

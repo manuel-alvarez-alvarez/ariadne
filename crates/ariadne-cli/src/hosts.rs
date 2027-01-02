@@ -1397,10 +1397,17 @@ pub(crate) async fn review(
         manual: item.manual.as_ref(),
     }));
     print_unmet(&result.prerequisites);
+    print_warnings(&result.inspection.warnings);
     for line in &result.preserved {
         println!("Kept: {line}");
     }
     Ok(())
+}
+
+fn print_warnings(warnings: &[String]) {
+    for warning in warnings {
+        println!("Warning: {warning}");
+    }
 }
 
 fn print_inspection(result: &ariadne_api::hosts::InspectionDto) {
@@ -1439,6 +1446,7 @@ fn print_inspection(result: &ariadne_api::hosts::InspectionDto) {
         }
     }
     print_unmet(&result.checks);
+    print_warnings(&result.warnings);
 }
 
 /// The checks that are not met, with what resolves each one.

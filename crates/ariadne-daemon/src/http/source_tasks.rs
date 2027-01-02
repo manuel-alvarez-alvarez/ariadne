@@ -3,6 +3,7 @@ use ariadne_api::tasks::{
     CreateRemoteTaskRequest, SourceGoalReference, TaskDto, TaskWorkflowContext,
 };
 use ariadne_core::id::new_id;
+use ariadne_store::defaults::specification_tool_skill;
 use ariadne_store::{Goal, SourceTaskReference, Store, StoreError, Task};
 use axum::http::StatusCode;
 use serde_json::{Value, json};
@@ -36,7 +37,7 @@ pub(super) async fn draft(
     let ariadne_api::tasks::CreateTaskRequest {
         title,
         description,
-        agents,
+        mut agents,
         depends_on: dependencies,
         ..
     } = request;
@@ -66,6 +67,8 @@ pub(super) async fn draft(
     if let Some(goal) = goal {
         check_active_staffing(&state.store, goal, &agents).await?;
     }
+    let specification = state.store.get_repository(repo_id).await?.specification;
+    name_tool_skill(&workflow, &specification, &mut agents)?;
     let source_id = state.store.daemon_id().await?;
     let request = CreateRemoteTaskRequest {
         repo_id: worker_repo.clone(),
@@ -125,6 +128,30 @@ pub(super) async fn draft(
         client,
         connection,
     })
+}
+
+/// Name the skill of the specification tool `tool` on each agent that gets it
+/// (specification-tools, "Skill of the tool on a worker host"). Such an agent
+/// names all its skills, because one that names any gets no skill of its
+/// column.
+fn name_tool_skill(
+    workflow: &TaskWorkflowContext,
+    tool: &str,
+    agents: &mut [ariadne_api::tasks::AgentAssignment],
+) -> ApiResult<()> {
+    let steps = super::moves::goal_steps(&workflow.steps);
+    for agent in agents {
+        let named = agent.skills.clone();
+        let mut skills = match steps.iter().find(|s| Some(&s.id) == agent.step.as_ref()) {
+            Some(step) => ariadne_store::staffed_skills(&steps, step, named)?,
+            None => named,
+        };
+        if let Some(skill) = specification_tool_skill(&skills, tool) {
+            skills.push(skill.to_string());
+            agent.skills = skills;
+        }
+    }
+    Ok(())
 }
 
 impl Draft {

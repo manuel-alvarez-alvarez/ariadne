@@ -15,6 +15,8 @@
 use std::ffi::OsStr;
 use std::path::Path;
 
+use ariadne_core::SkillScope;
+
 use crate::defaults::{BUILTIN_SKILLS, EXPLAINER_SKILL, MERGED_SKILLS};
 use crate::query::Filtered;
 use crate::{Change, Result, Skill, Store, StoreError, now};
@@ -27,6 +29,8 @@ pub struct NewSkill {
     pub name: String,
     /// The whole `SKILL.md`, frontmatter included.
     pub document: String,
+    /// What the skill is for, where the user says it.
+    pub scope: Option<SkillScope>,
 }
 
 /// Whether `name` is shaped as a skill name: 1 to 64 characters of ASCII
@@ -370,11 +374,12 @@ impl Store {
             )));
         }
         sqlx::query(
-            "INSERT INTO skills (name, document, builtin, created_at, updated_at)
-             VALUES (?, ?, 0, ?, ?)",
+            "INSERT INTO skills (name, document, scope, builtin, created_at, updated_at)
+             VALUES (?, ?, ?, 0, ?, ?)",
         )
         .bind(&new.name)
         .bind(&new.document)
+        .bind(new.scope.map(|scope| scope.as_str()))
         .bind(&ts)
         .bind(&ts)
         .execute(&mut *tx)

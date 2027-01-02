@@ -7,12 +7,12 @@ use std::str::FromStr;
 use ariadne_core::plan_document::{PlanDocumentAuthor, PlanProblem};
 use ariadne_core::{
     AttentionReason, ForgeKind, GoalStatus, Landing, PermissionMode, Seat, SessionStatus,
-    SpecificationTool, TaskStatus,
+    SkillScope, SpecificationTool, TaskStatus,
 };
 
 use crate::defaults::{
     EXPLAINER_SKILL, ORCHESTRATION_SKILL, PR_REVIEWER_SKILL, default_dashboard_document,
-    default_skill_document, default_workflow_document, skill_summary,
+    default_skill_document, default_skill_scope, default_workflow_document, skill_summary,
 };
 
 /// The typed reading of a TEXT column that holds a core enum. The accessor
@@ -75,9 +75,20 @@ pub struct Skill {
     pub builtin: i64,
     pub created_at: String,
     pub updated_at: String,
+    /// The scope of a skill of the user's own, as [`SkillScope`] spells it,
+    /// or NULL where none was named. Read through [`Skill::scope`].
+    pub scope: Option<String>,
 }
 
 impl Skill {
+    /// What the skill is for: the scope of the catalog for a shipped one.
+    pub fn scope(&self) -> Option<SkillScope> {
+        match self.is_builtin() {
+            true => default_skill_scope(&self.name),
+            false => self.scope.as_deref().and_then(|scope| scope.parse().ok()),
+        }
+    }
+
     /// Whether Ariadne ships this skill, and so whether it has a default to
     /// be reset to and refuses deletion.
     pub fn is_builtin(&self) -> bool {

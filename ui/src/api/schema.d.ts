@@ -4899,6 +4899,7 @@ export interface components {
              * @example api-design
              */
             name: string;
+            scope?: components["schemas"]["SkillScope"] | null;
         };
         /** @description Create user-owned local work with its own saved columns. */
         CreateStandaloneTaskRequest: {
@@ -4983,7 +4984,8 @@ export interface components {
             /**
              * @description The other binaries the daemon runs: git, without which no worktree can
              *     be cut at all, and the forge CLI `gh`, which is what a published
-             *     task is watched through.
+             *     task is watched through, and `node` and `npx`, which run the pinned
+             *     OpenSpec.
              */
             tools: components["schemas"]["BinaryDto"][];
             /** @example 0.1.0 */
@@ -5941,6 +5943,11 @@ export interface components {
             supported_agents: string[];
             supported_credentials: string[];
             target: string;
+            /**
+             * @description What the inspected machine lacks that no selection needs: a setup can
+             *     go on without it.
+             */
+            warnings: string[];
         };
         IssueDto: {
             assignees: string[];
@@ -7468,6 +7475,7 @@ export interface components {
              * @example code-review
              */
             name: string;
+            scope: components["schemas"]["SkillScope"] | null;
             /**
              * @description The seat this skill serves. A `task` skill staffs a task agent. Of
              *     the others, only `pr-reviewer` does, on the task of a review
@@ -7488,6 +7496,11 @@ export interface components {
             executable: boolean;
             path: string;
         };
+        /**
+         * @description What a skill is for (skills-and-staffed-agents, "Shipped skill catalog").
+         * @enum {string}
+         */
+        SkillScope: "orchestrate" | "produce" | "review" | "explain" | "operate" | "specification";
         /**
          * @description Where a skill is used: by the orchestrator, to staff a task agent, or by a
          *     session the daemon starts itself.

@@ -388,6 +388,29 @@ async fn a_review_columns_agent_is_launched_with_the_code_review_supplement() {
     );
 }
 
+/// The supplement of `openspec` holds the `npx` command at one version, the
+/// same text for both seats that hold the skill (specification-tools, "Pinned
+/// OpenSpec").
+#[test]
+fn the_openspec_supplement_has_the_pinned_command_for_both_seats() {
+    use ariadne_store::defaults::skill_supplement;
+
+    let agent = skill_supplement("openspec", Seat::Agent).expect("the agent supplement");
+    assert_eq!(
+        skill_supplement("openspec", Seat::Orchestrator),
+        Some(agent)
+    );
+    let (_, pinned) = agent
+        .split_once("`npx --yes @fission-ai/openspec@")
+        .expect("the npx command");
+    let version = pinned.split('`').next().unwrap();
+    let numbers: Vec<&str> = version.split('.').collect();
+    assert!(
+        numbers.len() == 3 && numbers.iter().all(|n| n.parse::<u32>().is_ok()),
+        "one exact version, not {version}"
+    );
+}
+
 /// A column staffed with no skill at all still gets the shared skills link:
 /// the index names none of it, but the launch still creates the configured
 /// link so the agent can open any skill the home copy carries.

@@ -3,6 +3,8 @@
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
+use ariadne_core::SkillScope;
+
 /// Where a skill is used: by the orchestrator, to staff a task agent, or by a
 /// session the daemon starts itself.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
@@ -26,6 +28,11 @@ pub struct SkillDto {
     /// the others, only `pr-reviewer` does, on the task of a review
     /// operation.
     pub seat: SkillSeat,
+    /// What the skill is for, or null for a skill of the user's own that
+    /// names no scope.
+    #[serde(default)]
+    #[schema(required = true)]
+    pub scope: Option<SkillScope>,
     /// The one line the skill says about itself, read off the `description`
     /// of its frontmatter. It is what an agent sees before it opens the
     /// document, and what a listing shows.
@@ -52,6 +59,9 @@ pub struct CreateSkillRequest {
     /// The whole `SKILL.md`, frontmatter included. A skill of the user's own
     /// has no shipped text behind it, so it carries its own.
     pub document: String,
+    /// What the skill is for. Absent = the skill has no scope.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scope: Option<SkillScope>,
 }
 
 /// Partial update; absent fields stay unchanged.

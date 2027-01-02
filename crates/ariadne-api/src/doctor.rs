@@ -25,7 +25,8 @@ pub struct DaemonReportDto {
     pub acp_agents: Vec<AcpAgentDto>,
     /// The other binaries the daemon runs: git, without which no worktree can
     /// be cut at all, and the forge CLI `gh`, which is what a published
-    /// task is watched through.
+    /// task is watched through, and `node` and `npx`, which run the pinned
+    /// OpenSpec.
     pub tools: Vec<BinaryDto>,
     pub db: PathStateDto,
     pub worktree_root: PathStateDto,

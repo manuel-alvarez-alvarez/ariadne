@@ -181,6 +181,47 @@ beforeEach(() => {
   stubDaemon([CODING, REVIEW, EDITED, MINE])
 })
 
+/** The shipped skill of a specification tool. */
+const OPENSPEC: SkillDto = aSkill({ name: "openspec", scope: "specification" })
+
+describe("the scope", () => {
+  it("shows the specification scope and its note", async () => {
+    stubDaemon([CODING, OPENSPEC])
+    renderPage(paths.skill(OPENSPEC.name))
+    await editorFor(OPENSPEC.name)
+
+    expect(screen.getByText("Specification")).toBeDefined()
+    expect(screen.getByText("shipped")).toBeDefined()
+    expect(screen.getByText(/Ariadne adds the skill of the specification tool/)).toBeDefined()
+  })
+
+  it("shows no note on a skill of another scope", async () => {
+    renderPage(paths.skill(CODING.name))
+    await editorFor(CODING.name)
+
+    expect(screen.getByText("Produce")).toBeDefined()
+    expect(screen.queryByText(/Ariadne adds the skill/)).toBeNull()
+  })
+
+  it("creates a skill with the specification scope", async () => {
+    const user = userEvent.setup({ delay: null })
+    renderPage()
+    await user.click(await screen.findByRole("button", { name: "New skill" }))
+    const dialog = await screen.findByRole("dialog", { name: "New skill" })
+    await user.type(within(dialog).getByLabelText("Name"), "our-tool")
+    await user.click(within(dialog).getByLabelText("Scope"))
+    await user.click(await screen.findByRole("option", { name: "Specification" }))
+    await user.click(within(dialog).getByRole("button", { name: "Create skill" }))
+
+    await waitFor(() =>
+      expect(requests.find((one) => one.method === "POST")?.body).toMatchObject({
+        name: "our-tool",
+        scope: "specification",
+      }),
+    )
+  })
+})
+
 describe("the combobox", () => {
   it("shows no left list panel", async () => {
     renderPage()

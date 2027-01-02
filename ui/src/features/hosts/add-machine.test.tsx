@@ -62,6 +62,7 @@ const INSPECTION: Inspection = {
     { id: "claude", name: "Claude", copy_supported: false, command: "claude auth login" },
     { id: "ssh", name: "SSH keys", copy_supported: false, command: null },
   ],
+  warnings: [],
 }
 
 const REVIEW: Review = {
@@ -374,6 +375,22 @@ it("reviews the plan in three groups, keeps the inputs on Back, and reviews a ch
     tools: { agents: ["codex-acp", "claude-acp"], github: false },
     repositories: { r1: "~/code/project" },
   })
+})
+
+it("warns about a machine with no Node", async () => {
+  const warning = "npx is not on the new machine. The pinned OpenSpec cannot run there."
+  stubSetup({
+    "/v1/hosts/builder/setup/review": () =>
+      jsonResponse({ ...REVIEW, inspection: { ...INSPECTION, warnings: [warning] } }),
+  })
+  renderScreen(<HostsPage />)
+  const dialog = await toSelect()
+  fireEvent.click(nextButton(dialog))
+
+  const alert = await within(dialog).findByRole("alert")
+  expect(within(alert).getByText(warning)).toBeTruthy()
+  const install = within(dialog).getByRole("button", { name: "Install" }) as HTMLButtonElement
+  expect(install.disabled).toBe(false)
 })
 
 it("closes during the installation with no question, and the setup continues in the daemon", async () => {

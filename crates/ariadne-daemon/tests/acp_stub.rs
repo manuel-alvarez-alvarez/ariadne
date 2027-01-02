@@ -102,6 +102,7 @@ fn main() {
             "ariadne_session": std::env::var("ARIADNE_SESSION_ID").ok(),
             "codex_mode": std::env::var("INITIAL_AGENT_MODE").ok(),
             "codex_config": std::env::var("CODEX_CONFIG").ok(),
+            "openspec_telemetry": std::env::var("OPENSPEC_TELEMETRY").ok(),
             "claude": claude_environment(),
             "argv": agent_args,
         }),

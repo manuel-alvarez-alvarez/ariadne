@@ -267,7 +267,20 @@ impl Store {
         .fetch_optional(&mut **tx)
         .await?
         .flatten();
-        for (ordinal, name) in skills.iter().enumerate() {
+        // Every staffing is written here, so each one gets the skill of the
+        // specification tool by the same rule.
+        let tool: String = sqlx::query_scalar(
+            "SELECT r.specification FROM task_agents a
+               JOIN tasks t ON t.id = a.task_id
+               JOIN repositories r ON r.id = t.repo_id
+              WHERE a.id = ?",
+        )
+        .bind(agent_id)
+        .fetch_one(&mut **tx)
+        .await?;
+        let added = crate::defaults::specification_tool_skill(skills, &tool);
+        let names = skills.iter().map(String::as_str).chain(added);
+        for (ordinal, name) in names.enumerate() {
             // `pr-reviewer` is the daemon's own, loaded onto a review
             // session (reviewing-a-request).
             let reviews = name == crate::defaults::PR_REVIEWER_SKILL

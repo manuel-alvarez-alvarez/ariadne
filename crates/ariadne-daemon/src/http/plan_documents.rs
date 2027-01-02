@@ -26,6 +26,7 @@ use ariadne_core::plan_document::{
     parse,
 };
 use ariadne_core::{Actor, GoalStatus, Seat};
+use ariadne_store::defaults::specification_tool_skill;
 use ariadne_store::{
     Goal, GoalStep, NewPlanRevision, NewPlanTask, PlanApproval, PlanTaskWork, Repository,
     RevokedTaskCopy, SessionFilter, StoreError, TaskFilter, no_skill, skill_seat_refusal,
@@ -706,10 +707,12 @@ impl Check<'_> {
         for agent in &task.agents {
             let named = agent.skills.as_ref();
             let names = named.map(|skills| skills.value.clone()).unwrap_or_default();
-            let loaded = match staffable_column(&self.steps, &agent.column) {
+            let mut loaded = match staffable_column(&self.steps, &agent.column) {
                 Ok(step) => staffed_skills(&self.steps, step, names.clone())?,
                 Err(_) => names.clone(),
             };
+            let tool = specification_tool_skill(&loaded, &self.repository.specification);
+            loaded.extend(tool.map(str::to_string));
             for skill in loaded {
                 let line = match named {
                     Some(skills) if names.contains(&skill) => skills.line,

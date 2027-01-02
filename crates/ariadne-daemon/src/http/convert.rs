@@ -92,6 +92,7 @@ dto! {
             store::SkillSeat::PullRequest => SkillSeat::PullRequest,
             store::SkillSeat::Explainer => SkillSeat::Explainer,
         },
+        scope: s.scope(),
         summary: s.summary().to_string(),
         document: s.document_text().to_string(),
         document_is_default: s.document_is_default(),

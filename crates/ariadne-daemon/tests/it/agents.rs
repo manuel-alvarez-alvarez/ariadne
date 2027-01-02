@@ -11,11 +11,12 @@ use crate::common;
 use axum::http::StatusCode;
 
 use ariadne_api::agents::AgentConfigDto;
-
-use ariadne_core::TaskStatus;
+use ariadne_api::tasks::TaskDto;
+use ariadne_core::{SkillScope, TaskStatus};
+use ariadne_store::{Goal, NewSkill, NewTask, NewTaskAgent, NewWorkflow};
 
 use common::acp::{script, stub_acp_agent};
-use common::{STUB, TIMEOUT, eventually, get, harness, heard_from, put_json};
+use common::{Harness, STUB, TIMEOUT, eventually, get, harness, heard_from, put_json, test_pin};
 
 /// Every agent the registry holds is listed, in registry order — the
 /// installed agents in index order, then the configured ones — and one nobody
@@ -183,4 +184,119 @@ async fn a_launch_takes_its_flags_from_the_agent_config() {
         ["--second", "--third"],
         "the edited flags, and not the dropped one"
     );
+}
+
+/// The names of the skills that the one agent of a new task holds, staffed on
+/// `named` in the repository of `goal`.
+async fn skills_of_a_task(h: &Harness, goal: &Goal, named: &[&str]) -> Vec<String> {
+    let task = h
+        .store
+        .create_task(NewTask {
+            goal_id: goal.id.clone(),
+            repo_id: goal.repository_id.clone(),
+            title: "Specify".into(),
+            description: "Write it.".into(),
+            agents: vec![NewTaskAgent::new(
+                "build",
+                named
+                    .iter()
+                    .map(|name| name.to_string())
+                    .collect::<Vec<_>>(),
+                test_pin(),
+            )],
+            depends_on: vec![],
+        })
+        .await
+        .unwrap();
+    let task: TaskDto = h.get(&format!("/v1/tasks/{}", task.id)).await;
+    task.agents[0].skills.clone()
+}
+
+/// A goal on a workflow with the one column `build`, which names no skill.
+async fn goal_with_one_column(h: &Harness) -> Goal {
+    h.store
+        .create_workflow(NewWorkflow {
+            name: "bare".into(),
+            document: "workflow bare\n build[Build]\n".into(),
+        })
+        .await
+        .unwrap();
+    let repo = h.repository(&h.git_repo("repo")).await;
+    h.goal_running(&repo, test_pin(), Some("bare")).await
+}
+
+/// The daemon adds the skill of the repository's tool after the skills of an
+/// agent of the specification, once, and to no other agent
+/// (specification-tools, "Skill of a specification tool"). The orchestrator
+/// holds `orchestration`, so its session gets it too.
+#[tokio::test]
+async fn an_agent_of_the_specification_gets_the_skill_of_its_tool() {
+    let h = harness().await;
+    let goal = goal_with_one_column(&h).await;
+    for (named, held) in [
+        (
+            &["spec-writing", "merge"][..],
+            &["spec-writing", "merge", "openspec"][..],
+        ),
+        (&["openspec", "spec-writing"], &["openspec", "spec-writing"]),
+        (&["coding", "merge"], &["coding", "merge"]),
+        (&["code-review"], &["code-review"]),
+    ] {
+        assert_eq!(skills_of_a_task(&h, &goal, named).await, held);
+    }
+
+    let session = h.launcher.spawn_orchestrator(&goal.id).await.unwrap();
+    let system = h.launch_file(&session.id).unwrap().system_prompt;
+    let playbook = system.find("- orchestration: ").expect("the playbook");
+    let tool = system.find("- openspec: ").expect("the skill of the tool");
+    assert!(playbook < tool, "{system}");
+}
+
+/// A second tool is its entry, which is the value of the option, and a skill
+/// of the same name: the staffing reads the name from the repository and knows
+/// no tool (specification-tools, "One entry for each tool").
+#[tokio::test]
+async fn a_second_tool_is_one_entry() {
+    let h = harness().await;
+    let goal = goal_with_one_column(&h).await;
+    h.store
+        .create_skill(NewSkill {
+            name: "second-tool".into(),
+            document: "---\nname: second-tool\ndescription: another tool\n---\n".into(),
+            scope: Some(SkillScope::Specification),
+        })
+        .await
+        .unwrap();
+    h.set_specification_tool(&goal.repository_id, "second-tool")
+        .await;
+
+    assert_eq!(
+        skills_of_a_task(&h, &goal, &["spec-writing"]).await,
+        ["spec-writing", "second-tool"]
+    );
+}
+
+/// The process of an agent that holds `openspec` has its telemetry off, and
+/// that of an agent without the skill has no such variable
+/// (specification-tools, "Telemetry of the pinned OpenSpec").
+#[tokio::test]
+async fn an_agent_with_openspec_sends_no_telemetry() {
+    let h = harness().discover_agents().await;
+    let (cast, _) = h.resumable_agent().await;
+    let task = h.store.get_task(&cast.task.id).await.unwrap();
+    h.activate(&cast.goal).await;
+    h.advance(&cast.task, TaskStatus::InProgress).await;
+    let develop = h
+        .launcher
+        .start_step_agent(&task, cast.develop())
+        .await
+        .unwrap();
+    let orchestrator = h.launcher.spawn_orchestrator(&cast.goal.id).await.unwrap();
+    for (session, expected) in [(&develop, None), (&orchestrator, Some("0".to_string()))] {
+        eventually(TIMEOUT, "the launch", || async {
+            !h.agent.openspec_telemetry_for(&session.id).is_empty()
+        })
+        .await;
+        assert_eq!(h.agent.openspec_telemetry_for(&session.id)[0], expected);
+    }
 }

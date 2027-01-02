@@ -2643,6 +2643,17 @@ impl Harness {
         query.bind(&session.id).execute(&self.db).await.unwrap();
     }
 
+    /// Name a specification tool that this build does not know on a
+    /// repository, as a later release does for its second one.
+    pub(crate) async fn set_specification_tool(&self, repo_id: &str, tool: &str) {
+        sqlx::query("UPDATE repositories SET specification = ? WHERE id = ?")
+            .bind(tool)
+            .bind(repo_id)
+            .execute(&self.db)
+            .await
+            .unwrap();
+    }
+
     /// Make the next write of this goal's confirmed-failures column fail,
     /// the way a transient database error would, until
     /// [`Self::stop_rejecting_goal_confirm`] undoes it. A trigger rather

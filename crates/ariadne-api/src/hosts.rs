@@ -577,6 +577,11 @@ pub struct InspectionDto {
     #[serde(default)]
     #[schema(required = true)]
     pub sign_ins: Vec<SignIn>,
+    /// What the inspected machine lacks that no selection needs: a setup can
+    /// go on without it.
+    #[serde(default)]
+    #[schema(required = true)]
+    pub warnings: Vec<String>,
 }
 
 /// The method used to install this daemon's version on the inspected machine.

@@ -1232,6 +1232,9 @@ names each agent that an unfinished goal or task is pinned to and that is not
 installed, with its install command. With no ready agent, it names the
 commands that list and install one.
 
+It gives a warning where `node` or `npx` is missing, because the pinned OpenSpec
+needs them. The warning does not change the exit code.
+
 ## Update an SSH worker
 
 Select the worker by name.
@@ -1316,8 +1319,10 @@ See "Update route" and the requirements after it in [`hosts`](../openspec/specs/
    For an agent, the group is about what the agent needs on the worker: its runtime and its provider CLI.
    A manual item gives the reason and, where one exists, the command to run on the worker.
    An agent that this daemon can run on its own machine says `on this machine`.
+   It gives a warning where the worker has no `node` or no `npx`, because the pinned OpenSpec needs them.
+   Setup continues with that warning, and review repeats it.
    Inspection lists each sign-in, whether Ariadne can copy it, and the command that signs in on the worker.
-   Add `--format json` for the `InspectionDto`, with its `agents`, `github` and `sign_ins` fields.
+   Add `--format json` for the `InspectionDto`, with its `agents`, `github`, `sign_ins` and `warnings` fields.
 
 3. Create a request file on the machine where you run the CLI:
 
@@ -1593,7 +1598,7 @@ the built-in help screen.
 | `agent` | `ls [--available]`, `install AGENT`, `upgrade AGENT`, `uninstall AGENT`, `refresh`, and `update AGENT [--flag FLAG]... [--clear-flags\|--reset]`. |
 | `models` | `ls`, `show MODEL`, `enable MODEL`, `disable MODEL`, `rank MODEL RANK\|--clear`. |
 | `ai-gateway` | `ls`, `add NAME --base-url URL [--api-key KEY]`, `edit NAME [--base-url URL] [--api-key KEY\|--clear-api-key]`, `rm NAME`, `models NAME`, `coding ls NAME`, `coding add NAME MODEL...`, `coding rm NAME MODEL...`, `default [GATEWAY MODEL\|--clear]`. |
-| `skill` | `ls`, `get NAME`, `inspect NAME`, `create NAME [--file FILE]`, `set NAME [--file FILE]`, `reset NAME [-y]`, `rm NAME [-y]`. |
+| `skill` | `ls`, `get NAME`, `inspect NAME`, `create NAME [--file FILE] [--scope orchestrate\|produce\|review\|explain\|operate\|specification]`, `set NAME [--file FILE]`, `reset NAME [-y]`, `rm NAME [-y]`. |
 | `workflow` | `ls`, `show NAME`, `check [--file FILE]`, `create NAME [--file FILE]`, `update NAME [--file FILE]`, `reset NAME [-y]`, `rm NAME [-y]`. |
 | `repo` | `ls`, `inspect ID`, `add PATH`, `update ID`, `rm ID [-y]`. Add and update use `--branch`, `--description`, `--permission-mode auto\|ask\|learn\|ai`, `--workflow`, `--landing merge\|pr`, `--specification openspec`, and `--forge on\|off`; update also uses `--path`. |
 | `goal` | `create --model AGENT:MODEL [--title] [-d\|--description] [--from-issue] [--repo REPO] [--effort] [--workflow] [--base BRANCH]`; `ls [--status STATUS,...] [-a] [--watch]`; `inspect`, `complete`, `cancel [-y]`, `rm [-y]`, and `attach` take an ID. |

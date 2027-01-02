@@ -1637,6 +1637,7 @@ mod tests {
             name: name.into(),
             document: document.map(str::to_string),
             builtin: i64::from(builtin),
+            scope: None,
             created_at: "2026-01-01T00:00:00Z".into(),
             updated_at: "2026-01-01T00:00:00Z".into(),
         }

@@ -3273,6 +3273,7 @@ async fn a_reopen_reseeds_no_row_the_database_already_holds() {
     store
         .create_skill(NewSkill {
             name: "api-design".into(),
+            scope: None,
             document: "---\nname: api-design\ndescription: mine too\n---\n".into(),
         })
         .await
@@ -3823,6 +3824,7 @@ async fn a_user_skill_called_explainer_moves_to_a_free_name_with_its_work() {
     store
         .create_skill(NewSkill {
             name: "explainer-custom".into(),
+            scope: None,
             document: "---\nname: explainer-custom\ndescription: another\n---\n".into(),
         })
         .await
@@ -4542,6 +4544,7 @@ async fn skill_crud_and_the_two_refusals_that_tell_them_apart() {
     let mine = store
         .create_skill(NewSkill {
             name: "api-design".into(),
+            scope: None,
             document: "---\nname: api-design\ndescription: shape an API\n---\n".into(),
         })
         .await
@@ -4554,6 +4557,7 @@ async fn skill_crud_and_the_two_refusals_that_tell_them_apart() {
         store
             .create_skill(NewSkill {
                 name: "coding".into(),
+                scope: None,
                 document: "---\nname: coding\n---\n".into(),
             })
             .await,
@@ -4588,6 +4592,7 @@ async fn a_skill_name_must_be_shaped_right_and_stay_under_the_skills_directory()
     store
         .create_skill(NewSkill {
             name: "My_Skill2".into(),
+            scope: None,
             document: "---\nname: x\n---\n".into(),
         })
         .await
@@ -4599,6 +4604,7 @@ async fn a_skill_name_must_be_shaped_right_and_stay_under_the_skills_directory()
                 store
                     .create_skill(NewSkill {
                         name: name.into(),
+                        scope: None,
                         document: "---\nname: x\n---\n".into(),
                     })
                     .await,
@@ -4620,6 +4626,7 @@ async fn a_skill_name_differing_only_in_case_from_an_existing_one_is_refused() {
     store
         .create_skill(NewSkill {
             name: "Demo".into(),
+            scope: None,
             document: "---\nname: x\n---\n".into(),
         })
         .await
@@ -4629,6 +4636,7 @@ async fn a_skill_name_differing_only_in_case_from_an_existing_one_is_refused() {
         store
             .create_skill(NewSkill {
                 name: "demo".into(),
+                scope: None,
                 document: "---\nname: x\n---\n".into(),
             })
             .await,
@@ -4638,6 +4646,7 @@ async fn a_skill_name_differing_only_in_case_from_an_existing_one_is_refused() {
         store
             .create_skill(NewSkill {
                 name: "Coding".into(),
+                scope: None,
                 document: "---\nname: x\n---\n".into(),
             })
             .await,
@@ -4672,6 +4681,7 @@ async fn concurrent_creates_differing_only_in_case_do_not_both_succeed() {
                 store
                     .create_skill(NewSkill {
                         name: upper,
+                        scope: None,
                         document: "---\nname: x\n---\n".into(),
                     })
                     .await
@@ -4685,6 +4695,7 @@ async fn concurrent_creates_differing_only_in_case_do_not_both_succeed() {
                 store
                     .create_skill(NewSkill {
                         name: lower,
+                        scope: None,
                         document: "---\nname: x\n---\n".into(),
                     })
                     .await
@@ -4751,6 +4762,7 @@ async fn a_skill_an_agent_still_loads_cannot_be_deleted() {
     store
         .create_skill(NewSkill {
             name: "api-design".into(),
+            scope: None,
             document: "---\nname: api-design\ndescription: shape an API\n---\n".into(),
         })
         .await
@@ -4783,6 +4795,7 @@ async fn a_skill_a_workflow_column_still_names_cannot_be_deleted() {
     store
         .create_skill(NewSkill {
             name: "custom-check".into(),
+            scope: None,
             document: "---\nname: custom-check\ndescription: check it\n---\n".into(),
         })
         .await
@@ -4815,6 +4828,7 @@ async fn a_skill_a_goals_snapshot_still_names_cannot_be_deleted() {
     store
         .create_skill(NewSkill {
             name: "custom-check".into(),
+            scope: None,
             document: "---\nname: custom-check\ndescription: check it\n---\n".into(),
         })
         .await
@@ -4869,6 +4883,7 @@ async fn a_skill_named_only_by_a_terminal_goals_snapshot_and_agent_can_be_delete
     store
         .create_skill(NewSkill {
             name: "api-design".into(),
+            scope: None,
             document: "---\nname: api-design\ndescription: shape an API\n---\n".into(),
         })
         .await
@@ -4924,6 +4939,7 @@ async fn concurrent_workflow_creation_and_skill_deletion_never_both_succeed() {
     store
         .create_skill(NewSkill {
             name: "custom-check".into(),
+            scope: None,
             document: "---\nname: custom-check\ndescription: check it\n---\n".into(),
         })
         .await
@@ -4990,6 +5006,7 @@ async fn concurrent_goal_creation_never_outruns_a_workflow_edit_or_skill_deletio
     store
         .create_skill(NewSkill {
             name: "custom-check".into(),
+            scope: None,
             document: "---\nname: custom-check\ndescription: check it\n---\n".into(),
         })
         .await

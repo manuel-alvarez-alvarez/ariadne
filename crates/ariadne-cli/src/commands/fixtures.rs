@@ -144,6 +144,7 @@ pub(crate) fn skill(name: &str, summary: &str) -> SkillDto {
     SkillDto {
         name: name.into(),
         seat: SkillSeat::Task,
+        scope: None,
         summary: summary.into(),
         document: format!("---\nname: {name}\ndescription: {summary}\n---\n"),
         document_is_default: true,

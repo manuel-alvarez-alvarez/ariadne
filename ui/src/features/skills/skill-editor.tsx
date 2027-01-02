@@ -38,6 +38,7 @@ import { Textarea } from "@/components/ui/textarea"
 import { describeError } from "@/lib/format"
 
 import { useDeleteSkill, useResetSkill, useUpdateSkill } from "./queries"
+import { SKILL_SCOPES } from "./skill-scope"
 
 export function SkillEditor({
   skill,
@@ -156,12 +157,19 @@ export function SkillEditor({
         <Badge variant={skill.builtin ? "secondary" : "outline"}>
           {skill.builtin ? (skill.document_is_default ? "shipped" : "shipped · edited") : "yours"}
         </Badge>
+        {skill.scope ? <Badge variant="outline">{SKILL_SCOPES[skill.scope]}</Badge> : null}
         {/* The orchestrator's own playbook stays here to inspect, edit and
             reset, but it is not a task staffing choice — this says so. */}
         {skill.seat === "orchestrator" ? <Badge variant="outline">orchestrator only</Badge> : null}
         {/* The daemon loads this one itself, for each explanation of a change. */}
         {skill.seat === "explainer" ? <Badge variant="outline">explanations only</Badge> : null}
         <p className="w-full text-muted-foreground text-sm">{skill.summary}</p>
+        {skill.scope === "specification" ? (
+          <p className="w-full text-muted-foreground text-sm">
+            Ariadne adds the skill of the specification tool of a repository to each agent that
+            writes, reviews, splits or validates a specification there. No task has to name it.
+          </p>
+        ) : null}
       </header>
 
       {changedElsewhere ? (

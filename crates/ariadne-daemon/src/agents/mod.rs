@@ -58,6 +58,9 @@ pub struct SpawnCtx {
     /// puts it between the seat text and the index
     /// (prompts-and-simplified-technical-english). Empty for none.
     pub skill_supplements: String,
+    /// What each specification tool whose skill it loads sets in its
+    /// environment (specification-tools).
+    pub tool_env: Vec<(String, String)>,
     /// Where this agent's skill documents are, one `<name>/SKILL.md` under it.
     /// The launcher links it to the shared home copy ([`link_skills`]) before
     /// the adapter plans anything, so the path the system prompt's index
@@ -781,5 +784,6 @@ pub(crate) fn base_env(ctx: &SpawnCtx) -> Vec<(String, String)> {
     if let Some(explanation) = &ctx.explanation_id {
         env.push(("ARIADNE_EXPLANATION_ID".into(), explanation.clone()));
     }
+    env.extend(ctx.tool_env.iter().cloned());
     env
 }

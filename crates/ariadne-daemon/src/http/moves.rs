@@ -1113,7 +1113,7 @@ async fn revoke_now(
 }
 
 /// The columns of a task of no goal, as the store keeps them.
-fn goal_steps(steps: &[WorkflowStepDto]) -> Vec<GoalStep> {
+pub(super) fn goal_steps(steps: &[WorkflowStepDto]) -> Vec<GoalStep> {
     steps
         .iter()
         .enumerate()

@@ -340,3 +340,65 @@ fn each_writing_skill_names_its_sibling_and_its_own_proof() {
         );
     }
 }
+
+/// `openspec` names each part of a change, and says that `tasks.md` is the
+/// work list and when an item of it is done. It says how to start in a
+/// repository with no folder, to validate before a pass, and what a close is
+/// (specification-tools, "The openspec skill", "Initialization of a
+/// repository", "Validation before a pass", "Close of a specification").
+#[test]
+fn the_openspec_skill_names_each_part_of_a_change() {
+    let skill = unwrapped(default_skill_document("openspec").unwrap());
+    for rule in [
+        "`proposal.md`, the proposal",
+        "the deltas: the requirements that the change adds, modifies, removes or renames",
+        "`design.md`, the design",
+        "Write it only where the change needs one.",
+        "`tasks.md`, the work list",
+        "An item is done when it is `- [x]` in `tasks.md`.",
+        "run `<openspec> init . --tools none` on the branch of the task. Ask nobody about it.",
+        "Commit the result with the specification.",
+        "Where the folder exists, initialize nothing.",
+        "run `<openspec> validate <name> --strict`",
+        "A writer corrects each refusal and runs it again, before the commit.",
+        "Name the command and its result in the report.",
+        "To close, read the work list first. Where an item is `- [ ]`, archive nothing",
+        "Where each item is `- [x]`, run `<openspec> archive <name> --yes`.",
+        "Then run `<openspec> validate --all --strict`.",
+    ] {
+        assert!(skill.contains(rule), "the openspec skill and \"{rule}\"");
+    }
+    assert_names_no_ariadne_word("openspec", default_skill_document("openspec").unwrap());
+    assert_eq!(
+        default_skill_scope("openspec"),
+        Some(ariadne_core::SkillScope::Specification)
+    );
+}
+
+/// The version is the supplement's alone (specification-tools, "Pinned
+/// OpenSpec"): the skill has no version and no package to put one on.
+#[test]
+fn the_openspec_skill_names_no_version() {
+    let skill = default_skill_document("openspec").unwrap();
+    let version = skill.split(|c: char| !(c.is_ascii_digit() || c == '.'));
+    for part in version {
+        let numbers = part.split('.').filter(|n| !n.is_empty()).count();
+        assert!(numbers < 2, "the openspec skill names the version {part}");
+    }
+    assert!(!skill.contains("npx"), "{skill}");
+    assert!(!skill.contains("@fission-ai"), "{skill}");
+}
+
+/// A command of the repository's own wins over the pinned one, for each call
+/// (specification-tools, "Command of the repository").
+#[test]
+fn a_command_of_the_repository_wins() {
+    let skill = unwrapped(default_skill_document("openspec").unwrap());
+    assert!(
+        skill.contains(
+            "Where the rules of the repository name one, such as a script, use that command \
+             for each call. Else use the pinned command."
+        ),
+        "{skill}"
+    );
+}

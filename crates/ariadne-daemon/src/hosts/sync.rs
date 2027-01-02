@@ -1780,9 +1780,15 @@ impl Pusher<'_> {
             document: (!reset).then(|| skill.document.clone()),
             files: Some(files.clone()),
         };
+        // A host of an older release refuses a create that names a scope.
+        let scope = match skill.scope {
+            Some(scope) if self.takes_task_tree().await.map_err(|e| e.to_string())? => Some(scope),
+            _ => None,
+        };
         let create = CreateSkillRequest {
             name: skill.name.clone(),
             document: skill.document.clone(),
+            scope,
         };
         let skill_error = |error: ClientError| {
             if matches!(&error, ClientError::Api { status, message, .. } if *status == StatusCode::UNPROCESSABLE_ENTITY && message.contains("unknown field `files`"))

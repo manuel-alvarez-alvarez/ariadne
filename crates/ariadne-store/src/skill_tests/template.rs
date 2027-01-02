@@ -166,7 +166,7 @@ fn no_skill_repeats_what_every_session_is_told_by_the_mcp_server() {
 
 #[test]
 fn every_skill_obeys_the_template() {
-    assert_eq!(BUILTIN_SKILLS.len(), 12);
+    assert_eq!(BUILTIN_SKILLS.len(), 13);
     assert_eq!(
         MERGED_SKILLS,
         [

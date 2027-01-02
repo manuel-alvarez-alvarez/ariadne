@@ -4912,3 +4912,52 @@ async fn a_release_update_rejects_a_changed_ssh_installation_before_maintenance(
     );
     server.abort();
 }
+
+/// The inspection of a machine that lacks `node` or `npx` has one warning,
+/// which names what is missing and the pinned OpenSpec, and the review shows it
+/// with no unmet prerequisite. A machine with both has none
+/// (specification-tools, "Node in the inspection of a host").
+#[tokio::test]
+async fn an_inspection_warns_about_a_missing_node() {
+    use serde_json::{Value, json};
+    for (present, missing) in [
+        (&[][..], Some("node and npx are not")),
+        (&["node"], Some("npx is not")),
+        (&["node", "npx"], None),
+    ] {
+        let remote = tempfile::tempdir().unwrap();
+        let tools: Vec<_> = present.iter().map(|tool| (*tool, "exit 0")).collect();
+        let bin = worker_bin(remote.path(), "bin", &tools);
+        let ssh =
+            common::ssh::stub_ssh(json!({"setup":{"home":remote.path(),"path":bin},"exit":0}));
+        let h = harness().ssh(&ssh).await;
+        let review: Value = h
+            .json(
+                common::post_json(
+                    "/v1/hosts/builder/setup/review",
+                    json!({"ssh":"ssh://worker@box",
+                        "source":{"kind":"local","cli":"/missing","daemon":"/missing"}}),
+                ),
+                axum::http::StatusCode::OK,
+            )
+            .await;
+        let warnings = review["inspection"]["warnings"].as_array().unwrap();
+        assert_eq!(
+            warnings.len(),
+            usize::from(missing.is_some()),
+            "{warnings:?}"
+        );
+        if let Some(missing) = missing {
+            let warning = warnings[0].as_str().unwrap();
+            assert!(warning.starts_with(missing), "{warning}");
+            assert!(warning.contains("pinned OpenSpec"), "{warning}");
+        }
+        let prerequisites = review["prerequisites"].as_array().unwrap();
+        assert!(
+            prerequisites
+                .iter()
+                .all(|p| p["id"] != "node" && p["id"] != "npx"),
+            "{prerequisites:?}"
+        );
+    }
+}

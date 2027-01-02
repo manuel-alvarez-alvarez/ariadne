@@ -11,7 +11,7 @@ use std::sync::Arc;
 use anyhow::{Context, Result, anyhow};
 
 use ariadne_core::models::agent_of;
-use ariadne_core::{GoalStatus, PromptKind, Seat, SessionStatus, TaskStatus};
+use ariadne_core::{GoalStatus, PromptKind, Seat, SessionStatus, SpecificationTool, TaskStatus};
 use ariadne_store::{
     AgentPin, AgentSession, Explanation, Goal, MergeConflict, NewAgentEvent, NewExplanation,
     NewSession, PrOperationOwner, PullRequest, Repository, SessionFilter, Store, StoreError, Task,
@@ -171,11 +171,20 @@ impl Launcher {
             };
         }
         Ok(match seat {
-            Seat::Orchestrator => vec![
-                self.store
-                    .get_skill(ariadne_store::defaults::ORCHESTRATION_SKILL)
-                    .await?,
-            ],
+            Seat::Orchestrator => {
+                let goal_id = session.goal_id.as_deref().context("no goal")?;
+                let repository = self.store.get_goal_repository(goal_id).await?;
+                let playbook = ariadne_store::defaults::ORCHESTRATION_SKILL;
+                let added = ariadne_store::defaults::specification_tool_skill(
+                    &[playbook.to_string()],
+                    &repository.specification,
+                );
+                let mut skills = vec![self.store.get_skill(playbook).await?];
+                if let Some(name) = added {
+                    skills.push(self.store.get_skill(name).await?);
+                }
+                skills
+            }
             Seat::Agent | Seat::Reviewer | Seat::Keeper | Seat::Explainer => {
                 match &session.task_agent_id {
                     Some(id) => self.store.agent_skills(id).await?,
@@ -248,6 +257,12 @@ impl Launcher {
             None => seat,
         };
         let skill_supplements = prompts::skill_supplements(text_seat, &skills);
+        let tool_env = SpecificationTool::ALL
+            .into_iter()
+            .filter(|tool| skills.iter().any(|skill| skill.name == tool.as_str()))
+            .flat_map(|tool| tool.env())
+            .map(|(name, value)| (name.to_string(), value.to_string()))
+            .collect();
         if session.goal_id.is_none()
             && session.pull_request_id.is_none()
             && session.task_id.is_none()
@@ -294,6 +309,7 @@ impl Launcher {
             system_prompt,
             skill_index,
             skill_supplements,
+            tool_env,
             skills_dir: Some(skills_dir),
             initial_prompt,
             model,

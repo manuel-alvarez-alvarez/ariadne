@@ -283,6 +283,17 @@ The repository dialog of the desktop app has the selects **Landing** (**Merge**
 or **Request**) and **Specification**. The daemon refuses each other value, and
 the refusal names the permitted values.
 
+The daemon adds the skill of the specification tool to each agent that needs it.
+It adds the skill `openspec` to each agent of the repository that has one of
+the skills `spec-writing`, `spec-review`, `validation` or `orchestration`. No
+workflow names it. You can edit the skill as each other skill.
+
+The agent runs one pinned version of OpenSpec through `npx`, which needs Node.js.
+Ariadne installs no OpenSpec, and turns its telemetry off in these sessions.
+Where the rules of your repository name an OpenSpec command, such as a script,
+the agent uses that command. Where the repository has no `openspec/` folder, the
+agent makes it on the branch of the task.
+
 At the upgrade, a repository whose default workflow is `develop-review-pr` gets
 `pr`. Each other repository gets `merge`. Each repository gets `openspec`.
 

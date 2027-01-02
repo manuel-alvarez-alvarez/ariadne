@@ -270,6 +270,7 @@ export function aSkill(overrides: Partial<SkillDto> = {}): SkillDto {
   return {
     name: "coding",
     seat: "task",
+    scope: "produce",
     summary: "Implement a task from its specification.",
     document: "---\nname: coding\ndescription: Implement a task from its specification.\n---\n",
     document_is_default: true,

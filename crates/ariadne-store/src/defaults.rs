@@ -40,7 +40,7 @@
 //! `every_default_text_is_simplified_technical_english` keeps the sentences
 //! short across both.
 
-use ariadne_core::{PromptKind, Seat};
+use ariadne_core::{PromptKind, Seat, SkillScope};
 
 /// A skill Ariadne ships: one document that tells a generic agent how to do
 /// one kind of work.
@@ -52,6 +52,8 @@ use ariadne_core::{PromptKind, Seat};
 /// skill reach every database without a migration.
 pub struct BuiltinSkill {
     pub name: &'static str,
+    /// What the skill is for.
+    pub scope: SkillScope,
     pub document: &'static str,
 }
 
@@ -78,65 +80,126 @@ pub const PR_REVIEWER_SKILL: &str = "pr-reviewer";
 pub const EXPLAINER_SKILL: &str = "explainer";
 
 /// The skills a fresh database is seeded with, grouped by what they are for:
-/// orchestrating a goal, producing work, reviewing it, explaining it, and
-/// operating what it produced.
+/// orchestrating a goal, producing work, reviewing it, explaining it,
+/// operating what it produced, and the specification tools.
 ///
 /// The catalog is the whole of what an agent can be, so adding a skill here is
 /// adding a kind of work Ariadne knows how to staff. Two skills are nobody's to
 /// staff: [`ORCHESTRATION_SKILL`] belongs to the orchestrator's seat and
 /// [`EXPLAINER_SKILL`] to the explainer's, and the store refuses a task agent
 /// staffed on either.
-pub const BUILTIN_SKILLS: [BuiltinSkill; 12] = [
+pub const BUILTIN_SKILLS: [BuiltinSkill; 13] = [
     // Orchestrating.
     builtin(
         ORCHESTRATION_SKILL,
+        SkillScope::Orchestrate,
         include_str!("../skills/orchestration/SKILL.md"),
     ),
     // Producing.
     builtin(
         "spec-writing",
+        SkillScope::Produce,
         include_str!("../skills/spec-writing/SKILL.md"),
     ),
-    builtin("coding", include_str!("../skills/coding/SKILL.md")),
+    builtin(
+        "coding",
+        SkillScope::Produce,
+        include_str!("../skills/coding/SKILL.md"),
+    ),
     builtin(
         "documentation",
+        SkillScope::Produce,
         include_str!("../skills/documentation/SKILL.md"),
     ),
-    builtin("research", include_str!("../skills/research/SKILL.md")),
+    builtin(
+        "research",
+        SkillScope::Produce,
+        include_str!("../skills/research/SKILL.md"),
+    ),
     // Reviewing.
     builtin(
         "code-review",
+        SkillScope::Review,
         include_str!("../skills/code-review/SKILL.md"),
     ),
     builtin(
         "architecture-review",
+        SkillScope::Review,
         include_str!("../skills/architecture-review/SKILL.md"),
     ),
     builtin(
         PR_REVIEWER_SKILL,
+        SkillScope::Review,
         include_str!("../skills/pr-reviewer/SKILL.md"),
     ),
     // Explaining.
     builtin(
         EXPLAINER_SKILL,
+        SkillScope::Explain,
         include_str!("../skills/explainer/SKILL.md"),
     ),
     // Operating.
     builtin(
         "conflict-resolution",
+        SkillScope::Operate,
         include_str!("../skills/conflict-resolution/SKILL.md"),
     ),
     builtin(
         PR_BABYSIT_SKILL,
+        SkillScope::Operate,
         include_str!("../skills/pr-babysit/SKILL.md"),
     ),
     // The `merge` column of the shipped `develop-review-merge` workflow
     // staffs this: land a reviewed task on the base branch itself.
-    builtin("merge", include_str!("../skills/merge/SKILL.md")),
+    builtin(
+        "merge",
+        SkillScope::Operate,
+        include_str!("../skills/merge/SKILL.md"),
+    ),
+    // Specifying: one skill for each [`SpecificationTool`], under its name.
+    builtin(
+        "openspec",
+        SkillScope::Specification,
+        include_str!("../skills/openspec/SKILL.md"),
+    ),
 ];
 
-const fn builtin(name: &'static str, document: &'static str) -> BuiltinSkill {
-    BuiltinSkill { name, document }
+const fn builtin(name: &'static str, scope: SkillScope, document: &'static str) -> BuiltinSkill {
+    BuiltinSkill {
+        name,
+        scope,
+        document,
+    }
+}
+
+/// The scope of the shipped skill `name`, or `None` where the catalog has no
+/// skill of that name.
+pub fn default_skill_scope(name: &str) -> Option<SkillScope> {
+    BUILTIN_SKILLS
+        .iter()
+        .find(|skill| skill.name == name)
+        .map(|skill| skill.scope)
+}
+
+/// The skills of the specification flow. The daemon adds the skill of the
+/// specification tool of the repository to each agent that holds one
+/// (specification-tools, "Skill of a specification tool").
+const SPECIFICATION_FLOW_SKILLS: [&str; 4] = [
+    "spec-writing",
+    "spec-review",
+    "validation",
+    ORCHESTRATION_SKILL,
+];
+
+/// The skill to add, after the others, to an agent that holds `skills` in a
+/// repository whose specification tool is `tool`: the skill has the name of
+/// the tool. `None` where the agent holds no skill of the specification flow,
+/// or holds the skill already.
+pub fn specification_tool_skill<'a>(skills: &[String], tool: &'a str) -> Option<&'a str> {
+    let in_flow = skills
+        .iter()
+        .any(|skill| SPECIFICATION_FLOW_SKILLS.contains(&skill.as_str()));
+    (in_flow && !skills.iter().any(|skill| skill == tool)).then_some(tool)
 }
 
 /// The skills that merged into another, each with the skill that took over
@@ -183,9 +246,26 @@ pub(crate) struct SkillSupplement {
     pub(crate) text: &'static str,
 }
 
+/// The OpenSpec command that Ariadne runs, at its one pinned version
+/// (specification-tools, "Pinned OpenSpec"). A release changes it here alone.
+/// A macro, because `concat!` takes no constant.
+macro_rules! pinned_openspec {
+    () => {
+        "npx --yes @fission-ai/openspec@2.5.0"
+    };
+}
+
+/// The supplement of the `openspec` skill, the same in both of its seats.
+const OPENSPEC_SUPPLEMENT: &str = concat!(
+    "With `openspec`:\n- The pinned command is `",
+    pinned_openspec!(),
+    "`. Write the arguments of each call after it.\n\
+     - Where the command cannot run because Node is missing, report it as a blocker.\n",
+);
+
 /// Every supplement Ariadne ships. A pair of skill and seat that is not here
 /// adds no text.
-pub(crate) const SKILL_SUPPLEMENTS: [SkillSupplement; 9] = [
+pub(crate) const SKILL_SUPPLEMENTS: [SkillSupplement; 11] = [
     SkillSupplement {
         skill: ORCHESTRATION_SKILL,
         seat: Seat::Orchestrator,
@@ -230,6 +310,16 @@ pub(crate) const SKILL_SUPPLEMENTS: [SkillSupplement; 9] = [
         skill: EXPLAINER_SKILL,
         seat: Seat::Explainer,
         text: include_str!("../supplements/explainer/explainer.md"),
+    },
+    SkillSupplement {
+        skill: "openspec",
+        seat: Seat::Agent,
+        text: OPENSPEC_SUPPLEMENT,
+    },
+    SkillSupplement {
+        skill: "openspec",
+        seat: Seat::Orchestrator,
+        text: OPENSPEC_SUPPLEMENT,
     },
 ];
 
@@ -1084,14 +1174,17 @@ pub(crate) mod tests {
     /// plan document (plan-documents), which the orchestrator writes from this
     /// text alone. The skill dropped all of it to name no Ariadne word. The
     /// explainer seat's `explainer` supplement is 180: the call that reads the
-    /// diff with its two filters, and the call that submits. The total is
-    /// 7,030, the nine caps with a sentence of room: it rose from 3,750 by
+    /// diff with its two filters, and the call that submits. The
+    /// `openspec` supplement is 600 in each of its two seats: the pinned
+    /// command, and what to do where it cannot run. The total is
+    /// 8,230, the eleven caps with a sentence of room: it rose from 3,750 by
     /// 1,850 and 950 for the orchestrator, 50 for the reviewer's retry rule,
-    /// 100 for the diff filters and 180 for the explainer. A new pair needs a
+    /// 100 for the diff filters, 180 for the explainer and 1,200 for
+    /// `openspec`. A new pair needs a
     /// cap of its own here, argued the same way, and the total holds them all.
     #[test]
     fn supplement_size_caps_hold() {
-        const TOTAL: usize = 7_030;
+        const TOTAL: usize = 8_230;
         let cap = |skill: &str, seat: Seat| match (skill, seat) {
             (ORCHESTRATION_SKILL, Seat::Orchestrator) => 2_800,
             ("code-review", Seat::Agent) => 300,
@@ -1102,6 +1195,7 @@ pub(crate) mod tests {
             ("merge", Seat::Agent) => 330,
             ("conflict-resolution", Seat::Agent) => 140,
             (EXPLAINER_SKILL, Seat::Explainer) => 180,
+            ("openspec", Seat::Agent | Seat::Orchestrator) => 600,
             _ => panic!(
                 "the {skill} supplement of the {} seat has no cap",
                 seat.as_str()

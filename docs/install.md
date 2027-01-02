@@ -52,6 +52,12 @@ installed and cannot run yet, most often because you are not signed in, stays
 installed. `ariadne doctor` shows the reason. Sign in with the agent's own
 command, then run `ariadne agent refresh`.
 
+The installer and the installation of an agent never install Node.js. Only the
+pinned OpenSpec of the
+[specification option](configuration.md#options-of-a-repository) and the
+`npx` agents need it. `ariadne doctor` gives a warning where `node` or `npx` is
+missing.
+
 An agent that is only on your `PATH` is not used. Install it with Ariadne, or
 [add it with a command of your own](#add-an-agent-the-registry-does-not-name).
 

@@ -72,6 +72,7 @@ pub(super) async fn create(
         .create_skill(NewSkill {
             name: req.name,
             document: req.document,
+            scope: req.scope,
         })
         .await?;
     crate::agents::sync_skills(

@@ -28,8 +28,14 @@ use super::AppState;
 /// git is what a worktree is made of; `gh` is how a published task is
 /// watched, and it is here because a forge CLI that is missing or signed
 /// out fails every poll of a pull request in a way nothing else in the
-/// system shows — the task simply sits there looking watched.
-const TOOLS: [(&str, &str, bool); 2] = [("git", "--version", false), ("gh", "--version", true)];
+/// system shows — the task simply sits there looking watched. `node` and `npx`
+/// run the pinned OpenSpec (specification-tools, "Node check of doctor").
+const TOOLS: [(&str, &str, bool); 4] = [
+    ("git", "--version", false),
+    ("gh", "--version", true),
+    ("node", "--version", false),
+    ("npx", "--version", false),
+];
 
 /// What the daemon sees: its PATH, the binaries on it, and the state of the
 /// directories it works in.

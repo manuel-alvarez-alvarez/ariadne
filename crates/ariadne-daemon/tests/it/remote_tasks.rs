@@ -1143,3 +1143,49 @@ async fn a_projection_always_has_a_base() {
         assert_eq!(task(&p.local, &created.id).await.base_branch, expected);
     }
 }
+
+/// The draft of a far task names the skill of the tool after the other skills
+/// of an agent of the specification, and adds nothing to another agent
+/// (specification-tools, "Skill of the tool on a worker host"). The worker
+/// staffs the same skills.
+#[tokio::test]
+async fn a_draft_names_the_skill_of_the_tool() {
+    use crate::far_tasks::{forge_repository, pair_setup, task};
+
+    let p = pair_setup(false).await;
+    let repo = forge_repository(&p.local, "mine", "acme/widgets").await;
+    forge_repository(&p.far, "theirs", "acme/widgets").await;
+    p.local
+        .store
+        .create_workflow(ariadne_store::NewWorkflow {
+            name: "specified".into(),
+            document: "workflow specified\n  specify[Specify]\n    Write it.\n    \
+                       skills: spec-writing\n  build[Build]\n    Build it.\n    skills: coding\n"
+                .into(),
+        })
+        .await
+        .unwrap();
+    let made: ariadne_api::tasks::TaskDto = p
+        .local
+        .json(
+            post_json(
+                "/v1/tasks",
+                json!({
+                    "repo_id":repo.id, "title":"Specified", "host":"far", "workflow":"specified",
+                    "agents":[{"step":"specify","model":p.model},{"step":"build","model":p.model}],
+                }),
+            ),
+            StatusCode::CREATED,
+        )
+        .await;
+    let context = p.far.store.remote_task_context(&made.id).await.unwrap();
+    let request: Value = serde_json::from_str(&context.unwrap().request).unwrap();
+    assert_eq!(
+        request["agents"][0]["skills"],
+        json!(["spec-writing", "openspec"])
+    );
+    assert_eq!(request["agents"][1]["skills"], json!([]));
+    let far = task(&p.far, &made.id).await;
+    assert_eq!(far.agents[0].skills, ["spec-writing", "openspec"]);
+    assert_eq!(far.agents[1].skills, ["coding"]);
+}

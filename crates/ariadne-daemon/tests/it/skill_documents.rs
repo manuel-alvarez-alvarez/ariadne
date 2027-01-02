@@ -26,32 +26,38 @@ use common::{Harness, delete, get, harness, post, post_json, put_json};
 #[tokio::test]
 async fn a_shipped_skill_runs_on_the_document_ariadne_ships() {
     let h = harness().await;
+    for name in ["coding", "openspec"] {
+        let shipped: SkillDto = h
+            .json(get(&format!("/v1/skills/{name}")), StatusCode::OK)
+            .await;
+        assert_eq!(shipped.document, default_skill_document(name).unwrap());
+        assert!(shipped.document_is_default);
+        assert!(shipped.builtin);
 
-    let shipped: SkillDto = h.json(get("/v1/skills/coding"), StatusCode::OK).await;
-    assert_eq!(shipped.document, default_skill_document("coding").unwrap());
-    assert!(shipped.document_is_default);
-    assert!(shipped.builtin);
-
-    let edited: SkillDto = h
+        let edited: SkillDto = h
         .json(
             put_json(
-                "/v1/skills/coding",
-                serde_json::json!({ "document": "---\nname: coding\ndescription: ours\n---\n" }),
+                &format!("/v1/skills/{name}"),
+                serde_json::json!({ "document": format!("---\nname: {name}\ndescription: ours\n---\n") }),
             ),
             StatusCode::OK,
         )
         .await;
-    assert_eq!(edited.summary, "ours");
-    assert!(!edited.document_is_default);
+        assert_eq!(edited.summary, "ours");
+        assert!(!edited.document_is_default);
 
-    let reset: SkillDto = h
-        .json(post("/v1/skills/coding/document/reset"), StatusCode::OK)
-        .await;
-    assert_eq!(reset.document, default_skill_document("coding").unwrap());
-    assert!(
-        reset.document_is_default,
-        "the reset dropped the text rather than copying the default in"
-    );
+        let reset: SkillDto = h
+            .json(
+                post(&format!("/v1/skills/{name}/document/reset")),
+                StatusCode::OK,
+            )
+            .await;
+        assert_eq!(reset.document, default_skill_document(name).unwrap());
+        assert!(
+            reset.document_is_default,
+            "the reset dropped the text rather than copying the default in"
+        );
+    }
 }
 
 /// Every skill Ariadne ships is seeded into a fresh database, and every one of
@@ -138,6 +144,7 @@ async fn a_skill_is_freed_for_deletion_once_the_goal_loading_it_ends() {
     h.store
         .create_skill(NewSkill {
             name: "api-design".into(),
+            scope: None,
             document: "---\nname: api-design\ndescription: mine\n---\n".into(),
         })
         .await
@@ -461,13 +468,16 @@ async fn an_orchestrator_session_indexes_the_orchestration_skill() {
         ariadne_store::defaults::skill_supplement(ORCHESTRATION_SKILL, Seat::Orchestrator)
             .expect("the orchestrator seat has an orchestration supplement")
             .trim();
+    let tool = ariadne_store::defaults::skill_supplement("openspec", Seat::Orchestrator)
+        .expect("the orchestrator seat has an openspec supplement")
+        .trim();
     assert_eq!(
         owed,
         format!(
-            "{}\n\n{supplement}",
+            "{}\n\n{supplement}\n\n{tool}",
             default_system_prompt(Seat::Orchestrator).trim()
         ),
-        "the seat's own text, then the supplement, word for word out of the code"
+        "the seat's own text, then the supplements, word for word out of the code"
     );
     let document = run_dir
         .join("skills")
@@ -655,4 +665,43 @@ fn a_seat_prompt_carries_only_what_the_seat_owes() {
             );
         }
     }
+}
+
+/// `specification` is a scope of a skill: the shipped `openspec` has it, and a
+/// skill of the user's own can name it (http-api-event-stream-and-usage,
+/// "Specification scope of a skill"). A skill that names no scope has none.
+#[tokio::test]
+async fn a_skill_takes_the_specification_scope() {
+    let h = harness().await;
+    let create = |body| post_json("/v1/skills", body);
+    let document = "---\nname: ours\ndescription: ours\n---\n";
+    let _: SkillDto = h
+        .json(
+            create(serde_json::json!(
+                {"name": "ours", "document": document, "scope": "specification"}
+            )),
+            StatusCode::CREATED,
+        )
+        .await;
+    let _: SkillDto = h
+        .json(
+            create(serde_json::json!({"name": "plain", "document": document})),
+            StatusCode::CREATED,
+        )
+        .await;
+    h.error(
+        create(serde_json::json!({"name": "odd", "document": document, "scope": "odd"})),
+        StatusCode::UNPROCESSABLE_ENTITY,
+    )
+    .await;
+
+    let listed: serde_json::Value = h.get("/v1/skills").await;
+    let scope_of = |name: &str| {
+        let skills = listed.as_array().unwrap();
+        skills.iter().find(|s| s["name"] == name).unwrap()["scope"].clone()
+    };
+    assert_eq!(scope_of("openspec"), "specification");
+    assert_eq!(scope_of("ours"), "specification");
+    assert_eq!(scope_of("coding"), "produce");
+    assert!(scope_of("plain").is_null());
 }
