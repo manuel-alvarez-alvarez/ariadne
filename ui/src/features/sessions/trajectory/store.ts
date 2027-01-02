@@ -33,6 +33,8 @@ import type {
   TurnDto,
 } from "@/api"
 
+import { mergeInOrder } from "./run-order"
+
 /** The lane of the session's own agent (trajectory). A subagent's lane is its id. */
 const MAIN_LANE = "main"
 
@@ -45,6 +47,11 @@ export interface StepPage {
   steps: StepDto[]
   /** How many steps of the turn come before `steps`. */
   earlier: number
+  /**
+   * For each `before` cursor read, the cursor that continues it: the first step
+   * of its page, or null where no step comes before that page.
+   */
+  next?: Readonly<Record<string, string | null>>
 }
 
 /** A prompt the console sent that no turn holds yet. */
@@ -218,24 +225,63 @@ export function shownTurns(state: TrajectoryState): TurnDto[] {
 }
 
 /**
- * Keep a page of a turn's steps. With `before`, the page is the steps older
- * than the ones held, and goes in front of them.
+ * Put a page of a turn's steps with the ones held. With `before`, the page is
+ * the steps that come before that one: older than the ones held, or the steps
+ * between them and the live ones, which a running turn leaves as it grows.
  */
+export function joinPage(
+  held: StepPage | undefined,
+  page: TrajectoryStepsDto,
+  before?: string,
+): StepPage {
+  if (before === undefined) return { steps: page.steps, earlier: page.earlier_steps }
+  const steps = mergeInOrder(page.steps, held?.steps ?? [])
+  const first = page.steps[0]?.id
+  return {
+    steps,
+    earlier:
+      held && first !== undefined && steps[0]?.id !== first ? held.earlier : page.earlier_steps,
+    next: {
+      ...held?.next,
+      [before]: page.earlier_steps > 0 && first !== undefined && first !== before ? first : null,
+    },
+  }
+}
+
+/**
+ * The cursor of the next read of a turn's missing steps, back from `before`,
+ * the end of its leading run. Undefined reads the turn's last steps, and null
+ * says that no read is left.
+ */
+export function nextCursor(
+  page: StepPage | undefined,
+  before: string | undefined,
+): string | null | undefined {
+  if (before === undefined) {
+    if (!page) return undefined
+    return page.earlier > 0 ? (page.steps[0]?.id ?? null) : null
+  }
+  let cursor: string | null = before
+  const seen = new Set<string>()
+  while (cursor !== null && page?.next?.[cursor] !== undefined) {
+    if (seen.has(cursor)) return null
+    seen.add(cursor)
+    cursor = page.next[cursor] ?? null
+  }
+  return cursor
+}
+
+/** Keep a page of a turn's steps (see `joinPage`). */
 export function addStepPage(
   state: TrajectoryState,
   turnId: string,
   page: TrajectoryStepsDto,
   before?: string,
 ): TrajectoryState {
-  const held = state.pages[turnId]
-  const steps =
-    before !== undefined && held
-      ? [
-          ...page.steps.filter((step) => !held.steps.some((one) => one.id === step.id)),
-          ...held.steps,
-        ]
-      : page.steps
-  return { ...state, pages: { ...state.pages, [turnId]: { steps, earlier: page.earlier_steps } } }
+  return {
+    ...state,
+    pages: { ...state.pages, [turnId]: joinPage(state.pages[turnId], page, before) },
+  }
 }
 
 /** Take the queue as a read of the daemon holds it. */
@@ -428,8 +474,8 @@ function upsertTurn(state: TrajectoryState, turn: TurnDto): TrajectoryState {
 
 /**
  * A newer version of a turn over the one held. The newer one says the state,
- * the activity and the attention. An upsert carries no steps, so the ones
- * seen live stay, after the turn ends too, and an open fold keeps every row
+ * the activity and the attention. An upsert carries no steps and no `shown`
+ * (trajectory, "Turn upsert"), so the ones held stay, after the turn ends too, and an open fold keeps every row
  * it showed. A header of an old turn that a read loaded for its attention
  * alone has no prompt and no answer: the ones held stay. A prompt never
  * changes, and an answer only grows, so neither goes back to empty.
@@ -441,6 +487,7 @@ function mergeTurn(held: TurnDto, newer: TurnDto): TurnDto {
     prompt: prompt ?? newer.prompt,
     answer: newer.answer.length > 0 ? newer.answer : held.answer,
     steps: held.steps.length > 0 ? held.steps : newer.steps,
+    shown: newer.shown.length > 0 ? newer.shown : held.shown,
   }
 }
 

@@ -26,6 +26,7 @@ import {
   dequeuePrompt,
   emptyTrajectory,
   foldSteps,
+  nextCursor,
   prependTurns,
   queuePrompt,
   shownTurns,
@@ -393,4 +394,42 @@ it("keeps the steps of a subagent's lane in the order they arrived, not by id", 
     "01ZZZ",
     "01AAA:output:3",
   ])
+})
+
+it("keeps the shown messages of a turn when an upsert brings none", () => {
+  const turn = aTurn({ state: "running", ended_at: null })
+  const message = aMessageStep(turn.id, { content: text("Kept") })
+  const segments: TurnDto["segments"] = [{ type: "message", id: message.id }]
+  const state = applySnapshot(
+    emptyTrajectory(),
+    aSnapshot([{ ...turn, segments, shown: [message] }]),
+  )
+
+  const next = applyUpdate(
+    state,
+    anUpdate(2, [{ op: "turn_upsert", turn: { ...turn, segments, shown: [], steps: [] } }]),
+  )
+
+  expect(next.turns[0]?.shown).toEqual([message])
+})
+
+it("reads back from the end of a run through the pages read before, and stops at the first step", () => {
+  const turn = aTurn()
+  const steps = Array.from({ length: 6 }, (_, place) =>
+    aToolStep(turn.id, { id: `step-${place}`, place }),
+  )
+  const page = (from: number, to: number) => ({ steps: steps.slice(from, to), earlier_steps: from })
+  let state = applySnapshot(emptyTrajectory(), aSnapshot([turn]))
+  const held = () => state.pages[turn.id]
+  expect(nextCursor(held(), "step-4")).toBe("step-4")
+  state = addStepPage(state, turn.id, page(2, 4), "step-4")
+  expect(nextCursor(held(), "step-4")).toBe("step-2")
+  state = addStepPage(state, turn.id, page(0, 2), "step-2")
+  expect(nextCursor(held(), "step-4")).toBeNull()
+
+  // The run grew: its new end is read, and the page goes after the steps held.
+  expect(nextCursor(held(), "step-6")).toBe("step-6")
+  state = addStepPage(state, turn.id, page(4, 6), "step-6")
+  expect(held()?.steps.map((step) => step.id)).toEqual(steps.map((step) => step.id))
+  expect(held()?.earlier).toBe(0)
 })

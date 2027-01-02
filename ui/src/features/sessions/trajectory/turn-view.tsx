@@ -66,7 +66,7 @@ import { runDiff, runLabel, segmentsOf } from "./run-summary"
 import { StepDetail, SummaryLine } from "./step-detail"
 import { groupSteps, type ToolStep } from "./step-groups"
 import { GroupRow } from "./step-row"
-import { contentText, promptText, type StepPage } from "./store"
+import { contentText, nextCursor, promptText, type StepPage } from "./store"
 
 /** Where the load of a turn's steps stands. */
 export type PageLoad =
@@ -187,13 +187,15 @@ export const TurnView = memo(function TurnView({
     !derived &&
     (Boolean(history) ||
       turn.segments.some((segment) => segment.type !== "run" && !byId.has(segment.id)))
-  const before = history?.before ?? undefined
+  // Null where every step before the missing ones is read: another read gives nothing.
+  const cursor = nextCursor(page, history?.before ?? undefined)
+  const reading = missing && cursor !== null
   useEffect(() => {
-    if (visible && missing && load.state === "idle") {
-      if (before === undefined) onEarlier(turn.id)
-      else onEarlier(turn.id, before)
+    if (visible && reading && load.state === "idle") {
+      if (cursor === undefined) onEarlier(turn.id)
+      else onEarlier(turn.id, cursor)
     }
-  }, [visible, missing, load.state, onEarlier, turn.id, before])
+  }, [visible, reading, load.state, onEarlier, turn.id, cursor])
 
   // A pending permission draws in the lane of its call: under the row of its
   // call where a run of this turn holds the call, else as a block of its own
@@ -350,8 +352,8 @@ export const TurnView = memo(function TurnView({
           </MessageBox>
         </div>
       ) : null}
-      {missing ? <LoadLine load={load.state === "idle" ? { state: "loading" } : load} /> : null}
-      {!missing && (derived || open) ? <LoadLine load={load} /> : null}
+      {reading ? <LoadLine load={load.state === "idle" ? { state: "loading" } : load} /> : null}
+      {!reading && (derived || open) ? <LoadLine load={load} /> : null}
       {apart.map((step) => (
         <PermissionBlock key={step.id} step={step} />
       ))}

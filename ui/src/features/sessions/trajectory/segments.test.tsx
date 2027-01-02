@@ -213,6 +213,17 @@ it("keeps a failed call in the fold, and reads no step of a closed run that hold
   expect(daemonFetch).not.toHaveBeenCalled()
 })
 
+it("reads nothing more, with no loading line, once every step before a run is read", async () => {
+  const turn = aTurn()
+  const leading = { ...run("first", "end"), messages: 1 }
+  turn.segments = [leading]
+  const onEarlier = vi.fn()
+  renderTurn(turn, { onEarlier, page: { steps: [], earlier: 0, next: { end: null } } })
+  await act(async () => {})
+  expect(onEarlier).not.toHaveBeenCalled()
+  expect(screen.queryByText("Loading the steps…")).toBeNull()
+})
+
 it("reads missing older messages when the turn enters view and shows a loading line", async () => {
   const turn = aTurn()
   const older = aMessageStep(turn.id, { id: anId(), content: text("Older whole message") })

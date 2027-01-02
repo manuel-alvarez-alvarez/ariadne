@@ -928,11 +928,9 @@ function TrajectoryPane({
 
   const earlierSteps = useCallback(
     (turnId: string, before?: string) => {
-      // The page before the first row shown, which may be a live step older
-      // than the page loaded.
-      const page = latest.current.pages[turnId]
-      const first = page?.steps[0]
-      void loadSteps(turnId, "earlier", first?.id ?? before)
+      // With no cursor, the page before the first step loaded.
+      const first = latest.current.pages[turnId]?.steps[0]
+      void loadSteps(turnId, "earlier", before ?? first?.id)
     },
     [loadSteps],
   )

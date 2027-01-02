@@ -6,6 +6,7 @@ import { latestSource, stubEventSource } from "@/test/event-source"
 import { daemonFetch, renderScreen } from "@/test/harness"
 import {
   aMessageStep,
+  anUpdate,
   aQuestionStep,
   aSnapshot,
   aSubagentStep,
@@ -182,4 +183,84 @@ it("loads leading main history once per page with whole ordered content and Find
 
 it("loads leading subagent history once per page with whole ordered content", async () => {
   await checkLeadingHistory("child")
+})
+
+it("keeps whole messages and ends the loading line while a running turn grows", async () => {
+  const turn = aTurn({ state: "running", ended_at: null, answer: [] })
+  const id = (n: number) => `01GROWS${String(n).padStart(19, "0")}`
+  const all: StepDto[] = Array.from({ length: 8 }, (_, n) =>
+    n % 2 === 0
+      ? aToolStep(turn.id, { id: id(n), place: n })
+      : aMessageStep(turn.id, { id: id(n), place: n, content: text(`Message ${n}`) }),
+  )
+  const leading = (end: number): TurnDto["segments"][number] => ({
+    type: "run",
+    id: id(0),
+    before: id(end),
+    steps: end,
+    messages: Math.floor(end / 2),
+    questions: 0,
+    completed: Math.ceil(end / 2),
+    failed: 0,
+    cancelled: 0,
+    interrupted: 0,
+    running: 0,
+    started_at: turn.started_at,
+    ended_at: turn.started_at,
+  })
+  const run = (n: number): TurnDto["segments"][number] => ({
+    ...(leading(n + 1) as Extract<TurnDto["segments"][number], { type: "run" }>),
+    id: id(n),
+    steps: 1,
+    messages: 0,
+    completed: 1,
+  })
+  const cursors: (string | null)[] = []
+  daemonFetch.mockImplementation(async (input) => {
+    const url = new URL(input instanceof Request ? input.url : String(input))
+    if (url.pathname.endsWith("/questions")) return Response.json([])
+    if (url.pathname.endsWith("/steps")) {
+      const before = url.searchParams.get("before")
+      cursors.push(before)
+      const older = all.filter((step) => before === null || step.id < before)
+      const steps = older.slice(-3)
+      return Response.json({ steps, earlier_steps: older.length - steps.length })
+    }
+    return new Response(null, { status: 204 })
+  })
+  // The snapshot holds the two newest messages and the last step alone.
+  turn.segments = [
+    leading(5),
+    { type: "message", id: id(5) },
+    run(6),
+    { type: "message", id: id(7) },
+  ]
+  turn.shown = [all[5] as StepDto, all[7] as StepDto] as TurnDto["shown"]
+  turn.steps = [all[7] as StepDto]
+  renderScreen(<TrajectoryConsole host="local" sessionId="history" status="running" />)
+  act(() => {
+    latestSource().succeed()
+    latestSource().emit("snapshot", aSnapshot([turn]))
+  })
+  act(() => enter())
+  await screen.findByText("Message 1")
+  await waitFor(() => expect(screen.queryByText("Loading the steps…")).toBeNull())
+  expect(cursors).toEqual([id(5), id(2)])
+
+  // An upsert has no steps and no shown messages.
+  const upsert = { ...turn, steps: [], shown: [] }
+  act(() => latestSource().emit("update", anUpdate(2, [{ op: "turn_upsert", turn: upsert }])))
+  screen.getByText("Message 5")
+  expect(screen.queryByText("Loading the steps…")).toBeNull()
+
+  // The leading run takes a message and a run that no page holds.
+  const grown = { ...upsert, segments: [leading(7), { type: "message" as const, id: id(7) }] }
+  act(() => latestSource().emit("update", anUpdate(3, [{ op: "turn_upsert", turn: grown }])))
+  await waitFor(() => expect(cursors).toEqual([id(5), id(2), id(7)]))
+  await waitFor(() => expect(screen.queryByText("Loading the steps…")).toBeNull())
+  const shown = screen.getByRole("article").textContent ?? ""
+  const places = [1, 3, 5, 7].map((n) => shown.indexOf(`Message ${n}`))
+  expect(places).toEqual([...places].sort((a, b) => a - b))
+  expect(places).not.toContain(-1)
+  expect(cursors).toHaveLength(3)
 })
