@@ -43,6 +43,8 @@ import { usePanelShowsHost } from "@/hooks/use-host-label"
 import { copyDiffCommand, openConsole } from "@/lib/clipboard"
 import { TAB_ICONS } from "@/lib/tab-icons"
 import { paths, usePanelSessionNavigation } from "@/routes/paths"
+import { APPROVAL_META, waitsForYou } from "./approval"
+import { ApprovalBlock } from "./approval-block"
 import { taskQueryOptions } from "./queries"
 import { useSourceHost } from "./source-host"
 import { StackedLinks } from "./stacked"
@@ -136,6 +138,16 @@ export function TaskPanel({
       ) : (
         <>
           <TaskHeader host={host} task={task.data} onDeleted={onClose} />
+          {waitsForYou(task.data) ? (
+            // Another task starts with an empty note.
+            <ApprovalBlock
+              key={taskId}
+              host={host}
+              task={task.data}
+              steps={steps}
+              onChanges={() => setTab("diff")}
+            />
+          ) : null}
           <PaneBody>
             {task.error ? (
               <RefreshWarning
@@ -259,7 +271,15 @@ function TaskHeader({
       }
       status={
         <>
-          <StatusBadge label={status.label} tone={status.badge} hint={status.hint} />
+          {waitsForYou(task) ? (
+            <StatusBadge
+              label={`${status.label} · ${APPROVAL_META.label.toLowerCase()}`}
+              tone={APPROVAL_META.badge}
+              hint={APPROVAL_META.hint}
+            />
+          ) : (
+            <StatusBadge label={status.label} tone={status.badge} hint={status.hint} />
+          )}
           {task.execution_context?.source_goal && sourcePending ? (
             <Skeleton aria-label="Loading source" className="h-3 w-24" />
           ) : task.execution_context?.source_goal && !sourceHost ? (

@@ -342,7 +342,7 @@ async fn the_landed_gate_waits_for_the_merged_request() {
     let request = request_column_without_periodic_reconcile(false, false).await;
     let (h, task) = (&request.h, &request.task);
     let steps = h.store.task_steps(task).await.unwrap();
-    assert_eq!(steps[2].gate.as_deref(), Some("landed"));
+    assert_eq!(steps[2].gates, r#"["landed"]"#);
     let complete = || {
         as_session(
             &format!("/v1/tasks/{}/step/complete", task.id),

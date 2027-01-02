@@ -477,6 +477,10 @@ async fn route(
             "only the source orchestrator or user may control remote tasks",
         ));
     }
+    // The worker hears the word of the user, and not who asked for it here.
+    if matches!(suffix, "approve" | "send-back") {
+        super::steps::only_the_user(request.headers())?;
+    }
     if suffix == "explanations" && request.method() == axum::http::Method::POST {
         super::explanations::only_the_user(state, request.headers()).await?;
     }

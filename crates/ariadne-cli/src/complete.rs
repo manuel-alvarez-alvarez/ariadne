@@ -294,6 +294,14 @@ pub(crate) fn retryable_task_ids() -> Vec<CompletionCandidate> {
     tasks_by_id(Some(TaskStatus::Failed), anything)
 }
 
+/// What `task approve` and `task send-back` can act on: the tasks that wait
+/// for the approval of the user, each one in progress.
+pub(crate) fn approvable_task_ids() -> Vec<CompletionCandidate> {
+    tasks_by_id(Some(TaskStatus::InProgress), |row| {
+        row["wait"] == "approval"
+    })
+}
+
 /// What `task cancel` can act on: everything that has not already finished or
 /// been cancelled. Seven statuses against a query that takes one, so the
 /// narrowing is here.

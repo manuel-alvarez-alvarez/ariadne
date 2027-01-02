@@ -6,7 +6,9 @@ use std::collections::{HashMap, HashSet};
 
 use ariadne_core::id::new_id;
 use ariadne_core::workflow::StepGate;
-use ariadne_core::{Actor, AttentionReason, GoalStatus, Landing, TaskStatus, check_transition};
+use ariadne_core::{
+    Actor, AttentionReason, GoalStatus, Landing, TaskStatus, TransitionError, check_transition,
+};
 
 use crate::query::Filtered;
 use crate::task_parts::{IDS, ids_json};
@@ -178,7 +180,7 @@ pub fn staffed_skills(
             skills.push(skill);
         }
     };
-    let lands = |step: &GoalStep| step.gate.as_deref() == Some(StepGate::Landed.as_str());
+    let lands = |step: &GoalStep| step.has_gate(StepGate::Landed);
     let landing_skill = crate::defaults::landing_skill(landing);
     if lands(step) {
         add(landing_skill.into());
@@ -236,7 +238,7 @@ impl Store {
         session: Option<&str>,
     ) -> Result<Option<bool>> {
         let mut tx = self.w().begin().await?;
-        let task: Option<String> = sqlx::query_scalar("UPDATE task_transitions SET step_briefed_at = ? WHERE id = ? AND step_briefed_at IS NULL AND id = (SELECT tr.id FROM task_transitions tr WHERE tr.task_id = task_transitions.task_id ORDER BY tr.id DESC LIMIT 1) AND EXISTS (SELECT 1 FROM tasks t WHERE t.id = task_transitions.task_id AND t.status = 'in_progress' AND t.step IS task_transitions.to_step) RETURNING task_id")
+        let task: Option<String> = sqlx::query_scalar("UPDATE task_transitions SET step_briefed_at = ? WHERE id = ? AND step_briefed_at IS NULL AND id = (SELECT tr.id FROM task_transitions tr WHERE tr.task_id = task_transitions.task_id ORDER BY tr.id DESC LIMIT 1) AND EXISTS (SELECT 1 FROM tasks t WHERE t.id = task_transitions.task_id AND t.status = 'in_progress' AND t.wait IS NULL AND t.step IS task_transitions.to_step) RETURNING task_id")
             .bind(now()).bind(transition).fetch_optional(&mut *tx).await?;
         let Some(task) = task else {
             return Ok(None);
@@ -401,6 +403,7 @@ impl Store {
         let mut tx = self.w().begin().await?;
         let task: Task = Self::fetch_by_in_tx(&mut tx, "task", "tasks", task_id).await?;
         if task.status() != TaskStatus::InProgress
+            || task.wait.is_some()
             || task.step.as_deref() != from_step
             || !matches!(to, TaskStatus::Finished | TaskStatus::Failed)
         {
@@ -471,6 +474,7 @@ impl Store {
         let mut tx = self.w().begin().await?;
         let task: Task = Self::fetch_by_in_tx(&mut tx, "task", "tasks", task_id).await?;
         if task.status() != TaskStatus::InProgress
+            || task.wait.is_some()
             || !matches!(actor, Actor::Agent | Actor::Daemon)
             || reason.trim().is_empty()
         {
@@ -496,31 +500,9 @@ impl Store {
                 ));
             }
         }
-        let transition = TaskTransition {
-            id: new_id(),
-            task_id: task.id.clone(),
-            from_status: task.status.clone(),
-            to_status: task.status.clone(),
-            actor: actor.as_str().into(),
-            reason: Some(reason.into()),
-            from_step: task.step,
-            to_step: Some(to_step.into()),
-            created_at: now(),
-        };
-        sqlx::query(
-            "UPDATE tasks SET step = ?, merge_commit = COALESCE(?, merge_commit), updated_at = ?
-             WHERE id = ?",
-        )
-        .bind(to_step)
-        .bind(merge_commit)
-        .bind(&transition.created_at)
-        .bind(task_id)
-        .execute(&mut *tx)
-        .await?;
-        sqlx::query("INSERT INTO task_transitions (id, task_id, from_status, to_status, actor, reason, from_step, to_step, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
-            .bind(&transition.id).bind(task_id).bind(&transition.from_status).bind(&transition.to_status)
-            .bind(&transition.actor).bind(reason).bind(&transition.from_step).bind(to_step).bind(&transition.created_at)
-            .execute(&mut *tx).await?;
+        let transition =
+            Self::step_transition_in_tx(&mut tx, &task, to_step, actor, reason, merge_commit)
+                .await?;
         tx.commit().await?;
         let task = self.get_task(task_id).await?;
         self.publish(Change::TaskUpdated {
@@ -528,6 +510,45 @@ impl Store {
             transition: Some(transition),
         });
         Ok(task)
+    }
+
+    /// Put a task in progress on column `to_step`, which ends what it waits
+    /// for, and write the move. The checks are the caller's.
+    pub(crate) async fn step_transition_in_tx(
+        tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+        task: &Task,
+        to_step: &str,
+        actor: Actor,
+        reason: &str,
+        merge_commit: Option<&str>,
+    ) -> Result<TaskTransition> {
+        let transition = TaskTransition {
+            id: new_id(),
+            task_id: task.id.clone(),
+            from_status: task.status.clone(),
+            to_status: task.status.clone(),
+            actor: actor.as_str().into(),
+            reason: Some(reason.into()),
+            from_step: task.step.clone(),
+            to_step: Some(to_step.into()),
+            created_at: now(),
+        };
+        sqlx::query(
+            "UPDATE tasks SET step = ?, wait = NULL, merge_commit = COALESCE(?, merge_commit),
+                              updated_at = ?
+             WHERE id = ?",
+        )
+        .bind(to_step)
+        .bind(merge_commit)
+        .bind(&transition.created_at)
+        .bind(&task.id)
+        .execute(&mut **tx)
+        .await?;
+        sqlx::query("INSERT INTO task_transitions (id, task_id, from_status, to_status, actor, reason, from_step, to_step, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
+            .bind(&transition.id).bind(&task.id).bind(&transition.from_status).bind(&transition.to_status)
+            .bind(&transition.actor).bind(reason).bind(&transition.from_step).bind(to_step).bind(&transition.created_at)
+            .execute(&mut **tx).await?;
+        Ok(transition)
     }
 
     /// Create a task in `pending`. Checks the staffing against the goal's
@@ -1051,6 +1072,15 @@ impl Store {
         }
         let mut tx = self.w().begin().await?;
         let task: Task = Self::fetch_by_in_tx(&mut tx, "task", "tasks", id).await?;
+        // The user finishes a task by the approval of its last step alone.
+        if (task.status(), to, actor) == (TaskStatus::InProgress, TaskStatus::Finished, Actor::User)
+        {
+            return Err(StoreError::Transition(TransitionError::Forbidden {
+                from: task.status(),
+                to,
+                actor,
+            }));
+        }
         let transition =
             Self::transition_in_tx(&mut tx, &task, to, actor, reason, merge_commit).await?;
         tx.commit().await?;
@@ -1154,7 +1184,7 @@ impl Store {
         // (`sync_task_stall`).
         sqlx::query(
             "UPDATE tasks SET status = ?, merge_commit = COALESCE(?, merge_commit),
-                              updated_at = ?, step = ?
+                              updated_at = ?, step = ?, wait = NULL
              WHERE id = ?",
         )
         .bind(to.as_str())
@@ -1712,7 +1742,7 @@ mod tests {
             skills: "[]".into(),
             ranks: "[]".into(),
             session: None,
-            gate: None,
+            gates: "[]".into(),
         };
         let steps = [step(0, "develop"), step(1, "review"), step(2, "pr")];
         assert_eq!(

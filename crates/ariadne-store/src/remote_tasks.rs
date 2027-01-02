@@ -79,7 +79,7 @@ pub enum RevokeOutcome {
     Changed,
 }
 
-const TASK_STEPS: &str = "SELECT COALESCE(?, '') AS goal_id, ordinal, id, title, description, skills, ranks, session, gate FROM remote_task_steps WHERE task_id = ? UNION ALL SELECT goal_id, ordinal, id, title, description, skills, ranks, session, gate FROM goal_steps WHERE goal_id = ? AND NOT EXISTS (SELECT 1 FROM remote_task_steps WHERE task_id = ?) ORDER BY ordinal";
+const TASK_STEPS: &str = "SELECT COALESCE(?, '') AS goal_id, ordinal, id, title, description, skills, ranks, session, gates FROM remote_task_steps WHERE task_id = ? UNION ALL SELECT goal_id, ordinal, id, title, description, skills, ranks, session, gates FROM goal_steps WHERE goal_id = ? AND NOT EXISTS (SELECT 1 FROM remote_task_steps WHERE task_id = ?) ORDER BY ordinal";
 
 impl Store {
     /// The workflow saved on a goal-less task.
@@ -143,9 +143,9 @@ impl Store {
                 .await?;
         }
         for step in steps {
-            sqlx::query("INSERT INTO remote_task_steps (task_id, ordinal, id, title, description, skills, ranks, session, gate) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
+            sqlx::query("INSERT INTO remote_task_steps (task_id, ordinal, id, title, description, skills, ranks, session, gates) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
                 .bind(&id).bind(step.ordinal).bind(step.id).bind(step.title).bind(step.description)
-                .bind(step.skills).bind(step.ranks).bind(step.session).bind(step.gate).execute(&mut *tx).await?;
+                .bind(step.skills).bind(step.ranks).bind(step.session).bind(step.gates).execute(&mut *tx).await?;
         }
         Self::staff_agents_in_tx(&mut tx, &id, &agents).await?;
         tx.commit().await?;
@@ -415,9 +415,9 @@ impl Store {
                 .await?;
         }
         for step in new.steps {
-            sqlx::query("INSERT INTO remote_task_steps (task_id, ordinal, id, title, description, skills, ranks, session, gate) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
+            sqlx::query("INSERT INTO remote_task_steps (task_id, ordinal, id, title, description, skills, ranks, session, gates) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
                 .bind(&new.id).bind(step.ordinal).bind(step.id).bind(step.title).bind(step.description)
-                .bind(step.skills).bind(step.ranks).bind(step.session).bind(step.gate).execute(&mut *tx).await?;
+                .bind(step.skills).bind(step.ranks).bind(step.session).bind(step.gates).execute(&mut *tx).await?;
         }
         Self::staff_agents_in_tx(&mut tx, &new.id, &new.agents).await?;
         if let Some(moved) = &new.moved {
@@ -455,7 +455,7 @@ impl Store {
         sqlx::query("UPDATE remote_task_contexts SET source_goal_id=?, source_title=?, source_description=?, workflow=?, request=?, revision=revision+1, authorized_revision=NULL, move_id=? WHERE task_id=?")
             .bind(&new.source_goal_id).bind(&new.source_title).bind(&new.source_description)
             .bind(&new.workflow).bind(&new.request).bind(&moved.id).bind(&new.id).execute(&mut *tx).await?;
-        sqlx::query("UPDATE tasks SET title=?, description=?, branch=?, status='pending', step=NULL, stalled=0, merge_commit=NULL, pr_url=NULL, updated_at=?, title_source=?, title_session_id=?, base_branch=?, landing=? WHERE id=?")
+        sqlx::query("UPDATE tasks SET title=?, description=?, branch=?, status='pending', step=NULL, wait=NULL, stalled=0, merge_commit=NULL, pr_url=NULL, updated_at=?, title_source=?, title_session_id=?, base_branch=?, landing=? WHERE id=?")
             .bind(&new.title).bind(&new.description).bind(&moved.branch).bind(&ts).bind(&new.title_source).bind(&new.title_session_id).bind(&new.base_branch).bind(new.landing.as_str()).bind(&new.id)
             .execute(&mut *tx).await?;
         for table in ["remote_task_steps", "task_workflows", "task_auto_retries"] {
@@ -474,9 +474,9 @@ impl Store {
                 .await?;
         }
         for step in &new.steps {
-            sqlx::query("INSERT INTO remote_task_steps (task_id, ordinal, id, title, description, skills, ranks, session, gate) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
+            sqlx::query("INSERT INTO remote_task_steps (task_id, ordinal, id, title, description, skills, ranks, session, gates) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
                 .bind(&new.id).bind(step.ordinal).bind(&step.id).bind(&step.title).bind(&step.description)
-                .bind(&step.skills).bind(&step.ranks).bind(&step.session).bind(&step.gate).execute(&mut *tx).await?;
+                .bind(&step.skills).bind(&step.ranks).bind(&step.session).bind(&step.gates).execute(&mut *tx).await?;
         }
         sqlx::query("DELETE FROM task_agents WHERE task_id = ?")
             .bind(&new.id)
@@ -809,11 +809,13 @@ impl Store {
             from_step: task.step.clone(),
             to_step: None,
         };
-        sqlx::query("UPDATE tasks SET status='pending',step=NULL,updated_at=? WHERE id=?")
-            .bind(timestamp)
-            .bind(id)
-            .execute(&mut *tx)
-            .await?;
+        sqlx::query(
+            "UPDATE tasks SET status='pending',step=NULL,wait=NULL,updated_at=? WHERE id=?",
+        )
+        .bind(timestamp)
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
         sqlx::query("UPDATE remote_task_contexts SET revision=revision+1 WHERE task_id=?")
             .bind(id)
             .execute(&mut *tx)

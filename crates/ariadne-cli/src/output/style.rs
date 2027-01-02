@@ -123,6 +123,9 @@ pub(crate) const OK: Style = green();
 /// to be seen.
 pub(crate) const ERROR: Style = red().bold();
 
+/// The status of a task in progress that waits for the approval of the user.
+pub(crate) const NEEDS_APPROVAL: &str = "in progress · needs approval";
+
 /// A glyph and a colour for one status, in any of the three lifecycles —
 /// task, goal and session all pass through here so that "done" looks the same
 /// whatever is done.
@@ -142,6 +145,7 @@ pub(crate) fn status(word: &str) -> (Style, Option<char>) {
         // A session that exited did its work and stopped: done, not failed.
         "exited" => (grey(), Some(DONE)),
         "failed" | "cancelled" | "unavailable" => (red(), Some(FAILED)),
+        NEEDS_APPROVAL => (magenta(), Some(WAITING)),
         _ => (Style::new(), None),
     }
 }

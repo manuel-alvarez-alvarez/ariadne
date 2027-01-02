@@ -7,8 +7,8 @@ use std::str::FromStr;
 use ariadne_core::plan_document::{PlanDocumentAuthor, PlanProblem};
 use ariadne_core::workflow::StepGate;
 use ariadne_core::{
-    AttentionReason, ForgeKind, GoalStatus, Landing, PermissionMode, Seat, SessionStatus,
-    SkillScope, SpecificationTool, TaskStatus,
+    Actor, AttentionReason, ForgeKind, GoalStatus, Landing, PermissionMode, Seat, SessionStatus,
+    SkillScope, SpecificationTool, TaskStatus, TaskWait,
 };
 
 use crate::defaults::{
@@ -50,6 +50,7 @@ enum_columns! {
     Task {
         status: TaskStatus,
         landing: Landing,
+        wait: [TaskWait],
     }
     ForgeIntegration { kind: ForgeKind }
     Repository {
@@ -565,6 +566,9 @@ pub struct Task {
     /// How the task lands, fixed at its creation, as [`Landing`] spells it.
     /// Read through [`Task::landing`].
     pub landing: String,
+    /// What the task waits for on its step, after the agent passed it, as
+    /// [`TaskWait`] spells it. Read through [`Task::wait`].
+    pub wait: Option<String>,
     pub created_at: String,
     pub updated_at: String,
     /// The host a far task runs on (hosts). None for a task on this daemon.
@@ -581,12 +585,24 @@ pub struct Task {
 }
 
 impl Task {
-    /// The gate that `step` of this task checks: a `landed` gate is the one of
-    /// the landing of the task (workflows, "Rules of a landing step"). None
-    /// where the step has no gate, or one that this release does not know.
+    /// The gate that `step` of this task checks before an approval: a `landed`
+    /// gate is the one of the landing of the task (workflows, "Rules of a
+    /// landing step"). None where the step has no such gate, or one that this
+    /// release does not know.
     pub fn gate_of(&self, step: &GoalStep) -> Option<StepGate> {
-        let gate: StepGate = step.gate.as_deref()?.parse().ok()?;
+        let gate = step
+            .gates()
+            .ok()?
+            .into_iter()
+            .find(|gate| *gate != StepGate::Approved)?;
         Some(gate.for_landing(self.landing()))
+    }
+
+    /// Whether the agent of its step passed it, and the task waits for the
+    /// user to approve it or to send it back (workflows, "Wait for the
+    /// approval").
+    pub fn waits_for_approval(&self) -> bool {
+        self.wait() == Some(TaskWait::Approval)
     }
 
     /// Whether `step` of this task keeps a request until it merges.
@@ -783,6 +799,17 @@ pub struct TaskTransition {
     pub actor: String,
     pub reason: Option<String>,
     pub created_at: String,
+}
+
+impl TaskTransition {
+    /// Whether the move entered column `step`, so that its agent works there.
+    /// The completion that starts the wait for an approval names the step
+    /// twice and enters nothing (workflows, "Record of an approval").
+    pub fn enters(&self, step: &str) -> bool {
+        self.to_status == TaskStatus::InProgress.as_str()
+            && self.to_step.as_deref() == Some(step)
+            && !(self.actor == Actor::Agent.as_str() && self.from_step == self.to_step)
+    }
 }
 
 /// A pull request Ariadne works on (pull-requests), as the database keeps it:
@@ -1171,12 +1198,34 @@ pub struct GoalStep {
     pub ranks: String,
     /// The earlier column whose session this column runs in, if any.
     pub session: Option<String>,
-    pub gate: Option<String>,
+    /// JSON array of the gates of the step, in the order of the document:
+    /// none, one, or `approved` with a second one. Read through
+    /// [`Task::gate_of`] and [`GoalStep::needs_approval`].
+    pub gates: String,
 }
 
 impl GoalStep {
-    /// The row of an agent step with no subflow and at most one gate, which
-    /// is what the engine runs. Its goal comes with the insert.
+    /// The gates of the step, in the order of the document. Invalid where the
+    /// row names one that this release does not know.
+    pub fn gates(&self) -> crate::Result<Vec<StepGate>> {
+        serde_json::from_str(&self.gates).map_err(|_| {
+            crate::StoreError::Invalid(format!("column {} has an invalid gate", self.id))
+        })
+    }
+
+    /// Whether the step waits for the user after its agent passes it
+    /// (workflows, "Wait for the approval").
+    pub fn needs_approval(&self) -> bool {
+        self.has_gate(StepGate::Approved)
+    }
+
+    /// Whether the step has `gate`, as its document names it.
+    pub fn has_gate(&self, gate: StepGate) -> bool {
+        self.gates().is_ok_and(|gates| gates.contains(&gate))
+    }
+
+    /// The row of an agent step with no subflow, which is what the engine
+    /// runs. Its goal comes with the insert.
     pub(crate) fn of(ordinal: usize, step: &ariadne_core::workflow::WorkflowStep) -> Self {
         Self {
             goal_id: String::new(),
@@ -1187,7 +1236,7 @@ impl GoalStep {
             skills: serde_json::to_string(&step.skills).expect("skills serialize"),
             ranks: serde_json::to_string(&step.ranks).expect("ranks serialize"),
             session: step.session.clone(),
-            gate: step.gates.first().map(|gate| gate.as_str().to_string()),
+            gates: serde_json::to_string(&step.gates).expect("gates serialize"),
         }
     }
 }

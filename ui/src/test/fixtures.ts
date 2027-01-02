@@ -154,6 +154,7 @@ export function aTask(overrides: Partial<TaskDto> = {}): TaskDto {
     branch: "wire-the-sessions-screen-000001",
     base_branch: "main",
     landing: "merge",
+    wait: null,
     repo_id: REPO_ID,
     stalled: false,
     agents: [

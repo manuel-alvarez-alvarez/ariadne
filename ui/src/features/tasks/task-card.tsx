@@ -54,6 +54,7 @@ import {
 } from "@/features/sessions/session-display"
 import { cn, formatCost, formatTokens, plural } from "@/lib/format"
 import { useTaskPanelTo } from "@/routes/paths"
+import { APPROVAL_META, waitsForYou } from "./approval"
 import { useLookedAtTask } from "./queries"
 import { useSourceHost } from "./source-host"
 import { StackedBadge, stackedOn } from "./stacked"
@@ -334,6 +335,9 @@ export function cardState(task: TaskRowDto): CardState | null {
   if (task.stalled) {
     return { label: STALLED_META.label, hint: STALLED_META.hint, tone: STALLED_META.badge }
   }
+  if (waitsForYou(task)) {
+    return { label: APPROVAL_META.label, hint: APPROVAL_META.hint, tone: APPROVAL_META.badge }
+  }
   const meta = TASK_STATUS_META[task.status]
   const upstreams = task.depends_on?.length ?? 0
   switch (task.status) {
@@ -357,10 +361,16 @@ export function cardState(task: TaskRowDto): CardState | null {
  * Why a task that has not ended waits to start, or to start its next column —
  * the daemon's own words, such as "Waiting: host over capacity (memory 92 %)"
  * for a held host. A failed or cancelled task's reason is its ending and stays
- * in the state badge's hint.
+ * in the state badge's hint. The reason of a task that waits for the user is the
+ * report of its agent, which the panel shows.
  */
 export function waitReason(task: TaskRowDto): string | null {
-  if (!task.reason || ["finished", "failed", "cancelled"].includes(task.status)) return null
+  if (
+    !task.reason ||
+    waitsForYou(task) ||
+    ["finished", "failed", "cancelled"].includes(task.status)
+  )
+    return null
   return task.reason
 }
 
@@ -379,6 +389,7 @@ function cardBorder(task: TaskRowDto, attention?: SessionAttention | null): stri
   if (["finished", "cancelled", "failed"].includes(task.status))
     return TASK_STATUS_META[task.status].border
   if (attention) return SESSION_ATTENTION_META[attention].border
+  if (waitsForYou(task)) return APPROVAL_META.border
   return TASK_STATUS_META[task.status].border ?? (task.stalled ? STALLED_META.border : undefined)
 }
 

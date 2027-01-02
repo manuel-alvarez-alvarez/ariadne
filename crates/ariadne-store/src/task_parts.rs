@@ -207,7 +207,7 @@ impl Store {
 
         let saved: Vec<SavedStep> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
             "SELECT task_id, '' AS goal_id, ordinal, id, title, description, skills, ranks,
-                    session, gate
+                    session, gates
                FROM remote_task_steps WHERE task_id IN ({IDS}) ORDER BY task_id, ordinal"
         )))
         .bind(&ids)

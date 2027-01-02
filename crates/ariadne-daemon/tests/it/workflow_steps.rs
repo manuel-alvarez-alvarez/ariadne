@@ -175,7 +175,7 @@ async fn stepped(h: &Harness) -> Task {
     task
 }
 
-async fn session_at(h: &Harness, task: &Task, step: &str) -> AgentSession {
+pub(crate) async fn session_at(h: &Harness, task: &Task, step: &str) -> AgentSession {
     let agent = h
         .store
         .list_task_agents(&task.id)
@@ -896,7 +896,7 @@ async fn a_pass_behind_a_completion_hands_the_next_entry_to_nobody() {
     );
 }
 
-async fn gated_task(h: &Harness, gate: &str) -> (Task, AgentSession) {
+pub(crate) async fn gated_task(h: &Harness, gate: &str) -> (Task, AgentSession) {
     let path = h.git_repo("gate-repo");
     let repo = h.repository(&path).await;
     h.store
@@ -1585,11 +1585,13 @@ async fn an_invalid_stored_gate_refuses_completion_without_moving_the_task() {
     ))
     .await
     .unwrap();
-    sqlx::query("UPDATE goal_steps SET gate = 'unknown' WHERE goal_id = ? AND id = 'develop'")
-        .bind(&task.goal_id)
-        .execute(&mut db)
-        .await
-        .unwrap();
+    sqlx::query(
+        r#"UPDATE goal_steps SET gates = '["unknown"]' WHERE goal_id = ? AND id = 'develop'"#,
+    )
+    .bind(&task.goal_id)
+    .execute(&mut db)
+    .await
+    .unwrap();
     let before = h.store.list_task_transitions(&task.id).await.unwrap().len();
     let refused = h
         .error(
@@ -1625,11 +1627,11 @@ async fn invalid_stored_columns_return_goal_errors() {
     .await
     .unwrap();
     for (skills, ranks, gate, field) in [
-        ("{}", r#"["fast"]"#, "committed", "skills"),
-        ("[]", r#"["unknown"]"#, "committed", "ranks"),
-        ("[]", r#"["fast"]"#, "unknown", "gate"),
+        ("{}", r#"["fast"]"#, r#"["committed"]"#, "skills"),
+        ("[]", r#"["unknown"]"#, r#"["committed"]"#, "ranks"),
+        ("[]", r#"["fast"]"#, r#"["unknown"]"#, "gate"),
     ] {
-        sqlx::query("UPDATE goal_steps SET skills = ?, ranks = ?, gate = ? WHERE goal_id = ? AND id = 'develop'")
+        sqlx::query("UPDATE goal_steps SET skills = ?, ranks = ?, gates = ? WHERE goal_id = ? AND id = 'develop'")
             .bind(skills).bind(ranks).bind(gate).bind(&task.goal_id).execute(&mut db).await.unwrap();
         let refused = h
             .error(

@@ -3599,6 +3599,26 @@ export interface paths {
         patch: operations["tasks_update"];
         trace?: never;
     };
+    "/v1/tasks/{id}/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * The user approves the step that the task waits on. Its second gate is
+         *     checked again first, and a refusal leaves the task waiting.
+         */
+        post: operations["tasks_approve_step"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/tasks/{id}/cancel": {
         parameters: {
             query?: never;
@@ -3783,6 +3803,26 @@ export interface paths {
          *     with a column nobody staffs is refused by that column's name.
          */
         post: operations["tasks_retry"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tasks/{id}/send-back": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * The user sends back the step that the task waits on, with a note for the
+         *     agent that gets the work.
+         */
+        post: operations["tasks_send_step_back"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4356,6 +4396,14 @@ export interface components {
              */
             revision: number;
         };
+        /**
+         * @description Body of `POST /v1/tasks/{id}/approve`: the user approves the step that the
+         *     task waits on.
+         */
+        ApproveStepRequest: {
+            /** @description What the next step's agent reads after the report of this step. */
+            note?: string | null;
+        };
         /** @description A task that the approval of a plan document created. */
         ApprovedPlanTask: {
             /** @description The id of the task. */
@@ -4460,7 +4508,7 @@ export interface components {
          *     to tell apart from recovery's.
          * @enum {string}
          */
-        AttentionProducer: "recovery" | "agent_request" | "pull_request";
+        AttentionProducer: "recovery" | "agent_request" | "pull_request" | "approval";
         /**
          * @description Why a live agent session needs the user's attention.
          *
@@ -7132,6 +7180,17 @@ export interface components {
          */
         Seat: "orchestrator" | "agent" | "reviewer" | "keeper" | "explainer";
         /**
+         * @description Body of `POST /v1/tasks/{id}/send-back`: the user sends back the step that
+         *     the task waits on.
+         */
+        SendBackRequest: {
+            /**
+             * @description What the agent that gets the work back must change. A blank one is
+             *     refused.
+             */
+            note: string;
+        };
+        /**
          * @description How a session takes a message that is sent now.
          * @enum {string}
          */
@@ -7856,8 +7915,9 @@ export interface components {
              *     reason, a dependency that never landed, a cancelled goal. For a task
              *     that has not ended, why it waits to start or to start its next
              *     column, for example "Waiting: host malvarez is over capacity (memory
-             *     92 %)" (hosts). Null otherwise, and for an ending nobody gave a reason
-             *     for.
+             *     92 %)" (hosts). While `wait` is `approval`, the report of the agent
+             *     that passed the step. Null otherwise, and for an ending nobody gave a
+             *     reason for.
              */
             reason?: string | null;
             /** @description Id of the repository the task works in, one of its goal's. */
@@ -7886,6 +7946,7 @@ export interface components {
             updated_at: string;
             /** @description What the agents of this task have spent between them. */
             usage: components["schemas"]["TaskUsageDto"];
+            wait: components["schemas"]["TaskWait"] | null;
             workflow?: string | null;
             worktree_path?: string | null;
         };
@@ -7996,6 +8057,7 @@ export interface components {
             updated_at: string;
             /** @description What the agents of this task have spent between them. */
             usage: components["schemas"]["TokenUsageDto"];
+            wait?: components["schemas"]["TaskWait"] | null;
         };
         /** @description The goal of a worker's task, on the daemon that owns the goal. */
         TaskRowGoal: {
@@ -8005,6 +8067,8 @@ export interface components {
         };
         /** @description One column of a [`TaskRowDto`]. */
         TaskRowStepDto: {
+            /** @description The gates of the column, in the order of the document. */
+            gates?: components["schemas"]["StepGate"][];
             id: string;
             /** @description The column whose session this one shares. */
             session?: string | null;
@@ -8050,6 +8114,12 @@ export interface components {
             /** @description Every session on the task summed, whatever its column. */
             total: components["schemas"]["TokenUsageDto"];
         };
+        /**
+         * @description What a task in progress waits for on its step, after the agent of the step
+         *     passed it. No agent of the task has work meanwhile.
+         * @enum {string}
+         */
+        TaskWait: "approval";
         /** @description Saved workflow columns; catalog edits do not change these columns. */
         TaskWorkflowContext: {
             name: string;
@@ -14159,6 +14229,45 @@ export interface operations {
             };
         };
     };
+    tasks_approve_step: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description task id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["ApproveStepRequest"] | null;
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TaskDto"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description the task waits for no approval, or step_gate_failed */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     tasks_cancel: {
         parameters: {
             query?: never;
@@ -14555,6 +14664,50 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["TaskDto"];
                 };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    tasks_send_step_back: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description task id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SendBackRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TaskDto"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             403: {
                 headers: {

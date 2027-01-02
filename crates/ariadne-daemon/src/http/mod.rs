@@ -229,7 +229,7 @@ impl AppState {
         explanations::start_of_task, explanations::of_task, explanations::start_of_pull_request,
         explanations::of_pull_request, explanations::submit,
         browse::pull_request_tree, browse::pull_request_file,
-        channel::open_pull_request, steps::complete, steps::fail,
+        channel::open_pull_request, steps::complete, steps::fail, steps::approve, steps::send_back,
         sessions::list,
         sessions::get, sessions::kill, sessions::resume, sessions::switch,
         sessions::set_config,
@@ -595,6 +595,8 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/explanations/{id}", put(explanations::submit))
         .route("/v1/tasks/{id}/step/complete", post(steps::complete))
         .route("/v1/tasks/{id}/step/fail", post(steps::fail))
+        .route("/v1/tasks/{id}/approve", post(steps::approve))
+        .route("/v1/tasks/{id}/send-back", post(steps::send_back))
         .route(
             "/v1/tasks/{id}/pull-request",
             post(channel::open_pull_request),

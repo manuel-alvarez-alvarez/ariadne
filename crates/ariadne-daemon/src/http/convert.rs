@@ -195,6 +195,7 @@ dto! {
         usage: usage,
         reason: reason,
         landing: t.landing(),
+        wait: t.wait(),
         .. id, goal_id, repo_id, title, title_source, title_session_id, description, branch, worktree_path, step,
            merge_commit, pr_url, created_at, updated_at
     }
@@ -330,6 +331,7 @@ pub(crate) async fn task_dtos_of(
         }
     }
     let ended = store.ended_reasons(&tasks).await?;
+    let reports = store.approval_reports(&tasks).await?;
     let daemon_id = store.daemon_id().await?;
 
     tasks
@@ -377,7 +379,11 @@ pub(crate) async fn task_dtos_of(
                 .into_iter()
                 .map(step_dto)
                 .collect::<Result<Vec<_>, _>>()?;
-            let reason = wait.or_else(|| ended.get(&id).cloned());
+            let reason = reports
+                .get(&id)
+                .cloned()
+                .or(wait)
+                .or_else(|| ended.get(&id).cloned());
             let sessions = parts.live_sessions.get(&id).map_or(&[][..], Vec::as_slice);
             let mut dto = task_dto(
                 task,
@@ -642,13 +648,20 @@ pub(super) fn saved_steps(
         .iter()
         .enumerate()
         .map(|(ordinal, step)| {
-            let gate = match &step.gates[..] {
-                _ if step.subflow.is_some() || step.form == StepForm::Parallel => None,
-                [] => Some(None),
-                [StepGate::Approved] => None,
-                [gate] => Some(Some(gate.as_str().to_string())),
-                _ => None,
-            };
+            let runs = step.subflow.is_none()
+                && step.form != StepForm::Parallel
+                && matches!(
+                    &step.gates[..],
+                    [] | [_]
+                        | [StepGate::Approved, StepGate::Committed | StepGate::Pushed]
+                        | [StepGate::Committed | StepGate::Pushed, StepGate::Approved]
+                );
+            if !runs {
+                return Err(StoreError::Invalid(format!(
+                    "the step {} has a part that this release does not run",
+                    step.id
+                )));
+            }
             Ok(store::GoalStep {
                 goal_id: goal_id.to_string(),
                 ordinal: ordinal as i64,
@@ -658,12 +671,7 @@ pub(super) fn saved_steps(
                 skills: serde_json::to_string(&step.skills).expect("skill names serialize"),
                 ranks: serde_json::to_string(&step.ranks).expect("ranks serialize"),
                 session: step.session.clone(),
-                gate: gate.ok_or_else(|| {
-                    StoreError::Invalid(format!(
-                        "the step {} has a part that this release does not run",
-                        step.id
-                    ))
-                })?,
+                gates: serde_json::to_string(&step.gates).expect("gates serialize"),
             })
         })
         .collect()
@@ -675,13 +683,8 @@ pub(super) fn step_dto(s: store::GoalStep) -> Result<WorkflowStepDto, StoreError
     Ok(WorkflowStepDto {
         skills: serde_json::from_str(&s.skills).map_err(|_| invalid("skills"))?,
         ranks: serde_json::from_str(&s.ranks).map_err(|_| invalid("ranks"))?,
+        gates: s.gates()?,
         session: s.session,
-        gates: s
-            .gate
-            .iter()
-            .map(|gate| gate.parse())
-            .collect::<Result<_, _>>()
-            .map_err(|_| invalid("gate"))?,
         id: s.id,
         title: s.title,
         description: s.description,

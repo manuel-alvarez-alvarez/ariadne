@@ -124,10 +124,10 @@ impl Store {
         .execute(&mut *tx)
         .await?;
         for step in &steps {
-            sqlx::query("INSERT INTO goal_steps (goal_id, ordinal, id, title, description, skills, ranks, session, gate) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
+            sqlx::query("INSERT INTO goal_steps (goal_id, ordinal, id, title, description, skills, ranks, session, gates) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
                 .bind(&id).bind(step.ordinal).bind(&step.id).bind(&step.title)
                 .bind(&step.description).bind(&step.skills)
-                .bind(&step.ranks).bind(&step.session).bind(&step.gate)
+                .bind(&step.ranks).bind(&step.session).bind(&step.gates)
                 .execute(&mut *tx).await?;
         }
         tx.commit().await?;

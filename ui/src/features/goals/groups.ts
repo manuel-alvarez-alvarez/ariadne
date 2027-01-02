@@ -12,6 +12,7 @@
  */
 
 import { type HostRow, hasEnded, type TaskRowDto, type TaskStatus } from "@/api"
+import { waitsForYou } from "@/features/tasks/approval"
 import { plural } from "@/lib/format"
 
 /** What the board orders a group by: one goal with its tasks, or one task with no goal. */
@@ -63,16 +64,16 @@ export function orderGroups<G>(groups: readonly G[], orderOf: (group: G) => Grou
 
 /** One task as the board sorts it when it stands under no goal. */
 interface TaskOrder {
-  task: Pick<TaskRowDto, "id" | "status" | "stalled">
+  task: Pick<TaskRowDto, "id" | "status" | "stalled" | "wait">
   /** One of its sessions asks for a person. */
   flagged: boolean
   /** Its last activity, the one its row shows. */
   activity: string
 }
 
-/** A flagged, failed or stalled task, in whatever status a flag finds it. */
+/** A flagged, waiting for its approval, failed or stalled task. */
 function needsUser({ task, flagged }: TaskOrder): boolean {
-  return flagged || task.status === "failed" || !!task.stalled
+  return flagged || task.status === "failed" || waitsForYou(task) || !!task.stalled
 }
 
 function isEnded({ task }: TaskOrder): boolean {

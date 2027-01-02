@@ -1,6 +1,7 @@
 //! Task DTOs.
 
-use ariadne_core::{Landing, TaskStatus};
+use ariadne_core::workflow::StepGate;
+use ariadne_core::{Landing, TaskStatus, TaskWait};
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 
@@ -62,6 +63,12 @@ pub struct TaskDto {
     #[serde(default)]
     #[schema(required = true)]
     pub landing: Landing,
+    /// What the task waits for on its step, after the agent of the step
+    /// passed it: `approval` for the approval of the user. The task is
+    /// `in_progress` meanwhile. Null otherwise.
+    #[serde(default)]
+    #[schema(required = true)]
+    pub wait: Option<TaskWait>,
     pub worktree_path: Option<String>,
     /// Set when the agent went idle without advancing the task.
     pub stalled: bool,
@@ -76,8 +83,9 @@ pub struct TaskDto {
     /// reason, a dependency that never landed, a cancelled goal. For a task
     /// that has not ended, why it waits to start or to start its next
     /// column, for example "Waiting: host malvarez is over capacity (memory
-    /// 92 %)" (hosts). Null otherwise, and for an ending nobody gave a reason
-    /// for.
+    /// 92 %)" (hosts). While `wait` is `approval`, the report of the agent
+    /// that passed the step. Null otherwise, and for an ending nobody gave a
+    /// reason for.
     pub reason: Option<String>,
     /// What the agents of this task have spent between them.
     pub usage: TaskUsageDto,
@@ -388,6 +396,9 @@ pub struct TaskRowDto {
     #[serde(default)]
     #[schema(required = true)]
     pub landing: Landing,
+    /// What the task waits for on its step (`TaskDto.wait`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wait: Option<TaskWait>,
     /// The pull or merge request of the task (`TaskDto.pr_url`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pr_url: Option<String>,
@@ -439,6 +450,9 @@ pub struct TaskRowStepDto {
     /// The column whose session this one shares.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session: Option<String>,
+    /// The gates of the column, in the order of the document.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub gates: Vec<StepGate>,
 }
 
 /// What the one agent of a task with no workflow runs on.
@@ -500,6 +514,7 @@ impl TaskRowDto {
                     id: step.id,
                     title: step.title,
                     session: step.session,
+                    gates: step.gates,
                 })
                 .collect(),
             usage: task.usage.total,
@@ -522,6 +537,7 @@ impl TaskRowDto {
             reason: task.reason,
             branch: task.branch,
             landing: task.landing,
+            wait: task.wait,
             pr_url: task.pr_url,
             operation: task.operation,
             depends_on: task.depends_on,
@@ -573,6 +589,28 @@ pub struct CompleteStepRequest {
 pub struct FailStepRequest {
     /// What the previous column's agent is told to fix.
     pub reason: String,
+}
+
+/// Body of `POST /v1/tasks/{id}/approve`: the user approves the step that the
+/// task waits on.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ApproveStepRequest {
+    /// What the next step's agent reads after the report of this step.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+}
+
+/// Body of `POST /v1/tasks/{id}/send-back`: the user sends back the step that
+/// the task waits on.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SendBackRequest {
+    /// What the agent that gets the work back must change. A blank one is
+    /// refused.
+    #[serde(default)]
+    #[schema(required = true)]
+    pub note: String,
 }
 
 /// Durable source identity. Connection aliases and tunnel addresses are not identities.

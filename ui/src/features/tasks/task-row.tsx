@@ -35,6 +35,7 @@ import { When } from "@/components/when"
 import { type SessionAttention, SessionAttentionBadge } from "@/features/sessions/session-display"
 import { cn } from "@/lib/format"
 import { paths, useTaskPanelTo } from "@/routes/paths"
+import { APPROVAL_META, waitsForYou } from "./approval"
 import { BOARD_FIGURE, BOARD_LINE, COLUMN, rowStart } from "./board-columns"
 import { type Dependency, DependencyMark } from "./dependency-mark"
 import { OriginalMark, type OriginalTask } from "./original-mark"
@@ -126,7 +127,11 @@ export function TaskRow({
   const activity = taskActivity(task)
   const state = cardState(task)
   const wait = waitReason(task)
-  const statusMeta = TASK_STATUS_META[task.status]
+  const statusMeta = task.stalled
+    ? STALLED_META
+    : waitsForYou(task)
+      ? APPROVAL_META
+      : TASK_STATUS_META[task.status]
   const to = useTaskPanelTo(task.id, host)
   const flagged = attention && !repeatsCard(attention, state) ? attention : null
   const hintsId = useId()
@@ -172,10 +177,10 @@ export function TaskRow({
         >
           <span data-column="state" className="flex shrink-0">
             <StatusIcon
-              icon={task.stalled ? STALLED_META.icon : statusMeta.icon}
-              label={task.stalled ? STALLED_META.label : statusMeta.label}
+              icon={statusMeta.icon}
+              label={statusMeta.label}
               hint={wait ?? state?.hint ?? statusMeta.hint}
-              tone={task.stalled ? STALLED_META.text : statusMeta.text}
+              tone={statusMeta.text}
               hintTabIndex={NOT_A_STOP}
             />
           </span>

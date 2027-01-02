@@ -2101,6 +2101,17 @@ impl AcpRuntime {
         }
     }
 
+    /// Test support: whether a delivery of the daemon waits in the queue of
+    /// this session's running agent.
+    pub fn has_queued_delivery_for_test(&self, session_id: &str) -> bool {
+        self.inner
+            .running
+            .lock()
+            .expect("acp registry lock")
+            .get(session_id)
+            .is_some_and(|agent| !agent.queued_messages.is_empty())
+    }
+
     /// Test support: leave this session's registry entry exactly as it is —
     /// `is_running` still answers true — but replace its prompt channel with
     /// one whose receiving half is already dropped, so the next

@@ -63,6 +63,9 @@ pub enum AttentionProducer {
     /// `crate::attention::pull_requests` (`ariadne-daemon`): a review
     /// request nobody is assigned to, or a review thread an agent escalated.
     PullRequest,
+    /// `crate::attention::approvals` (`ariadne-daemon`): a task that waits for
+    /// the user to approve its step or to send it back.
+    Approval,
 }
 
 /// One entity an item's blocker affects.

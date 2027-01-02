@@ -93,6 +93,7 @@ fn task(total: TokenUsageDto) -> TaskDto {
         stacked_on: Vec::new(),
         branch: "branch".into(),
         base_branch: "main".into(),
+        wait: None,
         landing: Default::default(),
         worktree_path: None,
         stalled: false,

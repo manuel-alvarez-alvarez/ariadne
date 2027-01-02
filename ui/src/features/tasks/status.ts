@@ -24,6 +24,8 @@ import {
 
 import type { TaskRowDto, TaskStatus } from "@/api"
 
+import { waitsForYou } from "./approval"
+
 /** Pipeline columns, in the order a task moves through them. */
 
 interface StatusMeta {
@@ -120,9 +122,10 @@ const ATTENTION_RANK = {
  * user first, most recently touched first within the same status.
  */
 export function compareByAttention(a: TaskRowDto, b: TaskRowDto): number {
-  // A stalled agent is the one thing that will not resolve itself, whatever
-  // status the task is parked in.
-  if (!!a.stalled !== !!b.stalled) return a.stalled ? -1 : 1
+  // A stalled agent and a wait for the user will not resolve themselves,
+  // whatever status the task is parked in.
+  const asks = (task: TaskRowDto) => !!task.stalled || waitsForYou(task)
+  if (asks(a) !== asks(b)) return asks(a) ? -1 : 1
   const rank = ATTENTION_RANK[a.status] - ATTENTION_RANK[b.status]
   return rank !== 0 ? rank : Date.parse(b.updated_at) - Date.parse(a.updated_at)
 }

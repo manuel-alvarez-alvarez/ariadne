@@ -732,6 +732,7 @@ mod tests {
             branch: "render-prompts-from-the-database-xxxxxx".into(),
             base_branch: None,
             landing: "merge".into(),
+            wait: None,
             worktree_path: Some("/worktrees/task-eng".into()),
             stalled: 0,
             merge_commit: None,
@@ -756,7 +757,7 @@ mod tests {
             skills: skills.into(),
             ranks: ranks.into(),
             session: None,
-            gate: None,
+            gates: "[]".into(),
         }
     }
 
@@ -1591,7 +1592,7 @@ mod tests {
         assert!(merge.contains("\nSkills: none\n"), "{merge}");
 
         // A landing step has the skill of the landing of its task.
-        steps[2].gate = Some("landed".into());
+        steps[2].gates = r#"["landed"]"#.into();
         for (landing, skill) in [("merge", "merge"), ("pr", "pr-babysit")] {
             let mut task = task.clone();
             task.landing = landing.into();

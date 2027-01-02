@@ -807,9 +807,7 @@ impl Launcher {
         let Some((entry, before)) = transitions.split_last() else {
             return Ok((self.step_first_briefing(task, step, "").await?, true));
         };
-        let seen = before
-            .iter()
-            .any(|t| t.to_status == "in_progress" && t.to_step.as_ref() == Some(&step.id));
+        let seen = before.iter().any(|t| t.enters(&step.id));
         let retry = entry.from_status == "ready"
             && transitions
                 .iter()
@@ -835,9 +833,10 @@ impl Launcher {
         let direction = if retry {
             "retry"
         } else if entry.from_step.as_ref().is_some_and(|id| {
+            // The user can send a step back to itself.
             steps
                 .iter()
-                .any(|s| &s.id == id && s.ordinal > step.ordinal)
+                .any(|s| &s.id == id && s.ordinal >= step.ordinal)
         }) {
             "back"
         } else {
@@ -1167,6 +1166,14 @@ impl Launcher {
         {
             anyhow::bail!("cannot switch a session of a cancelled goal");
         }
+        if old.seat() == Some(Seat::Agent)
+            && let Some(task_id) = &old.task_id
+        {
+            anyhow::ensure!(
+                !self.store.get_task(task_id).await?.waits_for_approval(),
+                "the task waits for the approval of the user: switch its agent after the answer"
+            );
+        }
         // One successor per session: a switch repeated against the old id
         // would start a second agent on the seat. Two switches that race past
         // this check meet the unique index on `switched_from` instead.
@@ -1429,9 +1436,7 @@ impl Launcher {
         let (briefing, resume) = match step {
             Some(step) => {
                 let mut transitions = self.store.list_task_transitions(&task.id).await?;
-                let entry = transitions.iter().rposition(|t| {
-                    t.to_status == "in_progress" && t.to_step.as_ref() == Some(&step.id)
-                });
+                let entry = transitions.iter().rposition(|t| t.enters(&step.id));
                 transitions.truncate(entry.map_or(0, |i| i + 1));
                 let (mut briefing, _) = self
                     .column_entry_briefing(&task, &steps, step, &transitions, true)
@@ -1515,6 +1520,28 @@ impl Launcher {
                 acp.wake_task(&task_id);
             }
         });
+    }
+
+    /// End each agent of a task that waits for the user, once its turn ends
+    /// (scheduler-attention-and-watchdogs, "Quiet wait for an approval"). The
+    /// next work starts it again on its own conversation. A session that the
+    /// user resumed stays, and so does an explainer.
+    pub(crate) async fn end_waiting_agents(&self, task_id: &str) -> Result<()> {
+        let live = self
+            .store
+            .list_sessions(SessionFilter {
+                task_id: Some(task_id.to_string()),
+                live_only: true,
+                ..Default::default()
+            })
+            .await?;
+        for session in live {
+            if !self.acp.is_user_resumed(&session.id) && session.seat() != Some(Seat::Explainer) {
+                self.kill_session_after_turn(&session.id, Some(task_id))
+                    .await;
+            }
+        }
+        Ok(())
     }
 
     /// Follow the branch of every task that already has a worktree.

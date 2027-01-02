@@ -77,6 +77,7 @@ pub(crate) fn task(id: &str, goal_id: &str) -> TaskDto {
         branch: format!("a-task-{id}"),
         base_branch: "main".into(),
         landing: Default::default(),
+        wait: None,
         worktree_path: None,
         stalled: false,
         merge_commit: None,

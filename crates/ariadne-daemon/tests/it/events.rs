@@ -1474,3 +1474,37 @@ async fn stored_tool_progress_and_an_abandoned_call_leave_the_activity_clock() {
     let row = h.store.get_session(&session.id).await.unwrap();
     assert!(row.last_activity_at.is_some());
 }
+
+/// The start and the end of a wait each publish the whole task
+/// (http-api-event-stream-and-usage, "Event of a wait and of a member").
+#[tokio::test]
+async fn a_wait_is_in_the_task_event() {
+    let h = harness().await;
+    let (task, agent) = crate::workflow_steps::gated_task(&h, "approved").await;
+    let mut rx = h.bus.subscribe();
+    h.complete_step(&task, &agent, "Ready.").await;
+    // The setup of the task can still be on its way to the bus.
+    let moved_by = |actor: &'static str, reason: &'static str| {
+        move |e: &BusEvent| match &e.event {
+            DomainEvent::TaskUpdated(updated) => updated
+                .transition
+                .as_ref()
+                .is_some_and(|t| t.actor == actor && t.reason.as_deref() == Some(reason)),
+            _ => false,
+        }
+    };
+    let event = next_event(&mut rx, moved_by("agent", "Ready.")).await;
+    let DomainEvent::TaskUpdated(started) = event.event else {
+        unreachable!("matched on kind above");
+    };
+    assert_eq!(started.task.wait, Some(ariadne_core::TaskWait::Approval));
+    assert_eq!(started.task.reason.as_deref(), Some("Ready."));
+
+    crate::approvals::approve(&h, &task, serde_json::json!({})).await;
+    let event = next_event(&mut rx, moved_by("user", "Ready.")).await;
+    let DomainEvent::TaskUpdated(ended) = event.event else {
+        unreachable!("matched on kind above");
+    };
+    assert_eq!(ended.task.wait, None);
+    assert_eq!(ended.task.status, TaskStatus::Finished);
+}

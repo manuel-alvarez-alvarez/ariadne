@@ -179,8 +179,9 @@ pub fn check_transition(
         (S::Ready, S::InProgress) => &[A::Daemon],
         // The agent of the last column completes its step, which finishes
         // the task. The daemon finishes a request column after its agent read
-        // the merge and fell quiet.
-        (S::InProgress, S::Finished) => &[A::Agent, A::Daemon],
+        // the merge and fell quiet. The user finishes one by the approval of
+        // a last step that waits for it.
+        (S::InProgress, S::Finished) => &[A::Agent, A::Daemon, A::User],
         // Retrying is the same judgement as cancelling, made the other way:
         // the user's, and the orchestrator's, which the daemon wakes when a
         // task fails. The daemon's own automatic retry
@@ -221,6 +222,7 @@ mod tests {
         (S::Ready, S::InProgress, A::Daemon),
         (S::InProgress, S::Finished, A::Agent),
         (S::InProgress, S::Finished, A::Daemon),
+        (S::InProgress, S::Finished, A::User),
         (S::Failed, S::Ready, A::User),
         (S::Failed, S::Ready, A::Orchestrator),
         (S::Failed, S::Ready, A::Daemon),
@@ -294,7 +296,7 @@ mod tests {
     fn error_distinguishes_forbidden_actor_from_illegal_edge() {
         // Legal edge, wrong actor.
         assert!(matches!(
-            check_transition(S::InProgress, S::Finished, A::User),
+            check_transition(S::InProgress, S::Finished, A::Orchestrator),
             Err(TransitionError::Forbidden { .. })
         ));
         // Edge that exists for no actor.
@@ -335,8 +337,8 @@ mod tests {
         );
         // Anything else still names the move, in wire spelling.
         assert_eq!(
-            human(S::InProgress, S::Finished, A::User),
-            "the user may not move a task from in_progress to finished"
+            human(S::InProgress, S::Finished, A::Orchestrator),
+            "the orchestrator may not move a task from in_progress to finished"
         );
     }
 

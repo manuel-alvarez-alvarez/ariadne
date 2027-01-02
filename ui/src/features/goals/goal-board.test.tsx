@@ -18,6 +18,7 @@ import {
   aRepository,
   aSession,
   aSessionPage,
+  aStep,
   aTask,
   aTaskPage,
   aTaskRow,
@@ -1333,3 +1334,46 @@ it.each([
     })
   },
 )
+
+it("marks a task that waits for the user", async () => {
+  const steps = [
+    { id: "specify", title: "Specify" },
+    { id: "review-spec", title: "Review specification", gates: ["approved" as const] },
+    { id: "plan", title: "Plan" },
+  ].map((step) => aStep(step))
+  const waiting = aTask({
+    id: "T-WAIT",
+    goal_id: null,
+    title: "Waits",
+    status: "in_progress",
+    step: "review-spec",
+    wait: "approval",
+    reason: "The specification holds.",
+    steps,
+  })
+  const passed = aTask({
+    ...waiting,
+    id: "T-PASSED",
+    title: "Passed",
+    step: "plan",
+    wait: null,
+    reason: null,
+    updated_at: "2026-06-01T00:00:00Z",
+  })
+  stubDaemon([passed, waiting])
+  board([])
+
+  const row = await rowOf("Waits")
+  expect(cell(row, "steps")).toContain("waits for you")
+  expect(row.querySelector("[data-status-icon]")?.getAttribute("aria-label")).toBe("Waits for you")
+  const current = row.querySelector('[data-step-state="current"]') as Element
+  expect(current.querySelector(".bg-status-warn")).toBeTruthy()
+  expect(current.querySelector("[data-gate-sign]")).toBeTruthy()
+  expect(row.querySelectorAll("[data-gate-sign]")).toHaveLength(1)
+
+  const done = (await rowOf("Passed")).querySelectorAll('[data-step-state="done"]')[1] as Element
+  expect(done.querySelector("svg")).toBeTruthy()
+  expect(done.querySelector("[data-gate-sign]")).toBeTruthy()
+  // What waits for the user stands first, whatever changed last.
+  expect(rowTitles()).toEqual(["Waits", "Passed"])
+})

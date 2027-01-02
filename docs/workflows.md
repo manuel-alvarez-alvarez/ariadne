@@ -159,9 +159,8 @@ includes this one. An included workflow cannot be deleted.
 ### What does not run yet
 
 This release reads, checks, saves and shows each form above. It does not yet
-run a `subflow`, a `parallel` list, an `include`, or the gate `approved`. A goal
-or a task on a workflow with one of them is refused, and the refusal names the
-part.
+run a `subflow`, a `parallel` list, or an `include`. A goal or a task on a
+workflow with one of them is refused, and the refusal names the part.
 
 ### A document of an earlier release
 
@@ -268,16 +267,48 @@ the next column, or finishes from the last one:
 | `merged` | The supplied merge commit, and the task's branch, are both ancestors of the base branch. |
 | `request-merged` | A fresh read of the forge says the task's pull request merged. |
 | `landed` | The check of `merged` or of `request-merged`, by the [landing of the task](#the-shipped-workflow). |
-| `approved` | You approved the step. [Not run yet](#what-does-not-run-yet). |
+| `approved` | You approved the step. See [Approval of a step](#approval-of-a-step). |
 
 `approved` can stand beside `committed` or `pushed`, as
-`gate: [committed, approved]`. No other two gates stand together.
+`gate: [committed, approved]`. No other two gates stand together. The approval
+is always the last check, whatever the order of the list.
 
 A gate that fails answers 409 and leaves the task on its column; nothing
 moves. The current column's agent can open the task's pull request before
 completing a column gated on `request-merged`, or on `landed` with the landing
 `pr`. See [The forge integration](forge.md) for what the agent does with the
 request it keeps.
+
+### Approval of a step
+
+A step with the gate `approved` waits for you after its agent completes it. The
+task stays `in_progress` on the step, and its agents stop. No agent can approve
+the step.
+
+While the task waits, Needs attention has one item for it. The item shows the
+first line of the agent's report. Answer in one of these ways:
+
+- Approve the step. The task moves to the next step, or finishes from the last
+  one. The agent of the next step reads the report, and your note where you
+  write one.
+- Send the step back with a note. The task moves one step up, as it does
+  when a step fails, and the agent there reads the note. The first step has no
+  step above it, so it runs again and its own agent reads the note.
+
+In Ariadne Desktop, open the task. The block at the top of its panel has the
+report, **Approve**, **Send back** and **Changes**, which opens the diff. In the
+terminal, run one of these commands:
+
+```sh
+ariadne task approve <task-id> --note "Keep the plan small"
+ariadne task send-back <task-id> --note "Cover the offline case"
+```
+
+With a second gate, such as `committed`, the approval checks that gate again. If
+it no longer holds, the approval is refused and the task still waits.
+
+A task on another host waits in the same way. Answer it where you started it.
+The answer is refused while that host is not ready.
 
 ## Capability bands
 
@@ -399,6 +430,9 @@ column's agent can move it:
 - `fail_step`, with a reason, moves the task back one column for changes.
   Called from the first column, there is no column before it to move back
   to, so it fails the task instead.
+
+On a column with the gate `approved`, the move waits for
+[your approval](#approval-of-a-step).
 
 Every move records both columns and its reason as one transition. Entering
 a column for the first time briefs its agent with the task, the column's

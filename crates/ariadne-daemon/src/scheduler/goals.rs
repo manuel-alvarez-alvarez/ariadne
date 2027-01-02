@@ -697,6 +697,7 @@ mod tests {
         Task {
             base_branch: None,
             landing: "merge".into(),
+            wait: None,
             title_source: None,
             title_session_id: None,
             step: None,

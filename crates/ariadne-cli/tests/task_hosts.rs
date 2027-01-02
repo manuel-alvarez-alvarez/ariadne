@@ -31,6 +31,7 @@ fn task(id: &str, title: &str, host: &str, host_unreachable: bool) -> Value {
         branch: format!("branch-{id}"),
         base_branch: "main".into(),
         landing: Default::default(),
+        wait: None,
         worktree_path: None,
         stalled: false,
         merge_commit: None,

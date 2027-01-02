@@ -25,6 +25,7 @@ mod agents;
 mod ai_gateways;
 mod ai_permissions;
 mod ai_permissions_decisions;
+mod approvals;
 mod attachments;
 mod attention;
 mod auto_switch;

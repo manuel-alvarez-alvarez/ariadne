@@ -12,7 +12,7 @@
 //! workflow each keep a reference to the catalog name that blocks a deletion.
 
 use ariadne_core::workflow::{
-    self, StepGate, WorkflowCatalog, WorkflowEntry, WorkflowParseError, WorkflowStep,
+    self, WorkflowCatalog, WorkflowEntry, WorkflowParseError, WorkflowStep,
 };
 
 use crate::defaults::{
@@ -396,8 +396,6 @@ fn part_with_no_engine(step: &WorkflowStep) -> Option<&'static str> {
         Some("the subflow")
     } else if !step.members.is_empty() {
         Some("the parallel list")
-    } else if step.gates.contains(&StepGate::Approved) {
-        Some("the approved gate")
     } else {
         None
     }

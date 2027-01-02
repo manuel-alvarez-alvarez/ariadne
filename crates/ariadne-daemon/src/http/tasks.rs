@@ -849,6 +849,10 @@ pub(crate) async fn apply_transition(
             "use the step route to complete a column",
         ));
     }
+    // The agent passed its step: what comes next is the user's.
+    if ctx.actor == Actor::Agent && state.store.get_task(task_id).await?.waits_for_approval() {
+        return Err(ApiError::conflict(super::steps::WAITS));
+    }
     if let Some(sha) = req.merge_commit.as_deref()
         && !valid_merge_commit(sha)
     {

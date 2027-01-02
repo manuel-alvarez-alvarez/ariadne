@@ -178,19 +178,25 @@ async fn deliver(
     let steps = state.store.task_steps(task).await?;
     let current_column = task.step.clone().unwrap_or_default();
     let current_agent = state.store.current_column_agent(task).await?;
+    // A task that waits for the user gives its agent no work.
     let current = match &current_agent {
-        Some(agent) => live_session(
+        Some(agent) if !task.waits_for_approval() => live_session(
             state,
             SessionFilter {
                 task_id: Some(id.clone()),
                 live_only: true,
                 ..Default::default()
             },
-            |s| s.task_agent_id.as_deref() == Some(agent.id.as_str()) && !sender.is(s),
+            // A session that ends with its turn reads no post.
+            |s| {
+                s.task_agent_id.as_deref() == Some(agent.id.as_str())
+                    && !sender.is(s)
+                    && !state.launcher.acp.is_kill_held(&s.id)
+            },
         )
         .await?
         .map(|session| (current_column.clone(), session)),
-        None => None,
+        _ => None,
     };
     let working = working_addresses(
         orchestrator.is_some(),

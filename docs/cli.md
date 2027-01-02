@@ -780,11 +780,19 @@ ariadne task ls --goal <goal-id>          # current tasks
 ariadne session ls --attention            # only sessions waiting for input
 ariadne task inspect <task-id>            # task, agents, diff, and history
 ariadne task diff <task-id>               # proposed change
+ariadne task approve <task-id>            # approve the step it waits on
+ariadne task send-back <task-id> --note "Cover the offline case"
 ```
 
 `ariadne attention` shows only the daemon's shared items, including during incomplete reads.
 An incomplete table read keeps its warning; JSON keeps `complete: false`; quiet output exits unsuccessfully.
 Dismissal hides one occurrence without answering a request or changing the underlying work.
+
+`ariadne task approve` and `ariadne task send-back` answer a task that waits for
+your approval, which `task ls` shows as `in progress · needs approval`. Each one
+runs with no confirmation, and prints the task id and its new step. `--note` is
+optional for an approval and required for a send back. See
+[Approval of a step](workflows.md#approval-of-a-step).
 
 Use `ariadne attention --columns id` to print an ID table without summaries or actions.
 Select `id`, `title`, `reason`, `task`, and `age` in any order, separated by commas.
@@ -1602,7 +1610,7 @@ the built-in help screen.
 | `workflow` | `ls`, `show NAME`, `check [--file FILE]`, `create NAME [--file FILE]`, `update NAME [--file FILE]`, `reset NAME [-y]`, `rm NAME [-y]`. |
 | `repo` | `ls`, `inspect ID`, `add PATH`, `update ID`, `rm ID [-y]`. Add and update use `--branch`, `--description`, `--permission-mode auto\|ask\|learn\|ai`, `--workflow`, `--landing merge\|pr`, `--specification openspec`, and `--forge on\|off`; update also uses `--path`. |
 | `goal` | `create --model AGENT:MODEL [--title] [-d\|--description] [--from-issue] [--repo REPO] [--effort] [--workflow] [--base BRANCH]`; `ls [--status STATUS,...] [-a] [--watch]`; `inspect`, `complete`, `cancel [-y]`, `rm [-y]`, and `attach` take an ID. |
-| `task` | `create [GOAL] [--title TEXT] --agent [STEP][:SKILLS]=MODEL[@EFFORT] [--description] [--depends-on]... [--repo] [--base BRANCH]` (the title is required with `GOAL`, and `--base` is only for a task with no goal); `update ID` accepts `--title`, `--description`, repeatable `--agent` and `--depends-on`, or `--clear-depends-on`; `ls` accepts `--goal`, repeatable `--status`, `-a`, `--step`, and `--watch`; `inspect`, `history`, `cancel [-y]`, `retry`, `rm [-y]` (a failed, finished or cancelled task), `move [--to HOST]`, `diff`, `attach [--seat] [--step]`, and `logs [--seat] [-f] [--steps] [--tail] [--since] [--kind]...` take an ID. |
+| `task` | `create [GOAL] [--title TEXT] --agent [STEP][:SKILLS]=MODEL[@EFFORT] [--description] [--depends-on]... [--repo] [--base BRANCH]` (the title is required with `GOAL`, and `--base` is only for a task with no goal); `update ID` accepts `--title`, `--description`, repeatable `--agent` and `--depends-on`, or `--clear-depends-on`; `ls` accepts `--goal`, repeatable `--status`, `-a`, `--step`, and `--watch`; `inspect`, `history`, `approve [--note TEXT]`, `send-back --note TEXT`, `cancel [-y]`, `retry`, `rm [-y]` (a failed, finished or cancelled task), `move [--to HOST]`, `diff`, `attach [--seat] [--step]`, and `logs [--seat] [-f] [--steps] [--tail] [--since] [--kind]...` take an ID. |
 | `session` | `ls` accepts `--agent`, `--task`, `--goal`, `--pull-request`, repeatable `--status`, `--seat`, `--attention`, `--dir`, `--since`, `--until`, `--search`, `--limit`, `--cursor`, `-a`, and `--watch`; `switch ID --model AGENT:MODEL [--effort]`; `inspect ID`; `send ID TEXT`; `logs ID [-f] [--steps] [--tail] [--since] [--kind]...`; `resume ID`; `kill ID [-y]`. |
 | `events`, `attention`, `attach` | `events [-f] [--goal] [--task] [--session] [--kind]...`; `attention [--watch]`; `attach ID [--seat orchestrator\|agent\|reviewer\|keeper]`. |
 | `query` | `query EXPR [--at RFC3339\|SPAN \| --since RFC3339\|SPAN [--step SPAN]]`; evaluates the supported PromQL subset at now, at `--at`, or as a range from `--since`. |

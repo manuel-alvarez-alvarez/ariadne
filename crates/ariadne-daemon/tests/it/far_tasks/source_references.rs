@@ -2393,3 +2393,154 @@ async fn the_end_of_a_far_explanation_reaches_the_source_on_the_link_stream() {
 async fn the_end_of_a_far_explanation_reaches_the_source_from_an_old_host() {
     the_steps_reach_the_source(pair_037().await).await;
 }
+
+/// A goal-less task on `far` whose first step has the `approved` gate, once
+/// its agent passed it on the worker and the source shows the wait.
+async fn far_waiting() -> (Pair, TaskDto) {
+    let p = pair().await;
+    let repo = forge_repository(&p.local, "source", "owner/approval").await;
+    forge_repository(&p.far, "worker", "owner/approval").await;
+    p.local
+        .json::<Value>(
+            post_json(
+                "/v1/workflows",
+                json!({"name":"approval", "document":
+                    "name: approval\nsteps:\n  - id: specify\n    title: Specify\n    gate: approved\n  - id: plan\n    title: Plan\n"}),
+            ),
+            StatusCode::CREATED,
+        )
+        .await;
+    let source: TaskDto = p
+        .local
+        .json(
+            post_json(
+                "/v1/tasks",
+                json!({
+                    "title":"Remote specification", "repo_id":repo.id, "host":"far",
+                    "workflow":"approval",
+                    "agents":[{"step":"specify", "model":p.model}, {"step":"plan", "model":p.model}]
+                }),
+            ),
+            StatusCode::CREATED,
+        )
+        .await;
+    eventually(TIMEOUT, "worker authorization", async || {
+        task(&p.far, &source.id).await.status == TaskStatus::Ready
+    })
+    .await;
+    p.far.store.start_first_step(&source.id).await.unwrap();
+    far_passes(&p, &source, "The specification holds.").await;
+    (p, source)
+}
+
+/// The agent of `specify` passes it on the worker, and the source shows it.
+async fn far_passes(p: &Pair, source: &TaskDto, report: &str) {
+    let passed = ariadne_store::PassedCompletion::default();
+    p.far
+        .store
+        .wait_for_approval(&source.id, "specify", report, &passed)
+        .await
+        .unwrap();
+    eventually(TIMEOUT, "the wait on the source", async || {
+        let read = task(&p.local, &source.id).await;
+        read.wait.is_some() && read.reason.as_deref() == Some(report)
+    })
+    .await;
+}
+
+async fn approvals_of(h: &Harness) -> Vec<String> {
+    let list: ariadne_api::attention::AttentionListDto = h.get("/v1/attention").await;
+    list.items
+        .into_iter()
+        .filter(|item| item.producer == ariadne_api::attention::AttentionProducer::Approval)
+        .map(|item| item.affected[0].id.clone())
+        .collect()
+}
+
+#[tokio::test]
+async fn a_far_step_is_approved_from_the_source() {
+    let (p, source) = far_waiting().await;
+    assert_eq!(approvals_of(&p.local).await, [source.id.as_str()]);
+    assert!(
+        approvals_of(&p.far).await.is_empty(),
+        "the worker raises no item for a task of another daemon"
+    );
+
+    // No agent of this daemon speaks for the user.
+    let agent = p.local.lone_session("bystander").await;
+    let approve = format!("/v1/tasks/{}/approve", source.id);
+    p.local
+        .error(
+            as_session(&approve, &agent.id, json!({})),
+            StatusCode::FORBIDDEN,
+        )
+        .await;
+
+    let back: TaskDto = p
+        .local
+        .json(
+            post_json(
+                &format!("/v1/tasks/{}/send-back", source.id),
+                json!({"note":"Name the limit."}),
+            ),
+            StatusCode::OK,
+        )
+        .await;
+    assert_eq!(back.step.as_deref(), Some("specify"));
+    assert!(back.wait.is_none());
+    assert!(approvals_of(&p.local).await.is_empty());
+    let history = p.far.store.list_task_transitions(&source.id).await.unwrap();
+    let last = history.last().unwrap();
+    assert_eq!(last.actor, "user");
+    assert_eq!(last.reason.as_deref(), Some("Name the limit."));
+
+    far_passes(&p, &source, "The limit is named.").await;
+    let moved: TaskDto = p
+        .local
+        .json(post_json(&approve, json!({})), StatusCode::OK)
+        .await;
+    assert_eq!(moved.step.as_deref(), Some("plan"));
+    assert!(moved.wait.is_none());
+    let worker = task(&p.far, &source.id).await;
+    assert_eq!(worker.step.as_deref(), Some("plan"));
+    let history = p.far.store.list_task_transitions(&source.id).await.unwrap();
+    assert_eq!(history.last().unwrap().actor, "user");
+}
+
+#[tokio::test]
+async fn an_approval_waits_for_a_ready_host() {
+    let (p, source) = far_waiting().await;
+    go_away(&p).await;
+    for (route, body) in [
+        ("approve", json!({})),
+        ("send-back", json!({"note":"Again."})),
+    ] {
+        let refused = p
+            .local
+            .error(
+                post_json(&format!("/v1/tasks/{}/{route}", source.id), body),
+                StatusCode::CONFLICT,
+            )
+            .await;
+        let message = refused.error.message;
+        assert!(
+            message.contains("far") && message.contains("down"),
+            "{message}"
+        );
+    }
+    assert_eq!(
+        approvals_of(&p.local).await,
+        [source.id.as_str()],
+        "the item stays as the last known state"
+    );
+    back(&p).await;
+    assert!(task(&p.far, &source.id).await.wait.is_some());
+    let moved: TaskDto = p
+        .local
+        .json(
+            post_json(&format!("/v1/tasks/{}/approve", source.id), json!({})),
+            StatusCode::OK,
+        )
+        .await;
+    assert_eq!(moved.step.as_deref(), Some("plan"));
+}

@@ -7491,7 +7491,7 @@ async fn pull_request_operations_run_on_no_workflow_of_the_catalog() {
         assert_eq!(steps[0].title, title);
         assert_eq!(steps[0].skills, format!(r#"["{skill}"]"#));
         assert_eq!(steps[0].ranks, r#"["balanced","frontier","flagship"]"#);
-        assert_eq!(steps[0].gate.as_deref(), Some("request_merged"));
+        assert_eq!(steps[0].gates, r#"["request_merged"]"#);
     }
 }
 

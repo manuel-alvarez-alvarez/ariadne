@@ -22,6 +22,7 @@ import { CheckIcon } from "lucide-react"
 import type { TaskDto, TaskRowDto, WorkflowStepDto } from "@/api"
 import { AgentSummary } from "@/features/models/agent-summary"
 import { cn } from "@/lib/format"
+import { APPROVAL_META, needsApproval, waitsForYou } from "./approval"
 import { stepAgent, stepTitle } from "./steps"
 import { SessionLink } from "./task-sessions"
 
@@ -54,13 +55,21 @@ const STATE_META: Record<
   },
 }
 
+/** The current node while the task waits there for the user. */
+const WAITING = {
+  label: APPROVAL_META.label.toLowerCase(),
+  node: "border-status-warn bg-status-warn-soft",
+  track: "bg-border",
+}
+
 export function WorkflowSteps({ task, steps }: { task: TaskDto; steps: WorkflowStepDto[] }) {
   const current = steps.findIndex((step) => step.id === task.step)
   return (
     <ol aria-label="Workflow steps" className="flex items-start text-xs">
       {steps.map((step, index) => {
         const state = stepState(task, index, current)
-        const meta = STATE_META[state]
+        const waiting = state === "current" && waitsForYou(task)
+        const meta = waiting ? WAITING : STATE_META[state]
         const agent = stepAgent(task, step)
         return (
           <li
@@ -87,7 +96,12 @@ export function WorkflowSteps({ task, steps }: { task: TaskDto; steps: WorkflowS
                 {state === "done" ? (
                   <CheckIcon className="size-3" strokeWidth={3} />
                 ) : state === "current" ? (
-                  <span className="size-2 animate-pulse rounded-full bg-status-active" />
+                  <span
+                    className={cn(
+                      "size-2 rounded-full",
+                      waiting ? "bg-status-warn" : "animate-pulse bg-status-active",
+                    )}
+                  />
                 ) : null}
               </span>
               <span
@@ -103,7 +117,10 @@ export function WorkflowSteps({ task, steps }: { task: TaskDto; steps: WorkflowS
             >
               {step.title}
             </span>
-            <span className="sr-only">{meta.label}</span>
+            <span className={waiting ? APPROVAL_META.text : "sr-only"}>{meta.label}</span>
+            {needsApproval(step) && !waiting ? (
+              <span className="text-muted-foreground">Gate: approved</span>
+            ) : null}
             {agent ? (
               <span className="flex w-full min-w-0 flex-col items-center gap-0.5 px-2">
                 {step.session ? (

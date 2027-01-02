@@ -297,6 +297,11 @@ impl super::Scheduler {
         if task.status() != TaskStatus::InProgress {
             return Ok(());
         }
+        // The agent passed the step, and the user has the next word: no agent
+        // of the task has work until then.
+        if task.waits_for_approval() {
+            return self.launcher.end_waiting_agents(&task.id).await;
+        }
         let steps = self.store.task_steps(&task).await?;
         if steps.is_empty() {
             return self.run_without_workflow(&task).await;
@@ -319,7 +324,7 @@ impl super::Scheduler {
         let entry = transitions
             .last()
             .ok_or_else(|| anyhow::anyhow!("step has no entry transition"))?;
-        if entry.to_status != "in_progress" || entry.to_step.as_ref() != Some(&step.id) {
+        if !entry.enters(&step.id) {
             return Ok(());
         }
         if task.keeps_request(step)
@@ -358,6 +363,14 @@ impl super::Scheduler {
             {
                 self.store.clear_session_attention(&session.id).await?;
             }
+        }
+        // The agent of a task that waited for the user ends with its turn, and
+        // work handed to it now would end with it. The end of it wakes a pass,
+        // which starts the agent again on this entry.
+        if sessions.iter().any(|s| {
+            s.task_agent_id.as_ref() == Some(&agent.id) && self.launcher.acp.is_kill_held(&s.id)
+        }) {
+            return Ok(());
         }
         let live = sessions.iter().rev().find(|s| {
             s.task_agent_id.as_ref() == Some(&agent.id) && self.launcher.acp.is_running(&s.id)
@@ -918,7 +931,7 @@ mod tests {
             skills: "[]".into(),
             ranks: "[]".into(),
             session: None,
-            gate: None,
+            gates: "[]".into(),
         }
     }
 
@@ -973,6 +986,7 @@ mod tests {
         Task {
             base_branch: None,
             landing: "merge".into(),
+            wait: None,
             title_source: None,
             title_session_id: None,
             step: None,

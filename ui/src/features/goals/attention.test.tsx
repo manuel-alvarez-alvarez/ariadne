@@ -13,14 +13,20 @@
  */
 
 import type { QueryClient } from "@tanstack/react-query"
-import { waitFor } from "@testing-library/react"
+import { screen, waitFor } from "@testing-library/react"
 import { beforeEach, expect, it, vi } from "vitest"
 
 import type { AttentionItemDto, SessionDto } from "@/api"
 import { aGoal, aSession, aSessionPage, aTask, aTaskPage } from "@/test/fixtures"
 import { daemonFetch, jsonResponse, renderScreen } from "@/test/harness"
-import { type AttentionItem, attentionAffectedLinks } from "./attention"
+import {
+  type AttentionItem,
+  attentionAffectedLinks,
+  attentionSubject,
+  recoveryHeadline,
+} from "./attention"
 import { AttentionAlerts } from "./attention-alerts"
+import { AttentionBlock } from "./attention-block"
 
 const GOAL = aGoal()
 /** Healthy by default; the duplicate-row test fails it on its own. */
@@ -321,4 +327,43 @@ it("gives a single-session quota item no extra links of its own", () => {
     target: { kind: "console", session_id: "01SA" },
   })
   expect(attentionAffectedLinks(row, new URLSearchParams(), "/goals")).toBeNull()
+})
+
+it("opens the task of an approval item", async () => {
+  recoveryItems = [
+    {
+      id: `approval:${TASK.id}`,
+      occurrence: "",
+      producer: "approval",
+      reason: "unknown",
+      summary: "The specification holds.",
+      required_action: "Approve the step Review specification, or send it back with a note.",
+      since: "2026-01-01T00:00:00Z",
+      affected: [{ kind: "task", id: TASK.id, label: TASK.title }],
+      target: { kind: "task", task_id: TASK.id },
+    },
+  ]
+  const item: AttentionItem = {
+    host: "local",
+    id: `approval:${TASK.id}`,
+    goalId: "",
+    goal: undefined,
+    at: "2026-01-01T00:00:00Z",
+    taskId: null,
+    task: undefined,
+    taskReason: null,
+    session: undefined,
+    sessionReason: null,
+    recovery: recoveryItems[0],
+  }
+  expect(attentionSubject(item)).toBe("The specification holds.")
+  expect(recoveryHeadline(recoveryItems[0] as AttentionItemDto)).toBe("Approval needed")
+  renderScreen(
+    <ul>
+      <AttentionBlock item={item} expanded />
+    </ul>,
+    { route: "/goals" },
+  )
+  const link = await screen.findByLabelText("Open task")
+  expect(link.getAttribute("href")).toContain(`task=${TASK.id}`)
 })

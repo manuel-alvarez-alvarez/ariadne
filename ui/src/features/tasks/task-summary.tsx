@@ -27,6 +27,7 @@ import {
 } from "@/features/sessions/session-display"
 import { cn } from "@/lib/format"
 import { usePanelHost, usePanelSessionTo, useTaskPanelTo } from "@/routes/paths"
+import { APPROVAL_META, waitsForYou } from "./approval"
 import { taskQueryOptions } from "./queries"
 import { STALLED_META } from "./stalled"
 import { TASK_STATUS_META } from "./status"
@@ -63,6 +64,8 @@ export function TaskSummary({
   )
   const stalled = task.stalled && task.status !== "finished" && task.status !== "cancelled"
 
+  const waiting = waitsForYou(task)
+
   let headline: string
   let detail: string | null = null
   // A task that already moved on or ended still names what it depends on.
@@ -77,7 +80,11 @@ export function TaskSummary({
     detail = "Its workflow completed."
     listed = null
   } else if (task.status === "in_progress") {
-    headline = task.step ? `Running the ${stepTitle(steps, task.step)} column` : "Running"
+    headline = waiting
+      ? APPROVAL_META.label
+      : task.step
+        ? `Running the ${stepTitle(steps, task.step)} column`
+        : "Running"
   } else if (unmet.length > 0) {
     headline = `Waiting for ${unmet.length === 1 ? "a dependency" : `${unmet.length} dependencies`}`
     listed = { label: "Waiting for", items: unmet }
@@ -112,12 +119,18 @@ export function TaskSummary({
       aria-label="Execution summary"
       className={cn(
         "rounded-lg border bg-card text-sm",
-        TASK_STATUS_META[task.status].border ?? (warn && STALLED_META.border),
+        TASK_STATUS_META[task.status].border ??
+          (warn ? STALLED_META.border : waiting && APPROVAL_META.border),
       )}
     >
       <div className="space-y-0.5 px-3 py-2.5">
         <p className="flex items-center gap-2 font-medium">
-          <span className={cn("size-2 shrink-0 rounded-full", TASK_STATUS_META[task.status].dot)} />
+          <span
+            className={cn(
+              "size-2 shrink-0 rounded-full",
+              waiting ? "bg-status-warn" : TASK_STATUS_META[task.status].dot,
+            )}
+          />
           {headline}
         </p>
         {detail ? (

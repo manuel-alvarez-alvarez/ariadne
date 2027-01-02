@@ -674,11 +674,6 @@ async fn a_form_that_cannot_run_yet_is_refused_at_the_create() {
     create(&h, "finish", &flow("finish", &plain("land"))).await;
     for (name, entries, part) in [
         (
-            "approve",
-            "  - id: build\n    title: Build\n    gate: [committed, approved]\n",
-            "the approved gate of the step build",
-        ),
-        (
             "fan-out",
             "  - id: plan\n    title: Plan\n    subflow:\n      - id: build\n        title: Build\n",
             "the subflow of the step plan",

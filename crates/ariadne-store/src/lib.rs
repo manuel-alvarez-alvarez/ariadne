@@ -10,6 +10,7 @@ mod acp_registry;
 mod agents;
 mod ai_gateways;
 mod ai_permissions;
+mod approvals;
 mod attention;
 mod auto_retries;
 mod base_branch;
@@ -56,6 +57,7 @@ mod workflows;
 
 pub use ai_gateways::StoredAiGateway;
 pub use ai_permissions::AiPermissionSettingsUpdate;
+pub use approvals::{PassedCompletion, failure_target};
 pub use auto_retries::{RetryNotice, ScheduledRetry};
 pub use change::Change;
 pub use dashboards::NewDashboard;

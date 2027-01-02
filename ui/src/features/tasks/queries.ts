@@ -276,6 +276,27 @@ export function useRetryTask(host: Host, taskId: string) {
   )
 }
 
+/** The user approves the step that the task waits on: the daemon says where it goes. */
+export function useApproveStep(host: Host, taskId: string) {
+  return useTaskAction(host, taskId, () =>
+    unwrap(
+      api(host).POST("/v1/tasks/{id}/approve", { params: { path: { id: taskId } }, body: {} }),
+    ),
+  )
+}
+
+/** The user sends the step back with a note for the agent that gets the work. */
+export function useSendStepBack(host: Host, taskId: string) {
+  return useTaskAction(host, taskId, (note: string) =>
+    unwrap(
+      api(host).POST("/v1/tasks/{id}/send-back", {
+        params: { path: { id: taskId } },
+        body: { note },
+      }),
+    ),
+  )
+}
+
 /**
  * `DELETE /v1/tasks/{id}` — a task that ended, with its sessions. Not
  * optimistic: the daemon refuses a task that another one waits for. The cache
@@ -316,15 +337,15 @@ export function useMoveTask(host: Host, taskId: string) {
   )
 }
 
-/** Both user actions answer with the updated task and move it between columns. */
-function useTaskAction(
+/** Each user action answers with the updated task and moves it between columns. */
+function useTaskAction<V = void>(
   host: Host,
   taskId: string,
-  mutationFn: () => Promise<TaskDto>,
+  mutationFn: (variables: V) => Promise<TaskDto>,
   /** The status the task lands in, when the client can know it in advance. */
   optimistic?: TaskStatus,
 ) {
-  return useRowAction(qk.tasks, host, taskId, mutationFn, {
+  return useRowAction<TaskDto, V>(qk.tasks, host, taskId, mutationFn, {
     optimistic,
     // A cancel or a retry is a transition, and the history tab shows it.
     alsoInvalidates: (queryClient) =>

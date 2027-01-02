@@ -7253,6 +7253,57 @@
         }
       }
     },
+    "/v1/tasks/{id}/approve": {
+      "post": {
+        "tags": [
+          "tasks"
+        ],
+        "summary": "The user approves the step that the task waits on. Its second gate is\nchecked again first, and a refusal leaves the task waiting.",
+        "operationId": "approve_step",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "task id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/ApproveStepRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskDto"
+                }
+              }
+            }
+          },
+          "403": {},
+          "409": {
+            "description": "the task waits for no approval, or step_gate_failed"
+          }
+        }
+      }
+    },
     "/v1/tasks/{id}/cancel": {
       "post": {
         "tags": [
@@ -7661,6 +7712,50 @@
               }
             }
           },
+          "403": {},
+          "409": {}
+        }
+      }
+    },
+    "/v1/tasks/{id}/send-back": {
+      "post": {
+        "tags": [
+          "tasks"
+        ],
+        "summary": "The user sends back the step that the task waits on, with a note for the\nagent that gets the work.",
+        "operationId": "send_step_back",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "task id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SendBackRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskDto"
+                }
+              }
+            }
+          },
+          "400": {},
           "403": {},
           "409": {}
         }
@@ -9027,6 +9122,20 @@
         },
         "additionalProperties": false
       },
+      "ApproveStepRequest": {
+        "type": "object",
+        "description": "Body of `POST /v1/tasks/{id}/approve`: the user approves the step that the\ntask waits on.",
+        "properties": {
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What the next step's agent reads after the report of this step."
+          }
+        },
+        "additionalProperties": false
+      },
       "ApprovedPlanTask": {
         "type": "object",
         "description": "A task that the approval of a plan document created.",
@@ -9203,7 +9312,8 @@
         "enum": [
           "recovery",
           "agent_request",
-          "pull_request"
+          "pull_request",
+          "approval"
         ]
       },
       "AttentionReason": {
@@ -16027,6 +16137,20 @@
           "explainer"
         ]
       },
+      "SendBackRequest": {
+        "type": "object",
+        "description": "Body of `POST /v1/tasks/{id}/send-back`: the user sends back the step that\nthe task waits on.",
+        "required": [
+          "note"
+        ],
+        "properties": {
+          "note": {
+            "type": "string",
+            "description": "What the agent that gets the work back must change. A blank one is\nrefused."
+          }
+        },
+        "additionalProperties": false
+      },
       "SendNow": {
         "type": "string",
         "description": "How a session takes a message that is sent now.",
@@ -17818,6 +17942,7 @@
           "branch",
           "base_branch",
           "landing",
+          "wait",
           "stalled",
           "usage",
           "created_at",
@@ -17924,7 +18049,7 @@
               "string",
               "null"
             ],
-            "description": "Why a `failed` or `cancelled` task ended — an agent's own `fail_task`\nreason, a dependency that never landed, a cancelled goal. For a task\nthat has not ended, why it waits to start or to start its next\ncolumn, for example \"Waiting: host malvarez is over capacity (memory\n92 %)\" (hosts). Null otherwise, and for an ending nobody gave a reason\nfor."
+            "description": "Why a `failed` or `cancelled` task ended — an agent's own `fail_task`\nreason, a dependency that never landed, a cancelled goal. For a task\nthat has not ended, why it waits to start or to start its next\ncolumn, for example \"Waiting: host malvarez is over capacity (memory\n92 %)\" (hosts). While `wait` is `approval`, the report of the agent\nthat passed the step. Null otherwise, and for an ending nobody gave a\nreason for."
           },
           "repo_id": {
             "type": "string",
@@ -17980,6 +18105,17 @@
           "usage": {
             "$ref": "#/components/schemas/TaskUsageDto",
             "description": "What the agents of this task have spent between them."
+          },
+          "wait": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TaskWait",
+                "description": "What the task waits for on its step, after the agent of the step\npassed it: `approval` for the approval of the user. The task is\n`in_progress` meanwhile. Null otherwise."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "workflow": {
             "type": [
@@ -18293,6 +18429,17 @@
           "usage": {
             "$ref": "#/components/schemas/TokenUsageDto",
             "description": "What the agents of this task have spent between them."
+          },
+          "wait": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TaskWait",
+                "description": "What the task waits for on its step (`TaskDto.wait`)."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -18324,6 +18471,13 @@
           "title"
         ],
         "properties": {
+          "gates": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StepGate"
+            },
+            "description": "The gates of the column, in the order of the document."
+          },
           "id": {
             "type": "string"
           },
@@ -18441,6 +18595,13 @@
             "description": "Every session on the task summed, whatever its column."
           }
         }
+      },
+      "TaskWait": {
+        "type": "string",
+        "description": "What a task in progress waits for on its step, after the agent of the step\npassed it. No agent of the task has work meanwhile.",
+        "enum": [
+          "approval"
+        ]
       },
       "TaskWorkflowContext": {
         "type": "object",

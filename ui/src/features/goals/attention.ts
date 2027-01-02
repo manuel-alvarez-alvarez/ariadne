@@ -574,6 +574,7 @@ export function recoveryHeadline(item: AttentionItemDto): string {
   if (item.producer === "pull_request") {
     return item.reason === "configuration" ? "Review needed" : "Thread escalated"
   }
+  if (item.producer === "approval") return "Approval needed"
   return RECOVERY_CAUSE_TITLE[item.reason]
 }
 

@@ -151,6 +151,20 @@ wire_enum! { Landing, "landing", [
     Merge = "merge", Pr = "pr",
 ]}
 
+/// What a task in progress waits for on its step, after the agent of the step
+/// passed it. No agent of the task has work meanwhile.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum TaskWait {
+    /// The approval of the user (workflows, "Wait for the approval").
+    Approval,
+}
+
+wire_enum! { TaskWait, "task wait", [
+    Approval = "approval",
+]}
+
 /// The table of the specification tools that Ariadne knows, one entry for each
 /// (specification-tools). The name of a tool is a value of the `specification`
 /// option of a repository, and the name of its skill.

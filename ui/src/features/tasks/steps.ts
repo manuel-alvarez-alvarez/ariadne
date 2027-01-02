@@ -14,6 +14,7 @@ import type { GoalDto, SessionDto, TaskDto, TaskRowDto, WorkflowStepDto } from "
  * has its columns without their descriptions.
  */
 export type TrackStep = Pick<WorkflowStepDto, "id" | "title" | "session"> & {
+  gates?: WorkflowStepDto["gates"]
   description?: string
 }
 

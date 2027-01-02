@@ -3,7 +3,9 @@
 
 use anyhow::Result;
 
-use ariadne_api::attention::{AttentionCause, AttentionListDto, AttentionSubjectKind};
+use ariadne_api::attention::{
+    AttentionCause, AttentionListDto, AttentionProducer, AttentionSubjectKind, AttentionTarget,
+};
 use ariadne_client::{Client, SseEvent};
 use ariadne_core::AttentionReason;
 
@@ -40,11 +42,24 @@ fn recovery_blocks(recovery: &AttentionListDto, now: chrono::DateTime<chrono::Ut
         .items
         .iter()
         .map(|item| {
-            let mut lines = vec![
-                Line::text("action", item.required_action.clone()),
-                Line::command("dismiss", format!("ariadne attention dismiss {}", item.id)),
-            ];
-            if let ariadne_api::attention::AttentionTarget::Console { session_id } = &item.target {
+            let mut lines = vec![Line::text("action", item.required_action.clone())];
+            if let (AttentionProducer::Approval, AttentionTarget::Task { task_id }) =
+                (&item.producer, &item.target)
+            {
+                lines.push(Line::command(
+                    "approve",
+                    format!("ariadne task approve {task_id}"),
+                ));
+                lines.push(Line::command(
+                    "send back",
+                    format!("ariadne task send-back {task_id} --note TEXT"),
+                ));
+            }
+            lines.push(Line::command(
+                "dismiss",
+                format!("ariadne attention dismiss {}", item.id),
+            ));
+            if let AttentionTarget::Console { session_id } = &item.target {
                 lines.push(Line::command(
                     "attach",
                     format!("ariadne attach {session_id}"),
@@ -217,7 +232,7 @@ mod tests {
         reason: AttentionCause,
         affected: Vec<(AttentionSubjectKind, &str)>,
     ) -> ariadne_api::attention::AttentionItemDto {
-        use ariadne_api::attention::{AttentionProducer, AttentionSubjectDto, AttentionTarget};
+        use ariadne_api::attention::AttentionSubjectDto;
         ariadne_api::attention::AttentionItemDto {
             occurrence: String::new(),
             id: "01I".into(),

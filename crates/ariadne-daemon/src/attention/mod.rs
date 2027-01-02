@@ -8,6 +8,7 @@
 //! it asks.
 
 pub(crate) mod agent_requests;
+pub(crate) mod approvals;
 pub(crate) mod goal_done;
 pub(crate) mod planning;
 pub(crate) mod pull_requests;
@@ -27,7 +28,7 @@ pub(crate) use recovery::last_session_error;
 ///
 /// Registering a producer is adding a call here and extending it, the one
 /// extension point this route gives a later task: [`recovery`],
-/// [`agent_requests`] (a live session's own flag), [`questions`], [`planning`], [`goal_done`] and
+/// [`agent_requests`] (a live session's own flag), [`approvals`], [`questions`], [`planning`], [`goal_done`] and
 /// [`pull_requests`] are complete (needs-attention). A producer whose read
 /// fails costs the list its `complete` flag rather than its other producers'
 /// items, so a partial read never answers as if nothing were wrong.
@@ -45,6 +46,13 @@ pub(crate) async fn collect_raw(store: &Store, launcher: &Launcher) -> Attention
         Ok(found) => items.extend(found),
         Err(error) => {
             tracing::warn!(%error, "the session attention producer could not read its evidence");
+            complete = false;
+        }
+    }
+    match approvals::items(store).await {
+        Ok(found) => items.extend(found),
+        Err(error) => {
+            tracing::warn!(%error, "the approval attention producer could not read its evidence");
             complete = false;
         }
     }
@@ -129,7 +137,8 @@ pub(crate) async fn collect_raw(store: &Store, launcher: &Launcher) -> Attention
 pub async fn work_is_active(store: &Store, session: &AgentSession) -> bool {
     match session.seat() {
         None => session.status().is_live(),
-        // Only the current column's agent is owed anything.
+        // Only the current column's agent is owed anything, and not even it
+        // once it passed its step and the task waits for the user.
         Some(Seat::Agent) => {
             let Some(task) = task_of(store, session).await else {
                 return false;
@@ -138,6 +147,7 @@ pub async fn work_is_active(store: &Store, session: &AgentSession) -> bool {
                 return false;
             };
             task.status() == TaskStatus::InProgress
+                && !task.waits_for_approval()
                 && store
                     .current_column_agent(&task)
                     .await
@@ -196,6 +206,7 @@ pub(crate) async fn work_is_active_checked(store: &Store, session: &AgentSession
                 return Ok(false);
             };
             task.status() == TaskStatus::InProgress
+                && !task.waits_for_approval()
                 && store
                     .current_column_agent(&task)
                     .await?

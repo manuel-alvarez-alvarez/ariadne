@@ -330,7 +330,7 @@ pub async fn record_task_transition(store: &Store, task: &Task, transition: &Tas
     let steps = store.task_steps(task).await.unwrap_or_default();
     let committed = steps
         .iter()
-        .find(|s| s.gate.as_deref() == Some(ariadne_core::workflow::StepGate::Committed.as_str()))
+        .find(|s| s.has_gate(ariadne_core::workflow::StepGate::Committed))
         .map(|s| ariadne_store::agent_column(&steps, &s.id));
     // A task that never reached a column names no model, whatever the
     // workflow's committed-gate column is staffed with.

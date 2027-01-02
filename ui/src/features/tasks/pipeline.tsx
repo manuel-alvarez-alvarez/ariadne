@@ -21,6 +21,7 @@ import { type CSSProperties, Fragment } from "react"
 import type { Host, TaskRowDto } from "@/api"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { cn } from "@/lib/format"
+import { APPROVAL_META, needsApproval, waitsForYou } from "./approval"
 import { AgentLines, type LookedAtTask } from "./step-track"
 import { describedSteps, soloAgent, type TrackStep } from "./steps"
 import { type StepState, stepState } from "./workflow-steps"
@@ -112,6 +113,17 @@ function markPlace(index: number, perLine: number) {
   }
 }
 
+/** The sign of the `approved` gate: a small dot on the corner of the step's mark. */
+function GateSign() {
+  return (
+    <span
+      data-gate-sign
+      aria-hidden
+      className="absolute -top-px -right-px size-2/5 rounded-full bg-foreground ring-1 ring-background"
+    />
+  )
+}
+
 /** The one agent of a task with no workflow works no column: its step is empty. */
 const NO_STEP: TrackStep = { id: "", title: "" }
 
@@ -147,7 +159,8 @@ export function Pipeline({
   const steps = describedSteps(columns, looked.task)
   const current = steps.findIndex((step) => step.id === task.step)
   const operation = task.operation ? OPERATION_NAMES[task.operation] : undefined
-  const name = operation ?? steps[current]?.title
+  const waiting = waitsForYou(task)
+  const name = operation ?? (waiting ? APPROVAL_META.label.toLowerCase() : steps[current]?.title)
   const { perLine } = marksLayout(steps.length)
   return (
     <>
@@ -190,16 +203,19 @@ export function Pipeline({
                       <span
                         className={cn(
                           "flex aspect-square min-h-0 w-full items-center justify-center rounded-full",
-                          MARK[state],
+                          "relative",
+                          state === "current" && waiting ? "bg-status-warn" : MARK[state],
                         )}
                       />
                     }
                   >
                     {state === "done" ? <CheckIcon className="size-2/3" strokeWidth={4} /> : null}
+                    {needsApproval(step) ? <GateSign /> : null}
                   </TooltipTrigger>
                   <TooltipContent className="max-w-64 flex-col items-start gap-0.5">
                     <span className="font-medium">{step.title}</span>
                     {step.description ? <span>{step.description}</span> : null}
+                    {needsApproval(step) ? <span>Needs your approval</span> : null}
                     <AgentLines looked={looked} host={host} step={step} steps={steps} />
                   </TooltipContent>
                 </Tooltip>

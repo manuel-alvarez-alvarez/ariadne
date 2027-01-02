@@ -2771,3 +2771,48 @@ async fn a_planning_turn_that_left_a_problem_in_the_plan_asks_for_no_review() {
     assert_eq!(list.items.len(), 1, "{:?}", list.items);
     assert!(list.items[0].summary.contains("asked in text"));
 }
+
+/// A task that waits for its approval is one item, and each answer ends it
+/// (needs-attention, "Item for a task that waits for its approval").
+#[tokio::test]
+async fn a_waiting_task_has_one_item_until_its_answer() {
+    use crate::approvals::{approve, send_back, waiting};
+    use ariadne_api::attention::AttentionProducer;
+
+    let h = harness().scheduler().await;
+    let (task, _) = waiting(&h).await;
+    h.flush_scheduler().await;
+    let list: AttentionListDto = h.get("/v1/attention").await;
+    assert_eq!(list.items.len(), 1, "{:#?}", list.items);
+    let item = &list.items[0];
+    assert_eq!(item.producer, AttentionProducer::Approval);
+    assert_eq!(item.reason, AttentionCause::Unknown);
+    assert_eq!(item.summary, "The specification holds.");
+    assert!(
+        item.required_action.contains("Review the specification"),
+        "{}",
+        item.required_action
+    );
+    assert_eq!(item.affected.len(), 1);
+    assert_eq!(item.affected[0].id, task.id);
+    assert_eq!(
+        item.target,
+        AttentionTarget::Task {
+            task_id: task.id.clone()
+        }
+    );
+
+    send_back(&h, &task, "Name the limit.").await;
+    let list: AttentionListDto = h.get("/v1/attention").await;
+    assert!(list.items.is_empty(), "{:#?}", list.items);
+
+    let specify = crate::workflow_steps::session_at(&h, &task, "specify").await;
+    h.complete_step(&task, &specify, "Named.").await;
+    let review = crate::workflow_steps::session_at(&h, &task, "review-spec").await;
+    h.complete_step(&task, &review, "It holds.").await;
+    let list: AttentionListDto = h.get("/v1/attention").await;
+    assert_eq!(list.items[0].summary, "It holds.");
+    approve(&h, &task, serde_json::json!({})).await;
+    let list: AttentionListDto = h.get("/v1/attention").await;
+    assert!(list.items.is_empty(), "{:#?}", list.items);
+}

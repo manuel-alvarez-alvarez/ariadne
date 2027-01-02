@@ -4704,3 +4704,39 @@ async fn a_tasks_stall_recurring_after_it_cleared_is_told_again() {
     )
     .await;
 }
+
+/// A task that waits for the user is no stall, however long the wait is: no
+/// agent of it is nudged, raised or started again
+/// (scheduler-attention-and-watchdogs, "Quiet wait for an approval").
+#[tokio::test]
+async fn an_approval_wait_is_no_stall() {
+    let h = harness().scheduler().await;
+    let (task, review) = crate::approvals::waiting(&h).await;
+    eventually(TIMEOUT, "the agent of the step to end", async || {
+        !h.launcher.acp.is_running(&review.id)
+            && h.store.get_session(&review.id).await.unwrap().status() == SessionStatus::Exited
+    })
+    .await;
+    let told = h.prompts_to(&review).len();
+    let sessions = h.store.list_sessions(Default::default()).await.unwrap();
+    for session in &sessions {
+        h.backdate(&["last_activity_at", "launched_at"], session, 24 * 60 * 60)
+            .await;
+    }
+    for _ in 0..2 {
+        h.notify(&task.id);
+        h.flush_scheduler().await;
+    }
+    assert!(!h.launcher.acp.is_running(&review.id));
+    assert_eq!(h.prompts_to(&review).len(), told);
+    let after = h.store.list_sessions(Default::default()).await.unwrap();
+    assert_eq!(
+        after.len(),
+        sessions.len(),
+        "nothing starts during the wait"
+    );
+    assert!(after.iter().all(|s| s.attention_reason().is_none()));
+    let read = h.store.get_task(&task.id).await.unwrap();
+    assert_eq!(read.stalled, 0);
+    assert!(read.waits_for_approval());
+}

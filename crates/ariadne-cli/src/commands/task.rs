@@ -9,13 +9,14 @@ use serde_json::json;
 use ariadne_api::goals::GoalDto;
 use ariadne_api::stream::EventStreamQuery;
 use ariadne_api::tasks::{
-    AgentAssignment, CreateStandaloneTaskRequest, CreateTaskRequest, LOCAL_HOST, MoveTaskRequest,
-    TaskDto, TaskListQuery, TaskRowDto, TaskTransitionDto,
+    AgentAssignment, ApproveStepRequest, CreateStandaloneTaskRequest, CreateTaskRequest,
+    LOCAL_HOST, MoveTaskRequest, SendBackRequest, TaskDto, TaskListQuery, TaskRowDto,
+    TaskTransitionDto,
 };
 use ariadne_api::usage::TokenUsageDto;
 use ariadne_api::workflows::WorkflowStepDto;
 use ariadne_client::{Client, ClientError, SseEvent};
-use ariadne_core::TaskStatus;
+use ariadne_core::{TaskStatus, TaskWait};
 use http::StatusCode;
 
 use super::follow;
@@ -25,9 +26,9 @@ use crate::cli::values::Spelling;
 use crate::error::Failure;
 use crate::output::listing::Listing;
 use crate::output::{
-    Column, Format, Kv, UNCAPPED, age, col, dash, empty_state, local_time, moment, ok_id_line,
-    pager, print, print_json, print_kv, print_list, spend_cell, status_line, usage_block, view,
-    yes_no,
+    Column, Format, Kv, UNCAPPED, View, age, col, dash, empty_state, local_time, moment,
+    ok_id_line, pager, print, print_json, print_kv, print_list, spend_cell, status_line, style,
+    usage_block, view, yes_no,
 };
 use ariadne_console::Since;
 
@@ -256,6 +257,31 @@ pub(crate) enum TaskCommand {
         /// Task id
         #[arg(add = clap_complete::engine::ArgValueCandidates::new(crate::complete::retryable_task_ids))]
         id: String,
+    },
+    /// Approve the step that a task waits on
+    ///
+    /// The task moves to its next step, or finishes from its last one. Prints
+    /// the task id and the new step.
+    Approve {
+        /// Task id
+        #[arg(add = clap_complete::engine::ArgValueCandidates::new(crate::complete::approvable_task_ids))]
+        id: String,
+        /// What the agent of the next step reads after the report
+        #[arg(long, value_name = "TEXT")]
+        note: Option<String>,
+    },
+    /// Send back the step that a task waits on, with a note for its agent
+    ///
+    /// The task moves to the nearest step above, as a failure of the step
+    /// does. The first step runs again itself. Prints the task id and the new
+    /// step.
+    SendBack {
+        /// Task id
+        #[arg(add = clap_complete::engine::ArgValueCandidates::new(crate::complete::approvable_task_ids))]
+        id: String,
+        /// What the agent that gets the work must change
+        #[arg(long, value_name = "TEXT", value_parser = nonblank)]
+        note: String,
     },
     /// Delete a task that ended, with every session that ran it
     ///
@@ -494,6 +520,24 @@ pub(crate) async fn run(
             let id = resolve::id(client, Kind::Task, &id).await?;
             let t: TaskDto = client.post_empty(&format!("/v1/tasks/{id}/retry")).await?;
             print_status(&t, format)?;
+        }
+        TaskCommand::Approve { id, note } => {
+            let id = resolve::id(client, Kind::Task, &id).await?;
+            let body = ApproveStepRequest { note };
+            let t: TaskDto = client
+                .post_json(&format!("/v1/tasks/{id}/approve"), &body)
+                .await?;
+            print(format, &t, || outln!("{}", moved_line(&t, view())))?;
+        }
+        TaskCommand::SendBack { id, note } => {
+            let id = resolve::id(client, Kind::Task, &id).await?;
+            let t: TaskDto = client
+                .post_json(
+                    &format!("/v1/tasks/{id}/send-back"),
+                    &SendBackRequest { note },
+                )
+                .await?;
+            print(format, &t, || outln!("{}", moved_line(&t, view())))?;
         }
         TaskCommand::Rm { id, yes } => {
             let id = resolve::id(client, Kind::Task, &id).await?;
@@ -866,12 +910,21 @@ fn host_cell(host: &str, pending: bool, unreachable: bool) -> String {
     }
 }
 
+/// The status of a task as a list says it: what the task waits for, where it
+/// waits for the user on its step.
+fn status_cell(status: TaskStatus, wait: Option<TaskWait>) -> &'static str {
+    match wait {
+        Some(TaskWait::Approval) => style::NEEDS_APPROVAL,
+        None => status.as_str(),
+    }
+}
+
 /// One row of `task ls`, in [`LS`]'s order.
 fn ls_row(t: &TaskRowDto, now: chrono::DateTime<chrono::Utc>) -> Vec<String> {
     vec![
         t.id.clone(),
         t.title.clone(),
-        t.status.as_str().into(),
+        status_cell(t.status, t.wait).into(),
         dash(t.step.as_deref()),
         age(&t.created_at, now),
         yes_no(t.stalled, "-"),
@@ -979,6 +1032,15 @@ fn inspect_pairs(t: &TaskDto, g: Option<&GoalDto>) -> Vec<(&'static str, Kv)> {
     {
         pairs.insert(at + 1, ("base", t.base_branch.clone().into()));
     }
+    // The report of the agent is then the `reason` of the task.
+    if let Some(wait) = t.wait
+        && let Some(at) = pairs.iter().position(|(key, _)| *key == "step")
+    {
+        pairs.insert(at + 1, ("waits for", wait.as_str().into()));
+        if let Some(reason) = pairs.iter_mut().find(|(key, _)| *key == "reason") {
+            reason.0 = "report";
+        }
+    }
     if t.host != LOCAL_HOST || t.host_pending {
         pairs.insert(
             3,
@@ -1076,6 +1138,24 @@ fn print_status(t: &TaskDto, format: Format) -> Result<()> {
     })
 }
 
+/// Where an answer of the user took a task: its new step, or the status that
+/// it ended with.
+fn moved_line(t: &TaskDto, view: &View) -> String {
+    let to = match &t.step {
+        Some(step) => format!("on {step}"),
+        None => t.status.as_str().to_string(),
+    };
+    status_line(view.color, view.quiet, "task", &t.id, &to)
+}
+
+/// A note with something in it: a blank one is a usage error.
+fn nonblank(note: &str) -> Result<String, String> {
+    match note.trim().is_empty() {
+        true => Err("the note is blank".into()),
+        false => Ok(note.to_string()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1085,7 +1165,7 @@ mod tests {
     use ariadne_core::Landing;
 
     use crate::commands::fixtures;
-    use crate::output::{View, kv_block, render_table, style};
+    use crate::output::{kv_block, render_table};
 
     /// Three hours after every fixture was created, so an `AGE` cell is a
     /// figure a test can name.
@@ -1477,6 +1557,56 @@ mod tests {
         );
         assert!(
             block.contains("Review · code-review · stub:test-model · 01SESSION"),
+            "{block}"
+        );
+    }
+
+    /// Each answer of the user prints the id and where the task went.
+    #[test]
+    fn approve_and_send_back_print_the_new_step() {
+        let on = |step: &str| TaskDto {
+            step: Some(step.into()),
+            ..dto()
+        };
+        assert_eq!(
+            moved_line(&on("plan"), &View::plain()),
+            "task 01TASK is now on plan"
+        );
+        assert_eq!(
+            moved_line(&on("specify"), &View::plain()),
+            "task 01TASK is now on specify"
+        );
+        let done = TaskDto {
+            status: TaskStatus::Finished,
+            step: None,
+            ..dto()
+        };
+        assert_eq!(
+            moved_line(&done, &View::plain()),
+            "task 01TASK is now finished"
+        );
+        assert!(nonblank(" \n").is_err());
+    }
+
+    /// A wait for the user is in the status cell, and the block says what the
+    /// task waits for and what its agent reported.
+    #[test]
+    fn a_task_that_waits_for_its_approval_says_so() {
+        let t = TaskDto {
+            status: TaskStatus::InProgress,
+            step: Some("review-spec".into()),
+            wait: Some(TaskWait::Approval),
+            reason: Some("The specification holds.".into()),
+            ..dto()
+        };
+        assert_eq!(
+            ls_row(&listed(&t), now())[2],
+            "in progress · needs approval"
+        );
+        let block = kv_block(&inspect_pairs(&t, None), &View::plain());
+        assert!(block.contains("waits for     approval"), "{block}");
+        assert!(
+            block.contains("report        The specification holds."),
             "{block}"
         );
     }

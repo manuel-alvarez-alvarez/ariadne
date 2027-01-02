@@ -59,6 +59,7 @@ import {
 import { Skeleton } from "@/components/ui/skeleton"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { type SessionAttention, SessionAttentionBadge } from "@/features/sessions/session-display"
+import { waitsForYou } from "@/features/tasks/approval"
 import {
   BOARD_COLUMNS,
   BOARD_CONTAINER,
@@ -933,7 +934,7 @@ function BoardSkeleton() {
 
 /**
  * Where a group sorts. A goal asks for a person when its orchestrator is
- * blocked, one of its agents is, or one of its tasks failed — the
+ * blocked, one of its agents is, or one of its tasks waits for its approval or failed — the
  * same rule the attention strip lists a task by, so a row and the strip above
  * it never disagree about what is stuck. A task with no goal takes the same
  * rule by its own state.
@@ -942,7 +943,7 @@ function groupOrder(group: BoardGroup, attention: ReadonlyMap<Host, BoardAttenti
   const of = (host: Host) => attention.get(host) ?? NO_BOARD_ATTENTION
   // A review or babysit may be listed by another host than its group's.
   const flagged = ({ host, task }: BoardRow) =>
-    of(host).byTask.has(task.id) || taskAttentionReason(task) !== null
+    of(host).byTask.has(task.id) || waitsForYou(task) || taskAttentionReason(task) !== null
   if (group.kind === "task") {
     const { task } = group.row
     return {
