@@ -28786,3 +28786,16 @@ goals and tasks that show a base.
 - **GIVEN** an open panel of a task with no named base, in a repository on `main`
 - **WHEN** the base branch of the repository changes to `trunk`
 - **THEN** `Base` shows `trunk`, with no action of the user
+
+### Requirement: Row of a command that the agent still writes
+While the agent still writes the command of a running call (`trajectory`,
+"Command that the agent still writes"), its step row SHALL read
+`Writing the command…` with the state icon of a pending step.
+
+#### Scenario: A command that arrives
+- **GIVEN** a running call with the title `Terminal`, whose command the agent
+  still writes
+- **WHEN** its row shows
+- **THEN** the row has the icon `pending` and the text `Writing the command…`
+- **WHEN** the command `npm test` arrives
+- **THEN** the row has the icon `running` and the text `npm test`

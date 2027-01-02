@@ -2254,6 +2254,8 @@ impl Fold {
             && let StepDto::ToolCall(call) = step
         {
             call.permission = Some(input.id.to_string());
+            // The agent asks about a whole call.
+            call.writing_command = false;
             // A call the daemon answers for itself runs on.
             if !input.facts.automatic {
                 call.status = ToolCallStatus::Pending;
@@ -4203,6 +4205,83 @@ mod tests {
                 panic!("missing command")
             };
             assert_eq!(call.preview.as_deref(), expected);
+        }
+    }
+
+    /// Trajectory, "Command that the agent still writes" and "End of the
+    /// writing of a command".
+    #[test]
+    fn a_command_reads_as_being_written_until_it_arrives() {
+        let opened = |kind: &str, status: &str, input: Value| {
+            json!({"tool_name": "Terminal", "tool_input": input.clone(),
+                   "acp": {"toolCallId": "c", "title": "Terminal", "kind": kind,
+                           "status": status, "rawInput": input}})
+        };
+        let writing = |opener: Value, next: Option<(&str, Value)>| {
+            let mut s = Session::new();
+            let turn = s.prompt("Go");
+            s.event("pre_tool_use", opener);
+            if let Some((kind, payload)) = next {
+                s.event(kind, payload);
+            }
+            match &s.fold.held_steps(&turn, MAIN_LANE)[0] {
+                StepDto::ToolCall(call) => call.writing_command,
+                _ => panic!("missing call"),
+            }
+        };
+        let empty = || opened("execute", "pending", json!({}));
+        assert!(writing(empty(), None));
+        let update = |acp: Value| Some(("tool_call_update", json!({"acp": acp})));
+        // Another field of the input comes before the command.
+        assert!(writing(
+            empty(),
+            update(json!({"toolCallId": "c", "rawInput": {"description": "List"}})),
+        ));
+        for next in [
+            update(json!({"toolCallId": "c", "rawInput": {"command": "ls"}})),
+            update(json!({"toolCallId": "c", "status": "in_progress"})),
+            Some((
+                "post_tool_use",
+                json!({"acp": {"toolCallId": "c", "status": "failed"}}),
+            )),
+            Some((
+                "permission_request",
+                json!({"acp": {"toolCallId": "c"}, "options": []}),
+            )),
+        ] {
+            assert!(!writing(empty(), next.clone()), "{next:?}");
+        }
+        assert!(!writing(
+            opened("execute", "pending", json!({"command": "ls"})),
+            None
+        ));
+        assert!(!writing(opened("execute", "in_progress", json!({})), None));
+        assert!(!writing(opened("other", "pending", json!({})), None));
+        assert!(!writing(opened("execute", "pending", Value::Null), None));
+    }
+
+    /// A read of the facts alone gives the same fact as the whole payload.
+    #[test]
+    fn the_facts_of_a_call_say_that_its_command_is_being_written() {
+        use crate::trajectory::steps;
+        for (input, expected) in [(json!({}), true), (json!({"command": "ls"}), false)] {
+            let payload = json!({"tool_name": "Terminal", "tool_input": input,
+                "acp": {"toolCallId": "c", "kind": "execute", "status": "pending"}});
+            let event = AgentEventDto {
+                id: "1".into(),
+                session_id: Some("s".into()),
+                task_id: None,
+                kind: "pre_tool_use".into(),
+                payload: payload.clone(),
+                summary: String::new(),
+                created_at: "2027-01-01T00:00:00Z".into(),
+            };
+            let mut call = steps::new_call(&event, "t", MAIN_LANE, "c");
+            let facts = ariadne_core::event_facts::facts_of("pre_tool_use", &payload);
+            steps::merge_call_facts(&mut call, &facts, &event.created_at);
+            assert_eq!(call.writing_command, expected);
+            steps::merge_call(&mut call, &event);
+            assert_eq!(call.writing_command, expected);
         }
     }
 

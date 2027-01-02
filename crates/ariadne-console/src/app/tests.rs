@@ -639,6 +639,34 @@ async fn an_open_running_turn_reads_all_steps_after_it_finishes() {
     assert_eq!(count(&screen, "Latest subject"), 1);
 }
 
+#[test]
+fn a_call_whose_command_is_being_written_says_so_until_it_runs() {
+    let row = |writing: bool| {
+        let mut call = call("c1", "t1", "Terminal", "running");
+        call["subject"] = Value::Null;
+        call["writing_command"] = json!(writing);
+        let mut app = app_with(vec![running("t1", "Fix it", vec![call])]);
+        app.event(ctrl('o'));
+        draw(&app, 80, 24)
+            .into_iter()
+            .find(|row| row.contains(" $ "))
+            .expect("the row of the call")
+    };
+    let writing = row(true);
+    assert!(
+        writing.contains(&format!(
+            "{} $ Writing the command…",
+            crate::theme::CALL_PENDING
+        )),
+        "{writing}"
+    );
+    let runs = row(false);
+    assert!(
+        runs.contains(&format!("{} $ Terminal", crate::theme::CALL_RUNNING)),
+        "{runs}"
+    );
+}
+
 #[tokio::test]
 async fn an_open_turn_shows_a_row_per_step_with_its_status_kind_subject_and_duration() {
     let mut app = App::new("s1");

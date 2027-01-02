@@ -13,7 +13,7 @@ use serde_json::Value;
 use ariadne_api::trajectory::{
     CompactionStatus, ContentBlockDto, LoginMethodKind, MAIN_LANE, NoteSeverity,
     PermissionOptionDto, PermissionState, PermissionStepDto, QuestionState, QuestionStepDto,
-    SendNow, StepDto, SubagentStepDto, ToolCallStatus, TurnDto, TurnState,
+    SendNow, StepDto, SubagentStepDto, ToolCallStatus, ToolCallStepDto, TurnDto, TurnState,
 };
 
 use crate::fields;
@@ -33,6 +33,8 @@ pub(super) use crate::theme::WAITS;
 /// The marks of an item that is closed and of one that is open.
 pub(super) use crate::theme::{FOLDED, UNFOLDED};
 const NOTE: &str = "∙";
+/// The row of a call whose command the agent still writes.
+const WRITING_COMMAND: &str = "Writing the command…";
 /// How far a step row is indented under its turn, and its body under it.
 /// Each level of a subagent adds [`DEPTH_INDENT`].
 const STEP_INDENT: &str = "    ";
@@ -1633,6 +1635,7 @@ fn step_mark(step: &StepDto) -> (&'static str, Style) {
     let cancelled = (CANCELLED, DIM);
     let running = (theme::CALL_RUNNING, ACTIVE);
     match step {
+        StepDto::ToolCall(call) if writes_command(call) => (theme::CALL_PENDING, DIM),
         StepDto::ToolCall(call) => match call.status {
             ToolCallStatus::Pending => (theme::CALL_PENDING, DIM),
             ToolCallStatus::Running => running,
@@ -1709,11 +1712,17 @@ fn call_subject(step: &StepDto) -> String {
     .to_string()
 }
 
+/// Whether the row of a call says that the agent still writes its command.
+fn writes_command(call: &ToolCallStepDto) -> bool {
+    call.writing_command && call.status == ToolCallStatus::Running
+}
+
 /// What a step is about, whole.
 fn bare_subject(step: &StepDto) -> String {
     let said = match step {
         StepDto::Message(message) => text(&message.content),
         StepDto::Thought(thought) => text(&thought.content),
+        StepDto::ToolCall(call) if writes_command(call) => WRITING_COMMAND.to_string(),
         StepDto::ToolCall(call) => {
             let title = call.title.lines().next().unwrap_or_default().trim();
             match call.subject.as_deref().map(str::trim) {

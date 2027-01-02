@@ -18,7 +18,7 @@ import { isNotice } from "./notices"
 import { runSteps } from "./run-order"
 import { segmentsOf } from "./run-summary"
 import { groupSteps } from "./step-groups"
-import { childSteps, foldSteps, type StepPage } from "./store"
+import { childSteps, foldSteps, joinPage, type StepPage } from "./store"
 import { TranscriptBox } from "./transcript-box"
 import { TranscriptScroll } from "./transcript-scroll"
 import { type PageLoad, TurnView } from "./turn-view"
@@ -126,22 +126,20 @@ function LaneTranscript({
   const [folds, setFolds] = useState<Record<string, boolean>>({})
   const earlier = useCallback(
     async (turnId: string, before?: string) => {
+      const cursor = before ?? pages[turnId]?.steps[0]?.id
       setLoads((current) => ({ ...current, [turnId]: { state: "loading" } }))
       try {
         const page = await unwrap(
           api(host).GET("/v1/sessions/{id}/trajectory/turns/{turn_id}/steps", {
             params: {
               path: { id: sessionId, turn_id: turnId },
-              query: { subagent: lane, before: pages[turnId]?.steps[0]?.id ?? before },
+              query: { subagent: lane, before: cursor },
             },
           }),
         )
         setPages((current) => ({
           ...current,
-          [turnId]: {
-            steps: [...page.steps, ...(current[turnId]?.steps ?? [])],
-            earlier: page.earlier_steps,
-          },
+          [turnId]: joinPage(current[turnId], page, cursor),
         }))
         setLoads((current) => ({ ...current, [turnId]: { state: "idle" } }))
       } catch (error) {
@@ -150,7 +148,7 @@ function LaneTranscript({
           [turnId]: {
             state: "error",
             message: describeError(error),
-            retry: () => void earlier(turnId),
+            retry: () => void earlier(turnId, cursor),
           },
         }))
       }

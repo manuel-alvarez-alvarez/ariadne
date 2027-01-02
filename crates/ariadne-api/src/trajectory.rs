@@ -504,6 +504,10 @@ pub struct ToolCallStepDto {
     /// `think`, `fetch`, `switch_mode` or `other`.
     pub kind: Option<String>,
     pub status: ToolCallStatus,
+    /// The agent still writes the command of this call (trajectory, "Command
+    /// that the agent still writes").
+    #[serde(default)]
+    pub writing_command: bool,
     /// What the call is about: the command, the path, the pattern or the URL.
     pub subject: Option<String>,
     pub locations: Vec<LocationDto>,
