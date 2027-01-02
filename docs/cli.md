@@ -671,7 +671,8 @@ that says what the run did, such as `Read 2 files · edited 1 file · ran 2
 commands`. Click a handle to open the run. Running calls, failed calls and
 calls that wait for a permission stay under a closed handle. A step opens
 under its row to show its input, output and code changes, and `Raw` shows the
-raw data. A warning note and a compaction always show in their turn.
+raw data. A warning note and a compaction always show where they came in the
+turn: under the handle of a closed run, and between its steps once it is open.
 
 A permission request shows its options under the row of its call, in the
 transcript. ↑, ↓ or a number key picks an option from an empty input box, and

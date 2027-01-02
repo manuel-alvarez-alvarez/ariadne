@@ -13,8 +13,11 @@
  * - the running calls, the failed calls and the calls that wait on a
  *   permission under the handle of their run, outside its fold, and the
  *   picker of a pending permission under the row of its call;
- * - the errors, the warnings and the compactions of the turn, whatever the
- *   fold, and a finished plan that the turn last changed.
+ * - the warnings and the compactions, whatever the fold, where they came in
+ *   the turn: under the handle of their closed run, or between its steps once
+ *   it is open;
+ * - the errors of the turn, whatever the fold, and a finished plan that the
+ *   turn last changed.
  *
  * A turn that the daemon sent with no segments splits its steps at each
  * message and question (`run-summary.ts`), so it still shows.
@@ -43,6 +46,7 @@ import {
   answeredPermissions,
   hasSummary,
   isNotice,
+  type Notice,
   NoticeLine,
   permissionOf,
 } from "./notices"
@@ -57,7 +61,7 @@ import {
   useRowFold,
   useViewKey,
 } from "./row-folds"
-import { mergeInOrder, placeShown, runSteps } from "./run-order"
+import { inTime, mergeInOrder, placeShown, runOfNotice, runSteps } from "./run-order"
 import { runDiff, runLabel, segmentsOf } from "./run-summary"
 import { StepDetail, SummaryLine } from "./step-detail"
 import { groupSteps, type ToolStep } from "./step-groups"
@@ -211,6 +215,12 @@ export const TurnView = memo(function TurnView({
         if (step.type === "tool_call" && byCall.has(step.tool_call_id)) drawn.add(step.tool_call_id)
   const apart = pending.filter((step) => !drawn.has(step.tool_call_id))
 
+  // Each notice draws with the run it came in; a turn with no run draws them last.
+  const notices = inTime(turn.notices.filter(isNotice)).map((step) => ({
+    step,
+    run: runOfNotice(step, segments, steps),
+  }))
+
   // A run of a turn with no segments opens with the turn: the reader asked to read its steps.
   const runOpen = (id: string) => folds[id] ?? (derived && open)
 
@@ -325,6 +335,7 @@ export const TurnView = memo(function TurnView({
               open={runOpen(segment.id)}
               onToggle={() => onToggle(segment.id, runOpen(segment.id))}
               pending={byCall}
+              notices={notices.flatMap((one) => (one.run === segment.id ? [one.step] : []))}
             />
           )
         const step = byId.get(segment.id)
@@ -351,15 +362,9 @@ export const TurnView = memo(function TurnView({
             <StepDetail host={host} sessionId={sessionId} step={step} now={now} />
           </div>
         ))}
-      {turn.notices.filter(isNotice).map((step) => (
-        <div key={step.id} data-item={`notice:${step.id}`}>
-          {step.type === "compaction" && hasSummary(step) ? (
-            <SummaryLine host={host} step={step} />
-          ) : (
-            <NoticeLine step={step} />
-          )}
-        </div>
-      ))}
+      {notices.map(({ step, run }) =>
+        run === undefined ? <NoticeRow key={step.id} host={host} step={step} /> : null,
+      )}
       {turn.attention_more > 0 ? (
         <Button size="xs" variant="ghost" aria-expanded={read} onClick={readAll}>
           {turn.attention_more} more need attention
@@ -417,6 +422,19 @@ function BriefRow({
         </div>
       ) : null}
     </section>
+  )
+}
+
+/** A warning or a compaction, as a line of its turn. */
+function NoticeRow({ host, step }: { host: Host; step: Notice }) {
+  return (
+    <div data-item={`notice:${step.id}`}>
+      {step.type === "compaction" && hasSummary(step) ? (
+        <SummaryLine host={host} step={step} />
+      ) : (
+        <NoticeLine step={step} />
+      )}
+    </div>
   )
 }
 
@@ -505,6 +523,7 @@ function RunView({
   open,
   onToggle,
   pending,
+  notices,
 }: {
   host: Host
   sessionId: string
@@ -518,6 +537,8 @@ function RunView({
   onToggle: () => void
   /** The pending permissions of the turn, by the tool call each asks about. */
   pending: ReadonlyMap<string, PermissionStep>
+  /** The notices of the turn that came in this run, oldest first. */
+  notices: readonly Notice[]
 }) {
   // A pane mounted again draws the steps the run read before at once, so the
   // reader's place holds the same rows, and reads them again behind them.
@@ -600,11 +621,12 @@ function RunView({
   const calls = new Set(
     merged.flatMap((step) => (step.type === "tool_call" ? [step.tool_call_id] : [])),
   )
+  // The turn's own copy of a notice is the newest one.
+  const own = new Map(turn.notices.filter(isNotice).map((step) => [step.id, step]))
   const rows = merged.filter(
     (step) =>
       step.type !== "message" &&
       step.type !== "question" &&
-      !isNotice(step) &&
       step.type !== "error" &&
       !(step.type === "permission" && (step.state === "pending" || calls.has(step.tool_call_id))),
   )
@@ -630,6 +652,15 @@ function RunView({
       updateViewState(viewKey, { rowFolds: { ...kept, [heldKey]: holding } })
   }, [viewKey, heldKey, holding])
   const folded = rows.filter((step) => !live.includes(step))
+  // An open run has each notice between the steps it came between. A closed
+  // one, or one whose steps are not read, has them under its handle.
+  const inPlace = open && (loaded || complete)
+  const blocks = inPlace ? splitAtNotices(folded) : []
+  const inRows = new Set(inPlace ? folded.filter(isNotice).map((step) => step.id) : [])
+  const below = inTime([
+    ...notices,
+    ...merged.filter(isNotice).filter((step) => !own.has(step.id)),
+  ]).filter((step) => !inRows.has(step.id))
   // The console holds every step of the run: the handle says what it did.
   const all = merged.length > 0 && merged.length >= run.steps ? merged : undefined
   const label = runLabel(run, all)
@@ -685,41 +716,38 @@ function RunView({
           </span>
         </CollapsibleTrigger>
         <CollapsibleContent className="space-y-2 pt-2 empty:pt-0">
-          {loaded || complete ? (
-            <StepRows
-              label="Steps of the run"
-              host={host}
-              sessionId={sessionId}
-              steps={folded}
-              now={now}
-              answered={answered}
-              pending={pending}
-            />
-          ) : null}
+          {blocks.map((block) =>
+            Array.isArray(block) ? (
+              <StepRows
+                key={block[0]?.id}
+                label="Steps of the run"
+                host={host}
+                sessionId={sessionId}
+                steps={block}
+                now={now}
+                answered={answered}
+                pending={pending}
+              />
+            ) : (
+              <NoticeRow key={block.id} host={host} step={own.get(block.id) ?? block} />
+            ),
+          )}
           <LoadLine load={load} />
         </CollapsibleContent>
       </Collapsible>
       {!open && load.state === "error" ? <LoadLine load={load} /> : null}
       {merged
         .filter(
-          (step) =>
-            (isNotice(step) || step.type === "error") &&
-            !turn.notices.some((one) => one.id === step.id) &&
-            !turn.attention.some((one) => one.id === step.id),
+          (step) => step.type === "error" && !turn.attention.some((one) => one.id === step.id),
         )
         .map((step) => (
           <div key={step.id} data-item={`notice:${step.id}`}>
-            {isNotice(step) ? (
-              step.type === "compaction" && hasSummary(step) ? (
-                <SummaryLine host={host} step={step} />
-              ) : (
-                <NoticeLine step={step} />
-              )
-            ) : (
-              <StepDetail host={host} sessionId={sessionId} step={step} now={now} />
-            )}
+            <StepDetail host={host} sessionId={sessionId} step={step} now={now} />
           </div>
         ))}
+      {below.map((step) => (
+        <NoticeRow key={step.id} host={host} step={step} />
+      ))}
       <StepRows
         label="Held steps of the run"
         host={host}
@@ -731,6 +759,23 @@ function RunView({
       />
     </div>
   )
+}
+
+/** The rows of an open run: each notice alone, and the steps between two notices. */
+function splitAtNotices(steps: readonly StepDto[]): (Notice | StepDto[])[] {
+  const blocks: (Notice | StepDto[])[] = []
+  let between: StepDto[] | undefined
+  for (const step of steps) {
+    if (isNotice(step)) {
+      blocks.push(step)
+      between = undefined
+    } else if (between) between.push(step)
+    else {
+      between = [step]
+      blocks.push(between)
+    }
+  }
+  return blocks
 }
 
 /**

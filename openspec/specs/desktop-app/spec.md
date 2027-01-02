@@ -17209,10 +17209,10 @@ plan:<plan>
 
 #### Scenario: The keys of one turn
 - **GIVEN** a turn with a seat brief, a prompt, a run, a message, an open
-  question and a warning
+  question and a warning that came in the run
 - **WHEN** the console draws the turn
 - **THEN** the `data-item` keys start with `brief:`, `prompt:`, `run:`,
-  `message:`, `question:` and `notice:`, in this order
+  `notice:`, `message:` and `question:`, in this order
 - **AND** no two items have one key
 
 ### Requirement: Stable keys of the transcript items
