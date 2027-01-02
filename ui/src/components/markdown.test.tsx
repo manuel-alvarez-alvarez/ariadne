@@ -41,3 +41,18 @@ it("offers the trust tooltip on keyboard focus", async () => {
   await userEvent.setup({ delay: null }).tab()
   expect((await screen.findByText("Untrusted content")).textContent).toBe("Untrusted content")
 })
+
+it("keeps its marks, code blocks and links in the page when it draws again", () => {
+  const source =
+    "<<<untrusted>>>unsafe<<<end untrusted>>> [link](https://example.com)\n\n```\ncode\n```"
+  const view = render(<Markdown fullText={source}>{source}</Markdown>)
+  const drawn = () => [...view.container.querySelectorAll("mark, a, pre")]
+  const before = drawn()
+  expect(before.map((element) => element.tagName)).toEqual(["MARK", "A", "PRE"])
+
+  view.rerender(<Markdown fullText={source}>{source}</Markdown>)
+
+  const after = drawn()
+  expect(after).toHaveLength(before.length)
+  for (const [at, element] of before.entries()) expect(after[at]).toBe(element)
+})

@@ -8,8 +8,8 @@
  * real wheel and mouse input (`@/test/browser-console`).
  */
 
-import { screen, within } from "@testing-library/react"
-import { expect, it } from "vitest"
+import { act, screen, within } from "@testing-library/react"
+import { expect, it, onTestFinished, vi } from "vitest"
 import { userEvent } from "vitest/browser"
 
 import type { StepDto, TurnDto } from "@/api"
@@ -39,7 +39,7 @@ import {
   turnAtTop,
   turnWheel,
 } from "@/test/browser-console"
-import { aSnapshot, aToolStep, aTurn, text } from "@/test/trajectory"
+import { anId, aSnapshot, aToolStep, aTurn, text } from "@/test/trajectory"
 
 /** A turn with one run of `count` ended steps, whose steps the daemon reads by the turn. */
 function aTurnWithRun(replies: Replies, count: number, overrides: Partial<TurnDto> = {}) {
@@ -281,6 +281,70 @@ it("stops the follow on a pointer drag of more than 4 px that selects text, and 
   await streamStep(running)
   expectNear(transcript().scrollTop, top)
   await pointer([{ type: "move", x: 0, y: 0 }])
+})
+
+it("keeps the view and a selection of highlighted prose while the clock of the turn counts on", async () => {
+  // The test moves the clock of the turn by hand; frames and input stay real.
+  vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] })
+  onTestFinished(() => {
+    vi.useRealTimers()
+  })
+  stubDaemon()
+  const earlier = filler()
+  const startedAt = new Date(Date.now() - 60_000).toISOString()
+  const prose = Array.from({ length: 6 }, (_, at) => `Paragraph ${at + 1} of a post`)
+  const base = aTurn({
+    state: "running",
+    started_at: startedAt,
+    ended_at: null,
+    answer: [],
+    prompt: {
+      brief: null,
+      id: anId(),
+      content: text(`<<<untrusted>>>${prose.join("\n\n")}<<<end untrusted>>>`),
+      source: "console",
+    },
+  })
+  const tool = aToolStep(base.id, { status: "running", ended_at: null })
+  const turn = {
+    ...base,
+    steps: [tool],
+    segments: [
+      { ...aRun(tool), completed: 0, running: 1, started_at: startedAt, ended_at: null },
+    ] as TurnDto["segments"],
+  }
+  mountConsole(aSnapshot([...earlier, turn]), "running")
+  await frames()
+  expect(fromEnd()).toBeLessThan(1)
+
+  const at = within(article(turn)).getByText("Paragraph 6 of a post").getBoundingClientRect()
+  const x = at.left + 2
+  const y = at.top + at.height / 2
+  await pointer([
+    { type: "move", x, y },
+    { type: "down", x, y },
+    { type: "move", x: x + 60, y },
+  ])
+  const top = transcript().scrollTop
+  const selected = String(window.getSelection())
+  expect(selected.length).toBeGreaterThan(0)
+
+  // The mouse is still down while the clock of the run counts two seconds.
+  const clock = () => runHandle(turn).querySelector("[data-run-tail]")?.textContent
+  for (let second = 0; second < 2; second += 1) {
+    const before = clock()
+    act(() => {
+      vi.advanceTimersByTime(1000)
+    })
+    expect(clock()).not.toBe(before)
+    await frames()
+  }
+  expectNear(transcript().scrollTop, top)
+  expect(String(window.getSelection())).toBe(selected)
+  await pointer([
+    { type: "up", x: x + 60, y },
+    { type: "move", x: 0, y: 0 },
+  ])
 })
 
 it("shows a Find match in view once its run reads the row", async () => {
