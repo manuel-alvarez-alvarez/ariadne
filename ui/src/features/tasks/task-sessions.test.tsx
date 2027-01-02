@@ -4,7 +4,7 @@ import { screen } from "@testing-library/react"
 import { expect, it, vi } from "vitest"
 
 import { shortId } from "@/lib/format"
-import { aGoal, aSession, aSessionPage, aTask } from "@/test/fixtures"
+import { aGoal, aSession, aSessionPage, aStep, aTask } from "@/test/fixtures"
 import { daemonFetch, jsonResponse, renderScreen } from "@/test/harness"
 
 import { TaskSessions } from "./task-sessions"
@@ -12,13 +12,13 @@ import { TaskSessions } from "./task-sessions"
 it("names a session row by the title of its agent's workflow step", async () => {
   const goal = aGoal({
     steps: [
-      {
+      aStep({
         id: "build",
         title: "Build",
         description: "Build the change.",
         skills: ["coding"],
         ranks: [],
-      },
+      }),
     ],
   })
   const task = aTask({

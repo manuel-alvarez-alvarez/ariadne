@@ -9,7 +9,16 @@ import { fireEvent, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { beforeEach, expect, it } from "vitest"
 
-import { aGoal, aModel, anEffort, aRepository, aSkill, aTask, aWorkflow } from "@/test/fixtures"
+import {
+  aGoal,
+  aModel,
+  anEffort,
+  aRepository,
+  aSkill,
+  aStep,
+  aTask,
+  aWorkflow,
+} from "@/test/fixtures"
 import { errorResponse, jsonResponse } from "@/test/harness"
 import { BOX, LOCAL, type SeenRequest, stubHosts } from "@/test/hosts"
 import {
@@ -29,9 +38,9 @@ const REPO = aRepository({ path: "/work/ariadne", default_workflow: "build-test"
 const WORKFLOW = aWorkflow({
   name: "build-test",
   steps: [
-    { id: "build", title: "Build", description: "", skills: ["coding"], ranks: [] },
-    { id: "test", title: "Test", description: "", skills: ["testing"], ranks: [] },
-    { id: "fix", title: "Fix", description: "", skills: [], ranks: [], session: "build" },
+    aStep({ id: "build", title: "Build", description: "", skills: ["coding"], ranks: [] }),
+    aStep({ id: "test", title: "Test", description: "", skills: ["testing"], ranks: [] }),
+    aStep({ id: "fix", title: "Fix", description: "", skills: [], ranks: [], session: "build" }),
   ],
 })
 const MODEL = aModel({

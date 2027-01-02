@@ -640,7 +640,7 @@ fn workflow_columns(steps: &[ariadne_api::workflows::WorkflowStepDto], indent: &
                 s.id,
                 s.title,
                 ranks_label(&s.ranks),
-                dash(s.gate.map(|g| g.as_str())),
+                dash(s.gates.first().map(|g| g.as_str())),
             )
         })
         .collect::<Vec<_>>()
@@ -1079,8 +1079,8 @@ mod tests {
                 description: String::new(),
                 skills: vec!["coding".into()],
                 ranks: vec![ModelRank::Balanced],
-                session: None,
-                gate: Some(StepGate::Committed),
+                gates: vec![StepGate::Committed],
+                ..WorkflowStepDto::default()
             },
             WorkflowStepDto {
                 id: "review".into(),
@@ -1088,8 +1088,7 @@ mod tests {
                 description: String::new(),
                 skills: vec!["code-review".into()],
                 ranks: vec![ModelRank::Balanced, ModelRank::Frontier],
-                session: None,
-                gate: None,
+                ..WorkflowStepDto::default()
             },
         ];
         let lines = workflow_columns(&steps, "\n  ");

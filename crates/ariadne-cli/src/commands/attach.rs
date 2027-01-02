@@ -491,7 +491,7 @@ mod tests {
             skills: Vec::new(),
             ranks: Vec::new(),
             session: session.map(Into::into),
-            gate: None,
+            ..Default::default()
         };
         let steps = [
             column("develop", None),

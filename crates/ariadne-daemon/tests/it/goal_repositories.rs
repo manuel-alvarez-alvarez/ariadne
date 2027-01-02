@@ -274,7 +274,7 @@ async fn old_task(h: &Harness, gate: Option<&str>) -> (Task, Repository) {
         )
         .await
         .unwrap();
-    let mut document = String::from("workflow old-task\n  build[Build]\n");
+    let mut document = String::from("name: old-task\nsteps:\n  - id: build\n    title: Build\n");
     if let Some(gate) = gate {
         document.push_str(&format!("    gate: {gate}\n"));
     }

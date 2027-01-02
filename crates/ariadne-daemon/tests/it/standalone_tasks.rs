@@ -10,7 +10,7 @@ async fn a_user_creates_a_ready_task_without_a_goal() {
     h.store
         .create_workflow(ariadne_store::NewWorkflow {
             name: "solo".into(),
-            document: "workflow solo\n  develop[Develop]\n    Build.\n    skills: coding\n".into(),
+            document: "name: solo\nsteps:\n  - id: develop\n    title: Develop\n    description: Build.\n    skills: [coding]\n".into(),
         })
         .await
         .unwrap();
@@ -184,7 +184,7 @@ async fn saved_columns_run_without_a_goal_and_cleanup_after_finish() {
     let h = harness().scheduler().await;
     h.store.create_workflow(ariadne_store::NewWorkflow {
         name: "solo".into(),
-        document: "workflow solo\n  develop[Develop]\n    Build.\n    skills: coding\n    gate: committed\n  inspect[Inspect]\n    Check.\n    skills: code-review\n".into(),
+        document: "name: solo\nsteps:\n  - id: develop\n    title: Develop\n    description: Build.\n    skills: [coding]\n    gate: committed\n  - id: inspect\n    title: Inspect\n    description: Check.\n    skills: [code-review]\n".into(),
     }).await.unwrap();
     let repo = h.repository(&h.git_repo("repo")).await;
     with_forge_enabled(&h, &repo, false).await;
@@ -311,7 +311,7 @@ async fn retry_cancel_and_saved_columns_survive_a_restart() {
     h.store
         .create_workflow(ariadne_store::NewWorkflow {
             name: "solo".into(),
-            document: "workflow solo\n  develop[Develop]\n    Build.\n    skills: coding\n".into(),
+            document: "name: solo\nsteps:\n  - id: develop\n    title: Develop\n    description: Build.\n    skills: [coding]\n".into(),
         })
         .await
         .unwrap();
@@ -322,7 +322,7 @@ async fn retry_cancel_and_saved_columns_survive_a_restart() {
     h.store
         .set_workflow_document(
             "solo",
-            "workflow solo\n  changed[Changed]\n    Inspect.\n    skills: code-review\n",
+            "name: solo\nsteps:\n  - id: changed\n    title: Changed\n    description: Inspect.\n    skills: [code-review]\n",
         )
         .await
         .unwrap();

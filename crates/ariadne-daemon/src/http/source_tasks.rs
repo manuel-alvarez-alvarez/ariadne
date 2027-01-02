@@ -139,7 +139,7 @@ fn name_tool_skill(
     tool: &str,
     agents: &mut [ariadne_api::tasks::AgentAssignment],
 ) -> ApiResult<()> {
-    let steps = super::moves::goal_steps(&workflow.steps);
+    let steps = super::convert::saved_steps("", &workflow.steps)?;
     for agent in agents {
         let named = agent.skills.clone();
         let mut skills = match steps.iter().find(|s| Some(&s.id) == agent.step.as_ref()) {

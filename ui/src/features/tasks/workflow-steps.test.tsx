@@ -3,13 +3,25 @@
 import { screen, within } from "@testing-library/react"
 import { expect, it } from "vitest"
 
-import { aTask } from "@/test/fixtures"
+import { aStep, aTask } from "@/test/fixtures"
 import { renderScreen } from "@/test/harness"
 import { WorkflowSteps } from "./workflow-steps"
 
 const STEPS = [
-  { id: "build", title: "Build", description: "Build the change.", skills: ["coding"], ranks: [] },
-  { id: "test", title: "Test", description: "Test the change.", skills: ["testing"], ranks: [] },
+  aStep({
+    id: "build",
+    title: "Build",
+    description: "Build the change.",
+    skills: ["coding"],
+    ranks: [],
+  }),
+  aStep({
+    id: "test",
+    title: "Test",
+    description: "Test the change.",
+    skills: ["testing"],
+    ranks: [],
+  }),
 ]
 
 it("draws every column on the track with its agent's skills, model and session under it", () => {
@@ -94,7 +106,7 @@ it("marks every column done for a finished task, in the completion colour", () =
 it("shows the shared agent and its session on a column that names another column's session", () => {
   const steps = [
     ...STEPS,
-    { id: "fix", title: "Fix", description: "", skills: [], ranks: [], session: "build" },
+    aStep({ id: "fix", title: "Fix", description: "", skills: [], ranks: [], session: "build" }),
   ]
   const task = aTask({
     status: "in_progress",

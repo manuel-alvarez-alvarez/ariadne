@@ -1089,9 +1089,9 @@ document syntax and what each gate checks.
 ```sh
 ariadne workflow ls
 ariadne workflow show develop-review-merge
-ariadne workflow check --file draft.md
-ariadne workflow create my-workflow --file draft.md
-ariadne workflow update my-workflow --file draft.md
+ariadne workflow check --file draft.yaml
+ariadne workflow create my-workflow --file draft.yaml
+ariadne workflow update my-workflow --file draft.yaml
 ariadne workflow reset develop-review-merge
 ariadne workflow rm my-workflow
 ```

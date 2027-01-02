@@ -333,7 +333,7 @@ pub fn skill_supplement(skill: &str, seat: Seat) -> Option<&'static str> {
         .map(|s| s.text)
 }
 
-/// A workflow Ariadne ships: a linear kanban of columns, parsed by
+/// A workflow Ariadne ships: an ordered list of steps in YAML, parsed by
 /// [`ariadne_core::workflow::parse`]. Stored the same way a [`BuiltinSkill`]
 /// is: a `NULL` document while it runs on the text here, so a rewording
 /// reaches every database without a migration.
@@ -412,8 +412,8 @@ pub fn pr_operation_step(
             ModelRank::Frontier,
             ModelRank::Flagship,
         ],
-        session: None,
-        gate: Some(StepGate::RequestMerged),
+        gates: vec![StepGate::RequestMerged],
+        ..WorkflowStep::default()
     }
 }
 
@@ -422,11 +422,11 @@ pub fn pr_operation_step(
 pub const BUILTIN_WORKFLOWS: [BuiltinWorkflow; 2] = [
     builtin_workflow(
         DEFAULT_WORKFLOW,
-        include_str!("../workflows/develop-review-merge.workflow"),
+        include_str!("../workflows/develop-review-merge.yaml"),
     ),
     builtin_workflow(
         PULL_REQUEST_WORKFLOW,
-        include_str!("../workflows/develop-review-pr.workflow"),
+        include_str!("../workflows/develop-review-pr.yaml"),
     ),
 ];
 
@@ -1873,17 +1873,16 @@ pub(crate) mod tests {
             let parsed = ariadne_core::workflow::parse(workflow.document)
                 .unwrap_or_else(|e| panic!("{} does not parse: {e}", workflow.name));
             assert_eq!(parsed.name, workflow.name);
-            for step in &parsed.steps {
-                for skill in &step.skills {
-                    assert!(
-                        default_skill_document(skill).is_some(),
-                        "{} stages {skill}, which nothing ships",
-                        workflow.name
-                    );
-                    assert_ne!(SkillSeat::of(skill), SkillSeat::Orchestrator);
-                    // Only the review operation's own column loads it.
-                    assert_ne!(skill, PR_REVIEWER_SKILL, "{} stages {skill}", workflow.name);
-                }
+            for named in parsed.skills() {
+                let skill = named.skill;
+                assert!(
+                    default_skill_document(skill).is_some(),
+                    "{} stages {skill}, which nothing ships",
+                    workflow.name
+                );
+                assert_ne!(SkillSeat::of(skill), SkillSeat::Orchestrator);
+                // Only the review operation's own column loads it.
+                assert_ne!(skill, PR_REVIEWER_SKILL, "{} stages {skill}", workflow.name);
             }
         }
     }
@@ -1933,16 +1932,23 @@ pub(crate) mod tests {
         for (name, bands) in expected {
             let document = default_workflow_document(name).unwrap();
             let workflow = ariadne_core::workflow::parse(document).unwrap();
+            let steps: Vec<_> = workflow
+                .steps
+                .iter()
+                .map(|entry| match entry {
+                    ariadne_core::workflow::WorkflowEntry::Step(step) => step,
+                    include => panic!("{name} has {include:?}"),
+                })
+                .collect();
             assert_eq!(
-                workflow.steps.last().unwrap().session.as_deref(),
+                steps.last().unwrap().session.as_deref(),
                 Some("develop"),
                 "{name} last column session"
             );
             assert_eq!(
-                workflow
-                    .steps
-                    .into_iter()
-                    .map(|step| step.ranks)
+                steps
+                    .iter()
+                    .map(|step| step.ranks.clone())
                     .collect::<Vec<_>>(),
                 bands,
                 "{name} rank bands"
@@ -1971,7 +1977,7 @@ pub(crate) mod tests {
                     ModelRank::Flagship
                 ]
             );
-            assert_eq!(step.gate, Some(StepGate::RequestMerged));
+            assert_eq!(step.gates, [StepGate::RequestMerged]);
             assert_eq!(pr_operation_workflow(operation), name);
             assert!(default_workflow_document(name).is_none(), "{name} ships");
         }

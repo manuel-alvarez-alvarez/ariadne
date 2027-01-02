@@ -8,7 +8,7 @@ use ariadne_api::tasks::{
     AuthorizeRemoteTaskRequest, CreateRemoteTaskRequest, READ_BATCH, ReadRemoteTasksRequest,
     ReadRemoteTasksResponse, RemoteTaskProtocol, TaskDto,
 };
-use ariadne_store::{GoalStep, NewRemoteTask};
+use ariadne_store::NewRemoteTask;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 
@@ -151,7 +151,12 @@ pub(super) async fn create(
     if let Some(prior) = state.store.remote_task_context(&id).await?
         && req.moved.is_none()
     {
-        if prior.request != request {
+        // A request that the release before stored reads the same and is
+        // written in another way, so it is compared as this release writes it.
+        let prior_request = serde_json::from_str::<CreateRemoteTaskRequest>(&prior.request)
+            .and_then(|prior| serde_json::to_string(&prior))
+            .unwrap_or(prior.request);
+        if prior_request != request {
             return Err(ApiError::conflict(
                 "the task ID already has another creation request; edit the task instead",
             ));
@@ -167,26 +172,8 @@ pub(super) async fn create(
     }
     let agents = super::tasks::resolve_agents(&state, &req.agents, false).await?;
     let moved = req.moved.clone();
-    let steps = req
-        .workflow
-        .steps
-        .iter()
-        .enumerate()
-        .map(|(ordinal, step)| GoalStep {
-            goal_id: source
-                .as_ref()
-                .map(|s| s.goal_id.clone())
-                .unwrap_or_default(),
-            ordinal: ordinal as i64,
-            id: step.id.clone(),
-            title: step.title.clone(),
-            description: step.description.clone(),
-            skills: serde_json::to_string(&step.skills).expect("skill names serialize"),
-            ranks: serde_json::to_string(&step.ranks).expect("ranks serialize"),
-            session: step.session.clone(),
-            gate: step.gate.map(|gate| gate.as_str().to_string()),
-        })
-        .collect();
+    let goal_id = source.as_ref().map_or("", |s| s.goal_id.as_str());
+    let steps = super::convert::saved_steps(goal_id, &req.workflow.steps)?;
     let (task, created) = state
         .store
         .create_remote_task(NewRemoteTask {

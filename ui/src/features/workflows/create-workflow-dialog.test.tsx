@@ -12,7 +12,7 @@ import { screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 
-import { aWorkflow } from "@/test/fixtures"
+import { aStep, aWorkflow } from "@/test/fixtures"
 import { daemonFetch, errorResponse, jsonResponse, renderScreen } from "@/test/harness"
 import { CreateWorkflowDialog } from "./create-workflow-dialog"
 
@@ -36,31 +36,31 @@ afterAll(() => {
 })
 
 const PARSED_STEPS = [
-  {
+  aStep({
     id: "develop",
     title: "Develop",
     description: "Build the task on its branch and commit it.",
     skills: ["coding"],
-    ranks: ["balanced"] as const,
-    gate: "committed",
-  },
-  {
+    ranks: ["balanced"],
+    gates: ["committed"],
+  }),
+  aStep({
     id: "review",
     title: "Review",
     description:
       "Judge the change against the task and the repository rules. Fail the step with the changes to make.",
     skills: ["code-review"],
-    ranks: ["balanced", "frontier"] as const,
-    gate: null,
-  },
-  {
+    ranks: ["balanced", "frontier"],
+    gates: [],
+  }),
+  aStep({
     id: "merge",
     title: "Merge",
     description: "Rebase onto the base branch, squash, fast-forward and push.",
     skills: ["merge"],
-    ranks: ["fast"] as const,
-    gate: "merged",
-  },
+    ranks: ["fast"],
+    gates: ["merged"],
+  }),
 ]
 
 interface Recorded {
@@ -134,14 +134,14 @@ describe("the editor and the preview", () => {
         name: "my-workflow",
         steps: doc.includes("# a step of my own")
           ? [
-              {
+              aStep({
                 id: "mine",
                 title: "Mine",
                 description: "A step of my own.",
                 skills: [],
                 ranks: [],
-                gate: null,
-              },
+                gates: [],
+              }),
             ]
           : PARSED_STEPS,
       }),
@@ -151,7 +151,7 @@ describe("the editor and the preview", () => {
 
     const view = editorView()
     view.dispatch({
-      changes: { from: view.state.doc.length, insert: "\n    # a step of my own" },
+      changes: { from: view.state.doc.length, insert: "\n# a step of my own" },
     })
 
     await waitFor(() => {
@@ -169,14 +169,14 @@ describe("the editor and the preview", () => {
       () =>
         new Response(
           JSON.stringify({
-            error: { code: "workflow_invalid", message: "Unknown rank", details: { line: 2 } },
+            error: { code: "workflow_invalid", message: "Unknown rank", details: { line: 5 } },
           }),
           { status: 400, headers: { "content-type": "application/json" } },
         ),
     )
     renderDialog()
 
-    expect((await screen.findByRole("alert")).textContent).toContain("Line 2: Unknown rank")
+    expect((await screen.findByRole("alert")).textContent).toContain("Line 5: Unknown rank")
     expect(document.querySelector(".cm-lintRange-error")).not.toBeNull()
   })
 
@@ -188,12 +188,12 @@ describe("the editor and the preview", () => {
     const view = editorView()
     let pos = view.state.doc.length
     view.dispatch({
-      changes: { from: pos, insert: "\n  extra[Extra]\n    skills" },
-      selection: { anchor: pos + "\n  extra[Extra]\n    skills".length },
+      changes: { from: pos, insert: "  - id: extra\n    skills: " },
+      selection: { anchor: pos + "  - id: extra\n    skills: ".length },
     })
     pos = view.state.doc.length
     view.dispatch({
-      changes: { from: pos, insert: ":" },
+      changes: { from: pos, insert: "[" },
       selection: { anchor: pos + 1 },
       annotations: Transaction.userEvent.of("input.type"),
     })
@@ -208,7 +208,9 @@ describe("the editor and the preview", () => {
     await screen.findByRole("heading", { name: "Develop" })
 
     const view = editorView()
-    view.dispatch({ changes: { from: view.state.doc.length, insert: "\n    skills: my-skill" } })
+    view.dispatch({
+      changes: { from: view.state.doc.length, insert: "  - id: extra\n    skills: [my-skill]" },
+    })
     const pos = view.state.doc.toString().lastIndexOf("my-skill") + 2
     activateHover(view, pos, 1)
 
@@ -225,8 +227,22 @@ describe("the document", () => {
     renderDialog()
 
     expect(screen.getByRole("textbox", { name: "Document" }).textContent).toContain(
-      "workflow my-workflow",
+      "name: my-workflow",
     )
+  })
+
+  // The daemon tests read this same text from the source of the dialog, and
+  // give it to the real parser (`workflows.rs`).
+  it("starts on a YAML template that the parser accepts", async () => {
+    renderDialog()
+    await screen.findByRole("heading", { name: "Develop" })
+
+    const parse = requests.find((one) => one.path === "/v1/workflows/parse")
+    expect(parse?.body?.document).toBe(editorView().state.doc.toString())
+    expect(parse?.body?.document).toMatch(
+      /^name: my-workflow\ndescription: .+\nsteps:\n {2}- id: develop\n[\s\S]* {2}- id: review\n/,
+    )
+    expect(screen.queryByRole("alert")).toBeNull()
   })
 
   it("follows the name until the document is touched, so nobody types it twice", async () => {
@@ -236,7 +252,7 @@ describe("the document", () => {
     await user.type(within(dialog()).getByLabelText("Name"), "release-flow")
 
     expect(screen.getByRole("textbox", { name: "Document" }).textContent).toContain(
-      "workflow release-flow",
+      "name: release-flow",
     )
   })
 
@@ -249,8 +265,8 @@ describe("the document", () => {
     await user.paste("\n# mine")
     await user.type(within(dialog()).getByLabelText("Name"), "release-flow")
 
-    expect(editor.textContent).not.toContain("workflow release-flow")
-    expect(editor.textContent).toContain("workflow my-workflow")
+    expect(editor.textContent).not.toContain("name: release-flow")
+    expect(editor.textContent).toContain("name: my-workflow")
   })
 })
 
@@ -279,7 +295,7 @@ describe("creating", () => {
       expect(created?.body).toMatchObject({ name: "release-flow" })
     })
     const created = requests.find((one) => one.method === "POST" && one.path === "/v1/workflows")
-    expect(created?.body?.document).toContain("workflow release-flow")
+    expect(created?.body?.document).toContain("name: release-flow")
     expect(onOpenChange).toHaveBeenCalledWith(false)
     await waitFor(() => expect(onCreated).toHaveBeenCalled())
   })

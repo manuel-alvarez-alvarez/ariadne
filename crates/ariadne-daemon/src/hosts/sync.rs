@@ -39,7 +39,9 @@ use ariadne_api::repositories::{
 use ariadne_api::skills::{CreateSkillRequest, SkillDto, UpdateSkillRequest};
 use ariadne_api::stream::DomainEvent;
 use ariadne_api::tasks::{RemoteTaskProtocol, TASK_TREE};
-use ariadne_api::workflows::{CreateWorkflowRequest, UpdateWorkflowRequest, WorkflowDto};
+use ariadne_api::workflows::{
+    CreateWorkflowRequest, UpdateWorkflowRequest, WorkflowDto, WorkflowEntryDto,
+};
 use ariadne_client::{Client, ClientError};
 use ariadne_core::models::ModelRank;
 use ariadne_store::AiPermissionSettings;
@@ -502,6 +504,44 @@ pub(super) async fn run(
             let _ = done.send(());
         }
     }
+}
+
+/// Each local workflow, by name, but an included one before each workflow that
+/// includes it: a host refuses an include that it does not have (hosts, "Order
+/// of the workflow push").
+async fn workflows_to_push(
+    store: &ariadne_store::Store,
+) -> Result<Vec<WorkflowDto>, ariadne_store::StoreError> {
+    fn place(name: &str, left: &mut BTreeMap<String, WorkflowDto>, ordered: &mut Vec<WorkflowDto>) {
+        // Taken out before its includes, so a cycle ends.
+        if let Some(workflow) = left.remove(name) {
+            for include in includes(&workflow.steps) {
+                place(include, left, ordered);
+            }
+            ordered.push(workflow);
+        }
+    }
+    fn includes(entries: &[WorkflowEntryDto]) -> Vec<&str> {
+        entries
+            .iter()
+            .flat_map(|entry| match entry {
+                WorkflowEntryDto::Include(include) => vec![include.workflow.as_str()],
+                WorkflowEntryDto::Step(step) => includes(step.subflow.as_deref().unwrap_or(&[])),
+            })
+            .collect()
+    }
+    let mut left: BTreeMap<String, WorkflowDto> = store
+        .list_workflows()
+        .await?
+        .into_iter()
+        .map(|row| (row.name.clone(), workflow_dto(row)))
+        .collect();
+    let names: Vec<String> = left.keys().cloned().collect();
+    let mut ordered = Vec::new();
+    for name in names {
+        place(&name, &mut left, &mut ordered);
+    }
+    Ok(ordered)
 }
 
 /// The time now, as RFC 3339.
@@ -1413,8 +1453,8 @@ impl Pusher<'_> {
             pushes.push(Push::Skill(skill_dto(skill)));
         }
         if takes_tree {
-            for workflow in store.list_workflows().await.map_err(local)? {
-                pushes.push(Push::Workflow(workflow_dto(workflow)));
+            for workflow in workflows_to_push(store).await.map_err(local)? {
+                pushes.push(Push::Workflow(workflow));
             }
         } else {
             pushes.push(Push::HostUpdate);
@@ -1602,8 +1642,7 @@ impl Pusher<'_> {
                 pushes.push(Push::Skill(dto));
             }
         }
-        for workflow in store.list_workflows().await.map_err(local)? {
-            let dto = workflow_dto(workflow);
+        for dto in workflows_to_push(store).await.map_err(local)? {
             if differs(
                 &format!("workflow:{}", dto.name),
                 &digest::workflow(&dto.document),

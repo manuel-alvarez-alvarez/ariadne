@@ -649,7 +649,9 @@ async fn gated(h: &Harness, repo: &Repository, gate: &str, base: Value) -> (Task
     h.store
         .create_workflow(NewWorkflow {
             name: "gated".into(),
-            document: format!("workflow gated\n build[Build]\n gate: {gate}\n"),
+            document: format!(
+                "name: gated\nsteps:\n  - id: build\n    title: Build\n    gate: {gate}\n"
+            ),
         })
         .await
         .unwrap();

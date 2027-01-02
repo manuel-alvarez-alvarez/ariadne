@@ -1,32 +1,57 @@
 //! Workflow repository.
 //!
-//! A workflow is a linear kanban of columns, each staffed with one agent,
-//! that a task walks from its first commit to its landing. Every goal runs on
-//! one. Ariadne ships two (`defaults::BUILTIN_WORKFLOWS`) and
-//! the user adds and edits their own, the same way a skill is: a built-in is
-//! stored with a `NULL` document while it runs on the text Ariadne ships, and
-//! a reset is a `NULL` rather than a copy of the default.
+//! A workflow is an ordered list of steps that a task walks from its first
+//! commit to its landing. Every goal runs on one. Ariadne ships two
+//! (`defaults::BUILTIN_WORKFLOWS`) and the user adds and edits their own, the
+//! same way a skill is: a built-in is stored with a `NULL` document while it
+//! runs on the text Ariadne ships, and a reset is a `NULL` rather than a copy
+//! of the default.
 //!
 //! Goals snapshot their workflow columns. A repository default keeps a
-//! reference to the catalog name that blocks deletion outright; a goal's
-//! reference blocks it only while the goal has not yet ended, so a workflow
-//! named by nothing but terminal goals is free to delete.
+//! reference to the catalog name that blocks deletion outright, and so does
+//! an include of another workflow; a goal's reference blocks it only while
+//! the goal has not yet ended, so a workflow named by nothing but terminal
+//! goals is free to delete.
 
-use ariadne_core::workflow::{self, WorkflowParseError};
+use ariadne_core::workflow::{
+    self, StepGate, WorkflowCatalog, WorkflowEntry, WorkflowParseError, WorkflowStep,
+};
 
-use crate::defaults::{BUILTIN_WORKFLOWS, is_pr_operation_workflow};
+use crate::defaults::{BUILTIN_WORKFLOWS, default_workflow_document, is_pr_operation_workflow};
 use crate::query::Filtered;
-use crate::{Change, Result, SkillSeat, Store, StoreError, Workflow, not_found, now};
+use crate::{Change, GoalStep, Result, SkillSeat, Store, StoreError, Workflow, not_found, now};
 
 #[derive(Debug, Clone)]
 pub struct NewWorkflow {
-    /// Kebab-case; must equal the `workflow <name>` the document opens with.
+    /// Kebab-case; must equal the `name` of the document.
     pub name: String,
     /// The whole workflow document.
     pub document: String,
 }
 
 impl Store {
+    /// Convert each stored document in the text form of the releases before
+    /// YAML. One that the text form refuses stays as it is. Run before the
+    /// skills are seeded, which renames a skill in the YAML alone.
+    pub(crate) async fn convert_workflows(&self) -> Result<()> {
+        let mut tx = self.w().begin().await?;
+        let stored: Vec<(String, String)> =
+            sqlx::query_as("SELECT name, document FROM workflows WHERE document IS NOT NULL")
+                .fetch_all(&mut *tx)
+                .await?;
+        for (name, document) in stored {
+            if let Some(yaml) = workflow::convert(&document) {
+                sqlx::query("UPDATE workflows SET document = ? WHERE name = ?")
+                    .bind(yaml)
+                    .bind(name)
+                    .execute(&mut *tx)
+                    .await?;
+            }
+        }
+        tx.commit().await?;
+        Ok(())
+    }
+
     /// Seed the shipped workflows, by name, the way [`Store::seed_builtin_skills`]
     /// seeds a skill: a workflow the database lacks is inserted with a NULL
     /// document, no document the database holds is ever touched, and a
@@ -130,7 +155,8 @@ impl Store {
     ///
     /// A workflow of the user's own has nothing behind it, so there is
     /// nothing to reset it to and the call is refused rather than emptying
-    /// it.
+    /// it. A reset passes the include checks that a save of the shipped text
+    /// passes (workflows, "Include checks of a reset").
     pub async fn reset_workflow(&self, name: &str) -> Result<Workflow> {
         let workflow = self.get_workflow(name).await?;
         if !workflow.is_builtin() {
@@ -138,11 +164,21 @@ impl Store {
                 "workflow {name} is not one Ariadne ships, so it has no default to go back to"
             )));
         }
+        let mut tx = self.w().begin().await?;
+        let shipped = default_workflow_document(name).unwrap_or_default();
+        let parsed = workflow::parse(shipped).map_err(invalid)?;
+        let mut catalog = Self::workflow_catalog_in_tx(&mut tx).await?;
+        catalog.insert(name, shipped);
+        catalog.expand(&parsed).map_err(|e| {
+            StoreError::Conflict(format!("the shipped document of {name} is refused: {e}"))
+        })?;
+        refuse_broken_include(&catalog, name)?;
         sqlx::query("UPDATE workflows SET document = NULL, updated_at = ? WHERE name = ?")
             .bind(now())
             .bind(name)
-            .execute(self.w())
+            .execute(&mut *tx)
             .await?;
+        tx.commit().await?;
         let workflow = self.get_workflow(name).await?;
         self.publish(Change::WorkflowUpdated(workflow.clone()));
         Ok(workflow)
@@ -154,7 +190,8 @@ impl Store {
     /// A repository naming it as its default blocks the delete outright. A
     /// goal naming it blocks the delete only while that goal is not yet
     /// terminal (`completed` or `cancelled`): once every goal that named it
-    /// has ended, the workflow is unused and free to go.
+    /// has ended, the workflow is unused and free to go. An include of another
+    /// workflow blocks it too.
     ///
     /// The check and the delete run on the writer's own connection, inside
     /// the one transaction that commits them: a read on the separate read
@@ -180,7 +217,8 @@ impl Store {
         .bind(name)
         .fetch_one(&mut *tx)
         .await?;
-        if used {
+        let catalog = Self::workflow_catalog_in_tx(&mut tx).await?;
+        if used || catalog.including(name).is_some() {
             return Err(StoreError::WorkflowInUse(name.into()));
         }
         if workflow.is_builtin() {
@@ -197,12 +235,37 @@ impl Store {
         Ok(())
     }
 
-    /// Parse `document` and check every skill its columns name: it must
-    /// answer to a row in the catalog, and it must not be the orchestrator's
-    /// skill or the one a reviewer pull request session loads — neither
-    /// staffs a task agent, which is what a workflow column does.
-    /// `pr-babysit` is allowed: the `pr` column of `develop-review-pr` loads
-    /// it.
+    /// What `document` parses into, with its includes checked against the
+    /// catalog, or the refusal of it. Nothing is saved, so its skills and the
+    /// workflows that include its name are not checked (workflows, "Includes
+    /// in the parse of a draft").
+    pub async fn parse_workflow_draft(
+        &self,
+        document: &str,
+    ) -> Result<std::result::Result<workflow::Workflow, WorkflowParseError>> {
+        let parsed = match workflow::parse(document) {
+            Ok(parsed) => parsed,
+            Err(refusal) => return Ok(Err(refusal)),
+        };
+        let catalog = catalog_of(&self.list_workflows().await?);
+        Ok(catalog.expand(&parsed).map(|_| parsed))
+    }
+
+    async fn workflow_catalog_in_tx(
+        tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    ) -> Result<WorkflowCatalog> {
+        let workflows: Vec<Workflow> = sqlx::query_as("SELECT * FROM workflows")
+            .fetch_all(&mut **tx)
+            .await?;
+        Ok(catalog_of(&workflows))
+    }
+
+    /// Parse `document` and check what the catalog decides: its includes, the
+    /// workflows that include it, and every skill its steps name. A skill must
+    /// answer to a row, and it must not be the orchestrator's skill or the one
+    /// a reviewer pull request session loads — neither staffs a task agent,
+    /// which is what a workflow step does. `pr-babysit` is allowed: the `pr`
+    /// column of `develop-review-pr` loads it.
     ///
     /// Read on `tx`'s own connection, inside the same transaction the save
     /// it clears the way for commits in: the store's one writer serializes
@@ -215,38 +278,117 @@ impl Store {
         document: &str,
     ) -> Result<()> {
         let parsed = workflow::parse(document).map_err(invalid)?;
+        let at = |line: usize, message: String| format!("line {line}: {message}");
         if parsed.name != name {
-            return Err(StoreError::Invalid(format!(
-                "the document names the workflow {}, not {name}",
-                parsed.name
+            return Err(StoreError::Invalid(at(
+                parsed.name_line,
+                format!(
+                    "the document names the workflow {}, not {name}",
+                    parsed.name
+                ),
             )));
         }
         // The goals of a pull request operation record these names, and no
         // workflow of the catalog runs them (reviewing-a-request,
         // babysitting-a-request-by-hand).
         if is_pr_operation_workflow(name) {
-            return Err(StoreError::Conflict(format!(
-                "workflow name {name} is reserved for pull request operations"
+            return Err(StoreError::Conflict(at(
+                parsed.name_line,
+                format!("workflow name {name} is reserved for pull request operations"),
             )));
         }
-        for step in &parsed.steps {
-            for skill in &step.skills {
-                if SkillSeat::of(skill) != SkillSeat::Task {
-                    return Err(StoreError::Conflict(format!(
-                        "skill {skill} cannot staff a workflow column"
-                    )));
-                }
-                let exists: Option<String> =
-                    sqlx::query_scalar("SELECT name FROM skills WHERE name = ?")
-                        .bind(skill)
-                        .fetch_optional(&mut **tx)
-                        .await?;
-                if exists.is_none() {
-                    return Err(StoreError::Conflict(format!("no skill is called {skill}")));
-                }
+        let mut catalog = Self::workflow_catalog_in_tx(tx).await?;
+        catalog.insert(name, document);
+        catalog.expand(&parsed).map_err(invalid)?;
+        refuse_broken_include(&catalog, name)?;
+        for named in parsed.skills() {
+            let skill = named.skill;
+            if SkillSeat::of(skill) != SkillSeat::Task {
+                return Err(StoreError::Conflict(at(
+                    named.line,
+                    format!("skill {skill} cannot staff a workflow column"),
+                )));
+            }
+            let exists: Option<String> =
+                sqlx::query_scalar("SELECT name FROM skills WHERE name = ?")
+                    .bind(skill)
+                    .fetch_optional(&mut **tx)
+                    .await?;
+            if exists.is_none() {
+                return Err(StoreError::Conflict(at(
+                    named.line,
+                    format!("no skill is called {skill}"),
+                )));
             }
         }
         Ok(())
+    }
+}
+
+fn catalog_of(workflows: &[Workflow]) -> WorkflowCatalog {
+    let mut catalog = WorkflowCatalog::default();
+    for workflow in workflows {
+        catalog.insert(&workflow.name, workflow.document_text());
+    }
+    catalog
+}
+
+/// Refuse a change of `name` that `catalog` holds already, where a workflow
+/// that includes it breaks a rule by it.
+fn refuse_broken_include(catalog: &WorkflowCatalog, name: &str) -> Result<()> {
+    match catalog.broken_by(name) {
+        Some((other, e)) => Err(StoreError::Conflict(format!(
+            "workflow {other} includes {name}, and this change breaks it: {e}"
+        ))),
+        None => Ok(()),
+    }
+}
+
+impl Workflow {
+    /// The columns that a goal or a task on this workflow saves. Refused where
+    /// the document does not parse, and where it has a part that no engine
+    /// runs yet.
+    pub(crate) fn runnable_steps(&self) -> Result<Vec<GoalStep>> {
+        let name = &self.name;
+        let parsed = self.parsed().map_err(|e| {
+            StoreError::Invalid(format!(
+                "workflow {name} cannot be read, so nothing runs on it: {e}"
+            ))
+        })?;
+        parsed
+            .steps
+            .iter()
+            .enumerate()
+            .map(|(ordinal, entry)| {
+                let part = match entry {
+                    WorkflowEntry::Include(include) => {
+                        format!("the include of {}", include.workflow)
+                    }
+                    WorkflowEntry::Step(step) => match part_with_no_engine(step) {
+                        Some(part) => format!("{part} of the step {}", step.id),
+                        None => return Ok(GoalStep::of(ordinal, step)),
+                    },
+                };
+                Err(StoreError::Invalid(format!(
+                    "workflow {name} cannot run yet: this release does not run {part}"
+                )))
+            })
+            .collect()
+    }
+}
+
+/// The part of `step` that the engine does not run yet.
+fn part_with_no_engine(step: &WorkflowStep) -> Option<&'static str> {
+    if step.subflow.is_some() {
+        Some("the subflow")
+    } else if !step.members.is_empty() {
+        Some("the parallel list")
+    } else if step.gates.contains(&StepGate::Approved) {
+        Some("the approved gate")
+    } else if step.gates.contains(&StepGate::Landed) {
+        Some("the landed gate")
+    } else {
+        None
     }
 }
 

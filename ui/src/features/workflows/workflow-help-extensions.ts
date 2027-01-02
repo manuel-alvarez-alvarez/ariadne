@@ -6,11 +6,11 @@ import {
 import type { Extension } from "@codemirror/state"
 import { type EditorView, hoverTooltip, type Tooltip } from "@codemirror/view"
 
-import { type SkillOption, workflowCompletionsAt, workflowHoverAt } from "./workflow-help"
+import { type WorkflowCatalogs, workflowCompletionsAt, workflowHoverAt } from "./workflow-help"
 
-function completionSource(skills: SkillOption[]) {
+function completionSource(catalogs: WorkflowCatalogs) {
   return (context: CompletionContext): CompletionResult | null => {
-    const match = workflowCompletionsAt(context.state.doc.toString(), context.pos, skills)
+    const match = workflowCompletionsAt(context.state.doc.toString(), context.pos, catalogs)
     if (!match) return null
     return {
       from: match.from,
@@ -23,9 +23,9 @@ function completionSource(skills: SkillOption[]) {
   }
 }
 
-function hoverSource(skills: SkillOption[]) {
+function hoverSource(catalogs: WorkflowCatalogs) {
   return (view: EditorView, pos: number): Tooltip | null => {
-    const match = workflowHoverAt(view.state.doc.toString(), pos, skills)
+    const match = workflowHoverAt(view.state.doc.toString(), pos, catalogs)
     if (!match) return null
     return {
       pos: match.from,
@@ -41,12 +41,12 @@ function hoverSource(skills: SkillOption[]) {
   }
 }
 
-/** Autocomplete for a workflow document's keys, rank and gate words, and skill names. */
-export function workflowAutocomplete(skills: SkillOption[]): Extension {
-  return autocompletion({ override: [completionSource(skills)] })
+/** Autocomplete for a workflow document's keys, the values of them, and the names of the catalogs. */
+export function workflowAutocomplete(catalogs: WorkflowCatalogs): Extension {
+  return autocompletion({ override: [completionSource(catalogs)] })
 }
 
-/** Hover help for a workflow document's keys, rank band and gate words, and skill names. */
-export function workflowHover(skills: SkillOption[]): Extension {
-  return hoverTooltip(hoverSource(skills))
+/** Hover help for a workflow document's keys, its rank and gate words, and its skill names. */
+export function workflowHover(catalogs: WorkflowCatalogs): Extension {
+  return hoverTooltip(hoverSource(catalogs))
 }

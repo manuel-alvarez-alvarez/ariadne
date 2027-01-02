@@ -1,12 +1,12 @@
 import { expect, it } from "vitest"
 
 import type { WorkflowStepDto } from "@/api"
-import { aTask } from "@/test/fixtures"
+import { aStep, aTask } from "@/test/fixtures"
 import { taskToFormValues, toCreateTaskRequest, toUpdateTaskRequest } from "./task-form-values"
 
 const STEPS: WorkflowStepDto[] = [
-  { id: "build", title: "Build", description: "", skills: ["coding"], ranks: [] },
-  { id: "test", title: "Test", description: "", skills: ["testing"], ranks: [] },
+  aStep({ id: "build", title: "Build", description: "", skills: ["coding"], ranks: [] }),
+  aStep({ id: "test", title: "Test", description: "", skills: ["testing"], ranks: [] }),
 ]
 
 it("maps one workflow agent for every column", () => {

@@ -15,7 +15,7 @@ import { Toaster } from "@/components/ui/sonner"
 import { EventStreamProvider } from "@/events/provider"
 import { useSettingsStore } from "@/stores/settings"
 import { FakeEventSource, stubEventSource } from "@/test/event-source"
-import { aGoal, aSession, aSessionPage, aTask, aTaskPage } from "@/test/fixtures"
+import { aGoal, aSession, aSessionPage, aStep, aTask, aTaskPage } from "@/test/fixtures"
 import { errorResponse, jsonResponse, renderScreen } from "@/test/harness"
 import {
   BOX as BOX_HOST,
@@ -728,7 +728,13 @@ it("links a worker session to its source goal without reading a worker goal", as
 })
 
 it("names a worker session by the task's saved workflow", async () => {
-  const saved = { id: "build", title: "Saved column", description: "", skills: [], ranks: [] }
+  const saved = aStep({
+    id: "build",
+    title: "Saved column",
+    description: "",
+    skills: [],
+    ranks: [],
+  })
   const task = aTask({
     ...TASK,
     agents: [{ id: "worker-agent", step: "build", skills: [], model: "codex:o3" }],

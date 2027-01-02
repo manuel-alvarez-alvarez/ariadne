@@ -201,22 +201,7 @@ impl Store {
                         .fetch_optional(&mut **tx)
                         .await?
                         .ok_or_else(|| crate::not_found("workflow", workflow))?;
-                saved
-                    .steps()
-                    .into_iter()
-                    .enumerate()
-                    .map(|(ordinal, step)| GoalStep {
-                        goal_id: String::new(),
-                        ordinal: ordinal as i64,
-                        id: step.id,
-                        title: step.title,
-                        description: step.description,
-                        skills: serde_json::to_string(&step.skills).expect("skills serialize"),
-                        ranks: serde_json::to_string(&step.ranks).expect("ranks serialize"),
-                        session: step.session,
-                        gate: step.gate.map(|gate| gate.as_str().to_string()),
-                    })
-                    .collect()
+                saved.runnable_steps()?
             }
         };
         Self::check_step_staffing(&steps, agents, Some("active"))?;

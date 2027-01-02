@@ -15,7 +15,7 @@ import { PinPicker } from "@/features/models/pin-picker"
 import { useSettingsStore } from "@/stores/settings"
 import { frames } from "@/test/browser-frames"
 import { daemonFetch } from "@/test/browser-setup"
-import { aModel, anEffort, aRepository, aWorkflow } from "@/test/fixtures"
+import { aModel, anEffort, aRepository, aStep, aWorkflow } from "@/test/fixtures"
 import tauri from "../../../src-tauri/tauri.conf.json"
 import type { NewKind, SavedChoices } from "./choices"
 import { NewDialogProvider } from "./new-dialog-provider"
@@ -52,13 +52,14 @@ const MODEL = aModel({
   id: "claude-agent-acp:claude-sonnet-5-with-a-long-name",
   efforts: [anEffort({ id: "medium" })],
 })
-const step = (id: string, title: string) => ({
-  id,
-  title,
-  description: "",
-  skills: [id],
-  ranks: [],
-})
+const step = (id: string, title: string) =>
+  aStep({
+    id,
+    title,
+    description: "",
+    skills: [id],
+    ranks: [],
+  })
 const WORKFLOW = aWorkflow({
   name: "develop-review-babysit-pr",
   steps: [step("develop", "Develop"), step("review", "Review"), step("babysit", "Babysit")],

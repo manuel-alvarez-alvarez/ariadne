@@ -182,8 +182,7 @@ impl SkillSeat {
     }
 }
 
-/// A workflow: a linear kanban of columns that stages one agent per column
-/// through a task. Its name is its identity, and the document is the whole
+/// A workflow: an ordered list of steps that a task walks. Its name is its identity, and the document is the whole
 /// of the syntax `ariadne_core::workflow::parse` reads.
 ///
 /// A `NULL` document is a built-in still on the text Ariadne ships, the same
@@ -244,16 +243,15 @@ impl Workflow {
         self.document.is_none()
     }
 
-    /// The columns [`Workflow::document_text`] parses into.
+    /// What [`Workflow::document_text`] parses into, or why it does not parse.
     ///
-    /// A row only ever holds a document a save already proved valid
-    /// ([`crate::Store::create_workflow`], [`crate::Store::set_workflow_document`]),
-    /// so a row that fails to parse is a schema violation rather than an
-    /// input error.
-    pub fn steps(&self) -> Vec<ariadne_core::workflow::WorkflowStep> {
+    /// Each save proved its document, but the upgrade to YAML leaves a stored
+    /// document that it cannot convert (workflows, "Stored document that the
+    /// conversion cannot read").
+    pub fn parsed(
+        &self,
+    ) -> Result<ariadne_core::workflow::Workflow, ariadne_core::workflow::WorkflowParseError> {
         ariadne_core::workflow::parse(self.document_text())
-            .unwrap_or_else(|e| panic!("invalid workflow document in db: {e}"))
-            .steps
     }
 }
 
@@ -1154,4 +1152,22 @@ pub struct GoalStep {
     /// The earlier column whose session this column runs in, if any.
     pub session: Option<String>,
     pub gate: Option<String>,
+}
+
+impl GoalStep {
+    /// The row of an agent step with no subflow and at most one gate, which
+    /// is what the engine runs. Its goal comes with the insert.
+    pub(crate) fn of(ordinal: usize, step: &ariadne_core::workflow::WorkflowStep) -> Self {
+        Self {
+            goal_id: String::new(),
+            ordinal: ordinal as i64,
+            id: step.id.clone(),
+            title: step.title.clone(),
+            description: step.description.clone(),
+            skills: serde_json::to_string(&step.skills).expect("skills serialize"),
+            ranks: serde_json::to_string(&step.ranks).expect("ranks serialize"),
+            session: step.session.clone(),
+            gate: step.gates.first().map(|gate| gate.as_str().to_string()),
+        }
+    }
 }

@@ -183,7 +183,7 @@ async fn request_column_with_full_reconcile(
     let workflow = if deploy_after {
         h.store.create_workflow(NewWorkflow {
             name: "pr-then-deploy".into(),
-            document: "workflow pr-then-deploy\n develop[Develop]\n gate: committed\n review[Review]\n pr[Pull request]\n skills: pr-babysit\n gate: request-merged\n deploy[Deploy]\n".into(),
+            document: "name: pr-then-deploy\nsteps:\n  - id: develop\n    title: Develop\n    gate: committed\n  - id: review\n    title: Review\n  - id: pr\n    title: Pull request\n    skills: [pr-babysit]\n    gate: request-merged\n  - id: deploy\n    title: Deploy\n".into(),
         }).await.unwrap();
         "pr-then-deploy"
     } else {
@@ -1115,7 +1115,7 @@ async fn goal_on_next(forge: &StubForgeCli) -> (Harness, ariadne_store::Goal, Pa
     h.store
         .create_workflow(NewWorkflow {
             name: "request".into(),
-            document: "workflow request\n build[Build]\n".into(),
+            document: "name: request\nsteps:\n  - id: build\n    title: Build\n".into(),
         })
         .await
         .unwrap();

@@ -14,55 +14,167 @@ is deleted rather than reset.
 
 ## The document
 
-A workflow is a text document. The first line names it, and every other
-non-blank line belongs to a column:
+A workflow is a YAML document. It names itself and lists its steps, and each
+step is one column of the board:
 
-```
-workflow develop-review-merge
-  develop[Develop]
-    Build the task on its branch and commit it.
-    skills: coding
-    ranks: fast, balanced, frontier, flagship
+```yaml
+name: develop-review-merge
+steps:
+  - id: develop
+    title: Develop
+    description: Build the task on its branch and commit it.
+    skills: [coding]
+    ranks: [fast, balanced, frontier, flagship]
     gate: committed
-  review[Review]
-    Judge the change against the task and the repository rules.
-    Fail the step with the changes to make.
-    skills: code-review
-    ranks: balanced, frontier, flagship
-  merge[Merge]
-    Rebase onto the base branch, squash, fast-forward and push.
-    skills: merge
+  - id: review
+    title: Review
+    description: Judge the change against the task and the repository rules.
+    skills: [code-review]
+    ranks: [balanced, frontier, flagship]
+  - id: merge
+    title: Merge
+    description: Land the task on the base branch.
+    skills: [merge]
     session: develop
     gate: merged
 ```
 
-1. The first non-blank line is `workflow <name>`. The name is kebab-case.
-2. A column line is `<id>[<Title>]`. The id is kebab-case, and unique in one
-   document.
-3. Every non-blank line after a column line, and before the next one,
-   belongs to that column.
-4. A body line names a key or adds to the column's description:
-   - `skills: a, b` names the column's skills, comma-separated.
-   - `ranks: a, b` names the column's capability band: one or more of
-     `fast`, `balanced`, `frontier`, `flagship` or `local`, comma-separated and
-     unordered (see [the ranks](cli.md#work-with-tasks)). Planning may
-     staff the column on any rank it names; a blank list, a rank repeated
-     in the list, or a word that is no rank is refused. `rank:`
-     (singular) is not a stand-in for it — it is read as a plain
-     description line.
-   - `session: <column id>` names the earlier column whose session this
-     column runs in (see [Shared sessions](#shared-sessions)). That column
-     must not have a `session:` key of its own, and this column must not
-     have `ranks:`.
-   - `gate: <word>` names what the column checks before a task moves on:
-     `committed`, `pushed`, `merged` or `request-merged`.
-   Each key appears at most once per column. Any other line is a
-   description line, and consecutive description lines join with one
-   space. Skills, ranks, session, gate and description are all optional.
-5. Blank lines and indentation are ignored. At least one column is
-   required.
-6. A document that breaks one of these rules is refused, naming the line
-   it broke on and what went wrong.
+The top of the document has three keys:
+
+| Key | What it holds |
+| --- | --- |
+| `name` | The name of the workflow, in kebab case. Required. |
+| `description` | What the workflow is for. `ariadne workflow ls` and the pickers show it. |
+| `steps` | The list of steps, with one step or more. Required. |
+
+A step has these keys. Only `id` is required:
+
+| Key | What it holds |
+| --- | --- |
+| `id` | The name of the step in its own list, in kebab case. |
+| `title` | The title on the board. Without it, the board shows the `id`. |
+| `description` | What the agent of the step does. |
+| `skills` | The list of skills that the agent loads. |
+| `ranks` | The [capability band](#capability-bands): one or more of `fast`, `balanced`, `frontier`, `flagship` and `local`. |
+| `session` | The `id` of an earlier step of the same list. The step runs in the [session of that step](#shared-sessions), so it takes no `ranks`. |
+| `gate` | What must be true before the next step starts: one [gate](#gates), or a list. |
+| `subflow` | The steps of each subtask. See [A step with subtasks](#a-step-with-subtasks). |
+| `parallel` | The members of the step. See [A parallel step](#a-parallel-step). |
+
+An entry of the list can also be an [include](#an-include) in place of a step.
+
+Ariadne reads the document in a strict way:
+
+- Each value is read as its text, so `title: no` is the title `no`.
+- A text can go over more than one line, and each run of white space in it
+  is one space.
+- A list has the form `[a, b]` or one `- a` line for each entry.
+- An anchor, an alias, a tag, an unknown key and a key that stands two times
+  are refused.
+- A comment stays in the document, and changes nothing.
+
+Each refusal names the line of the document and what is wrong with it.
+
+### A step with subtasks
+
+A step with a `subflow` splits its task into subtasks. Each subtask runs the
+steps of the `subflow`. That list is a scope of its own: an `id` in it can be
+the same as one in the list above, and a `session` names a step of the same
+list. Such a step takes no gate that waits for a landing.
+
+```yaml
+name: plan-and-build
+description: Split a change into subtasks, and check the whole.
+steps:
+  - id: plan
+    title: Plan
+    description: Split the change, and staff each part.
+    ranks: [frontier]
+    subflow:
+      - id: develop
+        title: Develop
+        skills: [coding]
+        ranks: [fast, balanced]
+        gate: committed
+      - id: review
+        title: Review
+        skills: [code-review]
+        ranks: [balanced]
+  - id: validate
+    title: Validate
+    description: Check the whole change.
+    skills: [code-review]
+    ranks: [frontier]
+```
+
+### A parallel step
+
+A step with `parallel` has two members or more, and one agent works each
+member at the same time. A member takes `id`, `title`, `description`,
+`skills` and `ranks`. The step itself takes `id`, `title` and `description`
+alone. The first step of a list cannot be a parallel step.
+
+```yaml
+name: two-reviews
+description: Build a change, and review it from two sides.
+steps:
+  - id: develop
+    title: Develop
+    skills: [coding]
+    gate: committed
+  - id: reviews
+    title: Reviews
+    parallel:
+      - id: correctness
+        title: Correctness
+        skills: [code-review]
+        ranks: [frontier]
+      - id: architecture
+        title: Architecture
+        skills: [architecture-review]
+        ranks: [frontier]
+```
+
+### An include
+
+An entry with `include` stands for the steps of another workflow of the
+catalog. It takes no other key. An `id` still stands one time in the list
+after the steps are put in, and a later `session` can name an included step.
+
+```yaml
+name: review-and-announce
+description: The usual flow, with a note at the end.
+steps:
+  - include: develop-review-merge
+  - id: announce
+    title: Announce
+    description: Write what changed for the users.
+    session: develop
+```
+
+A save is refused where the included workflow does not exist, where includes
+lead back to the document, and where the change breaks a workflow that
+includes this one. An included workflow cannot be deleted.
+
+### What does not run yet
+
+This release reads, checks, saves and shows each form above. It does not yet
+run a `subflow`, a `parallel` list, an `include`, or the gates `landed` and
+`approved`. A goal or a task on a workflow with one of them is refused, and
+the refusal names the part.
+
+### A document of an earlier release
+
+Earlier releases had a text form that started with `workflow <name>`. The
+upgrade writes each stored document again in YAML, with the same columns. The
+text form is refused after that.
+
+A stored document that broke the rules of the text form stays as it is.
+`ariadne workflow ls` and the Workflows screen mark it and show its refusal.
+No goal and no task runs on it until you save a YAML document over it.
+
+A [host](hosts.md) of an earlier release gets no workflow from this one.
+Update Ariadne on that host.
 
 ## The two workflows for goals
 
@@ -79,21 +191,24 @@ keeps it until it merges or closes. It runs the same way: the `pr` column
 runs in the `develop` session, and that session keeps the request until it
 merges or closes. Its agent loads `coding` and `pr-babysit`.
 
-```
-workflow develop-review-pr
-  develop[Develop]
-    Build the task on its branch and commit it.
-    skills: coding
-    ranks: fast, balanced, frontier, flagship
+```yaml
+name: develop-review-pr
+steps:
+  - id: develop
+    title: Develop
+    description: Build the task on its branch and commit it.
+    skills: [coding]
+    ranks: [fast, balanced, frontier, flagship]
     gate: committed
-  review[Review]
-    Judge the change against the task and the repository rules.
-    Fail the step with the changes to make.
-    skills: code-review
-    ranks: balanced, frontier, flagship
-  pr[Pull request]
-    Push the branch, open the request and keep it until it merges or closes.
-    skills: pr-babysit
+  - id: review
+    title: Review
+    description: Judge the change against the task and the repository rules.
+    skills: [code-review]
+    ranks: [balanced, frontier, flagship]
+  - id: pr
+    title: Pull request
+    description: Keep the task's request until it merges or closes.
+    skills: [pr-babysit]
     session: develop
     gate: request-merged
 ```
@@ -159,6 +274,11 @@ the next column, or finishes from the last one:
 | `pushed` | The remote holds the branch's current tip. |
 | `merged` | The supplied merge commit, and the task's branch, are both ancestors of the base branch. |
 | `request-merged` | A fresh read of the forge says the task's pull request merged. |
+| `landed` | The task landed in the way that its repository asks for. [Not run yet](#what-does-not-run-yet). |
+| `approved` | You approved the step. [Not run yet](#what-does-not-run-yet). |
+
+`approved` can stand beside `committed` or `pushed`, as
+`gate: [committed, approved]`. No other two gates stand together.
 
 A gate that fails answers 409 and leaves the task on its column; nothing
 moves. The current column's agent can open the task's pull request before
@@ -172,8 +292,8 @@ A column's `ranks` says how capable a model its agent may run on: `fast` is
 quick and cheap, `balanced` is an everyday model, `frontier` is a highly
 capable one for hard work, `flagship` is a vendor's most capable and most
 costly model, for the hardest work only, and `local` runs on your own machine. A column may name more
-than one, and planning may staff it on any rank it names — `ranks: balanced,
-frontier` lets either answer. `ariadne models rank` sets which model answers
+than one, and planning may staff it on any rank it names — `ranks: [balanced,
+frontier]` lets either answer. `ariadne models rank` sets which model answers
 to each rank — see [Using the CLI](cli.md#work-with-tasks). A column with no
 `ranks` is staffed on whichever model the task's creator or the orchestrator
 picks. Planning assesses every task case by case, uses the smallest capable
@@ -185,20 +305,22 @@ demands justify it.
 ```sh
 ariadne workflow ls
 ariadne workflow show develop-review-merge
-ariadne workflow check --file draft.md
-ariadne workflow create my-workflow --file draft.md
-ariadne workflow update my-workflow --file draft.md
+ariadne workflow check --file draft.yaml
+ariadne workflow create my-workflow --file draft.yaml
+ariadne workflow update my-workflow --file draft.yaml
 ariadne workflow reset develop-review-merge
 ariadne workflow rm my-workflow
 ```
 
 `create` and `update` read the document from `--file`, or from stdin where
 none is named or where `-` names it. `check` parses a draft without saving
-it anywhere, and prints its columns, or the line a rule broke on. `show`
+it anywhere, and prints its steps, its subflows and its members, or the line a
+rule broke on. `show`
 prints the document whole. Resetting puts a shipped workflow back on its
 shipped text; deleting removes one of your own. Neither verb works on the
 other kind: a shipped workflow refuses delete, and one of your own refuses
-reset. A workflow a goal or a repository still names refuses delete too.
+reset. A workflow that a goal, a repository or an include still names refuses
+delete too.
 
 In the desktop app, the Workflows screen lists shipped and your own
 workflows in two groups, each opening a document editor with a parsed

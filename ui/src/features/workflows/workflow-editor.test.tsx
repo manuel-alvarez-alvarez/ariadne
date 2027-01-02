@@ -123,24 +123,30 @@ describe("the workflow editor", () => {
     renderScreen(<WorkflowEditor workflow={workflow} onDeleted={vi.fn()} />)
 
     await screen.findByRole("heading", { name: "Develop" })
-    // One parse call, plus the skill catalog the completions and hover help read.
-    expect(daemonFetch).toHaveBeenCalledTimes(2)
+    const parses = daemonFetch.mock.calls.filter(
+      ([input]) => input instanceof Request && input.url.endsWith("/v1/workflows/parse"),
+    )
+    expect(parses).toHaveLength(1)
   })
 
-  it("marks the line the parser refuses in the editor", async () => {
+  it("marks the line that the parser refuses", async () => {
     daemonFetch.mockImplementation(
       async () =>
         new Response(
           JSON.stringify({
-            error: { code: "workflow_invalid", message: "Unknown rank", details: { line: 2 } },
+            error: { code: "workflow_invalid", message: "Unknown rank", details: { line: 5 } },
           }),
           { status: 400, headers: { "content-type": "application/json" } },
         ),
     )
-    renderScreen(<WorkflowEditor workflow={aWorkflow()} onDeleted={vi.fn()} />)
+    const draft =
+      "name: release\nsteps:\n  - id: develop\n    title: Develop\n    ranks: [quick]\n    gate: pushed"
+    renderScreen(<WorkflowEditor workflow={aWorkflow({ document: draft })} onDeleted={vi.fn()} />)
 
-    expect((await screen.findByRole("alert")).textContent).toContain("Line 2: Unknown rank")
-    expect(document.querySelector(".cm-lintRange-error")).not.toBeNull()
+    expect((await screen.findByRole("alert")).textContent).toContain("Line 5: Unknown rank")
+    expect(document.querySelector(".cm-lintRange-error")?.textContent?.trim()).toBe(
+      "ranks: [quick]",
+    )
   })
 })
 
@@ -159,7 +165,8 @@ describe("workflowAutocomplete, applied through CodeMirror", () => {
   })
 
   it("replaces only the rank token the cursor sits inside, keeping the rest of the band", async () => {
-    const text = "workflow develop-review\n  develop[Develop]\n    ranks: balanced, frontier, local"
+    const text =
+      "name: develop-review\nsteps:\n  - id: develop\n    ranks: [balanced, frontier, local]"
     const cursor = text.indexOf("frontier") + 2 // "fr|ontier"
     // `interactionDelay` (CodeMirror's own anti-click-through guard on
     // `acceptCompletion`) is irrelevant here; the config facet combines
@@ -168,7 +175,10 @@ describe("workflowAutocomplete, applied through CodeMirror", () => {
       state: EditorState.create({
         doc: text,
         selection: { anchor: cursor },
-        extensions: [workflowAutocomplete([]), autocompletion({ interactionDelay: 0 })],
+        extensions: [
+          workflowAutocomplete({ skills: [], workflows: [] }),
+          autocompletion({ interactionDelay: 0 }),
+        ],
       }),
       parent: document.body,
     })

@@ -13,7 +13,7 @@ import { EventStreamProvider } from "@/events/provider"
 import { shortId } from "@/lib/format"
 import { useSettingsStore } from "@/stores/settings"
 import { FakeEventSource, stubEventSource } from "@/test/event-source"
-import { aGoal, aRepository, aSession, aSessionPage, aTask } from "@/test/fixtures"
+import { aGoal, aRepository, aSession, aSessionPage, aStep, aTask } from "@/test/fixtures"
 import { errorResponse, renderScreen } from "@/test/harness"
 import { forgetHosts, type SeenRequest, stubHosts } from "@/test/hosts"
 import { byContent } from "@/test/text-content"
@@ -205,7 +205,9 @@ it("edits a worker draft using its saved workflow without a goal", async () => {
       execution_owner: "worker-id",
       workflow: {
         name: "saved",
-        steps: [{ id: "build", title: "Saved build", description: "", skills: [], ranks: [] }],
+        steps: [
+          aStep({ id: "build", title: "Saved build", description: "", skills: [], ranks: [] }),
+        ],
       },
       revision: 1,
       authorized: false,

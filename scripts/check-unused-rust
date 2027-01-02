@@ -52,6 +52,12 @@ IGNORED = {
     "crates/ariadne-api/src/pull_requests.rs: FailedCheckDto": (
         "the element type of the public field `PullRequestDto::failed_checks`; utoipa names it"
     ),
+    "crates/ariadne-core/src/workflow.rs: StepLines": (
+        "the type of the public field `WorkflowStep::lines`; the store builds a step with its default"
+    ),
+    "crates/ariadne-core/src/workflow.rs: WorkflowMember": (
+        "the element type of the public field `WorkflowStep::members`; its callers read the fields"
+    ),
     "crates/ariadne-store/src/defaults.rs: BuiltinSkill": (
         "the element type of the public `BUILTIN_SKILLS`; its callers read the fields"
     ),

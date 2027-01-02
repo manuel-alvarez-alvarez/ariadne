@@ -15,7 +15,7 @@ import type { AttentionItemDto, PullRequestDto, RepositoryDto } from "@/api"
 import { dispatchDomainEvent } from "@/events/dispatch"
 import { type AttentionItem, attentionTarget } from "@/features/goals/attention"
 import { factLabels, factsOf, isWide } from "@/test/facts"
-import { aGoal, aModel, aSession, aSessionPage, aTask } from "@/test/fixtures"
+import { aGoal, aModel, aSession, aSessionPage, aStep, aTask } from "@/test/fixtures"
 import { daemonFetch, jsonResponse, renderScreen } from "@/test/harness"
 import { headerMenuItem } from "@/test/header-menu"
 import { pull } from "@/test/pull-request"
@@ -715,13 +715,14 @@ it("reads the change again when its tab opens again", async () => {
 
 /** A request that a task of a goal keeps, with one session on each of its two columns. */
 function keptByTask(goal: () => Response | Promise<Response>) {
-  const step = (id: string, title: string) => ({
-    id,
-    title,
-    description: "",
-    skills: [],
-    ranks: [],
-  })
+  const step = (id: string, title: string) =>
+    aStep({
+      id,
+      title,
+      description: "",
+      skills: [],
+      ranks: [],
+    })
   const task = aTask({
     id: "task-1",
     goal_id: "goal-1",

@@ -1945,7 +1945,10 @@ async fn all_reads_each_host_gives_a_piped_document_to_each_host() {
     {
         use tokio::io::AsyncWriteExt;
         let mut stdin = child.stdin.take().unwrap();
-        stdin.write_all(b"workflow x\n  a[A]\n").await.unwrap();
+        stdin
+            .write_all(b"name: x\nsteps:\n  - id: a\n    title: A\n")
+            .await
+            .unwrap();
     }
     let output = child.wait_with_output().await.unwrap();
     let stderr = String::from_utf8_lossy(&output.stderr);

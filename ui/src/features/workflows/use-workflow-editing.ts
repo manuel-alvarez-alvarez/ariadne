@@ -5,6 +5,7 @@ import type { LineProblem } from "@/components/document-editor"
 import { skillsQueryOptions } from "@/features/skills/queries"
 import { describeError } from "@/lib/format"
 
+import { workflowsQueryOptions } from "./queries"
 import { useWorkflowParse, type WorkflowParseResult } from "./use-workflow-parse"
 import { workflowAutocomplete, workflowHover } from "./workflow-help-extensions"
 
@@ -14,7 +15,7 @@ type WorkflowEditing = {
   extensions: ReturnType<typeof workflowAutocomplete>[]
 }
 
-/** The parse, its error mark and the skill-aware extensions a workflow document editor needs. */
+/** What a workflow document editor needs: the parse, its error mark and the help. */
 export function useWorkflowEditing(document: string): WorkflowEditing {
   const parsed = useWorkflowParse(document)
   const { error, errorLine } = parsed
@@ -22,7 +23,11 @@ export function useWorkflowEditing(document: string): WorkflowEditing {
     () => (errorLine ? [{ line: errorLine, message: describeError(error) }] : []),
     [error, errorLine],
   )
-  const skills = useQuery(skillsQueryOptions()).data ?? []
-  const extensions = useMemo(() => [workflowAutocomplete(skills), workflowHover(skills)], [skills])
+  const skills = useQuery(skillsQueryOptions()).data
+  const workflows = useQuery(workflowsQueryOptions("local")).data
+  const extensions = useMemo(() => {
+    const catalogs = { skills: skills ?? [], workflows: workflows ?? [] }
+    return [workflowAutocomplete(catalogs), workflowHover(catalogs)]
+  }, [skills, workflows])
   return { parsed, problems, extensions }
 }

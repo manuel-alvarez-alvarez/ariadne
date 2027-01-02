@@ -10587,7 +10587,7 @@
         "properties": {
           "document": {
             "type": "string",
-            "description": "The whole workflow document. Its `workflow <name>` line must equal\n`name`."
+            "description": "The whole workflow document, in YAML. Its `name` must equal `name`."
           },
           "name": {
             "type": "string",
@@ -12961,6 +12961,13 @@
           }
         }
       },
+      "IncludeForm": {
+        "type": "string",
+        "description": "The `form` of an entry that is no step.",
+        "enum": [
+          "include"
+        ]
+      },
       "InputAttachment": {
         "oneOf": [
           {
@@ -13192,6 +13199,24 @@
               "type": "string"
             },
             "description": "What the inspected machine lacks that no selection needs: a setup can\ngo on without it."
+          }
+        }
+      },
+      "InvalidWorkflowDto": {
+        "type": "object",
+        "description": "Why a stored document does not parse.",
+        "required": [
+          "line",
+          "message"
+        ],
+        "properties": {
+          "line": {
+            "type": "integer",
+            "description": "One-based line of the document.",
+            "minimum": 0
+          },
+          "message": {
+            "type": "string"
           }
         }
       },
@@ -13950,19 +13975,25 @@
       },
       "ParsedWorkflowDto": {
         "type": "object",
-        "description": "Response of `POST /v1/workflows/parse`: a document's name and columns,\nread without saving it anywhere.",
+        "description": "Response of `POST /v1/workflows/parse`: what a document says, read without\nsaving it anywhere.",
         "required": [
           "name",
           "steps"
         ],
         "properties": {
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "name": {
             "type": "string"
           },
           "steps": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/WorkflowStepDto"
+              "$ref": "#/components/schemas/WorkflowEntryDto"
             }
           }
         }
@@ -17364,14 +17395,24 @@
         ],
         "description": "One step of a turn, tagged by `type`."
       },
+      "StepForm": {
+        "type": "string",
+        "description": "How a step runs: one agent works an agent step, and a parallel step has one\nagent for each of its members.",
+        "enum": [
+          "agent",
+          "parallel"
+        ]
+      },
       "StepGate": {
         "type": "string",
-        "description": "What a step waits for before the next one may start: the author's commit,\na push, a merge onto the base, or a request merged by a human.",
+        "description": "What a step waits for before the next one may start: the author's commit,\na push, a merge onto the base, a request merged by a human, the landing\nthat the repository asks for, or the approval of the user.",
         "enum": [
           "committed",
           "pushed",
           "merged",
-          "request_merged"
+          "request_merged",
+          "landed",
+          "approved"
         ]
       },
       "SubagentRefDto": {
@@ -20162,30 +20203,77 @@
           "created_at": {
             "type": "string"
           },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The `description` of the document, where it has one."
+          },
           "document": {
             "type": "string",
             "description": "The effective document: the override, or the text Ariadne ships."
           },
+          "invalid": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/InvalidWorkflowDto",
+                "description": "The refusal of a stored document that the upgrade to YAML could not\nconvert. No task runs on such a workflow until a save repairs it."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "name": {
             "type": "string",
-            "description": "Kebab-case; named on the document's first line.",
+            "description": "Kebab-case; the `name` of the document.",
             "example": "develop-review-merge"
           },
           "steps": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/WorkflowStepDto"
+              "$ref": "#/components/schemas/WorkflowEntryDto"
             },
-            "description": "`document`, parsed into its columns."
+            "description": "`document`, parsed into its entries. Empty where it does not parse."
           },
           "updated_at": {
             "type": "string"
           }
         }
       },
-      "WorkflowStepDto": {
+      "WorkflowEntryDto": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/WorkflowStepDto"
+          },
+          {
+            "$ref": "#/components/schemas/WorkflowIncludeDto"
+          }
+        ],
+        "description": "One entry of a list of steps of a workflow document. `form` tells the two\napart."
+      },
+      "WorkflowIncludeDto": {
         "type": "object",
-        "description": "One column of a workflow.",
+        "description": "An entry that the steps of another workflow take the place of.",
+        "required": [
+          "form",
+          "workflow"
+        ],
+        "properties": {
+          "form": {
+            "$ref": "#/components/schemas/IncludeForm"
+          },
+          "workflow": {
+            "type": "string",
+            "description": "The name of the workflow.",
+            "example": "develop-review-merge"
+          }
+        }
+      },
+      "WorkflowMemberDto": {
+        "type": "object",
+        "description": "One member of a parallel step: the work of one agent.",
         "required": [
           "id",
           "title",
@@ -20197,21 +20285,70 @@
           "description": {
             "type": "string"
           },
-          "gate": {
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/StepGate",
-                "description": "What the step waits for before the next one starts, where the\ndocument named one."
-              },
-              {
-                "type": "null"
-              }
-            ]
+          "id": {
+            "type": "string",
+            "description": "Kebab-case, unique within the list that holds the parallel step."
+          },
+          "ranks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ModelRank"
+            }
+          },
+          "skills": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "title": {
+            "type": "string"
+          }
+        }
+      },
+      "WorkflowStepDto": {
+        "type": "object",
+        "description": "One step of a workflow, or of the saved steps of a goal or a task.",
+        "required": [
+          "form",
+          "id",
+          "title",
+          "description",
+          "skills",
+          "ranks",
+          "gates",
+          "subflow",
+          "members"
+        ],
+        "properties": {
+          "description": {
+            "type": "string"
+          },
+          "form": {
+            "$ref": "#/components/schemas/StepForm",
+            "description": "A daemon of the release before gives none: it has agent steps alone."
+          },
+          "gates": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StepGate"
+            },
+            "description": "What the step waits for before the next one starts, in the order of\nthe document: none, one or two gates."
           },
           "id": {
             "type": "string",
-            "description": "Kebab-case, unique within the workflow.",
+            "description": "Kebab-case, unique within its list of steps.",
             "example": "develop"
+          },
+          "members": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/WorkflowMemberDto"
+            },
+            "description": "The members of a parallel step. Null for an agent step."
           },
           "ranks": {
             "type": "array",
@@ -20233,6 +20370,16 @@
               "type": "string"
             },
             "description": "The skills an agent on this step loads."
+          },
+          "subflow": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/WorkflowEntryDto"
+            },
+            "description": "The steps of each subtask of a fan-out step. Null for each other step."
           },
           "title": {
             "type": "string",

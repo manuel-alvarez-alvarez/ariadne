@@ -3668,7 +3668,7 @@ async fn a_merged_skill_is_renamed_in_workflow_documents_and_goal_columns_on_ope
     store
         .create_workflow(NewWorkflow {
             name: "custom-wf".into(),
-            document: "workflow custom-wf\n  build[Build]\n    Do the work.\n    skills: coding, code-review\n".into(),
+            document: "name: custom-wf\nsteps:\n  - id: build\n    title: Build\n    description: Do the work.\n    skills: [coding, code-review]\n".into(),
         })
         .await
         .unwrap();
@@ -3694,7 +3694,7 @@ async fn a_merged_skill_is_renamed_in_workflow_documents_and_goal_columns_on_ope
         .await
         .unwrap();
     sqlx::query("UPDATE workflows SET document = ? WHERE name = 'custom-wf'")
-        .bind("workflow custom-wf\n  build[Build]\n    Do the work.\n    skills: refactoring, coding, spec-review\n")
+        .bind("name: custom-wf\nsteps:\n  - id: build\n    title: Build\n    description: Do the work.\n    skills: [refactoring, coding, spec-review]\n")
         .execute(&pool)
         .await
         .unwrap();
@@ -3718,7 +3718,7 @@ async fn a_merged_skill_is_renamed_in_workflow_documents_and_goal_columns_on_ope
         .expect("the workflow keeps its own document");
     assert_eq!(
         document,
-        "workflow custom-wf\n  build[Build]\n    Do the work.\n    skills: coding, code-review\n",
+        "name: custom-wf\nsteps:\n  - id: build\n    title: Build\n    description: Do the work.\n    skills: [coding, code-review]\n",
         "the merged names are rewritten once, in the order they were listed"
     );
     store
@@ -3805,7 +3805,7 @@ async fn a_user_skill_called_explainer_moves_to_a_free_name_with_its_work() {
     store
         .create_workflow(NewWorkflow {
             name: "custom-wf".into(),
-            document: "workflow custom-wf\n  build[Build]\n    Do the work.\n    skills: coding\n"
+            document: "name: custom-wf\nsteps:\n  - id: build\n    title: Build\n    description: Do the work.\n    skills: [coding]\n"
                 .into(),
         })
         .await
@@ -3874,7 +3874,7 @@ async fn a_user_skill_called_explainer_moves_to_a_free_name_with_its_work() {
         let workflow = store.get_workflow("custom-wf").await.unwrap();
         let document = workflow.document.unwrap();
         assert!(
-            document.contains("skills: explainer-custom-2, coding\n"),
+            document.contains("skills: [explainer-custom-2, coding]\n"),
             "{document}"
         );
     }
@@ -4804,7 +4804,7 @@ async fn a_skill_a_workflow_column_still_names_cannot_be_deleted() {
         .create_workflow(NewWorkflow {
             name: "custom-wf".into(),
             document:
-                "workflow custom-wf\n  build[Build]\n    Do the work.\n    skills: custom-check\n"
+                "name: custom-wf\nsteps:\n  - id: build\n    title: Build\n    description: Do the work.\n    skills: [custom-check]\n"
                     .into(),
         })
         .await
@@ -4837,7 +4837,7 @@ async fn a_skill_a_goals_snapshot_still_names_cannot_be_deleted() {
         .create_workflow(NewWorkflow {
             name: "custom-wf".into(),
             document:
-                "workflow custom-wf\n  build[Build]\n    Do the work.\n    skills: custom-check\n"
+                "name: custom-wf\nsteps:\n  - id: build\n    title: Build\n    description: Do the work.\n    skills: [custom-check]\n"
                     .into(),
         })
         .await
@@ -4860,7 +4860,7 @@ async fn a_skill_a_goals_snapshot_still_names_cannot_be_deleted() {
     store
         .set_workflow_document(
             "custom-wf",
-            "workflow custom-wf\n  build[Build]\n    Do the work.\n",
+            "name: custom-wf\nsteps:\n  - id: build\n    title: Build\n    description: Do the work.\n",
         )
         .await
         .unwrap();
@@ -4955,7 +4955,7 @@ async fn concurrent_workflow_creation_and_skill_deletion_never_both_succeed() {
     let create = store.create_workflow(NewWorkflow {
         name: "custom-flow".into(),
         document:
-            "workflow custom-flow\n  build[Build]\n    Do the work.\n    skills: custom-check\n"
+            "name: custom-flow\nsteps:\n  - id: build\n    title: Build\n    description: Do the work.\n    skills: [custom-check]\n"
                 .into(),
     });
     let delete = store.delete_skill("custom-check");
@@ -5015,7 +5015,7 @@ async fn concurrent_goal_creation_never_outruns_a_workflow_edit_or_skill_deletio
         .create_workflow(NewWorkflow {
             name: "custom-flow".into(),
             document:
-                "workflow custom-flow\n  build[Build]\n    Do the work.\n    skills: custom-check\n"
+                "name: custom-flow\nsteps:\n  - id: build\n    title: Build\n    description: Do the work.\n    skills: [custom-check]\n"
                     .into(),
         })
         .await
@@ -5030,7 +5030,7 @@ async fn concurrent_goal_creation_never_outruns_a_workflow_edit_or_skill_deletio
 
     let edit = store.set_workflow_document(
         "custom-flow",
-        "workflow custom-flow\n  build[Build]\n    Do the work.\n",
+        "name: custom-flow\nsteps:\n  - id: build\n    title: Build\n    description: Do the work.\n",
     );
     let delete = store.delete_skill("custom-check");
     let create = store.create_goal(NewGoal {
@@ -6647,6 +6647,17 @@ async fn babysitting_a_request_of_mine_writes_its_pin_and_its_skills() {
     assert!(stopped.babysit_skills().is_empty());
 }
 
+/// The step at `index` of the list of `workflow`.
+fn step_of(
+    workflow: &ariadne_store::Workflow,
+    index: usize,
+) -> ariadne_core::workflow::WorkflowStep {
+    match workflow.parsed().unwrap().steps.remove(index) {
+        ariadne_core::workflow::WorkflowEntry::Step(step) => *step,
+        entry => panic!("{entry:?} is no step"),
+    }
+}
+
 /// Every shipped workflow is seeded into a fresh database on the text
 /// Ariadne ships, storing none of it, the same way a skill is.
 #[tokio::test]
@@ -6666,12 +6677,12 @@ async fn a_fresh_database_is_seeded_with_every_shipped_workflow_on_its_own_text(
     );
 
     let merge = store.get_workflow("develop-review-merge").await.unwrap();
-    assert_eq!(merge.steps().len(), 3);
-    assert_eq!(merge.steps()[0].id, "develop");
+    assert_eq!(merge.parsed().unwrap().steps.len(), 3);
+    assert_eq!(step_of(&merge, 0).id, "develop");
 
     let pr = store.get_workflow("develop-review-pr").await.unwrap();
-    assert_eq!(pr.steps().len(), 3);
-    assert_eq!(pr.steps()[2].id, "pr");
+    assert_eq!(pr.parsed().unwrap().steps.len(), 3);
+    assert_eq!(step_of(&pr, 2).id, "pr");
 }
 
 /// Seeding a workflow is by name and overwrites no document the database
@@ -6681,8 +6692,7 @@ async fn a_reopen_reseeds_no_workflow_row_the_database_already_holds() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("test.db");
 
-    let edited =
-        "workflow develop-review-merge\n  solo[Solo]\n    Do it all.\n    skills: coding\n";
+    let edited = "name: develop-review-merge\nsteps:\n  - id: solo\n    title: Solo\n    description: Do it all.\n    skills: [coding]\n";
     let store = Store::open(&path).await.unwrap();
     store
         .set_workflow_document("develop-review-merge", edited)
@@ -6691,7 +6701,7 @@ async fn a_reopen_reseeds_no_workflow_row_the_database_already_holds() {
     store
         .create_workflow(NewWorkflow {
             name: "api-design".into(),
-            document: "workflow api-design\n  build[Build]\n    Do the work.\n    skills: coding\n"
+            document: "name: api-design\nsteps:\n  - id: build\n    title: Build\n    description: Do the work.\n    skills: [coding]\n"
                 .into(),
         })
         .await
@@ -6705,7 +6715,7 @@ async fn a_reopen_reseeds_no_workflow_row_the_database_already_holds() {
         !reopened.document_is_default(),
         "the edit survived the reopen"
     );
-    assert_eq!(reopened.steps()[0].id, "solo");
+    assert_eq!(step_of(&reopened, 0).id, "solo");
     assert!(
         matches!(
             store.get_workflow("api-design").await,
@@ -6729,7 +6739,7 @@ async fn workflow_crud_and_the_two_refusals_that_tell_them_apart() {
     let mine = store
         .create_workflow(NewWorkflow {
             name: "api-design".into(),
-            document: "workflow api-design\n  build[Build]\n    Do the work.\n    skills: coding\n"
+            document: "name: api-design\nsteps:\n  - id: build\n    title: Build\n    description: Do the work.\n    skills: [coding]\n"
                 .into(),
         })
         .await
@@ -6740,7 +6750,7 @@ async fn workflow_crud_and_the_two_refusals_that_tell_them_apart() {
         store
             .create_workflow(NewWorkflow {
                 name: "develop-review-merge".into(),
-                document: "workflow develop-review-merge\n  a[A]\n    Do it.\n    skills: coding\n"
+                document: "name: develop-review-merge\nsteps:\n  - id: a\n    title: A\n    description: Do it.\n    skills: [coding]\n"
                     .into(),
             })
             .await,
@@ -6764,14 +6774,14 @@ async fn workflow_crud_and_the_two_refusals_that_tell_them_apart() {
     let edited = store
         .set_workflow_document(
             "develop-review-merge",
-            "workflow develop-review-merge\n  solo[Solo]\n    Do it all.\n    skills: coding\n",
+            "name: develop-review-merge\nsteps:\n  - id: solo\n    title: Solo\n    description: Do it all.\n    skills: [coding]\n",
         )
         .await
         .unwrap();
     assert!(!edited.document_is_default());
     let reset = store.reset_workflow("develop-review-merge").await.unwrap();
     assert!(reset.document_is_default());
-    assert_eq!(reset.steps()[0].id, "develop");
+    assert_eq!(step_of(&reset, 0).id, "develop");
 }
 
 /// A workflow column can only name a skill that exists: the name is a
@@ -6783,7 +6793,7 @@ async fn a_workflow_save_refuses_an_unknown_skill_naming_it() {
         .create_workflow(NewWorkflow {
             name: "api-design".into(),
             document:
-                "workflow api-design\n  build[Build]\n    Do the work.\n    skills: telepathy\n"
+                "name: api-design\nsteps:\n  - id: build\n    title: Build\n    description: Do the work.\n    skills: [telepathy]\n"
                     .into(),
         })
         .await;
@@ -6803,7 +6813,7 @@ async fn a_workflow_save_refuses_the_orchestrators_skill_and_the_reviewer_sessio
             .create_workflow(NewWorkflow {
                 name: "api-design".into(),
                 document: format!(
-                    "workflow api-design\n  build[Build]\n    Do the work.\n    skills: {forbidden}\n"
+                    "name: api-design\nsteps:\n  - id: build\n    title: Build\n    description: Do the work.\n    skills: [{forbidden}]\n"
                 ),
             })
             .await;
@@ -6815,7 +6825,7 @@ async fn a_workflow_save_refuses_the_orchestrators_skill_and_the_reviewer_sessio
         .create_workflow(NewWorkflow {
             name: "api-design".into(),
             document:
-                "workflow api-design\n  pr[Pull request]\n    Keep it.\n    skills: pr-babysit\n"
+                "name: api-design\nsteps:\n  - id: pr\n    title: Pull request\n    description: Keep it.\n    skills: [pr-babysit]\n"
                     .into(),
         })
         .await
@@ -6994,7 +7004,9 @@ async fn workflow_snapshots_keep_their_columns_and_references_prevent_deletion()
     store
         .create_workflow(NewWorkflow {
             name: "custom".into(),
-            document: "workflow custom\n build[Build]\n skills: pr-babysit\n".into(),
+            document:
+                "name: custom\nsteps:\n  - id: build\n    title: Build\n    skills: [pr-babysit]\n"
+                    .into(),
         })
         .await
         .unwrap();
@@ -7028,7 +7040,10 @@ async fn workflow_snapshots_keep_their_columns_and_references_prevent_deletion()
     let goal = store.create_goal(make()).await.unwrap();
     assert_eq!(goal.workflow, "custom");
     store
-        .set_workflow_document("custom", "workflow custom\n other[Other]\n")
+        .set_workflow_document(
+            "custom",
+            "name: custom\nsteps:\n  - id: other\n    title: Other\n",
+        )
         .await
         .unwrap();
     assert_eq!(store.goal_steps(&goal.id).await.unwrap()[0].id, "build");
@@ -7079,7 +7094,9 @@ async fn a_workflow_named_only_by_a_terminal_goal_can_be_deleted() {
     store
         .create_workflow(NewWorkflow {
             name: "custom".into(),
-            document: "workflow custom\n build[Build]\n skills: pr-babysit\n".into(),
+            document:
+                "name: custom\nsteps:\n  - id: build\n    title: Build\n    skills: [pr-babysit]\n"
+                    .into(),
         })
         .await
         .unwrap();
@@ -7143,7 +7160,7 @@ async fn concurrent_goal_creation_never_outruns_a_workflow_deletion() {
         .create_workflow(NewWorkflow {
             name: "custom-flow".into(),
             document:
-                "workflow custom-flow\n  build[Build]\n    Do the work.\n    skills: pr-babysit\n"
+                "name: custom-flow\nsteps:\n  - id: build\n    title: Build\n    description: Do the work.\n    skills: [pr-babysit]\n"
                     .into(),
         })
         .await
@@ -7512,7 +7529,7 @@ async fn pull_request_operations_run_on_no_workflow_of_the_catalog() {
         let taken = store
             .create_workflow(NewWorkflow {
                 name: name.into(),
-                document: format!("workflow {name}\n  {column}[Column]\n    skills: coding\n"),
+                document: format!("name: {name}\nsteps:\n  - id: {column}\n    title: Column\n    skills: [coding]\n"),
             })
             .await;
         let message = format!("{:?}", taken.expect_err("a reserved name"));
@@ -7709,11 +7726,9 @@ async fn operation_gate_upgrade_preserves_custom_settings_and_history() {
             .fetch_one(&pool)
             .await
             .unwrap();
-    let parsed = ariadne_core::workflow::parse(&document).unwrap();
-    assert_eq!(parsed.steps[0].title, "Custom");
     assert_eq!(
-        parsed.steps[0].gate,
-        Some(ariadne_core::workflow::StepGate::RequestMerged)
+        document,
+        "workflow pr-review\n  review[Custom]\n    skills: pr-reviewer\n    ranks: balanced\n\n    gate: request-merged\n"
     );
     let rows: Vec<(String, Option<String>, String)> =
         sqlx::query_as("SELECT goal_id, gate, title FROM goal_steps ORDER BY goal_id")

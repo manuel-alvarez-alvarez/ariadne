@@ -16,6 +16,7 @@ import { resolvePicks } from "@/features/repositories/pairing"
 import { repositoriesQueryOptions } from "@/features/repositories/queries"
 import { skillsQueryOptions } from "@/features/skills/queries"
 import { NO_WORKFLOW } from "@/features/tasks/standalone-task-values"
+import { stepsOf } from "@/features/workflows/entries"
 import { workflowsQueryOptions } from "@/features/workflows/queries"
 import { useSettingsStore } from "@/stores/settings"
 
@@ -143,10 +144,9 @@ export function useNewForm({
   const skillNames = (skills.data ?? [])
     .filter((skill) => skill.seat === "task")
     .map((skill) => skill.name)
-  const steps =
-    kind === "task"
-      ? (taskWorkflows.data?.find((one) => one.name === taskWorkflow)?.steps ?? null)
-      : null
+  const catalogRow =
+    kind === "task" ? taskWorkflows.data?.find((one) => one.name === taskWorkflow) : undefined
+  const steps = catalogRow ? stepsOf(catalogRow.steps) : null
   const agentsLoading =
     host === null ||
     (hostDown === null && models.isPending) ||

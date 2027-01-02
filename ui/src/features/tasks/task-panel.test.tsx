@@ -7,7 +7,7 @@ import { qk, type TaskDto } from "@/api"
 import { EventStreamProvider } from "@/events/provider"
 import { latestSource, stubEventSource } from "@/test/event-source"
 import { factLabels, factsOf, isWide } from "@/test/facts"
-import { aGoal, aSession, aSessionPage, aTask, GOAL_ID } from "@/test/fixtures"
+import { aGoal, aSession, aSessionPage, aStep, aTask, GOAL_ID } from "@/test/fixtures"
 import { daemonFetch, errorResponse, jsonResponse, renderScreen } from "@/test/harness"
 import { headerMenuItem } from "@/test/header-menu"
 import { TaskPanel } from "./task-panel"
@@ -99,20 +99,20 @@ it("changes no view and logs no error when the stream carries a message_sent eve
 it("shows workflow agents by column", async () => {
   const goal = aGoal({
     steps: [
-      {
+      aStep({
         id: "build",
         title: "Build",
         description: "Build the change.",
         skills: ["coding"],
         ranks: [],
-      },
-      {
+      }),
+      aStep({
         id: "test",
         title: "Test",
         description: "Test the change.",
         skills: ["testing"],
         ranks: [],
-      },
+      }),
     ],
   })
   const task = aTask({
@@ -139,7 +139,7 @@ it("draws a goal-less task by its own columns and reads no goal", async () => {
     goal_id: null,
     workflow: "solo",
     step: "build",
-    steps: [{ id: "build", title: "Saved build", description: "", skills: [], ranks: [] }],
+    steps: [aStep({ id: "build", title: "Saved build", description: "", skills: [], ranks: [] })],
     agents: [{ id: "agent-build", step: "build", skills: ["coding"], model: "codex-acp:o3" }],
   })
   renderScreen(<TaskPanel host="local" taskId={task.id} onClose={() => {}} />, {
@@ -291,7 +291,9 @@ it("shows the saved source and workflow when the worker has no goal", async () =
       execution_owner: "worker",
       workflow: {
         name: "saved",
-        steps: [{ id: "build", title: "Saved build", description: "", skills: [], ranks: [] }],
+        steps: [
+          aStep({ id: "build", title: "Saved build", description: "", skills: [], ranks: [] }),
+        ],
       },
       revision: 1,
       authorized: true,

@@ -22,9 +22,12 @@ use ariadne_api::sessions::{SessionDto, SessionEntryDto};
 use ariadne_api::skills::{SkillDto, SkillSeat};
 use ariadne_api::tasks::{AgentUsageDto, TaskAgentDto, TaskDto, TaskTransitionDto, TaskUsageDto};
 use ariadne_api::usage::TokenUsageDto;
-use ariadne_api::workflows::{WorkflowDto, WorkflowStepDto};
+use ariadne_api::workflows::{
+    IncludeForm, InvalidWorkflowDto, ParsedWorkflowDto, StepForm, WorkflowDto, WorkflowEntryDto,
+    WorkflowIncludeDto, WorkflowMemberDto, WorkflowStepDto,
+};
 use ariadne_core::models::agent_of;
-use ariadne_core::workflow::WorkflowStep;
+use ariadne_core::workflow::{StepGate, Workflow, WorkflowEntry, WorkflowStep};
 use ariadne_core::{Seat, TokenUsage};
 use ariadne_store::{self as store, AgentUsage, SessionFilter, Store, StoreError};
 
@@ -98,17 +101,6 @@ dto! {
         document_is_default: s.document_is_default(),
         builtin: s.is_builtin(),
         .. name, created_at, updated_at
-    }
-
-    pub(crate) fn workflow_dto(w: store::Workflow) -> WorkflowDto {
-        document: w.document_text().to_string(),
-        builtin: w.is_builtin(),
-        steps: w.steps().into_iter().map(workflow_step_dto).collect(),
-        .. name, created_at, updated_at
-    }
-
-    pub(crate) fn workflow_step_dto(s: WorkflowStep) -> WorkflowStepDto {
-        .. id, title, description, skills, ranks, session, gate
     }
 
     pub(crate) fn repository_dto(r: store::Repository) -> RepositoryDto {
@@ -568,6 +560,114 @@ pub(crate) async fn goal_dtos_of(
         .collect()
 }
 
+pub(crate) fn workflow_dto(w: store::Workflow) -> WorkflowDto {
+    let (description, steps, invalid) = match w.parsed() {
+        Ok(parsed) => (parsed.description, entry_dtos(parsed.steps), None),
+        Err(e) => {
+            let invalid = InvalidWorkflowDto {
+                line: e.line,
+                message: e.message,
+            };
+            (None, Vec::new(), Some(invalid))
+        }
+    };
+    WorkflowDto {
+        description,
+        document: w.document_text().to_string(),
+        builtin: w.is_builtin(),
+        steps,
+        invalid,
+        name: w.name,
+        created_at: w.created_at,
+        updated_at: w.updated_at,
+    }
+}
+
+pub(super) fn parsed_workflow_dto(parsed: Workflow) -> ParsedWorkflowDto {
+    ParsedWorkflowDto {
+        name: parsed.name,
+        description: parsed.description,
+        steps: entry_dtos(parsed.steps),
+    }
+}
+
+fn entry_dtos(entries: Vec<WorkflowEntry>) -> Vec<WorkflowEntryDto> {
+    entries
+        .into_iter()
+        .map(|entry| match entry {
+            WorkflowEntry::Step(step) => WorkflowEntryDto::Step(Box::new(workflow_step_dto(*step))),
+            WorkflowEntry::Include(include) => WorkflowEntryDto::Include(WorkflowIncludeDto {
+                form: IncludeForm::Include,
+                workflow: include.workflow,
+            }),
+        })
+        .collect()
+}
+
+fn workflow_step_dto(s: WorkflowStep) -> WorkflowStepDto {
+    let parallel = !s.members.is_empty();
+    let members = s.members.into_iter().map(|m| WorkflowMemberDto {
+        id: m.id,
+        title: m.title,
+        description: m.description,
+        skills: m.skills,
+        ranks: m.ranks,
+    });
+    WorkflowStepDto {
+        form: if parallel {
+            StepForm::Parallel
+        } else {
+            StepForm::Agent
+        },
+        id: s.id,
+        title: s.title,
+        description: s.description,
+        skills: s.skills,
+        ranks: s.ranks,
+        session: s.session,
+        gates: s.gates,
+        subflow: s.subflow.map(entry_dtos),
+        members: parallel.then(|| members.collect()),
+    }
+}
+
+/// The steps of a task that another daemon sends, as the store keeps them.
+/// Refused where a step has a part that no engine runs yet.
+pub(super) fn saved_steps(
+    goal_id: &str,
+    steps: &[WorkflowStepDto],
+) -> Result<Vec<store::GoalStep>, StoreError> {
+    steps
+        .iter()
+        .enumerate()
+        .map(|(ordinal, step)| {
+            let gate = match &step.gates[..] {
+                _ if step.subflow.is_some() || step.form == StepForm::Parallel => None,
+                [] => Some(None),
+                [StepGate::Landed | StepGate::Approved] => None,
+                [gate] => Some(Some(gate.as_str().to_string())),
+                _ => None,
+            };
+            Ok(store::GoalStep {
+                goal_id: goal_id.to_string(),
+                ordinal: ordinal as i64,
+                id: step.id.clone(),
+                title: step.title.clone(),
+                description: step.description.clone(),
+                skills: serde_json::to_string(&step.skills).expect("skill names serialize"),
+                ranks: serde_json::to_string(&step.ranks).expect("ranks serialize"),
+                session: step.session.clone(),
+                gate: gate.ok_or_else(|| {
+                    StoreError::Invalid(format!(
+                        "the step {} has a part that this release does not run",
+                        step.id
+                    ))
+                })?,
+            })
+        })
+        .collect()
+}
+
 /// A column a goal snapshotted, as the API answers it.
 pub(super) fn step_dto(s: store::GoalStep) -> Result<WorkflowStepDto, StoreError> {
     let invalid = |field| StoreError::Invalid(format!("column {} has invalid {field}", s.id));
@@ -575,15 +675,16 @@ pub(super) fn step_dto(s: store::GoalStep) -> Result<WorkflowStepDto, StoreError
         skills: serde_json::from_str(&s.skills).map_err(|_| invalid("skills"))?,
         ranks: serde_json::from_str(&s.ranks).map_err(|_| invalid("ranks"))?,
         session: s.session,
-        gate: s
+        gates: s
             .gate
-            .as_deref()
-            .map(str::parse)
-            .transpose()
+            .iter()
+            .map(|gate| gate.parse())
+            .collect::<Result<_, _>>()
             .map_err(|_| invalid("gate"))?,
         id: s.id,
         title: s.title,
         description: s.description,
+        ..WorkflowStepDto::default()
     })
 }
 

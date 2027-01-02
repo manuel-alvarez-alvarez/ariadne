@@ -8,16 +8,28 @@ import type { TaskDto } from "@/api"
 import { qk, taskRow } from "@/api"
 import { dispatchDomainEvent } from "@/events/dispatch"
 import { GoalTasks } from "@/features/goals/goal-tasks"
-import { aTask, aTaskList, aTaskPage, aTaskRow, aTokenUsage, GOAL_ID } from "@/test/fixtures"
+import { aStep, aTask, aTaskList, aTaskPage, aTaskRow, aTokenUsage, GOAL_ID } from "@/test/fixtures"
 import { daemonFetch, jsonResponse, renderScreen } from "@/test/harness"
 import { BOX, LOCAL } from "@/test/hosts"
 import { taskListQueryOptions } from "./queries"
 import { TaskCard } from "./task-card"
 
 const STEPS = [
-  { id: "build", title: "Build", description: "Build the change.", skills: ["coding"], ranks: [] },
-  { id: "test", title: "Test", description: "Test the change.", skills: ["testing"], ranks: [] },
-  { id: "ship", title: "Ship", description: "Ship it.", skills: [], ranks: [] },
+  aStep({
+    id: "build",
+    title: "Build",
+    description: "Build the change.",
+    skills: ["coding"],
+    ranks: [],
+  }),
+  aStep({
+    id: "test",
+    title: "Test",
+    description: "Test the change.",
+    skills: ["testing"],
+    ranks: [],
+  }),
+  aStep({ id: "ship", title: "Ship", description: "Ship it.", skills: [], ranks: [] }),
 ]
 
 const SESSION = "01JSESSION000000000000001"
@@ -276,13 +288,15 @@ it("shows no pull request link without a pr_url, and no branch", () => {
 })
 
 it("keeps a long workflow on one line and folds its far steps", () => {
-  const many = Array.from({ length: 12 }, (_, i) => ({
-    id: `s${i}`,
-    title: `S${i}`,
-    description: "",
-    skills: [],
-    ranks: [],
-  }))
+  const many = Array.from({ length: 12 }, (_, i) =>
+    aStep({
+      id: `s${i}`,
+      title: `S${i}`,
+      description: "",
+      skills: [],
+      ranks: [],
+    }),
+  )
   renderScreen(<TaskCard host="local" task={aTaskRow({ step: "s11" })} steps={many} />)
   const track = screen.getByRole("list", { name: "Workflow steps" })
   expect(within(track).getAllByRole("listitem")).toHaveLength(12)
@@ -313,13 +327,15 @@ it("falls back to the task's update without session activity", () => {
 })
 
 it("lists the folded steps in the fold marker's tooltip", async () => {
-  const many = Array.from({ length: 8 }, (_, i) => ({
-    id: `s${i}`,
-    title: `S${i}`,
-    description: `Does ${i}.`,
-    skills: [],
-    ranks: [],
-  }))
+  const many = Array.from({ length: 8 }, (_, i) =>
+    aStep({
+      id: `s${i}`,
+      title: `S${i}`,
+      description: `Does ${i}.`,
+      skills: [],
+      ranks: [],
+    }),
+  )
   renderScreen(
     <TaskCard host="local" task={aTaskRow({ status: "in_progress", step: "s7" })} steps={many} />,
   )
@@ -522,7 +538,14 @@ it("drops the Stacked on badge when task_updated empties stacked_on", async () =
 
 const SHARED_STEPS = [
   STEPS[0] as (typeof STEPS)[number],
-  { id: "fix", title: "Fix", description: "Fix it.", skills: [], ranks: [], session: "build" },
+  aStep({
+    id: "fix",
+    title: "Fix",
+    description: "Fix it.",
+    skills: [],
+    ranks: [],
+    session: "build",
+  }),
 ]
 
 function sharedCard(host = "local", taskHost?: string, route = "/goals?goal=g1") {

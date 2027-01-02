@@ -34,6 +34,7 @@ import type {
   TaskRowDto,
   TokenUsage,
   WorkflowDto,
+  WorkflowStepDto,
 } from "@/api"
 import { type SessionPages, sessionOrder } from "@/api/session-rows"
 import { type TaskPages, taskPage, taskRow } from "@/api/task-rows"
@@ -51,20 +52,36 @@ const REVIEWER_ID = "01JAGENT0000000000000REVW"
 const REPO_ID = "01JREPO0000000000000000001"
 const LEARNED_ID = "01JLEARNED000000000000001"
 
+/** One agent step, with no skill, no rank and no gate but for the overrides. */
+export function aStep(overrides: Partial<WorkflowStepDto> = {}): WorkflowStepDto {
+  return {
+    form: "agent",
+    id: "develop",
+    title: "Develop",
+    description: "",
+    skills: [],
+    ranks: [],
+    session: null,
+    gates: [],
+    subflow: null,
+    members: null,
+    ...overrides,
+  }
+}
+
 export function aWorkflow(overrides: Partial<WorkflowDto> = {}): WorkflowDto {
   return {
     name: "develop-review-merge",
-    document: "workflow develop-review-merge\n  develop[Develop]\n    Build the task.",
+    document:
+      "name: develop-review-merge\nsteps:\n  - id: develop\n    title: Develop\n    description: Build the task.",
     builtin: true,
     steps: [
-      {
-        id: "develop",
-        title: "Develop",
+      aStep({
         description: "Build the task.",
         skills: ["coding"],
         ranks: ["balanced"],
-        gate: "committed",
-      },
+        gates: ["committed"],
+      }),
     ],
     created_at: STAMP,
     updated_at: STAMP,

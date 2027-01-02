@@ -104,7 +104,7 @@ change shows in the next read.
 `ariadne query EXPR` reads a series selector now. Add `--since SPAN --step
 SPAN` for a range, and `--format json` for the Prometheus response. A counter
 reads its total since the daemon started; the subset the query routes take
-is in [Telemetry](telemetry.md#query-apis).
+is in [Telemetry](telemetry.md#querying-metrics-and-logs).
 
 ```sh
 # Tasks that ended, by every label set

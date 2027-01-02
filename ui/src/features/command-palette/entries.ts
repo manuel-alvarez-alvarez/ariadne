@@ -34,6 +34,7 @@ import { SESSION_ATTENTION_META, seatLabel } from "@/features/sessions/session-d
 import { STALLED_META } from "@/features/tasks/stalled"
 import { TASK_STATUS_META } from "@/features/tasks/status"
 import { sessionColumn } from "@/features/tasks/steps"
+import { stepTitles } from "@/features/workflows/entries"
 import { folderName, shortId } from "@/lib/format"
 import { paths, taskPanelFrom, taskSessionPanelFrom } from "@/routes/paths"
 
@@ -207,7 +208,7 @@ export function buildPaletteEntries({
     workflows: (workflows ?? []).map((workflow) => ({
       value: workflow.name,
       label: workflow.name,
-      detail: workflow.steps.map((step) => step.title).join(" · "),
+      detail: stepTitles(workflow),
       keywords: [workflow.name, workflow.builtin ? "shipped" : "yours"],
       target: { kind: "page", path: paths.workflow(workflow.name) },
     })),

@@ -203,8 +203,8 @@ async fn the_orchestrator_briefing_names_the_workflow_and_its_columns_and_no_lan
     let edited = ariadne_store::defaults::default_workflow_document(&goal.workflow)
         .unwrap()
         .replacen(
-            "ranks: fast, balanced, frontier, flagship\n",
-            "ranks: local\n",
+            "ranks: [fast, balanced, frontier, flagship]\n",
+            "ranks: [local]\n",
             1,
         );
     h.store
@@ -422,7 +422,7 @@ async fn an_unstaffed_columns_agent_still_gets_the_shared_skills_link() {
     h.store
         .create_workflow(NewWorkflow {
             name: "bare".into(),
-            document: "workflow bare\n build[Build]\n".into(),
+            document: "name: bare\nsteps:\n  - id: build\n    title: Build\n".into(),
         })
         .await
         .unwrap();

@@ -1,0 +1,19 @@
+name: develop-review-pr
+steps:
+  - id: develop
+    title: Develop
+    description: Build the task on its branch and commit it.
+    skills: [coding]
+    ranks: [fast, balanced, frontier, flagship]
+    gate: committed
+  - id: review
+    title: Review
+    description: Judge the change against the task and the repository rules.
+    skills: [code-review]
+    ranks: [balanced, frontier, flagship]
+  - id: pr
+    title: Pull request
+    description: Keep the task's request until it merges or closes.
+    skills: [pr-babysit]
+    session: develop
+    gate: request-merged

@@ -3,7 +3,7 @@ import { screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { expect, it, vi } from "vitest"
 
-import { aGoal, aModel, anEffort, aRepository } from "@/test/fixtures"
+import { aGoal, aModel, anEffort, aRepository, aStep } from "@/test/fixtures"
 import { daemonFetch, jsonResponse, renderScreen } from "@/test/harness"
 import { CreateTaskDialog } from "./task-form-dialog"
 
@@ -17,8 +17,8 @@ it("renders one staffing row for each workflow column", async () => {
   })
   const goal = aGoal({
     steps: [
-      { id: "build", title: "Build", description: "", skills: ["coding"], ranks: [] },
-      { id: "test", title: "Test", description: "", skills: ["testing"], ranks: [] },
+      aStep({ id: "build", title: "Build", description: "", skills: ["coding"], ranks: [] }),
+      aStep({ id: "test", title: "Test", description: "", skills: ["testing"], ranks: [] }),
     ],
   })
   renderScreen(<CreateTaskDialog host="local" goal={goal} open onOpenChange={vi.fn()} />)
@@ -43,7 +43,7 @@ it("pins a column's model and effort through the three-column picker", async () 
     return new Response("not found", { status: 404 })
   })
   const goal = aGoal({
-    steps: [{ id: "build", title: "Build", description: "", skills: ["coding"], ranks: [] }],
+    steps: [aStep({ id: "build", title: "Build", description: "", skills: ["coding"], ranks: [] })],
   })
   const user = userEvent.setup({ delay: null })
   renderScreen(<CreateTaskDialog host="local" goal={goal} open onOpenChange={vi.fn()} />)
@@ -64,7 +64,7 @@ it("shows the sole repository and names agents that need models", async () => {
   daemonFetch.mockImplementation(async () => jsonResponse([]))
   const goal = aGoal({
     repository: aRepository(),
-    steps: [{ id: "build", title: "Build", description: "", skills: [], ranks: [] }],
+    steps: [aStep({ id: "build", title: "Build", description: "", skills: [], ranks: [] })],
   })
   renderScreen(<CreateTaskDialog host="local" goal={goal} open onOpenChange={vi.fn()} />)
   expect(await screen.findByRole("combobox", { name: "Repository" })).toBeTruthy()
@@ -86,8 +86,8 @@ it("shows no inputs for a column with session, and names the column whose agent 
   daemonFetch.mockImplementation(async () => jsonResponse([]))
   const goal = aGoal({
     steps: [
-      { id: "build", title: "Build", description: "", skills: ["coding"], ranks: [] },
-      { id: "fix", title: "Fix", description: "", skills: [], ranks: [], session: "build" },
+      aStep({ id: "build", title: "Build", description: "", skills: ["coding"], ranks: [] }),
+      aStep({ id: "fix", title: "Fix", description: "", skills: [], ranks: [], session: "build" }),
     ],
   })
   renderScreen(<CreateTaskDialog host="local" goal={goal} open onOpenChange={vi.fn()} />)

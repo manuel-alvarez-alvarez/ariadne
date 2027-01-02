@@ -202,8 +202,8 @@ impl Store {
             .bind(crate::defaults::pr_operation_workflow(new.operation))
             .execute(&mut *tx)
             .await?;
-        let step = crate::defaults::pr_operation_step(new.operation);
-        let ranks: Vec<&str> = step.ranks.iter().map(|r| r.as_str()).collect();
+        let column = crate::defaults::pr_operation_step(new.operation);
+        let step = crate::GoalStep::of(0, &column);
         sqlx::query(
             "INSERT INTO remote_task_steps (task_id, ordinal, id, title, description, skills, ranks, session, gate)
              VALUES (?, 0, ?, ?, ?, ?, ?, ?, ?)",
@@ -212,10 +212,10 @@ impl Store {
         .bind(&step.id)
         .bind(&step.title)
         .bind(&step.description)
-        .bind(serde_json::to_string(&step.skills).expect("skills serialize"))
-        .bind(serde_json::to_string(&ranks).expect("ranks serialize"))
+        .bind(&step.skills)
+        .bind(&step.ranks)
         .bind(&step.session)
-        .bind(step.gate.map(|g| g.as_str()))
+        .bind(&step.gate)
         .execute(&mut *tx)
         .await?;
         Self::staff_agents_in_tx(
@@ -223,7 +223,7 @@ impl Store {
             &id,
             &[NewTaskAgent {
                 step: step.id.clone(),
-                skills: merged_skills(&step.skills, &new.skills),
+                skills: merged_skills(&column.skills, &new.skills),
                 pin: new.pin.clone(),
                 brief: None,
             }],

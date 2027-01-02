@@ -4956,10 +4956,7 @@ export interface components {
             title: string;
         };
         CreateWorkflowRequest: {
-            /**
-             * @description The whole workflow document. Its `workflow <name>` line must equal
-             *     `name`.
-             */
+            /** @description The whole workflow document, in YAML. Its `name` must equal `name`. */
             document: string;
             /**
              * @description Kebab-case, and free: a name Ariadne already ships is refused.
@@ -5878,6 +5875,11 @@ export interface components {
             skipped_permissions: number;
             state: components["schemas"]["SyncState"];
         };
+        /**
+         * @description The `form` of an entry that is no step.
+         * @enum {string}
+         */
+        IncludeForm: "include";
         /** @description An image or a file that goes with console input. */
         InputAttachment: {
             /** @description The bytes in base64, at most 1 MiB of it. */
@@ -5948,6 +5950,12 @@ export interface components {
              *     go on without it.
              */
             warnings: string[];
+        };
+        /** @description Why a stored document does not parse. */
+        InvalidWorkflowDto: {
+            /** @description One-based line of the document. */
+            line: number;
+            message: string;
         };
         IssueDto: {
             assignees: string[];
@@ -6288,12 +6296,13 @@ export interface components {
             document: string;
         };
         /**
-         * @description Response of `POST /v1/workflows/parse`: a document's name and columns,
-         *     read without saving it anywhere.
+         * @description Response of `POST /v1/workflows/parse`: what a document says, read without
+         *     saving it anywhere.
          */
         ParsedWorkflowDto: {
+            description?: string | null;
             name: string;
-            steps: components["schemas"]["WorkflowStepDto"][];
+            steps: components["schemas"]["WorkflowEntryDto"][];
         };
         PatchHost: {
             color?: components["schemas"]["HostColor"] | null;
@@ -7581,11 +7590,18 @@ export interface components {
             type: "compaction";
         });
         /**
-         * @description What a step waits for before the next one may start: the author's commit,
-         *     a push, a merge onto the base, or a request merged by a human.
+         * @description How a step runs: one agent works an agent step, and a parallel step has one
+         *     agent for each of its members.
          * @enum {string}
          */
-        StepGate: "committed" | "pushed" | "merged" | "request_merged";
+        StepForm: "agent" | "parallel";
+        /**
+         * @description What a step waits for before the next one may start: the author's commit,
+         *     a push, a merge onto the base, a request merged by a human, the landing
+         *     that the repository asks for, or the approval of the user.
+         * @enum {string}
+         */
+        StepGate: "committed" | "pushed" | "merged" | "request_merged" | "landed" | "approved";
         SubagentRefDto: {
             id: string;
             title: string;
@@ -8594,26 +8610,60 @@ export interface components {
              */
             builtin: boolean;
             created_at: string;
+            /** @description The `description` of the document, where it has one. */
+            description?: string | null;
             /** @description The effective document: the override, or the text Ariadne ships. */
             document: string;
+            invalid?: components["schemas"]["InvalidWorkflowDto"] | null;
             /**
-             * @description Kebab-case; named on the document's first line.
+             * @description Kebab-case; the `name` of the document.
              * @example develop-review-merge
              */
             name: string;
-            /** @description `document`, parsed into its columns. */
-            steps: components["schemas"]["WorkflowStepDto"][];
+            /** @description `document`, parsed into its entries. Empty where it does not parse. */
+            steps: components["schemas"]["WorkflowEntryDto"][];
             updated_at: string;
         };
-        /** @description One column of a workflow. */
+        /**
+         * @description One entry of a list of steps of a workflow document. `form` tells the two
+         *     apart.
+         */
+        WorkflowEntryDto: components["schemas"]["WorkflowStepDto"] | components["schemas"]["WorkflowIncludeDto"];
+        /** @description An entry that the steps of another workflow take the place of. */
+        WorkflowIncludeDto: {
+            form: components["schemas"]["IncludeForm"];
+            /**
+             * @description The name of the workflow.
+             * @example develop-review-merge
+             */
+            workflow: string;
+        };
+        /** @description One member of a parallel step: the work of one agent. */
+        WorkflowMemberDto: {
+            description: string;
+            /** @description Kebab-case, unique within the list that holds the parallel step. */
+            id: string;
+            ranks: components["schemas"]["ModelRank"][];
+            skills: string[];
+            title: string;
+        };
+        /** @description One step of a workflow, or of the saved steps of a goal or a task. */
         WorkflowStepDto: {
             description: string;
-            gate?: components["schemas"]["StepGate"] | null;
+            /** @description A daemon of the release before gives none: it has agent steps alone. */
+            form: components["schemas"]["StepForm"];
             /**
-             * @description Kebab-case, unique within the workflow.
+             * @description What the step waits for before the next one starts, in the order of
+             *     the document: none, one or two gates.
+             */
+            gates: components["schemas"]["StepGate"][];
+            /**
+             * @description Kebab-case, unique within its list of steps.
              * @example develop
              */
             id: string;
+            /** @description The members of a parallel step. Null for an agent step. */
+            members: components["schemas"]["WorkflowMemberDto"][] | null;
             /**
              * @description The capability band the step allows: every `ModelRank` planning may
              *     staff it on, unordered. Empty where the document named none.
@@ -8626,6 +8676,8 @@ export interface components {
             session?: string | null;
             /** @description The skills an agent on this step loads. */
             skills: string[];
+            /** @description The steps of each subtask of a fan-out step. Null for each other step. */
+            subflow: components["schemas"]["WorkflowEntryDto"][] | null;
             /**
              * @description The display title.
              * @example Develop

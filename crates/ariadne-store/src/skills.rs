@@ -259,7 +259,7 @@ impl Store {
                 .fetch_all(&mut *tx)
                 .await?;
         for (name, document) in workflows {
-            if let Some(renamed) = renamed_workflow_skills(&document, &rename) {
+            if let Some(renamed) = ariadne_core::workflow::rename_skills(&document, &rename) {
                 sqlx::query("UPDATE workflows SET document = ? WHERE name = ?")
                     .bind(renamed)
                     .bind(name)
@@ -498,10 +498,11 @@ impl Store {
         let workflows: Vec<crate::Workflow> = sqlx::query_as("SELECT * FROM workflows")
             .fetch_all(&mut *tx)
             .await?;
-        if let Some(workflow) = workflows
-            .iter()
-            .find(|w| w.steps().iter().any(|s| s.skills.iter().any(|s| s == name)))
-        {
+        if let Some(workflow) = workflows.iter().find(|workflow| {
+            workflow
+                .parsed()
+                .is_ok_and(|parsed| parsed.skills().iter().any(|named| named.skill == name))
+        }) {
             return Err(StoreError::Conflict(format!(
                 "skill {name} is still named by a column of workflow {}",
                 workflow.name
@@ -574,37 +575,6 @@ fn renamed_skills<'a>(
         }
     }
     out
-}
-
-/// A workflow document with each `skills:` line brought to the names
-/// `rename` gives, or `None` where no name of it moves. Every other line
-/// stays as it was, indentation included.
-fn renamed_workflow_skills(document: &str, rename: impl Fn(&str) -> String) -> Option<String> {
-    let mut changed = false;
-    let lines: Vec<String> = document
-        .split('\n')
-        .map(|line| {
-            let indent = line.len() - line.trim_start().len();
-            let Some(value) = line.trim_start().strip_prefix("skills:") else {
-                return line.to_string();
-            };
-            let names: Vec<&str> = value
-                .split(',')
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .collect();
-            if names.iter().all(|n| rename(n) == *n) {
-                return line.to_string();
-            }
-            changed = true;
-            format!(
-                "{}skills: {}",
-                &line[..indent],
-                renamed_skills(names, &rename).join(", ")
-            )
-        })
-        .collect();
-    changed.then(|| lines.join("\n"))
 }
 
 /// "2 goals, 1 agent session": the non-zero holders, counted and named. What

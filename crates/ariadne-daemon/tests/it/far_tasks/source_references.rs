@@ -1415,7 +1415,7 @@ async fn goal_less_admission_checks_the_host_and_saves_its_workflow() {
         .store
         .create_workflow(ariadne_store::NewWorkflow {
             name: "independent".into(),
-            document: "workflow independent\n  build[Build]\n    Build.\n    gate: committed\n"
+            document: "name: independent\nsteps:\n  - id: build\n    title: Build\n    description: Build.\n    gate: committed\n"
                 .into(),
         })
         .await
@@ -1433,8 +1433,8 @@ async fn goal_less_admission_checks_the_host_and_saves_its_workflow() {
     assert_eq!(worker.steps.len(), 1);
     assert_eq!(worker.steps[0].id, "build");
     assert_eq!(
-        worker.steps[0].gate,
-        Some(ariadne_core::workflow::StepGate::Committed)
+        worker.steps[0].gates,
+        [ariadne_core::workflow::StepGate::Committed]
     );
     for host in ["dead", "unknown"] {
         let mut refused = body.clone();
@@ -1476,7 +1476,7 @@ async fn far_goal_less_admission_uses_the_local_workflow_reasons() {
         .create_workflow(ariadne_store::NewWorkflow {
             name: "admission".into(),
             document:
-                "workflow admission\n  build[Build]\n    Build.\n  inspect[Inspect]\n    Inspect.\n"
+                "name: admission\nsteps:\n  - id: build\n    title: Build\n    description: Build.\n  - id: inspect\n    title: Inspect\n    description: Inspect.\n"
                     .into(),
         })
         .await

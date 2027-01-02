@@ -18,6 +18,7 @@ import {
   anEffort,
   aRepository,
   aSkill,
+  aStep,
   aTask,
   aWorkflow,
 } from "@/test/fixtures"
@@ -47,7 +48,7 @@ const REPO = aRepository({ id: "r-local", path: "/src/widgets", forge, default_w
 const SITE = aRepository({ id: "r-site", path: "/src/site", default_workflow: undefined })
 const SHIP = aWorkflow({
   name: "ship",
-  steps: [{ id: "build", title: "Build", description: "", skills: ["coding"], ranks: [] }],
+  steps: [aStep({ id: "build", title: "Build", description: "", skills: ["coding"], ranks: [] })],
 })
 const FAST = aWorkflow({ name: "fast" })
 

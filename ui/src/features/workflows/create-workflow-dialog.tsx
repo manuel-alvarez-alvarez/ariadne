@@ -19,25 +19,25 @@ import { useWorkflowEditing } from "./use-workflow-editing"
 import { workflowLanguage } from "./workflow-language"
 import { WorkflowPreview } from "./workflow-preview"
 
-const TEMPLATE = `workflow develop-review-merge
-  develop[Develop]
-    Build the task on its branch and commit it.
-    skills: coding
-    ranks: fast, balanced, frontier, flagship
+const TEMPLATE = `name: my-workflow
+description: Build a change, and review it.
+steps:
+  - id: develop
+    title: Develop
+    description: Build the task on its branch and commit it.
+    skills: [coding]
+    ranks: [fast, balanced, frontier, flagship]
     gate: committed
-  review[Review]
-    Judge the change against the task and the repository rules.
-    skills: code-review
-    ranks: balanced, frontier, flagship
-  merge[Merge]
-    Land the task on the base branch.
-    skills: merge
-    ranks: fast, balanced
-    gate: merged`
+  - id: review
+    title: Review
+    description: Judge the change against the task and the repository rules.
+    skills: [code-review]
+    ranks: [balanced, frontier, flagship]
+`
 const EMPTY = { name: "" }
 
 function template(name: string): string {
-  return TEMPLATE.replace("develop-review-merge", name.trim() || "my-workflow")
+  return TEMPLATE.replace("my-workflow", () => name.trim() || "my-workflow")
 }
 
 export function CreateWorkflowDialog({

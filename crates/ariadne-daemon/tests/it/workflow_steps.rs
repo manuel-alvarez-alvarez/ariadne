@@ -891,7 +891,9 @@ async fn gated_task(h: &Harness, gate: &str) -> (Task, AgentSession) {
     h.store
         .create_workflow(ariadne_store::NewWorkflow {
             name: "gated".into(),
-            document: format!("workflow gated\n build[Build]\n gate: {gate}\n"),
+            document: format!(
+                "name: gated\nsteps:\n  - id: build\n    title: Build\n    gate: {gate}\n"
+            ),
         })
         .await
         .unwrap();
@@ -1242,8 +1244,8 @@ async fn completing_the_request_column_without_a_merge_commit_records_the_forges
 }
 
 /// A workflow may put its `merged` gate before another column, same as a
-/// `request-merged` one can: `merge[Merge] gate: merged` then
-/// `deploy[Deploy]`, with no gate of its own. Both columns' sessions are
+/// `request-merged` one can: `merge` with `gate: merged`, then `deploy` with
+/// no gate of its own. Both columns' sessions are
 /// made up front, with no scheduler running to spawn the second one: the
 /// column-agent check `complete` makes only matches a session to its
 /// agent's own column, not to a live process.
@@ -1254,7 +1256,7 @@ async fn merge_then_deploy(h: &Harness) -> (Task, AgentSession, AgentSession) {
         .create_workflow(ariadne_store::NewWorkflow {
             name: "merge-then-deploy".into(),
             document:
-                "workflow merge-then-deploy\n merge[Merge]\n  gate: merged\n deploy[Deploy]\n"
+                "name: merge-then-deploy\nsteps:\n  - id: merge\n    title: Merge\n    gate: merged\n  - id: deploy\n    title: Deploy\n"
                     .into(),
         })
         .await
@@ -1447,7 +1449,7 @@ async fn openapi_describes_the_step_routes_and_workflow_fields() {
     }
     for (schema, fields) in [
         ("GoalDto", vec!["workflow", "steps"]),
-        ("WorkflowStepDto", vec!["ranks"]),
+        ("WorkflowStepDto", vec!["ranks", "gates"]),
         ("CreateGoalRequest", vec!["workflow"]),
         ("RepositoryDto", vec!["default_workflow"]),
         ("CreateRepositoryRequest", vec!["default_workflow"]),
@@ -1486,6 +1488,17 @@ async fn openapi_describes_the_step_routes_and_workflow_fields() {
         ranks["items"]["$ref"],
         json!("#/components/schemas/ModelRank"),
         "{ranks}"
+    );
+    assert!(
+        doc["components"]["schemas"]["WorkflowStepDto"]["properties"]["gate"].is_null(),
+        "the list of gates replaced the single gate field"
+    );
+    let gates = &doc["components"]["schemas"]["WorkflowStepDto"]["properties"]["gates"];
+    assert_eq!(gates["type"], json!("array"), "{gates}");
+    assert_eq!(
+        gates["items"]["$ref"],
+        json!("#/components/schemas/StepGate"),
+        "{gates}"
     );
 }
 
@@ -1653,7 +1666,7 @@ async fn held_turn(h: &Harness, ignores_cancel: bool) -> (Task, AgentSession, st
     h.store
         .create_workflow(ariadne_store::NewWorkflow {
             name: "single".into(),
-            document: "workflow single\n build[Build]\n".into(),
+            document: "name: single\nsteps:\n  - id: build\n    title: Build\n".into(),
         })
         .await
         .unwrap();
@@ -1875,7 +1888,7 @@ async fn a_cancelled_goal_kills_its_running_turn_at_once() {
 /// A workflow whose `check` column runs in the session of `develop`, and
 /// whose `land` column has an agent of its own (workflows). `check` repeats the
 /// `coding` skill of `develop`, so its agent holds that skill once.
-pub(crate) const SHARED_DOC: &str = "workflow shared\n  develop[Develop]\n    Build it.\n    skills: coding\n    gate: committed\n  check[Check]\n    Check it.\n    skills: coding, code-review\n    session: develop\n    gate: merged\n  land[Land]\n    Land it.\n    skills: merge\n";
+pub(crate) const SHARED_DOC: &str = "name: shared\nsteps:\n  - id: develop\n    title: Develop\n    description: Build it.\n    skills: [coding]\n    gate: committed\n  - id: check\n    title: Check\n    description: Check it.\n    skills: [coding, code-review]\n    session: develop\n    gate: merged\n  - id: land\n    title: Land\n    description: Land it.\n    skills: [merge]\n";
 
 async fn shared_workflow(h: &Harness) {
     let _: Value = h

@@ -15,7 +15,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest"
 
 import type { WorkflowDto } from "@/api"
 import { paths, WORKFLOW_PARAM } from "@/routes/paths"
-import { aWorkflow } from "@/test/fixtures"
+import { aStep, aWorkflow } from "@/test/fixtures"
 import { daemonFetch, jsonResponse, renderScreen, startAt } from "@/test/harness"
 import { TestPageHeader } from "@/test/page-header"
 import { WorkflowsPage } from "./workflows-page"
@@ -31,23 +31,31 @@ const MINE: WorkflowDto = aWorkflow({
   name: "release",
   builtin: false,
   steps: [
-    {
+    aStep({
       id: "ship",
       title: "Ship it",
       description: "Release the work.",
       skills: [],
       ranks: [],
-      gate: null,
-    },
-    {
+      gates: [],
+    }),
+    aStep({
       id: "notify",
       title: "Notify team",
       description: "Tell everyone it shipped.",
       skills: [],
       ranks: [],
-      gate: null,
-    },
+      gates: [],
+    }),
   ],
+})
+
+const UNREADABLE: WorkflowDto = aWorkflow({
+  name: "old-flow",
+  builtin: false,
+  document: "workflow old-flow\n  a[A]\n  a[B]",
+  steps: [],
+  invalid: { line: 3, message: "a workflow document is YAML" },
 })
 
 let requests: { method: string; path: string }[] = []
@@ -71,13 +79,18 @@ afterAll(() => {
   range.getBoundingClientRect = boundingRect
 })
 
-function stubDaemon(initial: WorkflowDto[]) {
+function stubDaemon(
+  initial: WorkflowDto[],
+  parse: (body: { document: string }) => Response = () =>
+    new Response("not stubbed", { status: 404 }),
+) {
   const workflows = [...initial]
   daemonFetch.mockImplementation(async (input: Request | string | URL, init?: RequestInit) => {
     const request = input instanceof Request ? input : new Request(String(input), init)
     const { pathname } = new URL(request.url)
     requests.push({ method: request.method, path: pathname })
     if (pathname === "/v1/workflows" && request.method === "GET") return jsonResponse(workflows)
+    if (pathname === "/v1/workflows/parse") return parse(await request.json())
     return new Response("not stubbed", { status: 404 })
   })
 }
@@ -186,6 +199,16 @@ describe("the combobox", () => {
     )
   })
 
+  it("shows the description of a workflow under its name, where it has one", async () => {
+    const user = userEvent.setup({ delay: null })
+    stubDaemon([{ ...SHIPPED, description: "Build, review and land." }, MINE])
+    renderPage()
+    await openCombobox(user)
+
+    const row = screen.getByRole("option", { name: /^develop-review-merge/ })
+    expect(row.textContent).toContain("Build, review and land.")
+  })
+
   it("narrows by a step's title even where the name shares none of its words", async () => {
     const user = userEvent.setup({ delay: null })
     renderPage()
@@ -223,6 +246,47 @@ describe("the combobox", () => {
     expect((await screen.findByRole("button", { name: "Workflow" })).textContent).toContain(
       "Select a workflow",
     )
+  })
+})
+
+describe("an unreadable workflow", () => {
+  it("shows the refusal of an unreadable workflow", async () => {
+    const user = userEvent.setup({ delay: null })
+    stubDaemon([SHIPPED, UNREADABLE], ({ document }) =>
+      document === UNREADABLE.document
+        ? new Response(
+            JSON.stringify({
+              error: {
+                code: "workflow_invalid",
+                message: UNREADABLE.invalid?.message,
+                details: { line: 3 },
+              },
+            }),
+            { status: 400, headers: { "content-type": "application/json" } },
+          )
+        : jsonResponse({ name: "develop-review-merge", steps: SHIPPED.steps }),
+    )
+    renderPage(paths.workflow(SHIPPED.name))
+    await screen.findByRole("heading", { name: "Develop" })
+
+    await openCombobox(user)
+    const row = screen.getByRole("option", { name: /^old-flow/ })
+    expect(row.textContent).toContain("no new task can run")
+    expect(row.textContent).toContain("Line 3: a workflow document is YAML")
+    expect(screen.getByRole("option", { name: /^develop-review-merge/ }).textContent).not.toContain(
+      "no new task can run",
+    )
+    await user.click(row)
+
+    const editor = await editorFor("old-flow")
+    await waitFor(() => expect(editor.textContent).toContain("workflow old-flow"))
+    expect((await screen.findByRole("alert")).textContent).toContain(
+      "Line 3: a workflow document is YAML",
+    )
+    expect(document.querySelector(".cm-lintRange-error")?.textContent?.trim()).toBe("a[B]")
+    // No preview of it, and none of the workflow before it.
+    expect(screen.queryByRole("heading", { name: "Develop" })).toBeNull()
+    expect(screen.queryByText("End of task")).toBeNull()
   })
 })
 

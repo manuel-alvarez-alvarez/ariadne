@@ -159,9 +159,11 @@ pub(crate) fn skill(name: &str, summary: &str) -> SkillDto {
 pub(crate) fn workflow(name: &str) -> WorkflowDto {
     WorkflowDto {
         name: name.into(),
-        document: format!("workflow {name}\n"),
+        description: None,
+        document: format!("name: {name}\nsteps: []\n"),
         builtin: true,
         steps: Vec::new(),
+        invalid: None,
         created_at: "2026-08-17T08:00:00Z".into(),
         updated_at: "2026-08-17T09:00:00Z".into(),
     }

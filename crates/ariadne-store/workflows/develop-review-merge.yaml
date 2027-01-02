@@ -1,0 +1,19 @@
+name: develop-review-merge
+steps:
+  - id: develop
+    title: Develop
+    description: Build the task on its branch and commit it.
+    skills: [coding]
+    ranks: [fast, balanced, frontier, flagship]
+    gate: committed
+  - id: review
+    title: Review
+    description: Judge the change against the task and the repository rules.
+    skills: [code-review]
+    ranks: [balanced, frontier, flagship]
+  - id: merge
+    title: Merge
+    description: Land the task on the base branch.
+    skills: [merge]
+    session: develop
+    gate: merged

@@ -70,9 +70,7 @@ impl Store {
             .fetch_optional(&mut *tx)
             .await?
             .ok_or_else(|| not_found("workflow", &workflow_name))?;
-        let steps = ariadne_core::workflow::parse(workflow.document_text())
-            .map_err(|e| StoreError::Invalid(e.to_string()))?
-            .steps;
+        let steps = workflow.runnable_steps()?;
         if let Some(origin) = origin_goal_id {
             let linked: Vec<Goal> =
                 sqlx::query_as("SELECT * FROM goals WHERE origin_goal_id = ? ORDER BY id")
@@ -125,12 +123,11 @@ impl Store {
         .bind(&new.base_branch)
         .execute(&mut *tx)
         .await?;
-        for (ordinal, step) in steps.iter().enumerate() {
-            let ranks: Vec<&str> = step.ranks.iter().map(|r| r.as_str()).collect();
+        for step in &steps {
             sqlx::query("INSERT INTO goal_steps (goal_id, ordinal, id, title, description, skills, ranks, session, gate) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
-                .bind(&id).bind(ordinal as i64).bind(&step.id).bind(&step.title)
-                .bind(&step.description).bind(serde_json::to_string(&step.skills).expect("skills serialize"))
-                .bind(serde_json::to_string(&ranks).expect("ranks serialize")).bind(&step.session).bind(step.gate.map(|g| g.as_str()))
+                .bind(&id).bind(step.ordinal).bind(&step.id).bind(&step.title)
+                .bind(&step.description).bind(&step.skills)
+                .bind(&step.ranks).bind(&step.session).bind(&step.gate)
                 .execute(&mut *tx).await?;
         }
         tx.commit().await?;

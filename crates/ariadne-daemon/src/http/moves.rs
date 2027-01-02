@@ -26,12 +26,12 @@ use ariadne_client::Client;
 use ariadne_core::id::new_id;
 use ariadne_core::{Actor, GoalStatus, TaskStatus};
 use ariadne_store::{
-    Goal, GoalStep, MoveHere, MoveSnapshot, Repository, RevokedTaskCopy, SourceTaskReference, Task,
+    Goal, MoveHere, MoveSnapshot, Repository, RevokedTaskCopy, SourceTaskReference, Task,
 };
 
 use super::AppState;
 use super::caller::{call_ctx, ensure_task_scope};
-use super::convert::task_dto_of;
+use super::convert::{saved_steps, task_dto_of};
 use super::error::{ApiError, ApiResult, Json};
 use super::placement::{Needs, place_task};
 use super::tasks::{check_host, far_client, far_error, resolve_agents};
@@ -896,7 +896,7 @@ async fn finish(
                 branch,
                 agents: agents.iter().map(PlanAgent::agent).collect(),
                 workflow,
-                steps: goal_steps(&steps),
+                steps: saved_steps("", &steps)?,
                 step: plan.start_step,
             };
             store
@@ -1110,23 +1110,4 @@ async fn revoke_now(
         state.store.remove_revoked_task_copy(copy).await?;
     }
     Ok(())
-}
-
-/// The columns of a task of no goal, as the store keeps them.
-pub(super) fn goal_steps(steps: &[WorkflowStepDto]) -> Vec<GoalStep> {
-    steps
-        .iter()
-        .enumerate()
-        .map(|(ordinal, step)| GoalStep {
-            goal_id: String::new(),
-            ordinal: ordinal as i64,
-            id: step.id.clone(),
-            title: step.title.clone(),
-            description: step.description.clone(),
-            skills: serde_json::to_string(&step.skills).expect("skill names serialize"),
-            ranks: serde_json::to_string(&step.ranks).expect("ranks serialize"),
-            session: step.session.clone(),
-            gate: step.gate.map(|gate| gate.as_str().to_string()),
-        })
-        .collect()
 }

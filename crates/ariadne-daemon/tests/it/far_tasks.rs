@@ -1762,7 +1762,7 @@ async fn an_unsent_far_task_in_another_repository_runs_on_its_host() {
         h.store
             .create_workflow(ariadne_store::NewWorkflow {
                 name: "ship".into(),
-                document: "workflow ship\n  build[Build]\n".into(),
+                document: "name: ship\nsteps:\n  - id: build\n    title: Build\n".into(),
             })
             .await
             .unwrap();

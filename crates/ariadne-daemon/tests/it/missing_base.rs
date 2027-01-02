@@ -327,7 +327,7 @@ async fn a_create_that_fails_after_its_push_leaves_no_local_branch() {
         let (h, repo, path, remote) = toy_with_remote(true).await;
         let workflow = NewWorkflow {
             name: "gone".into(),
-            document: "workflow gone\n build[Build]\n".into(),
+            document: "name: gone\nsteps:\n  - id: build\n    title: Build\n".into(),
         };
         h.store.create_workflow(workflow).await.unwrap();
         let request = match kind {

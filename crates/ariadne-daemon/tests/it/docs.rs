@@ -1,6 +1,6 @@
 //! The embedded API documentation and the schema it loads
 //! (http-api-event-stream-and-usage).
-use crate::common::{get, harness};
+use crate::common::{get, harness, post_json};
 use axum::http::{StatusCode, header};
 use serde_json::{Value, json};
 
@@ -218,4 +218,116 @@ async fn the_committed_api_pair_holds_every_trajectory_type() {
         );
         assert!(doc["paths"][path][method].is_object(), "{path}");
     }
+}
+
+/// Each page of the manual, as its path and its text.
+fn manual() -> Vec<(std::path::PathBuf, String)> {
+    let docs = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs");
+    let mut pages: Vec<_> = std::fs::read_dir(docs)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.extension().is_some_and(|extension| extension == "md"))
+        .map(|path| {
+            let text = std::fs::read_to_string(&path).unwrap();
+            (path, text)
+        })
+        .collect();
+    pages.sort();
+    assert!(!pages.is_empty());
+    pages
+}
+
+/// Each fenced block of `text`, as the word after its fence and its body.
+fn fenced(text: &str) -> Vec<(&str, String)> {
+    let mut blocks: Vec<(&str, String)> = Vec::new();
+    let mut inside = false;
+    for line in text.lines() {
+        if let Some(word) = line.trim_start().strip_prefix("```") {
+            inside = !inside;
+            if inside {
+                blocks.push((word.trim(), String::new()));
+            }
+        } else if inside {
+            let (_, body) = blocks.last_mut().unwrap();
+            body.push_str(line);
+            body.push('\n');
+        }
+    }
+    blocks
+}
+
+/// A reader copies a workflow of the manual and saves it, so the daemon reads
+/// each one, and none is in the text form of the releases before.
+#[tokio::test]
+async fn each_workflow_of_the_manual_parses() {
+    let h = harness().await;
+    let mut parsed = 0;
+    for (path, text) in manual() {
+        for (word, document) in fenced(&text) {
+            assert!(
+                !document.starts_with("workflow "),
+                "{}: a workflow in the text form\n{document}",
+                path.display()
+            );
+            if word != "yaml" || !document.contains("\nsteps:\n") {
+                continue;
+            }
+            let (status, body) = h
+                .send(post_json(
+                    "/v1/workflows/parse",
+                    json!({"document": document}),
+                ))
+                .await;
+            assert_eq!(
+                status,
+                StatusCode::OK,
+                "{}: {}\n{document}",
+                path.display(),
+                String::from_utf8_lossy(&body)
+            );
+            parsed += 1;
+        }
+    }
+    assert!(parsed > 0, "the manual shows no workflow");
+}
+
+/// The anchor of a heading: its words in lowercase, with a hyphen for each
+/// space and no other punctuation.
+fn anchor(heading: &str) -> String {
+    heading
+        .trim()
+        .to_lowercase()
+        .chars()
+        .filter(|c| c.is_alphanumeric() || matches!(c, ' ' | '-' | '_'))
+        .map(|c| if c == ' ' { '-' } else { c })
+        .collect()
+}
+
+#[test]
+fn each_relative_link_of_the_manual_resolves() {
+    let link = regex::Regex::new(r"\]\(([^)\s]+)\)").unwrap();
+    let mut broken = Vec::new();
+    for (path, text) in manual() {
+        for target in link.captures_iter(&text).map(|found| found[1].to_string()) {
+            if target.contains("://") || target.starts_with("mailto:") {
+                continue;
+            }
+            let (file, heading) = target.split_once('#').unwrap_or((&target, ""));
+            let linked = if file.is_empty() {
+                path.clone()
+            } else {
+                path.parent().unwrap().join(file)
+            };
+            let has_heading = || {
+                let text = std::fs::read_to_string(&linked).unwrap_or_default();
+                text.lines()
+                    .filter_map(|line| line.strip_prefix('#'))
+                    .any(|line| anchor(line.trim_start_matches('#')) == heading)
+            };
+            if !linked.exists() || (!heading.is_empty() && !has_heading()) {
+                broken.push(format!("{}: {target}", path.display()));
+            }
+        }
+    }
+    assert!(broken.is_empty(), "{broken:#?}");
 }

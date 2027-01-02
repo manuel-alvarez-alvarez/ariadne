@@ -6,7 +6,7 @@ import { beforeEach, expect, it } from "vitest"
 
 import { type GoalDto, qk, type TaskTransitionDto } from "@/api"
 import { stubEventSource } from "@/test/event-source"
-import { aGoal, aTask, GOAL_ID } from "@/test/fixtures"
+import { aGoal, aStep, aTask, GOAL_ID } from "@/test/fixtures"
 import { daemonFetch, jsonResponse, renderScreen } from "@/test/harness"
 
 import { TaskPanel } from "./task-panel"
@@ -102,20 +102,20 @@ it("lists the most recent transition first", async () => {
 })
 
 const STEPS: GoalDto["steps"] = [
-  {
+  aStep({
     id: "develop",
     title: "Develop",
     description: "Build the task.",
     skills: ["coding"],
     ranks: ["balanced"],
-  },
-  {
+  }),
+  aStep({
     id: "review",
     title: "Review",
     description: "Judge the change.",
     skills: ["code-review"],
     ranks: ["balanced"],
-  },
+  }),
 ]
 
 it("folds an older report of several lines to its first line, and opens it on a click", async () => {

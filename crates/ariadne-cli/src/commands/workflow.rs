@@ -15,7 +15,7 @@ use serde_json::json;
 
 use ariadne_api::workflows::{
     CreateWorkflowRequest, ParseWorkflowRequest, ParsedWorkflowDto, UpdateWorkflowRequest,
-    WorkflowDto, WorkflowStepDto,
+    WorkflowDto, WorkflowEntryDto,
 };
 use ariadne_client::{Client, ClientError};
 
@@ -23,8 +23,8 @@ use super::{Subject, agent_label, confirm, path_segment, ranks_label};
 use crate::error::Failure;
 use crate::output::listing::Listing;
 use crate::output::{
-    Column, Format, UNCAPPED, age, col, dash, empty_state, ok_id_line, pager, print, print_json,
-    print_table, view, yes_no,
+    Column, Format, UNCAPPED, age, col, dash, empty_state, note, ok_id_line, pager, print,
+    print_json, print_table, view, yes_no,
 };
 
 /// Columns of `workflow ls`. A workflow is named and marked whether it is one
@@ -34,17 +34,18 @@ const LS: &[Column] = &[
     col("name", 24).title(),
     col("builtin", UNCAPPED).rank(1),
     col("columns", UNCAPPED).rank(3),
+    col("description", 64).rank(1),
     col("updated", UNCAPPED).rank(2),
 ];
 
-/// Columns of `workflow check`: one column's worth of what the document said
-/// about it.
+/// Columns of `workflow check`: what the document said about each step. The id
+/// of a step of a subflow, and of a member, is indented below its step.
 const STEPS: &[Column] = &[
-    col("id", 16).title(),
-    col("title", 20),
+    col("id", UNCAPPED).title(),
+    col("title", UNCAPPED),
     col("skills", UNCAPPED).rank(2),
     col("ranks", UNCAPPED).rank(1),
-    col("gate", UNCAPPED).rank(1),
+    col("gates", UNCAPPED).rank(1),
 ];
 
 #[derive(Subcommand)]
@@ -113,16 +114,22 @@ pub(crate) async fn ls(client: &Client) -> Result<Listing> {
     Listing::of(
         &workflows,
         LS,
-        |w| {
-            vec![
-                w.name.clone(),
-                yes_no(w.builtin, "no"),
-                columns_label(&w.steps),
-                age(&w.updated_at, now),
-            ]
-        },
+        |w| ls_row(w, now),
         empty_state("No workflows are available.", Some("ariadne doctor")),
     )
+}
+
+fn ls_row(w: &WorkflowDto, now: chrono::DateTime<chrono::Utc>) -> Vec<String> {
+    vec![
+        w.name.clone(),
+        yes_no(w.builtin, "no"),
+        match w.invalid {
+            Some(_) => "cannot be read".to_string(),
+            None => columns_label(&w.steps),
+        },
+        dash(w.description.as_deref()),
+        age(&w.updated_at, now),
+    ]
 }
 
 pub(crate) async fn run(client: &Client, cmd: WorkflowCommand, format: Format) -> Result<()> {
@@ -130,6 +137,9 @@ pub(crate) async fn run(client: &Client, cmd: WorkflowCommand, format: Format) -
         WorkflowCommand::Ls => ls(client).await?.print(format)?,
         WorkflowCommand::Show { name } => {
             let w = get_workflow(client, &name).await?;
+            if let Some(refusal) = refusal(&w) {
+                note(&refusal);
+            }
             match format {
                 Format::Json => print_json(&w)?,
                 // Table and json differ here: json is the DTO whole, the
@@ -213,8 +223,7 @@ pub(crate) async fn run(client: &Client, cmd: WorkflowCommand, format: Format) -
             match format {
                 Format::Json => print_json(&parsed)?,
                 Format::Table => {
-                    let rows: Vec<Vec<String>> = parsed.steps.iter().map(step_row).collect();
-                    print_table(STEPS, &rows)?;
+                    print_table(STEPS, &step_rows(&parsed.steps, ""))?;
                 }
             }
         }
@@ -265,25 +274,87 @@ async fn check(client: &Client, document: String) -> Result<ParsedWorkflowDto> {
     }
 }
 
-/// One column of `workflow check`, as a table row.
-fn step_row(s: &WorkflowStepDto) -> Vec<String> {
-    vec![
-        s.id.clone(),
-        s.title.clone(),
-        agent_label(&s.skills),
-        ranks_label(&s.ranks),
-        dash(s.gate.map(|g| g.as_str())),
-    ]
+/// What `show` says on stderr of a stored document that the daemon cannot
+/// read.
+fn refusal(w: &WorkflowDto) -> Option<String> {
+    let invalid = w.invalid.as_ref()?;
+    Some(format!(
+        "workflow {} cannot be read, so no task runs on it: line {}: {}",
+        w.name, invalid.line, invalid.message
+    ))
 }
 
-/// A workflow's columns as `workflow ls` shows them: the title of each, in
-/// order, joined the way a path is.
-fn columns_label(steps: &[WorkflowStepDto]) -> String {
-    steps
+/// The rows of `workflow check`: one for each entry, and below it one for each
+/// step of its subflow and each of its members.
+fn step_rows(entries: &[WorkflowEntryDto], indent: &str) -> Vec<Vec<String>> {
+    let deeper = format!("{indent}  ");
+    let mut rows = Vec::new();
+    for entry in entries {
+        let step = match entry {
+            WorkflowEntryDto::Step(step) => step,
+            WorkflowEntryDto::Include(_) => {
+                let mut row = vec!["-".to_string(); STEPS.len()];
+                row[0] = format!("{indent}-");
+                row[1] = entry_label(entry);
+                rows.push(row);
+                continue;
+            }
+        };
+        let gates: Vec<&str> = step.gates.iter().map(|gate| gate.as_str()).collect();
+        rows.push(vec![
+            format!("{indent}{}", step.id),
+            match &step.members {
+                Some(_) => format!("{}: {}", step.title, entry_label(entry)),
+                None => entry_label(entry),
+            },
+            match &step.members {
+                Some(_) => "-".to_string(),
+                None => agent_label(&step.skills),
+            },
+            ranks_label(&step.ranks),
+            dash((!gates.is_empty()).then(|| gates.join(", ")).as_deref()),
+        ]);
+        rows.extend(step_rows(
+            step.subflow.as_deref().unwrap_or_default(),
+            &deeper,
+        ));
+        rows.extend(step.members.iter().flatten().map(|member| {
+            vec![
+                format!("{deeper}{}", member.id),
+                member.title.clone(),
+                agent_label(&member.skills),
+                ranks_label(&member.ranks),
+                "-".to_string(),
+            ]
+        }));
+    }
+    rows
+}
+
+/// The entries of a workflow as `workflow ls` shows them: each one in order,
+/// joined the way a path is.
+fn columns_label(entries: &[WorkflowEntryDto]) -> String {
+    entries
         .iter()
-        .map(|s| s.title.as_str())
+        .map(entry_label)
         .collect::<Vec<_>>()
         .join(" → ")
+}
+
+/// One entry on one line: the title of a step, with its subflow in
+/// parentheses, the members of a parallel step, or the name of an include.
+fn entry_label(entry: &WorkflowEntryDto) -> String {
+    match entry {
+        WorkflowEntryDto::Include(include) => format!("include {}", include.workflow),
+        WorkflowEntryDto::Step(step) => match (&step.members, &step.subflow) {
+            (Some(members), _) => {
+                let titles: Vec<&str> = members.iter().map(|m| m.title.as_str()).collect();
+                titles.join(" + ")
+            }
+            (None, Some(subflow)) => format!("{} ({})", step.title, columns_label(subflow)),
+            (None, None) => step.title.clone(),
+        },
+    }
 }
 
 /// The document a `create`, an `update` or a `check` reads: a file where one
@@ -335,6 +406,11 @@ fn rm_question(w: &WorkflowDto) -> String {
 mod tests {
     use super::*;
 
+    use ariadne_api::workflows::{
+        IncludeForm, InvalidWorkflowDto, StepForm, WorkflowIncludeDto, WorkflowMemberDto,
+        WorkflowStepDto,
+    };
+    use ariadne_core::workflow::StepGate;
     use std::sync::{Arc, Mutex};
 
     use axum::Json as AxumJson;
@@ -342,30 +418,32 @@ mod tests {
     use axum::http::StatusCode;
     use axum::routing::post;
 
+    fn step(id: &str, title: &str, skill: &str) -> WorkflowStepDto {
+        WorkflowStepDto {
+            id: id.into(),
+            title: title.into(),
+            skills: vec![skill.into()],
+            ..WorkflowStepDto::default()
+        }
+    }
+
+    fn entry(step: WorkflowStepDto) -> WorkflowEntryDto {
+        WorkflowEntryDto::Step(Box::new(step))
+    }
+
     fn workflow(name: &str) -> WorkflowDto {
         WorkflowDto {
             steps: vec![
-                WorkflowStepDto {
-                    id: "develop".into(),
-                    title: "Develop".into(),
-                    description: String::new(),
-                    skills: vec!["coding".into()],
-                    ranks: Vec::new(),
-                    session: None,
-                    gate: None,
-                },
-                WorkflowStepDto {
-                    id: "review".into(),
-                    title: "Review".into(),
-                    description: String::new(),
-                    skills: vec!["code-review".into()],
-                    ranks: Vec::new(),
-                    session: None,
-                    gate: None,
-                },
+                entry(step("develop", "Develop", "coding")),
+                entry(step("review", "Review", "code-review")),
             ],
             ..crate::commands::fixtures::workflow(name)
         }
+    }
+
+    /// The first row of `workflow check` for one step.
+    fn step_row(step: &WorkflowStepDto) -> Vec<String> {
+        step_rows(&[entry(step.clone())], "").remove(0)
     }
 
     #[test]
@@ -417,15 +495,7 @@ mod tests {
     /// gate a column did not name.
     #[test]
     fn a_step_row_dashes_what_the_document_did_not_name() {
-        let step = WorkflowStepDto {
-            id: "develop".into(),
-            title: "Develop".into(),
-            description: String::new(),
-            skills: vec!["coding".into()],
-            ranks: Vec::new(),
-            session: None,
-            gate: None,
-        };
+        let step = step("develop", "Develop", "coding");
         assert_eq!(step_row(&step), ["develop", "Develop", "coding", "-", "-"]);
     }
 
@@ -436,18 +506,99 @@ mod tests {
         use ariadne_core::models::ModelRank;
 
         let step = WorkflowStepDto {
-            id: "review".into(),
-            title: "Review".into(),
-            description: String::new(),
-            skills: vec!["code-review".into()],
             ranks: vec![ModelRank::Balanced, ModelRank::Frontier],
-            session: None,
-            gate: None,
+            ..step("review", "Review", "code-review")
         };
         assert_eq!(
             step_row(&step),
             ["review", "Review", "code-review", "balanced, frontier", "-"]
         );
+    }
+
+    /// Each form on its own line, in `check` and on the one line of `ls`.
+    #[test]
+    fn check_prints_the_subflow_the_members_and_the_gates() {
+        let member = |id: &str, title: &str| WorkflowMemberDto {
+            id: id.into(),
+            title: title.into(),
+            description: String::new(),
+            skills: vec!["code-review".into()],
+            ranks: Vec::new(),
+        };
+        let steps = [
+            entry(WorkflowStepDto {
+                gates: vec![StepGate::Committed, StepGate::Approved],
+                ..step("specify", "Specify", "spec-writing")
+            }),
+            entry(WorkflowStepDto {
+                subflow: Some(vec![
+                    entry(WorkflowStepDto {
+                        gates: vec![StepGate::Committed],
+                        ..step("develop", "Develop", "coding")
+                    }),
+                    entry(step("land", "Land", "merge")),
+                ]),
+                ..step("plan", "Plan", "orchestration")
+            }),
+            entry(WorkflowStepDto {
+                form: StepForm::Parallel,
+                skills: Vec::new(),
+                members: Some(vec![
+                    member("code", "Review code"),
+                    member("security", "Review security"),
+                ]),
+                ..step("check", "Check", "")
+            }),
+            WorkflowEntryDto::Include(WorkflowIncludeDto {
+                form: IncludeForm::Include,
+                workflow: "develop-review-land".into(),
+            }),
+        ];
+        let rows = step_rows(&steps, "");
+        let row = |id: &str| {
+            rows.iter()
+                .find(|row| row[0] == id)
+                .unwrap_or_else(|| panic!("no row {id}: {rows:?}"))
+                .clone()
+        };
+        assert_eq!(row("specify")[4], "committed, approved");
+        assert_eq!(row("plan")[1], "Plan (Develop → Land)");
+        assert_eq!(row("  develop")[4], "committed");
+        assert!(row("check")[1].contains("Review code + Review security"));
+        assert_eq!(row("  security")[2], "code-review");
+        assert_eq!(row("-")[1], "include develop-review-land");
+        assert_eq!(
+            columns_label(&steps),
+            "Specify → Plan (Develop → Land) → Review code + Review security → \
+             include develop-review-land"
+        );
+    }
+
+    #[test]
+    fn an_unreadable_workflow_names_its_line() {
+        let mut broken = workflow("mine");
+        assert_eq!(refusal(&broken), None);
+        broken.invalid = Some(InvalidWorkflowDto {
+            line: 3,
+            message: "the key steps has no value".into(),
+        });
+        let refusal = refusal(&broken).expect("a refusal");
+        assert!(refusal.contains("line 3: the key steps has no value"));
+    }
+
+    #[test]
+    fn a_listing_has_the_description_and_marks_an_unreadable_workflow() {
+        let now = chrono::Utc::now();
+        let mut listed = workflow("mine");
+        assert_eq!(ls_row(&listed, now)[2..4], ["Develop → Review", "-"]);
+        listed.description = Some("For a small change.".into());
+        assert_eq!(ls_row(&listed, now)[3], "For a small change.");
+        listed.steps.clear();
+        listed.invalid = Some(InvalidWorkflowDto {
+            line: 1,
+            message: "no".into(),
+        });
+        assert_eq!(ls_row(&listed, now)[2], "cannot be read");
     }
 
     /// A named file is read whole; `-` and no file both fall through to
@@ -459,10 +610,10 @@ mod tests {
     fn a_dash_reads_stdin_the_same_as_no_file_and_a_path_reads_the_file() {
         let dir = tempfile::tempdir().expect("tempdir");
         let path = dir.path().join("w.md");
-        std::fs::write(&path, "workflow mine\n  a[A]\n").expect("write");
+        std::fs::write(&path, "name: mine\nsteps:\n  - id: a\n    title: A\n").expect("write");
         assert_eq!(
             read_document(Some(path)).expect("a file"),
-            "workflow mine\n  a[A]\n"
+            "name: mine\nsteps:\n  - id: a\n    title: A\n"
         );
 
         assert_eq!(read_document(Some(PathBuf::from("-"))).expect("stdin"), "");
@@ -478,9 +629,12 @@ mod tests {
         let (client, _server) =
             serve(captured.clone(), Err((3, "unknown rank: urgent".into()))).await;
 
-        let err = check(&client, "workflow x\n  a[A]\n    ranks: urgent\n".into())
-            .await
-            .expect_err("an invalid document");
+        let err = check(
+            &client,
+            "name: x\nsteps:\n  - id: a\n    title: A\n    ranks: [urgent]\n".into(),
+        )
+        .await
+        .expect_err("an invalid document");
         assert_eq!(err.to_string(), "line 3: unknown rank: urgent");
         assert_eq!(crate::error::exit(&err), crate::error::Exit::Usage);
         assert_eq!(
@@ -490,7 +644,7 @@ mod tests {
                 .as_ref()
                 .and_then(|v| v.get("document")),
             Some(&serde_json::json!(
-                "workflow x\n  a[A]\n    ranks: urgent\n"
+                "name: x\nsteps:\n  - id: a\n    title: A\n    ranks: [urgent]\n"
             ))
         );
     }
@@ -502,11 +656,11 @@ mod tests {
         let captured: Arc<Mutex<Option<serde_json::Value>>> = Arc::new(Mutex::new(None));
         let (client, _server) = serve(captured.clone(), Ok(())).await;
 
-        let parsed = check(&client, "workflow x\n  a[A]\n".into())
+        let parsed = check(&client, "name: x\nsteps:\n  - id: a\n    title: A\n".into())
             .await
             .expect("a valid document");
         assert_eq!(parsed.name, "x");
-        assert_eq!(parsed.steps[0].id, "a");
+        assert_eq!(step_rows(&parsed.steps, "")[0][0], "a");
     }
 
     /// `check --file -` reads stdin end to end through `run`, the same as
@@ -543,7 +697,7 @@ mod tests {
     async fn create_and_update_send_the_document_whole_and_nothing_else() {
         let dir = tempfile::tempdir().expect("tempdir");
         let path = dir.path().join("w.md");
-        std::fs::write(&path, "workflow mine\n  a[A]\n").expect("write");
+        std::fs::write(&path, "name: mine\nsteps:\n  - id: a\n    title: A\n").expect("write");
 
         let captured: Arc<Mutex<Option<serde_json::Value>>> = Arc::new(Mutex::new(None));
         let (client, _server) = serve_workflow(captured.clone()).await;
@@ -561,7 +715,10 @@ mod tests {
         .expect("create");
         let sent = captured.lock().unwrap().take().expect("a body was sent");
         assert_eq!(sent["name"], "mine");
-        assert_eq!(sent["document"], "workflow mine\n  a[A]\n");
+        assert_eq!(
+            sent["document"],
+            "name: mine\nsteps:\n  - id: a\n    title: A\n"
+        );
 
         run(
             &client,
@@ -576,7 +733,7 @@ mod tests {
         let sent = captured.lock().unwrap().take().expect("a body was sent");
         assert_eq!(
             sent,
-            serde_json::json!({ "document": "workflow mine\n  a[A]\n" })
+            serde_json::json!({ "document": "name: mine\nsteps:\n  - id: a\n    title: A\n" })
         );
     }
 

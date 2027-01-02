@@ -222,7 +222,7 @@ async fn only_the_first_agent_of_a_provisional_task_is_told_to_name_it() {
     h.store
         .create_workflow(ariadne_store::NewWorkflow {
             name: "naming".into(),
-            document: "workflow naming\n  draft[Draft]\n  check[Check]\n".into(),
+            document: "name: naming\nsteps:\n  - id: draft\n    title: Draft\n  - id: check\n    title: Check\n".into(),
         })
         .await
         .unwrap();

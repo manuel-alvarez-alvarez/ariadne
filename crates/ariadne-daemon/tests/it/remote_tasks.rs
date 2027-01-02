@@ -44,6 +44,51 @@ async fn a_remote_task_keeps_the_session_key_of_its_columns() {
     assert_eq!(stored[1].session.as_deref(), Some("develop"));
 }
 
+/// A source of the release before sends one `gate` for each column, and its
+/// stored request has the same form after the upgrade. A repeat of it is the
+/// same request.
+#[tokio::test]
+async fn a_repeat_of_a_request_of_the_release_before_answers_the_same_task() {
+    use sqlx::Connection;
+    let h = harness().await;
+    let repo = h.repository(&h.at("repo")).await;
+    let path = format!("/v1/remote-tasks/{TASK}");
+    let mut body = draft(&repo.id);
+    body["workflow"]["steps"][0]["gate"] = json!("committed");
+    let created: Value = h
+        .json(put_json(&path, body.clone()), StatusCode::CREATED)
+        .await;
+    assert_eq!(created["steps"][0]["gates"], json!(["committed"]));
+
+    let options = sqlx::sqlite::SqliteConnectOptions::new().filename(h.at("test.db"));
+    let mut db = sqlx::SqliteConnection::connect_with(&options)
+        .await
+        .unwrap();
+    let stored: String =
+        sqlx::query_scalar("SELECT request FROM remote_task_contexts WHERE task_id = ?")
+            .bind(TASK)
+            .fetch_one(&mut db)
+            .await
+            .unwrap();
+    let mut before: Value = serde_json::from_str(&stored).unwrap();
+    let step = before["workflow"]["steps"][0].as_object_mut().unwrap();
+    for field in ["form", "gates", "subflow", "members"] {
+        step.remove(field).unwrap();
+    }
+    step.insert("gate".into(), json!("committed"));
+    sqlx::query("UPDATE remote_task_contexts SET request = ? WHERE task_id = ?")
+        .bind(before.to_string())
+        .bind(TASK)
+        .execute(&mut db)
+        .await
+        .unwrap();
+
+    let repeated: Value = h.json(put_json(&path, body.clone()), StatusCode::OK).await;
+    assert_eq!(repeated["id"], created["id"]);
+    body["workflow"]["steps"][0]["gate"] = json!("merged");
+    h.error(put_json(&path, body), StatusCode::CONFLICT).await;
+}
+
 #[tokio::test]
 async fn a_remote_draft_has_context_without_a_worker_goal() {
     let h = harness().await;
@@ -1159,8 +1204,7 @@ async fn a_draft_names_the_skill_of_the_tool() {
         .store
         .create_workflow(ariadne_store::NewWorkflow {
             name: "specified".into(),
-            document: "workflow specified\n  specify[Specify]\n    Write it.\n    \
-                       skills: spec-writing\n  build[Build]\n    Build it.\n    skills: coding\n"
+            document: "name: specified\nsteps:\n  - id: specify\n    title: Specify\n    description: Write it.\n    skills: [spec-writing]\n  - id: build\n    title: Build\n    description: Build it.\n    skills: [coding]\n"
                 .into(),
         })
         .await

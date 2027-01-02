@@ -217,7 +217,7 @@ async fn goal_with_one_column(h: &Harness) -> Goal {
     h.store
         .create_workflow(NewWorkflow {
             name: "bare".into(),
-            document: "workflow bare\n build[Build]\n".into(),
+            document: "name: bare\nsteps:\n  - id: build\n    title: Build\n".into(),
         })
         .await
         .unwrap();
