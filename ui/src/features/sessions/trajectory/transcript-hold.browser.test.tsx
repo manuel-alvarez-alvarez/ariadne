@@ -8,8 +8,8 @@
  * real wheel and mouse input (`@/test/browser-console`).
  */
 
-import { screen, within } from "@testing-library/react"
-import { expect, it } from "vitest"
+import { act, screen, within } from "@testing-library/react"
+import { expect, it, onTestFinished, vi } from "vitest"
 import { userEvent } from "vitest/browser"
 
 import type { StepDto, TurnDto } from "@/api"
@@ -284,6 +284,11 @@ it("stops the follow on a pointer drag of more than 4 px that selects text, and 
 })
 
 it("keeps the view and a selection of highlighted prose while the clock of the turn counts on", async () => {
+  // The test moves the clock of the turn by hand; frames and input stay real.
+  vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] })
+  onTestFinished(() => {
+    vi.useRealTimers()
+  })
   stubDaemon()
   const earlier = filler()
   const startedAt = new Date(Date.now() - 60_000).toISOString()
@@ -328,9 +333,12 @@ it("keeps the view and a selection of highlighted prose while the clock of the t
   const clock = () => runHandle(turn).querySelector("[data-run-tail]")?.textContent
   for (let second = 0; second < 2; second += 1) {
     const before = clock()
-    await expect.poll(clock, { timeout: 3_000 }).not.toBe(before)
+    act(() => {
+      vi.advanceTimersByTime(1000)
+    })
+    expect(clock()).not.toBe(before)
+    await frames()
   }
-  await frames()
   expectNear(transcript().scrollTop, top)
   expect(String(window.getSelection())).toBe(selected)
   await pointer([
