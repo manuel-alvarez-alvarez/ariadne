@@ -16,8 +16,8 @@ In scope:
 
 Out of scope:
 
-- how the four modes answer a request (`acp-runtime`, "Permission mode of a
-  session")
+- how the four modes answer a request (`acp-runtime`, "Permission mode by
+  repository")
 - what a repository is (`repositories-branches-and-worktrees`)
 - what a gateway is and how its models are read (`ai-gateways`)
 - the wire shape every endpoint here keeps (`http-api-event-stream-and-usage`)

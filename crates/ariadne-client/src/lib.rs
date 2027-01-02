@@ -1305,7 +1305,7 @@ mod tests {
 
         let tasks: Vec<serde_json::Value> = client
             .all_tasks(&TaskListQuery {
-                goal: Some("g".into()),
+                parent: Some("p".into()),
                 ..TaskListQuery::default()
             })
             .await
@@ -1319,8 +1319,8 @@ mod tests {
         assert_eq!(
             server.await.unwrap(),
             [
-                "/v1/tasks?goal=g&limit=200",
-                "/v1/tasks?goal=g&limit=200&cursor=more"
+                "/v1/tasks?parent=p&limit=200",
+                "/v1/tasks?parent=p&limit=200&cursor=more"
             ]
         );
     }

@@ -73,7 +73,6 @@ function manySessions(count: number): SessionRowDto[] {
   return Array.from({ length: count }, (_, index) => ({
     ...aSession({
       id: `01JMANY${String(index).padStart(19, "0")}`,
-      goal_id: null,
       task_id: null,
       last_activity_at: new Date(Date.UTC(2026, 10, 10) - index * 60_000).toISOString(),
     }),
@@ -104,7 +103,7 @@ beforeEach(() => {
   useSettingsStore.setState({
     sessionStatusFilter: "",
     sessionSeatFilter: "",
-    sessionGoalFilter: "",
+    sessionTreeFilter: "",
     sessionTaskFilter: "",
   })
   stubSessions(() => jsonResponse(aSessionPage([BUILD, DOCS])))
@@ -145,7 +144,7 @@ it.each([
   ],
   ["the sessions that need attention", "status=attention", { ...EVERY, attention: "true" }],
   ["a seat", "seat=orchestrator", { ...EVERY, seat: "orchestrator" }],
-  ["a goal", "goal=g1", { ...EVERY, goal: "g1" }],
+  ["a task with its subtasks", "tree=t1", { ...EVERY, tree: "t1" }],
   ["a task", "task=t1", { ...EVERY, task: "t1" }],
   ["an agent", "agent=codex-acp", { ...EVERY, agent: "codex-acp" }],
   ["a directory", "dir=/work/alpha", { ...EVERY, dir: "/work/alpha" }],
@@ -158,6 +157,30 @@ it.each([
 
   await screen.findByText("0 of 0 sessions")
   expect(asked.map((one) => Object.fromEntries(one))).toEqual([query])
+})
+
+it("filters by a task with its subtasks", async () => {
+  const user = userEvent.setup({ delay: null })
+  const asked = stubSessions((query) =>
+    jsonResponse(aSessionPage(query.has("tree") ? [BUILD, DOCS] : [BUILD])),
+  )
+  const { location } = renderScreen(<SessionsPage />, {
+    route: `/sessions?task=${BUILD.task_id}`,
+  })
+  await screen.findByText("1 of 1 sessions")
+  expect(screen.queryByText("with subtasks")).toBeNull()
+
+  await user.click(screen.getByRole("button", { name: "With subtasks" }))
+  expect(location.url).toBe(`/sessions?tree=${BUILD.task_id}`)
+  await screen.findByText("2 of 2 sessions")
+  expect(screen.getByText("with subtasks")).toBeTruthy()
+
+  await user.click(screen.getByRole("button", { name: "With subtasks" }))
+  expect(location.url).toBe(`/sessions?task=${BUILD.task_id}`)
+  expect(asked.slice(0, 2).map((query) => [query.get("task"), query.get("tree")])).toEqual([
+    [BUILD.task_id, null],
+    [null, BUILD.task_id],
+  ])
 })
 
 it("opens on one page of the newest sessions, and counts them against the daemon's total", async () => {
@@ -376,7 +399,7 @@ it("draws only the row of a session that an event moves", async () => {
   expect(asked).toHaveLength(1)
 })
 
-it("reads the task and the goal of a row's menu only once the menu opens", async () => {
+it("reads the task of a row's menu only once the menu opens", async () => {
   const { queryClient } = renderScreen(<SessionsPage />, { route: "/sessions" })
   await screen.findByRole("row", { name: "Build the parser" })
   const read = () =>

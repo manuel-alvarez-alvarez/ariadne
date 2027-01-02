@@ -16,9 +16,9 @@ use tracing_subscriber::registry::LookupSpan;
 use ariadne_api::tasks::{TaskDto, TaskRowDto};
 use ariadne_core::id::new_id;
 use ariadne_core::workflow::PrOperation;
-use ariadne_core::{Actor, GoalStatus, Seat, TaskStatus, TokenUsage};
+use ariadne_core::{Actor, Seat, TaskStatus, TokenUsage};
 use ariadne_store::{
-    Goal, NewTask, NewTaskAgent, Repository, SourceTaskReference, StartPrOperation, Task,
+    NewSubtask, NewTaskAgent, Repository, SourceTaskReference, StartPrOperation, Task,
 };
 
 use crate::common::{Harness, get, harness, put_json, test_pin};
@@ -31,7 +31,7 @@ struct Filled {
     stacked: Task,
     cancelled: Task,
     standalone: Task,
-    /// No goal and no workflow: one agent, on a model at an effort.
+    /// No workflow: one agent, on a model at an effort.
     plain: Task,
     reviewing: ariadne_store::PrOperationOwner,
     /// A task another host runs, known here by the worker's last answer.
@@ -46,38 +46,38 @@ fn staffing(step: &str, skills: &[&str]) -> NewTaskAgent {
     NewTaskAgent::new(step, skills.iter().copied(), test_pin())
 }
 
-fn new_task(goal: &Goal, repo: &Repository, title: &str, depends_on: Vec<String>) -> NewTask {
-    NewTask {
-        goal_id: goal.id.clone(),
-        repo_id: repo.id.clone(),
+fn new_task(parent: &Task, title: &str, depends_on: Vec<String>) -> NewSubtask {
+    NewSubtask {
+        parent_id: parent.id.clone(),
+        parent_step: None,
+        unplaced: false,
         title: title.into(),
         description: "do things".into(),
-        agents: vec![staffing("develop", &["coding"])],
+        agents: vec![
+            staffing("develop", &["coding"]),
+            staffing("review", &["code-review"]),
+        ],
         depends_on,
     }
 }
 
-/// Add one task of each kind to `goal`. `number` names the request of the
+/// Add one task of each kind beside `parent`. `number` names the request of the
 /// review, which is one for each call.
-async fn fill(h: &Harness, goal: &Goal, repo: &Repository, number: i64) -> Filled {
-    let mut new = new_task(goal, repo, "staffed", vec![]);
+async fn fill(h: &Harness, parent: &Task, repo: &Repository, number: i64) -> Filled {
+    let mut new = new_task(parent, "staffed", vec![]);
     new.agents = vec![
         staffing("develop", &["research", "coding"]),
         staffing("review", &["code-review"]),
     ];
     new.agents[0].brief = Some("go".into());
-    let staffed = h.store.create_task(new).await.unwrap();
+    let staffed = h.store.create_subtask(new).await.unwrap();
     let agents = h.store.list_task_agents(&staffed.id).await.unwrap();
-    let ended = h
-        .session(goal, Some(&staffed), Seat::Agent, &agents[0].id)
-        .await;
+    let ended = h.session(&staffed, Seat::Agent, &agents[0].id).await;
     h.store
         .set_session_status(&ended.id, ariadne_core::SessionStatus::Exited)
         .await
         .unwrap();
-    let live = h
-        .session(goal, Some(&staffed), Seat::Agent, &agents[0].id)
-        .await;
+    let live = h.session(&staffed, Seat::Agent, &agents[0].id).await;
     for (session, input_tokens) in [(&ended, 100), (&live, 20)] {
         h.store
             .upsert_session_usage(
@@ -96,7 +96,7 @@ async fn fill(h: &Harness, goal: &Goal, repo: &Repository, number: i64) -> Fille
 
     let stacked = h
         .store
-        .create_task(new_task(goal, repo, "stacked", vec![staffed.id.clone()]))
+        .create_subtask(new_task(parent, "stacked", vec![staffed.id.clone()]))
         .await
         .unwrap();
     for to in [TaskStatus::Ready, TaskStatus::InProgress] {
@@ -108,7 +108,7 @@ async fn fill(h: &Harness, goal: &Goal, repo: &Repository, number: i64) -> Fille
 
     let cancelled = h
         .store
-        .create_task(new_task(goal, repo, "cancelled", vec![]))
+        .create_subtask(new_task(parent, "cancelled", vec![]))
         .await
         .unwrap();
     h.store
@@ -128,12 +128,13 @@ async fn fill(h: &Harness, goal: &Goal, repo: &Repository, number: i64) -> Fille
             repo_id: repo.id.clone(),
             title: "standalone".into(),
             description: "do things".into(),
-            workflow: Some(goal.workflow.clone()),
+            workflow: Some("develop-review-land".into()),
             agents: vec![
                 staffing("develop", &["coding"]),
                 staffing("review", &["code-review"]),
             ],
             base_branch: None,
+            issue_url: None,
         })
         .await
         .unwrap();
@@ -149,6 +150,7 @@ async fn fill(h: &Harness, goal: &Goal, repo: &Repository, number: i64) -> Fille
             workflow: None,
             agents: vec![agent],
             base_branch: None,
+            issue_url: None,
         })
         .await
         .unwrap();
@@ -170,7 +172,7 @@ async fn fill(h: &Harness, goal: &Goal, repo: &Repository, number: i64) -> Fille
     let far = new_id();
     let at = chrono::Utc::now().to_rfc3339();
     let cache = json!({
-        "id": far, "goal_id": goal.id, "repo_id": "far-repo", "title": "far",
+        "id": far, "repo_id": "far-repo", "title": "far",
         "description": "d", "status": "in_progress", "branch": "far-branch",
         "worktree_path": null, "step": "develop", "stalled": false, "host": "local",
         "agents": [{"id": "far-agent", "model": test_pin().model, "effort": null,
@@ -185,9 +187,11 @@ async fn fill(h: &Harness, goal: &Goal, repo: &Repository, number: i64) -> Fille
         .reserve_source_task(
             SourceTaskReference {
                 id: far.clone(),
-                goal_id: goal.id.clone(),
+                parent_id: Some(parent.id.clone()),
+                parent_step: Some("plan".into()),
                 repo_id: repo.id.clone(),
                 base_branch: None,
+                landing: "merge".into(),
                 host: "far".into(),
                 worker_id: "worker".into(),
                 request: Some("{}".into()),
@@ -208,6 +212,7 @@ async fn fill(h: &Harness, goal: &Goal, repo: &Repository, number: i64) -> Fille
                 moving: None,
                 move_plan: None,
                 move_waits: 0,
+                ..Default::default()
             },
             std::slice::from_ref(&staffed.id),
         )
@@ -216,13 +221,16 @@ async fn fill(h: &Harness, goal: &Goal, repo: &Repository, number: i64) -> Fille
 
     let unplaced = h
         .store
-        .create_unplaced_task(new_task(goal, repo, "unplaced", vec![]))
+        .create_subtask(NewSubtask {
+            unplaced: true,
+            ..new_task(parent, "unplaced", vec![])
+        })
         .await
         .unwrap();
 
     let waiting = h
         .store
-        .create_task(new_task(goal, repo, "waiting", vec![]))
+        .create_subtask(new_task(parent, "waiting", vec![]))
         .await
         .unwrap();
     h.store
@@ -232,9 +240,9 @@ async fn fill(h: &Harness, goal: &Goal, repo: &Repository, number: i64) -> Fille
 
     let remote = new_id();
     let draft = json!({
-        "repo_id": repo.id, "title": "remote", "description": "d",
-        "source_goal": {"daemon_id": "source-daemon", "goal_id": new_id(),
-                        "title": "Source goal", "description": "Source instructions"},
+        "repo_id": repo.id, "title": "remote", "description": "d", "landing": "merge",
+        "source_daemon_id": "source-daemon",
+        "parent": {"id": new_id(), "title": "Source parent", "step": "plan"},
         "workflow": {"name": "saved-workflow", "steps": [
             {"id": "develop", "title": "Develop", "description": "Build",
              "skills": ["coding"], "ranks": [], "gate": null}]},
@@ -277,9 +285,9 @@ fn fields(row: &Value) -> Vec<&str> {
 #[tokio::test]
 async fn each_row_of_the_list_holds_the_parts_of_its_own_task() {
     let h = harness().await;
-    let (goal, repo) = h.goal().await;
-    let first = fill(&h, &goal, &repo, 1).await;
-    let second = fill(&h, &goal, &repo, 2).await;
+    let (parent, repo) = h.parent().await;
+    let first = fill(&h, &parent, &repo, 1).await;
+    let second = fill(&h, &parent, &repo, 2).await;
 
     let page: Value = h.get("/v1/tasks").await;
     let rows = page["tasks"].as_array().unwrap();
@@ -341,12 +349,12 @@ async fn each_row_of_the_list_holds_the_parts_of_its_own_task() {
 
         let remote = row(rows, &filled.remote);
         assert_eq!(
-            remote["execution_context"]["source_goal"]["title"],
-            "Source goal"
+            remote["execution_context"]["source_parent"]["title"],
+            "Source parent"
         );
         assert_eq!(
             remote["steps"],
-            json!([{"id": "develop", "title": "Develop"}])
+            json!([{"id": "develop", "title": "Develop", "form": "agent"}])
         );
     }
 }
@@ -354,20 +362,20 @@ async fn each_row_of_the_list_holds_the_parts_of_its_own_task() {
 #[tokio::test]
 async fn each_task_row_reports_its_newest_activity_even_from_an_ended_session() {
     let h = harness().await;
-    let (goal, repo) = h.goal().await;
+    let (parent, _) = h.parent().await;
     let task = h
         .store
-        .create_task(new_task(&goal, &repo, "worked", vec![]))
+        .create_subtask(new_task(&parent, "worked", vec![]))
         .await
         .unwrap();
     let untouched = h
         .store
-        .create_task(new_task(&goal, &repo, "untouched", vec![]))
+        .create_subtask(new_task(&parent, "untouched", vec![]))
         .await
         .unwrap();
     let agent = &h.store.list_task_agents(&task.id).await.unwrap()[0];
-    let ended = h.session(&goal, Some(&task), Seat::Agent, &agent.id).await;
-    let live = h.session(&goal, Some(&task), Seat::Agent, &agent.id).await;
+    let ended = h.session(&task, Seat::Agent, &agent.id).await;
+    let live = h.session(&task, Seat::Agent, &agent.id).await;
     h.store
         .set_session_status(&ended.id, ariadne_core::SessionStatus::Exited)
         .await
@@ -383,8 +391,7 @@ async fn each_task_row_reports_its_newest_activity_even_from_an_ended_session() 
             .unwrap();
     }
     h.session(
-        &goal,
-        Some(&untouched),
+        &untouched,
         Seat::Agent,
         &h.store.list_task_agents(&untouched.id).await.unwrap()[0].id,
     )
@@ -401,18 +408,21 @@ async fn each_task_row_reports_its_newest_activity_even_from_an_ended_session() 
 #[tokio::test]
 async fn a_row_holds_only_what_a_list_shows() {
     let h = harness().await;
-    let (goal, repo) = h.goal().await;
-    let filled = fill(&h, &goal, &repo, 1).await;
+    let (parent, repo) = h.parent().await;
+    let filled = fill(&h, &parent, &repo, 1).await;
 
     let page: Value = h.get("/v1/tasks").await;
     let rows = page["tasks"].as_array().unwrap();
 
     let mut plain = vec![
         "id",
-        "goal_id",
+        "parent_id",
+        "parent_step",
         "title",
         "status",
         "branch",
+        "landing",
+        "steps",
         "usage",
         "created_at",
         "updated_at",
@@ -432,8 +442,8 @@ async fn a_row_holds_only_what_a_list_shows() {
 #[tokio::test]
 async fn the_row_of_a_review_or_babysit_task_names_its_operation() {
     let h = harness().await;
-    let (goal, repo) = h.goal().await;
-    let filled = fill(&h, &goal, &repo, 1).await;
+    let (parent, repo) = h.parent().await;
+    let filled = fill(&h, &parent, &repo, 1).await;
     let (babysitting, _) = h
         .store
         .start_pr_operation(StartPrOperation {
@@ -470,7 +480,7 @@ async fn the_row_of_a_review_or_babysit_task_names_its_operation() {
 #[tokio::test]
 async fn a_full_page_of_tasks_with_no_workflow_stays_below_100_kb() {
     let h = harness().await;
-    let (_, repo) = h.goal().await;
+    let (_, repo) = h.parent().await;
     for number in 0..200 {
         let mut agent = staffing("", &["coding"]);
         agent.pin.model = "claude-agent-acp:claude-sonnet-5".into();
@@ -483,6 +493,7 @@ async fn a_full_page_of_tasks_with_no_workflow_stays_below_100_kb() {
                 workflow: None,
                 agents: vec![agent],
                 base_branch: None,
+                issue_url: None,
             })
             .await
             .unwrap();
@@ -534,18 +545,18 @@ async fn the_list_runs_as_many_queries_for_many_tasks_as_for_few() {
     tracing::subscriber::set_global_default(tracing_subscriber::registry().with(CountStatements))
         .unwrap();
     let h = harness().await;
-    let (goal, repo) = h.goal().await;
-    fill(&h, &goal, &repo, 1).await;
+    let (parent, repo) = h.parent().await;
+    fill(&h, &parent, &repo, 1).await;
     // The first read of a new database also writes the daemon's identity.
     let _: Value = h.get("/v1/tasks").await;
 
     let (few, of_few) = statements_of_one_list_read(&h).await;
     for number in 2..6 {
-        fill(&h, &goal, &repo, number).await;
+        fill(&h, &parent, &repo, number).await;
     }
     let (many, of_many) = statements_of_one_list_read(&h).await;
 
-    assert_eq!(many, 5 * few);
+    assert!(many > 3 * few, "{few} tasks, then {many}");
     assert!(of_few > 0, "no statement was counted");
     assert_eq!(of_many, of_few, "{few} tasks, then {many}");
 }
@@ -562,11 +573,11 @@ fn ids(page: &Value) -> Vec<String> {
 #[tokio::test]
 async fn a_page_holds_50_tasks_by_default_and_200_at_most() {
     let h = harness().await;
-    let (goal, repo) = h.goal().await;
-    let mut made = Vec::new();
-    for number in 0..201 {
-        let new = new_task(&goal, &repo, &format!("task {number}"), vec![]);
-        made.push(h.store.create_task(new).await.unwrap().id);
+    let (parent, _) = h.parent().await;
+    let mut made = vec![parent.id.clone()];
+    for number in 0..200 {
+        let new = new_task(&parent, &format!("task {number}"), vec![]);
+        made.push(h.store.create_subtask(new).await.unwrap().id);
     }
 
     let default: Value = h.get("/v1/tasks").await;
@@ -601,26 +612,25 @@ async fn an_unreadable_cursor_of_the_task_list_is_refused() {
     assert_eq!(error.error.code, "invalid_cursor");
 }
 
-/// `live` answers what the active view of the goals board shows: each task of
-/// a goal that is planning or active, an ended one too, and each task with no
-/// goal that is neither finished nor cancelled. The rest is on no page.
+/// `live` answers each task of a tree whose top task is open, an ended one
+/// too. The rest is on no page.
 #[tokio::test]
-async fn the_live_tasks_are_those_of_live_goals_and_the_unended_ones_with_no_goal() {
+async fn the_live_tasks_are_those_of_the_open_trees() {
     let h = harness().await;
-    let (live, repo) = h.goal().await;
-    let ended = h.goal_on(&repo, test_pin()).await;
+    let (live, repo) = h.parent().await;
+    let ended = h.parent_on(&repo, test_pin()).await;
     let of_live = h
         .store
-        .create_task(new_task(&live, &repo, "of a live goal", vec![]))
+        .create_subtask(new_task(&live, "of a live parent", vec![]))
         .await
         .unwrap();
     let cancelled_of_live = h
         .store
-        .create_task(new_task(&live, &repo, "cancelled in a live goal", vec![]))
+        .create_subtask(new_task(&live, "cancelled in a live tree", vec![]))
         .await
         .unwrap();
     h.store
-        .create_task(new_task(&ended, &repo, "of an ended goal", vec![]))
+        .create_subtask(new_task(&ended, "of an ended parent", vec![]))
         .await
         .unwrap();
     let mut alone = Vec::new();
@@ -635,9 +645,10 @@ async fn the_live_tasks_are_those_of_live_goals_and_the_unended_ones_with_no_goa
                 repo_id: repo.id.clone(),
                 title: title.into(),
                 description: "do".into(),
-                workflow: Some(live.workflow.clone()),
+                workflow: Some("develop-review-land".into()),
                 agents: steps,
                 base_branch: None,
+                issue_url: None,
             })
             .await
             .unwrap();
@@ -649,19 +660,100 @@ async fn the_live_tasks_are_those_of_live_goals_and_the_unended_ones_with_no_goa
             .await
             .unwrap();
     }
-    h.store
-        .set_goal_status(&ended.id, GoalStatus::Cancelled)
-        .await
-        .unwrap();
+    h.cancel(&ended.id).await;
 
     let page: Value = h.get("/v1/tasks?live=true&limit=200").await;
 
-    let mut expected = vec![of_live.id, cancelled_of_live.id, alone[0].clone()];
+    let mut expected = vec![live.id, of_live.id, cancelled_of_live.id, alone[0].clone()];
     expected.sort();
     expected.reverse();
     assert_eq!(ids(&page), expected);
-    assert_eq!(page["total"], 3);
+    assert_eq!(page["total"], 4);
     assert_eq!(page["next_cursor"], Value::Null);
     let all: Value = h.get("/v1/tasks?limit=200").await;
-    assert_eq!(all["total"], 5);
+    assert_eq!(all["total"], 7);
+}
+
+fn sorted(mut ids: Vec<String>) -> Vec<String> {
+    ids.sort();
+    ids
+}
+
+/// `top`, `parent` and `tree` narrow the list at the daemon, and a parent row
+/// counts the subtasks of its fan-out step (http-api-event-stream-and-usage,
+/// "Filters of the tree in the task list", "Tree filter", "Count of the
+/// subtasks in a read").
+#[tokio::test]
+async fn the_tree_filters_narrow_the_list() {
+    use crate::subtasks::{APPROVED_FAN, fanned, subtask, task_on};
+
+    let h = harness().scheduler().await;
+    let (task, plan) = fanned(&h).await;
+    let first = subtask(&h, &task, &plan, "Write the store").await;
+    let second = subtask(&h, &task, &plan, "Write the route").await;
+    let other = task_on(&h, "approved-fan", APPROVED_FAN, &["plan", "validate"]).await;
+
+    let listed = async |uri: &str| -> Vec<String> {
+        let page: Value = h.get(uri).await;
+        sorted(ids(&page))
+    };
+    assert_eq!(
+        listed("/v1/tasks?top=true").await,
+        sorted(vec![task.id.clone(), other.id.clone()])
+    );
+    assert_eq!(
+        listed(&format!("/v1/tasks?parent={}", task.id)).await,
+        sorted(vec![first.id.clone(), second.id.clone()])
+    );
+    assert_eq!(
+        listed(&format!("/v1/tasks?tree={}", task.id)).await,
+        sorted(vec![task.id.clone(), first.id.clone(), second.id.clone()])
+    );
+    assert_eq!(
+        listed(&format!("/v1/tasks?tree={}", first.id)).await,
+        vec![first.id.clone()]
+    );
+
+    let page: Value = h.get(&format!("/v1/tasks?tree={}", task.id)).await;
+    let rows = page["tasks"].as_array().unwrap();
+    let parent = row(rows, &task.id);
+    assert_eq!(parent["parent_id"], Value::Null);
+    assert_eq!(
+        parent["subtasks"],
+        json!([{"step": "plan", "all": 2, "done": 0, "failed": 0}])
+    );
+    let child = row(rows, &first.id);
+    assert_eq!(child["parent_id"], task.id);
+    assert_eq!(child["parent_step"], "plan");
+}
+
+/// `live` keeps a whole tree while its top task is open, an ended subtask
+/// too, and drops the whole tree when the top task ends
+/// (http-api-event-stream-and-usage, "Live trees filter").
+#[tokio::test]
+async fn a_live_list_keeps_a_whole_tree() {
+    use crate::subtasks::{fanned, finish, on_step, subtask};
+    use crate::workflow_steps::session_at;
+
+    let h = harness().scheduler().await;
+    let (task, plan) = fanned(&h).await;
+    let item = subtask(&h, &task, &plan, "Write the store").await;
+    h.complete_step(&task, &plan, "One subtask is planned.")
+        .await;
+    finish(&h, &item).await;
+    on_step(&h, &task, "validate").await;
+    assert_eq!(h.status(&item.id).await, TaskStatus::Finished);
+
+    let live: Value = h.get("/v1/tasks?live=true").await;
+    assert_eq!(
+        sorted(ids(&live)),
+        sorted(vec![task.id.clone(), item.id.clone()])
+    );
+
+    let validate = session_at(&h, &task, "validate").await;
+    h.complete_step(&task, &validate, "The work is valid.")
+        .await;
+    assert_eq!(h.status(&task.id).await, TaskStatus::Finished);
+    let live: Value = h.get("/v1/tasks?live=true").await;
+    assert_eq!(ids(&live), Vec::<String>::new());
 }

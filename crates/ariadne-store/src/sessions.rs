@@ -29,7 +29,6 @@ const RELAY_CLEANUP_BATCH: i64 = 200;
 
 #[derive(Debug, Clone)]
 pub struct NewSession {
-    pub goal_id: Option<String>,
     pub task_id: Option<String>,
     pub seat: Option<Seat>,
     /// The staffed agent this session runs; None for an orchestrator.
@@ -46,8 +45,9 @@ pub struct NewSession {
 
 #[derive(Debug, Clone, Default)]
 pub struct SessionFilter {
-    pub goal_id: Option<String>,
     pub task_id: Option<String>,
+    /// The sessions of this task and of each subtask below it.
+    pub tree_id: Option<String>,
     pub pull_request_id: Option<String>,
     pub status: Option<SessionStatus>,
     /// Only sessions in a live status (starting/running/idle).
@@ -61,8 +61,8 @@ impl SessionFilter {
     /// with the index to read it by where the caller names one.
     pub(crate) fn rows_of(self, table: &str) -> Filtered {
         Filtered::new(table)
-            .maybe(" AND goal_id = ?", self.goal_id)
             .maybe(" AND task_id = ?", self.task_id)
+            .maybe(crate::subtasks::IN_TREE, self.tree_id)
             .maybe(" AND pull_request_id = ?", self.pull_request_id)
             .maybe(" AND status = ?", self.status.map(|s| s.as_str()))
             .flag(LIVE_STATUSES, self.live_only)
@@ -282,13 +282,12 @@ impl Store {
     ) -> Result<AgentSession> {
         let id = new_id();
         sqlx::query(
-            "INSERT INTO agent_sessions (id, goal_id, task_id, seat, task_agent_id, model,
+            "INSERT INTO agent_sessions (id, task_id, seat, task_agent_id, model,
                                          effort, worktree_path, status, created_at,
                                          switched_from, pull_request_id)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'starting', ?, ?, ?)",
+             VALUES (?, ?, ?, ?, ?, ?, ?, 'starting', ?, ?, ?)",
         )
         .bind(&id)
-        .bind(&new.goal_id)
         .bind(&new.task_id)
         .bind(new.seat.map(|seat| seat.as_str()))
         .bind(&new.task_agent_id)

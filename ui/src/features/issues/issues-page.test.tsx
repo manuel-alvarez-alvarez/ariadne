@@ -5,16 +5,20 @@ import userEvent from "@testing-library/user-event"
 import { expect, it } from "vitest"
 
 import { NewDialogProvider } from "@/features/new/new-dialog-provider"
-import { aForge, aRepository } from "@/test/fixtures"
+import { aForge, aModel, aRepository, aStep, aTask, aWorkflow } from "@/test/fixtures"
 import { daemonFetch, jsonResponse, renderScreen } from "@/test/harness"
+import { BOX, forgetHosts, LOCAL, stubHosts } from "@/test/hosts"
+import { closed, forgetChoices, pickModel, submit } from "@/test/new-dialog-kit"
 import { TestPageHeader } from "@/test/page-header"
 
 import { IssuesPage } from "./issues-page"
 
-it("lists forge issues with their facts and fills the goal dialog from a chosen issue", async () => {
+it("creates a task from an issue", async () => {
   const user = userEvent.setup({ delay: null })
+  forgetChoices()
   const repository = aRepository({
     id: "repo-1",
+    default_workflow: "ship",
     forge: {
       webhook: { state: "polling", url: null, error: null, last_delivery_at: null },
       kind: "github",
@@ -29,24 +33,33 @@ it("lists forge issues with their facts and fills the goal dialog from a chosen 
     },
   })
   const url = "https://github.com/acme/widgets/issues/12"
-  daemonFetch.mockImplementation(async (input: Request | string | URL, init?: RequestInit) => {
-    const request = input instanceof Request ? input : new Request(String(input), init)
-    const path = new URL(request.url).pathname
-    if (path === "/v1/repositories") return jsonResponse([repository])
-    if (path === `/v1/repositories/${repository.id}/issues`)
-      return jsonResponse([
-        {
-          number: 12,
-          title: "Fix the widget",
-          body: "The widget fails.",
-          url,
-          labels: ["bug"],
-          assignees: ["octocat"],
-          updated_at: "2026-10-01T00:00:00Z",
-        },
-      ])
-    return new Response("not stubbed", { status: 404 })
-  })
+  const seen = stubHosts(
+    {
+      local: {
+        "/v1/repositories": [repository],
+        [`/v1/repositories/${repository.id}/issues`]: [
+          {
+            number: 12,
+            title: "Fix the widget",
+            body: "The widget fails.",
+            url,
+            labels: ["bug"],
+            assignees: ["octocat"],
+            updated_at: "2026-10-01T00:00:00Z",
+          },
+        ],
+        "/v1/workflows": [
+          aWorkflow({ name: "ship", steps: [aStep({ id: "build", title: "Build" })] }),
+        ],
+        "/v1/models": [aModel()],
+        "/v1/skills": [],
+        "/v1/acp-agents": [],
+        "/v1/tasks": (_url: URL, request: Request) =>
+          request.method === "POST" ? jsonResponse(aTask({}), 201) : undefined,
+      },
+    },
+    [LOCAL],
+  )
   renderScreen(
     <NewDialogProvider>
       <IssuesPage />
@@ -68,13 +81,59 @@ it("lists forge issues with their facts and fills the goal dialog from a chosen 
   expect(updated?.querySelector("time")?.getAttribute("datetime")).toBe("2026-10-01T00:00:00Z")
   const trigger = screen.getByRole("button", { name: "Actions for #12 Fix the widget" })
   await user.click(trigger)
-  await user.click(await screen.findByRole("menuitem", { name: "Create goal" }))
-  const dialog = await screen.findByRole("dialog", { name: "New goal" })
+  await user.click(await screen.findByRole("menuitem", { name: "Create task" }))
+  const dialog = await screen.findByRole("dialog", { name: "New task" })
   expect(within(dialog).getByRole("textbox", { name: "Description" })).toHaveProperty(
     "value",
     `The widget fails.\n\nIssue: ${url}`,
   )
   expect(await within(dialog).findByTitle(repository.path)).toBeTruthy()
+  // The title is the issue's own, and the dialog has no field for it.
+  expect(within(dialog).queryByRole("textbox", { name: "Title" })).toBeNull()
+  await pickModel("Build", aModel().id)
+  submit()
+  await closed()
+  expect(JSON.parse(seen.find(({ method }) => method === "POST")?.body ?? "null")).toEqual({
+    title: "Fix the widget",
+    issue_url: url,
+    description: `The widget fails.\n\nIssue: ${url}`,
+    repo_id: repository.id,
+    workflow: "ship",
+    agents: [{ step: "build", skills: [], model: aModel().id }],
+  })
+  forgetChoices()
+})
+
+it("disables Create task with no local checkout", async () => {
+  const user = userEvent.setup({ delay: null })
+  const onBox = aRepository({ id: "repo-box", forge: aForge({ name: "widgets", enabled: true }) })
+  stubHosts(
+    {
+      local: { "/v1/repositories": [] },
+      box: {
+        "/v1/repositories": [onBox],
+        "/v1/repositories/repo-box/issues": [
+          {
+            number: 12,
+            title: "Fix the widget",
+            body: "",
+            url: "https://github.com/acme/widgets/issues/12",
+            labels: [],
+            assignees: [],
+            updated_at: "2026-10-01T00:00:00Z",
+          },
+        ],
+      },
+    },
+    [LOCAL, BOX],
+  )
+  renderScreen(<IssuesPage />, { route: "/forge/issues" })
+
+  await user.click(await screen.findByRole("button", { name: "Actions for #12 Fix the widget" }))
+  const item = await screen.findByRole("menuitem", { name: "Create task" })
+  await within(item).findByText("local has no checkout of acme/widgets")
+  expect(item.getAttribute("aria-disabled")).toBe("true")
+  forgetHosts()
 })
 
 it("shows the labels as plain muted text after one tag icon, and an empty cell with no label", async () => {

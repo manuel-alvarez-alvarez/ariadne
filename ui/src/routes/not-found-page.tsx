@@ -20,7 +20,7 @@ export function NotFoundPage() {
         <h1 className="font-heading text-lg font-semibold">Nothing here</h1>
         <p className="text-sm text-muted-foreground">This page does not exist.</p>
       </div>
-      <Button render={<Link to={paths.goals()} />}>Back to goals</Button>
+      <Button render={<Link to={paths.tasks()} />}>Back to tasks</Button>
     </div>
   )
 }

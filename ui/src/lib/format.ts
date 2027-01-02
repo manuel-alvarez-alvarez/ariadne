@@ -198,7 +198,7 @@ const TAIL_CHARS = 8
 export function middleTruncate(value: string): { head: string; tail: string } {
   const cut = value.lastIndexOf("/")
   // The last segment is only a name worth keeping whole while it is the
-  // *smaller* part: `~/.ariadne/worktrees/<goal>/<task>-eng` ends in a name,
+  // *smaller* part: `~/.ariadne/worktrees/<tree>/<task>-eng` ends in a name,
   // while a value that is mostly its own last segment — `feature/<a long
   // branch name>` — would lose that segment's tail to the split, which is the
   // half that tells two of them apart. It falls through to the character

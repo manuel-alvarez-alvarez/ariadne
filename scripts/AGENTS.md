@@ -96,7 +96,7 @@ capability.
   `workflow-rejected`, `tag-rejected`, `gh-missing-attestation-flags`,
   `gh-outdated-attestation-verifier`, `manifest-shell`,
   `manifest-unexpected`, `manifest-paths`, `app-path`, `purge-home`, `purge-root`,
-  `pid-invalid`, `uninstall-log`, `no-ui`. It builds a throwaway `$TEST_ROOT`
+  `pid-invalid`, `uninstall-log`, `no-ui`, `no-node`. It builds a throwaway `$TEST_ROOT`
   (repo copy, fake `PATH`, fake `HOME`), runs the installer and the
   uninstaller against it, and never touches the caller's own `HOME`.
 - `tests/install-sign-macos.sh` — a macOS installer scenario, run as `bash

@@ -6,8 +6,8 @@
 //!
 //! The actors are *seats*, not identities: an agent is generic, and what it
 //! knows how to do comes from the skills it loads. A seat says only where an
-//! agent sits — the orchestrator of a goal, or the agent of one column of a
-//! task's workflow — which is the whole of what this table needs to know
+//! agent sits — the orchestrator of a task, or the agent of one column of its
+//! workflow — which is the whole of what this table needs to know
 //! about it. The columns themselves move with [`check_step_move`]: a task
 //! stays `in_progress` from its first column to its last, and the status
 //! moves only at the two ends.
@@ -179,8 +179,9 @@ pub fn check_transition(
         (S::Ready, S::InProgress) => &[A::Daemon],
         // The agent of the last column completes its step, which finishes
         // the task. The daemon finishes a request column after its agent read
-        // the merge and fell quiet.
-        (S::InProgress, S::Finished) => &[A::Agent, A::Daemon],
+        // the merge and fell quiet. The user finishes one by the approval of
+        // a last step that waits for it.
+        (S::InProgress, S::Finished) => &[A::Agent, A::Daemon, A::User],
         // Retrying is the same judgement as cancelling, made the other way:
         // the user's, and the orchestrator's, which the daemon wakes when a
         // task fails. The daemon's own automatic retry
@@ -197,12 +198,19 @@ pub fn check_transition(
     }
 }
 
-/// A step moves to one adjacent column within the snapshot.
-pub fn check_step_move(from: usize, to: usize, len: usize) -> Result<(), &'static str> {
-    if from < len && to < len && from.abs_diff(to) == 1 {
+/// A step moves to the next column, or back to the failure target of its step,
+/// `back`. None = the step has no target (workflows, "Failure target of a
+/// step").
+pub fn check_step_move(
+    from: usize,
+    to: usize,
+    len: usize,
+    back: Option<usize>,
+) -> Result<(), &'static str> {
+    if from < len && to < len && (to == from + 1 || back == Some(to)) {
         Ok(())
     } else {
-        Err("a step must move to an adjacent column")
+        Err("a step must move to the next column or to its failure target")
     }
 }
 
@@ -221,6 +229,7 @@ mod tests {
         (S::Ready, S::InProgress, A::Daemon),
         (S::InProgress, S::Finished, A::Agent),
         (S::InProgress, S::Finished, A::Daemon),
+        (S::InProgress, S::Finished, A::User),
         (S::Failed, S::Ready, A::User),
         (S::Failed, S::Ready, A::Orchestrator),
         (S::Failed, S::Ready, A::Daemon),
@@ -294,7 +303,7 @@ mod tests {
     fn error_distinguishes_forbidden_actor_from_illegal_edge() {
         // Legal edge, wrong actor.
         assert!(matches!(
-            check_transition(S::InProgress, S::Finished, A::User),
+            check_transition(S::InProgress, S::Finished, A::Orchestrator),
             Err(TransitionError::Forbidden { .. })
         ));
         // Edge that exists for no actor.
@@ -335,8 +344,8 @@ mod tests {
         );
         // Anything else still names the move, in wire spelling.
         assert_eq!(
-            human(S::InProgress, S::Finished, A::User),
-            "the user may not move a task from in_progress to finished"
+            human(S::InProgress, S::Finished, A::Orchestrator),
+            "the orchestrator may not move a task from in_progress to finished"
         );
     }
 
@@ -375,12 +384,24 @@ mod step_tests {
     use super::*;
 
     #[test]
-    fn step_moves_only_reach_adjacent_columns() {
-        for (from, to, len) in [(0, 1, 3), (1, 0, 3), (1, 2, 3), (2, 1, 3)] {
-            assert!(check_step_move(from, to, len).is_ok());
+    fn a_step_moves_to_the_next_column_or_to_its_failure_target() {
+        for (from, to, len, back) in [
+            (0, 1, 3, None),
+            (1, 0, 3, Some(0)),
+            (1, 2, 3, Some(0)),
+            (2, 0, 3, Some(0)),
+        ] {
+            assert!(check_step_move(from, to, len, back).is_ok());
         }
-        for (from, to, len) in [(0, 2, 3), (1, 1, 3), (2, 3, 3), (3, 2, 3), (0, 0, 0)] {
-            assert!(check_step_move(from, to, len).is_err());
+        for (from, to, len, back) in [
+            (0, 2, 3, None),
+            (1, 1, 3, Some(0)),
+            (2, 1, 3, Some(0)),
+            (2, 3, 3, Some(1)),
+            (3, 2, 3, Some(1)),
+            (0, 0, 0, None),
+        ] {
+            assert!(check_step_move(from, to, len, back).is_err());
         }
     }
 

@@ -1,10 +1,10 @@
 /**
  * Writing a skill of your own.
  *
- * Two fields, because a skill is two things: the name an agent loads it by,
- * and the document. Everything else a skill says about itself — the one line
+ * Three fields: the name an agent loads it by, what it is for, and the
+ * document. Everything else a skill says about itself — the one line
  * a listing and an agent's index show — is read off the document's own
- * frontmatter, so there is no third field to keep in step with it.
+ * frontmatter, so there is no field to keep in step with it.
  *
  * Validation is client-side for the two required fields and daemon-side for
  * what it alone knows: a name already taken comes back as a 409 and is shown
@@ -15,23 +15,33 @@ import { useEffect, useState } from "react"
 import { useForm } from "react-hook-form"
 import { toast } from "sonner"
 
-import { ApiError, type SkillDto } from "@/api"
+import { ApiError, type SkillDto, type SkillScope } from "@/api"
 import {
   FormDialog,
   FormDialogBody,
   FormDialogContent,
   useResetOnOpen,
 } from "@/components/form-dialog"
+import { FormSelect } from "@/components/form-select"
 import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
 import { describeError } from "@/lib/format"
 
 import { useCreateSkill } from "./queries"
+import { SKILL_SCOPES } from "./skill-scope"
 
-type SkillFormValues = { name: string; document: string }
+/** The option of a skill with no scope: a select has no empty value. */
+const NO_SCOPE = "none"
 
-const EMPTY: SkillFormValues = { name: "", document: "" }
+const SCOPE_ITEMS = [
+  { value: NO_SCOPE, label: "No scope" },
+  ...Object.entries(SKILL_SCOPES).map(([value, label]) => ({ value, label })),
+]
+
+type SkillFormValues = { name: string; scope: SkillScope | typeof NO_SCOPE; document: string }
+
+const EMPTY: SkillFormValues = { name: "", scope: NO_SCOPE, document: "" }
 
 /** What a new skill opens on: the frontmatter every skill starts with. */
 function skillTemplate(name: string): string {
@@ -51,7 +61,7 @@ export function CreateSkillDialog({
   const createSkill = useCreateSkill()
 
   const form = useForm<SkillFormValues>({ defaultValues: EMPTY })
-  const { formState, handleSubmit, register, setError, setValue, watch } = form
+  const { control, formState, handleSubmit, register, setError, setValue, watch } = form
   useResetOnOpen(open, form, EMPTY, createSkill)
 
   // The template follows the name until the document is touched, so the
@@ -74,7 +84,11 @@ export function CreateSkillDialog({
     const named = values.name.trim()
     const body = values.document || skillTemplate(named)
     try {
-      const created = await createSkill.mutateAsync({ name: named, document: body })
+      const created = await createSkill.mutateAsync({
+        name: named,
+        document: body,
+        ...(values.scope === NO_SCOPE ? {} : { scope: values.scope }),
+      })
       toast.success("Skill created", { description: created.name })
       onOpenChange(false)
       onCreated?.(created)
@@ -123,6 +137,12 @@ export function CreateSkillDialog({
                 Kebab-case: how an agent loads it, and how a task names it.
               </FieldDescription>
             )}
+          </Field>
+
+          <Field>
+            <FieldLabel htmlFor="new-skill-scope">Scope</FieldLabel>
+            <FormSelect control={control} name="scope" id="new-skill-scope" options={SCOPE_ITEMS} />
+            <FieldDescription>What the skill is for.</FieldDescription>
           </Field>
 
           <Field>

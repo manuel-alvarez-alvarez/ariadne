@@ -11,37 +11,19 @@
  * value is also a thing with a screen ({@link ValueProps.to}) the text is a
  * link to it, and the button beside it still only copies.
  *
- * Two shapes, because ids come in two kinds:
- *
- * - {@link CopyableId} for a value that is only ever wanted as itself — a
- *   branch, a path, a sha, a task or session id, whose panel has its own
- *   console button. One click, and the tooltip that names
- *   the button flips to "Copied" under the pointer: no toast, nothing that
- *   moves the layout, and it lives and dies with the value it belongs to.
- * - {@link CopyableIdMenu} for goal ids, which are usually wanted *inside*
- *   a command line (`@/lib/clipboard`). There the button opens a menu of
- *   those, and since the menu — and the thing that was clicked
- *   — is gone by the time the copy lands, the feedback is a toast naming
- *   exactly what went to the clipboard.
- *
- * When a copy fails outright (a webview with no clipboard route at all) both
- * say so instead of pretending.
+ * One click, and the tooltip that names the button flips to "Copied" under the
+ * pointer: no toast, nothing that moves the layout, and it lives and dies with
+ * the value it belongs to. When a copy fails outright (a webview with no
+ * clipboard route at all) it says so instead of pretending.
  */
 
-import { CheckIcon, CopyIcon, EllipsisIcon } from "lucide-react"
+import { CheckIcon, CopyIcon } from "lucide-react"
 import { type ReactNode, useEffect, useRef, useState } from "react"
 import { Link, type To } from "react-router-dom"
 
-import { IconButton } from "@/components/icon-button"
 import { Button } from "@/components/ui/button"
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
-import { copyText, type MenuEntry } from "@/lib/clipboard"
+import { copyText } from "@/lib/clipboard"
 import { cn, middleTruncate } from "@/lib/format"
 
 /** How long "Copied" stays up before the tooltip goes back to naming the button. */
@@ -122,33 +104,6 @@ export function CopyableId({
       className={className}
     >
       <CopyButton value={value} label={label} tabIndex={tabIndex} />
-    </Value>
-  )
-}
-
-/** A value with a button that opens the list of things it can be copied as. */
-export function CopyableIdMenu({
-  value,
-  display,
-  truncate,
-  face,
-  wrap,
-  entries,
-  className,
-}: ValueProps & {
-  /** What the menu offers, in order; declared by the call site. */
-  entries: MenuEntry[]
-}) {
-  return (
-    <Value
-      value={value}
-      display={display}
-      truncate={truncate}
-      face={face}
-      wrap={wrap}
-      className={className}
-    >
-      <CopyMenu entries={entries} />
     </Value>
   )
 }
@@ -279,36 +234,5 @@ function CopyButton({
       </TooltipTrigger>
       <TooltipContent>{hint}</TooltipContent>
     </Tooltip>
-  )
-}
-
-function CopyMenu({ entries }: { entries: MenuEntry[] }) {
-  return (
-    <DropdownMenu>
-      <DropdownMenuTrigger
-        render={
-          <IconButton
-            variant="ghost"
-            size="icon-xs"
-            icon={<EllipsisIcon />}
-            label="Actions"
-            className={TRIGGER_CLASS}
-          />
-        }
-      />
-      {/* Sized to its entries rather than to the button that opened it, which
-          is 20 pixels wide. */}
-      <DropdownMenuContent align="start" className="w-auto min-w-44">
-        {entries.map((entry) => (
-          <DropdownMenuItem
-            key={entry.label}
-            disabled={entry.disabled}
-            onClick={() => void entry.run()}
-          >
-            {entry.label}
-          </DropdownMenuItem>
-        ))}
-      </DropdownMenuContent>
-    </DropdownMenu>
   )
 }

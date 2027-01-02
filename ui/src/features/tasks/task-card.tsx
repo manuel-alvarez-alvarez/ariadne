@@ -7,14 +7,14 @@ import { Skeleton } from "@/components/ui/skeleton"
  * the badges shrink to their dot when the card is narrow. Row 2 is the
  * workflow ({@link StepTrack}): circles, step names and arrows on one line,
  * for finished and cancelled tasks too. Row 3 is the task's `TokenFigure`
- * (`↑input share ↓output`, the goal lane header's own rendering, at every
+ * (`↑input share ↓output`, as on a row of the board, at every
  * width) at the left, the PR link beside it, and the last activity at the
  * right end; the figure is the part that is cut first. The figure's hover names Input and Output and lists one
  * row per workflow step.
  *
  * The card is an `@container`: its own width, not the window's, decides which
- * step names, labels and time wording are drawn, so it holds in a board cell
- * and in the goal panel alike. Models are only in tooltips and the hints.
+ * step names, labels and time wording are drawn, so it holds in a list
+ * of any width. Models are only in tooltips and the hints.
  *
  * The card is drawn from the task's short list row. Who staffs each step and
  * what each one has spent are on the whole task alone, which is read when a
@@ -54,13 +54,14 @@ import {
 } from "@/features/sessions/session-display"
 import { cn, formatCost, formatTokens, plural } from "@/lib/format"
 import { useTaskPanelTo } from "@/routes/paths"
+import { APPROVAL_META, waitsForYou } from "./approval"
 import { useLookedAtTask } from "./queries"
 import { useSourceHost } from "./source-host"
 import { StackedBadge, stackedOn } from "./stacked"
 import { STALLED_META } from "./stalled"
 import { TASK_STATUS_META } from "./status"
 import { StepTrack } from "./step-track"
-import { describedSteps, findStep, stepAgent, stepTitle, type TrackStep } from "./steps"
+import { agentSteps, describedSteps, findStep, stepAgent, stepTitle, type TrackStep } from "./steps"
 import { TaskMenu } from "./task-actions"
 
 /**
@@ -147,7 +148,7 @@ export function TaskCard({
   /** The host the task runs on, which its panel link carries. */
   host: Host
   task: TaskRowDto
-  /** The goal's workflow columns, which the step track draws one dot for each. */
+  /** The columns of its workflow, which the step track draws one dot for each. */
   steps: readonly TrackStep[]
   /**
    * Why one of this task's sessions wants a person, when one does — the flag
@@ -167,10 +168,9 @@ export function TaskCard({
   const state = cardState(task)
   const wait = waitReason(task)
   const terminal = task.status === "cancelled"
-  // `to.replace` is set exactly when a goal panel is open — the card's own
-  // link is replacing it rather than stacking on it, on the board behind it
-  // or in the goal's own task list alike (`routes/paths.ts`'s `taskPanelTo`).
-  const to = useTaskPanelTo(task.id, host)
+  // A card stands in the panel of the parent alone: the panel of the subtask
+  // takes the place of that one, and its history entry too.
+  const to = { ...useTaskPanelTo(task.id, host), replace: true }
   // The reason is still what outlines the card even where the badge for it is
   // dropped: it is the same fact, said once.
   const flagged = attention && !repeatsCard(attention, state) ? attention : null
@@ -334,6 +334,9 @@ export function cardState(task: TaskRowDto): CardState | null {
   if (task.stalled) {
     return { label: STALLED_META.label, hint: STALLED_META.hint, tone: STALLED_META.badge }
   }
+  if (waitsForYou(task)) {
+    return { label: APPROVAL_META.label, hint: APPROVAL_META.hint, tone: APPROVAL_META.badge }
+  }
   const meta = TASK_STATUS_META[task.status]
   const upstreams = task.depends_on?.length ?? 0
   switch (task.status) {
@@ -357,10 +360,16 @@ export function cardState(task: TaskRowDto): CardState | null {
  * Why a task that has not ended waits to start, or to start its next column —
  * the daemon's own words, such as "Waiting: host over capacity (memory 92 %)"
  * for a held host. A failed or cancelled task's reason is its ending and stays
- * in the state badge's hint.
+ * in the state badge's hint. The reason of a task that waits for the user is the
+ * report of its agent, which the panel shows.
  */
 export function waitReason(task: TaskRowDto): string | null {
-  if (!task.reason || ["finished", "failed", "cancelled"].includes(task.status)) return null
+  if (
+    !task.reason ||
+    waitsForYou(task) ||
+    ["finished", "failed", "cancelled"].includes(task.status)
+  )
+    return null
   return task.reason
 }
 
@@ -368,7 +377,7 @@ export function waitReason(task: TaskRowDto): string | null {
  * The outline the card wears, when it wears one — one colour for however many
  * things are wrong with the task at once.
  *
- * In the order `taskAttentionReason` and `compareByAttention` rank them: an
+ * In the order `taskAttentionReason` ranks them: an
  * agent waiting on a *person* leads, because it is the only one of the three
  * that says what to do about it; then the failure, which is where the task
  * actually is and which has to stand out in a Pending column full of tasks
@@ -379,6 +388,7 @@ function cardBorder(task: TaskRowDto, attention?: SessionAttention | null): stri
   if (["finished", "cancelled", "failed"].includes(task.status))
     return TASK_STATUS_META[task.status].border
   if (attention) return SESSION_ATTENTION_META[attention].border
+  if (waitsForYou(task)) return APPROVAL_META.border
   return TASK_STATUS_META[task.status].border ?? (task.stalled ? STALLED_META.border : undefined)
 }
 
@@ -427,7 +437,9 @@ export function cardHints(
   },
 ): string[] {
   const steps = describedSteps(columns, whole)
-  const currentAgent = whole && currentStep ? stepAgent(whole, currentStep) : undefined
+  const currentAgents = (whole && currentStep ? agentSteps([currentStep]) : []).flatMap(
+    (step) => (whole && stepAgent(whole, step)) ?? [],
+  )
   const hints: string[] = []
   if (flagged) hints.push(SESSION_ATTENTION_META[flagged].hint)
   if (state) hints.push(`${state.label}. ${state.hint}`)
@@ -436,7 +448,7 @@ export function cardHints(
     hints.push(
       `Workflow: ${steps.map((step) => (step.id === currentStep?.id ? `${step.title} (current)` : step.title)).join(", ")}`,
     )
-  for (const step of steps) {
+  for (const step of agentSteps(steps)) {
     const staffed = whole && stepAgent(whole, step)
     const agent = staffed
       ? `; ${staffed.model} @ ${staffed.effort ?? "default"}; skills ${staffed.skills.length > 0 ? staffed.skills.join(", ") : "none"}${staffed.session_id ? `; session ${staffed.session_id}` : ""}`
@@ -450,7 +462,7 @@ export function cardHints(
     )
   }
   if (currentStep) hints.push(`Current step ${currentStep.title}`)
-  if (currentAgent)
+  for (const currentAgent of currentAgents)
     hints.push(
       `Current model ${currentAgent.model}; reasoning effort ${currentAgent.effort ?? "default"}`,
     )

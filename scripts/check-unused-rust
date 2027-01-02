@@ -52,6 +52,12 @@ IGNORED = {
     "crates/ariadne-api/src/pull_requests.rs: FailedCheckDto": (
         "the element type of the public field `PullRequestDto::failed_checks`; utoipa names it"
     ),
+    "crates/ariadne-core/src/workflow.rs: StepLines": (
+        "the type of the public field `WorkflowStep::lines`; the store builds a step with its default"
+    ),
+    "crates/ariadne-core/src/workflow.rs: WorkflowMember": (
+        "the element type of the public field `WorkflowStep::members`; its callers read the fields"
+    ),
     "crates/ariadne-store/src/defaults.rs: BuiltinSkill": (
         "the element type of the public `BUILTIN_SKILLS`; its callers read the fields"
     ),
@@ -61,14 +67,17 @@ IGNORED = {
     "crates/ariadne-api/src/tasks.rs: TaskRowStepDto": (
         "the element type of the public field `TaskRowDto::steps`; utoipa names it (012)"
     ),
+    "crates/ariadne-api/src/tasks.rs: TaskRowStepMemberDto": (
+        "the element type of the public field `TaskRowStepDto::members`; utoipa names it"
+    ),
+    "crates/ariadne-api/src/tasks.rs: TaskRowMemberDto": (
+        "the element type of the public field `TaskRowDto::members`; utoipa names it"
+    ),
     "crates/ariadne-api/src/tasks.rs: TaskRowAgentDto": (
         "the type of the public field `TaskRowDto::agent`; utoipa names it (012)"
     ),
     "crates/ariadne-api/src/tasks.rs: TaskRowContext": (
         "the type of the public field `TaskRowDto::execution_context`; utoipa names it (012)"
-    ),
-    "crates/ariadne-api/src/tasks.rs: TaskRowGoal": (
-        "the type of the public field `TaskRowContext::source_goal`; utoipa names it (012)"
     ),
     "crates/ariadne-api/src/trajectory.rs: ModeDto": (
         "the element type of the public field `ModeStateDto::available`; utoipa names it (040)"

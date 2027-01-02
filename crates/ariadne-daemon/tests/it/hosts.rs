@@ -184,6 +184,64 @@ fn even_an_empty_hosts_table_is_refused() {
 }
 
 /// `http://host:80` names its port even though 80 is the scheme's default.
+/// Registers a host that serves `router`, and waits for its one problem.
+/// One host for each test keeps the full push of an older host short.
+async fn says_to_update(router: axum::Router) {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    let (_dir, home) = home_with("");
+    std::fs::write(
+        home.join("host-fixture.toml"),
+        format!("[hosts.box]\nendpoint = \"http://{address}\"\n"),
+    )
+    .unwrap();
+    let h = harness().home(home).await;
+    h.state.hosts.start();
+
+    common::eventually(common::TIMEOUT, "the host to update", || async {
+        let listed: Vec<HostDto> = h.get("/v1/hosts").await;
+        listed.iter().any(|host| {
+            host.name == "box"
+                && host.sync.problems.iter().any(|problem| {
+                    problem.item == "workflows" && problem.message.contains("update")
+                })
+        })
+    })
+    .await;
+    h.state.hosts.shutdown().await;
+}
+
+/// A worker of this release lists `task-tree-v1`. A host that lacks it is a
+/// host of the release before: its sync says to update it.
+#[tokio::test]
+async fn a_host_with_no_task_tree_is_of_the_release_before() {
+    let far = common::harness().await;
+    let protocol: ariadne_api::tasks::RemoteTaskProtocol =
+        far.get("/v1/remote-tasks/protocol").await;
+    assert!(protocol.capabilities.iter().any(|c| c == "task-tree-v1"));
+
+    let before = std::sync::Arc::new(true.into());
+    says_to_update(common::of_the_release_before(far.router.clone(), before)).await;
+}
+
+/// A host with no protocol route at all is older still.
+#[tokio::test]
+async fn a_host_with_no_protocol_is_of_the_release_before() {
+    use axum::response::IntoResponse;
+
+    let far = common::harness().await;
+    let router = far.router.clone().layer(axum::middleware::from_fn(
+        |request: axum::extract::Request, next: axum::middleware::Next| async move {
+            if request.uri().path() == "/v1/remote-tasks/protocol" {
+                return axum::http::StatusCode::NOT_FOUND.into_response();
+            }
+            next.run(request).await
+        },
+    ));
+    says_to_update(router).await;
+}
+
 #[tokio::test]
 async fn an_http_host_on_the_default_port_is_accepted_and_listed() {
     let (_dir, home) = home_with("[hosts.web]\nendpoint = \"http://example.com:80\"\n");
@@ -406,7 +464,7 @@ async fn repository_setup_copies_this_machines_host_key_to_the_worker() {
         .json(
             post_json(
                 "/v1/repositories",
-                json!({"path":source,"base_branch":"main"}),
+                json!({"default_workflow": "develop-review-land", "path":source,"base_branch":"main"}),
             ),
             axum::http::StatusCode::CREATED,
         )
@@ -512,7 +570,7 @@ async fn repository_setup_result(
         .json(
             post_json(
                 "/v1/repositories",
-                json!({"path":source,"base_branch":"main"}),
+                json!({"default_workflow": "develop-review-land", "path":source,"base_branch":"main"}),
             ),
             axum::http::StatusCode::CREATED,
         )
@@ -574,7 +632,7 @@ async fn selected_repositories_clone_only_committed_files_and_retry_registration
         .json(
             post_json(
                 "/v1/repositories",
-                json!({"path":source_path,"base_branch":"main"}),
+                json!({"default_workflow": "develop-review-land", "path":source_path,"base_branch":"main"}),
             ),
             axum::http::StatusCode::CREATED,
         )
@@ -590,7 +648,7 @@ async fn selected_repositories_clone_only_committed_files_and_retry_registration
         .json(
             post_json(
                 "/v1/repositories",
-                json!({"path":source_path,"base_branch":"main"}),
+                json!({"default_workflow": "develop-review-land", "path":source_path,"base_branch":"main"}),
             ),
             axum::http::StatusCode::CREATED,
         )
@@ -675,7 +733,7 @@ async fn selected_repositories_reuse_an_existing_worker_checkout() {
         .json(
             post_json(
                 "/v1/repositories",
-                json!({"path":reused_path,"base_branch":"main"}),
+                json!({"default_workflow": "develop-review-land", "path":reused_path,"base_branch":"main"}),
             ),
             axum::http::StatusCode::CREATED,
         )
@@ -4853,4 +4911,53 @@ async fn a_release_update_rejects_a_changed_ssh_installation_before_maintenance(
                 || command.contains("cat >")))
     );
     server.abort();
+}
+
+/// The inspection of a machine that lacks `node` or `npx` has one warning,
+/// which names what is missing and the pinned OpenSpec, and the review shows it
+/// with no unmet prerequisite. A machine with both has none
+/// (specification-tools, "Node in the inspection of a host").
+#[tokio::test]
+async fn an_inspection_warns_about_a_missing_node() {
+    use serde_json::{Value, json};
+    for (present, missing) in [
+        (&[][..], Some("node and npx are not")),
+        (&["node"], Some("npx is not")),
+        (&["node", "npx"], None),
+    ] {
+        let remote = tempfile::tempdir().unwrap();
+        let tools: Vec<_> = present.iter().map(|tool| (*tool, "exit 0")).collect();
+        let bin = worker_bin(remote.path(), "bin", &tools);
+        let ssh =
+            common::ssh::stub_ssh(json!({"setup":{"home":remote.path(),"path":bin},"exit":0}));
+        let h = harness().ssh(&ssh).await;
+        let review: Value = h
+            .json(
+                common::post_json(
+                    "/v1/hosts/builder/setup/review",
+                    json!({"ssh":"ssh://worker@box",
+                        "source":{"kind":"local","cli":"/missing","daemon":"/missing"}}),
+                ),
+                axum::http::StatusCode::OK,
+            )
+            .await;
+        let warnings = review["inspection"]["warnings"].as_array().unwrap();
+        assert_eq!(
+            warnings.len(),
+            usize::from(missing.is_some()),
+            "{warnings:?}"
+        );
+        if let Some(missing) = missing {
+            let warning = warnings[0].as_str().unwrap();
+            assert!(warning.starts_with(missing), "{warning}");
+            assert!(warning.contains("pinned OpenSpec"), "{warning}");
+        }
+        let prerequisites = review["prerequisites"].as_array().unwrap();
+        assert!(
+            prerequisites
+                .iter()
+                .all(|p| p["id"] != "node" && p["id"] != "npx"),
+            "{prerequisites:?}"
+        );
+    }
 }

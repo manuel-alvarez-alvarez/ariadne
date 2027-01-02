@@ -324,13 +324,6 @@ const KINDS: &[(&str, Kind)] = &[
     ("events", Kind::Stream),
     // `forge tunnel on|off` is a synced setting: [`kind`] reads the argument.
     ("forge tunnel", Kind::ReadEach),
-    ("goal attach", Kind::ReadOne),
-    ("goal cancel", Kind::Write),
-    ("goal complete", Kind::Write),
-    ("goal create", Kind::Write),
-    ("goal inspect", Kind::ReadOne),
-    ("goal ls", Kind::List),
-    ("goal rm", Kind::Write),
     ("host ls", Kind::Local(REGISTRY)),
     (
         "host inspect",
@@ -420,6 +413,7 @@ const KINDS: &[(&str, Kind)] = &[
     ("skill reset", Kind::Local(SYNCED)),
     ("skill rm", Kind::Local(SYNCED)),
     ("skill set", Kind::Local(SYNCED)),
+    ("task approve", Kind::Write),
     ("task attach", Kind::ReadOne),
     ("task cancel", Kind::Write),
     ("task create", Kind::Write),
@@ -431,6 +425,7 @@ const KINDS: &[(&str, Kind)] = &[
     ("task move", Kind::Write),
     ("task retry", Kind::Write),
     ("task rm", Kind::Write),
+    ("task send-back", Kind::Write),
     ("task update", Kind::Write),
     ("update check", Kind::ReadOne),
     ("update install", Kind::Write),
@@ -556,7 +551,7 @@ pub(crate) async fn run(cli: Cli, local: Arc<Client>, path: &str) -> Result<Exit
         }
         if matches!(
             path,
-            "attach" | "goal attach" | "task attach" | "task logs" | "session logs"
+            "attach" | "task attach" | "task logs" | "session logs"
         ) {
             let args: Vec<String> = std::env::args().collect();
             // Clap owns the positional ID, including flags before or after it.
@@ -616,12 +611,12 @@ pub(crate) async fn run(cli: Cli, local: Arc<Client>, path: &str) -> Result<Exit
     {
         return Err(Failure::usage(message).err());
     }
-    // A task with no goal is created by the local daemon, which sends it to
-    // the host the body names; the host never sees the request itself.
+    // A task is created by the local daemon, which sends it to the host the
+    // body names; the host never sees the request itself.
     if matches!(
         cli.command,
         Command::Task {
-            command: commands::task::TaskCommand::Create { goal: None, .. }
+            command: commands::task::TaskCommand::Create(_)
         }
     ) {
         return crate::run(cli, local).await;
@@ -784,8 +779,8 @@ enum Read {
 }
 
 /// A list on every ready host, read at the same time and drawn as one list
-/// in registry order (command-line-interface, "List on all hosts", "Filter ID
-/// that a host lacks"). A host that lacks the ID of a filter adds no rows; each
+/// in registry order (command-line-interface, "List on all hosts", "Filter of
+/// an ID that a host lacks"). A host that lacks the ID of a filter adds no rows; each
 /// other host that cannot answer gets a warning.
 async fn merge_lists(
     cli: &Cli,
@@ -862,7 +857,7 @@ async fn merge_lists(
             .flat_map(|(host, listing)| {
                 listing.task_values().iter().filter_map(|task| {
                     let context = task.get("execution_context")?;
-                    let source = context.pointer("/source_goal/daemon_id")?.as_str()?;
+                    let source = context.get("source_daemon_id")?.as_str()?;
                     if identities.get(host).map(String::as_str) != Some(source) {
                         return None;
                     }
@@ -878,10 +873,7 @@ async fn merge_lists(
                 let Some(context) = task.get("execution_context") else {
                     return true;
                 };
-                let Some(source) = context
-                    .pointer("/source_goal/daemon_id")
-                    .and_then(Value::as_str)
-                else {
+                let Some(source) = context.get("source_daemon_id").and_then(Value::as_str) else {
                     return true;
                 };
                 let Some(owner) = context.get("execution_owner").and_then(Value::as_str) else {
@@ -1031,12 +1023,12 @@ async fn watch_all(cli: &Cli, mut hosts: Vec<HostDto>, local: &Arc<Client>) -> R
     }
 }
 
-/// Whether the daemon behind `client` has the session, task or goal `id`
+/// Whether the daemon behind `client` has the session or task `id`
 /// names. A host that lacks it fails with not found.
 async fn has_id(client: &Client, id: &str) -> Result<()> {
     let id = crate::commands::resolve::attachable(client, id).await?;
     let mut missing = None;
-    for kind in ["sessions", "tasks", "goals"] {
+    for kind in ["sessions", "tasks"] {
         match client
             .get_json::<Value>(&format!(
                 "/v1/{kind}/{}",
@@ -1054,10 +1046,10 @@ async fn has_id(client: &Client, id: &str) -> Result<()> {
             }
         }
     }
-    Err(missing.expect("three kinds were read"))
+    Err(missing.expect("two kinds were read"))
 }
 
-/// The one ready host that has the session, task or goal `id` names, for
+/// The one ready host that has the session or task `id` names, for
 /// `attach` and for a follow of one ID (command-line-interface, "Read of one ID
 /// on all hosts"). Each host that is not ready or fails gets a warning.
 pub(crate) async fn host_with_id<'h>(
@@ -1397,10 +1389,17 @@ pub(crate) async fn review(
         manual: item.manual.as_ref(),
     }));
     print_unmet(&result.prerequisites);
+    print_warnings(&result.inspection.warnings);
     for line in &result.preserved {
         println!("Kept: {line}");
     }
     Ok(())
+}
+
+fn print_warnings(warnings: &[String]) {
+    for warning in warnings {
+        println!("Warning: {warning}");
+    }
 }
 
 fn print_inspection(result: &ariadne_api::hosts::InspectionDto) {
@@ -1439,6 +1438,7 @@ fn print_inspection(result: &ariadne_api::hosts::InspectionDto) {
         }
     }
     print_unmet(&result.checks);
+    print_warnings(&result.warnings);
 }
 
 /// The checks that are not met, with what resolves each one.

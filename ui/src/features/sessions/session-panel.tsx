@@ -3,11 +3,11 @@
  * from — the sessions screen, the attention list — driven by a `?session=` that
  * belongs to no other panel (see `src/components/detail-panels.tsx`).
  *
- * It is the same {@link SessionDetailView} the goal and task panels drill into,
- * with no `context`: nothing is open behind it, so the goal and the task the
- * session belongs to are shown as links out of it rather than dropped. That is
+ * It is the same {@link SessionDetailView} the task panel drills into,
+ * with no `context`: nothing is open behind it, so the task the
+ * session belongs to is shown as a link out of it rather than dropped. That is
  * also why there is no "foreign session" check here — the panel is scoped to
- * nothing, and every session is equally its own, the orchestrator's included.
+ * nothing, and every session is equally its own.
  *
  * The id can come straight from a link or a reload, so the session it names may
  * be gone altogether: that is an error inside the panel, not a broken screen.

@@ -1,9 +1,9 @@
 /**
  * The Forge screen: what the forge integration (GitHub today) of an enabled
  * repository reads, in two tabs — the pull requests that ask for the user's
- * review (reviewing-a-request) and the open issues a goal can start from (issues-and-goals).
+ * review (reviewing-a-request) and the open issues a task can start from (issues-and-goals).
  *
- * One sidebar entry at the level of Goals or Repositories, rather than two:
+ * One sidebar entry at the level of Tasks or Repositories, rather than two:
  * neither list is Ariadne's own work, and both come from the same forge. Each
  * tab is a route of its own (`#/forge/pull-requests`, `#/forge/issues`), so a
  * link and a reload land on the tab, and the panels and filters a tab keeps

@@ -49,25 +49,11 @@ The daemon SHALL be the one recorder: the store records no metric.
 - **THEN** the store records no metric
 
 ### Requirement: No id or path in an attribute
-An attribute SHALL never hold a goal id, a task id, a session id, a launch id or
-a path.
+An attribute SHALL never hold a task id, a session id, a launch id or a path.
 
 #### Scenario: A finished task
 - **WHEN** a finished task is counted
 - **THEN** no label holds its id
-
-### Requirement: Repository attribute
-`repo` SHALL be the last part of the repository's checkout path, the name that the
-`repo ls` path ends in.
-
-#### Scenario: A repository label
-- **WHEN** a metric names a repository
-- **THEN** `repo` is the last part of its checkout path
-
-#### Scenario: A goal and its orchestrator
-- **GIVEN** a goal in the checkout `/src/widgets`
-- **WHEN** the goal or the session of its orchestrator is counted
-- **THEN** `repo` is `widgets`
 
 ### Requirement: Model attribute
 `model` SHALL be the catalog id, `<agent>:<model>`.
@@ -107,19 +93,6 @@ and labels remain unchanged.
 #### Scenario: An older point
 - **WHEN** a point was recorded before the rule
 - **THEN** its metric name and labels are unchanged
-
-### Requirement: Label of an absent value
-An absent value SHALL be the label `none`: a session with no seat, a task with no
-column, a flag that is not raised.
-
-#### Scenario: A session with no seat
-- **WHEN** a session with no seat is counted
-- **THEN** its `seat` is `none`
-
-#### Scenario: A goal over two repositories
-- **GIVEN** a goal that had two repositories before the upgrade
-- **WHEN** the goal is counted
-- **THEN** its `repo` is the repository that it kept, and not `none`
 
 ### Requirement: Monotonic counters
 A counter SHALL be monotonic.
@@ -172,32 +145,6 @@ A task has many writers, and the hook sees all of them.
 #### Scenario: A finished task
 - **WHEN** a task finishes
 - **THEN** each status it left is counted with the seconds spent there
-
-### Requirement: Recording of a goal ending
-A goal's ending SHALL be recorded at the two calls that end it, cancel and
-complete.
-
-```
-A goal change carries no transition, so the change hook cannot tell an ending
-from a later edit of an ended goal.
-```
-
-#### Scenario: A cancelled goal
-- **WHEN** a goal is cancelled
-- **THEN** one ending is recorded
-
-### Requirement: Two endings of one goal
-Both calls SHALL end the goal through one check and write in one transaction: of
-two endings racing for one goal, one lands and is recorded, and the other is a
-409.
-
-#### Scenario: A cancel and a completion
-- **WHEN** a cancel and a completion race for one goal
-- **THEN** one lands and one ending is counted
-
-#### Scenario: A second cancel
-- **WHEN** a second cancel is refused
-- **THEN** it counts nothing
 
 ### Requirement: Recording of attention
 An attention raise and clear SHALL be recorded from the change hook, off each
@@ -261,48 +208,32 @@ racing on one source each count their own step.
 - **THEN** each step is counted once
 
 ### Requirement: Counter of ended tasks
-`ariadne.tasks.ended` SHALL be a counter with `status`, `step`, `landed`,
-`workflow`, `repo` and `model`, recorded at the change hook on a transition to
-`finished`, `cancelled` or `failed`.
+`ariadne.tasks.ended` SHALL be a counter with `status`, `kind`, `step`,
+`landed`, `workflow`, `repo` and `model`, recorded at the change hook on a
+transition to `finished`, `cancelled` or `failed`.
 
 #### Scenario: A finished task
 - **WHEN** a task finishes
-- **THEN** one ending is counted with its column, model, workflow, repository and
-  landing
+- **THEN** one ending is counted with its column, model, workflow, repository
+  and landing
 
 ### Requirement: Lead time of a task
-`ariadne.task.lead_time` SHALL be a histogram in `s` with `status`, `step`,
-`workflow` and `repo`, recorded at the same transition, from the task's creation
-to the ending.
+`ariadne.task.lead_time` SHALL be a histogram in `s` with `status`, `kind`,
+`step`, `workflow` and `repo`, recorded at the same transition, from the task's
+creation to the ending.
 
 #### Scenario: A finished task
 - **WHEN** a task finishes
 - **THEN** one lead time is recorded
 
 ### Requirement: Time of a task in a status
-`ariadne.task.status_time` SHALL be a histogram in `s` with `status`, the status
-left, recorded at the change hook on each transition, from the transition before
-it (or the task's creation).
+`ariadne.task.status_time` SHALL be a histogram in `s` with `kind` and `status`,
+the status left, recorded at the change hook on each transition, from the
+transition before it (or the task's creation).
 
 #### Scenario: A left status
 - **WHEN** a task leaves a status
 - **THEN** the seconds spent there are recorded
-
-### Requirement: Counter of ended goals
-`ariadne.goals.ended` SHALL be a counter with `status`, `workflow` and `repo`,
-recorded at goal cancel and complete.
-
-#### Scenario: A completed goal
-- **WHEN** a goal is completed
-- **THEN** one ending is counted with its repository
-
-### Requirement: Lead time of a goal
-`ariadne.goal.lead_time` SHALL be a histogram in `s` with `status` and
-`workflow`, recorded at goal cancel and complete, from the goal's creation.
-
-#### Scenario: A cancelled goal
-- **WHEN** a goal is cancelled
-- **THEN** one lead time is recorded
 
 ### Requirement: Counter of ended sessions
 `ariadne.sessions.ended` SHALL be a counter with `status`, `seat`, `model`,
@@ -467,28 +398,20 @@ model allowed, `cancelled` where no option was chosen, else `deny`.
 
 ### Requirement: Step attribute
 `step` SHALL be the workflow column id of an agent session's staffed task agent.
-A session that no column staffs — the orchestrator's, a reviewer's, a keeper's —
-carries `none`.
+A session that no column staffs, such as a reviewer's or a keeper's, carries
+`none`.
 
 #### Scenario: A session on no column
 - **WHEN** a session on no column is counted
 - **THEN** its `step` is `none`
 
 ### Requirement: Gauge of active tasks
-`ariadne.tasks.active` SHALL be a gauge with `status`, each status but the three
-endings.
+`ariadne.tasks.active` SHALL be a gauge with `kind` and `status`, each status
+but the three endings.
 
 #### Scenario: A running task
 - **WHEN** the gauges are collected
 - **THEN** a running task is counted under its status
-
-### Requirement: Gauge of active goals
-`ariadne.goals.active` SHALL be a gauge with `status`, each status but
-`completed` and `cancelled`.
-
-#### Scenario: An open goal
-- **WHEN** the gauges are collected
-- **THEN** an open goal is counted under its status
 
 ### Requirement: Gauge of live sessions
 `ariadne.sessions.live` SHALL be a gauge with `status`, `seat` and `step`.
@@ -716,3 +639,45 @@ store and the daemon SHALL be gone.
 #### Scenario: A stats route
 - **WHEN** a route under `/v1/stats/` is called
 - **THEN** there is no such route
+
+### Requirement: Kind attribute
+Each task metric (`ariadne.tasks.ended`, `ariadne.task.lead_time`,
+`ariadne.task.status_time` and `ariadne.tasks.active`) SHALL carry the attribute
+`kind`: `subtask` for a task with a parent, and `task` for each other task.
+
+#### Scenario: A subtask
+- **WHEN** a subtask finishes
+- **THEN** its ending is counted with the `kind` `subtask`
+
+#### Scenario: A task with subtasks
+- **WHEN** its parent finishes
+- **THEN** that ending is counted with the `kind` `task`
+
+#### Scenario: A review of a request
+- **WHEN** a task of a review operation finishes
+- **THEN** its ending is counted with the `kind` `task`
+
+### Requirement: Value of the repository attribute
+`repo` SHALL be the last part of the repository's checkout path, the name that
+the `repo ls` path ends in.
+
+#### Scenario: A repository label
+- **WHEN** a metric names a repository
+- **THEN** `repo` is the last part of its checkout path
+
+#### Scenario: A task and its orchestrator
+- **GIVEN** a task in the checkout `/src/widgets`
+- **WHEN** the task or the session of its orchestrator is counted
+- **THEN** `repo` is `widgets`
+
+### Requirement: Label for an absent value
+An absent value SHALL be the label `none`: a session with no seat, a task with
+no column, a flag that is not raised.
+
+#### Scenario: A session with no seat
+- **WHEN** a session with no seat is counted
+- **THEN** its `seat` is `none`
+
+#### Scenario: A task with no column
+- **WHEN** a task that never reached a column is counted
+- **THEN** its `step` is `none`

@@ -827,23 +827,6 @@ worktree of a task" and "Cut worktree of a request").
 - **WHEN** the task is cleaned up
 - **THEN** the cut stays
 
-### Requirement: Removal of a cut worktree
-The daemon SHALL remove a cut worktree after the explanation ends, in `done` or
-`failed`, and its agent is gone.
-
-#### Scenario: A done one
-- **GIVEN** a landed task explained in a cut
-- **WHEN** the explanation ends and the agent is gone
-- **THEN** the cut is removed
-
-#### Scenario: A failed one
-- **WHEN** the explanation of a cut fails
-- **THEN** the cut goes
-
-#### Scenario: A deleted goal
-- **WHEN** the goal of the task of a cut goes
-- **THEN** the cut goes with it
-
 ### Requirement: Cut worktrees at a restart
 A daemon that starts again SHALL remove each cut worktree that has no running
 explanation.
@@ -852,13 +835,6 @@ explanation.
 - **GIVEN** a cut worktree with no running explanation
 - **WHEN** the daemon starts
 - **THEN** it is removed, also where its repository is gone
-
-### Requirement: Explanation gone with its subject
-An explanation SHALL go with its task and with its pull request row.
-
-#### Scenario: A deleted goal
-- **WHEN** the goal of a task is deleted
-- **THEN** the explanation is removed
 
 ### Requirement: Running explainer of a removed subject
 A running explainer of a removed subject SHALL be ended.
@@ -1176,3 +1152,28 @@ daemon SHALL NOT check them (see "Check of the anchors").
 #### Scenario: A long title
 - **WHEN** a submission has a title over 60 characters
 - **THEN** the daemon accepts it
+
+### Requirement: Removal of the worktree of a cut
+The daemon SHALL remove a cut worktree after the explanation ends, in `done` or
+`failed`, and its agent is gone.
+
+#### Scenario: A done one
+- **GIVEN** a landed task explained in a cut
+- **WHEN** the explanation ends and the agent is gone
+- **THEN** the cut is removed
+
+#### Scenario: A failed one
+- **WHEN** the explanation of a cut fails
+- **THEN** the cut goes
+
+#### Scenario: A deleted parent
+- **WHEN** the parent of the task of a cut is deleted, and the task with it
+- **THEN** the cut goes with it
+
+### Requirement: Explanation removed with its subject
+An explanation SHALL go with its task and with its pull request row.
+
+#### Scenario: A deleted parent
+- **WHEN** a task is deleted with its subtasks (`goal-and-task-lifecycle`,
+  "Deletion of a task with subtasks")
+- **THEN** the explanation of each of those subtasks is removed

@@ -9,7 +9,6 @@ pub mod acp;
 pub mod event_facts;
 pub mod id;
 pub mod models;
-pub mod plan_document;
 pub mod probe;
 pub mod state_machine;
 pub mod workflow;
@@ -64,8 +63,8 @@ macro_rules! wire_enum {
 }
 pub(crate) use wire_enum;
 
-/// Where an agent sits: the orchestrator of a goal, the agent of one workflow
-/// column of a task, the reviewer or keeper of a pull request
+/// Where an agent sits: the orchestrator of a task, the agent of one workflow
+/// column of it, the reviewer or keeper of a pull request
 /// (reviewing-a-request, babysitting-a-request-by-hand), or the explainer of a
 /// change (explanations).
 ///
@@ -81,7 +80,7 @@ pub(crate) use wire_enum;
 )]
 #[serde(rename_all = "snake_case")]
 pub enum Seat {
-    /// The one agent of a goal that plans it with the user.
+    /// The agent of a fan-out step, which creates and supervises the subtasks.
     Orchestrator,
     /// The agent of one column of a task's workflow.
     Agent,
@@ -89,7 +88,7 @@ pub enum Seat {
     /// (reviewing-a-request). It sits on no task.
     Reviewer,
     /// The session that keeps a request of the user's own asked for by hand
-    /// (babysitting-a-request-by-hand). It sits on no goal and no task.
+    /// (babysitting-a-request-by-hand). It sits on no task.
     Keeper,
     /// The session that explains one change, of a task or of a pull request
     /// (explanations). It reads, submits one walkthrough and ends.
@@ -127,6 +126,125 @@ pub enum PermissionMode {
 
 wire_enum! { PermissionMode, "permission mode", [
     Auto = "auto", Ask = "ask", Learn = "learn", Ai = "ai",
+]}
+
+/// Where the finished work of a task goes in its repository
+/// (repositories-branches-and-worktrees).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[cfg_attr(
+    feature = "clap",
+    derive(clap::ValueEnum),
+    value(rename_all = "kebab-case")
+)]
+#[serde(rename_all = "snake_case")]
+pub enum Landing {
+    /// A squash merge onto the base.
+    #[default]
+    Merge,
+    /// A request into the base.
+    Pr,
+}
+
+wire_enum! { Landing, "landing", [
+    Merge = "merge", Pr = "pr",
+]}
+
+/// What a task in progress waits for on its step, after the agent of the step
+/// passed it. No agent of the task has work meanwhile.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum TaskWait {
+    /// The approval of the user (workflows, "Wait for the approval").
+    Approval,
+    /// The end of each subtask of its fan-out step (workflows, "Pass of a
+    /// fan-out step").
+    Subtasks,
+}
+
+wire_enum! { TaskWait, "task wait", [
+    Approval = "approval",
+    Subtasks = "subtasks",
+]}
+
+/// The state of one member of the parallel step that a task is on (workflows,
+/// "Entry into a parallel step").
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum MemberStatus {
+    /// Its agent works.
+    Running,
+    /// Its agent passed it with a report.
+    Completed,
+    /// Its agent failed it with a return report.
+    Failed,
+}
+
+wire_enum! { MemberStatus, "member status", [
+    Running = "running",
+    Completed = "completed",
+    Failed = "failed",
+]}
+
+/// The table of the specification tools that Ariadne knows, one entry for each
+/// (specification-tools). The name of a tool is a value of the `specification`
+/// option of a repository, and the name of its skill.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[cfg_attr(
+    feature = "clap",
+    derive(clap::ValueEnum),
+    value(rename_all = "kebab-case")
+)]
+#[serde(rename_all = "snake_case")]
+pub enum SpecificationTool {
+    #[default]
+    Openspec,
+}
+
+wire_enum! { SpecificationTool, "specification tool", [
+    Openspec = "openspec",
+]}
+
+impl SpecificationTool {
+    /// What the sessions that hold the skill of the tool have in their
+    /// environment.
+    pub fn env(self) -> &'static [(&'static str, &'static str)] {
+        match self {
+            Self::Openspec => &[("OPENSPEC_TELEMETRY", "0")],
+        }
+    }
+}
+
+/// What a skill is for (skills-and-staffed-agents, "Shipped skill catalog").
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[cfg_attr(
+    feature = "clap",
+    derive(clap::ValueEnum),
+    value(rename_all = "kebab-case")
+)]
+#[serde(rename_all = "snake_case")]
+pub enum SkillScope {
+    /// The split of a work list into tasks, and the care of them.
+    Orchestrate,
+    /// Work that makes something: a spec, code, a page, an answer.
+    Produce,
+    /// A verdict on the work of another agent.
+    Review,
+    /// A walkthrough of a change.
+    Explain,
+    /// The merge of finished work and the upkeep of a request.
+    Operate,
+    /// A specification tool, which the daemon adds (specification-tools).
+    Specification,
+}
+
+wire_enum! { SkillScope, "skill scope", [
+    Orchestrate = "orchestrate", Produce = "produce", Review = "review",
+    Explain = "explain", Operate = "operate", Specification = "specification",
 ]}
 
 /// The forge a repository's remote is on (forge-integration): which CLI speaks
@@ -167,14 +285,6 @@ pub enum PromptKind {
     /// What the agent of the current column is nudged with when it has gone
     /// quiet.
     AgentResume,
-    /// Initial briefing of an orchestrator session.
-    OrchestratorBriefing,
-    /// What an orchestrator that has gone quiet is nudged with.
-    OrchestratorResume,
-    /// What the orchestrator of a goal under way is woken with when its
-    /// tasks need it: one that failed, one that has gone quiet, or a goal
-    /// with nothing left to do.
-    GoalAttention,
     /// What one agent said to another, as the recipient reads it.
     IncomingMessage,
 }
@@ -183,9 +293,6 @@ wire_enum! { PromptKind, "prompt kind", [
     StepBriefing = "step_briefing",
     StepReturn = "step_return",
     AgentResume = "agent_resume",
-    OrchestratorBriefing = "orchestrator_briefing",
-    OrchestratorResume = "orchestrator_resume",
-    GoalAttention = "goal_attention",
     IncomingMessage = "incoming_message",
 ]}
 
@@ -193,15 +300,12 @@ impl PromptKind {
     /// The seats briefed with this prompt.
     pub fn seats(&self) -> &'static [Seat] {
         match self {
-            PromptKind::OrchestratorBriefing
-            | PromptKind::OrchestratorResume
-            | PromptKind::GoalAttention => &[Seat::Orchestrator],
-            // Every seat on a goal can be written to, so every seat on a goal
-            // is briefed with it. A pull request reviewer sits on none.
-            PromptKind::IncomingMessage => &[Seat::Orchestrator, Seat::Agent],
-            PromptKind::StepBriefing | PromptKind::StepReturn | PromptKind::AgentResume => {
-                &[Seat::Agent]
-            }
+            // The two seats of a task: the orchestrator is the agent of a
+            // fan-out step. A pull request reviewer sits on no task.
+            PromptKind::StepBriefing
+            | PromptKind::StepReturn
+            | PromptKind::AgentResume
+            | PromptKind::IncomingMessage => &[Seat::Orchestrator, Seat::Agent],
         }
     }
 
@@ -211,16 +315,10 @@ impl PromptKind {
     /// briefed with texts of their own, which are no lifecycle kind.
     pub fn for_seat(seat: Seat) -> &'static [PromptKind] {
         match seat {
-            Seat::Agent => &[
+            Seat::Orchestrator | Seat::Agent => &[
                 PromptKind::StepBriefing,
                 PromptKind::StepReturn,
                 PromptKind::AgentResume,
-                PromptKind::IncomingMessage,
-            ],
-            Seat::Orchestrator => &[
-                PromptKind::OrchestratorBriefing,
-                PromptKind::OrchestratorResume,
-                PromptKind::GoalAttention,
                 PromptKind::IncomingMessage,
             ],
             Seat::Reviewer | Seat::Keeper | Seat::Explainer => &[],
@@ -236,21 +334,6 @@ impl PromptKind {
     /// Adding a value to a builder means adding its name here.
     pub fn placeholders(&self) -> &'static [&'static str] {
         match self {
-            // The workflow the goal runs on, and its columns one line each:
-            // what the orchestrator staffs every task against.
-            PromptKind::OrchestratorBriefing => &[
-                "goal_title",
-                "goal_description",
-                "workflow",
-                "columns",
-                "repositories",
-            ],
-            // A nudge says what is waiting and nothing else: the orchestrator
-            // it reaches has read the goal already.
-            PromptKind::OrchestratorResume => &["goal_title"],
-            // What the tasks of this goal need: one line each, rendered by
-            // the scheduler that noticed.
-            PromptKind::GoalAttention => &["goal_title", "tasks"],
             // What was said, who said it, the task it is of, and whether to
             // say how to answer.
             PromptKind::IncomingMessage => &["from", "body", "answer_to"],
@@ -383,42 +466,6 @@ fn is_identifier(name: &str) -> bool {
         .next()
         .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
         && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
-}
-
-/// Goal lifecycle status.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
-#[cfg_attr(
-    feature = "clap",
-    derive(clap::ValueEnum),
-    value(rename_all = "kebab-case")
-)]
-#[serde(rename_all = "snake_case")]
-pub enum GoalStatus {
-    /// Orchestrator session active; the plan document being written, and no
-    /// task yet.
-    Planning,
-    /// Plan document approved by the user, or a linked goal; tasks
-    /// executing.
-    Active,
-    /// All tasks finished (or goal-level completion recorded).
-    Completed,
-    Cancelled,
-}
-
-wire_enum! { GoalStatus, "goal status", [
-    Planning = "planning",
-    Active = "active",
-    Completed = "completed",
-    Cancelled = "cancelled",
-]}
-
-impl GoalStatus {
-    /// Nothing more will happen to this goal: what may be deleted, and what
-    /// cancelling refuses.
-    pub fn is_terminal(&self) -> bool {
-        matches!(self, GoalStatus::Completed | GoalStatus::Cancelled)
-    }
 }
 
 /// Agent session lifecycle status.
@@ -611,8 +658,8 @@ mod tests {
     #[test]
     fn a_placeholder_of_another_kind_is_unknown_here() {
         assert!(
-            PromptKind::OrchestratorBriefing
-                .validate_template("Plan {goal_title} for {task_title}.")
+            PromptKind::IncomingMessage
+                .validate_template("Message from {from} about {task_title}.")
                 .is_err()
         );
         // A nudged agent is briefed with less than a fresh one.
@@ -663,7 +710,7 @@ mod tests {
         );
     }
 
-    /// The five seats are the orchestrator of a goal, the agent of a
+    /// The five seats are the orchestrator of a task, the agent of a
     /// column, the reviewer of a pull request, the keeper of one asked for
     /// by hand and the explainer of a change, in that order, and each one
     /// answers to the word the wire spells it with.

@@ -19,11 +19,10 @@
  * never had that row. The panel itself is the fallback, which is the top of the
  * view the user just came back to and, crucially, still inside the dialog.
  *
- * `top` is what keeps a covered panel out of it. A goal panel gives its
- * `?session=` up the moment a task stacks over it — the goal's own params
- * belong to whichever sheet is on top (see `goal-panel.tsx`), and following the
- * Task link out of a goal's session drops `?session=` and adds `?task=` in the
- * one navigation. That looks exactly like coming back out of the session, and
+ * `top` is what keeps a covered panel out of it. A task panel gives its
+ * `?session=` up the moment another task takes its place — the params belong to
+ * whichever panel is on top (see `task-panel.tsx`), and a link to a subtask
+ * drops `?session=` and changes `?task=` in the one navigation. That looks exactly like coming back out of the session, and
  * acting on it would pull focus out of the sheet that just opened.
  */
 

@@ -10,7 +10,7 @@ import { act, fireEvent, screen, waitFor } from "@testing-library/react"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 
 import { qk, rememberHosts, type SessionRowDto } from "@/api"
-import { aGoal, aSession, aSessionList, aSessionPage, aTask, aTaskPage } from "@/test/fixtures"
+import { aSession, aSessionList, aSessionPage, aTask, aTaskPage } from "@/test/fixtures"
 import { jsonResponse, renderScreen } from "@/test/harness"
 import { BOX, forgetHosts, LOCAL, LOCAL_ORIGIN, type SeenRequest, stubHosts } from "@/test/hosts"
 import { CommandPalette } from "./command-palette"
@@ -21,11 +21,11 @@ const NEWEST: SessionRowDto = {
 }
 /** Older than the newest page, so only the daemon's search finds it. */
 const OLD_LOCAL: SessionRowDto = {
-  ...aSession({ id: "01JOLDLOCAL0000000000000S2", goal_id: null, task_id: null }),
+  ...aSession({ id: "01JOLDLOCAL0000000000000S2", task_id: null }),
   title: "Zebra migration",
 }
 const OLD_BOX: SessionRowDto = {
-  ...aSession({ id: "01JOLDBOX000000000000000S3", goal_id: null, task_id: null }),
+  ...aSession({ id: "01JOLDBOX000000000000000S3", task_id: null }),
   title: "Zebra crossing",
 }
 
@@ -42,7 +42,6 @@ function daemon(newest: SessionRowDto[], matches: SessionRowDto[]) {
   return {
     "/v1/attention": { items: [], complete: true },
     "/v1/repositories": [],
-    "/v1/goals": [],
     "/v1/tasks": aTaskPage([]),
     "/v1/sessions": (url: URL) =>
       jsonResponse(
@@ -80,7 +79,7 @@ function read(host: string, q: string | null) {
 
 function open(seed?: (client: QueryClient) => void) {
   renderScreen(<CommandPalette open {...handlers} />, {
-    route: "/goals",
+    route: "/tasks",
     // The shell reads the hosts long before the palette opens.
     seed: (client) => {
       rememberHosts([LOCAL, BOX])
@@ -160,19 +159,14 @@ it("shows a session one time when both reads return it", async () => {
   expect(screen.getAllByRole("option", { name: /Zebra migration/ })).toHaveLength(1)
 })
 
-it("lists a match of the daemon whose row names its task or its goal", async () => {
+it("lists a match of the daemon whose row names its task", async () => {
   const task = aTask({ id: "01JTASKPARSER000000000000T", title: "Parser" })
-  const goal = aGoal({ id: "01JGOALSHIP0000000000000G", title: "Ship it" })
   const ofTask = {
     ...aSession({ id: "01JOFTASK000000000000000S4", task_id: task.id }),
     title: "Zebra of the task",
   }
-  const ofGoal = {
-    ...aSession({ id: "01JOFGOAL000000000000000S5", goal_id: goal.id, task_id: null }),
-    title: "Zebra of the goal",
-  }
   stubHosts({
-    local: { ...daemon([], [ofTask, ofGoal]), "/v1/tasks": aTaskPage([task]), "/v1/goals": [goal] },
+    local: { ...daemon([], [ofTask]), "/v1/tasks": aTaskPage([task]) },
     box: daemon([], []),
   })
   open()
@@ -180,7 +174,6 @@ it("lists a match of the daemon whose row names its task or its goal", async () 
   await search("zebra")
 
   expect(await screen.findByRole("option", { name: /· Parser/ })).toBeTruthy()
-  expect(await screen.findByRole("option", { name: /· Ship it/ })).toBeTruthy()
 })
 
 it("drops the matches of an earlier text while the new one waits", async () => {
@@ -251,7 +244,7 @@ it("matches a newest session by its other fields too, in any order of words", as
 
 it("reads no session while it is closed, over an open task too", async () => {
   renderScreen(<CommandPalette open={false} {...handlers} />, {
-    route: `/goals?task=${NEWEST.task_id}`,
+    route: `/tasks?task=${NEWEST.task_id}`,
   })
 
   // The host list is the last read that the closed palette waits for.

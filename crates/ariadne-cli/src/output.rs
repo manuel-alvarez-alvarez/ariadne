@@ -454,7 +454,7 @@ fn with_cost(figure: String, usage: &TokenUsageDto) -> String {
     }
 }
 
-/// What one agent, task or goal spent, as an inspect block: the total, and
+/// What one agent or task spent, as an inspect block: the total, and
 /// then who spent it.
 ///
 /// The counts are the same compact figures a cell carries — nobody reads a
@@ -466,8 +466,8 @@ fn with_cost(figure: String, usage: &TokenUsageDto) -> String {
 /// cell carries it, rather than on a line of its own that would read as a
 /// third figure to add up.
 ///
-/// `breakdown` is who spent it — a goal's seats, a task's agents — each named
-/// and carrying that same pair exactly; `session inspect` has nobody to break
+/// `breakdown` is who spent it — a task's agents — each named and
+/// carrying that same pair exactly; `session inspect` has nobody to break
 /// down and passes none. `indent` is where a continuation line starts:
 /// [`print_kv`] pads its keys, and every line after the first lines up under
 /// the first.

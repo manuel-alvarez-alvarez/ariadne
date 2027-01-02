@@ -156,10 +156,7 @@ fn carries_handoff(moment: &Moment) -> bool {
 /// A nudge that woke a quiet agent, found by the prompt kind the runtime
 /// recorded and never by its text.
 fn is_resume_nudge(moment: &Moment) -> bool {
-    matches!(moment, Moment::Prompt(prompt) if prompt.prompt_kind.as_deref().is_some_and(|kind|
-        [PromptKind::AgentResume, PromptKind::OrchestratorResume]
-            .iter()
-            .any(|nudge| nudge.as_str() == kind)))
+    matches!(moment, Moment::Prompt(prompt) if prompt.prompt_kind.as_deref() == Some(PromptKind::AgentResume.as_str()))
 }
 
 /// A rendered block and the priority that its genuine transcript role and
@@ -862,14 +859,13 @@ mod tests {
         let events = [
             daemon_prompt("a", "briefing", None),
             daemon_prompt("b", "wake up, agent", Some("agent_resume")),
-            daemon_prompt("c", "wake up, orchestrator", Some("orchestrator_resume")),
-            daemon_prompt("d", "goal needs you", Some("goal_attention")),
+            daemon_prompt("c", "a subtask needs you", Some("incoming_message")),
         ];
 
         let out = handoff_text(&events, 10_000);
 
         assert!(!out.contains("wake up"), "{out}");
-        assert!(out.contains("goal needs you"), "{out}");
+        assert!(out.contains("a subtask needs you"), "{out}");
     }
 
     #[test]

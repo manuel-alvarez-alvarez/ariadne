@@ -13,7 +13,7 @@ use axum::http::StatusCode;
 use serde_json::{Value, json};
 
 use common::acp::{option, script, stub_acp_agent};
-use common::{Harness, HarnessBuilder, RUNS_OUT, TIMEOUT, eventually, harness, post, post_json};
+use common::{Harness, HarnessBuilder, RUNS_OUT, TIMEOUT, eventually, harness, post};
 
 fn home_with_agent(id: &str, bin: &str) -> std::path::PathBuf {
     let home = empty_home(std::path::Path::new(bin).parent().unwrap());
@@ -482,8 +482,8 @@ async fn a_configured_agent_replaces_the_installed_agent_of_its_id() {
     // What a seat pinned to that id is started with is the configured
     // command, arguments and all.
     let repo = h.repository(&h.git_repo("repo")).await;
-    let goal = h
-        .goal_on(
+    let parent = h
+        .parent_on(
             &repo,
             AgentPin {
                 model: "goose:old-model".into(),
@@ -491,7 +491,7 @@ async fn a_configured_agent_replaces_the_installed_agent_of_its_id() {
             },
         )
         .await;
-    let session = h.launcher.spawn_orchestrator(&goal.id).await.unwrap();
+    let session = h.start_orchestrator(&parent).await.unwrap();
     eventually(TIMEOUT, "the orchestrator to start", || async {
         !agent.launches_for(&session.id).is_empty()
     })
@@ -697,7 +697,7 @@ async fn a_timed_out_probe_keeps_what_it_measured() {
 /// A probe that runs out of time says nothing about the models: the catalog
 /// the store kept for that very command is still the agent's last word, and
 /// it stays on offer. A machine too busy to answer a probe in time keeps the
-/// models its goals are staffed from, and the agent is listed as timed out
+/// models its tasks are staffed from, and the agent is listed as timed out
 /// all the same.
 #[tokio::test]
 async fn a_timed_out_probe_keeps_the_models_the_store_kept() {
@@ -1097,20 +1097,14 @@ async fn a_registry_id_that_spells_a_cli_name_is_an_agent_like_any_other() {
     );
 
     let repo = h.repository(&dir.path().join("plain-repo")).await;
-    let goal: Value = h
-        .json(
-            post_json(
-                "/v1/goals",
-                json!({
-                    "title": "Ship it",
-                    "repository_id": repo.id,
-                    "model": "codex:old-model",
-                }),
-            ),
-            StatusCode::CREATED,
-        )
+    let parent: Value = h
+        .create_parent(json!({
+            "title": "Ship it",
+            "repo_id": repo.id,
+            "agents": [{"step": "plan", "model": "codex:old-model"}],
+        }))
         .await;
-    assert_eq!(goal["model"], "codex:old-model");
+    assert_eq!(parent["agents"][0]["model"], "codex:old-model");
 }
 
 /// The first holder of a configured id keeps it. Every later entry with the

@@ -5,7 +5,7 @@
  * sidebar that folds to an icon rail, and the daemon connection status at the
  * sidebar's own foot rather than in a footer of its own.
  *
- * 12rem of navigation is 12rem the goals board's five pipeline columns do not
+ * 12rem of navigation is 12rem the tasks board's five pipeline columns do not
  * get, and on a 1280px laptop that is the difference between a board that fits
  * and a board that scrolls sideways with its last column off the edge. So the
  * shell folds it down to icons — from the header's button and from `[` — and
@@ -44,7 +44,7 @@ function mountShell(screenElement: ReactNode = <div />) {
       path: "/",
       element: <AppShell />,
       children: [
-        { index: true, element: screenElement, handle: { title: "Goals" } satisfies PageHandle },
+        { index: true, element: screenElement, handle: { title: "Tasks" } satisfies PageHandle },
         { path: "hosts", element: <p>Hosts screen</p> },
       ],
     },
@@ -68,6 +68,14 @@ it("shows the navigation in full until it is folded away", () => {
   expect(screen.getByRole("link", { name: "Repositories" }).textContent).toBe("Repositories")
 })
 
+it("names the Tasks screen in the sidebar", () => {
+  mountShell()
+
+  const navigation = within(screen.getByRole("navigation"))
+  expect(navigation.getByRole("link", { name: "Tasks" }).getAttribute("href")).toMatch(/\/tasks/)
+  expect(document.body.textContent).not.toMatch(/goal/i)
+})
+
 it("ends the navigation with dashboards, and lists Forge beside the other screens", () => {
   mountShell()
 
@@ -78,7 +86,7 @@ it("ends the navigation with dashboards, and lists Forge beside the other screen
     .getAllByRole("link")
     .map((link) => link.getAttribute("aria-label"))
   expect(links).toEqual([
-    "Goals",
+    "Tasks",
     "Sessions",
     "Forge",
     "Repositories",
@@ -100,7 +108,7 @@ it("ends the navigation with dashboards, and lists Forge beside the other screen
   )
 })
 
-it("reads no task, goal or session list on a screen that shows none", async () => {
+it("reads no task or session list on a screen that shows none", async () => {
   const paths: string[] = []
   daemonFetch.mockImplementation((request: Request) => {
     const { pathname } = new URL(request.url)
@@ -124,7 +132,7 @@ it("reads no task, goal or session list on a screen that shows none", async () =
   )
   await waitFor(() => expect(paths.filter((path) => path === "/v1/attention")).toHaveLength(2))
 
-  expect(paths.filter((path) => /^\/v1\/(tasks|goals|sessions)$/.test(path))).toEqual([])
+  expect(paths.filter((path) => /^\/v1\/(tasks|sessions)$/.test(path))).toEqual([])
 })
 
 it("folds down to an icon rail from the header, and back", async () => {
@@ -185,21 +193,21 @@ it("leaves the bracket alone where it is being typed", async () => {
 })
 
 it("shows the screen's name once, as the header's only h1, with its actions at the header's end", () => {
-  mountShell(<PageHeader title="Goals" actions={<button type="button">New goal</button>} />)
+  mountShell(<PageHeader title="Tasks" actions={<button type="button">New task</button>} />)
 
   const headings = screen.getAllByRole("heading", { level: 1 })
   expect(headings).toHaveLength(1)
-  expect(headings[0]?.textContent).toBe("Goals")
+  expect(headings[0]?.textContent).toBe("Tasks")
 
   const header = document.querySelector("header")
   if (!header) throw new Error("no header in the shell")
-  const newGoal = within(header).getByRole("button", { name: "New goal" })
+  const newTask = within(header).getByRole("button", { name: "New task" })
   const settings = within(header).getByRole("button", { name: "Settings" })
   // "At the header's end" means directly before Settings —
   // not merely somewhere in the header, which beside the title would satisfy
   // too loose a check.
   const headerChildren = Array.from(header.children)
-  const actionsContainer = headerChildren.find((el) => el.contains(newGoal))
+  const actionsContainer = headerChildren.find((el) => el.contains(newTask))
   const controlsContainer = headerChildren.find((el) => el.contains(settings))
   // The shared Needs attention indicator may sit between them, and nothing else.
   const between = headerChildren.slice(
@@ -258,14 +266,14 @@ it("replaces the wordmark with the mark alone in the rail, next to the status do
   expect(await screen.findByText(statusName ?? "")).not.toBeNull()
 })
 
-it("keeps the screen at full width behind an open goal", async () => {
-  startAt("/goals?goal=g1")
+it("keeps the screen at full width behind an open task", async () => {
+  startAt("/tasks?task=t1")
   const router = createBrowserRouter([
     {
       path: "/",
       element: <AppShell />,
       children: [
-        { path: "goals", element: <div />, handle: { title: "Goals" } satisfies PageHandle },
+        { path: "tasks", element: <div />, handle: { title: "Tasks" } satisfies PageHandle },
       ],
     },
   ])
@@ -333,16 +341,8 @@ it("picks the host in Settings, and closes Settings when Manage hosts opens the 
   expect(screen.getByText("Hosts screen")).toBeTruthy()
 })
 
-it("opens the New dialog on N, on Goal at first and then on the kind of the last create", async () => {
-  useSettingsStore.setState({ lastNewKind: "goal" })
+it("opens the New dialog on N", async () => {
   const { user } = mountShell()
   await user.keyboard("n")
-  expect(await screen.findByRole("dialog", { name: "New goal" })).toBeTruthy()
-  await user.keyboard("{Escape}")
-  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
-
-  act(() => useSettingsStore.setState({ lastNewKind: "session" }))
-  await user.keyboard("n")
-  expect(await screen.findByRole("dialog", { name: "New session" })).toBeTruthy()
-  useSettingsStore.setState({ lastNewKind: "goal" })
+  expect(await screen.findByRole("dialog", { name: "New task" })).toBeTruthy()
 })

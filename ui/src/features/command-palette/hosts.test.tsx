@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 /**
- * The palette across hosts: it searches the goals, tasks and sessions of every
+ * The palette across hosts: it searches the tasks and sessions of every
  * reachable host, whatever the pick, each row opens on its host, and the attach command names a
  * host that is not `local`.
  */
@@ -11,7 +11,7 @@ import userEvent from "@testing-library/user-event"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 
 import { useSettingsStore } from "@/stores/settings"
-import { aGoal, aSession, aSessionPage, aTask, aTaskPage } from "@/test/fixtures"
+import { aFanOutStep, aSession, aSessionPage, aTask, aTaskPage } from "@/test/fixtures"
 import { renderScreen } from "@/test/harness"
 import { forgetHosts, stubHosts } from "@/test/hosts"
 import { CommandPalette } from "./command-palette"
@@ -19,10 +19,9 @@ import { CommandPalette } from "./command-palette"
 const opened = vi.hoisted(() => vi.fn())
 vi.mock("@tauri-apps/api/core", () => ({ isTauri: () => true, invoke: opened }))
 
-const GOAL = aGoal({ id: "01JBOXGOAL000000000000000B", title: "Goal on box" })
-const TASK = aTask({ id: "01JBOXTASK000000000000000T", goal_id: GOAL.id, title: "Zebra on box" })
-const MINE = aTask({ id: "01JLOCTASK000000000000000L", goal_id: "g", title: "Zebra on local" })
-const SESSION = aSession({ id: "01JBOXSESS00000000000000S1", goal_id: GOAL.id, task_id: TASK.id })
+const TASK = aTask({ id: "01JBOXTASK000000000000000T", title: "Zebra on box" })
+const MINE = aTask({ id: "01JLOCTASK000000000000000L", title: "Zebra on local" })
+const SESSION = aSession({ id: "01JBOXSESS00000000000000S1", task_id: TASK.id })
 
 const handlers = {
   onOpenChange: vi.fn(),
@@ -41,13 +40,11 @@ beforeEach(() => {
   stubHosts({
     local: {
       ...EMPTY,
-      "/v1/goals": [],
       "/v1/tasks": aTaskPage([MINE]),
       "/v1/sessions": aSessionPage([]),
     },
     box: {
       ...EMPTY,
-      "/v1/goals": [GOAL],
       "/v1/tasks": aTaskPage([TASK]),
       "/v1/sessions": aSessionPage([SESSION]),
     },
@@ -57,7 +54,7 @@ afterEach(() => forgetHosts())
 
 it("lists the tasks of every selected host, and opens a row on its own host", async () => {
   const user = userEvent.setup({ delay: null })
-  const { location } = renderScreen(<CommandPalette open {...handlers} />, { route: "/goals" })
+  const { location } = renderScreen(<CommandPalette open {...handlers} />, { route: "/tasks" })
 
   await user.type(screen.getByRole("combobox"), "zebra")
 
@@ -66,12 +63,12 @@ it("lists the tasks of every selected host, and opens a row on its own host", as
   expect(screen.getByRole("option", { name: /^Zebra on local/ })).toBeTruthy()
   await user.click(remote)
 
-  expect(location.url).toBe(`/goals?host=box&task=${TASK.id}`)
+  expect(location.url).toBe(`/tasks?host=box&task=${TASK.id}`)
 })
 
 it("names local on a local row under All", async () => {
   const user = userEvent.setup({ delay: null })
-  renderScreen(<CommandPalette open {...handlers} />, { route: "/goals" })
+  renderScreen(<CommandPalette open {...handlers} />, { route: "/tasks" })
 
   await user.type(screen.getByRole("combobox"), "zebra")
 
@@ -84,7 +81,7 @@ it("names local on a local row under All", async () => {
 it("names the host of every row under one picked host", async () => {
   useSettingsStore.setState({ hostFilter: "box" })
   const user = userEvent.setup({ delay: null })
-  renderScreen(<CommandPalette open {...handlers} />, { route: "/goals" })
+  renderScreen(<CommandPalette open {...handlers} />, { route: "/tasks" })
 
   await user.type(screen.getByRole("combobox"), "zebra")
 
@@ -92,27 +89,34 @@ it("names the host of every row under one picked host", async () => {
   expect(within(remote).getByRole("img", { name: "box" })).toBeTruthy()
 })
 
-it("offers a new task in the open goal on its own host under another pick", async () => {
+it("offers a new subtask of the open task on its own host under another pick", async () => {
   useSettingsStore.setState({ hostFilter: "local" })
+  const parent = aTask({
+    ...TASK,
+    status: "in_progress",
+    step: "deliver",
+    steps: [aFanOutStep()],
+  })
   stubHosts({
     local: {
       ...EMPTY,
-      "/v1/goals": [],
       "/v1/tasks": aTaskPage([MINE]),
       "/v1/sessions": aSessionPage([]),
     },
-    box: { ...EMPTY, [`/v1/goals/${GOAL.id}`]: GOAL },
+    box: { ...EMPTY, [`/v1/tasks/${parent.id}`]: parent },
   })
-  renderScreen(<CommandPalette open {...handlers} />, { route: `/goals?goal=${GOAL.id}&host=box` })
+  renderScreen(<CommandPalette open {...handlers} />, {
+    route: `/tasks?task=${parent.id}&host=box`,
+  })
 
-  const item = await screen.findByRole("option", { name: /^New task in this goal/ })
-  expect(item.textContent).toContain(GOAL.title)
+  const item = await screen.findByRole("option", { name: /^New subtask/ })
+  expect(item.textContent).toContain(parent.title)
 })
 
 it("searches the hosts outside the pick too", async () => {
   useSettingsStore.setState({ hostFilter: "box" })
   const user = userEvent.setup({ delay: null })
-  renderScreen(<CommandPalette open {...handlers} />, { route: "/goals" })
+  renderScreen(<CommandPalette open {...handlers} />, { route: "/tasks" })
 
   await user.type(screen.getByRole("combobox"), "zebra")
 
@@ -126,12 +130,10 @@ it("opens the agents of a named host from Needs attention with the pick set to A
   stubHosts({
     local: {
       ...EMPTY,
-      "/v1/goals": [],
       "/v1/tasks": aTaskPage([]),
       "/v1/sessions": aSessionPage([]),
     },
     box: {
-      "/v1/goals": [],
       "/v1/tasks": aTaskPage([]),
       "/v1/sessions": aSessionPage([]),
       "/v1/repositories": [],
@@ -154,7 +156,7 @@ it("opens the agents of a named host from Needs attention with the pick set to A
     },
   })
   const user = userEvent.setup({ delay: null })
-  const { location } = renderScreen(<CommandPalette open {...handlers} />, { route: "/goals" })
+  const { location } = renderScreen(<CommandPalette open {...handlers} />, { route: "/tasks" })
 
   await user.click(await screen.findByRole("option", { name: /Summary of box-agents/ }))
 
@@ -189,7 +191,7 @@ it("opens the web console of the open session on its host, focused", async () =>
 
 it("opens the console of a local task with no host", async () => {
   const user = userEvent.setup({ delay: null })
-  renderScreen(<CommandPalette open {...handlers} />, { route: `/goals?task=${MINE.id}` })
+  renderScreen(<CommandPalette open {...handlers} />, { route: `/tasks?task=${MINE.id}` })
 
   await user.click(await screen.findByText("Open console"))
 
@@ -201,10 +203,10 @@ it("shows a source projection and worker response as one task", async () => {
   const user = userEvent.setup({ delay: null })
   const task = aTask({
     id: "remote-task",
-    goal_id: GOAL.id,
     title: "Unique remote task",
     execution_context: {
-      source_goal: { daemon_id: "source", goal_id: GOAL.id, title: GOAL.title, description: "" },
+      source_parent: null,
+      source_daemon_id: "source",
       execution_owner: "worker",
       workflow: { name: "saved", steps: [] },
       revision: 1,
@@ -215,24 +217,22 @@ it("shows a source projection and worker response as one task", async () => {
   stubHosts({
     local: {
       ...EMPTY,
-      "/v1/goals": [GOAL],
       "/v1/tasks": aTaskPage([task]),
       "/v1/sessions": aSessionPage([]),
       "/v1/remote-tasks/protocol": { protocol: "remote-tasks-v1", daemon_id: "source" },
     },
     box: {
       ...EMPTY,
-      "/v1/goals": [],
       "/v1/tasks": aTaskPage([task]),
       "/v1/sessions": aSessionPage([]),
       "/v1/remote-tasks/protocol": { protocol: "remote-tasks-v1", daemon_id: "worker" },
     },
   })
-  const { location } = renderScreen(<CommandPalette open {...handlers} />, { route: "/goals" })
+  const { location } = renderScreen(<CommandPalette open {...handlers} />, { route: "/tasks" })
   await user.type(screen.getByRole("combobox"), "Unique remote task")
   await waitFor(() =>
     expect(screen.getAllByRole("option", { name: /^Unique remote task/ })).toHaveLength(1),
   )
   await user.click(screen.getByRole("option", { name: /^Unique remote task/ }))
-  expect(location.url).toBe(`/goals?task=${task.id}`)
+  expect(location.url).toBe(`/tasks?task=${task.id}`)
 })

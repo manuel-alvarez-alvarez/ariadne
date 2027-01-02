@@ -1,13 +1,13 @@
-//! The far tasks of a goal (hosts): tasks that run on another host. The goal's
-//! daemon keeps each one in its own task list, with its host, the linked goal
-//! on that host and the task there, and mirrors what the host reports of it.
+//! The linked tasks that the release before sent to another host (hosts). The
+//! source keeps each one in its own task list, with its host and the task
+//! there, and mirrors what the host reports of it. No new one is made.
 
 use ariadne_core::id::new_id;
-use ariadne_core::{Actor, GoalStatus, TaskStatus};
+use ariadne_core::{Actor, TaskStatus};
 
 use crate::{Change, Result, Store, Task, TaskTransition, now};
 
-/// What the host reports of a far task: the fields its goal's daemon mirrors.
+/// What the host reports of a far task: the fields that the source mirrors.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FarTaskState {
     pub status: TaskStatus,
@@ -20,30 +20,15 @@ pub struct FarTaskState {
 }
 
 impl Store {
-    /// The far tasks on `host` whose goal is not over, oldest first.
+    /// The far tasks on `host`, oldest first. One that ended with its parent
+    /// still owes its host the cancel.
     pub async fn list_far_tasks(&self, host: &str) -> Result<Vec<Task>> {
-        // Only the goals that are not over: their far tasks are followed.
-        Ok(sqlx::query_as::<_, Task>(
-            "SELECT * FROM tasks WHERE host = ?
-               AND goal_id IN (SELECT id FROM goals WHERE status IN ('planning', 'active'))
-             ORDER BY id",
+        Ok(
+            sqlx::query_as::<_, Task>("SELECT * FROM tasks WHERE host = ? ORDER BY id")
+                .bind(host)
+                .fetch_all(self.r())
+                .await?,
         )
-        .bind(host)
-        .fetch_all(self.r())
-        .await?)
-    }
-
-    /// The hosts other than `local` of the tasks and source references of
-    /// goal `goal_id` (daemon-link, "Dispatch of a goal event").
-    pub async fn far_hosts_of_goal(&self, goal_id: &str) -> Result<Vec<String>> {
-        Ok(sqlx::query_scalar(
-            "SELECT host FROM tasks WHERE goal_id = ? AND host <> 'local'
-             UNION SELECT host FROM source_task_references WHERE goal_id = ?",
-        )
-        .bind(goal_id)
-        .bind(goal_id)
-        .fetch_all(self.r())
-        .await?)
     }
 
     /// The tasks on a host other than `local` that depend on `task_id`, and
@@ -59,9 +44,20 @@ impl Store {
         .await?)
     }
 
-    /// The far tasks that went to `host`, whatever their goal and status,
-    /// oldest first: what the goal's daemon reads again on the host's next
-    /// `ready`.
+    /// The far subtasks of task `task_id`, and the host of each, those that a
+    /// release before left with no send too (daemon-link, "Dispatch of an event
+    /// of a parent").
+    pub async fn far_subtask_hosts(&self, task_id: &str) -> Result<Vec<(String, String)>> {
+        Ok(sqlx::query_as(
+            "SELECT id, host FROM task_index WHERE parent_id = ? AND host <> 'local' ORDER BY id",
+        )
+        .bind(task_id)
+        .fetch_all(self.r())
+        .await?)
+    }
+
+    /// The far tasks that went to `host`, whatever their status, oldest first:
+    /// what the source reads again on the host's next `ready`.
     pub async fn list_sent_far_tasks(&self, host: &str) -> Result<Vec<Task>> {
         Ok(sqlx::query_as::<_, Task>(
             "SELECT * FROM tasks WHERE host = ? AND far_task_id IS NOT NULL ORDER BY id",
@@ -84,28 +80,7 @@ impl Store {
         )
     }
 
-    /// Record the linked goal and the task that the host made of a far task.
-    pub async fn set_far_task(
-        &self,
-        task_id: &str,
-        far_goal_id: &str,
-        far_task_id: &str,
-    ) -> Result<()> {
-        let n = sqlx::query(
-            "UPDATE tasks SET far_goal_id = ?, far_task_id = ?, updated_at = ? WHERE id = ?",
-        )
-        .bind(far_goal_id)
-        .bind(far_task_id)
-        .bind(now())
-        .bind(task_id)
-        .execute(self.w())
-        .await?
-        .rows_affected();
-        self.publish_task_update(task_id, n).await
-    }
-
-    /// Set `host_unreachable` on each far task of `host`, whatever its goal.
-    /// Only a task that changes is written and announced.
+    /// Set `host_unreachable` on each far task of `host`. Only a task that changes is written and announced.
     pub async fn set_host_unreachable(&self, host: &str, unreachable: bool) -> Result<()> {
         self.set_host_unreachable_except(host, unreachable, &[])
             .await
@@ -186,8 +161,7 @@ impl Store {
     /// checked the move, so this one checks nothing. Answers whether the
     /// status changed. Nothing is written or announced when nothing changed.
     ///
-    /// A far task whose state is final here is never written: one that is
-    /// `finished` or `cancelled`, and one whose goal is over. So a host that
+    /// A far task that is `finished` or `cancelled` here is never written. So a host that
     /// goes on with a task cancelled here cannot undo the cancellation.
     /// Write what the host reports of a far task. Where `fresh`, the task is
     /// no longer `host_unreachable`. A link stream that catches up writes
@@ -208,25 +182,18 @@ impl Store {
     }
 
     /// Record the answer of the send of legacy far task `task_id`: the
-    /// goal and the task the host made, and its snapshot, in one
+    /// task the host made, and its snapshot, in one
     /// transaction. No reader sees the one without the other, and a send
     /// cut off between them leaves neither (daemon-link).
     pub async fn record_far_task(
         &self,
         task_id: &str,
-        far_goal_id: &str,
         far_task_id: &str,
         state: &FarTaskState,
         version: &str,
     ) -> Result<bool> {
-        self.mirror_far_task_mapped(
-            task_id,
-            state,
-            false,
-            Some(version),
-            Some((far_goal_id, far_task_id)),
-        )
-        .await
+        self.mirror_far_task_mapped(task_id, state, false, Some(version), Some(far_task_id))
+            .await
     }
 
     async fn mirror_far_task_mapped(
@@ -235,7 +202,7 @@ impl Store {
         state: &FarTaskState,
         fresh: bool,
         version: Option<&str>,
-        mapping: Option<(&str, &str)>,
+        mapping: Option<&str>,
     ) -> Result<bool> {
         // One writer at a time: each wait goes in after its commit, in the
         // order of the commits.
@@ -248,16 +215,13 @@ impl Store {
             return Ok(false);
         }
         let mapped = mapping.is_some();
-        if let Some((far_goal_id, far_task_id)) = mapping {
-            sqlx::query(
-                "UPDATE tasks SET far_goal_id = ?, far_task_id = ?, updated_at = ? WHERE id = ?",
-            )
-            .bind(far_goal_id)
-            .bind(far_task_id)
-            .bind(now())
-            .bind(task_id)
-            .execute(&mut *tx)
-            .await?;
+        if let Some(far_task_id) = mapping {
+            sqlx::query("UPDATE tasks SET far_task_id = ?, updated_at = ? WHERE id = ?")
+                .bind(far_task_id)
+                .bind(now())
+                .bind(task_id)
+                .execute(&mut *tx)
+                .await?;
         }
         if let Some(version) = version {
             let newest: Option<(String, String)> = sqlx::query_as(
@@ -298,14 +262,7 @@ impl Store {
         let wait = (!state.status.is_terminal())
             .then_some(state.reason.as_deref())
             .flatten();
-        let goal: crate::Goal = Self::fetch_by_in_tx(
-            &mut tx,
-            "goal",
-            "goals",
-            task.goal_id.as_deref().unwrap_or_default(),
-        )
-        .await?;
-        if is_final(&task, &goal) {
+        if is_final(&task) {
             // The state stays final, but a fresh snapshot makes it fresh.
             let cleared = fresh && task.is_host_unreachable();
             if cleared {
@@ -430,9 +387,8 @@ impl Store {
     }
 }
 
-/// Whether the state of a far task is final on the goal's daemon: the task
-/// is `finished` or `cancelled`, or its goal is over.
-pub fn is_final(task: &Task, goal: &crate::Goal) -> bool {
+/// Whether the state of far task `task` is final on this daemon: it is
+/// `finished` or `cancelled`. A subtask of a parent that ended has ended too.
+pub fn is_final(task: &Task) -> bool {
     matches!(task.status(), TaskStatus::Finished | TaskStatus::Cancelled)
-        || matches!(goal.status(), GoalStatus::Completed | GoalStatus::Cancelled)
 }

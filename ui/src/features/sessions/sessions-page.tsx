@@ -14,12 +14,11 @@
  */
 
 import { useQueries, useQuery } from "@tanstack/react-query"
-import { ListChecksIcon, type LucideIcon, SearchIcon, TargetIcon, XIcon } from "lucide-react"
+import { ListChecksIcon, ListTreeIcon, SearchIcon, XIcon } from "lucide-react"
 import { memo, useCallback, useMemo, useRef, useState } from "react"
 import { useNavigate, useSearchParams } from "react-router-dom"
 
 import {
-  type GoalDto,
   type Host,
   type HostRow,
   type SessionDto,
@@ -27,7 +26,6 @@ import {
   type SessionRowDto,
   type TaskRowDto,
   UNKNOWN_HOST,
-  useHostLists,
 } from "@/api"
 import { DataTable, OpenTableRow, TableEmpty } from "@/components/data-table"
 import { HostListErrors } from "@/components/error-state"
@@ -42,7 +40,6 @@ import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { TableCell } from "@/components/ui/table"
 import { When } from "@/components/when"
-import { goalsQueryOptions } from "@/features/goals/queries"
 import { pinLabel } from "@/features/models/model-ref"
 import { PullRequestLink } from "@/features/pull-requests/pull-request-link"
 import { taskQueryOptions, useTaskLists } from "@/features/tasks/queries"
@@ -50,7 +47,7 @@ import { useRunHosts } from "@/features/tasks/source-host"
 import { sessionColumn } from "@/features/tasks/steps"
 import { useHostSelection } from "@/hooks/use-host-filter"
 import { useRowsShowHost } from "@/hooks/use-host-label"
-import { cn, SEAT_LABELS, shortId } from "@/lib/format"
+import { SEAT_LABELS, shortId } from "@/lib/format"
 import { paths, sessionPanelFrom } from "@/routes/paths"
 import { BROWSE_FILTER_PARAMS, useBrowseFilters } from "./browse-filters"
 import { ActivityFilter, AgentFilter, DirectoryFilter, FilterMenu, TypedFilter } from "./filter-bar"
@@ -58,7 +55,6 @@ import {
   ALL,
   ATTENTION,
   type FilterParam,
-  GOAL_PARAM,
   LIVE,
   SEAT_PARAM,
   SEATS,
@@ -68,6 +64,8 @@ import {
   statusFilters,
   statusLabel,
   TASK_PARAM,
+  type TaskScope,
+  TREE_PARAM,
 } from "./filters"
 import { useSessionPages } from "./queries"
 import type { ListedSession, RowBlock } from "./row-blocks"
@@ -103,22 +101,10 @@ function byHostId<T extends { id: string }>(rows: HostRow<T>[]): Map<string, T> 
   return new Map(rows.map((row) => [hostKey(row.host, row.id), row]))
 }
 
-/** The goals and the loaded task rows that name what a session works on. */
-interface Work {
-  goals: Map<string, GoalDto>
-  tasks: Map<string, TaskRowDto>
-}
+/** The loaded task rows that name what a session works on, by host and id. */
+type Work = Map<string, TaskRowDto>
 
-/**
- * The goal of a session. A far task's worker lists sessions of a goal that
- * another daemon has, so the goal is looked up there too.
- */
-function goalOf({ session, host }: ListedSession, { goals }: Work): GoalDto | undefined {
-  const id = session.goal_id
-  return id ? (goals.get(hostKey(host, id)) ?? goals.get(id)) : undefined
-}
-
-function taskOf({ session, host }: ListedSession, { tasks }: Work): TaskRowDto | undefined {
+function taskOf({ session, host }: ListedSession, tasks: Work): TaskRowDto | undefined {
   return tasks.get(hostKey(host, session.task_id ?? ""))
 }
 
@@ -129,10 +115,9 @@ function taskTitleOf(row: ListedSession, work: Work): string | undefined {
     : undefined
 }
 
-/** The title of a row that has no task: its goal's or its request's. */
-function otherTitleOf(row: ListedSession, work: Work): string {
-  const { id, title, goal_id: goal, pull_request_id: pull } = row.session
-  if (goal) return goalOf(row, work)?.title ?? title ?? shortId(goal)
+/** The title of a row that has no task: its request's. */
+function otherTitleOf({ session }: ListedSession): string {
+  const { id, title, pull_request_id: pull } = session
   return title ?? (pull ? `Pull request ${shortId(pull)}` : shortId(id))
 }
 
@@ -184,41 +169,25 @@ function useStableCallback<A extends unknown[]>(callback: (...args: A) => void) 
 export function SessionsPage() {
   const [search] = useSearchParams()
   const navigate = useNavigate()
-  const {
-    status,
-    seat,
-    goal,
-    task,
-    goalHost,
-    taskHost,
-    filterBy,
-    clearFilters: clearSessionFilters,
-  } = useSessionFilters()
+  const { status, seat, scope, filterBy, clearFilters: clearSessionFilters } = useSessionFilters()
   const browse = useBrowseFilters()
 
   // Every host the host picker selected: the chips and filters apply to each.
   const selection = useHostSelection()
-  // A chip is one host's id: it applies while that host is read, even when the
-  // selected host is a worker, since the daemon of the goal lists its sessions.
+  // The chip is one host's id: it applies while that host is read, even when the
+  // selected host is a worker, since the source of a far task lists its sessions.
   // The URL and the remembered pick keep it for when it is read again.
-  const goalScope = goal !== null && selection.scope.includes(goalHost) ? goal : null
-  const taskScope = task !== null && selection.scope.includes(taskHost) ? task : null
-  const scoped = goalScope !== null || taskScope !== null
-  // The goal and the task are ids of one daemon: ask only it. It lists their
-  // sessions on every host, and its total counts them all, so all of them show.
+  const taskScope = scope && selection.scope.includes(scope.host) ? scope : null
+  const scoped = taskScope !== null
+  // The task is an id of one daemon: ask only it. It lists the sessions of the
+  // task on every host, and its total counts them all, so all of them show.
   // With no chip, a daemon lists what it runs itself: ask the selected ones.
-  const hosts = scoped
-    ? selection.scope.filter(
-        (host) =>
-          (goalScope === null || host === goalHost) && (taskScope === null || host === taskHost),
-      )
-    : selection.read
+  const hosts = taskScope ? [taskScope.host] : selection.read
   const filters: SessionPageFilters = {
     ...statusFilters(status),
     ...browse.filters,
     seat: seat ?? undefined,
-    goal: goalScope ?? undefined,
-    task: taskScope ?? undefined,
+    ...(taskScope ? { [taskScope.withSubtasks ? TREE_PARAM : TASK_PARAM]: taskScope.id } : {}),
   }
   // Where each session runs, by `host_daemon_id`.
   const { runHostOf, pending: unidentified } = useRunHosts()
@@ -232,23 +201,15 @@ export function SessionsPage() {
   const isPlacing =
     !scoped && !selected.has(UNKNOWN_HOST) && hosts.some((host) => unidentified.has(host))
   const lists = useSessionPages(hosts, filters, isPicked, isPlacing)
-  const goals = useHostLists(selection.scope, (host) => goalsQueryOptions(host))
   const tasks = useTaskLists(selection.scope)
   const pending = selection.isPending || isPlacing || lists.pending.length > 0
-  const titlesPending = goals.pending.length > 0 || tasks.pending.length > 0
+  const titlesPending = tasks.pending.length > 0
   const showHost = useRowsShowHost()
-  const work: Work = useMemo(
-    () => ({
-      goals: new Map([...goals.rows.map((row) => [row.id, row] as const), ...byHostId(goals.rows)]),
-      tasks: byHostId(tasks.rows),
-    }),
-    [goals.rows, tasks.rows],
-  )
+  const work: Work = useMemo(() => byHostId(tasks.rows), [tasks.rows])
   const filtered =
     status !== null ||
     seat !== null ||
-    goalScope !== null ||
-    taskScope !== null ||
+    scoped ||
     BROWSE_FILTER_PARAMS.some((param) => browse.values[param])
   const clearFilters = () => clearSessionFilters(BROWSE_FILTER_PARAMS)
 
@@ -342,21 +303,6 @@ export function SessionsPage() {
               />
             ),
           },
-          ...(goalScope
-            ? [
-                {
-                  id: "goal",
-                  active: true,
-                  control: (
-                    <GoalScopeChip
-                      goal={goalScope}
-                      host={goalHost}
-                      onClear={() => filterBy(GOAL_PARAM, ALL)}
-                    />
-                  ),
-                },
-              ]
-            : []),
           ...(taskScope
             ? [
                 {
@@ -364,8 +310,10 @@ export function SessionsPage() {
                   active: true,
                   control: (
                     <TaskScopeChip
-                      task={taskScope}
-                      host={taskHost}
+                      scope={taskScope}
+                      onWithSubtasks={(on) =>
+                        filterBy(on ? TREE_PARAM : TASK_PARAM, taskScope.id, taskScope.host)
+                      }
                       onClear={() => filterBy(TASK_PARAM, ALL)}
                     />
                   ),
@@ -459,7 +407,7 @@ function SessionsTable({
   /** Whether a row names the host its session runs on. */
   showHost: (runHost: Host) => boolean
   work: Work
-  /** The goals and the tasks that name the rows are still read. */
+  /** The tasks that name the rows are still read. */
   titlesPending: boolean
   onSelect: (session: SessionDto, host: Host) => void
   onScope: (param: FilterParam, id: string, host: Host) => void
@@ -499,12 +447,11 @@ function SessionsTable({
               showHost={showHost(runHost)}
               title={
                 !session.task_id
-                  ? otherTitleOf(row, work)
+                  ? otherTitleOf(row)
                   : (taskTitle ?? (loading ? "" : shortId(session.task_id)))
               }
-              goalTitle={goalOf(row, work)?.title ?? task?.execution_context?.source_goal?.title}
               taskTitle={taskTitle}
-              column={sessionColumn(session, task, goalOf(row, work))}
+              column={sessionColumn(session, task)}
               onSelect={onSelect}
               onDialog={setDialog}
               onScope={onScope}
@@ -524,7 +471,6 @@ const SessionTableRow = memo(function SessionTableRow({
   runHost,
   showHost,
   title,
-  goalTitle,
   taskTitle,
   column,
   onSelect,
@@ -539,13 +485,12 @@ const SessionTableRow = memo(function SessionTableRow({
   showHost: boolean
   /** Empty while it is read. */
   title: string
-  goalTitle: string | undefined
   taskTitle: string | undefined
   /** The workflow column a step agent staffs, which names it in place of its seat. */
   column: string | undefined
   onSelect: (session: SessionDto, host: Host) => void
   onDialog: (dialog: SessionRowDialog) => void
-  /** Narrow the table to a goal or a task picked in the row, on the row's host. */
+  /** Narrow the table to a seat or a task picked in the row, on the row's host. */
   onScope: (param: FilterParam, id: string, host: Host) => void
 }) {
   const directory = session.worktree_path
@@ -580,7 +525,6 @@ const SessionTableRow = memo(function SessionTableRow({
         <WorkCell
           host={host}
           session={session}
-          goalTitle={goalTitle}
           taskTitle={taskTitle}
           column={column}
           onScope={(param, id) => onScope(param, id, host)}
@@ -614,93 +558,62 @@ function RowAttention({ session }: { session: SessionDto }) {
 }
 
 /**
- * What an Ariadne session works on, in one cell: the seat it holds, the goal
- * it is under, and the task under that — a step agent's seat named by the
- * workflow column it staffs. The seat is a badge of one width, so
- * the goals and tasks of every row line up beside it. Picking the goal or the
- * task narrows the table to its sessions, the way the chips above it do. A
- * pull request session has neither: its request stands in their place, by
- * title, linked to the forge.
+ * What an Ariadne session works on, in one cell: the seat it holds and the task
+ * it is under — a step agent's seat named by the workflow column it staffs. The
+ * seat is a badge of one width, so the tasks of every row line up beside it.
+ * Picking the seat or the task narrows the table to its sessions, the way the
+ * filters in the header do. A pull request session has no task: its request
+ * stands in its place, by title, linked to the forge.
  */
 function WorkCell({
   host,
   session,
-  goalTitle,
   taskTitle,
   column,
   onScope,
 }: {
   host: Host
   session: SessionDto
-  goalTitle: string | undefined
   taskTitle: string | undefined
   column: string | undefined
   onScope: (param: FilterParam, id: string) => void
 }) {
-  const { goal_id: goalId, task_id: taskId, seat, pull_request_id: pullRequestId } = session
-  if (!goalId && !taskId && !seat && !pullRequestId) return <Dash />
+  const { task_id: taskId, seat, pull_request_id: pullRequestId } = session
+  if (!taskId && !seat && !pullRequestId) return <Dash />
+  const taskName = taskId ? (taskTitle ?? shortId(taskId)) : ""
   return (
     <div className="flex min-w-0 items-start gap-2 text-xs">
       {seat ? (
         <Badge
           variant="outline"
-          className="w-22 shrink-0 truncate font-normal text-muted-foreground"
+          render={
+            <button
+              type="button"
+              aria-label={`${column ?? SEAT_LABELS[seat]}: show the sessions of the seat ${SEAT_LABELS[seat]}`}
+              onClick={() => onScope(SEAT_PARAM, seat)}
+            />
+          }
+          className="w-22 shrink-0 truncate font-normal text-muted-foreground hover:text-foreground"
         >
           {column ?? SEAT_LABELS[seat]}
         </Badge>
       ) : null}
       <div className="flex min-w-0 flex-col gap-0.5 pt-px">
-        {goalId ? (
-          <WorkLink
-            icon={TargetIcon}
-            name={goalTitle ?? shortId(goalId)}
-            what="goal"
-            onClick={() => onScope(GOAL_PARAM, goalId)}
-          />
-        ) : null}
         {taskId ? (
-          <WorkLink
-            icon={ListChecksIcon}
-            name={taskTitle ?? shortId(taskId)}
-            what="task"
+          <button
+            type="button"
+            title={`Task: ${taskName}`}
+            aria-label={`Show the sessions of the task ${taskName}`}
             onClick={() => onScope(TASK_PARAM, taskId)}
-            className="text-muted-foreground"
-          />
+            className="flex min-w-0 items-center gap-1 rounded-sm text-left text-muted-foreground underline-offset-2 outline-none hover:text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <ListChecksIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+            <span className="min-w-0 truncate">{taskName}</span>
+          </button>
         ) : null}
         {pullRequestId ? <PullRequestLink id={pullRequestId} host={host} /> : null}
       </div>
     </div>
-  )
-}
-
-/** A goal or a task in the Work cell: its icon and name, narrowing to it. */
-function WorkLink({
-  icon: Icon,
-  name,
-  what,
-  onClick,
-  className,
-}: {
-  icon: LucideIcon
-  name: string
-  what: "goal" | "task"
-  onClick: () => void
-  className?: string
-}) {
-  return (
-    <button
-      type="button"
-      title={`${what === "goal" ? "Goal" : "Task"}: ${name}`}
-      aria-label={`Show the sessions of the ${what} ${name}`}
-      onClick={onClick}
-      className={cn(
-        "flex min-w-0 items-center gap-1 rounded-sm text-left underline-offset-2 outline-none hover:text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring",
-        className,
-      )}
-    >
-      <Icon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
-      <span className="min-w-0 truncate">{name}</span>
-    </button>
   )
 }
 
@@ -711,51 +624,52 @@ function Dash() {
 /**
  * What the screen is narrowed to, and the way out of it.
  *
- * A goal or a task is a filter with no menu behind it — there is no list of
- * every goal worth putting in a dropdown, and a scope arrives as a link from
- * the work itself (`#/sessions?goal=<id>`) or as one deep link kept between
- * visits. So it shows as a header chip: the thing's own name where the app knows it,
- * its short id where it does not, and one click to drop it.
+ * A task is a filter with no menu behind it — there is no list of every task
+ * worth putting in a dropdown, and a scope arrives as a link from the work
+ * itself (`#/sessions?task=<id>`) or as one deep link kept between visits. So it
+ * shows as a header chip: the task's own title where the app knows it, its short
+ * id where it does not, a control that takes its subtasks in, and one click to
+ * drop it.
  */
-function GoalScopeChip({ goal, host, onClear }: { goal: string; host: Host; onClear: () => void }) {
-  const goals = useHostLists([host], (one) => goalsQueryOptions(one))
-  return (
-    <ScopeChip
-      what="Goal"
-      name={goals.rows.find((one) => one.id === goal)?.title ?? shortId(goal)}
-      onClear={onClear}
-    />
-  )
-}
-
-function TaskScopeChip({ task, host, onClear }: { task: string; host: Host; onClear: () => void }) {
-  const scoped = useQuery(taskQueryOptions(host, task))
-  return <ScopeChip what="Task" name={scoped.data?.title ?? shortId(task)} onClear={onClear} />
-}
-
-function ScopeChip({
-  what,
-  name,
+function TaskScopeChip({
+  scope,
+  onWithSubtasks,
   onClear,
 }: {
-  what: "Goal" | "Task"
-  name: string
+  scope: TaskScope
+  onWithSubtasks: (on: boolean) => void
   onClear: () => void
 }) {
+  const task = useQuery(taskQueryOptions(scope.host, scope.id))
+  const name = task.data?.title ?? shortId(scope.id)
   return (
-    <div className="flex h-8 max-w-80 items-center gap-1.5 rounded-lg border pl-2.5 text-xs font-medium">
-      <span className="text-muted-foreground">{what}</span>
+    <div className="flex h-8 max-w-96 items-center gap-1.5 rounded-lg border pl-2.5 text-xs font-medium">
+      <span className="text-muted-foreground">Task</span>
       <span className="min-w-0 truncate" title={name}>
         {name}
       </span>
-      <IconButton
-        variant="ghost"
-        size="icon"
-        icon={<XIcon />}
-        label={`Show sessions for every ${what.toLowerCase()}`}
-        onClick={onClear}
-        className="-my-px -mr-px text-muted-foreground hover:text-foreground"
-      />
+      {scope.withSubtasks ? (
+        <span className="shrink-0 text-muted-foreground">with subtasks</span>
+      ) : null}
+      <span className="-my-px -mr-px flex">
+        <IconButton
+          variant={scope.withSubtasks ? "secondary" : "ghost"}
+          size="icon"
+          icon={<ListTreeIcon />}
+          label="With subtasks"
+          aria-pressed={scope.withSubtasks}
+          onClick={() => onWithSubtasks(!scope.withSubtasks)}
+          className="text-muted-foreground hover:text-foreground"
+        />
+        <IconButton
+          variant="ghost"
+          size="icon"
+          icon={<XIcon />}
+          label="Show sessions for every task"
+          onClick={onClear}
+          className="text-muted-foreground hover:text-foreground"
+        />
+      </span>
     </div>
   )
 }

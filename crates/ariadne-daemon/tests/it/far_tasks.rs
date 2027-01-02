@@ -1,5 +1,5 @@
-//! Far tasks (hosts): the orchestrator creates a task on a named host, and the
-//! goal's daemon sends it to that host and mirrors its state.
+//! Far tasks (hosts): the orchestrator creates a task on a named host, and its
+//! daemon sends it to that host and mirrors its state.
 //!
 //! Two harness daemons: the far one on a loopback TCP port behind a
 //! [`Front`], and the local one with the `direct` hosts `far` (the far
@@ -16,17 +16,17 @@ use serde_json::{Value, json};
 use tokio::sync::broadcast::Receiver;
 use tokio::sync::watch;
 
-use ariadne_api::goals::GoalDto;
 use ariadne_api::hosts::{HostDto, HostStatus};
 use ariadne_api::models::ModelDto;
 use ariadne_api::repositories::RepositoryDto;
 use ariadne_api::stream::DomainEvent;
 use ariadne_api::tasks::TaskDto;
-use ariadne_core::{Actor, GoalStatus, TaskStatus};
+use ariadne_core::{Actor, TaskStatus};
 use ariadne_daemon::bus::BusEvent;
 use ariadne_daemon::timeouts::Timeouts;
 
 use crate::common::acp::{registry_home, script, stub_acp_agent};
+use crate::common::release::Release;
 use crate::common::{
     Harness, QUIET, RUNS_OUT, TIMEOUT, as_session, eventually, eventually_some, harness,
     patch_json, post, post_json, sh, test_pin,
@@ -37,7 +37,6 @@ use crate::common::{
 /// records each request it passes, and each it answers, by its [`kind`].
 #[derive(Clone)]
 pub(crate) struct Front {
-    old_goal_answers: Arc<AtomicBool>,
     pub(crate) health_off: Arc<AtomicBool>,
     pub(crate) protocol_override: Arc<Mutex<Option<Value>>>,
     pub(crate) stream_cut: Arc<watch::Sender<bool>>,
@@ -76,6 +75,10 @@ pub(crate) struct Front {
     pub(crate) conflict: Arc<Mutex<Vec<&'static str>>>,
     /// While set, an event stream ends where the host would send `link`.
     pub(crate) cut_at_link: Arc<AtomicBool>,
+    /// While set, a draft of a create reaches the far daemon without the
+    /// worker that it names, as a worker that does not check the name takes
+    /// it.
+    pub(crate) unnamed_worker: Arc<AtomicBool>,
 }
 
 /// The kind of request whose next answer is lost, and the kind to hold
@@ -85,21 +88,12 @@ type Loss = (&'static str, Option<&'static str>);
 /// The kind of a request to the far daemon, as [`Front`] records it.
 fn kind(method: &axum::http::Method, path: &str) -> &'static str {
     match (method.as_str(), path) {
-        ("POST", "/v1/goals") => "create goal",
         ("PUT", path) if path.starts_with("/v1/remote-tasks/") => "create remote task",
         ("POST", path) if path.ends_with("/dependency-failure") => "dependency failure",
         ("POST", path) if path.ends_with("/retry-dependency") => "dependency retry",
-        ("POST", path) if path.ends_with("/tasks") => "create task",
+        ("POST", "/v1/tasks") => "create task",
         ("GET", "/v1/events/stream") => "stream",
         ("POST", "/v1/remote-tasks/read") => "batch read",
-        ("GET", "/v1/goals") => "list goals",
-        ("GET", path) if path.starts_with("/v1/goals/") => "read goal",
-        ("POST", path)
-            if path.starts_with("/v1/goals/")
-                && (path.ends_with("/complete") || path.ends_with("/cancel")) =>
-        {
-            "end goal"
-        }
         ("POST", path) if path.ends_with("/authorize") => "authorize",
         ("POST", path) if path.ends_with("/revoke") => "revoke task",
         ("POST", path) if path.starts_with("/v1/tasks/") && path.ends_with("/retry") => {
@@ -128,10 +122,19 @@ fn kind(method: &axum::http::Method, path: &str) -> &'static str {
     }
 }
 
+/// The draft `request` without the worker that it names.
+async fn without_worker(request: axum::extract::Request) -> axum::extract::Request {
+    let (mut parts, body) = request.into_parts();
+    let body = axum::body::to_bytes(body, usize::MAX).await.unwrap();
+    let mut draft: Value = serde_json::from_slice(&body).unwrap();
+    draft.as_object_mut().unwrap().remove("worker_id");
+    parts.headers.remove(axum::http::header::CONTENT_LENGTH);
+    axum::extract::Request::from_parts(parts, draft.to_string().into())
+}
+
 impl Default for Front {
     fn default() -> Self {
         Self {
-            old_goal_answers: Arc::default(),
             health_off: Arc::default(),
             protocol_override: Arc::default(),
             stream_cut: Arc::new(watch::Sender::new(false)),
@@ -150,6 +153,7 @@ impl Default for Front {
             conflict: Arc::default(),
             absent: Arc::default(),
             cut_at_link: Arc::default(),
+            unnamed_worker: Arc::default(),
         }
     }
 }
@@ -304,6 +308,12 @@ impl Front {
                     if kind == "stream" && *front.stream_cut.borrow() {
                         return StatusCode::SERVICE_UNAVAILABLE.into_response();
                     }
+                    let request = match front.unnamed_worker.load(Ordering::SeqCst)
+                        && kind == "create remote task"
+                    {
+                        true => without_worker(request).await,
+                        false => request,
+                    };
                     let mut before = front.held_before.subscribe();
                     if before.borrow().contains(&kind)
                         && front.in_flight.lock().unwrap().contains(&kind)
@@ -381,26 +391,6 @@ impl Front {
                         // The far daemon made it; its answer never arrives.
                         return StatusCode::BAD_GATEWAY.into_response();
                     }
-                    if matches!(kind, "list goals" | "end goal")
-                        && front.old_goal_answers.load(Ordering::SeqCst)
-                        && answer.status().is_success()
-                    {
-                        let bytes = axum::body::to_bytes(answer.into_body(), usize::MAX)
-                            .await
-                            .unwrap();
-                        let mut value: Value = serde_json::from_slice(&bytes).unwrap();
-                        let older = |goal: &mut Value| {
-                            let fields = goal.as_object_mut().unwrap();
-                            let repository = fields.remove("repository").unwrap();
-                            fields.insert("repos".into(), json!([repository]));
-                        };
-                        if let Some(goals) = value.as_array_mut() {
-                            goals.iter_mut().for_each(older);
-                        } else {
-                            older(&mut value);
-                        }
-                        return axum::Json(value).into_response();
-                    }
                     if kind == "stream" {
                         use futures_util::StreamExt;
                         let cut = front.stream_cut.subscribe();
@@ -465,7 +455,7 @@ fn count_of(kinds: &Mutex<Vec<&'static str>>, kind: &str) -> usize {
     kinds.lock().unwrap().iter().filter(|k| **k == kind).count()
 }
 
-/// The goal's daemon, the far daemon, and what keeps them up.
+/// The daemon of the parent, the far daemon, and what keeps them up.
 pub(crate) struct Pair {
     pub(crate) local: Harness,
     pub(crate) far: Harness,
@@ -481,11 +471,33 @@ pub(crate) async fn pair() -> Pair {
     pair_on(false).await
 }
 
-/// [`pair`], with a scheduler on the goal's daemon where `scheduler`.
+/// [`pair`], with a scheduler on the daemon of the parent where `scheduler`.
 pub(crate) async fn pair_on(scheduler: bool) -> Pair {
     let pair = pair_setup(scheduler).await;
     ariadne_daemon::far::start(&pair.local.state, pair.local.timeouts);
     pair
+}
+
+/// [`pair`] where both daemons run their scheduler, and both list the stub
+/// model. Both hold a checkout of one remote: the repository here, and the
+/// bare repository of that remote.
+pub(crate) async fn pair_with_remote() -> (Pair, RepositoryDto, PathBuf) {
+    let p = pair_concurrent(true, harness().scheduler(), "", pair_timeouts()).await;
+    p.local.state.agent_registry.seed_default_stub().await;
+    let repo = forge_repository(&p.local, "mine", "acme/widgets").await;
+    let theirs = forge_repository(&p.far, "theirs", "acme/widgets").await;
+    let origin = p.local.forge_origin("acme/widgets");
+    for path in [&repo.path, &theirs.path] {
+        sh(
+            std::path::Path::new(path),
+            &format!(
+                "git config 'url.{}.insteadOf' https://github.com/acme/widgets.git",
+                origin.display()
+            ),
+        );
+    }
+    ariadne_daemon::far::start(&p.local.state, p.local.timeouts);
+    (p, repo, origin)
 }
 
 /// [`pair`] with a far daemon that does not list `link-stream-v1`: the host
@@ -502,7 +514,7 @@ pub(crate) async fn pair_setup(scheduler: bool) -> Pair {
     pair_timed(scheduler, None, pair_timeouts()).await
 }
 
-/// What the goal's daemon of a [`pair`] waits.
+/// What the local daemon of a [`pair`] waits.
 pub(crate) fn pair_timeouts() -> Timeouts {
     Timeouts {
         far_retry: RUNS_OUT / 10,
@@ -514,7 +526,7 @@ pub(crate) fn pair_timeouts() -> Timeouts {
 }
 
 /// [`pair_setup`] with the timeouts of the far daemon, where not the
-/// harness's own, and of the goal's daemon.
+/// harness's own, and of the local daemon.
 pub(crate) async fn pair_timed(scheduler: bool, far: Option<Timeouts>, local: Timeouts) -> Pair {
     let far_builder = match far {
         Some(timeouts) => harness().timeouts(timeouts),
@@ -524,7 +536,7 @@ pub(crate) async fn pair_timed(scheduler: bool, far: Option<Timeouts>, local: Ti
 }
 
 /// A [`pair`] whose far daemon samples its machine against the
-/// `[host_limits]` section `limits`. The goal's daemon holds the same
+/// `[host_limits]` section `limits`. The local daemon holds the same
 /// section, which its sync pushes to the far one, and samples nothing.
 pub(crate) async fn pair_limited(limits: &str) -> Pair {
     let far_builder = harness()
@@ -544,10 +556,30 @@ async fn pair_concurrent(
     config: &str,
     local: Timeouts,
 ) -> Pair {
+    pair_built(scheduler, far_builder, config, harness().timeouts(local)).await
+}
+
+/// Two daemons with their schedulers, each one on its upgrade of a database of
+/// the release before, where the local daemon names the other one `far`.
+pub(crate) async fn pair_upgraded(local: &Release, far: &Release) -> Pair {
+    let (local, far) = tokio::join!(local.upgrade(), far.upgrade());
+    let local = harness().timeouts(pair_timeouts()).database(local);
+    let far = harness().scheduler().database(far);
+    let pair = pair_built(true, far, "", local).await;
+    ariadne_daemon::far::start(&pair.local.state, pair.local.timeouts);
+    pair
+}
+
+async fn pair_built(
+    scheduler: bool,
+    far_builder: crate::common::HarnessBuilder,
+    config: &str,
+    local_builder: crate::common::HarnessBuilder,
+) -> Pair {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap().to_string();
 
-    // The local daemon knows the stub agent, so its goals can name a model.
+    // The local daemon knows the stub agent, so its parents can name a model.
     let stub_dir = tempfile::tempdir().unwrap();
     let stub = stub_acp_agent(stub_dir.path(), script());
     let home = registry_home(&stub);
@@ -562,13 +594,16 @@ async fn pair_concurrent(
     )
     .unwrap();
     // A send that the host did not answer is tried again soon.
-    let local_builder = harness().home(home).timeouts(local);
+    let local_builder = local_builder.home(home);
     let local_builder = if scheduler {
         local_builder.scheduler()
     } else {
         local_builder
     };
-    let (far, local) = tokio::join!(far_builder, local_builder);
+    let (far, mut local) = tokio::join!(far_builder, local_builder);
+    // The agents of the local daemon run this stub, and not the one that the
+    // harness made.
+    local.agent = stub;
 
     let front = Front::default();
     front.serve_on(&far, listener);
@@ -632,30 +667,24 @@ pub(crate) async fn forge_repository(h: &Harness, dir: &str, owner_name: &str) -
     h.json(
         post_json(
             "/v1/repositories",
-            json!({"path": path.display().to_string()}),
+            json!({"default_workflow": "develop-review-land", "path": path.display().to_string()}),
         ),
         StatusCode::CREATED,
     )
     .await
 }
 
-pub(crate) async fn goal_on(h: &Harness, repo: &RepositoryDto) -> GoalDto {
-    h.json(
-        post_json(
-            "/v1/goals",
-            json!({
-                "title": "Ship the widgets",
-                "description": "Across the machines.",
-                "repository_id": repo.id,
-                "model": test_pin().model,
-            }),
-        ),
-        StatusCode::CREATED,
-    )
+pub(crate) async fn parent_in(h: &Harness, repo: &RepositoryDto) -> TaskDto {
+    h.create_parent(json!({
+        "title": "Ship the widgets",
+        "description": "Across the machines.",
+        "repo_id": repo.id,
+        "agents": [{"step": "plan", "model": test_pin().model}],
+    }))
     .await
 }
 
-/// Wait until the goal's daemon has recorded what the host made of `task`:
+/// Wait until the local daemon has recorded what the host made of `task`:
 /// the far task's branch is the branch here.
 pub(crate) async fn until_sent(h: &Harness, task: &TaskDto, far: &TaskDto) {
     eventually(TIMEOUT, "the far task recorded here", || async {
@@ -664,180 +693,139 @@ pub(crate) async fn until_sent(h: &Harness, task: &TaskDto, far: &TaskDto) {
     .await;
 }
 
-/// A task body staffed with `model` on every column of `goal`.
-pub(crate) fn task_body(goal: &GoalDto, title: &str, model: &str, extra: Value) -> Value {
-    let agents: Vec<Value> = goal
-        .steps
-        .iter()
-        .filter(|step| step.session.is_none())
-        .map(|step| json!({"step": step.id, "model": model}))
-        .collect();
-    let mut body = json!({"title": title, "agents": agents});
+/// The create of a subtask of `parent`, each agent on `model`.
+pub(crate) fn task_body(parent: &TaskDto, title: &str, model: &str, extra: Value) -> Value {
+    let agents = crate::common::staffed(model);
+    let mut body = json!({"title": title, "parent_id": parent.id, "agents": agents});
     for (key, value) in extra.as_object().unwrap() {
         body[key] = value.clone();
     }
     body
 }
 
-/// Seed an existing mirror. New HTTP creation uses source references instead.
-pub(crate) async fn create_task(h: &Harness, goal: &GoalDto, body: Value) -> TaskDto {
-    if let Some(host) = body["host"].as_str().filter(|h| *h != "local") {
-        let agents: Vec<ariadne_api::tasks::AgentAssignment> =
-            serde_json::from_value(body["agents"].clone()).unwrap();
-        let task = h
-            .store
-            .create_far_task(
-                ariadne_store::NewTask {
-                    goal_id: goal.id.clone(),
-                    repo_id: body["repo_id"]
-                        .as_str()
-                        .unwrap_or(&goal.repository.id)
-                        .into(),
-                    title: body["title"].as_str().unwrap().into(),
-                    description: body["description"].as_str().unwrap_or_default().into(),
-                    agents: agents
-                        .into_iter()
-                        .map(|a| ariadne_store::NewTaskAgent {
-                            step: a.step.unwrap_or_default(),
-                            skills: a.skills,
-                            pin: ariadne_store::AgentPin {
-                                model: a.model,
-                                effort: a.effort,
-                            },
-                            brief: a.brief,
-                        })
-                        .collect(),
-                    depends_on: body["depends_on"]
-                        .as_array()
-                        .into_iter()
-                        .flatten()
-                        .map(|v| v.as_str().unwrap().into())
-                        .collect(),
-                },
-                host,
-            )
-            .await
-            .unwrap();
-        return h.get(&format!("/v1/tasks/{}", task.id)).await;
-    }
-    h.takes_tasks(&goal.id).await;
-    h.json(
-        post_json(&format!("/v1/goals/{}/tasks", goal.id), body),
-        StatusCode::CREATED,
-    )
-    .await
-}
-
-async fn refusal(h: &Harness, goal: &GoalDto, body: Value, status: StatusCode) -> String {
-    h.takes_tasks(&goal.id).await;
-    h.error(
-        post_json(&format!("/v1/goals/{}/tasks", goal.id), body),
-        status,
-    )
-    .await
-    .error
-    .message
-}
-
-/// The title of the task that [`held`] makes.
-const HOLD: &str = "Hold the others";
-
-async fn hold_of(h: &Harness, goal: &GoalDto) -> Option<ariadne_store::Task> {
-    let tasks = h.store.list_tasks(ariadne_store::TaskFilter {
-        goal_id: Some(goal.id.clone()),
-        status: None,
-    });
-    let mut tasks = tasks.await.unwrap().into_iter();
-    tasks.find(|task| task.title == HOLD)
-}
-
-/// What a new task of `goal` depends on so that nothing starts it before
-/// [`activate`]. A goal takes a task over HTTP only once it is active, so a
-/// goal in planning starts here, with one task that all the others wait on.
-/// Nothing in a goal that a test activated already.
-pub(crate) async fn held(h: &Harness, goal: &GoalDto) -> Vec<String> {
-    let stored = h.store.get_goal(&goal.id).await.unwrap();
-    if stored.status() == GoalStatus::Planning {
-        let hold = ariadne_store::NewTask {
-            goal_id: goal.id.clone(),
-            repo_id: goal.repository.id.clone(),
-            title: HOLD.into(),
-            description: String::new(),
-            agents: vec![],
-            depends_on: vec![],
+/// Create the subtask of `body`. One on a far host is a legacy far task that
+/// its host never got, as an earlier release left it: a create of this release
+/// makes a source reference instead.
+pub(crate) async fn create_task(h: &Harness, parent: &TaskDto, body: Value) -> TaskDto {
+    let Some(host) = body["host"].as_str().filter(|host| *host != "local") else {
+        return h
+            .json(post_json("/v1/tasks", body), StatusCode::CREATED)
+            .await;
+    };
+    let ids = body["depends_on"].as_array().into_iter().flatten();
+    let agents: Vec<ariadne_api::tasks::AgentAssignment> =
+        serde_json::from_value(body["agents"].clone()).unwrap();
+    let agents = agents.into_iter().map(|agent| {
+        let pin = ariadne_store::AgentPin {
+            model: agent.model,
+            effort: agent.effort,
         };
-        h.store.create_task(hold).await.unwrap();
-        h.takes_tasks(&goal.id).await;
-    }
-    let hold = hold_of(h, goal).await;
-    let waits = hold.filter(|hold| hold.status() == TaskStatus::Pending);
-    waits.into_iter().map(|hold| hold.id).collect()
-}
-
-/// `extra` with what [`held`] says, unless it names its own dependencies.
-pub(crate) async fn held_body(h: &Harness, goal: &GoalDto, mut extra: Value) -> Value {
-    if extra["depends_on"].as_array().is_none_or(Vec::is_empty) {
-        extra["depends_on"] = json!(held(h, goal).await);
-    } else {
-        h.takes_tasks(&goal.id).await;
-    }
-    extra
-}
-
-/// The tasks of `goal` start: it is active, and the task of [`held`] is over.
-pub(crate) async fn activate(h: &Harness, goal: &GoalDto) {
-    h.store
-        .set_goal_status(&goal.id, GoalStatus::Active)
+        ariadne_store::NewTaskAgent::new(agent.step.unwrap(), agent.skills, pin)
+    });
+    let task = h
+        .store
+        .create_subtask(ariadne_store::NewSubtask {
+            parent_id: parent.id.clone(),
+            parent_step: None,
+            unplaced: false,
+            title: body["title"].as_str().unwrap().into(),
+            description: body["description"].as_str().unwrap_or_default().into(),
+            agents: agents.collect(),
+            depends_on: ids.map(|id| id.as_str().unwrap().into()).collect(),
+        })
         .await
         .unwrap();
-    let Some(hold) = hold_of(h, goal).await else {
-        return;
-    };
-    if hold.status() == TaskStatus::Pending {
-        h.advance(&hold, TaskStatus::InProgress).await;
-        h.store
-            .transition_task(
-                &hold.id,
-                TaskStatus::Finished,
-                Actor::Agent,
-                None,
-                Some("abcdef123"),
-            )
-            .await
-            .unwrap();
-    }
+    h.task_runs_on_host(&task, host).await;
+    self::task(h, &task.id).await
 }
 
-/// The linked goals on the far daemon that `goal` feeds.
-pub(crate) async fn linked_goals(far: &Harness, goal: &GoalDto) -> Vec<GoalDto> {
-    let goals: Vec<GoalDto> = far.get("/v1/goals").await;
-    goals
-        .into_iter()
-        .filter(|g| {
-            g.linked
-                .as_ref()
-                .is_some_and(|link| link.origin_goal_id == goal.id)
+/// A legacy far task of `parent` titled `title` that its host made before, and
+/// whose answer this daemon never got: the task here names no task of the host.
+/// The task here, and the one on the host, each `pending`.
+pub(crate) async fn made_before(p: &Pair, parent: &TaskDto, title: &str) -> (TaskDto, TaskDto) {
+    let body = task_body(parent, title, &p.model, json!({"host": "local"}));
+    let here: TaskDto = create_task(&p.local, parent, body).await;
+    let repo = p.far.store.list_repositories().await.unwrap().remove(0);
+    let agents = here.agents.iter().map(|agent| {
+        let pin = ariadne_store::AgentPin {
+            model: agent.model.clone(),
+            effort: None,
+        };
+        ariadne_store::NewTaskAgent::new(&agent.step, Vec::<String>::new(), pin)
+    });
+    let there = p
+        .far
+        .store
+        .create_standalone_task(ariadne_store::NewStandaloneTask {
+            repo_id: repo.id,
+            title: title.into(),
+            description: String::new(),
+            workflow: Some("develop-review-land".into()),
+            agents: agents.collect(),
+            base_branch: None,
+            issue_url: None,
         })
-        .collect()
+        .await
+        .unwrap();
+    // Newer than the frame of the create, which can still be on its way.
+    sqlx::query(
+        "UPDATE tasks SET status = 'pending', origin_task_id = ?,
+                updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', updated_at, '+0.001 seconds')
+          WHERE id = ?",
+    )
+    .bind(&here.id)
+    .bind(&there.id)
+    .execute(&p.far.db)
+    .await
+    .unwrap();
+    sqlx::query("UPDATE tasks SET host = 'far' WHERE id = ?")
+        .bind(&here.id)
+        .execute(&p.local.db)
+        .await
+        .unwrap();
+    (
+        task(&p.local, &here.id).await,
+        task(&p.far, &there.id).await,
+    )
 }
 
-/// The far daemon's tasks in the linked goal of `goal`.
-pub(crate) async fn far_tasks(far: &Harness, goal: &GoalDto) -> Vec<TaskDto> {
-    let mut tasks = Vec::new();
-    for linked in linked_goals(far, goal).await {
-        let more = far.tasks(&format!("/v1/tasks?goal={}", linked.id)).await;
-        tasks.extend(more);
-    }
-    tasks
+/// [`made_before`], with the task of the host recorded here.
+pub(crate) async fn mirrored(p: &Pair, parent: &TaskDto, title: &str) -> (TaskDto, TaskDto) {
+    let (here, there) = made_before(p, parent, title).await;
+    let state = ariadne_store::FarTaskState {
+        status: there.status,
+        step: None,
+        branch: there.branch.clone(),
+        pr_url: None,
+        merge_commit: None,
+        reason: None,
+    };
+    p.local
+        .store
+        .record_far_task(&here.id, &there.id, &state, &there.updated_at)
+        .await
+        .unwrap();
+    (task(&p.local, &here.id).await, there)
 }
 
-/// The far task titled `title`, once the far daemon has it.
-pub(crate) async fn far_task(far: &Harness, goal: &GoalDto, title: &str) -> TaskDto {
+async fn refusal(h: &Harness, body: Value, status: StatusCode) -> String {
+    h.error(post_json("/v1/tasks", body), status)
+        .await
+        .error
+        .message
+}
+
+/// The subtasks of `parent` start: its orchestrator planned them all.
+pub(crate) async fn activate(h: &Harness, parent: &TaskDto) {
+    let parent = h.store.get_task(&parent.id).await.unwrap();
+    h.activate(&parent).await;
+}
+
+/// The task titled `title` on the far daemon, once it has it.
+pub(crate) async fn far_task(far: &Harness, title: &str) -> TaskDto {
     eventually_some(TIMEOUT, "the far task on the host", async || {
-        far_tasks(far, goal)
-            .await
-            .into_iter()
-            .find(|task| task.title == title)
+        let tasks = far.tasks("/v1/tasks").await;
+        tasks.into_iter().find(|task| task.title == title)
     })
     .await
 }
@@ -851,16 +839,9 @@ async fn cancelling_a_sent_far_task_cancels_it_on_its_host() {
     let p = pair().await;
     let repo = forge_repository(&p.local, "mine", "acme/widgets").await;
     forge_repository(&p.far, "theirs", "acme/widgets").await;
-    let goal = goal_on(&p.local, &repo).await;
-    let local = create_task(
-        &p.local,
-        &goal,
-        task_body(&goal, "Cancel", &p.model, json!({"host": "far"})),
-    )
-    .await;
-    activate(&p.local, &goal).await;
-    let far = far_task(&p.far, &goal, "Cancel").await;
-    until_sent(&p.local, &local, &far).await;
+    let parent = parent_in(&p.local, &repo).await;
+    let (local, far) = mirrored(&p, &parent, "Cancel").await;
+    activate(&p.local, &parent).await;
     let cancelled: TaskDto = p
         .local
         .json(
@@ -880,16 +861,9 @@ async fn editing_a_sent_far_task_edits_it_on_its_host() {
     let p = pair().await;
     let repo = forge_repository(&p.local, "mine", "acme/widgets").await;
     forge_repository(&p.far, "theirs", "acme/widgets").await;
-    let goal = goal_on(&p.local, &repo).await;
-    let local = create_task(
-        &p.local,
-        &goal,
-        task_body(&goal, "Edit", &p.model, json!({"host": "far"})),
-    )
-    .await;
-    activate(&p.local, &goal).await;
-    let far = far_task(&p.far, &goal, "Edit").await;
-    until_sent(&p.local, &local, &far).await;
+    let parent = parent_in(&p.local, &repo).await;
+    let (local, far) = mirrored(&p, &parent, "Edit").await;
+    activate(&p.local, &parent).await;
     let edited: TaskDto = p
         .local
         .json(
@@ -909,16 +883,9 @@ async fn retrying_a_sent_far_task_retries_it_on_its_host() {
     let p = pair().await;
     let repo = forge_repository(&p.local, "mine", "acme/widgets").await;
     forge_repository(&p.far, "theirs", "acme/widgets").await;
-    let goal = goal_on(&p.local, &repo).await;
-    let local = create_task(
-        &p.local,
-        &goal,
-        task_body(&goal, "Retry", &p.model, json!({"host": "far"})),
-    )
-    .await;
-    activate(&p.local, &goal).await;
-    let far = far_task(&p.far, &goal, "Retry").await;
-    until_sent(&p.local, &local, &far).await;
+    let parent = parent_in(&p.local, &repo).await;
+    let (local, far) = mirrored(&p, &parent, "Retry").await;
+    activate(&p.local, &parent).await;
     start_on_far(&p.far, &far.id).await;
     p.far
         .store
@@ -947,149 +914,13 @@ async fn retrying_a_sent_far_task_retries_it_on_its_host() {
 }
 
 #[tokio::test]
-async fn a_linked_goal_of_an_older_host_still_ends() {
-    let p = pair().await;
-    let repo = forge_repository(&p.local, "mine", "acme/widgets").await;
-    forge_repository(&p.far, "theirs", "acme/widgets").await;
-    let goal = goal_on(&p.local, &repo).await;
-    let local = create_task(
-        &p.local,
-        &goal,
-        task_body(&goal, "Close", &p.model, json!({"host": "far"})),
-    )
-    .await;
-    activate(&p.local, &goal).await;
-    let far = far_task(&p.far, &goal, "Close").await;
-    until_sent(&p.local, &local, &far).await;
-    p.front.old_goal_answers.store(true, Ordering::SeqCst);
-    let _: GoalDto = p
-        .local
-        .json(
-            post(&format!("/v1/goals/{}/cancel", goal.id)),
-            StatusCode::OK,
-        )
-        .await;
-    eventually(TIMEOUT, "the linked goal is cancelled", || async {
-        linked_goals(&p.far, &goal).await[0].status == GoalStatus::Cancelled
-    })
-    .await;
-}
-
-#[tokio::test]
-async fn completing_a_goal_completes_its_linked_goal() {
-    let p = pair().await;
-    let repo = forge_repository(&p.local, "mine", "acme/widgets").await;
-    forge_repository(&p.far, "theirs", "acme/widgets").await;
-    let goal = goal_on(&p.local, &repo).await;
-    let local = create_task(
-        &p.local,
-        &goal,
-        task_body(&goal, "Complete", &p.model, json!({"host": "far"})),
-    )
-    .await;
-    activate(&p.local, &goal).await;
-    let far = far_task(&p.far, &goal, "Complete").await;
-    until_sent(&p.local, &local, &far).await;
-    start_on_far(&p.far, &far.id).await;
-    merge_on_far(&p.far, &far.id, "c0ffee").await;
-    eventually(TIMEOUT, "the task is finished", || async {
-        task(&p.local, &local.id).await.status == TaskStatus::Finished
-    })
-    .await;
-    let _: GoalDto = p
-        .local
-        .json(
-            post_json(&format!("/v1/goals/{}/complete", goal.id), json!({})),
-            StatusCode::OK,
-        )
-        .await;
-    eventually(TIMEOUT, "the linked goal is completed", || async {
-        linked_goals(&p.far, &goal).await[0].status == GoalStatus::Completed
-    })
-    .await;
-}
-
-#[tokio::test]
-async fn a_cancelled_goal_closes_its_linked_goal_when_the_host_returns() {
-    let p = pair().await;
-    let repo = forge_repository(&p.local, "mine", "acme/widgets").await;
-    forge_repository(&p.far, "theirs", "acme/widgets").await;
-    let goal = goal_on(&p.local, &repo).await;
-    let local = create_task(
-        &p.local,
-        &goal,
-        task_body(&goal, "Away", &p.model, json!({"host": "far"})),
-    )
-    .await;
-    activate(&p.local, &goal).await;
-    let far = far_task(&p.far, &goal, "Away").await;
-    until_sent(&p.local, &local, &far).await;
-    go_away(&p).await;
-    let _: GoalDto = p
-        .local
-        .json(
-            post(&format!("/v1/goals/{}/cancel", goal.id)),
-            StatusCode::OK,
-        )
-        .await;
-    assert_eq!(
-        linked_goals(&p.far, &goal).await[0].status,
-        GoalStatus::Active
-    );
-    back(&p).await;
-    eventually(TIMEOUT, "the linked goal is cancelled", || async {
-        linked_goals(&p.far, &goal).await[0].status == GoalStatus::Cancelled
-    })
-    .await;
-}
-
-#[tokio::test]
-async fn a_goal_closes_a_link_whose_create_answer_was_lost() {
-    let p = pair().await;
-    let repo = forge_repository(&p.local, "mine", "acme/widgets").await;
-    forge_repository(&p.far, "theirs", "acme/widgets").await;
-    let goal = goal_on(&p.local, &repo).await;
-    create_task(
-        &p.local,
-        &goal,
-        task_body(&goal, "Lost", &p.model, json!({"host": "far"})),
-    )
-    .await;
-    p.front.lose_next_then_hold("create goal", "find task");
-    activate(&p.local, &goal).await;
-    eventually(TIMEOUT, "the next send waits", || async {
-        p.front.waiting() > 0
-    })
-    .await;
-    let _: GoalDto = p
-        .local
-        .json(
-            post(&format!("/v1/goals/{}/cancel", goal.id)),
-            StatusCode::OK,
-        )
-        .await;
-    p.front.release();
-    eventually(TIMEOUT, "the linked goal is cancelled", || async {
-        linked_goals(&p.far, &goal).await[0].status == GoalStatus::Cancelled
-    })
-    .await;
-}
-
-#[tokio::test]
 async fn a_write_to_a_sent_far_task_refuses_a_down_host() {
     let p = pair().await;
     let repo = forge_repository(&p.local, "mine", "acme/widgets").await;
     forge_repository(&p.far, "theirs", "acme/widgets").await;
-    let goal = goal_on(&p.local, &repo).await;
-    let local = create_task(
-        &p.local,
-        &goal,
-        task_body(&goal, "Away", &p.model, json!({"host": "far"})),
-    )
-    .await;
-    activate(&p.local, &goal).await;
-    let far = far_task(&p.far, &goal, "Away").await;
-    until_sent(&p.local, &local, &far).await;
+    let parent = parent_in(&p.local, &repo).await;
+    let (local, far) = mirrored(&p, &parent, "Away").await;
+    activate(&p.local, &parent).await;
     go_away(&p).await;
     let error = p
         .local
@@ -1108,25 +939,30 @@ async fn a_dependency_held_far_task_can_be_cancelled_while_its_host_is_down() {
     let p = pair().await;
     let repo = forge_repository(&p.local, "mine", "acme/widgets").await;
     forge_repository(&p.far, "theirs", "acme/widgets").await;
-    let goal = goal_on(&p.local, &repo).await;
+    let parent = parent_in(&p.local, &repo).await;
     let dependency = create_task(
         &p.local,
-        &goal,
-        task_body(&goal, "First", &test_pin().model, json!({"host": "local"})),
+        &parent,
+        task_body(
+            &parent,
+            "First",
+            &test_pin().model,
+            json!({"host": "local"}),
+        ),
     )
     .await;
     let held = create_task(
         &p.local,
-        &goal,
+        &parent,
         task_body(
-            &goal,
+            &parent,
             "Held",
             &p.model,
             json!({"host": "far", "depends_on": [dependency.id]}),
         ),
     )
     .await;
-    activate(&p.local, &goal).await;
+    activate(&p.local, &parent).await;
     go_away(&p).await;
     let cancelled: TaskDto = p
         .local
@@ -1136,7 +972,7 @@ async fn a_dependency_held_far_task_can_be_cancelled_while_its_host_is_down() {
         )
         .await;
     assert_eq!(cancelled.status, TaskStatus::Cancelled);
-    assert!(far_tasks(&p.far, &goal).await.is_empty());
+    assert!(p.far.tasks("/v1/tasks").await.is_empty());
 }
 
 #[tokio::test]
@@ -1144,11 +980,11 @@ async fn an_unsent_unheld_far_task_refuses_a_write_while_its_host_is_down() {
     let p = pair().await;
     let repo = forge_repository(&p.local, "mine", "acme/widgets").await;
     forge_repository(&p.far, "theirs", "acme/widgets").await;
-    let goal = goal_on(&p.local, &repo).await;
+    let parent = parent_in(&p.local, &repo).await;
     let task = create_task(
         &p.local,
-        &goal,
-        task_body(&goal, "Unsent", &p.model, json!({"host": "far"})),
+        &parent,
+        task_body(&parent, "Unsent", &p.model, json!({"host": "far"})),
     )
     .await;
     go_away(&p).await;
@@ -1168,16 +1004,9 @@ async fn a_far_agent_session_can_be_switched_on_its_host() {
     let p = pair().await;
     let repo = forge_repository(&p.local, "mine", "acme/widgets").await;
     let theirs = forge_repository(&p.far, "theirs", "acme/widgets").await;
-    let goal = goal_on(&p.local, &repo).await;
-    let local = create_task(
-        &p.local,
-        &goal,
-        task_body(&goal, "Switch", &p.model, json!({"host": "far"})),
-    )
-    .await;
-    activate(&p.local, &goal).await;
-    let far = far_task(&p.far, &goal, "Switch").await;
-    until_sent(&p.local, &local, &far).await;
+    let parent = parent_in(&p.local, &repo).await;
+    let (local, far) = mirrored(&p, &parent, "Switch").await;
+    activate(&p.local, &parent).await;
     sh(
         std::path::Path::new(&theirs.path),
         &format!("git remote set-url origin {}", theirs.path),
@@ -1235,11 +1064,22 @@ async fn not_sent(events: &mut Receiver<BusEvent>, title: &str) {
 }
 
 /// Walk a far daemon's task to its first column, as its scheduler would.
+/// A draft gets the authorization of its source first.
 pub(crate) async fn start_on_far(far: &Harness, id: &str) -> TaskDto {
-    far.store
-        .transition_task(id, TaskStatus::Ready, Actor::Daemon, None, None)
-        .await
-        .unwrap();
+    if let Some(copy) = task(far, id).await.execution_context
+        && copy.authorized_revision.is_none()
+    {
+        far.store
+            .authorize_remote_task(id, copy.revision, None)
+            .await
+            .unwrap();
+    }
+    if task(far, id).await.status == TaskStatus::Pending {
+        far.store
+            .transition_task(id, TaskStatus::Ready, Actor::Daemon, None, None)
+            .await
+            .unwrap();
+    }
     far.store.start_first_step(id).await.unwrap();
     task(far, id).await
 }
@@ -1255,22 +1095,17 @@ pub(crate) async fn merge_on_far(far: &Harness, id: &str, commit: &str) -> TaskD
 }
 
 #[tokio::test]
-async fn a_task_with_no_other_host_runs_on_the_goals_own_daemon() {
+async fn a_task_with_no_other_host_runs_on_the_daemon_of_its_parent() {
     let h = harness().await;
     let repo = h.repository(&h.git_repo("repo")).await;
-    let goal: GoalDto = h
-        .json(
-            post_json(
-                "/v1/goals",
-                json!({"title": "Here", "repository_id": repo.id, "model": test_pin().model}),
-            ),
-            StatusCode::CREATED,
-        )
+    let parent: TaskDto = h
+        .create_parent(json!({"title": "Here", "repo_id": repo.id,
+                              "agents": [{"step": "plan", "model": test_pin().model}]}))
         .await;
     let models: Vec<ModelDto> = h.get("/v1/models").await;
     let model = models[0].id.clone();
     for extra in [json!({}), json!({"host": "local"})] {
-        let created = create_task(&h, &goal, task_body(&goal, "Here", &model, extra)).await;
+        let created = create_task(&h, &parent, task_body(&parent, "Here", &model, extra)).await;
         assert_eq!(created.host, "local");
         assert!(!created.host_unreachable);
         assert_eq!(created.status, TaskStatus::Pending);
@@ -1282,12 +1117,11 @@ async fn a_far_task_is_refused_on_a_host_that_is_unknown_or_not_ready() {
     let p = pair().await;
     let repo = forge_repository(&p.local, "mine", "acme/widgets").await;
     forge_repository(&p.far, "theirs", "acme/widgets").await;
-    let goal = goal_on(&p.local, &repo).await;
+    let parent = parent_in(&p.local, &repo).await;
 
     let unknown = refusal(
         &p.local,
-        &goal,
-        task_body(&goal, "Nowhere", &p.model, json!({"host": "nowhere"})),
+        task_body(&parent, "Nowhere", &p.model, json!({"host": "nowhere"})),
         StatusCode::BAD_REQUEST,
     )
     .await;
@@ -1297,8 +1131,7 @@ async fn a_far_task_is_refused_on_a_host_that_is_unknown_or_not_ready() {
     assert_ne!(status, HostStatus::Ready);
     let unready = refusal(
         &p.local,
-        &goal,
-        task_body(&goal, "Dead", &p.model, json!({"host": "dead"})),
+        task_body(&parent, "Dead", &p.model, json!({"host": "dead"})),
         StatusCode::CONFLICT,
     )
     .await;
@@ -1311,12 +1144,11 @@ async fn a_far_task_is_refused_on_a_host_that_lacks_its_repository() {
     let p = pair().await;
     forge_repository(&p.far, "theirs", "acme/widgets").await;
     let lacking = forge_repository(&p.local, "lacking", "acme/gadgets").await;
-    let goal = goal_on(&p.local, &lacking).await;
+    let parent = parent_in(&p.local, &lacking).await;
 
     let message = refusal(
         &p.local,
-        &goal,
-        task_body(&goal, "Gadgets", &p.model, json!({"host": "far"})),
+        task_body(&parent, "Gadgets", &p.model, json!({"host": "far"})),
         StatusCode::CONFLICT,
     )
     .await;
@@ -1334,13 +1166,12 @@ async fn a_far_task_is_refused_a_model_its_host_does_not_list() {
     let p = pair().await;
     let repo = forge_repository(&p.local, "mine", "acme/widgets").await;
     forge_repository(&p.far, "theirs", "acme/widgets").await;
-    let goal = goal_on(&p.local, &repo).await;
+    let parent = parent_in(&p.local, &repo).await;
 
     let message = refusal(
         &p.local,
-        &goal,
         task_body(
-            &goal,
+            &parent,
             "Unlisted",
             "stub:not-offered",
             json!({"host": "far"}),
@@ -1355,55 +1186,22 @@ async fn a_far_task_is_refused_a_model_its_host_does_not_list() {
 }
 
 #[tokio::test]
-async fn one_linked_goal_on_a_host_takes_every_far_task_of_a_goal() {
-    let p = pair().await;
-    let repo = forge_repository(&p.local, "mine", "acme/widgets").await;
-    let theirs = forge_repository(&p.far, "theirs", "acme/widgets").await;
-    let goal = goal_on(&p.local, &repo).await;
-    for title in ["First far", "Second far"] {
-        let created = create_task(
-            &p.local,
-            &goal,
-            task_body(&goal, title, &p.model, json!({"host": "far"})),
-        )
-        .await;
-        assert_eq!(created.host, "far");
-        assert_eq!(created.status, TaskStatus::Pending);
-    }
-    // Nothing goes to the host while the goal plans.
-    assert!(linked_goals(&p.far, &goal).await.is_empty());
-    activate(&p.local, &goal).await;
-
-    let first = far_task(&p.far, &goal, "First far").await;
-    let second = far_task(&p.far, &goal, "Second far").await;
-    let linked = linked_goals(&p.far, &goal).await;
-    assert_eq!(linked.len(), 1, "{linked:?}");
-    assert_eq!(linked[0].title, goal.title);
-    assert_eq!(linked[0].status, GoalStatus::Active);
-    for far in [&first, &second] {
-        assert_eq!(far.goal_id.as_ref(), Some(&linked[0].id));
-        assert_eq!(far.repo_id, theirs.id);
-        assert_eq!(far.agents[0].model, p.model);
-    }
-}
-
-#[tokio::test]
 async fn a_far_task_waits_until_its_dependencies_merge_on_any_host() {
     let p = pair().await;
     let repo = forge_repository(&p.local, "mine", "acme/widgets").await;
     forge_repository(&p.far, "theirs", "acme/widgets").await;
-    let goal = goal_on(&p.local, &repo).await;
+    let parent = parent_in(&p.local, &repo).await;
     let far_first = create_task(
         &p.local,
-        &goal,
-        task_body(&goal, "Far first", &p.model, json!({"host": "far"})),
+        &parent,
+        task_body(&parent, "Far first", &p.model, json!({"host": "far"})),
     )
     .await;
     let here = create_task(
         &p.local,
-        &goal,
+        &parent,
         task_body(
-            &goal,
+            &parent,
             "Here first",
             &test_pin().model,
             json!({"host": "local"}),
@@ -1412,9 +1210,9 @@ async fn a_far_task_waits_until_its_dependencies_merge_on_any_host() {
     .await;
     let after = create_task(
         &p.local,
-        &goal,
+        &parent,
         task_body(
-            &goal,
+            &parent,
             "Far after",
             &p.model,
             json!({"host": "far", "depends_on": [far_first.id, here.id]}),
@@ -1422,10 +1220,10 @@ async fn a_far_task_waits_until_its_dependencies_merge_on_any_host() {
     )
     .await;
     let mut far_events = p.far.bus.subscribe();
-    activate(&p.local, &goal).await;
+    activate(&p.local, &parent).await;
 
     // The far dependency goes to the host; the task after it waits.
-    let sent = far_task(&p.far, &goal, "Far first").await;
+    let sent = far_task(&p.far, "Far first").await;
     not_sent(&mut far_events, "Far after").await;
     assert_eq!(task(&p.local, &after.id).await.status, TaskStatus::Pending);
 
@@ -1452,7 +1250,7 @@ async fn a_far_task_waits_until_its_dependencies_merge_on_any_host() {
         .end_step_by_daemon(&here.id, &step, "merged", "beef")
         .await
         .unwrap();
-    let sent_after = far_task(&p.far, &goal, "Far after").await;
+    let sent_after = far_task(&p.far, "Far after").await;
     assert!(sent_after.depends_on.is_empty());
 }
 
@@ -1461,20 +1259,13 @@ async fn a_far_task_mirrors_the_state_its_host_reports() {
     let p = pair().await;
     let repo = forge_repository(&p.local, "mine", "acme/widgets").await;
     forge_repository(&p.far, "theirs", "acme/widgets").await;
-    let goal = goal_on(&p.local, &repo).await;
-    let mirrored = create_task(
-        &p.local,
-        &goal,
-        task_body(&goal, "Mirror me", &p.model, json!({"host": "far"})),
-    )
-    .await;
-    activate(&p.local, &goal).await;
-    let sent = far_task(&p.far, &goal, "Mirror me").await;
-    assert_ne!(sent.branch, mirrored.branch);
+    let parent = parent_in(&p.local, &repo).await;
+    let (here, sent) = mirrored(&p, &parent, "Mirror me").await;
+    activate(&p.local, &parent).await;
 
     let started = start_on_far(&p.far, &sent.id).await;
     eventually(TIMEOUT, "the column of the far task", || async {
-        let here = task(&p.local, &mirrored.id).await;
+        let here = task(&p.local, &here.id).await;
         here.status == TaskStatus::InProgress
             && here.step == started.step
             && here.branch == started.branch
@@ -1489,7 +1280,7 @@ async fn a_far_task_mirrors_the_state_its_host_reports() {
         .unwrap();
     let merged = merge_on_far(&p.far, &sent.id, "c0ffee").await;
     let here = eventually_some(TIMEOUT, "the far task merged here", async || {
-        let here = task(&p.local, &mirrored.id).await;
+        let here = task(&p.local, &here.id).await;
         (here.status == TaskStatus::Finished).then_some(here)
     })
     .await;
@@ -1508,18 +1299,12 @@ async fn a_far_task_mirrors_the_wait_reason_its_host_reports() {
     let p = pair().await;
     let repo = forge_repository(&p.local, "mine", "acme/widgets").await;
     forge_repository(&p.far, "theirs", "acme/widgets").await;
-    let goal = goal_on(&p.local, &repo).await;
-    let mirrored = create_task(
-        &p.local,
-        &goal,
-        task_body(&goal, "Wait on me", &p.model, json!({"host": "far"})),
-    )
-    .await;
-    activate(&p.local, &goal).await;
-    let sent = far_task(&p.far, &goal, "Wait on me").await;
+    let parent = parent_in(&p.local, &repo).await;
+    let (here, sent) = mirrored(&p, &parent, "Wait on me").await;
+    activate(&p.local, &parent).await;
     start_on_far(&p.far, &sent.id).await;
     eventually(TIMEOUT, "the far task in progress here", || async {
-        task(&p.local, &mirrored.id).await.status == TaskStatus::InProgress
+        task(&p.local, &here.id).await.status == TaskStatus::InProgress
     })
     .await;
 
@@ -1530,7 +1315,7 @@ async fn a_far_task_mirrors_the_wait_reason_its_host_reports() {
     ] {
         p.far.store.set_task_wait(&sent.id, wait).await.unwrap();
         eventually(TIMEOUT, "the wait reason mirrored", || async {
-            let here = task(&p.local, &mirrored.id).await;
+            let here = task(&p.local, &here.id).await;
             here.status == TaskStatus::InProgress && here.reason.as_deref() == wait
         })
         .await;
@@ -1542,15 +1327,9 @@ async fn a_far_task_keeps_its_state_while_its_host_is_away() {
     let p = pair().await;
     let repo = forge_repository(&p.local, "mine", "acme/widgets").await;
     forge_repository(&p.far, "theirs", "acme/widgets").await;
-    let goal = goal_on(&p.local, &repo).await;
-    let away = create_task(
-        &p.local,
-        &goal,
-        task_body(&goal, "Away", &p.model, json!({"host": "far"})),
-    )
-    .await;
-    activate(&p.local, &goal).await;
-    let sent = far_task(&p.far, &goal, "Away").await;
+    let parent = parent_in(&p.local, &repo).await;
+    let (away, sent) = mirrored(&p, &parent, "Away").await;
+    activate(&p.local, &parent).await;
     eventually(TIMEOUT, "the far branch here", || async {
         task(&p.local, &away.id).await.branch == sent.branch
     })
@@ -1601,8 +1380,12 @@ async fn the_openapi_document_carries_the_host_of_a_task() {
     let task = &schemas["TaskDto"];
     assert_eq!(task["properties"]["host"]["type"], "string", "{task}");
     assert_eq!(task["properties"]["host_unreachable"]["type"], "boolean");
-    let create = &schemas["CreateTaskRequest"]["properties"]["host"];
-    assert!(create.is_object(), "{}", schemas["CreateTaskRequest"]);
+    let create = &schemas["CreateStandaloneTaskRequest"]["properties"]["host"];
+    assert!(
+        create.is_object(),
+        "{}",
+        schemas["CreateStandaloneTaskRequest"]
+    );
 }
 
 #[tokio::test]
@@ -1610,23 +1393,22 @@ async fn a_model_its_host_turned_off_is_the_users_choice_alone() {
     let p = pair().await;
     let repo = forge_repository(&p.local, "mine", "acme/widgets").await;
     forge_repository(&p.far, "theirs", "acme/widgets").await;
-    let goal = goal_on(&p.local, &repo).await;
+    let parent = parent_in(&p.local, &repo).await;
     p.far
         .store
         .set_model_enabled(&p.model, false)
         .await
         .unwrap();
 
-    let stored = p.local.store.get_goal(&goal.id).await.unwrap();
+    let stored = p.local.store.get_task(&parent.id).await.unwrap();
     let orchestrator = p.local.orchestrator_session(&stored).await;
-    p.local.takes_tasks(&goal.id).await;
     let staffed = p
         .local
         .error(
             as_session(
-                &format!("/v1/goals/{}/tasks", goal.id),
+                "/v1/tasks",
                 &orchestrator.id,
-                task_body(&goal, "Staffed", &p.model, json!({"host": "far"})),
+                task_body(&parent, "Staffed", &p.model, json!({"host": "far"})),
             ),
             StatusCode::BAD_REQUEST,
         )
@@ -1638,107 +1420,90 @@ async fn a_model_its_host_turned_off_is_the_users_choice_alone() {
 
     let chosen = create_task(
         &p.local,
-        &goal,
-        task_body(&goal, "Chosen", &p.model, json!({"host": "far"})),
+        &parent,
+        task_body(&parent, "Chosen", &p.model, json!({"host": "far"})),
     )
     .await;
     assert_eq!(chosen.host, "far");
 }
 
 #[tokio::test]
-async fn a_lost_answer_of_the_host_makes_no_second_goal_or_task() {
+async fn a_lost_answer_of_the_host_makes_no_second_task() {
     let p = pair().await;
     let repo = forge_repository(&p.local, "mine", "acme/widgets").await;
     forge_repository(&p.far, "theirs", "acme/widgets").await;
-    let goal = goal_on(&p.local, &repo).await;
+    let parent = parent_in(&p.local, &repo).await;
     let once = create_task(
         &p.local,
-        &goal,
-        task_body(&goal, "Once", &p.model, json!({"host": "far"})),
+        &parent,
+        task_body(&parent, "Once", &p.model, json!({"host": "far"})),
     )
     .await;
-    // The host makes the goal and the task, and each first answer is lost.
-    p.front.lose_next("create goal");
-    p.front.lose_next("create task");
-    activate(&p.local, &goal).await;
+    // The host makes the task, and its first answer is lost.
+    p.front.lose_next("create remote task");
+    activate(&p.local, &parent).await;
 
-    let sent = far_task(&p.far, &goal, "Once").await;
+    let sent = far_task(&p.far, "Once").await;
+    // A second send, or a frame of the stream, says what the host made.
     until_sent(&p.local, &once, &sent).await;
-    // Each send asks first what the host made: the third finds the task.
-    assert!(p.front.count("create goal") >= 2);
-    assert_eq!(p.front.count("create task"), 1);
-    assert!(p.front.count("find task") >= 3);
-    assert_eq!(linked_goals(&p.far, &goal).await.len(), 1);
-    assert_eq!(far_tasks(&p.far, &goal).await.len(), 1);
-}
-
-#[tokio::test]
-async fn a_far_task_in_another_repository_joins_the_same_linked_goal() {
-    let p = pair().await;
-    let (goal, _, second, far_gadgets) = send_old_task_in_another_repository(&p, None).await;
-    let linked = linked_goals(&p.far, &goal).await;
-    assert_eq!(linked.len(), 1, "{linked:?}");
-    assert_eq!(second.goal_id.as_ref(), Some(&linked[0].id));
-    assert_eq!(second.repo_id, far_gadgets.id);
+    assert!(
+        p.front.lose.lock().unwrap().is_empty(),
+        "an answer was lost"
+    );
+    assert_eq!(sent.id, once.id);
+    assert_eq!(p.far.tasks("/v1/tasks").await.len(), 1);
 }
 
 async fn send_old_task_in_another_repository(
     p: &Pair,
-    workflow: Option<&str>,
-) -> (GoalDto, TaskDto, TaskDto, RepositoryDto) {
+    workflow: &str,
+) -> (TaskDto, TaskDto, RepositoryDto) {
     let widgets = forge_repository(&p.local, "widgets", "acme/widgets").await;
     let gadgets = forge_repository(&p.local, "gadgets", "acme/gadgets").await;
     let far_widgets = legacy_worker_repository(&p.far, "widgets").await;
-    let goal: GoalDto = p
+    let parent: TaskDto = p
         .local
-        .json(
-            post_json(
-                "/v1/goals",
-                json!({
-                    "title": "Ship the widgets",
-                    "repository_id": widgets.id,
-                    "model": test_pin().model,
-                    "workflow": workflow,
-                }),
-            ),
-            StatusCode::CREATED,
-        )
+        .create_parent(json!({
+            "title": "Ship the widgets",
+            "repo_id": widgets.id,
+            "agents": [{"step": "plan", "model": test_pin().model}],
+            "workflow": workflow,
+        }))
         .await;
     let first = create_task(
         &p.local,
-        &goal,
+        &parent,
         task_body(
-            &goal,
+            &parent,
             "Widgets",
             &p.model,
-            json!({"host": "far", "repo_id": widgets.id}),
+            json!({"host": "far", "agents": [{"step": "build", "model": p.model}]}),
         ),
     )
     .await;
-    activate(&p.local, &goal).await;
-    let sent = far_task(&p.far, &goal, "Widgets").await;
+    activate(&p.local, &parent).await;
+    let sent = far_task(&p.far, "Widgets").await;
     until_sent(&p.local, &first, &sent).await;
-    let linked = linked_goals(&p.far, &goal).await;
-    assert_eq!(linked[0].repository.id, far_widgets.id);
+    assert_eq!(sent.repo_id, far_widgets.id);
 
     // Reproduce an unsent legacy task in another repository.
     go_away(p).await;
     let far_gadgets = legacy_worker_repository(&p.far, "gadgets").await;
     let old = create_task(
         &p.local,
-        &goal,
+        &parent,
         task_body(
-            &goal,
+            &parent,
             "Gadgets",
             &p.model,
-            json!({"host": "far", "repo_id": widgets.id}),
+            json!({"host": "far", "agents": [{"step": "build", "model": p.model}]}),
         ),
     )
     .await;
     p.local.legacy_task_repository(&old.id, &gadgets.id).await;
     back(p).await;
-    let second = far_task(&p.far, &goal, "Gadgets").await;
-    (goal, old, second, far_gadgets)
+    let second = far_task(&p.far, "Gadgets").await;
+    (old, second, far_gadgets)
 }
 
 async fn legacy_worker_repository(h: &Harness, name: &str) -> RepositoryDto {
@@ -1762,13 +1527,13 @@ async fn an_unsent_far_task_in_another_repository_runs_on_its_host() {
         h.store
             .create_workflow(ariadne_store::NewWorkflow {
                 name: "ship".into(),
-                document: "workflow ship\n  build[Build]\n".into(),
+                document: "name: ship\nsteps:\n  - id: build\n    title: Build\n".into(),
             })
             .await
             .unwrap();
     }
     ariadne_daemon::far::start(&p.local.state, p.local.timeouts);
-    let (_, old, sent, far_repo) = send_old_task_in_another_repository(&p, Some("ship")).await;
+    let (old, sent, far_repo) = send_old_task_in_another_repository(&p, "ship").await;
     let task_on_host = p.far.store.get_task(&sent.id).await.unwrap();
     let session = p.far.step_session(&task_on_host, "build").await;
     let tree = std::path::Path::new(session.worktree_path.as_deref().unwrap());
@@ -1796,51 +1561,34 @@ async fn an_unsent_far_task_in_another_repository_runs_on_its_host() {
 
 #[tokio::test]
 async fn a_far_task_cancelled_here_stays_cancelled_whatever_its_host_reports() {
-    // `hosts` toward a host without part A of `daemon-link`: the host gets no
-    // cancel of a task cancelled here alone, and goes on with it.
+    // `hosts` toward a host without part A of `daemon-link`.
     let p = pair_037().await;
     let repo = forge_repository(&p.local, "mine", "acme/widgets").await;
     forge_repository(&p.far, "theirs", "acme/widgets").await;
-    let cancelled_goal = goal_on(&p.local, &repo).await;
-    let going_goal = goal_on(&p.local, &repo).await;
-    let cancelled = create_task(
-        &p.local,
-        &cancelled_goal,
-        task_body(
-            &cancelled_goal,
-            "Cancelled here",
-            &p.model,
-            json!({"host": "far"}),
-        ),
-    )
-    .await;
-    let going = create_task(
-        &p.local,
-        &going_goal,
-        task_body(&going_goal, "Goes on", &p.model, json!({"host": "far"})),
-    )
-    .await;
-    activate(&p.local, &cancelled_goal).await;
-    activate(&p.local, &going_goal).await;
-    let far_cancelled = far_task(&p.far, &cancelled_goal, "Cancelled here").await;
-    let far_going = far_task(&p.far, &going_goal, "Goes on").await;
-    until_sent(&p.local, &cancelled, &far_cancelled).await;
-    until_sent(&p.local, &going, &far_going).await;
+    let cancelled_parent = parent_in(&p.local, &repo).await;
+    let going_parent = parent_in(&p.local, &repo).await;
+    let (cancelled, far_cancelled) = mirrored(&p, &cancelled_parent, "Cancelled here").await;
+    let (going, far_going) = mirrored(&p, &going_parent, "Goes on").await;
+    activate(&p.local, &cancelled_parent).await;
+    activate(&p.local, &going_parent).await;
 
-    // The task is cancelled here before the host reports its next state.
+    // The task is cancelled here before the host reports its next state, and
+    // the host takes no cancel of it.
+    let refused = std::iter::repeat_n("cancel task", 50);
+    p.front.refuse.lock().unwrap().extend(refused);
     p.local
         .store
         .transition_task(
             &cancelled.id,
             TaskStatus::Cancelled,
             Actor::User,
-            Some("goal cancelled"),
+            Some("parent cancelled"),
             None,
         )
         .await
         .unwrap();
-    // The host goes on with it. Its update comes before the other task's,
-    // on the one stream.
+    // The host goes on with it. Its update comes before the other task's, on
+    // the one stream.
     start_on_far(&p.far, &far_cancelled.id).await;
     start_on_far(&p.far, &far_going.id).await;
     eventually(TIMEOUT, "the other far task started here", || async {
@@ -1859,11 +1607,7 @@ async fn a_far_task_cancelled_here_stays_cancelled_whatever_its_host_reports() {
         task(&p.local, &going.id).await.host_unreachable
     })
     .await;
-    p.local
-        .store
-        .end_goal(&cancelled_goal.id, GoalStatus::Cancelled)
-        .await
-        .unwrap();
+    p.local.cancel(&cancelled_parent.id).await;
     merge_on_far(&p.far, &far_cancelled.id, "dead").await;
     let reads = p.front.answers("read task");
     back(&p).await;
@@ -1880,31 +1624,22 @@ async fn a_far_task_cancelled_here_stays_cancelled_whatever_its_host_reports() {
 }
 
 #[tokio::test]
-async fn a_far_task_of_a_completed_goal_is_unreachable_while_its_host_is_away() {
+async fn a_far_task_of_a_finished_parent_is_unreachable_while_its_host_is_away() {
     // `hosts` toward a host without part A of `daemon-link`.
     let p = pair_037().await;
     let repo = forge_repository(&p.local, "mine", "acme/widgets").await;
     forge_repository(&p.far, "theirs", "acme/widgets").await;
-    let goal = goal_on(&p.local, &repo).await;
-    let done = create_task(
-        &p.local,
-        &goal,
-        task_body(&goal, "Done", &p.model, json!({"host": "far"})),
-    )
-    .await;
-    activate(&p.local, &goal).await;
-    let sent = far_task(&p.far, &goal, "Done").await;
+    let parent = parent_in(&p.local, &repo).await;
+    let (done, sent) = mirrored(&p, &parent, "Done").await;
+    activate(&p.local, &parent).await;
     start_on_far(&p.far, &sent.id).await;
     merge_on_far(&p.far, &sent.id, "d0ne").await;
     eventually(TIMEOUT, "the far task merged here", || async {
         task(&p.local, &done.id).await.status == TaskStatus::Finished
     })
     .await;
-    p.local
-        .store
-        .end_goal(&goal.id, GoalStatus::Completed)
-        .await
-        .unwrap();
+    let ended = p.local.store.end_fan_out_step(&parent.id).await.unwrap();
+    assert_eq!(ended.unwrap().status(), TaskStatus::Finished);
 
     go_away(&p).await;
     eventually(TIMEOUT, "the far task marked unreachable", || async {
@@ -1928,16 +1663,9 @@ async fn a_host_back_at_the_same_endpoint_is_read_again_while_its_worker_is_busy
     let p = pair_037().await;
     let repo = forge_repository(&p.local, "mine", "acme/widgets").await;
     forge_repository(&p.far, "theirs", "acme/widgets").await;
-    let goal = goal_on(&p.local, &repo).await;
-    let busy = create_task(
-        &p.local,
-        &goal,
-        task_body(&goal, "Busy", &p.model, json!({"host": "far"})),
-    )
-    .await;
-    activate(&p.local, &goal).await;
-    let sent = far_task(&p.far, &goal, "Busy").await;
-    until_sent(&p.local, &busy, &sent).await;
+    let parent = parent_in(&p.local, &repo).await;
+    let (busy, _) = mirrored(&p, &parent, "Busy").await;
+    activate(&p.local, &parent).await;
 
     // The worker comes back to the host and waits on its read of the task.
     p.front.hold("read task");
@@ -1969,12 +1697,12 @@ async fn a_far_task_fails_when_a_dependency_ends_unmerged() {
     let p = pair_on(true).await;
     let repo = forge_repository(&p.local, "mine", "acme/widgets").await;
     forge_repository(&p.far, "theirs", "acme/widgets").await;
-    let goal = goal_on(&p.local, &repo).await;
+    let parent = parent_in(&p.local, &repo).await;
     let first = create_task(
         &p.local,
-        &goal,
+        &parent,
         task_body(
-            &goal,
+            &parent,
             "Fails first",
             &test_pin().model,
             json!({"host": "local"}),
@@ -1983,9 +1711,9 @@ async fn a_far_task_fails_when_a_dependency_ends_unmerged() {
     .await;
     let after = create_task(
         &p.local,
-        &goal,
+        &parent,
         task_body(
-            &goal,
+            &parent,
             "Never sent",
             &p.model,
             json!({"host": "far", "depends_on": [first.id]}),
@@ -2003,7 +1731,7 @@ async fn a_far_task_fails_when_a_dependency_ends_unmerged() {
         )
         .await
         .unwrap();
-    activate(&p.local, &goal).await;
+    activate(&p.local, &parent).await;
     p.local.notify(&after.id);
     p.local.flush_scheduler().await;
 
@@ -2012,43 +1740,7 @@ async fn a_far_task_fails_when_a_dependency_ends_unmerged() {
     let reason = failed.reason.unwrap_or_default();
     assert!(reason.contains("\"Fails first\""), "{reason}");
     assert!(reason.contains("failed"), "{reason}");
-    assert!(far_tasks(&p.far, &goal).await.is_empty());
-}
-
-#[tokio::test]
-async fn a_task_the_host_made_is_found_again_after_its_linked_goal_ended() {
-    let p = pair().await;
-    let repo = forge_repository(&p.local, "mine", "acme/widgets").await;
-    forge_repository(&p.far, "theirs", "acme/widgets").await;
-    let goal = goal_on(&p.local, &repo).await;
-    let once = create_task(
-        &p.local,
-        &goal,
-        task_body(&goal, "Made once", &p.model, json!({"host": "far"})),
-    )
-    .await;
-    // The host makes the task, its answer is lost, and the next send waits.
-    p.front.lose_next_then_hold("create task", "find task");
-    activate(&p.local, &goal).await;
-    eventually(TIMEOUT, "the next send waits", || async {
-        p.front.waiting() > 0
-    })
-    .await;
-
-    // The linked goal ends on the host before the task is sent again.
-    let made = far_task(&p.far, &goal, "Made once").await;
-    p.far
-        .store
-        .end_goal(made.goal_id.as_deref().unwrap(), GoalStatus::Completed)
-        .await
-        .unwrap();
-    p.front.release();
-
-    until_sent(&p.local, &once, &made).await;
-    let goals = linked_goals(&p.far, &goal).await;
-    assert_eq!(goals.len(), 1, "{goals:?}");
-    assert_eq!(goals[0].status, GoalStatus::Completed);
-    assert_eq!(far_tasks(&p.far, &goal).await.len(), 1);
+    assert!(p.far.tasks("/v1/tasks").await.is_empty());
 }
 
 #[tokio::test]
@@ -2057,16 +1749,9 @@ async fn a_read_that_answers_after_the_host_left_writes_nothing() {
     let p = pair_037().await;
     let repo = forge_repository(&p.local, "mine", "acme/widgets").await;
     forge_repository(&p.far, "theirs", "acme/widgets").await;
-    let goal = goal_on(&p.local, &repo).await;
-    let late = create_task(
-        &p.local,
-        &goal,
-        task_body(&goal, "Late", &p.model, json!({"host": "far"})),
-    )
-    .await;
-    activate(&p.local, &goal).await;
-    let sent = far_task(&p.far, &goal, "Late").await;
-    until_sent(&p.local, &late, &sent).await;
+    let parent = parent_in(&p.local, &repo).await;
+    let (late, sent) = mirrored(&p, &parent, "Late").await;
+    activate(&p.local, &parent).await;
 
     // The host comes back, and the read of the task waits.
     p.front.hold("read task");
@@ -2113,154 +1798,19 @@ async fn a_read_that_answers_after_the_host_left_writes_nothing() {
 }
 
 #[tokio::test]
-async fn a_linked_task_takes_no_host_beside_its_origin_task() {
-    let h = harness().await;
-    let repo = h.repository(&h.git_repo("repo")).await;
-    let linked: GoalDto = h
-        .json(
-            post_json(
-                "/v1/goals",
-                json!({
-                    "title": "Fed",
-                    "repository_id": repo.id,
-                    "model": test_pin().model,
-                    "linked": {"origin_goal_id": "01arz3ndektsv4rrffq69g5fav"},
-                }),
-            ),
-            StatusCode::CREATED,
-        )
-        .await;
-    let model = test_pin().model;
-    let message = refusal(
-        &h,
-        &linked,
-        task_body(
-            &linked,
-            "Both",
-            &model,
-            json!({"host": "far", "origin_task_id": "01arz3ndektsv4rrffq69g5fat"}),
-        ),
-        StatusCode::BAD_REQUEST,
-    )
-    .await;
-    assert!(
-        message.contains("origin_task_id and a host other than local"),
-        "{message}"
-    );
-}
-
-/// The body of a linked goal create for the origin goal `origin`.
-fn linked_body(repo: &ariadne_store::Repository, origin: &str) -> Value {
-    json!({
-        "title": "Fed",
-        "repository_id": repo.id,
-        "model": test_pin().model,
-        "linked": {"origin_goal_id": origin},
-    })
-}
-
-#[tokio::test]
-async fn linked_goal_creates_at_once_make_one_goal() {
-    let h = harness().await;
-    let repo = h.repository(&h.git_repo("repo")).await;
-    let body = linked_body(&repo, "01arz3ndektsv4rrffq69g5fav");
-    let answers = futures_util::future::join_all(
-        (0..8).map(|_| h.send(post_json("/v1/goals", body.clone()))),
-    )
-    .await;
-    let mut ids = Vec::new();
-    let mut made = 0;
-    for (status, body) in answers {
-        assert!(
-            status == StatusCode::CREATED || status == StatusCode::OK,
-            "{status}: {}",
-            String::from_utf8_lossy(&body)
-        );
-        made += usize::from(status == StatusCode::CREATED);
-        let goal: GoalDto = serde_json::from_slice(&body).unwrap();
-        ids.push(goal.id);
-    }
-    assert_eq!(made, 1);
-    ids.dedup();
-    assert_eq!(ids.len(), 1, "{ids:?}");
-}
-
-#[tokio::test]
-async fn a_linked_goal_that_ended_takes_no_more_tasks() {
-    let h = harness().await;
-    let repo = h.repository(&h.git_repo("repo")).await;
-    let body = linked_body(&repo, "01arz3ndektsv4rrffq69g5fav");
-    let goal: GoalDto = h
-        .json(post_json("/v1/goals", body.clone()), StatusCode::CREATED)
-        .await;
-    h.store
-        .end_goal(&goal.id, GoalStatus::Completed)
-        .await
-        .unwrap();
-    let message = h
-        .error(post_json("/v1/goals", body), StatusCode::CONFLICT)
-        .await
-        .error
-        .message;
-    assert!(message.contains(&goal.id), "{message}");
-    assert!(message.contains("takes no more tasks"), "{message}");
-}
-
-#[tokio::test]
-async fn a_lost_goal_answer_after_its_goal_ended_fails_the_far_task() {
-    let p = pair().await;
-    let repo = forge_repository(&p.local, "mine", "acme/widgets").await;
-    forge_repository(&p.far, "theirs", "acme/widgets").await;
-    let goal = goal_on(&p.local, &repo).await;
-    let lost = create_task(
-        &p.local,
-        &goal,
-        task_body(&goal, "Goal lost", &p.model, json!({"host": "far"})),
-    )
-    .await;
-    // The host makes the linked goal, its answer is lost, and the next send
-    // waits.
-    p.front.lose_next_then_hold("create goal", "find task");
-    activate(&p.local, &goal).await;
-    eventually(TIMEOUT, "the next send waits", || async {
-        p.front.waiting() > 0
-    })
-    .await;
-    let made = linked_goals(&p.far, &goal).await;
-    assert_eq!(made.len(), 1);
-    p.far
-        .store
-        .end_goal(&made[0].id, GoalStatus::Cancelled)
-        .await
-        .unwrap();
-    p.front.release();
-
-    let failed = eventually_some(TIMEOUT, "the far task failed", async || {
-        let here = task(&p.local, &lost.id).await;
-        (here.status == TaskStatus::Failed).then_some(here)
-    })
-    .await;
-    let reason = failed.reason.unwrap_or_default();
-    assert!(reason.contains("host far refused the task"), "{reason}");
-    assert!(reason.contains("takes no more tasks"), "{reason}");
-    assert_eq!(linked_goals(&p.far, &goal).await.len(), 1);
-    assert!(far_tasks(&p.far, &goal).await.is_empty());
-}
-
-#[tokio::test]
 async fn a_send_under_way_when_the_host_leaves_writes_nothing() {
     let p = pair().await;
     let repo = forge_repository(&p.local, "mine", "acme/widgets").await;
     forge_repository(&p.far, "theirs", "acme/widgets").await;
-    let goal = goal_on(&p.local, &repo).await;
+    let parent = parent_in(&p.local, &repo).await;
     let held = create_task(
         &p.local,
-        &goal,
-        task_body(&goal, "Held send", &p.model, json!({"host": "far"})),
+        &parent,
+        task_body(&parent, "Held send", &p.model, json!({"host": "far"})),
     )
     .await;
     p.front.hold("find task");
-    activate(&p.local, &goal).await;
+    activate(&p.local, &parent).await;
     eventually(TIMEOUT, "the send waits", || async {
         p.front.waiting() > 0
     })
@@ -2284,22 +1834,19 @@ async fn a_send_under_way_when_the_host_leaves_writes_nothing() {
     let quiet = tokio::time::Instant::now() + QUIET;
     while let Ok(Ok(event)) = tokio::time::timeout_at(quiet, far_events.recv()).await {
         assert!(
-            !matches!(
-                event.event,
-                DomainEvent::GoalCreated(_) | DomainEvent::TaskCreated(_)
-            ),
+            !matches!(event.event, DomainEvent::TaskCreated(_)),
             "the send went on after the host left: {:?}",
             event.event
         );
     }
-    assert_eq!(p.front.count("create goal"), 0);
+    assert_eq!(p.front.count("create remote task"), 0);
     let kept = task(&p.local, &held.id).await;
     assert_eq!(kept.status, TaskStatus::Pending);
     assert_eq!(kept.branch, held.branch);
 
     // The next `ready` sends it.
     back(&p).await;
-    let sent = far_task(&p.far, &goal, "Held send").await;
+    let sent = far_task(&p.far, "Held send").await;
     until_sent(&p.local, &held, &sent).await;
 }
 
@@ -2308,8 +1855,8 @@ async fn a_stream_that_opens_when_the_host_leaves_does_not_hold_the_flag() {
     let p = pair().await;
     let repo = forge_repository(&p.local, "mine", "acme/widgets").await;
     forge_repository(&p.far, "theirs", "acme/widgets").await;
-    let goal = goal_on(&p.local, &repo).await;
-    activate(&p.local, &goal).await;
+    let parent = parent_in(&p.local, &repo).await;
+    activate(&p.local, &parent).await;
 
     // The host comes back, and its event stream waits to open.
     go_away(&p).await;
@@ -2322,8 +1869,8 @@ async fn a_stream_that_opens_when_the_host_leaves_does_not_hold_the_flag() {
     // A task the host takes meanwhile is reachable.
     let taken = create_task(
         &p.local,
-        &goal,
-        task_body(&goal, "Taken", &p.model, json!({"host": "far"})),
+        &parent,
+        task_body(&parent, "Taken", &p.model, json!({"host": "far"})),
     )
     .await;
     assert!(!taken.host_unreachable);
@@ -2337,145 +1884,18 @@ async fn a_stream_that_opens_when_the_host_leaves_does_not_hold_the_flag() {
 
     p.front.release();
     back(&p).await;
-    let sent = far_task(&p.far, &goal, "Taken").await;
+    let sent = far_task(&p.far, "Taken").await;
     until_sent(&p.local, &taken, &sent).await;
-}
-
-#[tokio::test]
-async fn a_linked_goal_that_ended_takes_no_new_task_and_keeps_its_own() {
-    let h = harness().await;
-    let repo = h.repository(&h.git_repo("repo")).await;
-    let goal: GoalDto = h
-        .json(
-            post_json(
-                "/v1/goals",
-                linked_body(&repo, "01arz3ndektsv4rrffq69g5fav"),
-            ),
-            StatusCode::CREATED,
-        )
-        .await;
-    let model = test_pin().model;
-    let body = |origin: &str| task_body(&goal, "Held", &model, json!({"origin_task_id": origin}));
-    let first = create_task(&h, &goal, body("01arz3ndektsv4rrffq69g5fa1")).await;
-    h.store
-        .end_goal(&goal.id, GoalStatus::Completed)
-        .await
-        .unwrap();
-
-    // The task the goal holds answers a repeated create; a new one is refused.
-    let again: TaskDto = h
-        .json(
-            post_json(
-                &format!("/v1/goals/{}/tasks", goal.id),
-                body("01arz3ndektsv4rrffq69g5fa1"),
-            ),
-            StatusCode::OK,
-        )
-        .await;
-    assert_eq!(again.id, first.id);
-    let message = refusal(
-        &h,
-        &goal,
-        body("01arz3ndektsv4rrffq69g5fa2"),
-        StatusCode::CONFLICT,
-    )
-    .await;
-    assert!(message.contains("takes no more tasks"), "{message}");
-}
-
-#[tokio::test]
-async fn a_linked_goal_that_ends_between_the_two_creates_fails_the_far_task() {
-    let p = pair().await;
-    let repo = forge_repository(&p.local, "mine", "acme/widgets").await;
-    forge_repository(&p.far, "theirs", "acme/widgets").await;
-    let goal = goal_on(&p.local, &repo).await;
-    let between = create_task(
-        &p.local,
-        &goal,
-        task_body(&goal, "Between", &p.model, json!({"host": "far"})),
-    )
-    .await;
-    // The goal create goes through, and the task create waits.
-    p.front.hold_before("create task");
-    activate(&p.local, &goal).await;
-    eventually(TIMEOUT, "the task create waits", || async {
-        p.front.waiting() > 0
-    })
-    .await;
-    let made = linked_goals(&p.far, &goal).await;
-    assert_eq!(made.len(), 1);
-    p.far
-        .store
-        .end_goal(&made[0].id, GoalStatus::Completed)
-        .await
-        .unwrap();
-    p.front.release();
-
-    let failed = eventually_some(TIMEOUT, "the far task failed", async || {
-        let here = task(&p.local, &between.id).await;
-        (here.status == TaskStatus::Failed).then_some(here)
-    })
-    .await;
-    let reason = failed.reason.unwrap_or_default();
-    assert!(reason.contains("host far refused the task"), "{reason}");
-    assert!(reason.contains("takes no more tasks"), "{reason}");
-    assert!(far_tasks(&p.far, &goal).await.is_empty());
-    assert_eq!(p.front.count("create task"), 1);
-}
-
-#[tokio::test]
-async fn a_linked_goal_with_an_admitted_task_cannot_complete() {
-    let h = harness().await;
-    let repo = h.repository(&h.git_repo("repo")).await;
-    let goal: GoalDto = h
-        .json(
-            post_json(
-                "/v1/goals",
-                linked_body(&repo, "01arz3ndektsv4rrffq69g5fav"),
-            ),
-            StatusCode::CREATED,
-        )
-        .await;
-    let model = test_pin().model;
-    create_task(
-        &h,
-        &goal,
-        task_body(
-            &goal,
-            "Admitted",
-            &model,
-            json!({"origin_task_id": "01arz3ndektsv4rrffq69g5fa1"}),
-        ),
-    )
-    .await;
-
-    let message = h
-        .error(
-            post_json(&format!("/v1/goals/{}/complete", goal.id), json!({})),
-            StatusCode::CONFLICT,
-        )
-        .await
-        .error
-        .message;
-    assert!(message.contains("Admitted (pending)"), "{message}");
-    let kept: GoalDto = h.get(&format!("/v1/goals/{}", goal.id)).await;
-    assert_eq!(kept.status, GoalStatus::Active);
 }
 
 pub(crate) mod posts;
 mod source_references;
 
-pub(crate) async fn named_goal(h: &Harness, repo: &RepositoryDto) -> GoalDto {
-    h.json(
-        post_json(
-            "/v1/goals",
-            json!({
-                "title": "Named base", "repository_id": repo.id,
-                "model": test_pin().model, "base_branch": "next",
-            }),
-        ),
-        StatusCode::CREATED,
-    )
+pub(crate) async fn named_parent(h: &Harness, repo: &RepositoryDto) -> TaskDto {
+    h.create_parent(json!({
+        "title": "Named base", "repo_id": repo.id, "base_branch": "next",
+        "agents": [{"step": "plan", "model": test_pin().model}],
+    }))
     .await
 }
 
@@ -2489,20 +1909,19 @@ pub(crate) async fn without_named_base_support(p: &Pair) {
 }
 
 #[tokio::test]
-async fn a_linked_goal_carries_the_named_base() {
+async fn a_legacy_far_task_carries_the_named_base() {
     let p = pair().await;
     let repo = forge_repository(&p.local, "mine", "acme/widgets").await;
     forge_repository(&p.far, "theirs", "acme/widgets").await;
-    let goal = named_goal(&p.local, &repo).await;
+    let parent = named_parent(&p.local, &repo).await;
     create_task(
         &p.local,
-        &goal,
-        task_body(&goal, "Legacy", &p.model, json!({"host":"far"})),
+        &parent,
+        task_body(&parent, "Legacy", &p.model, json!({"host":"far"})),
     )
     .await;
-    activate(&p.local, &goal).await;
-    let far = far_task(&p.far, &goal, "Legacy").await;
-    assert_eq!(linked_goals(&p.far, &goal).await[0].base_branch, "next");
+    activate(&p.local, &parent).await;
+    let far = far_task(&p.far, "Legacy").await;
     assert_eq!(far.base_branch, "next");
 }
 
@@ -2513,14 +1932,14 @@ async fn a_legacy_far_task_with_a_named_base_needs_support() {
     ariadne_daemon::far::start(&p.local.state, p.local.timeouts);
     let repo = forge_repository(&p.local, "mine", "acme/widgets").await;
     forge_repository(&p.far, "theirs", "acme/widgets").await;
-    let goal = named_goal(&p.local, &repo).await;
+    let parent = named_parent(&p.local, &repo).await;
     let legacy = create_task(
         &p.local,
-        &goal,
-        task_body(&goal, "Legacy", &p.model, json!({"host":"far"})),
+        &parent,
+        task_body(&parent, "Legacy", &p.model, json!({"host":"far"})),
     )
     .await;
-    activate(&p.local, &goal).await;
+    activate(&p.local, &parent).await;
     let failed = eventually_some(TIMEOUT, "legacy task refused", || async {
         let read = task(&p.local, &legacy.id).await;
         (read.status == TaskStatus::Failed).then_some(read)
@@ -2531,6 +1950,6 @@ async fn a_legacy_far_task_with_a_named_base_needs_support() {
         reason.contains("upgrade Ariadne on host far: named-base-v1 is required"),
         "{reason}"
     );
-    assert!(linked_goals(&p.far, &goal).await.is_empty());
-    assert!(!p.front.seen.lock().unwrap().contains(&"create goal"));
+    assert!(p.far.tasks("/v1/tasks").await.is_empty());
+    assert!(!p.front.seen.lock().unwrap().contains(&"create remote task"));
 }

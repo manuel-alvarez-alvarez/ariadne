@@ -39,7 +39,7 @@ fn schema() -> Value {
 }
 
 /// The first turn asks the question; the turn after it says nothing.
-fn asking(turn: Value) -> Value {
+pub(crate) fn asking(turn: Value) -> Value {
     let mut scripted = common::acp::script();
     let mut first = json!({
         "elicitation": {"message": "Codex needs your input to continue.",
@@ -67,7 +67,7 @@ async fn asked(h: &Harness, cast: &Cast) -> (AgentSession, QuestionDto) {
     (session, question)
 }
 
-async fn open_question(h: &Harness, session: &AgentSession) -> QuestionDto {
+pub(crate) async fn open_question(h: &Harness, session: &AgentSession) -> QuestionDto {
     let uri = format!("/v1/sessions/{}/questions", session.id);
     eventually(TIMEOUT, "the question to be open", || async {
         !h.get::<Vec<QuestionDto>>(&uri).await.is_empty()
@@ -78,7 +78,7 @@ async fn open_question(h: &Harness, session: &AgentSession) -> QuestionDto {
     questions.remove(0)
 }
 
-fn answer_uri(session: &AgentSession, question: &QuestionDto) -> String {
+pub(crate) fn answer_uri(session: &AgentSession, question: &QuestionDto) -> String {
     format!(
         "/v1/sessions/{}/questions/{}/answer",
         session.id, question.id
@@ -86,7 +86,7 @@ fn answer_uri(session: &AgentSession, question: &QuestionDto) -> String {
 }
 
 /// The result the agent read for its `elicitation/create`.
-fn reply_of(h: &Harness) -> Option<Value> {
+pub(crate) fn reply_of(h: &Harness) -> Option<Value> {
     h.agent
         .messages()
         .into_iter()
@@ -275,7 +275,7 @@ async fn a_post_to_an_agent_held_by_its_question_says_it_waits_on_the_question()
     h.agent.reprogram(asking(json!({})));
     let cast = cast(&h).await;
     let (session, question) = asked(&h, &cast).await;
-    let orchestrator = h.orchestrator_session(&cast.goal).await;
+    let orchestrator = h.orchestrator_session(&cast.parent).await;
 
     let (status, receipt) = h
         .send(common::as_session(

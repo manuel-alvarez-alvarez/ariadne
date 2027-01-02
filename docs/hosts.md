@@ -1,7 +1,7 @@
 # Sending tasks to other hosts
 
-A host is another machine that runs its own Ariadne daemon. A goal can send
-some of its tasks to a host. That host runs the agents of the task with its own
+A host is another machine that runs its own Ariadne daemon. A task or a subtask
+can run on a host. That host runs the agents of the task with its own
 repositories, its own agents and its own models.
 
 Add and set up a host first. See [Using the CLI](cli.md) for `ariadne host`.
@@ -41,15 +41,16 @@ When a host cannot be reached, the desktop marks its cached task progress as
 potentially stale. A worker task panel shows the saved source title and workflow.
 For a standalone task created without a title, a title set by its agent
 appears on both the source and the worker.
-A source goal link uses the configured host whose daemon identity matches the
-saved source. If none matches, the panel shows the source identity as unavailable.
+A link from a worker task to its parent uses the configured host whose daemon
+identity matches the saved source. If none matches, the panel shows the source
+identity as unavailable.
 The desktop resolves the execution worker by daemon identity as well. It labels
 a worker that has no matching configured host as unconfigured. Cancellation and
 retry feedback follows the status returned by the daemon.
 
 ## How the orchestrator chooses
 
-While it plans, the orchestrator does these steps:
+Before it creates the subtasks, the orchestrator of a task does these steps:
 
 1. It calls `list_hosts`. Each host has a `name`, a `status`, a `sync.state`
    and the `sync.missing_repositories` of the host. Each host also has its
@@ -62,11 +63,10 @@ While it plans, the orchestrator does these steps:
 
 ## How the daemon places a task
 
-The daemon picks the host of a task that names no host. This applies to a task
-of a goal and to a task with no goal. It happens when the task can start: the
-goal runs and the dependencies of the task are done. So the choice uses the
-load of that moment, not of the plan. A host that you or the orchestrator name
-stays fixed.
+The daemon picks the host of a task or a subtask that names no host. It happens
+when the task can start. A subtask can start when its parent passed the step and
+its dependencies are done. So the choice uses the load of that moment. A host
+that you or the orchestrator name stays fixed.
 
 A host is eligible only when all of these are true:
 
@@ -83,7 +83,7 @@ The daemon ranks the eligible hosts in this order:
 
 1. Fewer active tasks per core is better. An active task is a task of this
    daemon that runs on the host or is free to start there. A task that waits
-   for its dependencies is not active.
+   for its dependencies, for its subtasks or for your approval is not active.
 2. A host with pressure `ok` comes before a host with pressure `warn`.
 3. A lower CPU use is better.
 4. The host name decides a tie.
@@ -110,6 +110,74 @@ host. A move to a host, `local` too, names the host of such a task.
 One task is not placed: the task that runs a far task of another daemon, which
 names an `origin_task_id`. It stays on the daemon that gets it.
 
+## Subtasks on other hosts
+
+A task with a [step that has subtasks](workflows.md#a-step-with-subtasks) runs
+on this daemon when it names no host. Its subtasks go to the free hosts, one by
+one, as each other task does. The daemon picks the host of a subtask when the
+subtask can start: its parent passed the step, and its dependencies are done.
+
+The agent of the step can name a host for one subtask. The daemon then checks
+that host at once: its state, its checkout, and the skills, the models and the
+efforts of the agents. A refusal makes no subtask. The subtask waits on that
+host until it can start.
+
+### The branch of the parent
+
+A subtask starts from the branch of its parent. The daemon pushes that branch to
+the remote before the subtask starts on another host. It does this also when the
+forge integration is off, so the repository needs a remote that the host reads.
+
+When the push fails:
+
+- A subtask that names a host waits. Its reason gives the failure, and the
+  daemon tries the push again.
+- A subtask that names no host runs on this daemon.
+
+When the subtask lands, its host pushes one squash to the branch of the parent
+on the remote. The daemon fetches the branch and merges it in the worktree of
+the parent. Only then is the subtask `finished`, and only then do the subtasks
+that depend on it start.
+
+A file in the worktree of the parent can block that merge. The subtask then
+stays `in_progress` with that reason. The agent of the step gets one message
+that names the file, and the daemon tries the merge again. Commit or move the
+file to free it.
+
+### A whole tree on one host
+
+To put a task and all its subtasks on one host, name the host when you create
+the task:
+
+```sh
+ariadne --host <host> task create --repo <repo> --workflow <workflow> \
+    --title "Add the search" --agent plan=claude-acp:<model-id>
+```
+
+That host makes, starts and lands each subtask itself, and sends none to another
+host. This machine shows each subtask, and you can cancel, retry or open it from
+here. A subtask that you create for such a task here goes to that host too.
+
+A task that has a subtask does not move to another host. A subtask moves as each
+other task does.
+
+### Work between two releases
+
+A host needs an Ariadne with the capability `task-tree-v1` to take a new task,
+with or without a subtask. Update this machine and each host to the same
+release.
+
+- A host of the release before gets no new task and no moved task. The refusal
+  names `task-tree-v1` and asks for the update. A task that names no host goes to
+  another host or to `local`. Update the host with
+  `ariadne host update <host> --request <file>`. The request file says what to
+  update. See [Update an SSH worker](cli.md#update-an-ssh-worker).
+- The work that such a host has goes on to its end, and this machine reads its
+  reports.
+- A host of this release refuses a new task from a machine of the release
+  before. The refusal says to update that machine. The work that the host has
+  from it goes on.
+
 ## Moving a task to another host
 
 A task can move to another host after it is created. Move a task when its host
@@ -133,7 +201,7 @@ one. A refused move changes nothing.
 
 A move works from this daemon to a host, from a host to this daemon, and from
 one host to another. The task keeps its id, title, description, branch, agents,
-dependencies and goal. The agent conversation does not move. A task that moves
+dependencies and parent. The agent conversation does not move. A task that moves
 off this daemon loses its local sessions and posts.
 
 On the new host, the task waits for its dependencies again and then starts on
@@ -173,7 +241,7 @@ the host must answer. If you removed the host, only the record here goes.
 
 ## A named base on another host
 
-A goal or a task with no goal can [name its base branch](how-it-works.md#name-a-base-branch).
+A task can [name its base branch](how-it-works.md#name-a-base-branch).
 This machine sends that name to the host with the task. The host starts the task
 branch at the named base of its remote, also when its own repository is on
 another base.
@@ -182,24 +250,8 @@ The host makes and pushes no base branch. The remote must hold the base before
 the task starts there. If the forge integration was off at the create, push the
 branch yourself. Else the start fails on the host and names the branch.
 
-An older Ariadne on a host cannot take a task with a named base. Upgrade it:
-
-```sh
-ariadne host update <host> --request <file>
-```
-
-The request file says what to update. See
-[Update an SSH worker](cli.md#update-an-ssh-worker).
-
-Until then:
-
-- The daemon places such a task on another host or on `local`. Its reason for
-  the old host names `named-base-v1`.
-- A create or a move that names the old host answers `409` and asks for the
-  upgrade.
-- The check of a plan document reports the old host as a problem.
-
-Work with no named base still goes to an older host.
+An older Ariadne on a host cannot take a task with a named base, or any other
+new task. See [Work between two releases](#work-between-two-releases).
 
 ## The agents of a host
 
@@ -284,14 +336,14 @@ daemon that sends tasks to it (the source). The copy lists:
 
 - the hosts of the source, with their status, colour, load level and sync
   state;
-- each goal of the source that is `planning` or `active`;
-- each task of those goals, and each task with no goal that has not ended,
-  with the host that runs it.
+- each task of the source that has no parent and has not ended, with the host
+  that runs it;
+- each subtask of such a task, with its parent and its host.
 
 The copy has no raw load figure, no description, no path, no repository and no
-session content. It keeps at most 100 goals and 500 tasks, the ones that
-changed last, and cuts a title at 120 characters. A goal that ended leaves the
-copy with its tasks.
+session content. It keeps at most 500 tasks, the ones that changed last, and
+cuts a title at 120 characters. A task with no parent that ended leaves the copy
+with its subtasks.
 
 The source sends the copy when the host becomes `ready`, and after each change
 of what it lists. It sends one copy each second at most. A failed send is
@@ -309,7 +361,7 @@ The rules are in [`daemon-link`](../openspec/specs/daemon-link/spec.md).
 
 ## What you do
 
-- Check that each host is `ready` in `ariadne host ls` before you start a goal.
+- Check that each host is `ready` in `ariadne host ls` before you create a task.
 - In the desktop app, open the hosts drop down to read the sync state and the
   sync problems of each host. The drop down is the one place for sync problems.
 - Wait until `sync.state` is `in_sync`, or the host can lack a skill or a setting.

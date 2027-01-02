@@ -12,8 +12,8 @@ import { page, userEvent } from "vitest/browser"
 import { type AttentionItemDto, createQueryClient, type HostDto } from "@/api"
 import { AppShell } from "@/components/app-shell"
 import { TooltipProvider } from "@/components/ui/tooltip"
+import { TasksPage } from "@/features/board/tasks-page"
 import { ForgePage } from "@/features/forge/forge-page"
-import { GoalsListPage } from "@/features/goals/goals-list-page"
 import { PermissionsPage } from "@/features/permissions/permissions-page"
 import { PullRequestsPage } from "@/features/pull-requests/pull-requests-page"
 import { SessionsPage } from "@/features/sessions/sessions-page"
@@ -23,10 +23,10 @@ import { DashboardsPage } from "@/routes/dashboards"
 import { useSettingsStore } from "@/stores/settings"
 import { frames } from "@/test/browser-frames"
 import { daemonFetch } from "@/test/browser-setup"
-import { aGoal, aSessionPage, aSkill, aTask, aTaskPage, aWorkflow } from "@/test/fixtures"
+import { aSessionPage, aSkill, aTask, aTaskPage, aWorkflow } from "@/test/fixtures"
 
 const HOST = "build-machine-in-the-office"
-const goal = aGoal({ id: "g1", title: "Header goal" })
+const task = aTask({ id: "t1", title: "Header task" })
 const host: HostDto = {
   name: HOST,
   kind: "direct",
@@ -38,13 +38,14 @@ const host: HostDto = {
 }
 const blockers: AttentionItemDto[] = Array.from({ length: 12 }, (_, index) => ({
   id: `b${index}`,
+  occurrence: "",
   producer: "recovery",
   reason: "access",
   summary: "The agent has no access",
   required_action: "Sign in again",
   since: "2026-12-30T10:00:00Z",
-  affected: [{ kind: "goal", id: goal.id, label: goal.title }],
-  target: { kind: "goal", goal_id: goal.id },
+  affected: [{ kind: "task", id: task.id, label: task.title }],
+  target: { kind: "task", task_id: task.id },
 }))
 
 beforeEach(() => {
@@ -55,9 +56,8 @@ beforeEach(() => {
     const workflow = aWorkflow()
     const answers: Record<string, unknown> = {
       "/v1/hosts": [host],
-      "/v1/goals": [goal],
-      "/v1/goals/g1": goal,
-      "/v1/tasks": aTaskPage([aTask({ id: "t1", goal_id: "g1" })]),
+      "/v1/tasks": aTaskPage([task]),
+      "/v1/tasks/t1": task,
       "/v1/sessions": aSessionPage([]),
       "/v1/attention": { complete: true, items: blockers },
       "/v1/skills": [aSkill({ name: "coding", builtin: false })],
@@ -78,7 +78,7 @@ function mount(entry: string) {
         path: "/",
         element: <AppShell />,
         children: [
-          { path: "goals", element: <GoalsListPage />, handle: { title: "Goals" } },
+          { path: "tasks", element: <TasksPage />, handle: { title: "Tasks" } },
           { path: "sessions", element: <SessionsPage />, handle: { title: "Sessions" } },
           { path: "permissions", element: <PermissionsPage />, handle: { title: "Permissions" } },
           { path: "skills", element: <SkillsPage />, handle: { title: "Skills" } },
@@ -115,7 +115,7 @@ async function edit() {
 }
 
 const SCREENS = [
-  { name: "Goals", route: "/goals", control: { role: "button", name: "New" } },
+  { name: "Tasks", route: "/tasks", control: { role: "button", name: "New" } },
   { name: "Forge", route: "/forge/pull-requests", control: { role: "tab", name: /Issues/ } },
   { name: "Permissions", route: "/permissions", control: { role: "tab", name: "AI" } },
   {
@@ -212,13 +212,13 @@ it.each(SCREENS)("gives each icon button of the $name header one size and a name
   expectOneSize(await mountNarrow(each))
 })
 
-it.each(["goal", "task"])(
+it.each(["task", "tree"])(
   "gives the clear button of the %s scope the size of the Sessions header and a tooltip",
   async (scope) => {
     // Wide enough for the scope chip, which is the last filter, to show inline.
     await page.viewport(2400, 800)
-    const header = mount(`/sessions?${scope}=g1`)
-    const name = `Show sessions for every ${scope}`
+    const header = mount(`/sessions?${scope}=t1`)
+    const name = "Show sessions for every task"
     const clear = await within(header).findByRole("button", { name })
     await expect.poll(() => clear.closest("[inert]")).toBeNull()
     await frames()
@@ -254,7 +254,7 @@ it("keeps the tabs of Forge and Permissions out of the body", async () => {
 })
 
 it.each([
-  { name: "Goals", route: "/goals" },
+  { name: "Tasks", route: "/tasks" },
   { name: "Forge", route: "/forge/pull-requests" },
   { name: "Permissions", route: "/permissions" },
 ])("gives the tabs of the $name header the height of its buttons", async ({ route }) => {
@@ -271,13 +271,13 @@ it.each([
 
 it("gives the pane, a dialog and the logs drawer the style of the screen title", async () => {
   await page.viewport(1400, 800)
-  const header = mount("/goals?goal=g1")
+  const header = mount("/tasks?task=t1")
   const style = (element: Element) => {
     const { fontFamily, fontSize, fontWeight, lineHeight } = getComputedStyle(element)
     return { fontFamily, fontSize, fontWeight, lineHeight }
   }
   const screenTitle = style(within(header).getByRole("heading", { level: 1 }))
-  expect(style(await screen.findByRole("heading", { level: 2, name: "Header goal" }))).toEqual(
+  expect(style(await screen.findByRole("heading", { level: 2, name: "Header task" }))).toEqual(
     screenTitle,
   )
 

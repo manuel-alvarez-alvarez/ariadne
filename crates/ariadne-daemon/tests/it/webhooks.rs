@@ -26,14 +26,14 @@ async fn the_listener_binds_a_separate_random_or_fixed_port_and_serves_no_api() 
     let client = reqwest::Client::new();
     assert_eq!(
         client
-            .get(format!("http://{api_address}/v1/goals"))
+            .get(format!("http://{api_address}/v1/tasks"))
             .send()
             .await
             .unwrap()
             .status(),
         StatusCode::OK
     );
-    for path in ["/v1/goals", "/docs", "/api-docs/openapi.json"] {
+    for path in ["/v1/tasks", "/docs", "/api-docs/openapi.json"] {
         assert_eq!(
             client
                 .get(format!("http://{}{path}", listen.address()))
@@ -93,7 +93,7 @@ async fn enable(h: &crate::common::Harness) -> String {
         .json(
             post_json(
                 "/v1/repositories",
-                json!({"path":path,"forge":{"enabled":true}}),
+                json!({"default_workflow": "develop-review-land", "path":path,"forge":{"enabled":true}}),
             ),
             StatusCode::CREATED,
         )
@@ -724,6 +724,8 @@ async fn startup_checks_a_stored_hook_without_creating_another_and_fetches_once(
         .create_repository_with_forge(
             NewRepository {
                 auto_merge: None,
+                landing: None,
+                specification: None,
                 default_workflow: None,
                 path: "/test/widgets".into(),
                 base_branch: "main".into(),
@@ -972,7 +974,7 @@ async fn a_switched_off_webhook_registers_no_hook_for_a_new_repository() {
         .json(
             post_json(
                 "/v1/repositories",
-                json!({"path":path,"forge":{"enabled":true,"webhook":false}}),
+                json!({"default_workflow": "develop-review-land", "path":path,"forge":{"enabled":true,"webhook":false}}),
             ),
             StatusCode::CREATED,
         )

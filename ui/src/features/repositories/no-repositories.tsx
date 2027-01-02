@@ -3,7 +3,7 @@
  * said.
  *
  * It is said in two places — the repositories screen, which is empty, and the
- * new-goal dialog, which then has nothing to offer — and they said it
+ * New dialog, which then has nothing to offer — and they said it
  * differently: "No repositories yet" against "No repositories registered",
  * each with a sentence of its own. Two wordings for one state read as two
  * states.
@@ -34,7 +34,7 @@ export function NoRepositories({
       emphasis={emphasis}
       className={className}
       title="No repositories registered"
-      description="A goal is created against registered checkouts, so there is nothing to work in until one is registered. ariadne repo add does it from a terminal."
+      description="A task is created against a registered checkout, so there is nothing to work in until one is registered. ariadne repo add does it from a terminal."
       action={action}
     />
   )

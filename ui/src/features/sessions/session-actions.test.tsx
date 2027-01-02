@@ -93,7 +93,7 @@ it("switches from a session's row menu and follows the successor", async () => {
 
 it("shows the daemon refusal in the switch dialog", async () => {
   stubDaemon(() =>
-    errorResponse(409, "illegal_transition", "cannot switch a session of a cancelled goal"),
+    errorResponse(409, "illegal_transition", "cannot switch a session of a cancelled task"),
   )
   const user = userEvent.setup({ delay: null })
   renderScreen(
@@ -107,7 +107,7 @@ it("shows the daemon refusal in the switch dialog", async () => {
 
   await waitFor(() =>
     expect(screen.getByLabelText(/Notifications/).textContent).toContain(
-      "cannot switch a session of a cancelled goal",
+      "cannot switch a session of a cancelled task",
     ),
   )
 })

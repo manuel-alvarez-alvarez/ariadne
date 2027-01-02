@@ -489,7 +489,6 @@ async fn reconnect_resends_only_unaccepted_inputs_and_restores_pending_output() 
     let store = Store::open(&database).await.unwrap();
     let session = store
         .create_session(NewSession {
-            goal_id: None,
             task_id: None,
             seat: None,
             task_agent_id: None,

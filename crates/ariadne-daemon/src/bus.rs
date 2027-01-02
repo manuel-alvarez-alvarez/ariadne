@@ -20,16 +20,13 @@ use tokio::sync::{broadcast, mpsc, oneshot};
 use tracing::{debug, warn};
 
 use ariadne_api::events::{AgentEventDto, AgentEventSummaryDto};
-use ariadne_api::goals::GoalDto;
-use ariadne_api::plan_documents::{PlanDocumentDto, PlanReviewDto};
 use ariadne_api::sessions::SessionDto;
 use ariadne_api::stream::{DeletedDto, DomainEvent, TaskUpdatedDto};
-use ariadne_core::id::new_id;
-use ariadne_store::{AgentSession, Change, Goal, Result, Store, Task};
+use ariadne_store::{AgentSession, Change, Result, Store};
 
 use crate::http::convert::{
-    dashboard_dto, event_dto, goal_dto_of, plan_document_dto, repository_dto, session_dto_of,
-    skill_dto, task_dto_of, transition_dto, workflow_dto,
+    dashboard_dto, event_dto, repository_dto, session_dto_of, skill_dto, task_dto_of,
+    transition_dto, workflow_dto,
 };
 
 /// Events buffered per subscriber before it is considered too slow.
@@ -37,11 +34,10 @@ const CAPACITY: usize = 1024;
 
 /// A domain event plus the keys the stream filters match on. The routing keys
 /// live in the envelope rather than being read back out of the payload, so
-/// filtering works for DTOs that do not carry them (a review has no goal id).
+/// filtering works for DTOs that do not carry them (a deletion has no row).
 #[derive(Debug, Clone)]
 pub struct BusEvent {
     pub event: DomainEvent,
-    pub goal_id: Option<String>,
     pub task_id: Option<String>,
     /// The whole agent event, payload included, where `event` is an
     /// [`DomainEvent::AgentEvent`]. The console alone reads it: the domain
@@ -51,86 +47,15 @@ pub struct BusEvent {
 }
 
 impl BusEvent {
-    /// Does this event pass the `goal`/`task` stream filters? An event with no
-    /// such association (profiles, repositories) is filtered out by either filter.
-    pub(crate) fn matches(&self, goal: Option<&str>, task: Option<&str>) -> bool {
-        goal.is_none_or(|g| self.goal_id.as_deref() == Some(g))
-            && task.is_none_or(|t| self.task_id.as_deref() == Some(t))
+    /// Does this event pass the `task` stream filter? An event with no such
+    /// association (profiles, repositories) does not pass a set one.
+    pub(crate) fn matches(&self, task: Option<&str>) -> bool {
+        task.is_none_or(|t| self.task_id.as_deref() == Some(t))
     }
 }
 
 /// Asking the pump to publish what it holds: answered once it has.
 type Drain = oneshot::Sender<()>;
-
-#[derive(Debug, Clone)]
-struct ActivePlanReview {
-    token: String,
-    review: PlanReviewDto,
-}
-
-/// The live plan reviews running in this daemon, by goal id (plan-documents).
-///
-/// Shared between the event bus (so every `plan_document_updated` event
-/// carries the live review state) and the ACP runtime (which starts and ends
-/// each review with its turn).
-#[derive(Clone, Default)]
-pub(crate) struct PlanReviews {
-    active: Arc<Mutex<HashMap<String, ActivePlanReview>>>,
-}
-
-impl PlanReviews {
-    pub(crate) fn get(&self, goal_id: &str) -> Option<PlanReviewDto> {
-        self.active
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .get(goal_id)
-            .map(|entry| entry.review.clone())
-    }
-
-    pub(crate) fn try_start(
-        &self,
-        goal_id: String,
-        revision: i64,
-        session_id: String,
-    ) -> Option<(String, PlanReviewDto)> {
-        let mut active = self
-            .active
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if active.contains_key(&goal_id) {
-            return None;
-        }
-        let token = new_id();
-        let review = PlanReviewDto {
-            revision,
-            session_id,
-        };
-        active.insert(
-            goal_id,
-            ActivePlanReview {
-                token: token.clone(),
-                review: review.clone(),
-            },
-        );
-        Some((token, review))
-    }
-
-    pub(crate) fn finish(&self, goal_id: &str, token: &str) -> bool {
-        let mut active = self
-            .active
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if active
-            .get(goal_id)
-            .is_some_and(|entry| entry.token == token)
-        {
-            active.remove(goal_id);
-            true
-        } else {
-            false
-        }
-    }
-}
 
 /// Fan-out handle held by [`AppState`](crate::http::AppState).
 #[derive(Clone)]
@@ -146,9 +71,6 @@ pub struct EventBus {
     /// Each lossless follower of the bus ([`EventBus::tap`]). Held while an
     /// event goes out, so each tap and the broadcast see the same order.
     taps: Arc<Mutex<Vec<mpsc::UnboundedSender<BusEvent>>>>,
-    /// Live plan document reviews (plan-documents), read when fattening
-    /// `plan_document_updated` events.
-    plan_reviews: PlanReviews,
 }
 
 /// What the pump could not publish, counted for the consoles that lost it.
@@ -188,24 +110,7 @@ impl EventBus {
             drains,
             dropped: Dropped::default(),
             taps: Arc::default(),
-            plan_reviews: PlanReviews::default(),
         }
-    }
-
-    pub(crate) fn plan_reviews(&self) -> PlanReviews {
-        self.plan_reviews.clone()
-    }
-
-    /// Publish a plan document whose live review state started or ended
-    /// (plan-documents).
-    pub(crate) fn plan_document_updated(&self, document: PlanDocumentDto) {
-        let goal_id = document.goal_id.clone();
-        self.publish(BusEvent {
-            goal_id: Some(goal_id),
-            task_id: None,
-            recorded: None,
-            event: DomainEvent::PlanDocumentUpdated(document),
-        });
     }
 
     /// A bus whose drain requests a test answers itself, with the receiver
@@ -223,14 +128,8 @@ impl EventBus {
     }
 
     /// Broadcast an event; dropped when nobody is listening.
-    pub fn publish(&self, mut event: BusEvent) {
+    pub fn publish(&self, event: BusEvent) {
         let mut taps = self.taps.lock().unwrap();
-        // Stamp the live plan review state under the broadcast lock so a fast
-        // finish cannot be overtaken by an older start or save broadcast
-        // (plan-documents).
-        if let DomainEvent::PlanDocumentUpdated(document) = &mut event.event {
-            document.review = self.plan_reviews.get(&document.goal_id);
-        }
         // A tap never gets an agent event: the transcript is the console's.
         if !matches!(event.event, DomainEvent::AgentEvent(_)) {
             taps.retain(|tap| tap.send(event.clone()).is_ok());
@@ -475,6 +374,14 @@ async fn publish(store: &Store, change: Change, bus: &EventBus) {
         Change::AgentEventCreated(event) => event.session_id.clone(),
         _ => None,
     };
+    // A change of a subtask moves the counts of its parent, which is told
+    // after it (http-api-event-stream-and-usage, "Count of the subtasks in a
+    // read").
+    let parent = match &change {
+        Change::TaskCreated(task) | Change::TaskUpdated { task, .. } => task.parent_id.clone(),
+        Change::TaskDeleted { parent_id, .. } => parent_id.clone(),
+        _ => None,
+    };
     match fatten(store, change).await {
         Ok(event) => {
             debug!(kind = event.event.kind(), "publishing domain event");
@@ -485,6 +392,19 @@ async fn publish(store: &Store, change: Change, bus: &EventBus) {
                 bus.count_dropped(&session);
             }
             warn!(error = %e, "dropping domain event: loading its payload failed");
+        }
+    }
+    // A parent that a delete took with its subtask is gone, and says nothing.
+    if let Some(parent) = parent
+        && let Ok(task) = store.get_task(&parent).await
+    {
+        let change = Change::TaskUpdated {
+            task,
+            transition: None,
+        };
+        match fatten(store, change).await {
+            Ok(event) => bus.publish(event),
+            Err(e) => warn!(error = %e, "dropping domain event: loading its payload failed"),
         }
     }
     if let Some(id) = finished {
@@ -509,49 +429,32 @@ async fn publish(store: &Store, change: Change, bus: &EventBus) {
 }
 
 /// Load whatever the DTO needs beyond the changed row, and tag the event with
-/// its goal/task for filtering.
+/// its task for filtering.
 async fn fatten(store: &Store, change: Change) -> Result<BusEvent> {
     let event = match change {
-        Change::GoalCreated(goal) => goal_event(store, goal, DomainEvent::GoalCreated).await?,
-        Change::GoalUpdated(goal) => goal_event(store, goal, DomainEvent::GoalUpdated).await?,
-        // Scoped to the goal it removes, so a `goal`-filtered stream learns
-        // that what it follows is gone instead of just falling silent.
-        Change::GoalDeleted(id) => BusEvent {
-            goal_id: Some(id.clone()),
-            task_id: None,
-            recorded: None,
-            event: DomainEvent::GoalDeleted(DeletedDto { id }),
-        },
-        Change::PlanDocumentUpdated(document) => BusEvent {
-            goal_id: Some(document.goal_id.clone()),
-            task_id: None,
-            recorded: None,
-            event: DomainEvent::PlanDocumentUpdated(plan_document_dto(document, None)),
-        },
-        Change::TaskDeleted { id, goal_id } => BusEvent {
-            goal_id,
+        Change::TaskDeleted { id, parent_id } => BusEvent {
             task_id: Some(id.clone()),
             recorded: None,
-            event: DomainEvent::TaskDeleted(DeletedDto { id }),
+            event: DomainEvent::TaskDeleted(ariadne_api::stream::TaskDeletedDto { id, parent_id }),
         },
         Change::TaskCreated(task) => {
-            let (dto, keys) = task_event_of(store, task).await?;
+            let task_id = task.id.clone();
+            let dto = task_dto_of(store, task).await?;
             BusEvent {
                 event: DomainEvent::TaskCreated(dto),
-                goal_id: keys.0,
-                task_id: Some(keys.1),
+                task_id: Some(task_id),
                 recorded: None,
             }
         }
         Change::TaskUpdated { task, transition } => {
-            let (dto, keys) = task_event_of(store, task).await?;
+            let task_id = task.id.clone();
+            let dto = task_dto_of(store, task).await?;
             BusEvent {
                 event: DomainEvent::TaskUpdated(TaskUpdatedDto {
                     task: dto,
                     transition: transition.map(transition_dto),
                 }),
-                goal_id: keys.0,
-                task_id: Some(keys.1),
+                task_id: Some(task_id),
                 recorded: None,
             }
         }
@@ -562,34 +465,21 @@ async fn fatten(store: &Store, change: Change) -> Result<BusEvent> {
             session_event(store, session, DomainEvent::SessionUpdated).await?
         }
         Change::AgentEventCreated(agent_event) => {
-            let goal_id = match &agent_event.session_id {
-                Some(id) => store.get_session(id).await?.goal_id,
-                None => None,
-            };
             let task_id = agent_event.task_id.clone();
             let recorded = event_dto(agent_event);
             BusEvent {
-                goal_id,
                 task_id,
                 event: DomainEvent::AgentEvent(AgentEventSummaryDto::from(&recorded)),
                 recorded: Some(Arc::new(recorded)),
             }
         }
-        Change::ExplanationUpdated(explanation) => {
-            // An explanation of a task is its goal's news as well.
-            let goal_id = match &explanation.task_id {
-                Some(id) => store.get_task(id).await?.goal_id,
-                None => None,
-            };
-            BusEvent {
-                goal_id,
-                task_id: explanation.task_id.clone(),
-                event: DomainEvent::ExplanationUpdated(crate::http::convert::explanation_dto(
-                    explanation,
-                )),
-                recorded: None,
-            }
-        }
+        Change::ExplanationUpdated(explanation) => BusEvent {
+            task_id: explanation.task_id.clone(),
+            event: DomainEvent::ExplanationUpdated(crate::http::convert::explanation_dto(
+                explanation,
+            )),
+            recorded: None,
+        },
         Change::SkillCreated(skill) => unscoped(DomainEvent::SkillCreated(skill_dto(skill))),
         Change::SkillUpdated(skill) => unscoped(DomainEvent::SkillUpdated(skill_dto(skill))),
         Change::SkillDeleted(name) => unscoped(DomainEvent::SkillDeleted(DeletedDto { id: name })),
@@ -637,49 +527,24 @@ async fn fatten(store: &Store, change: Change) -> Result<BusEvent> {
     Ok(event)
 }
 
-async fn goal_event(
-    store: &Store,
-    goal: Goal,
-    wrap: fn(GoalDto) -> DomainEvent,
-) -> Result<BusEvent> {
-    let goal_id = goal.id.clone();
-    Ok(BusEvent {
-        event: wrap(goal_dto_of(store, goal).await?),
-        goal_id: Some(goal_id),
-        task_id: None,
-        recorded: None,
-    })
-}
-
-/// Task DTO plus its `(goal_id, task_id)` routing keys.
-async fn task_event_of(
-    store: &Store,
-    task: Task,
-) -> Result<(ariadne_api::tasks::TaskDto, (Option<String>, String))> {
-    let keys = (task.goal_id.clone(), task.id.clone());
-    Ok((task_dto_of(store, task).await?, keys))
-}
-
 async fn session_event(
     store: &Store,
     session: AgentSession,
     wrap: fn(SessionDto) -> DomainEvent,
 ) -> Result<BusEvent> {
-    let (goal_id, task_id) = (session.goal_id.clone(), session.task_id.clone());
+    let task_id = session.task_id.clone();
     Ok(BusEvent {
-        goal_id,
         task_id,
         recorded: None,
         event: wrap(session_dto_of(store, session).await?),
     })
 }
 
-/// An event that belongs to no goal or task (profiles and repositories are
+/// An event that belongs to no task (profiles and repositories are
 /// global).
 fn unscoped(event: DomainEvent) -> BusEvent {
     BusEvent {
         event,
-        goal_id: None,
         task_id: None,
         recorded: None,
     }
@@ -689,46 +554,19 @@ fn unscoped(event: DomainEvent) -> BusEvent {
 mod tests {
     use serde_json::json;
 
-    use ariadne_store::{AgentPin, NewAgentEvent, NewGoal, NewRepository, NewSession};
+    use ariadne_store::{NewAgentEvent, NewSession};
 
     use super::*;
 
-    /// A store of its own, with a session to record events under and the
-    /// goal that session belongs to. Nothing pumps it yet.
-    async fn probe_store() -> (Store, Goal, String, tempfile::TempDir) {
+    /// A store of its own, with a session to record events under. Nothing
+    /// pumps it yet.
+    async fn probe_store() -> (Store, AgentSession, tempfile::TempDir) {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::open(dir.path().join("test.db")).await.unwrap();
-        let repository = store
-            .create_repository(NewRepository {
-                auto_merge: None,
-                default_workflow: None,
-                path: "/tmp/probe".into(),
-                base_branch: "main".into(),
-                description: None,
-                permission_mode: None,
-            })
-            .await
-            .unwrap();
-        let goal = store
-            .create_goal(NewGoal {
-                base_branch: None,
-                workflow: None,
-                issue_url: None,
-                title: "probe".into(),
-                description: String::new(),
-                repository_id: repository.id.clone(),
-                pin: AgentPin {
-                    model: "stub:test-model".into(),
-                    effort: None,
-                },
-            })
-            .await
-            .unwrap();
         let session = store
             .create_session(NewSession {
-                goal_id: Some(goal.id.clone()),
                 task_id: None,
-                seat: Some(ariadne_core::Seat::Orchestrator),
+                seat: None,
                 task_agent_id: None,
                 model: "stub:test-model".into(),
                 effort: None,
@@ -737,14 +575,14 @@ mod tests {
             })
             .await
             .unwrap();
-        (store, goal, session.id, dir)
+        (store, session, dir)
     }
 
     /// The same store, with the pump running behind a bus.
     async fn pumped() -> (Store, EventBus, String, tempfile::TempDir) {
-        let (store, _goal, session, dir) = probe_store().await;
+        let (store, session, dir) = probe_store().await;
         let bus = start(store.clone());
-        (store, bus, session, dir)
+        (store, bus, session.id, dir)
     }
 
     /// The pump loads what each event carries before it publishes it, so a
@@ -796,15 +634,15 @@ mod tests {
         EventBus::new().drained().await;
     }
 
-    /// An event whose payload the pump cannot load reaches no stream, and
-    /// nothing publishes it later: a console following that session is left
-    /// with a hole, so the pump counts it under that session. A goal it
-    /// cannot load costs no console anything, and is not counted. Nor is
-    /// the drop another session's to hear about.
+    /// An agent event carries all that its payload holds, so the pump publishes
+    /// it also where no query works, and a console loses nothing. A row that
+    /// the pump cannot load is no session's transcript, and counts for none.
     #[tokio::test]
-    async fn an_agent_event_the_pump_could_not_load_is_counted_under_its_own_session() {
-        let (store, goal, session, _dir) = probe_store().await;
+    async fn an_agent_event_needs_no_query_to_go_out() {
+        let (store, row, _dir) = probe_store().await;
+        let session = row.id.clone();
         let bus = EventBus::new();
+        let mut published = bus.subscribe();
         let event = store
             .create_event(NewAgentEvent {
                 session_id: Some(session.clone()),
@@ -815,70 +653,13 @@ mod tests {
             .await
             .unwrap();
 
-        // Every query fails from here, so the pump can load neither of them.
+        // Every query fails from here.
         store.close().await;
-        super::publish(&store, Change::GoalUpdated(goal), &bus).await;
-        assert_eq!(
-            bus.dropped(&session),
-            0,
-            "a goal is no session's transcript"
-        );
+        super::publish(&store, Change::SessionUpdated(row), &bus).await;
+        super::publish(&store, Change::AgentEventCreated(event.clone()), &bus).await;
 
-        super::publish(&store, Change::AgentEventCreated(event), &bus).await;
-        assert_eq!(
-            bus.dropped(&session),
-            1,
-            "the session's event is counted as lost"
-        );
-        assert_eq!(
-            bus.dropped("elsewhere"),
-            0,
-            "and no other session is told it lost anything"
-        );
-    }
-
-    /// `publish` stamps the live plan review state under the broadcast lock, so
-    /// an event built before a review ended cannot overwrite a cleared state
-    /// with a stale non-null review.
-    #[test]
-    fn plan_document_broadcast_always_carries_the_live_review_state() {
-        use ariadne_api::plan_documents::PlanDocumentDto;
-
-        let bus = EventBus::new();
-        let mut rx = bus.subscribe();
-        let (token, started) = bus
-            .plan_reviews()
-            .try_start("goal-1".into(), 2, "session-1".into())
-            .expect("review starts");
-
-        let stale = PlanDocumentDto {
-            goal_id: "goal-1".into(),
-            revision: 2,
-            author: None,
-            text: String::new(),
-            problems: Vec::new(),
-            approved_revision: None,
-            other_author_revision: None,
-            review: Some(started.clone()),
-        };
-
-        // While the review is active, even a DTO built with `review: None`
-        // broadcasts the live review.
-        let mut empty_review = stale.clone();
-        empty_review.review = None;
-        bus.plan_document_updated(empty_review);
-        let DomainEvent::PlanDocumentUpdated(first) = rx.try_recv().unwrap().event else {
-            panic!("expected PlanDocumentUpdated");
-        };
-        assert_eq!(first.review, Some(started));
-
-        // Once the review ends, a late broadcast carrying the stale review
-        // still goes out with `review: None`.
-        assert!(bus.plan_reviews().finish("goal-1", &token));
-        bus.plan_document_updated(stale);
-        let DomainEvent::PlanDocumentUpdated(second) = rx.try_recv().unwrap().event else {
-            panic!("expected PlanDocumentUpdated");
-        };
-        assert_eq!(second.review, None);
+        assert_eq!(bus.dropped(&session), 0);
+        let heard = published.try_recv().unwrap();
+        assert_eq!(heard.recorded.unwrap().id, event.id);
     }
 }

@@ -9,29 +9,27 @@ import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 
-import { type GoalDto, qk, rememberHosts, type TaskDto } from "@/api"
+import { qk, rememberHosts, type TaskDto } from "@/api"
 import { dispatchDomainEvent } from "@/events/dispatch"
+import { TaskBoard } from "@/features/board/task-board"
+import { TasksPage } from "@/features/board/tasks-page"
 import { CommandPalette } from "@/features/command-palette/command-palette"
-import { GoalActions } from "@/features/goals/goal-actions"
-import { GoalBoard } from "@/features/goals/goal-board"
-import { GoalPanel } from "@/features/goals/goal-panel"
-import { GoalTasks } from "@/features/goals/goal-tasks"
-import { GoalsListPage } from "@/features/goals/goals-list-page"
 import { SessionsPage } from "@/features/sessions/sessions-page"
-import { aGoal, aSession, aSessionPage, aTask, aTaskRow } from "@/test/fixtures"
+import { aFanOutStep, aSession, aSessionPage, aTask, aTaskRow } from "@/test/fixtures"
 import { errorResponse, renderScreen } from "@/test/harness"
-import { headerMenuItem } from "@/test/header-menu"
 import { BOX, forgetHosts, LOCAL, type SeenRequest, stubHosts } from "@/test/hosts"
 import { stubObserver } from "@/test/near-end"
 import { pagedTasks } from "@/test/paged-tasks"
 import { TaskCard } from "./task-card"
-import { CreateTaskDialog, EditTaskDialog } from "./task-form-dialog"
+import { CreateSubtaskDialog, EditTaskDialog } from "./task-form-dialog"
 import { TaskRow } from "./task-row"
+import { TaskSubtasks } from "./task-subtasks"
+
+const ACTIVE = "pending,ready,in_progress"
 
 const EMPTY = {
   "/v1/attention": { items: [], complete: true },
   "/v1/sessions": aSessionPage([]),
-  "/v1/goals": [],
   "/v1/repositories": [],
   "/v1/models": [],
   "/v1/skills": [],
@@ -41,11 +39,11 @@ const EMPTY = {
 beforeEach(() => localStorage.clear())
 afterEach(() => forgetHosts())
 
-/** `count` tasks of `goal`, the ids in the order they were created. */
-function tasksOf(goal: GoalDto, count: number, first = 0): TaskDto[] {
+/** `count` tasks, the ids in the order they were created. */
+function someTasks(count: number, first = 0, overrides: Partial<TaskDto> = {}): TaskDto[] {
   return Array.from({ length: count }, (_, index) => {
     const number = String(first + index).padStart(5, "0")
-    return aTask({ id: `task-${number}`, goal_id: goal.id, title: `Task ${number}` })
+    return aTask({ id: `task-${number}`, title: `Task ${number}`, ...overrides })
   })
 }
 
@@ -66,22 +64,20 @@ function wholeReads(seen: SeenRequest[]): string[] {
 
 /** The reader scrolls the box around the task list. */
 function scroll() {
-  fireEvent.scroll(screen.getByRole("region", { name: "Goals board" }))
+  fireEvent.scroll(screen.getByRole("region", { name: "Tasks board" }))
 }
 
-it("reads one page of each host's tasks for the first screen, with 1,200 tasks on each", async () => {
+it("reads one list for each host, and one page of it, with 1,200 tasks on each", async () => {
   const observer = stubObserver()
-  const goals = Array.from({ length: 12 }, (_, index) =>
-    aGoal({ id: `goal-${index}`, title: `Goal ${index}`, status: "completed" }),
-  )
-  const tasks = goals.flatMap((goal, index) => tasksOf(goal, 100, index * 100))
-  const answers = { ...EMPTY, "/v1/goals": goals, ...pagedTasks(tasks) }
+  // Done starts folded, so the board draws no row of its tasks.
+  localStorage.setItem("ariadne.board.group", "state")
+  const answers = { ...EMPTY, ...pagedTasks(someTasks(1200, 0, { status: "finished" })) }
   const seen = stubHosts({ local: answers, box: answers }, [LOCAL, BOX])
   // A seed gives the client the app's own rule: a cached list is not stale.
-  renderScreen(<GoalsListPage />, { route: "/goals", seed: () => {} })
+  renderScreen(<TasksPage />, { route: "/tasks?status=", seed: () => {} })
 
   expect(await screen.findByRole("heading", { name: "Tasks (400 loaded)" })).toBeTruthy()
-  // The end of a folded board is in view at once. Nothing watches for it yet.
+  // Nothing watches the end of the board before a scroll.
   expect(observer.count()).toBe(0)
   expect(pagesRead(seen, new URL(LOCAL.endpoint ?? "").origin)).toEqual([null])
   expect(pagesRead(seen, new URL(BOX.endpoint ?? "").origin)).toEqual([null])
@@ -90,12 +86,10 @@ it("reads one page of each host's tasks for the first screen, with 1,200 tasks o
 
 it("asks for 200 rows and loads the next page when the reader scrolls to the end", async () => {
   const observer = stubObserver()
-  const goal = aGoal({ status: "completed" })
-  const seen = stubHosts(
-    { local: { ...EMPTY, "/v1/goals": [goal], ...pagedTasks(tasksOf(goal, 450)) } },
-    [LOCAL],
-  )
-  renderScreen(<GoalsListPage />, { route: "/goals" })
+  localStorage.setItem("ariadne.board.group", "state")
+  const tasks = someTasks(450, 0, { status: "finished" })
+  const seen = stubHosts({ local: { ...EMPTY, ...pagedTasks(tasks) } }, [LOCAL])
+  renderScreen(<TasksPage />, { route: "/tasks?status=" })
   await screen.findByRole("heading", { name: "Tasks (200 loaded)" })
   expect(seen.find((one) => one.url.pathname === "/v1/tasks")?.url.searchParams.get("limit")).toBe(
     "200",
@@ -116,97 +110,39 @@ it("asks for 200 rows and loads the next page when the reader scrolls to the end
   expect(screen.queryByRole("button", { name: "Load more tasks" })).toBeNull()
 })
 
-it("shows an old task of a live goal on the Active board, with no page left for the ended goals", async () => {
-  const live = aGoal({ id: "g-live", title: "Live goal", status: "active" })
-  const done = aGoal({ id: "g-done", title: "Done goal", status: "completed" })
-  const tasks = [
-    ...tasksOf(live, 1),
-    ...tasksOf(done, 650, 1).map((task) => ({ ...task, status: "finished" as const })),
-    aTask({ id: "task-00700", goal_id: null, title: "Alone", status: "finished" }),
-  ]
-  const seen = stubHosts(
-    {
-      local: {
-        ...EMPTY,
-        "/v1/goals": (url: URL) =>
-          Response.json(url.searchParams.get("status")?.includes("completed") ? [done] : [live]),
-        ...pagedTasks(tasks, 200, [done]),
-      },
-    },
-    [LOCAL],
-  )
-  renderScreen(<GoalsListPage />, { route: "/goals?status=planning,active" })
+it("shows an old live task on the Active board, with no page left for the ended ones", async () => {
+  const tasks = [...someTasks(1), ...someTasks(650, 1, { status: "finished" })]
+  const seen = stubHosts({ local: { ...EMPTY, ...pagedTasks(tasks) } }, [LOCAL])
+  renderScreen(<TasksPage />, { route: `/tasks?status=${ACTIVE}` })
 
   expect(await screen.findByRole("heading", { name: "Tasks (1)" })).toBeTruthy()
   expect(screen.getByText("Task 00000")).toBeTruthy()
   expect(screen.queryByRole("button", { name: "Load more tasks" })).toBeNull()
   expect(pagesRead(seen)).toEqual([null])
 
-  // The other views show the ended goals, so their pages are there to load.
+  // The other views show the ended tasks, so their pages are there to load.
   fireEvent.click(screen.getByRole("tab", { name: "Finished" }))
   expect(await screen.findByRole("button", { name: "Load more tasks" })).toBeTruthy()
 })
 
-it("takes the pages of a goal that ends off the Active board, and shows the older goal", async () => {
-  const old = aGoal({ id: "g-old", title: "Old goal", status: "active" })
-  const ending = aGoal({ id: "g-ending", title: "Ending goal", status: "active" })
-  const ended: GoalDto[] = []
-  const tasks = [...tasksOf(old, 1), ...tasksOf(ending, 5, 1)]
-  stubHosts(
-    {
-      local: {
-        ...EMPTY,
-        "/v1/goals": () => Response.json([old, ending].filter((goal) => !ended.includes(goal))),
-        ...pagedTasks(tasks, 3, ended),
-      },
-    },
-    [LOCAL],
-  )
-  const { queryClient } = renderScreen(<GoalsListPage />, {
-    route: "/goals?status=planning,active",
+it("takes the subtasks of a task that ends off the Active board, and shows the older task", async () => {
+  const ending = aTask({ id: "task-00001", title: "Ending" })
+  const tasks = [...someTasks(1), ending, ...someTasks(4, 2, { parent_id: ending.id })]
+  stubHosts({ local: { ...EMPTY, ...pagedTasks(tasks, 3) } }, [LOCAL])
+  const { queryClient } = renderScreen(<TasksPage />, {
+    route: `/tasks?status=${ACTIVE}`,
     seed: () => {},
   })
   await screen.findByRole("heading", { name: "Tasks (3 loaded)" })
 
-  ended.push(ending)
-  const data: GoalDto = { ...ending, status: "completed" }
-  act(() => dispatchDomainEvent(queryClient, "local", { event: "goal_updated", data }))
-
-  expect(await screen.findByRole("heading", { name: "Tasks (1)" })).toBeTruthy()
-  expect(screen.getByText("Task 00000")).toBeTruthy()
-  expect(screen.queryByRole("button", { name: "Load more tasks" })).toBeNull()
-})
-
-it("reads the Active board again when the reader completes a goal, before its event comes", async () => {
-  const old = aGoal({ id: "g-old", title: "Old goal", status: "active" })
-  const ending = aGoal({ id: "g-ending", title: "Ending goal", status: "active" })
-  const ended: GoalDto[] = []
-  stubHosts(
-    {
-      local: {
-        ...EMPTY,
-        "/v1/goals": () => Response.json([old, ending].filter((goal) => !ended.includes(goal))),
-        [`/v1/goals/${ending.id}/complete`]: () => {
-          ended.push(ending)
-          return Response.json({ ...ending, status: "completed" })
-        },
-        ...pagedTasks([...tasksOf(old, 1), ...tasksOf(ending, 5, 1)], 3, ended),
-      },
-    },
-    [LOCAL],
+  const ended: TaskDto = { ...ending, status: "finished" }
+  tasks.splice(tasks.indexOf(ending), 1, ended)
+  act(() =>
+    dispatchDomainEvent(queryClient, "local", {
+      event: "task_updated",
+      data: { task: ended, transition: null },
+    }),
   )
-  renderScreen(
-    <>
-      <GoalsListPage />
-      <GoalActions host="local" goal={ending} />
-    </>,
-    { route: "/goals?status=planning,active", seed: () => {} },
-  )
-  await screen.findByRole("heading", { name: "Tasks (3 loaded)" })
-
-  fireEvent.click(await headerMenuItem("More goal actions", "Complete goal"))
-  const dialog = within(await screen.findByRole("dialog"))
-  fireEvent.click(dialog.getByRole("button", { name: "Complete goal" }))
 
   expect(await screen.findByRole("heading", { name: "Tasks (1)" })).toBeTruthy()
   expect(screen.getByText("Task 00000")).toBeTruthy()
@@ -214,16 +150,13 @@ it("reads the Active board again when the reader completes a goal, before its ev
 })
 
 it("drops a press that waits for a read when the reader opens another view", async () => {
-  const live = aGoal({ id: "g-live", title: "Live goal", status: "active" })
-  const done = aGoal({ id: "g-done", title: "Done goal", status: "completed" })
-  const answers = pagedTasks([...tasksOf(live, 5), ...tasksOf(done, 5, 5)], 3, [done])
+  const answers = pagedTasks([...someTasks(5), ...someTasks(5, 5, { status: "finished" })], 3)
   const list = answers["/v1/tasks"] as (url: URL) => Response
   let hold = false
   const seen = stubHosts(
     {
       local: {
         ...EMPTY,
-        "/v1/goals": [live, done],
         ...answers,
         "/v1/tasks": (url: URL) =>
           hold ? (new Promise<Response>(() => {}) as unknown as Response) : list(url),
@@ -231,8 +164,8 @@ it("drops a press that waits for a read when the reader opens another view", asy
     },
     [LOCAL],
   )
-  const { queryClient } = renderScreen(<GoalsListPage />, {
-    route: "/goals?status=planning,active",
+  const { queryClient } = renderScreen(<TasksPage />, {
+    route: `/tasks?status=${ACTIVE}`,
     // The app keeps the list of a view that the reader left.
     seed: (client) =>
       client.setDefaultOptions({
@@ -259,8 +192,7 @@ it("drops a press that waits for a read when the reader opens another view", asy
 })
 
 it("loads the page of a press that came during a read of the list, once that read ends", async () => {
-  const goal = aGoal()
-  const answers = pagedTasks(tasksOf(goal, 5), 3)
+  const answers = pagedTasks(someTasks(5), 3)
   const list = answers["/v1/tasks"] as (url: URL) => Response
   let held: (() => void) | undefined
   let hold = false
@@ -280,8 +212,8 @@ it("loads the page of a press that came during a read of the list, once that rea
     },
     [LOCAL],
   )
-  const board = <GoalBoard hosts={["local"]} goals={[{ ...goal, host: "local" }]} />
-  const { queryClient } = renderScreen(board, { route: "/goals" })
+  const board = <TaskBoard hosts={["local"]} />
+  const { queryClient } = renderScreen(board, { route: "/tasks" })
   await screen.findByRole("heading", { name: "Tasks (3 loaded)" })
 
   hold = true
@@ -294,51 +226,6 @@ it("loads the page of a press that came during a read of the list, once that rea
   await act(async () => held?.())
   expect(await screen.findByRole("heading", { name: "Tasks (5)" })).toBeTruthy()
   expect(pagesRead(seen)).toEqual([null, null, "task-00002"])
-})
-
-it("gives no finished count and calls no goal empty while pages are left", async () => {
-  const old = aGoal({ id: "g-old", title: "Old goal" })
-  const recent = aGoal({ id: "g-new", title: "New goal" })
-  const folded = aGoal({ id: "g-done", title: "Done goal", status: "completed" })
-  const tasks = [
-    ...tasksOf(old, 1),
-    ...tasksOf(recent, 2, 1),
-    ...tasksOf(folded, 198, 3).map((task) => ({ ...task, status: "finished" as const })),
-  ]
-  stubHosts({ local: { ...EMPTY, "/v1/goals": [old, recent, folded], ...pagedTasks(tasks) } }, [
-    LOCAL,
-  ])
-  renderScreen(<GoalsListPage />, { route: "/goals?status=planning,active,completed" })
-  const group = (goal: GoalDto) => screen.getByRole("group", { name: `${goal.title}: Tasks` })
-
-  await screen.findByRole("heading", { name: "Tasks (200 loaded)" })
-  expect(within(group(old)).getByText("Tasks are not loaded")).toBeTruthy()
-  expect(within(group(recent)).queryByText("0/2")).toBeNull()
-  expect(within(group(folded)).getByText("198 tasks loaded")).toBeTruthy()
-  expect(screen.queryByText(/finished/)).toBeNull()
-
-  await userEvent
-    .setup({ delay: null })
-    .click(screen.getByRole("button", { name: "Load more tasks" }))
-  await screen.findByRole("heading", { name: "Tasks (201)" })
-  expect(within(group(old)).getByText("0/1")).toBeTruthy()
-  expect(within(group(recent)).getByText("0/2")).toBeTruthy()
-  expect(within(group(folded)).getByText("198 tasks finished")).toBeTruthy()
-})
-
-it("counts every task of a goal on its panel tab, and loads more on its list", async () => {
-  const goal = aGoal()
-  const seen = stubHosts(
-    { local: { ...EMPTY, [`/v1/goals/${goal.id}`]: goal, ...pagedTasks(tasksOf(goal, 5), 3) } },
-    [LOCAL],
-  )
-  renderScreen(<GoalPanel host="local" goalId={goal.id} onClose={() => {}} />, { route: "/goals" })
-
-  await waitFor(() => expect(screen.getByRole("tab", { name: /Tasks/ }).textContent).toBe("Tasks5"))
-  expect(screen.queryByText("Task 00000")).toBeNull()
-  fireEvent.click(await screen.findByRole("button", { name: "Load more tasks" }))
-  expect(await screen.findByText("Task 00000")).toBeTruthy()
-  expect(pagesRead(seen)).toEqual([null, "task-00002"])
 })
 
 it.each([
@@ -419,18 +306,21 @@ it("says that the task of the edit form could not be read, with a retry", async 
   expect(screen.getByRole("button", { name: "Save changes" }).hasAttribute("disabled")).toBe(true)
 })
 
-it("offers the tasks of every page as dependencies of a new task", async () => {
-  const goal = aGoal({ steps: [] })
-  const seen = stubHosts({ local: { ...EMPTY, ...pagedTasks(tasksOf(goal, 401)) } }, [LOCAL])
-  renderScreen(<CreateTaskDialog host="local" goal={goal} open onOpenChange={vi.fn()} />)
+it("offers the subtasks of every page as dependencies of a new subtask", async () => {
+  const step = aFanOutStep()
+  const task = aTask({ id: "parent", step: step.id, steps: [step] })
+  const tasks = [task, ...someTasks(401, 0, { parent_id: task.id })]
+  const seen = stubHosts({ local: { ...EMPTY, ...pagedTasks(tasks) } }, [LOCAL])
+  renderScreen(
+    <CreateSubtaskDialog host="local" parent={{ task, step }} open onOpenChange={vi.fn()} />,
+  )
   expect(await screen.findByLabelText("Loading dependencies")).toBeTruthy()
   await waitFor(() => expect(screen.queryByLabelText("Loading dependencies")).toBeNull())
   expect(pagesRead(seen)).toEqual([null, "task-00201", "task-00001"])
 })
 
 it("reads one page for the palette, and every page once a search is typed, past a host that fails", async () => {
-  const goal = aGoal()
-  const tasks = tasksOf(goal, 401)
+  const tasks = someTasks(401)
   const oldest = { ...(tasks[0] as TaskDto), title: "Wire the oldest one", branch: "oldest" }
   const down = () => errorResponse(400, "bad", "down")
   const seen = stubHosts(
@@ -452,7 +342,7 @@ it("reads one page for the palette, and every page once a search is typed, past 
       onOpenShortcuts={nothing}
       onToggleSidebar={nothing}
     />,
-    { route: "/goals", seed: (client) => client.setQueryData(qk.hosts.list(), [LOCAL, BOX]) },
+    { route: "/tasks", seed: (client) => client.setQueryData(qk.hosts.list(), [LOCAL, BOX]) },
   )
   await waitFor(() => expect(pagesRead(seen)).toEqual([null, null]))
   await userEvent.setup({ delay: null }).click(screen.getByRole("combobox"))
@@ -462,14 +352,12 @@ it("reads one page for the palette, and every page once a search is typed, past 
 })
 
 it("names a session of a task that no loaded page has by the title of its own row", async () => {
-  const goal = aGoal({ title: "The goal" })
-  const tasks = tasksOf(goal, 201)
-  const session = aSession({ goal_id: goal.id, task_id: "task-00000", step: "develop" })
+  const tasks = someTasks(201)
+  const session = aSession({ task_id: "task-00000", step: "develop" })
   const seen = stubHosts(
     {
       local: {
         ...EMPTY,
-        "/v1/goals": [goal],
         "/v1/sessions": aSessionPage([{ ...session, title: "Task 00000" }]),
         ...pagedTasks(tasks),
       },
@@ -481,7 +369,7 @@ it("names a session of a task that no loaded page has by the title of its own ro
   expect(wholeReads(seen)).toEqual([])
 
   // The event of a started session has no title: its task is read on its own.
-  const started = aSession({ id: "started", goal_id: goal.id, task_id: "task-00000" })
+  const started = aSession({ id: "started", task_id: "task-00000" })
   act(() => dispatchDomainEvent(queryClient, "local", { event: "session_created", data: started }))
   await waitFor(() => expect(screen.getAllByRole("row", { name: "Task 00000" })).toHaveLength(2))
   expect(wholeReads(seen)).toEqual(["/v1/tasks/task-00000"])
@@ -489,14 +377,13 @@ it("names a session of a task that no loaded page has by the title of its own ro
 })
 
 it("keeps the title of a session row through an event, which has none", async () => {
-  const session = aSession({ goal_id: null, task_id: "task-00000" })
-  const goal = aGoal()
+  const session = aSession({ task_id: "task-00000" })
   stubHosts(
     {
       local: {
         ...EMPTY,
         "/v1/sessions": aSessionPage([{ ...session, title: "Kept title" }]),
-        ...pagedTasks(tasksOf(goal, 201)),
+        ...pagedTasks(someTasks(201)),
       },
     },
     [LOCAL],
@@ -514,22 +401,21 @@ it("keeps the title of a session row through an event, which has none", async ()
 })
 
 it("names the task of a sessions filter from the single task route", async () => {
-  const goal = aGoal()
-  const seen = stubHosts({ local: { ...EMPTY, ...pagedTasks(tasksOf(goal, 201)) } }, [LOCAL])
+  const seen = stubHosts({ local: { ...EMPTY, ...pagedTasks(someTasks(201)) } }, [LOCAL])
   renderScreen(<SessionsPage />, { route: "/sessions?task=task-00000" })
   expect(await screen.findByTitle("Task 00000")).toBeTruthy()
   expect(wholeReads(seen)).toEqual(["/v1/tasks/task-00000"])
 })
 
 it("shows a confirmed cancel on its row at once, and puts the row back on a refusal", async () => {
-  const goal = aGoal()
-  const task = aTask({ goal_id: goal.id, status: "ready" })
+  const parent = aTask({ id: "parent", steps: [aFanOutStep()] })
+  const task = aTask({ status: "ready", parent_id: parent.id })
   let refuse: () => void = () => {}
   stubHosts(
     {
       local: {
         ...EMPTY,
-        ...pagedTasks([task]),
+        ...pagedTasks([parent, task]),
         [`/v1/tasks/${task.id}/cancel`]: () =>
           new Promise<Response>((resolve) => {
             refuse = () => resolve(errorResponse(409, "illegal_transition", "it moved"))
@@ -538,7 +424,7 @@ it("shows a confirmed cancel on its row at once, and puts the row back on a refu
     },
     [LOCAL],
   )
-  renderScreen(<GoalTasks host="local" goalId={goal.id} steps={[]} />)
+  renderScreen(<TaskSubtasks host="local" task={parent} steps={parent.steps ?? []} />)
   const user = userEvent.setup({ delay: null })
   await user.click(await screen.findByRole("button", { name: "More task actions" }))
   await user.click(await screen.findByRole("menuitem", { name: "Cancel task" }))
@@ -553,9 +439,8 @@ it("shows a confirmed cancel on its row at once, and puts the row back on a refu
 })
 
 it("reads a host with an older Ariadne, which answers every whole task at once", async () => {
-  const goal = aGoal({ title: "The goal" })
-  stubHosts({ local: { ...EMPTY, "/v1/goals": [goal], "/v1/tasks": tasksOf(goal, 2) } }, [LOCAL])
-  renderScreen(<GoalsListPage />, { route: "/goals" })
+  stubHosts({ local: { ...EMPTY, "/v1/tasks": someTasks(2) } }, [LOCAL])
+  renderScreen(<TasksPage />, { route: "/tasks" })
   expect(await screen.findByRole("heading", { name: "Tasks (2)" })).toBeTruthy()
   expect(screen.getByText("Task 00001")).toBeTruthy()
 })

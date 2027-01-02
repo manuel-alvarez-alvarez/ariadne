@@ -93,7 +93,7 @@ const REQUEST = { kind: "pull_request", id: "pull-42", host: "local" } as const
 function renderBrowser(stub: WorktreeStub, subject: WorktreeSubject = TASK) {
   stubWorktree(subject.kind === "task" ? PREFIX : `/v1/pull-requests/${subject.id}`, stub)
   return renderScreen(<WorktreeBrowser subject={subject} />, {
-    route: `/goals?task=${TASK_ID}&tab=diff`,
+    route: `/tasks?task=${TASK_ID}&tab=diff`,
   })
 }
 

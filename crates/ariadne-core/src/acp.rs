@@ -20,11 +20,6 @@ pub struct LaunchConfig {
     pub effort: Option<String>,
     pub resume_session_id: Option<String>,
     pub mcp_servers: Vec<McpServer>,
-    /// Whether the launch sets the agent's `plan` mode before its first
-    /// prompt: true for the orchestrator of a goal in planning. A launch file
-    /// written before the field reads as false.
-    #[serde(default)]
-    pub plan_mode: bool,
     /// Whether a model or an effort that the agent does not take ends the
     /// launch: true for an explainer (explanations). A launch file written
     /// before the field reads as false.

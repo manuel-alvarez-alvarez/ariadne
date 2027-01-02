@@ -2,7 +2,7 @@
 //! with.
 //!
 //! One shape, wherever it appears — a session's own, a task's column agents,
-//! a goal's seats — so a reader that can render one can render all
+//! a tree of tasks — so a reader that can render one can render all
 //! of them.
 
 use ariadne_core::TokenUsage;

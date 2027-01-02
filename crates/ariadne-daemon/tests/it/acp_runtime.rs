@@ -12,11 +12,11 @@ use crate::common;
 use serde_json::{Value, json};
 
 use ariadne_api::events::AgentEventDto;
-use ariadne_core::SessionStatus;
+use ariadne_core::{AttentionReason, PermissionMode, SessionStatus};
 use ariadne_store::{AgentPin, EventFilter};
 
 use common::acp::{
-    StubAcpAgent, discovery_accepted, discovery_settled, pid_is_alive, registry_home,
+    StubAcpAgent, discovery_accepted, discovery_settled, option, pid_is_alive, registry_home,
     registry_home_as, script, stub_acp_agent,
 };
 use common::{Cast, Harness, TIMEOUT, eventually, eventually_some, harness, probe, sh};
@@ -731,9 +731,9 @@ async fn an_orchestrator_runs_on_the_registry_agent() {
     let h = registry_harness(&stub).await;
     let repo_path = h.git_repo("repo");
     let repo = h.repository(&repo_path).await;
-    let goal = h.goal_on(&repo, registry_pin(Some("high"))).await;
+    let parent = h.parent_on(&repo, registry_pin(Some("high"))).await;
 
-    let session = h.launcher.spawn_orchestrator(&goal.id).await.unwrap();
+    let session = h.start_orchestrator(&parent).await.unwrap();
     eventually(TIMEOUT, "the orchestrator's first turn to end", || async {
         h.session_status(&session).await == SessionStatus::Idle
     })
@@ -753,10 +753,12 @@ async fn an_orchestrator_runs_on_the_registry_agent() {
     assert_eq!(new["mcpServers"][0]["name"], "ariadne");
     assert_eq!(new["mcpServers"][0]["args"], json!(["mcp", "serve"]));
 
-    // The briefing rides the first prompt.
+    // The rules of the seat ride the first prompt, before what it was told.
     let prompt = &stub.calls_of("session/prompt")[0];
-    let text = prompt["prompt"][0]["text"].as_str().unwrap();
-    assert!(text.contains("Ship the UI"), "{text}");
+    let text = prompt["prompt"].to_string();
+    let rules = text.find("Never write code.").expect("the rules");
+    let told = text.find("Split the work.").expect("the prompt");
+    assert!(rules < told, "{text}");
     assert!(h.launcher.acp.is_running(&session.id));
 }
 
@@ -886,7 +888,7 @@ async fn a_scheduler_nudge_arrives_at_the_stub_agent_as_a_prompt() {
     let stub = stub_acp_agent(agent_dir.path(), script());
     let h = scheduled_registry_harness(&stub).await;
     let cast = registry_cast(&h).await;
-    h.activate(&cast.goal).await;
+    h.activate(&cast.parent).await;
     h.notify(&cast.task.id);
 
     // The scheduler starts the author; its first turn ends idle.
@@ -916,13 +918,10 @@ async fn a_scheduler_nudge_arrives_at_the_stub_agent_as_a_prompt() {
     })
     .await;
 
-    // End the goal and take its agents down, so nothing respawns and no
+    // End the work and take its agents down, so nothing respawns and no
     // child outlives the test.
-    h.store
-        .set_goal_status(&cast.goal.id, ariadne_core::GoalStatus::Cancelled)
-        .await
-        .unwrap();
-    for session in h.sessions_of_goal(&cast.goal.id).await {
+    h.cancel(&cast.parent.id).await;
+    for session in h.sessions_of_tree(&cast.parent.id).await {
         let _ = h.launcher.kill_session(&session.id).await;
     }
     eventually(TIMEOUT, "the agents to die", || async {
@@ -932,6 +931,97 @@ async fn a_scheduler_nudge_arrives_at_the_stub_agent_as_a_prompt() {
 }
 
 /// The four agents Ariadne supports, as registry ids.
+/// A stub that runs in `default` and offers a `plan` mode too, whose first
+/// turn asks for `ExitPlanMode`.
+fn offers_plan_mode() -> Value {
+    let mut mode = option("mode", "mode", "default");
+    mode["options"] = json!([
+        {"value": "default", "name": "default"},
+        {"value": "plan", "name": "plan"},
+    ]);
+    let mut scripted = script();
+    scripted["stored_sessions"] = json!(["stub-session"]);
+    scripted["config_options"]
+        .as_array_mut()
+        .unwrap()
+        .push(mode);
+    scripted["prompts"] = json!([{
+        "permission": {
+            "toolCall": {
+                "toolCallId": "call-exit",
+                "title": "Ready to code?",
+                "_meta": {"claudeCode": {"toolName": "ExitPlanMode"}},
+            },
+            "options": [
+                {"optionId": "exit-plan-default", "name": "Yes", "kind": "allow_once"},
+                {"optionId": "reject", "name": "No", "kind": "reject_once"},
+            ],
+        },
+        "stop_reason": "end_turn",
+    }]);
+    scripted
+}
+
+/// No agent works in a plan mode: each one runs in the permission mode of its
+/// repository, which answers `ExitPlanMode` as any other tool (acp-runtime,
+/// "Permission mode by repository", "Permission mode of every tool").
+#[tokio::test]
+async fn each_agent_starts_in_the_mode_of_its_repository() {
+    for mode in [PermissionMode::Auto, PermissionMode::Ask] {
+        let h = harness().await;
+        h.git_repo("repo");
+        h.agent.reprogram(offers_plan_mode());
+        h.agent.clear_messages();
+        let cast = h.cast().await;
+        h.set_permission_mode(&cast.repo, mode).await;
+
+        let orchestrator = h.start_orchestrator(&cast.parent).await.unwrap();
+        let agent = h.start_agent(&cast.task, "develop").await;
+
+        for session in [&orchestrator, &agent] {
+            if mode == PermissionMode::Ask {
+                eventually(TIMEOUT, "the request to wait for the user", || async {
+                    h.attention(session).await == Some(AttentionReason::WaitingPermission)
+                })
+                .await;
+            } else {
+                eventually(TIMEOUT, "the first turn to end", || async {
+                    h.session_status(session).await == SessionStatus::Idle
+                })
+                .await;
+            }
+            let events: Vec<AgentEventDto> =
+                h.get(&format!("/v1/events?session={}", session.id)).await;
+            assert!(
+                events
+                    .iter()
+                    .all(|event| event.payload["decided_by"] != "plan"),
+                "{mode:?}"
+            );
+        }
+
+        if mode == PermissionMode::Auto {
+            h.launcher.kill_session(&orchestrator.id).await.unwrap();
+            h.launcher
+                .revive_session(&orchestrator.id, Some("carry on"))
+                .await
+                .unwrap();
+            eventually(TIMEOUT, "the resumed turn", || async {
+                h.agent.calls_of("session/prompt").len() == 3
+            })
+            .await;
+        }
+        let modes: Vec<Value> = h
+            .agent
+            .calls_of("session/set_config_option")
+            .into_iter()
+            .filter(|call| call["configId"] == "mode")
+            .collect();
+        assert!(modes.is_empty(), "{mode:?}: {modes:?}");
+        assert!(h.agent.calls_of("session/set_mode").is_empty(), "{mode:?}");
+    }
+}
+
 const SUPPORTED_AGENTS: [&str; 4] = ["claude-acp", "codex-acp", "opencode", "opencode-v2"];
 
 /// What a launch of `agent_id` told its agent: the ariadne MCP server with
@@ -1416,7 +1506,11 @@ async fn reconnect_keeps_the_live_relay_place_when_the_forced_setting_changes() 
         .send_prompt(&session.id, "continue after reconnect".into())
         .unwrap();
     eventually(TIMEOUT, "reconnected prompt completion", || async {
-        h.agent.calls_of("session/prompt").len() == 1
+        // The scheduler briefs it on its step too.
+        let prompts = h.prompts_to(&session);
+        prompts
+            .iter()
+            .any(|text| text.contains("continue after reconnect"))
             && h.session_status(&session).await == SessionStatus::Idle
     })
     .await;
@@ -1431,13 +1525,7 @@ async fn reconnect_keeps_the_live_relay_place_when_the_forced_setting_changes() 
         1
     );
     assert!(!kinds.iter().any(|kind| kind == "session_end"));
-    h.store
-        .set_goal_status(
-            session.goal_id.as_deref().unwrap(),
-            ariadne_core::GoalStatus::Cancelled,
-        )
-        .await
-        .unwrap();
+    h.cancel(session.task_id.as_deref().unwrap()).await;
     runtime.kill_and_wait(&session.id).await;
 }
 
@@ -2157,13 +2245,7 @@ async fn assert_failed_relay_is_swept(fault: &str, keep_healthy: bool) {
     h.agent_runs(&healthy).await;
     if !keep_healthy {
         h.launcher.acp.kill_and_wait(&healthy.id).await;
-        h.store
-            .set_goal_status(
-                healthy.goal_id.as_deref().unwrap(),
-                ariadne_core::GoalStatus::Cancelled,
-            )
-            .await
-            .unwrap();
+        h.cancel(healthy.task_id.as_deref().unwrap()).await;
         let place = ariadne_daemon::place::Place::find(
             Some("tmux"),
             std::env::var_os("PATH").as_deref(),
@@ -2196,13 +2278,9 @@ async fn assert_failed_relay_is_swept(fault: &str, keep_healthy: bool) {
         .set_session_status(&dead.id, SessionStatus::Idle)
         .await
         .unwrap();
-    h.store
-        .set_goal_status(
-            dead.goal_id.as_deref().unwrap(),
-            ariadne_core::GoalStatus::Cancelled,
-        )
-        .await
-        .unwrap();
+    if keep_healthy {
+        h.cancel(dead.task_id.as_deref().unwrap()).await;
+    }
     match fault {
         "missing launch" => {}
         "unreadable launch" => std::fs::create_dir(&launch_path).unwrap(),
@@ -2265,18 +2343,16 @@ async fn assert_failed_relay_is_swept(fault: &str, keep_healthy: bool) {
             TIMEOUT,
             "healthy relay receives input after recovery",
             || async {
-                h.agent.calls_of("session/prompt").len() == 1
+                // The scheduler briefs it on its step too.
+                let prompts = h.prompts_to(&healthy);
+                prompts
+                    .iter()
+                    .any(|text| text.contains("continue past a failed relay"))
                     && h.session_status(&healthy).await == SessionStatus::Idle
             },
         )
         .await;
+        h.cancel(healthy.task_id.as_deref().unwrap()).await;
     }
-    h.store
-        .set_goal_status(
-            healthy.goal_id.as_deref().unwrap(),
-            ariadne_core::GoalStatus::Cancelled,
-        )
-        .await
-        .unwrap();
     runtime.kill_and_wait(&healthy.id).await;
 }

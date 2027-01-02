@@ -16,6 +16,10 @@ use super::classify::{
 use super::convert::event_dto;
 use super::error::{ApiResult, Json};
 
+/// Why a list refuses the two task filters at once.
+pub(super) const TASK_AND_TREE: &str = "`task` and `tree` cannot both be set: `task` keeps one task, \
+     and `tree` keeps it with its subtasks";
+
 /// List agent events (poll with `after` for tailing, or read the newest with
 /// `order=desc` and walk back with `before`).
 #[utoipa::path(get, path = "/v1/events", tag = "events",
@@ -26,12 +30,15 @@ pub(crate) async fn list(
     Query(q): Query<EventListQuery>,
     Query(page): Query<Page>,
 ) -> ApiResult<Json<Vec<AgentEventDto>>> {
+    if q.task.is_some() && q.tree.is_some() {
+        return Err(super::error::ApiError::bad_request(TASK_AND_TREE));
+    }
     let events = state
         .store
         .list_events(EventFilter {
             session_id: q.session,
             task_id: q.task,
-            goal_id: q.goal,
+            tree_id: q.tree,
             limit: page.limit(),
             after: page.after,
             before: q.before,
@@ -91,7 +98,7 @@ async fn ingest_event_inner(
     // replaced still has its exit to report — a moment later, under the same
     // session and, on a resumed conversation, the same internal id. Read as
     // the live agent's, that report retires a session whose agent is up and
-    // working: the goal then wants an orchestrator it already has, and the
+    // working: the task then wants an agent it already has, and the
     // row is left `exited` while its agent goes on writing to it.
     //
     // The launch each of them carries is what tells them apart. Only a
@@ -125,8 +132,8 @@ async fn ingest_event_inner(
     // A relay replay of an effect already stored is old news: the first
     // ingest moved the row for it. A reconnect replays the setup of its
     // launch, `session_start` among it, and read again that would put an
-    // idle agent back to `running` with no turn to end it — a goal's
-    // orchestrator would then never hear what its tasks need
+    // idle agent back to `running` with no turn to end it — an
+    // orchestrator would then never hear what its subtasks need
     // (scheduler-attention-and-watchdogs).
     let mut replayed = false;
     let event = match relay_key {
@@ -208,7 +215,7 @@ async fn ingest_event_inner(
     //
     // Raising it asks one thing more: whether anybody is still waiting on
     // this agent. A reviewer's approval request after it has voted, or an
-    // orchestrator's after the goal left planning, is nobody's to answer —
+    // agent's after its task ended, is nobody's to answer —
     // the event is recorded and the status still follows it, only the flag is
     // withheld. Whether the session is still live enough to be asking is a
     // second condition, and one this handler deliberately does not test
@@ -237,7 +244,7 @@ async fn ingest_event_inner(
     // The end of an agent's process is no word from the agent: the runtime
     // reports its going, and a launch that went before it ever spoke is one
     // that died on arrival (scheduler-attention-and-watchdogs) — which stamping
-    // its activity here would hide, and a goal would start that agent again
+    // its activity here would hide, and a task would start that agent again
     // every tick.
     //
     // A `session.diagnosis` is no word from the agent either: it is the

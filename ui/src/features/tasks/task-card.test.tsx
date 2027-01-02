@@ -2,22 +2,43 @@
 
 import { screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
-import { expect, it } from "vitest"
+import { expect, it, vi } from "vitest"
 
 import type { TaskDto } from "@/api"
 import { qk, taskRow } from "@/api"
 import { dispatchDomainEvent } from "@/events/dispatch"
-import { GoalTasks } from "@/features/goals/goal-tasks"
-import { aTask, aTaskList, aTaskPage, aTaskRow, aTokenUsage, GOAL_ID } from "@/test/fixtures"
+import {
+  aFanOutStep,
+  aStep,
+  aTask,
+  aTaskList,
+  aTaskPage,
+  aTaskRow,
+  aTokenUsage,
+} from "@/test/fixtures"
 import { daemonFetch, jsonResponse, renderScreen } from "@/test/harness"
 import { BOX, LOCAL } from "@/test/hosts"
 import { taskListQueryOptions } from "./queries"
 import { TaskCard } from "./task-card"
+import { TaskSubtasks } from "./task-subtasks"
 
+const PARENT = aTask({ id: "parent", steps: [aFanOutStep()] })
 const STEPS = [
-  { id: "build", title: "Build", description: "Build the change.", skills: ["coding"], ranks: [] },
-  { id: "test", title: "Test", description: "Test the change.", skills: ["testing"], ranks: [] },
-  { id: "ship", title: "Ship", description: "Ship it.", skills: [], ranks: [] },
+  aStep({
+    id: "build",
+    title: "Build",
+    description: "Build the change.",
+    skills: ["coding"],
+    ranks: [],
+  }),
+  aStep({
+    id: "test",
+    title: "Test",
+    description: "Test the change.",
+    skills: ["testing"],
+    ranks: [],
+  }),
+  aStep({ id: "ship", title: "Ship", description: "Ship it.", skills: [], ranks: [] }),
 ]
 
 const SESSION = "01JSESSION000000000000001"
@@ -84,10 +105,10 @@ it("does not show a label for the local host", () => {
   expect(screen.queryByRole("img", { name: "local" })).toBeNull()
 })
 
-it("updates the goal task host label from task_updated without a reload", async () => {
-  const task = aTask({ host: "box", host_unreachable: false })
-  const options = taskListQueryOptions("local", { goal: GOAL_ID })
-  const { queryClient } = renderScreen(<GoalTasks host="local" goalId={GOAL_ID} steps={STEPS} />, {
+it("updates the host label of a subtask from task_updated without a reload", async () => {
+  const task = aTask({ parent_id: PARENT.id, host: "box", host_unreachable: false })
+  const options = taskListQueryOptions("local", { parent: PARENT.id })
+  const { queryClient } = renderScreen(<TaskSubtasks host="local" task={PARENT} steps={[]} />, {
     seed: (client) => {
       client.setQueryData(options.queryKey, aTaskList(aTaskPage([task])))
       client.setQueryData(qk.hosts.list(), [LOCAL, { ...BOX, color: "blue" }])
@@ -276,13 +297,15 @@ it("shows no pull request link without a pr_url, and no branch", () => {
 })
 
 it("keeps a long workflow on one line and folds its far steps", () => {
-  const many = Array.from({ length: 12 }, (_, i) => ({
-    id: `s${i}`,
-    title: `S${i}`,
-    description: "",
-    skills: [],
-    ranks: [],
-  }))
+  const many = Array.from({ length: 12 }, (_, i) =>
+    aStep({
+      id: `s${i}`,
+      title: `S${i}`,
+      description: "",
+      skills: [],
+      ranks: [],
+    }),
+  )
   renderScreen(<TaskCard host="local" task={aTaskRow({ step: "s11" })} steps={many} />)
   const track = screen.getByRole("list", { name: "Workflow steps" })
   expect(within(track).getAllByRole("listitem")).toHaveLength(12)
@@ -313,13 +336,15 @@ it("falls back to the task's update without session activity", () => {
 })
 
 it("lists the folded steps in the fold marker's tooltip", async () => {
-  const many = Array.from({ length: 8 }, (_, i) => ({
-    id: `s${i}`,
-    title: `S${i}`,
-    description: `Does ${i}.`,
-    skills: [],
-    ranks: [],
-  }))
+  const many = Array.from({ length: 8 }, (_, i) =>
+    aStep({
+      id: `s${i}`,
+      title: `S${i}`,
+      description: `Does ${i}.`,
+      skills: [],
+      ranks: [],
+    }),
+  )
   renderScreen(
     <TaskCard host="local" task={aTaskRow({ status: "in_progress", step: "s7" })} steps={many} />,
   )
@@ -389,7 +414,8 @@ it("labels a projected task by worker identity and keeps the source route", asyn
   const worker = aTask({
     host: "gpu",
     execution_context: {
-      source_goal: { daemon_id: "source", goal_id: "goal", title: "Source", description: "" },
+      source_parent: null,
+      source_daemon_id: "source",
       execution_owner: "worker",
       workflow: { name: "saved", steps: [] },
       revision: 1,
@@ -426,7 +452,8 @@ it("labels an unknown execution owner as unconfigured after identities resolve",
   const task = aTask({
     host: "gpu",
     execution_context: {
-      source_goal: { daemon_id: "source", goal_id: "goal", title: "Source", description: "" },
+      source_parent: null,
+      source_daemon_id: "source",
       execution_owner: "unknown-worker",
       workflow: { name: "saved", steps: [] },
       revision: 1,
@@ -496,9 +523,9 @@ it("shows no Stacked on badge when the task is stacked on nothing", () => {
 })
 
 it("drops the Stacked on badge when task_updated empties stacked_on", async () => {
-  const task = aTask({ status: "in_progress", stacked_on: ["up-1"] })
-  const options = taskListQueryOptions("local", { goal: GOAL_ID })
-  const { queryClient } = renderScreen(<GoalTasks host="local" goalId={GOAL_ID} steps={STEPS} />, {
+  const task = aTask({ parent_id: PARENT.id, stacked_on: ["up-1"] })
+  const options = taskListQueryOptions("local", { parent: PARENT.id })
+  const { queryClient } = renderScreen(<TaskSubtasks host="local" task={PARENT} steps={[]} />, {
     seed: (client) => {
       client.setQueryData(options.queryKey, aTaskList(aTaskPage([task])))
       client.setQueryData(qk.tasks.detail("local", "up-1"), aTask({ id: "up-1", title: "Lay it" }))
@@ -522,10 +549,17 @@ it("drops the Stacked on badge when task_updated empties stacked_on", async () =
 
 const SHARED_STEPS = [
   STEPS[0] as (typeof STEPS)[number],
-  { id: "fix", title: "Fix", description: "Fix it.", skills: [], ranks: [], session: "build" },
+  aStep({
+    id: "fix",
+    title: "Fix",
+    description: "Fix it.",
+    skills: [],
+    ranks: [],
+    session: "build",
+  }),
 ]
 
-function sharedCard(host = "local", taskHost?: string, route = "/goals?goal=g1") {
+function sharedCard(host = "local", taskHost?: string, route = "/tasks?task=t0") {
   const task = aTask({
     id: "t1",
     host: taskHost ?? host,
@@ -548,7 +582,7 @@ function sharedCard(host = "local", taskHost?: string, route = "/goals?goal=g1")
   })
 }
 
-it("opens the shared session under the card's task, not the open panel's goal", async () => {
+it("opens the shared session under the card's task, not the task of the open panel", async () => {
   sharedCard()
   await userEvent
     .setup({ delay: null })
@@ -570,13 +604,14 @@ it("opens the shared session on the host of the card's own panel link", async ()
 
 it("pushes the shared session link where no panel is open", async () => {
   const user = userEvent.setup({ delay: null })
-  sharedCard("local", "local", "/goals")
+  sharedCard("local", "local", "/tasks")
   await user.hover(within(screen.getAllByRole("listitem")[1] as HTMLElement).getByLabelText("Fix"))
-  const before = window.history.length
+  const push = vi.spyOn(window.history, "pushState")
   const link = await screen.findByRole("link", { name: /^session …/ })
   link.click()
   await waitFor(() => expect(window.location.search).toContain("task=t1"))
-  expect(window.history.length).toBe(before + 1)
+  expect(push).toHaveBeenCalledTimes(1)
+  push.mockRestore()
 })
 
 it("describes a shared column by its owner's agent for a screen reader", () => {

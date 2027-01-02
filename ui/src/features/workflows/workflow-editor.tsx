@@ -17,6 +17,7 @@ import { useWorkflowEditing } from "./use-workflow-editing"
 import { workflowLanguage } from "./workflow-language"
 import { WorkflowPreview } from "./workflow-preview"
 
+/** The editor of one workflow. Give it the name as its `key`: no draft or preview goes to the next one. */
 export function WorkflowEditor({
   workflow,
   onDeleted,
@@ -31,7 +32,6 @@ export function WorkflowEditor({
   const [confirmReset, setConfirmReset] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
   const control = useRef<HTMLButtonElement | null>(null)
-  const name = useRef(workflow.name)
   const synced = useRef(workflow.document)
   const saving = useRef<string | null>(null)
   const draft = useRef(document)
@@ -42,14 +42,6 @@ export function WorkflowEditor({
   const { parsed, problems, extensions } = useWorkflowEditing(document)
 
   useEffect(() => {
-    if (workflow.name !== name.current) {
-      name.current = workflow.name
-      synced.current = workflow.document
-      saving.current = null
-      setDocument(workflow.document)
-      setChangedElsewhere(false)
-      return
-    }
     if (workflow.document === synced.current) return
     if (saving.current === workflow.document) {
       synced.current = workflow.document
@@ -60,7 +52,7 @@ export function WorkflowEditor({
       synced.current = workflow.document
       setDocument(workflow.document)
     } else setChangedElsewhere(true)
-  }, [workflow.name, workflow.document])
+  }, [workflow.document])
 
   const dirty = document !== workflow.document
   useEffect(() => {

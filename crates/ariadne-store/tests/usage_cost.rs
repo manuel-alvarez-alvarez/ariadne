@@ -60,7 +60,6 @@ impl World {
         let store = Store::open(dir.path().join("test.db")).await.unwrap();
         let session = store
             .create_session(NewSession {
-                goal_id: None,
                 task_id: None,
                 seat: None,
                 task_agent_id: None,

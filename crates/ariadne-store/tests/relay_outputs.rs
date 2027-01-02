@@ -6,7 +6,6 @@ use ariadne_store::{NewSession, Store};
 async fn session(store: &Store) -> String {
     store
         .create_session(NewSession {
-            goal_id: None,
             task_id: None,
             seat: None,
             task_agent_id: None,

@@ -1,4 +1,4 @@
-//! What the scheduler still does for a task without a goal once it has ended
+//! What the scheduler still does for a task with no parent once it has ended
 //! (scheduler-attention-and-watchdogs): the cleanup it owes, once, and nothing
 //! after it.
 
@@ -75,7 +75,7 @@ pub(crate) async fn idle_daemon() -> (Harness, Repository, PathBuf) {
     (h, repo, path)
 }
 
-/// A task without a goal in `status`, with its branch and its worktree.
+/// A task with no parent in `status`, with its branch and its worktree.
 pub(crate) async fn ended_task(
     h: &Harness,
     repo: &Repository,
@@ -92,6 +92,7 @@ pub(crate) async fn ended_task(
             workflow: None,
             agents: vec![NewTaskAgent::new("", Vec::<String>::new(), test_pin())],
             base_branch: None,
+            issue_url: None,
         })
         .await
         .unwrap();
@@ -233,7 +234,7 @@ const KEPT: TaskCleanup = TaskCleanup {
 };
 
 async fn queued(h: &Harness, wanted: TaskCleanup, task: &Task) -> bool {
-    let tasks = h.store.tasks_without_local_goals(wanted).await.unwrap();
+    let tasks = h.store.tasks_with_work(wanted).await.unwrap();
     tasks.iter().any(|queued| queued.id == task.id)
 }
 
@@ -376,7 +377,6 @@ async fn an_ended_task_is_queued_again_only_for_new_cleanup_work() {
 
     let agent = h.store.list_task_agents(&task.id).await.unwrap().remove(0);
     let session = |seat| NewSession {
-        goal_id: None,
         task_id: Some(task.id.clone()),
         seat: Some(seat),
         task_agent_id: (seat == Seat::Agent).then(|| agent.id.clone()),

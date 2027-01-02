@@ -1,23 +1,24 @@
 /**
  * The sessions screen's filters, as URL search params.
  *
- * They live in the URL for the reason the goals board's does: every other bit
+ * They live in the URL for the reason the tasks board's does: every other bit
  * of screen state is already there, a reload is routine in a hash-router
  * desktop app, and a narrowed screen is worth linking to. Each is one value —
- * `?status=failed`, `?seat=agent`, `?goal=<id>`, `?task=<id>` — and an
+ * `?status=failed`, `?seat=agent`, `?task=<id>`, `?tree=<id>` — and an
  * absent param is no filter.
  *
- * The last two are the daemon's own list filters, and on this screen they are
- * the screen's: `#/sessions?goal=<id>` is every agent that has run for one
- * goal, with a chip above the table saying so. Everywhere else those two params
- * open panels, which is why `components/detail-panels.tsx` has to know that this
- * screen claims them — the one place in the app where a param means two things.
+ * The last two are the daemon's own list filters, of which the URL has one at
+ * most: `#/sessions?task=<id>` is every agent that has run for that task alone,
+ * and `?tree=<id>` is those of its subtasks too, with a chip in the header
+ * saying so. Everywhere else `?task=` opens a panel, which is why
+ * `components/detail-panels.tsx` has to know that this screen claims it — the
+ * one place in the app where a param means two things.
  *
  * The URL only lasts as long as the user is on the screen, and the sidebar
  * links to a bare `/sessions`. So every selection is mirrored into the
  * persisted settings and put back on an entry that carries none of its own
  * — see `restoreSessionFilters` and `use-session-filters.ts`, which follow the
- * goals board's `filters.ts` / `use-status-filter.ts` pair.
+ * tasks board's `filters.ts` / `use-status-filter.ts` pair.
  */
 
 import {
@@ -34,39 +35,36 @@ import { SESSION_STATUS_META } from "./session-display"
 /** The params the filters travel in, alongside `?session=`. */
 export const STATUS_PARAM = "status"
 export const SEAT_PARAM = "seat"
-/** The two the daemon answers itself, and the ones a chip stands for. */
-export const GOAL_PARAM = "goal"
+/** The two that the chip stands for: one task, or a task with its subtasks. */
 export const TASK_PARAM = "task"
+export const TREE_PARAM = "tree"
 
 /**
- * The host a chip's id belongs to, beside it. An id is only unique on the host
+ * The host the chip's id belongs to, beside it. An id is only unique on the host
  * that minted it, so a chip without one is `local`'s, as a panel link without
  * `?host=` is.
  */
-const GOAL_HOST_PARAM = "goal_host"
 const TASK_HOST_PARAM = "task_host"
 
 /** The params this screen remembers, and the only ones `filterBy` writes. */
 export type FilterParam =
   | typeof STATUS_PARAM
   | typeof SEAT_PARAM
-  | typeof GOAL_PARAM
   | typeof TASK_PARAM
+  | typeof TREE_PARAM
 
-/** The two that narrow the list to one piece of work, in the chips' order. */
-const SCOPE_PARAMS = [GOAL_PARAM, TASK_PARAM] as const
+/** Which of the two the chip is about. */
+type ScopeParam = typeof TASK_PARAM | typeof TREE_PARAM
 
-/** Which of the two a scope filter is about. */
-type ScopeParam = (typeof SCOPE_PARAMS)[number]
-
-/** The param each scope keeps its host in. */
-const HOST_PARAM_OF: Record<ScopeParam, string> = {
-  [GOAL_PARAM]: GOAL_HOST_PARAM,
-  [TASK_PARAM]: TASK_HOST_PARAM,
+/** What the list is narrowed to: a task of one host, alone or with its subtasks. */
+export interface TaskScope {
+  id: string
+  host: Host
+  withSubtasks: boolean
 }
 
-/** The params a chip travels in, host included, for the ones that clear it. */
-export const SCOPE_QUERY_PARAMS = [GOAL_PARAM, GOAL_HOST_PARAM, TASK_PARAM, TASK_HOST_PARAM]
+/** The params the chip travels in, host included, for the ones that clear it. */
+export const SCOPE_QUERY_PARAMS = [TASK_PARAM, TREE_PARAM, TASK_HOST_PARAM]
 
 /** No filter, in both dropdowns: the value a param that is absent stands for. */
 export const ALL = "all"
@@ -123,20 +121,24 @@ export function readSeatFilter(params: URLSearchParams): Seat | null {
 }
 
 /**
- * The id a `?goal=` or `?task=` narrows the list to, or `null`.
+ * The task that `?tree=` or `?task=` narrows the list to, or `null`. Its host is
+ * `local` when the param of it is absent.
  *
  * There is no vocabulary to check it against the way a status or a seat is
  * checked — it is an id, and only the daemon knows which ones exist. An id
  * nothing answers for is a list with nothing in it and a chip that clears it,
  * which is a better answer than silently dropping what the URL asked for.
  */
-export function readScopeFilter(params: URLSearchParams, param: ScopeParam): string | null {
-  return parseScopeFilter(params.get(param))
+export function readScope(params: URLSearchParams): TaskScope | null {
+  const host = params.get(TASK_HOST_PARAM)?.trim() || LOCAL_HOST
+  const tree = parseScopeFilter(params.get(TREE_PARAM))
+  if (tree) return { id: tree, host, withSubtasks: true }
+  const task = parseScopeFilter(params.get(TASK_PARAM))
+  return task ? { id: task, host, withSubtasks: false } : null
 }
 
-/** The host a `?goal=` or `?task=` belongs to: `local` when its param is absent. */
-export function readScopeHost(params: URLSearchParams, param: ScopeParam): Host {
-  return params.get(HOST_PARAM_OF[param])?.trim() || LOCAL_HOST
+function isScopeParam(param: FilterParam): param is ScopeParam {
+  return param === TASK_PARAM || param === TREE_PARAM
 }
 
 function parseScopeFilter(value: string | null): string | null {
@@ -160,10 +162,11 @@ export function withFilter(
   const next = new URLSearchParams(params)
   if (value === ALL || value === "") next.delete(param)
   else next.set(param, value)
-  if (param === GOAL_PARAM || param === TASK_PARAM) {
-    const hostParam = HOST_PARAM_OF[param]
-    if (value === ALL || value === "" || host === LOCAL_HOST) next.delete(hostParam)
-    else next.set(hostParam, host)
+  if (isScopeParam(param)) {
+    // One of the two at most, with the one host that both share.
+    next.delete(param === TASK_PARAM ? TREE_PARAM : TASK_PARAM)
+    if (!next.has(param) || host === LOCAL_HOST) next.delete(TASK_HOST_PARAM)
+    else next.set(TASK_HOST_PARAM, host)
   }
   return next
 }
@@ -193,9 +196,8 @@ export function seatFilterLabel(value: Seat | null): string {
 interface RememberedFilters {
   status: string
   seat: string
-  goal: string
   task: string
-  goalHost: string
+  tree: string
   taskHost: string
 }
 
@@ -228,12 +230,10 @@ export function restoreSessionFilters(
     const seat = parseSeatFilter(remembered.seat)
     if (seat) next = withFilter(next, SEAT_PARAM, seat)
   }
-  for (const param of SCOPE_PARAMS) {
-    if (params.has(param)) continue
-    const goal = param === GOAL_PARAM
-    const scope = parseScopeFilter(goal ? remembered.goal : remembered.task)
-    const host = (goal ? remembered.goalHost : remembered.taskHost) || LOCAL_HOST
-    if (scope) next = withFilter(next, param, scope, host)
+  if (!params.has(TASK_PARAM) && !params.has(TREE_PARAM)) {
+    const param = parseScopeFilter(remembered.tree) ? TREE_PARAM : TASK_PARAM
+    const id = parseScopeFilter(param === TREE_PARAM ? remembered.tree : remembered.task)
+    if (id) next = withFilter(next, param, id, remembered.taskHost || LOCAL_HOST)
   }
   return next === params ? null : next
 }

@@ -201,7 +201,7 @@ pub(crate) async fn repository(h: &Harness, path: &Path) -> String {
         .json(
             post_json(
                 "/v1/repositories",
-                json!({"path": path, "forge": {"enabled": true}}),
+                json!({"default_workflow": "develop-review-land", "path": path, "forge": {"enabled": true}}),
             ),
             StatusCode::CREATED,
         )
@@ -358,14 +358,13 @@ async fn an_open_request_i_review_gets_one_session_detached_at_its_head() {
 
     assert_eq!(session.model, PIN);
     assert_eq!(session.seat.as_deref(), Some("reviewer"));
-    // The review is one goal-less task (reviewing-a-request).
+    // The review is one task (reviewing-a-request).
     let task = h
         .store
         .active_pr_task(&repo, 1, ariadne_core::workflow::PrOperation::Review)
         .await
         .unwrap()
         .expect("the review's task");
-    assert_eq!(session.goal_id, None);
     assert_eq!(session.task_id.as_deref(), Some(task.id.as_str()));
     assert!(session.task_agent_id.is_some());
     let worktree = PathBuf::from(session.worktree_path.clone().unwrap());
@@ -458,8 +457,7 @@ async fn an_asked_review_starts_on_a_draft_and_outlives_its_draft_state() {
 
 /// A request that asks for my review starts no session until the user
 /// asks Ariadne for one: every review starts manually now, and there is no
-/// repository pin left to start one on its own (the goal this whole task
-/// is for).
+/// repository pin left to start one on its own.
 #[tokio::test]
 async fn a_review_requested_pull_request_starts_no_session_until_asked() {
     let stub = stub_forge_cli(json!([]));
@@ -2183,12 +2181,12 @@ fn put_review(repo: &str, body: Value) -> Request<Body> {
         .unwrap()
 }
 
-/// Asking for a review makes one goal-less task in the fixed `review`
+/// Asking for a review makes one task in the fixed `review`
 /// column, and the review session is that task's agent: the task and the
-/// request's own DTO name each other, and no goal or orchestrator exists. A
+/// request's own DTO name each other, and no orchestrator exists. A
 /// repeated ask keeps the task, and a new pin moves onto the same agent.
 #[tokio::test]
-async fn a_review_is_one_goal_less_task_and_a_repeat_keeps_it() {
+async fn a_review_is_one_task_and_a_repeat_keeps_it() {
     use ariadne_core::workflow::PrOperation;
     let stub = stub_forge_cli(json!([]));
     let h = request_harness().forge_cli(&stub).await;
@@ -2205,8 +2203,7 @@ async fn a_review_is_one_goal_less_task_and_a_repeat_keeps_it() {
         .await
         .unwrap()
         .expect("the review's task");
-    assert!(h.store.list_goals(&[]).await.unwrap().is_empty(), "no goal");
-    assert_eq!(open.goal_id, None);
+    assert_eq!(open.parent_id, None);
     assert!(
         h.sessions_of(&open.id)
             .await
@@ -2215,7 +2212,6 @@ async fn a_review_is_one_goal_less_task_and_a_repeat_keeps_it() {
         "no orchestrator plans it"
     );
     let task: Value = h.get(&format!("/v1/tasks/{}", open.id)).await;
-    assert_eq!(task["goal_id"], Value::Null);
     assert_eq!(task["status"], "in_progress");
     assert_eq!(task["step"], "review");
     assert_eq!(task["operation"], "review");
@@ -2229,7 +2225,6 @@ async fn a_review_is_one_goal_less_task_and_a_repeat_keeps_it() {
     let row: Value = h.get(&format!("/v1/pull-requests/{id}")).await;
     assert_eq!(row["operations"][0]["operation"], "review");
     assert_eq!(row["operations"][0]["task_id"], open.id);
-    assert!(row["operations"][0].get("goal_id").is_none());
 
     h.store
         .set_model_ranks(&[(
@@ -2254,7 +2249,6 @@ async fn a_review_is_one_goal_less_task_and_a_repeat_keeps_it() {
         .unwrap()
         .unwrap();
     assert_eq!(again.id, open.id);
-    assert!(h.store.list_goals(&[]).await.unwrap().is_empty());
     assert!(h.session_status(&session).await.is_live());
     assert_eq!(sessions(&h, &id).await.len(), 1);
     let agent = &h.store.list_task_agents(&open.id).await.unwrap()[0];
@@ -2620,7 +2614,6 @@ async fn a_pass_between_the_task_and_the_ask_of_a_start_waits_for_the_start() {
         .unwrap();
     drop(held);
     let session = idle_session(&h, &id).await;
-    assert_eq!(session.goal_id, None);
     assert_eq!(session.task_id.as_deref(), Some(owner.task.id.as_str()));
     assert_eq!(
         h.status(&owner.task.id).await,
@@ -3111,7 +3104,6 @@ impl Unkept {
         self.h
             .store
             .create_session(NewSession {
-                goal_id: None,
                 task_id: None,
                 seat: Some(seat),
                 task_agent_id: None,
@@ -3521,9 +3513,9 @@ async fn the_reads_of_a_task_kept_request_use_its_current_agents_worktree() {
     stub.reprogram(script(&Shown::open(&second)));
     let repo = repository(&h, &path).await;
     let record = h.store.get_repository(&repo).await.unwrap();
-    let goal = h.goal_on(&record, crate::common::test_pin()).await;
+    let parent = h.parent_on(&record, crate::common::test_pin()).await;
     let task = h
-        .task_on(&goal, &record, "Keep", crate::common::test_pin())
+        .task_on(&parent, &record, "Keep", crate::common::test_pin())
         .await;
     h.advance(&task, ariadne_core::TaskStatus::InProgress).await;
     let task = h.store.get_task(&task.id).await.unwrap();
@@ -3562,7 +3554,6 @@ async fn the_reads_of_a_task_kept_request_use_its_current_agents_worktree() {
         );
         h.store
             .create_session(ariadne_store::NewSession {
-                goal_id: Some(goal.id.clone()),
                 task_id: Some(task.id.clone()),
                 seat: Some(ariadne_core::Seat::Agent),
                 task_agent_id: Some(agent.to_string()),
@@ -3606,9 +3597,9 @@ async fn a_file_read_needs_no_base_and_no_forge() {
     stub.reprogram(script(&Shown::open(&second)));
     let repo = repository(&h, &path).await;
     let record = h.store.get_repository(&repo).await.unwrap();
-    let goal = h.goal_on(&record, crate::common::test_pin()).await;
+    let parent = h.parent_on(&record, crate::common::test_pin()).await;
     let task = h
-        .task_on(&goal, &record, "Keep", crate::common::test_pin())
+        .task_on(&parent, &record, "Keep", crate::common::test_pin())
         .await;
     h.advance(&task, ariadne_core::TaskStatus::InProgress).await;
     let task = h.store.get_task(&task.id).await.unwrap();
@@ -3635,7 +3626,6 @@ async fn a_file_read_needs_no_base_and_no_forge() {
     );
     h.store
         .create_session(ariadne_store::NewSession {
-            goal_id: Some(goal.id.clone()),
             task_id: Some(task.id.clone()),
             seat: Some(ariadne_core::Seat::Agent),
             task_agent_id: Some(current.id.clone()),

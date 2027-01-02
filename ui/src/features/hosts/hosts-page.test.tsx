@@ -544,6 +544,27 @@ it("shows the agents that a host is blocked on, failed to install or cannot take
   expect(cellsOf("older").problem.textContent).toBe(older)
 })
 
+it("shows the one problem of a host to update", async () => {
+  const message = "update Ariadne on host box: it takes no workflow and neither repository option"
+  const error = `workflows: ${message}`
+  const problems = [
+    {
+      kind: "failure" as const,
+      item: "workflows",
+      message,
+      at: "2027-01-02T10:00:00Z",
+      attempts: 3,
+    },
+  ]
+  stubHosts({}, [LOCAL, { ...BOX, sync: { ...BOX.sync, state: "failed", error, problems } }])
+  renderScreen(<HostsPage />)
+
+  await waitFor(() => expect(cellsOf("box").problem.textContent).toBe(error))
+  expect(pillsOf("box")).toContain("Sync: Sync failed")
+  // The screen adds no second message of its own.
+  expect(screen.getAllByText(/update/i)).toHaveLength(1)
+})
+
 it("says the hosts did not load after a failed first read, and keeps local and the saved setups usable", async () => {
   const setup = {
     name: "builder",

@@ -19,7 +19,7 @@ interface HostSelection {
   read: Host[]
   /**
    * The hosts a screen reads to find what runs on the selection: `read` and
-   * every reachable host, since a goal's daemon lists the tasks it runs on
+   * every reachable host, since a daemon lists the tasks it runs on
    * another host.
    */
   scope: Host[]

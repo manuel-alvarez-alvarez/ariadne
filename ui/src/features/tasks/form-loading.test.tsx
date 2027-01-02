@@ -27,21 +27,19 @@ it("shows a skeleton for the tunnel switch until its query answers", () => {
 })
 it("shows skeletons for every setting of the New dialog until its lists answer", () => {
   pending()
-  openNewDialog({ kind: "goal" })
+  openNewDialog()
   skeleton("Loading repositories")
   skeleton("Loading workflows")
-  skeleton("Loading models")
+  skeleton("Loading agents")
   skeleton("Loading hosts")
 })
-it("shows skeletons for task fields until goal detail answers", () => {
+it("shows a skeleton for the repository of a task until the repositories answer", () => {
   pending()
   const task = aTask({ execution_context: null })
   renderScreen(<EditTaskDialog host="local" taskId={task.id} open onOpenChange={() => {}} />, {
     seed: (client) => client.setQueryData(qk.tasks.detail("local", task.id), task),
   })
   skeleton("Loading repository")
-  skeleton("Loading steps")
-  skeleton("Loading dependencies")
 })
 it("shows a skeleton for unresolved dependency statuses", () => {
   pending()

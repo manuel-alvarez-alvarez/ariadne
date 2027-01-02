@@ -29,8 +29,8 @@ before that is refused, and the refusal says to enable the model first.
 
 Which repository applies:
 
-- Every column's agent on a task uses the task's repository.
-- A goal's orchestrator uses the goal's repository.
+- Each agent of a task, its orchestrator included, uses the repository of that
+  task.
 
 Claude has permission modes of its own, and in its `auto` mode it approves
 calls without asking. Ariadne starts every Claude session in Claude's `default`

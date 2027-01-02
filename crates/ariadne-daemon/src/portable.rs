@@ -37,7 +37,6 @@ impl std::fmt::Debug for PortableRuntime {
 #[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 struct Drain {
     tasks: HashSet<String>,
-    goals: HashSet<String>,
     pulls: HashSet<String>,
     sessions: HashSet<String>,
 }
@@ -95,14 +94,6 @@ impl PortableRuntime {
             .is_none_or(|drain| drain.tasks.contains(id))
     }
 
-    pub(crate) fn allows_goal(&self, id: &str) -> bool {
-        self.maintenance
-            .lock()
-            .unwrap()
-            .as_ref()
-            .is_none_or(|drain| drain.goals.contains(id))
-    }
-
     pub(crate) fn allows_pull(&self, id: &str, task: Option<&str>) -> bool {
         self.maintenance
             .lock()
@@ -123,10 +114,6 @@ impl PortableRuntime {
                     drain.tasks.contains(id)
                 } else {
                     drain.sessions.contains(&session.id)
-                        || session
-                            .goal_id
-                            .as_ref()
-                            .is_some_and(|id| drain.goals.contains(id))
                         || session
                             .pull_request_id
                             .as_ref()
@@ -271,9 +258,6 @@ impl PortableRuntime {
         let mut drain = Drain::default();
         for task in store.list_tasks(TaskFilter::default()).await? {
             if task.status() == TaskStatus::InProgress {
-                if let Some(goal) = &task.goal_id {
-                    drain.goals.insert(goal.clone());
-                }
                 if let Some(link) = store.task_pull_request(&task.id).await?
                     && let Some(pull) = store
                         .pull_request_by_number(&link.repository_id, link.number)
@@ -291,9 +275,6 @@ impl PortableRuntime {
             })
             .await?
         {
-            if let Some(id) = session.goal_id {
-                drain.goals.insert(id);
-            }
             if let Some(id) = session.pull_request_id {
                 drain.pulls.insert(id);
             }
@@ -348,7 +329,8 @@ impl PortableRuntime {
         }
     }
 
-    /// True only after admitted tasks and their active turns have ended.
+    /// True only after admitted tasks have ended, or wait with no agent at
+    /// work, and their active turns have ended.
     ///
     /// A session's row is no answer to whether a turn is in flight: it reads
     /// `running` from the agent's start on (scheduler-attention-and-watchdogs,
@@ -375,12 +357,16 @@ impl PortableRuntime {
                 return Ok(false);
             }
         }
-        Ok(!tasks
-            .iter()
-            .any(|task| drain.tasks.contains(&task.id) && task.status() == TaskStatus::InProgress)
-            && !pulls.iter().any(|pull| {
-                drain.pulls.contains(&pull.id) && (pull.review_asked || pull.babysit_asked)
-            }))
+        // A task that waits for its subtasks or for its approval runs no agent,
+        // and can wait for work that maintenance holds back (hosts, "Wait
+        // before process replacement").
+        Ok(!tasks.iter().any(|task| {
+            drain.tasks.contains(&task.id)
+                && task.status() == TaskStatus::InProgress
+                && task.wait().is_none()
+        }) && !pulls.iter().any(|pull| {
+            drain.pulls.contains(&pull.id) && (pull.review_asked || pull.babysit_asked)
+        }))
     }
 
     /// Restore admission after a failed restart and retain the failure for clients.
@@ -391,17 +377,13 @@ impl PortableRuntime {
 }
 
 /// Whether the drain waits on `session`: it was live when the drain began,
-/// or it works for a task or a goal the drain holds.
+/// or it works for a task the drain holds.
 fn drained(drain: &Drain, session: &AgentSession) -> bool {
     drain.sessions.contains(&session.id)
         || session
             .task_id
             .as_ref()
             .is_some_and(|id| drain.tasks.contains(id))
-        || session
-            .goal_id
-            .as_ref()
-            .is_some_and(|id| drain.goals.contains(id))
 }
 
 /// Whether `session` is starting, or its agent owes a turn: a startup prompt

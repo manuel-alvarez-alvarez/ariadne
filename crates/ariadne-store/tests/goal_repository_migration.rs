@@ -62,7 +62,7 @@ async fn each_goal_keeps_its_first_repository_by_path_and_base_branch() {
             .await
             .unwrap();
     let goals: Vec<(String, String)> =
-        sqlx::query_as("SELECT id, repository_id FROM goals ORDER BY id")
+        sqlx::query_as("SELECT id, repo_id FROM tasks WHERE parent_id IS NULL ORDER BY id")
             .fetch_all(&pool)
             .await
             .unwrap();
@@ -87,7 +87,7 @@ async fn a_task_in_another_repository_keeps_it() {
     let path = before_one_repository(dir.path()).await;
     let store = Store::open(&path).await.unwrap();
     let task = store.get_task("other").await.unwrap();
-    assert_eq!(task.goal_id.as_deref(), Some("paths"));
+    assert_eq!(task.parent_id.as_deref(), Some("paths"));
     assert_eq!(task.repo_id, "a");
     assert_eq!(task.branch, "its-branch");
     assert_eq!(task.status, "ready");

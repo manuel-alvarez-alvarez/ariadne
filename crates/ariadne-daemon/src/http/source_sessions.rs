@@ -17,26 +17,31 @@ use super::{
 /// How many far tasks of one host the listing reads at once.
 const LIST_READS: usize = 8;
 
-/// The worker rows of the far tasks of `goal`, or of `task` alone, under
+/// The far tasks whose worker sessions a listing adds: those of its
+/// one task, or of a task with each subtask below it.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct FarScope<'a> {
+    pub(crate) task: Option<&'a str>,
+    pub(crate) tree: Option<&'a str>,
+}
+
+/// The worker rows of the far tasks of `scope`, under
 /// their `far~` ids (hosts), and the hosts that did not answer. The hosts are
 /// read at once. A host that fails a read, or does not finish all its reads
 /// within `far_call`, loses its own rows and no other.
 pub(super) async fn list(
     state: &AppState,
-    goal: Option<&str>,
-    task: Option<&str>,
+    scope: FarScope<'_>,
 ) -> ApiResult<(Vec<SessionEntryDto>, Vec<String>)> {
-    let references = match (goal, task) {
-        (_, Some(task)) => state
-            .store
-            .source_task_reference(task)
-            .await?
-            .into_iter()
-            .filter(|reference| goal.is_none_or(|goal| reference.goal_id == goal))
-            .collect(),
-        (Some(goal), None) => state.store.goal_source_task_references(goal).await?,
+    let tasks = match (scope.task, scope.tree) {
+        (Some(task), _) => vec![task.to_string()],
+        (None, Some(tree)) => state.store.tree_task_ids(tree).await?,
         (None, None) => Vec::new(),
     };
+    let mut references = Vec::new();
+    for task in tasks {
+        references.extend(state.store.source_task_reference(&task).await?);
+    }
     let mut hosts: BTreeMap<String, Vec<SourceTaskReference>> = BTreeMap::new();
     for reference in references {
         hosts
@@ -92,8 +97,6 @@ async fn host_rows(
                         .into_iter()
                         .map(|mut entry| {
                             entry.id = format!("far~{}~{}", reference.id, entry.id);
-                            entry.goal_id =
-                                (!reference.goal_id.is_empty()).then(|| reference.goal_id.clone());
                             entry.task_id = Some(reference.id.clone());
                             entry.host = reference.host.clone();
                             entry.host_daemon_id = reference.worker_id.clone();
@@ -139,7 +142,6 @@ async fn task_rows(
 
 /// `GET /v1/events` of a far session (`far~TASK~SESSION`), or of a far task
 /// with no session, read from the worker under the source scope (hosts).
-/// The worker holds no source goal, so `goal` is checked here and not sent.
 pub(super) async fn events(
     state: &AppState,
     headers: &axum::http::HeaderMap,
@@ -148,25 +150,23 @@ pub(super) async fn events(
     query: ariadne_api::events::EventListQuery,
     page: ariadne_api::Page,
 ) -> ApiResult<Response> {
-    let ctx = super::caller::call_ctx(&state.store, headers).await?;
+    let ctx = super::caller::task_ctx(&state.store, headers, &reference.id).await?;
     super::caller::ensure_task_scope(&ctx, &reference.id)?;
-    if ctx
-        .session
-        .as_ref()
-        .is_some_and(|s| s.goal_id.as_deref() != Some(&reference.goal_id))
-    {
-        return Err(ApiError::forbidden(
-            "session belongs to another source goal",
-        ));
-    }
     if query
         .task
         .as_deref()
         .is_some_and(|task| task != reference.id)
-        || query
-            .goal
-            .as_deref()
-            .is_some_and(|goal| goal != reference.goal_id)
+    {
+        return Ok(axum::Json(Vec::<AgentEventDto>::new()).into_response());
+    }
+    // The worker holds no parent of this task, so `tree` is read here and not
+    // sent.
+    if let Some(tree) = &query.tree
+        && !state
+            .store
+            .tree_task_ids(tree)
+            .await?
+            .contains(&reference.id)
     {
         return Ok(axum::Json(Vec::<AgentEventDto>::new()).into_response());
     }
@@ -175,7 +175,7 @@ pub(super) async fn events(
         .get_json(&format!("/v1/tasks/{}", reference.id))
         .await
         .map_err(|e| super::tasks::far_error(&reference.host, e))?;
-    if task.execution_context.as_ref().map(|c| &c.execution_owner) != Some(&reference.worker_id) {
+    if !super::source_tasks::runs_on_its_worker(&task, &reference) {
         return Err(ApiError::conflict(
             "host names a different worker; restore the original worker",
         ));
@@ -237,17 +237,8 @@ pub(super) async fn route(
     session_id: &str,
     suffix: &str,
 ) -> ApiResult<Response> {
-    let ctx = super::caller::call_ctx(&state.store, request.headers()).await?;
+    let ctx = super::caller::task_ctx(&state.store, request.headers(), &reference.id).await?;
     super::caller::ensure_task_scope(&ctx, &reference.id)?;
-    if ctx
-        .session
-        .as_ref()
-        .is_some_and(|s| s.goal_id.as_deref() != Some(&reference.goal_id))
-    {
-        return Err(ApiError::forbidden(
-            "session belongs to another source goal",
-        ));
-    }
     if request.method() != Method::GET
         && !matches!(
             ctx.actor,
@@ -266,11 +257,9 @@ pub(super) async fn route(
     }
     if request.method() != Method::GET
         && !matches!(suffix, "kill" | "console/cancel")
-        && !reference.goal_id.is_empty()
-        && state.store.get_goal(&reference.goal_id).await?.status()
-            == ariadne_core::GoalStatus::Cancelled
+        && reference.cancel_requested != 0
     {
-        return Err(ApiError::conflict("the source goal is cancelled"));
+        return Err(ApiError::conflict("the task is cancelled"));
     }
     let client = super::tasks::far_client(state, &reference.host)?;
     let session: SessionDto = client
@@ -286,7 +275,7 @@ pub(super) async fn route(
         .get_json(&format!("/v1/tasks/{}", reference.id))
         .await
         .map_err(|e| super::tasks::far_error(&reference.host, e))?;
-    if task.execution_context.as_ref().map(|c| &c.execution_owner) != Some(&reference.worker_id) {
+    if !super::source_tasks::runs_on_its_worker(&task, &reference) {
         return Err(ApiError::conflict(
             "host names a different worker; restore the original worker",
         ));

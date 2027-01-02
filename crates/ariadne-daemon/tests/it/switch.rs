@@ -15,8 +15,7 @@ use axum::http::StatusCode;
 use serde_json::json;
 
 use ariadne_api::sessions::SessionDto;
-use ariadne_core::{GoalStatus, PromptKind, Seat, SessionStatus, TaskStatus};
-use ariadne_daemon::agents::prompts;
+use ariadne_core::{Seat, SessionStatus, TaskStatus};
 use ariadne_daemon::scheduler::QUIET_RELAUNCH_SECS;
 use ariadne_store::{AgentPin, AgentSession, NewAgentEvent, SessionFilter};
 
@@ -59,15 +58,19 @@ async fn first_turn_done(h: &Harness, session: &AgentSession) {
 }
 
 /// A task in its first column on a repo on disk, its agents pinned to
-/// [`FROM`]: the goal active and the task in progress, as a column's agent
+/// [`FROM`]: the parent waits and the task is in progress, as a column's agent
 /// is only ever started on.
 async fn in_progress(h: &Harness) -> Cast {
     h.git_repo("repo");
     let cast = h.cast_pinned(FROM).await;
-    let goal = h.activate(&cast.goal).await;
+    let parent = h.activate(&cast.parent).await;
     h.advance(&cast.task, TaskStatus::InProgress).await;
     let task = h.store.get_task(&cast.task.id).await.unwrap();
-    Cast { goal, task, ..cast }
+    Cast {
+        parent,
+        task,
+        ..cast
+    }
 }
 
 /// Start the develop column's agent and hand it the column's first briefing,
@@ -80,7 +83,7 @@ async fn briefed_develop(h: &Harness, cast: &Cast) -> (AgentSession, String) {
         .await
         .unwrap();
     let task = h.store.get_task(&cast.task.id).await.unwrap();
-    let steps = h.store.goal_steps(&cast.goal.id).await.unwrap();
+    let steps = h.subflow(&cast.parent).await;
     let step = steps.iter().find(|s| s.id == "develop").unwrap();
     let briefing = h
         .launcher
@@ -133,7 +136,7 @@ async fn a_pass_during_a_switch_starts_no_second_agent_on_the_seat() {
     assert_eq!(h.agent.launches_for(&old.id).len(), 1, "no second launch");
 }
 
-/// The same for the goal's seat: an orchestrator in planning that went silent
+/// The same for the seat of the parent: an orchestrator that plans and went silent
 /// is due a relaunch, and none comes while a switch of it is under way.
 #[tokio::test]
 async fn a_pass_during_a_switch_relaunches_no_silent_orchestrator() {
@@ -143,12 +146,12 @@ async fn a_pass_during_a_switch_relaunches_no_silent_orchestrator() {
     held["hold_config_value"] = json!({"value": "b", "wait_for": release.display().to_string()});
     h.agent.reprogram(held);
     h.git_repo("repo");
-    let goal = h.planning_goal().await;
-    h.notify_goal(&goal.id);
+    let parent = h.planning_parent().await;
+    h.notify(&parent.id);
     let sessions = async || {
         h.store
             .list_sessions(SessionFilter {
-                goal_id: Some(goal.id.clone()),
+                task_id: Some(parent.id.clone()),
                 ..Default::default()
             })
             .await
@@ -169,7 +172,7 @@ async fn a_pass_during_a_switch_relaunches_no_silent_orchestrator() {
         })
         .await;
         h.launched_ago(&old, QUIET_RELAUNCH_SECS + 60).await;
-        h.notify_goal(&goal.id);
+        h.notify(&parent.id);
         h.flush_scheduler().await;
         let launches = h.agent.launches_for(&old.id).len();
         std::fs::write(&release, "").unwrap();
@@ -485,10 +488,7 @@ async fn a_switched_agent_reads_the_whole_last_return_report_of_its_column() {
     let h = harness().scheduler().second_agent().await;
     h.git_repo("repo");
     let cast = h.cast_pinned(FROM).await;
-    h.store
-        .set_goal_status(&cast.goal.id, GoalStatus::Active)
-        .await
-        .unwrap();
+    h.activate(&cast.parent).await;
     h.notify(&cast.task.id);
     let develop = h.step_session(&cast.task, "develop").await;
     common::sh(
@@ -545,10 +545,7 @@ async fn a_same_agent_switch_keeps_an_inactive_column_idle() {
     let h = harness().scheduler().second_agent().await;
     h.git_repo("repo");
     let cast = h.cast_pinned(FROM).await;
-    h.store
-        .set_goal_status(&cast.goal.id, GoalStatus::Active)
-        .await
-        .unwrap();
+    h.activate(&cast.parent).await;
     h.notify(&cast.task.id);
     let develop = h.step_session(&cast.task, "develop").await;
     common::sh(
@@ -605,39 +602,43 @@ async fn a_switched_agent_receives_an_older_user_correction_before_recent_noise(
     assert!(!prompt.contains("recent routine output"), "{prompt}");
 }
 
-/// An orchestrator switches the same way, and the goal's pin is what moves:
-/// the orchestrator's next spawn runs on the new model.
+/// An orchestrator switches the same way, and the pin of its step is what
+/// moves: its next start runs on the new model.
 #[tokio::test]
-async fn a_switched_orchestrator_moves_the_goals_pin() {
-    let h = harness().second_agent().await;
-    let repo = h.repository(&h.at("repo")).await;
-    let goal = h
-        .goal_on(
-            &repo,
-            AgentPin {
-                model: FROM.into(),
-                effort: None,
-            },
-        )
-        .await;
-    let old = h.launcher.spawn_orchestrator(&goal.id).await.unwrap();
+async fn a_switched_orchestrator_moves_the_pin_of_its_step() {
+    let h = harness().second_agent().scheduler().await;
+    let repo = h.repository(&h.git_repo("repo")).await;
+    let pin = AgentPin {
+        model: FROM.into(),
+        effort: None,
+    };
+    let parent = h.parent_on(&repo, pin).await;
+    h.notify(&parent.id);
+    let old = eventually_some(TIMEOUT, "the orchestrator to be idle", || async {
+        let session = h.sessions_of_tree(&parent.id).await.pop()?;
+        (session.status() == SessionStatus::Idle).then_some(session)
+    })
+    .await;
     first_turn_done(&h, &old).await;
-    let briefing = first_prompt(&h, &old.id);
+    // The briefing of its step follows the rules of the seat.
+    let first = h.prompts_to(&old).remove(0);
+    let briefing = &first[first.find("# Ship the UI").expect("the briefing")..];
 
     let new = switch(&h, &old, TO).await;
 
     assert_eq!(new.switched_from.as_deref(), Some(old.id.as_str()));
     assert_eq!(new.seat, Some(Seat::Orchestrator));
-    assert_eq!(new.goal_id.as_deref(), Some(goal.id.as_str()));
+    assert_eq!(new.task_id.as_deref(), Some(parent.id.as_str()));
     assert_eq!(h.session_status(&old).await, SessionStatus::Exited);
     assert_eq!(switched_event(&h, &old).await["to"], json!(new.id));
 
-    let resume =
-        prompts::template_for(PromptKind::OrchestratorResume).replace("{goal_title}", &goal.title);
-    assert_briefing_handoff_resume(&first_prompt(&h, &new.id), &briefing, Some(&resume));
+    let resume = RESUME
+        .replace("\"task\"", "\"Ship the UI\"")
+        .replace("at Develop", "at Plan");
+    assert_briefing_handoff_resume(&first_prompt(&h, &new.id), briefing, Some(&resume));
 
-    let goal = h.store.get_goal(&goal.id).await.unwrap();
-    assert_eq!(goal.model, TO);
+    let agents = h.store.list_task_agents(&parent.id).await.unwrap();
+    assert_eq!(agents[0].model, TO);
 }
 
 /// A session switched in the middle of a turn has that turn cancelled and
@@ -766,17 +767,14 @@ async fn two_switches_of_one_session_at_once_start_one_successor() {
     assert_eq!(live[0].switched_from.as_deref(), Some(old.id.as_str()));
 }
 
-/// A session of a cancelled goal is not switched, and an id that names no
+/// A session of a cancelled parent is not switched, and an id that names no
 /// session is a 404.
 #[tokio::test]
-async fn a_session_of_a_cancelled_goal_is_not_switched() {
+async fn a_session_of_a_cancelled_parent_is_not_switched() {
     let h = harness().second_agent().await;
     let cast = h.cast().await;
     let session = h.agent_session(&cast, "develop").await;
-    h.store
-        .set_goal_status(&cast.goal.id, GoalStatus::Cancelled)
-        .await
-        .unwrap();
+    h.cancel(&cast.parent.id).await;
 
     let err = h
         .error(
@@ -866,4 +864,37 @@ async fn the_switch_endpoint_is_in_the_openapi_document() {
         "#/components/schemas/SessionDto"
     );
     assert!(doc["components"]["schemas"]["SessionDto"]["properties"]["switched_from"].is_object());
+}
+
+/// The agent of a member moves to another model as the agent of a step does,
+/// and its successor is briefed on the part of the member.
+#[tokio::test]
+async fn a_member_switches_its_model() {
+    let h = harness().second_agent().scheduler().await;
+    let (task, _, [code, security]) = crate::parallel_steps::checked(&h).await;
+    first_turn_done(&h, &code).await;
+    let new = switch(&h, &code, TO).await;
+    assert_eq!(new.model, TO);
+    let prompt = first_prompt(&h, &new.id);
+    for part in [HANDOFF, "Read each changed line.", "at Review code."] {
+        assert!(prompt.contains(part), "{part} is not in: {prompt}");
+    }
+    assert!(!prompt.contains("Look for holes."), "{prompt}");
+
+    let agents = h.store.list_task_agents(&task.id).await.unwrap();
+    let model = |step: &str| {
+        let agent = agents.iter().find(|agent| agent.step == step).unwrap();
+        agent.model.clone()
+    };
+    assert_eq!(model("review-code"), TO);
+    assert_eq!(model("review-security"), "stub:test-model");
+    assert!(h.agent_is_running(&security));
+
+    // The successor owns the member, and the scheduler briefs it no more.
+    h.flush_scheduler().await;
+    let new = h.store.get_session(&new.id).await.unwrap();
+    h.complete_step(&task, &new, "Two nits").await;
+    h.complete_step(&task, &security, "No finding").await;
+    let read = h.store.get_task(&task.id).await.unwrap();
+    assert_eq!(read.step.as_deref(), Some("land"));
 }

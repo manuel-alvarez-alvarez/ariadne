@@ -10,11 +10,13 @@ import { ErrorState } from "@/components/error-state"
 import { HeaderButton } from "@/components/header-button"
 import { LocalNote } from "@/components/local-note"
 import { PageHeader } from "@/components/page-header"
+import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { WORKFLOW_PARAM } from "@/routes/paths"
 
 import { CreateWorkflowDialog } from "./create-workflow-dialog"
+import { stepTitles } from "./entries"
 import { workflowsQueryOptions } from "./queries"
 import { WorkflowEditor } from "./workflow-editor"
 
@@ -61,8 +63,13 @@ export function WorkflowsPage() {
                       onSelect={select}
                       entities={workflows.data.map((workflow) => ({
                         name: workflow.name,
-                        details: workflow.steps.map((step) => step.title).join(" · "),
+                        details: workflow.invalid
+                          ? `Line ${workflow.invalid.line}: ${workflow.invalid.message}`
+                          : workflow.description || stepTitles(workflow),
                         builtin: workflow.builtin,
+                        badge: workflow.invalid ? (
+                          <Badge variant="destructive">no new task can run</Badge>
+                        ) : undefined,
                       }))}
                     />
                   ),
@@ -94,6 +101,7 @@ export function WorkflowsPage() {
           <section aria-label="Selected workflow" className="flex min-h-0 min-w-0 flex-1 flex-col">
             {selected ? (
               <WorkflowEditor
+                key={selected.name}
                 workflow={selected}
                 onDeleted={clearSelection}
                 onDirtyChange={setDirty}

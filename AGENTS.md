@@ -1,9 +1,9 @@
 # AGENTS.md
 
 Ariadne is a docker-style orchestrator for AI coding agents: a daemon
-(`ariadned`) that breaks goals into tasks and runs orchestrator, author and
-reviewer agents on them until each one is finished, a CLI (`ariadne`) that
-drives it, and a desktop app. What it is is [`README.md`](README.md), and how
+(`ariadned`) that runs agents on each task through the steps of its workflow,
+subtasks included, until the task is finished, a CLI (`ariadne`) that drives
+it, and a desktop app. What it is is [`README.md`](README.md), and how
 it is used is the manual under [`docs/`](docs/README.md).
 
 The conventions for changing it are split by area. This file holds what applies
@@ -25,7 +25,7 @@ is a file an agent may never see.
 - [`crates/AGENTS.md`](crates/AGENTS.md) — the Rust workspace: what each crate
   holds, and the cargo commands that test and lint it.
 - [`docs/AGENTS.md`](docs/AGENTS.md) — the user-facing manual: installing,
-  configuring and running Ariadne, and how a goal becomes a landed change.
+  configuring and running Ariadne, and how a task becomes a landed change.
   [`README.md`](README.md) is the front page over it: the pitch, the demos, a
   quick start, the top-level tree and the links.
 - [`openspec/`](openspec/specs) — what each subsystem does, as it stands: one
@@ -133,18 +133,19 @@ root of the worktree. `<name>` is the change, in kebab case, such as
    the `## Purpose` of a capability that exists: edit that text by hand, in the
    same commit, where the scope or a known gap changed.
 
-### The loop in an Ariadne goal
+### The loop in an Ariadne task
 
-A goal with more than one task shares one change folder:
+A task on the `specification` workflow shares one change folder with its
+subtasks:
 
-1. The first task writes the change: steps 1 to 4. It lands the change folder
-   and no code.
-2. Each later task depends on the first one and applies its part of `tasks.md`:
-   step 5. It names the change in its brief, and it does not archive.
-3. The last task depends on every other task and archives the change: step 6.
-   It can also apply the last items.
+1. The `specify` step writes the change: steps 1 to 4. It commits the change
+   folder, with no code, on the branch of the task.
+2. Each subtask applies its part of `tasks.md`: step 5. It names the change in
+   its ticket, and it does not archive.
+3. The `validate` step judges the result, then archives the change: step 6.
 
-A task that works alone does all six steps in one pull request.
+A task that works alone, with no subtask, does all six steps in one pull
+request.
 
 ## Writing OpenSpec text
 
@@ -171,7 +172,7 @@ and the `instructions` command prints them. These rules apply too:
   whole capability by its name. Never cite a number.
 - When you rename or remove a requirement, change each text that cites it in
   the same pull request.
-- Land the delta and its code in the same pull request or the same goal. A
+- Land the delta and its code in the same pull request or the same task. A
   capability that disagrees with its tests is a bug in one of the two.
 - Name the tests in `tasks.md`, and not in a capability. Each test that a
   finished item names exists in the tree.

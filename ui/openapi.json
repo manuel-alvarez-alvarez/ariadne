@@ -1031,9 +1031,9 @@
             }
           },
           {
-            "name": "goal",
+            "name": "tree",
             "in": "query",
-            "description": "Filter by goal id: every event whose session, or whose task, belongs\nto that goal.",
+            "description": "Filter by a task and each subtask below it. Refused beside `task`.",
             "required": false,
             "schema": {
               "type": [
@@ -1122,9 +1122,9 @@
         "operationId": "stream",
         "parameters": [
           {
-            "name": "goal",
+            "name": "task",
             "in": "query",
-            "description": "Only events belonging to this goal.",
+            "description": "Only events belonging to this task.",
             "required": false,
             "schema": {
               "type": [
@@ -1134,9 +1134,9 @@
             }
           },
           {
-            "name": "task",
+            "name": "tree",
             "in": "query",
-            "description": "Only events belonging to this task.",
+            "description": "Only events belonging to this task or to a subtask below it. Refused\nbeside `task`.",
             "required": false,
             "schema": {
               "type": [
@@ -1382,519 +1382,6 @@
               }
             }
           }
-        }
-      }
-    },
-    "/v1/goals": {
-      "get": {
-        "tags": [
-          "goals"
-        ],
-        "summary": "List goals.",
-        "operationId": "list",
-        "parameters": [
-          {
-            "name": "status",
-            "in": "query",
-            "description": "Filter by status: one status, or several comma-separated\n(`status=active,completed`), matching goals in any of them.",
-            "required": false,
-            "schema": {
-              "type": [
-                "string",
-                "null"
-              ]
-            },
-            "example": "active,completed"
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/GoalDto"
-                  }
-                }
-              }
-            }
-          }
-        }
-      },
-      "post": {
-        "tags": [
-          "goals"
-        ],
-        "summary": "Create a goal in a registered repository. The scheduler starts its\norchestrator unless the goal is linked. The workflow is the one the\nrequest names, or the repository's default.",
-        "operationId": "create",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/CreateGoalRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "the oldest active goal linked to the same origin goal",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/GoalDto"
-                }
-              }
-            }
-          },
-          "201": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/GoalDto"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "invalid request, such as a base that is no branch name"
-          },
-          "404": {
-            "description": "no such repository or workflow"
-          },
-          "409": {
-            "description": "the named base branch cannot be looked up, made or pushed, or every goal linked to the same origin goal has ended"
-          },
-          "422": {
-            "description": "invalid request fields"
-          }
-        }
-      }
-    },
-    "/v1/goals/{goal_id}/tasks": {
-      "post": {
-        "tags": [
-          "tasks"
-        ],
-        "summary": "Create a task in a goal that left planning (orchestrator via MCP, or the\nuser). The tasks of a goal in planning come from its plan document.",
-        "operationId": "create",
-        "parameters": [
-          {
-            "name": "goal_id",
-            "in": "path",
-            "description": "goal id",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/CreateTaskRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "the task the linked goal already holds for `origin_task_id`",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/TaskDto"
-                }
-              }
-            }
-          },
-          "201": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/TaskDto"
-                }
-              }
-            }
-          },
-          "400": {},
-          "409": {
-            "description": "the goal is in planning, or no host can run the task"
-          },
-          "502": {
-            "description": "the host of a far task did not answer"
-          }
-        }
-      }
-    },
-    "/v1/goals/{id}": {
-      "get": {
-        "tags": [
-          "goals"
-        ],
-        "summary": "Inspect a goal.",
-        "operationId": "get",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "description": "goal id",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/GoalDto"
-                }
-              }
-            }
-          },
-          "404": {}
-        }
-      },
-      "delete": {
-        "tags": [
-          "goals"
-        ],
-        "summary": "Delete a finished goal and everything under it.",
-        "operationId": "delete",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "description": "goal id",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "204": {},
-          "404": {},
-          "409": {
-            "description": "the goal is not finished yet; cancel it first"
-          }
-        }
-      }
-    },
-    "/v1/goals/{id}/cancel": {
-      "post": {
-        "tags": [
-          "goals"
-        ],
-        "summary": "Cancel a goal.",
-        "operationId": "cancel",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "description": "goal id",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/GoalDto"
-                }
-              }
-            }
-          },
-          "404": {},
-          "409": {}
-        }
-      }
-    },
-    "/v1/goals/{id}/complete": {
-      "post": {
-        "tags": [
-          "goals"
-        ],
-        "summary": "Complete the goal: it moves active -> completed and every session of it\nis torn down.",
-        "description": "The orchestrator's call, because it is the only agent that knows whether\nthe plan did what the goal asked for — the daemon can see that every task\nended, and not whether the goal is met. The user's too: it is their goal,\nand a goal whose orchestrator will not start is otherwise one nothing can\nclose.\n\nWhat the daemon checks is the part it can see. A goal with a task still\ngoing is not one anybody may declare finished, however sure they are.",
-        "operationId": "complete",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "description": "goal id",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/CompleteGoalRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/GoalDto"
-                }
-              }
-            }
-          },
-          "403": {},
-          "409": {}
-        }
-      }
-    },
-    "/v1/goals/{id}/plan": {
-      "get": {
-        "tags": [
-          "goals"
-        ],
-        "summary": "Read the plan document of a goal: its last revision, or the one the query\nnames.",
-        "operationId": "get",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "description": "goal id",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "revision",
-            "in": "query",
-            "description": "Read this revision. Omitted = the last one.",
-            "required": false,
-            "schema": {
-              "type": [
-                "integer",
-                "null"
-              ],
-              "format": "int64"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PlanDocumentDto"
-                }
-              }
-            }
-          },
-          "404": {}
-        }
-      },
-      "put": {
-        "tags": [
-          "goals"
-        ],
-        "summary": "Save the next revision of the plan document of a goal in planning, with\nthe problems its check finds. A text that has problems is saved too.",
-        "operationId": "save",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "description": "goal id",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/SavePlanDocumentRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PlanDocumentDto"
-                }
-              }
-            }
-          },
-          "400": {},
-          "403": {},
-          "404": {},
-          "409": {
-            "description": "the goal is not in planning, or the base is not the last revision"
-          }
-        }
-      }
-    },
-    "/v1/goals/{id}/plan/approve": {
-      "post": {
-        "tags": [
-          "goals"
-        ],
-        "summary": "Approve the last revision of the plan document of a goal in planning. The\ndaemon creates every task of the document, or none, and the goal becomes\nactive. The call is the user's alone.",
-        "operationId": "approve",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "description": "goal id",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ApprovePlanDocumentRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PlanApprovalDto"
-                }
-              }
-            }
-          },
-          "400": {},
-          "403": {},
-          "404": {},
-          "409": {
-            "description": "the goal is not in planning, or the revision is not the last one, has a problem or has no task"
-          },
-          "502": {
-            "description": "the host of a far task did not answer"
-          }
-        }
-      }
-    },
-    "/v1/goals/{id}/plan/review": {
-      "post": {
-        "tags": [
-          "goals"
-        ],
-        "summary": "Send the last revision of a goal's plan document back to its live\norchestrator for review (plan-documents). The call is the user's alone.",
-        "description": "The daemon hands the orchestrator the last revision and its difference from\nthe orchestrator's own last revision. While the review turn runs, the user\ncannot save or approve; the state ends when the turn ends, fails, or the\nsession stops.",
-        "operationId": "review",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "description": "goal id",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ReviewPlanDocumentRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PlanReviewDto"
-                }
-              }
-            }
-          },
-          "400": {},
-          "403": {},
-          "404": {},
-          "409": {
-            "description": "the goal is not in planning, has no live orchestrator, a review already runs, or the revision is not the last one"
-          }
-        }
-      }
-    },
-    "/v1/goals/{id}/title": {
-      "put": {
-        "tags": [
-          "goals"
-        ],
-        "summary": "Set a provisional goal's title as its own orchestrator.",
-        "operationId": "set_title",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "description": "goal id",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/SetTitleRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/GoalDto"
-                }
-              }
-            }
-          },
-          "400": {},
-          "403": {},
-          "404": {},
-          "409": {}
         }
       }
     },
@@ -5247,7 +4734,7 @@
             }
           },
           "400": {
-            "description": "not an absolute path, not a git work tree, an unknown branch, or a forge pin that is no catalog model"
+            "description": "not an absolute path, not a git work tree, an unknown branch, a forge pin that is no catalog model, or an option value that is not permitted"
           },
           "409": {
             "description": "this path and base branch are already registered, `ai` was asked for while the AI permission model is off, or the forge integration cannot be enabled"
@@ -5294,7 +4781,7 @@
             }
           },
           "400": {
-            "description": "a name or URL that cannot be used, or a branch the checkout does not have"
+            "description": "a name or URL that cannot be used, a branch the checkout does not have, or an option value that is not permitted"
           },
           "409": {
             "description": "the destination holds other content, a path on the way is no real directory, or `gh` is not signed in to the forge host"
@@ -5374,7 +4861,7 @@
             }
           },
           "400": {
-            "description": "not an absolute path, not a git work tree, an unknown branch, or a forge pin that is no catalog model"
+            "description": "not an absolute path, not a git work tree, an unknown branch, a forge pin that is no catalog model, or an option value that is not permitted"
           },
           "404": {},
           "409": {
@@ -5576,7 +5063,7 @@
         "tags": [
           "pull-requests"
         ],
-        "summary": "Ask Ariadne to keep any open request by hand on the model the user\npicks, or stop asking (babysitting-a-request-by-hand), regardless of its\nauthor. Asking starts one staffed task for the babysit, with no goal and no\norchestrator, in one `babysit` column that Ariadne fixes: the model must be\nranked inside that column's band, else 400. Asking again keeps the open task\nand moves its pin and skills. A request a task already keeps is refused to\navoid competing keepers. The task finishes when the request merges and fails\non close. Stopping cancels the task and ends only the keeper session,\npreserving an asked review. Pushes use the head repository and remain\nsubject to its permissions.",
+        "summary": "Ask Ariadne to keep any open request by hand on the model the user\npicks, or stop asking (babysitting-a-request-by-hand), regardless of its\nauthor. Asking starts one staffed task for the babysit, with no\norchestrator, in one `babysit` column that Ariadne fixes: the model must be\nranked inside that column's band, else 400. Asking again keeps the open task\nand moves its pin and skills. A request a task already keeps is refused to\navoid competing keepers. The task finishes when the request merges and fails\non close. Stopping cancels the task and ends only the keeper session,\npreserving an asked review. Pushes use the head repository and remain\nsubject to its permissions.",
         "operationId": "ask_babysit",
         "parameters": [
           {
@@ -5629,7 +5116,7 @@
         "tags": [
           "pull-requests"
         ],
-        "summary": "Ask Ariadne to review any open request on the model the user picks,\nor stop asking (reviewing-a-request). Authorship and GitHub review\nassignments do not restrict the ask. Asking starts one staffed task for the\nreview, with no goal and no orchestrator, in one `review` column that\nAriadne fixes: the model must be ranked inside that column's band, else 400.\nAsking again keeps the open task and moves its pin and skills. The session\nwaits while the request is a draft. A review of the user's own request posts\nas a comment; other reviews may request changes. The task finishes when the\nrequest merges, and fails if the request closes. Stopping cancels the task\nand ends only the reviewer session, keeping any task or keeper that also\nworks on the request.",
+        "summary": "Ask Ariadne to review any open request on the model the user picks,\nor stop asking (reviewing-a-request). Authorship and GitHub review\nassignments do not restrict the ask. Asking starts one staffed task for the\nreview, with no orchestrator, in one `review` column that\nAriadne fixes: the model must be ranked inside that column's band, else 400.\nAsking again keeps the open task and moves its pin and skills. The session\nwaits while the request is a draft. A review of the user's own request posts\nas a comment; other reviews may request changes. The task finishes when the\nrequest merges, and fails if the request closes. Stopping cancels the task\nand ends only the reviewer session, keeping any task or keeper that also\nworks on the request.",
         "operationId": "ask_review",
         "parameters": [
           {
@@ -5745,7 +5232,7 @@
         "tags": [
           "sessions"
         ],
-        "summary": "List Ariadne sessions, newest activity first. A goal or task filter\nadds the worker sessions of its far tasks, under their `far~` ids (hosts).",
+        "summary": "List Ariadne sessions, newest activity first. A task filter\nadds the worker sessions of its far tasks, under their `far~` ids (hosts).",
         "operationId": "list",
         "parameters": [
           {
@@ -5761,9 +5248,9 @@
             }
           },
           {
-            "name": "goal",
+            "name": "task",
             "in": "query",
-            "description": "Filter by goal id.",
+            "description": "Filter by task id.",
             "required": false,
             "schema": {
               "type": [
@@ -5773,9 +5260,9 @@
             }
           },
           {
-            "name": "task",
+            "name": "tree",
             "in": "query",
-            "description": "Filter by task id.",
+            "description": "Filter by a task and each subtask below it. Refused beside `task`.",
             "required": false,
             "schema": {
               "type": [
@@ -6448,7 +5935,7 @@
           "sessions"
         ],
         "summary": "Revive an ended session: a new agent process, same agent conversation\n(resumed via the stored internal session id). Returns the session to\nattach to, which is this one either way — relaunched under its own id, or\nuntouched when its agent turned out to be alive already.",
-        "description": "A missing worktree falls back to the repository checkout. A completed\ngoal stays completed while its session runs again.",
+        "description": "A missing worktree falls back to the repository checkout. A finished\ntask stays finished while its session runs again.",
         "operationId": "resume",
         "parameters": [
           {
@@ -6482,7 +5969,7 @@
           "sessions"
         ],
         "summary": "Switch a session to another model or agent. A same-agent switch keeps the\nsession and conversation; another agent starts a new session on the seat.",
-        "description": "A user may switch manually to a disabled manual-only model. An agent\nsession must switch only to a model automatic staffing can use. A session\nof a cancelled goal is refused.",
+        "description": "A user may switch manually to a disabled manual-only model. An agent\nsession must switch only to a model automatic staffing can use. A session\nof a cancelled task is refused.",
         "operationId": "switch_session",
         "parameters": [
           {
@@ -7021,27 +6508,39 @@
         "operationId": "list",
         "parameters": [
           {
-            "name": "no_goal",
-            "in": "query",
-            "description": "List tasks without a goal.",
-            "required": false,
-            "schema": {
-              "type": "boolean"
-            }
-          },
-          {
             "name": "live",
             "in": "query",
-            "description": "List the tasks of the goals that are planning or active, ended tasks\ntoo, and the tasks with no goal that are pending, ready or in progress.",
+            "description": "List each tree whose task with no parent is pending, ready or in\nprogress, with each subtask of it, ended ones too.",
             "required": false,
             "schema": {
               "type": "boolean"
             }
           },
           {
-            "name": "goal",
+            "name": "top",
             "in": "query",
-            "description": "Filter by goal id.",
+            "description": "List the tasks with no parent.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "parent",
+            "in": "query",
+            "description": "List the subtasks of this task.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "tree",
+            "in": "query",
+            "description": "List this task and each subtask below it, at each depth.",
             "required": false,
             "schema": {
               "type": [
@@ -7069,7 +6568,7 @@
           {
             "name": "origin_task_id",
             "in": "query",
-            "description": "The task that runs this far task of another daemon (hosts), in whatever\ngoal and status: one task at most.",
+            "description": "The task that runs this far task of another daemon (hosts), in whatever\nstatus: one task at most.",
             "required": false,
             "schema": {
               "type": [
@@ -7121,7 +6620,7 @@
         "tags": [
           "tasks"
         ],
-        "summary": "Create a local task without a goal. Only the user can create one.",
+        "summary": "Create a task. The user creates one with no parent, which runs the\nworkflow that the request names, else the default of its repository. The\nagent of a fan-out step creates a subtask.",
         "operationId": "create_standalone",
         "requestBody": {
           "content": {
@@ -7250,6 +6749,57 @@
           },
           "404": {},
           "409": {}
+        }
+      }
+    },
+    "/v1/tasks/{id}/approve": {
+      "post": {
+        "tags": [
+          "tasks"
+        ],
+        "summary": "The user approves the step that the task waits on. Its second gate is\nchecked again first, and a refusal leaves the task waiting.",
+        "operationId": "approve_step",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "task id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/ApproveStepRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskDto"
+                }
+              }
+            }
+          },
+          "403": {},
+          "409": {
+            "description": "the task waits for no approval, or step_gate_failed"
+          }
         }
       }
     },
@@ -7661,6 +7211,50 @@
               }
             }
           },
+          "403": {},
+          "409": {}
+        }
+      }
+    },
+    "/v1/tasks/{id}/send-back": {
+      "post": {
+        "tags": [
+          "tasks"
+        ],
+        "summary": "The user sends back the step that the task waits on, with a note for the\nagent that gets the work.",
+        "operationId": "send_step_back",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "task id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SendBackRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskDto"
+                }
+              }
+            }
+          },
+          "400": {},
           "403": {},
           "409": {}
         }
@@ -8239,7 +7833,7 @@
           },
           "pinned": {
             "type": "boolean",
-            "description": "True when an unfinished goal or task pins a model of the agent."
+            "description": "True when an unfinished task pins a model of the agent."
           },
           "rejection_reason": {
             "type": [
@@ -8417,7 +8011,7 @@
               "string",
               "null"
             ],
-            "description": "The id of the workflow column this agent works, one of the goal's\ncolumns. A task takes one agent per column, and a column named twice\nis refused. Omitted only for the one agent of a task with no workflow."
+            "description": "The id of the workflow column this agent works, one of the task's\ncolumns. A task takes one agent per column, and a column named twice\nis refused. Omitted only for the one agent of a task with no workflow."
           }
         },
         "additionalProperties": false
@@ -9012,38 +8606,19 @@
         },
         "additionalProperties": false
       },
-      "ApprovePlanDocumentRequest": {
+      "ApproveStepRequest": {
         "type": "object",
-        "description": "Body of `POST /v1/goals/{id}/plan/approve`.",
-        "required": [
-          "revision"
-        ],
+        "description": "Body of `POST /v1/tasks/{id}/approve`: the user approves the step that the\ntask waits on.",
         "properties": {
-          "revision": {
-            "type": "integer",
-            "format": "int64",
-            "description": "The revision to approve. It is the last one, and it has no problem."
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What the next step's agent reads after the report of this step."
           }
         },
         "additionalProperties": false
-      },
-      "ApprovedPlanTask": {
-        "type": "object",
-        "description": "A task that the approval of a plan document created.",
-        "required": [
-          "key",
-          "id"
-        ],
-        "properties": {
-          "id": {
-            "type": "string",
-            "description": "The id of the task."
-          },
-          "key": {
-            "type": "string",
-            "description": "The key of the task in the document."
-          }
-        }
       },
       "AskBabysitRequest": {
         "type": "object",
@@ -9203,7 +8778,8 @@
         "enum": [
           "recovery",
           "agent_request",
-          "pull_request"
+          "pull_request",
+          "approval"
         ]
       },
       "AttentionReason": {
@@ -9228,13 +8804,6 @@
           "label"
         ],
         "properties": {
-          "goal_id": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "The goal of a session subject that works on no task."
-          },
           "id": {
             "type": "string"
           },
@@ -9258,7 +8827,6 @@
         "type": "string",
         "description": "What an item is about: an entity whose work the blocker touches.",
         "enum": [
-          "goal",
           "task",
           "session",
           "repository",
@@ -9302,25 +8870,6 @@
               },
               "task_id": {
                 "type": "string"
-              }
-            }
-          },
-          {
-            "type": "object",
-            "description": "The active goal responsible for recovery.",
-            "required": [
-              "goal_id",
-              "kind"
-            ],
-            "properties": {
-              "goal_id": {
-                "type": "string"
-              },
-              "kind": {
-                "type": "string",
-                "enum": [
-                  "goal"
-                ]
               }
             }
           },
@@ -9581,12 +9130,34 @@
             ],
             "description": "`known_hosts` lines for the SSH host of `url`. Only the clone and the\nlater fetches of its checkout trust them, through\n`.git/ariadne-known-hosts` and `core.sshCommand`. The daemon writes no\n`known_hosts` file of the user."
           },
+          "landing": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Landing",
+                "description": "Omit for `merge`."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "name": {
             "type": "string",
             "description": "The repository name: the last part of the destination."
           },
           "owner": {
             "type": "string"
+          },
+          "specification": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SpecificationTool",
+                "description": "Omit for `openspec`."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "url": {
             "type": "string",
@@ -9727,11 +9298,6 @@
           }
         }
       },
-      "CompleteGoalRequest": {
-        "type": "object",
-        "description": "Body of `POST /v1/goals/{id}/complete`: the orchestrator says the goal is\ndone. Its call, not the user's, and it carries nothing — every task being\nfinished or cancelled is the whole of the argument, and the daemon checks\nthat itself.",
-        "additionalProperties": false
-      },
       "CompleteStepRequest": {
         "type": "object",
         "description": "Body of `POST /v1/tasks/{id}/step/complete`: the current column's agent\nhands the task to the next column, or finishes it from the last one.",
@@ -9744,7 +9310,7 @@
               "string",
               "null"
             ],
-            "description": "The commit the task landed as, which the `merged` gate checks."
+            "description": "The commit the task landed as, which the `merged` gate checks, and the\n`landed` gate of a task that lands by a squash merge."
           },
           "no_change": {
             "type": "boolean",
@@ -10152,75 +9718,6 @@
         },
         "additionalProperties": false
       },
-      "CreateGoalRequest": {
-        "type": "object",
-        "required": [
-          "repository_id",
-          "model"
-        ],
-        "properties": {
-          "base_branch": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "The branch every task of the goal starts from and lands on, one that\nthe checkout has. Omitted or null = the base branch of the repository,\nas it is at each use. It cannot change once the goal is created.",
-            "example": "feature/search"
-          },
-          "description": {
-            "type": "string"
-          },
-          "effort": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "The reasoning effort to run that model at, one of the efforts `GET\n/v1/models` lists for it; anything else is refused. Omitted (or\n\"default\") = whatever the agent runs the model at.",
-            "example": "high"
-          },
-          "issue_url": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "linked": {
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/LinkedGoalDto",
-                "description": "Start an active goal that receives tasks and has no local orchestrator.\nWhere an `active` goal linked to the same origin goal exists, the\nanswer is `200` with that goal."
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "model": {
-            "type": "string",
-            "description": "What the orchestrator runs on, `<agent>:<model>` — the id of an agent\nin the ACP registry and, after the `:`, the model of it:\n`codex-acp:gpt-5.3-codex`, `opencode:ollama/llama3:8b`. Required —\na model is required, and no agent default stands in for one. The model\nhalf is free text, handed to that agent as typed; a string naming no\nregistry agent is refused, and so are the empty string and the word\n\"default\".",
-            "example": "codex-acp:gpt-5.3-codex"
-          },
-          "repository_id": {
-            "type": "string",
-            "description": "Id of a registered repository (`POST /v1/repositories`)."
-          },
-          "title": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "Omit or leave blank to start with a title from the description."
-          },
-          "workflow": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "The workflow every task of the goal runs on, a name of the catalog\n(`GET /v1/workflows`). Omitted = the repository's default.\nIt cannot change once the goal is created."
-          }
-        },
-        "additionalProperties": false
-      },
       "CreateHost": {
         "type": "object",
         "required": [
@@ -10284,11 +9781,40 @@
           "description": {
             "type": "string"
           },
+          "issue_url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The issue that the task came from. Needs `task-tree-v1`."
+          },
+          "landing": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Landing",
+                "description": "How the task lands. A source of an older release names none, and a\nworker with `task-tree-v1` refuses a new draft of it."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "moved": {
             "oneOf": [
               {
                 "$ref": "#/components/schemas/RemoteTaskMove",
                 "description": "Set where the source moved the task here from another host (hosts).\nIt replaces a copy of the same task that this worker cancelled, or\nthat it never got authorization for. Needs `task-moves-v1`."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "parent": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RemoteTaskParent",
+                "description": "The parent on the source, for a subtask alone. The worker holds no\ntask for it. Needs `task-tree-v1`."
               },
               {
                 "type": "null"
@@ -10303,18 +9829,7 @@
               "string",
               "null"
             ],
-            "description": "Source identity for goal-less work. Goal work uses source_goal.daemon_id."
-          },
-          "source_goal": {
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/SourceGoalReference",
-                "description": "Null for a task that has no goal."
-              },
-              {
-                "type": "null"
-              }
-            ]
+            "description": "The persistent daemon ID of the source."
           },
           "title": {
             "type": "string"
@@ -10331,6 +9846,13 @@
               "string",
               "null"
             ]
+          },
+          "worker_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The daemon ID of the worker that the source sends the draft of a\ncreate to. Another worker behind the endpoint refuses it with `409`\nand makes no copy. A move names its worker in `moved`. Needs\n`task-tree-v1`."
           },
           "workflow": {
             "$ref": "#/components/schemas/TaskWorkflowContext"
@@ -10362,7 +9884,7 @@
               "string",
               "null"
             ],
-            "description": "The workflow a new goal in this repository runs on where its request\nnames none. Omit for `develop-review-merge`."
+            "description": "The workflow a new task in this repository runs on where its request\nnames none. Omit for `specification`."
           },
           "description": {
             "type": [
@@ -10381,6 +9903,17 @@
               }
             ]
           },
+          "landing": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Landing",
+                "description": "Omit for `merge`."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "path": {
             "type": "string",
             "description": "Absolute path of an existing git work tree.",
@@ -10391,6 +9924,17 @@
               {
                 "$ref": "#/components/schemas/PermissionMode",
                 "description": "Omit for `auto`."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "specification": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SpecificationTool",
+                "description": "Omit for `openspec`."
               },
               {
                 "type": "null"
@@ -10415,6 +9959,17 @@
             "type": "string",
             "description": "Kebab-case, and free: a name Ariadne already ships is refused.",
             "example": "api-design"
+          },
+          "scope": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SkillScope",
+                "description": "What the skill is for. Absent = the skill has no scope."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false
@@ -10423,7 +9978,6 @@
         "type": "object",
         "description": "Create user-owned local work with its own saved columns.",
         "required": [
-          "repo_id",
           "agents"
         ],
         "properties": {
@@ -10431,7 +9985,8 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/AgentAssignment"
-            }
+            },
+            "description": "One agent for each step and each member of the workflow that takes one.\nA step with a `session` takes none, and so do the steps of a subflow."
           },
           "base_branch": {
             "type": [
@@ -10441,6 +9996,13 @@
             "description": "The branch the task starts from and lands on, one that the checkout\nhas. Omitted or null = the base branch of the repository, as it is at\neach use. It cannot change once the task is created.",
             "example": "release/2.1"
           },
+          "depends_on": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Ids of the subtasks of the same parent that must finish before this\none starts. Only a subtask takes dependencies here."
+          },
           "description": {
             "type": "string"
           },
@@ -10449,10 +10011,36 @@
               "string",
               "null"
             ],
-            "description": "The host to run the task on: `local` for this daemon, else a `ready`\nhost of `GET /v1/hosts`. Omitted = the daemon places the task on the\nbest eligible host when the task can start."
+            "description": "The host to run the task on: `local` for this daemon, else a `ready`\nhost of `GET /v1/hosts`. Omitted = the daemon places the task on the\nbest eligible host when the task can start. A task whose workflow has a\nstep with a `subflow` then runs on this daemon, and each of its\nsubtasks is placed. With a host, the whole tree runs on that host: a\nsubtask of a task on a far host names no other one."
+          },
+          "issue_url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The issue that the task comes from. Its first agent is told to close it\nwith the landing. A subtask takes none.",
+            "example": "https://github.com/acme/widgets/issues/12"
+          },
+          "parent_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The task that this one is a subtask of. The parent is `in_progress`\non a fan-out step; the subtask runs the subflow of that step, lands\nby `merge` on the branch of the parent, and takes no `workflow`,\n`repo_id`, `base_branch` or `issue_url` of its own. Its title is\nrequired."
+          },
+          "parent_step": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The fan-out step of the parent that the subtask belongs to. Omitted\n= the step that the parent is on."
           },
           "repo_id": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The repository of the task. Required for a task with no parent. A\nsubtask works in the repository of its parent, and a create that\nnames one beside `parent_id` is refused."
           },
           "title": {
             "type": [
@@ -10466,59 +10054,7 @@
               "string",
               "null"
             ],
-            "description": "The workflow the task runs. Omitted or null = no workflow: `agents`\nholds exactly one agent with no `step`, and its step calls end the task."
-          }
-        },
-        "additionalProperties": false
-      },
-      "CreateTaskRequest": {
-        "type": "object",
-        "required": [
-          "title",
-          "agents"
-        ],
-        "properties": {
-          "agents": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/AgentAssignment"
-            },
-            "description": "The agents to staff: one per column of the goal's workflow, each with\nits own model. A column left out is refused by its name."
-          },
-          "depends_on": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            },
-            "description": "Task ids this task depends on."
-          },
-          "description": {
-            "type": "string"
-          },
-          "host": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "The host to run the task on: `local` for this daemon, else a `ready`\nhost of `GET /v1/hosts`. Omitted = the daemon places the task on the\nbest eligible host when the task can start; a task with an `origin_task_id` stays on this\ndaemon. New remote tasks become worker drafts during planning. The\nsource authorizes execution after the approval and the dependencies.",
-            "example": "worker"
-          },
-          "origin_task_id": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "On a linked goal only: the id of the far task on the goal's daemon\nthat this task runs. The goal holds one task for each. A repeated\ncreate answers `200` with the task the goal already holds."
-          },
-          "repo_id": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "Repository id. Defaults to the goal's repository."
-          },
-          "title": {
-            "type": "string"
+            "description": "The workflow the task runs. Omitted or null = the default workflow of\nthe repository. It cannot change once the task is created."
           }
         },
         "additionalProperties": false
@@ -10532,7 +10068,7 @@
         "properties": {
           "document": {
             "type": "string",
-            "description": "The whole workflow document. Its `workflow <name>` line must equal\n`name`."
+            "description": "The whole workflow document, in YAML. Its `name` must equal `name`."
           },
           "name": {
             "type": "string",
@@ -10594,7 +10130,7 @@
             "items": {
               "$ref": "#/components/schemas/BinaryDto"
             },
-            "description": "The other binaries the daemon runs: git, without which no worktree can\nbe cut at all, and the forge CLI `gh`, which is what a published\ntask is watched through."
+            "description": "The other binaries the daemon runs: git, without which no worktree can\nbe cut at all, and the forge CLI `gh`, which is what a published\ntask is watched through, and `node` and `npx`, which run the pinned\nOpenSpec."
           },
           "version": {
             "type": "string",
@@ -10787,84 +10323,6 @@
             ],
             "properties": {
               "data": {
-                "$ref": "#/components/schemas/GoalDto"
-              },
-              "event": {
-                "type": "string",
-                "enum": [
-                  "goal_created"
-                ]
-              }
-            }
-          },
-          {
-            "type": "object",
-            "description": "Covers status changes: approval of the plan, cancel, completion.",
-            "required": [
-              "data",
-              "event"
-            ],
-            "properties": {
-              "data": {
-                "$ref": "#/components/schemas/GoalDto",
-                "description": "Covers status changes: approval of the plan, cancel, completion."
-              },
-              "event": {
-                "type": "string",
-                "enum": [
-                  "goal_updated"
-                ]
-              }
-            }
-          },
-          {
-            "type": "object",
-            "description": "A terminal goal was deleted, its tasks with it.",
-            "required": [
-              "data",
-              "event"
-            ],
-            "properties": {
-              "data": {
-                "$ref": "#/components/schemas/DeletedDto",
-                "description": "A terminal goal was deleted, its tasks with it."
-              },
-              "event": {
-                "type": "string",
-                "enum": [
-                  "goal_deleted"
-                ]
-              }
-            }
-          },
-          {
-            "type": "object",
-            "description": "A new revision of a goal's plan document was saved (plan-documents).",
-            "required": [
-              "data",
-              "event"
-            ],
-            "properties": {
-              "data": {
-                "$ref": "#/components/schemas/PlanDocumentDto",
-                "description": "A new revision of a goal's plan document was saved (plan-documents)."
-              },
-              "event": {
-                "type": "string",
-                "enum": [
-                  "plan_document_updated"
-                ]
-              }
-            }
-          },
-          {
-            "type": "object",
-            "required": [
-              "data",
-              "event"
-            ],
-            "properties": {
-              "data": {
                 "$ref": "#/components/schemas/TaskDto"
               },
               "event": {
@@ -10904,7 +10362,7 @@
             ],
             "properties": {
               "data": {
-                "$ref": "#/components/schemas/DeletedDto",
+                "$ref": "#/components/schemas/TaskDeletedDto",
                 "description": "A task that ended was deleted, its sessions with it."
               },
               "event": {
@@ -11909,26 +11367,6 @@
           }
         }
       },
-      "FleetGoalDto": {
-        "type": "object",
-        "description": "One open goal of the source.",
-        "required": [
-          "id",
-          "title",
-          "status"
-        ],
-        "properties": {
-          "id": {
-            "type": "string"
-          },
-          "status": {
-            "$ref": "#/components/schemas/GoalStatus"
-          },
-          "title": {
-            "type": "string"
-          }
-        }
-      },
       "FleetHostDto": {
         "type": "object",
         "description": "One host as the source sees it.",
@@ -12014,17 +11452,10 @@
           "revision",
           "you",
           "hosts",
-          "goals",
           "tasks",
           "truncated"
         ],
         "properties": {
-          "goals": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/FleetGoalDto"
-            }
-          },
           "hosts": {
             "type": "array",
             "items": {
@@ -12048,7 +11479,7 @@
           },
           "truncated": {
             "type": "boolean",
-            "description": "True where a goal or a task was left out for the size limit."
+            "description": "True where a task was left out for the size limit."
           },
           "you": {
             "type": "string",
@@ -12082,18 +11513,19 @@
           "host"
         ],
         "properties": {
-          "goal_id": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
           "host": {
             "type": "string",
             "description": "The host that runs the task as the source names it: `local` for the\nsource."
           },
           "id": {
             "type": "string"
+          },
+          "parent_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The parent of a subtask. Null for a task with no parent."
           },
           "status": {
             "$ref": "#/components/schemas/TaskStatus"
@@ -12286,145 +11718,6 @@
               "$ref": "#/components/schemas/ContentBlockDto"
             },
             "description": "The call's content blocks. A block with bytes carries a `blob` URL."
-          }
-        }
-      },
-      "GoalDto": {
-        "type": "object",
-        "required": [
-          "workflow",
-          "steps",
-          "id",
-          "title",
-          "description",
-          "status",
-          "orchestrated",
-          "model",
-          "repository",
-          "base_branch",
-          "usage",
-          "created_at",
-          "updated_at"
-        ],
-        "properties": {
-          "base_branch": {
-            "type": "string",
-            "description": "The base in effect: the base branch that the create of the goal named,\nelse the base branch of `repository` as it stands now. Empty only from\na daemon of an older release, which sends none.",
-            "example": "main"
-          },
-          "created_at": {
-            "type": "string"
-          },
-          "description": {
-            "type": "string"
-          },
-          "effort": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "The reasoning effort that model is run at, pinned like `model`. None =\nwhatever the agent runs it at on its own.",
-            "example": "high"
-          },
-          "id": {
-            "type": "string"
-          },
-          "issue_url": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "linked": {
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/LinkedGoalDto",
-                "description": "The goal on the daemon that supplies tasks, or null for a local goal."
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "model": {
-            "type": "string",
-            "description": "What the orchestrator runs on, `<agent>:<model>`: the registry agent\nand, after the `:`, the model of it.",
-            "example": "claude-acp:claude-opus-5"
-          },
-          "orchestrated": {
-            "type": "boolean",
-            "description": "Whether this goal has an orchestrator for its lifetime."
-          },
-          "repository": {
-            "$ref": "#/components/schemas/RepositoryDto",
-            "description": "The registered repository of the goal, as it stands now."
-          },
-          "status": {
-            "$ref": "#/components/schemas/GoalStatus"
-          },
-          "steps": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/WorkflowStepDto"
-            },
-            "description": "The columns of that workflow as they were when the goal was created:\na later edit of the catalog reaches later goals alone."
-          },
-          "title": {
-            "type": "string"
-          },
-          "title_source": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "Where the title came from when the user omitted it."
-          },
-          "updated_at": {
-            "type": "string"
-          },
-          "usage": {
-            "$ref": "#/components/schemas/GoalUsageDto",
-            "description": "What the agents of this goal have spent between them."
-          },
-          "workflow": {
-            "type": "string",
-            "description": "The workflow every task of the goal runs on, chosen when the goal was\ncreated."
-          }
-        }
-      },
-      "GoalStatus": {
-        "type": "string",
-        "description": "Goal lifecycle status.",
-        "enum": [
-          "planning",
-          "active",
-          "completed",
-          "cancelled"
-        ]
-      },
-      "GoalUsageDto": {
-        "type": "object",
-        "description": "What a goal cost, by the seat that spent it, and by the agent of every\ncolumn of every task under it.",
-        "required": [
-          "total",
-          "orchestrator",
-          "agents"
-        ],
-        "properties": {
-          "agents": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/AgentUsageDto"
-            },
-            "description": "One entry per agent of every task of the goal that has a session,\ntask by task and column by column."
-          },
-          "orchestrator": {
-            "$ref": "#/components/schemas/TokenUsageDto",
-            "description": "The orchestrator's sessions, which belong to no task."
-          },
-          "total": {
-            "$ref": "#/components/schemas/TokenUsageDto",
-            "description": "Every session of the goal summed, the orchestrator's included."
           }
         }
       },
@@ -12906,6 +12199,13 @@
           }
         }
       },
+      "IncludeForm": {
+        "type": "string",
+        "description": "The `form` of an entry that is no step.",
+        "enum": [
+          "include"
+        ]
+      },
       "InputAttachment": {
         "oneOf": [
           {
@@ -13084,7 +12384,8 @@
           "supported_credentials",
           "agents",
           "github",
-          "sign_ins"
+          "sign_ins",
+          "warnings"
         ],
         "properties": {
           "agents": {
@@ -13128,6 +12429,31 @@
             }
           },
           "target": {
+            "type": "string"
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "What the inspected machine lacks that no selection needs: a setup can\ngo on without it."
+          }
+        }
+      },
+      "InvalidWorkflowDto": {
+        "type": "object",
+        "description": "Why a stored document does not parse.",
+        "required": [
+          "line",
+          "message"
+        ],
+        "properties": {
+          "line": {
+            "type": "integer",
+            "description": "One-based line of the document.",
+            "minimum": 0
+          },
+          "message": {
             "type": "string"
           }
         }
@@ -13185,6 +12511,14 @@
             "type": "string"
           }
         }
+      },
+      "Landing": {
+        "type": "string",
+        "description": "Where the finished work of a task goes in its repository\n(repositories-branches-and-worktrees).",
+        "enum": [
+          "merge",
+          "pr"
+        ]
       },
       "LearnedPermissionDto": {
         "type": "object",
@@ -13324,19 +12658,6 @@
             "description": "True where the host sent each frame after `after` again."
           }
         }
-      },
-      "LinkedGoalDto": {
-        "type": "object",
-        "description": "The origin of a goal that receives tasks from another daemon.",
-        "required": [
-          "origin_goal_id"
-        ],
-        "properties": {
-          "origin_goal_id": {
-            "type": "string"
-          }
-        },
-        "additionalProperties": false
       },
       "LocationDto": {
         "type": "object",
@@ -13497,6 +12818,15 @@
             "description": "Why Ariadne cannot do this, and what to do, in plain words."
           }
         }
+      },
+      "MemberStatus": {
+        "type": "string",
+        "description": "The state of one member of the parallel step that a task is on (workflows,\n\"Entry into a parallel step\").",
+        "enum": [
+          "running",
+          "completed",
+          "failed"
+        ]
       },
       "MessageStepDto": {
         "type": "object",
@@ -13848,7 +13178,7 @@
       },
       "OpenPullRequestRequest": {
         "type": "object",
-        "description": "The agent of the `pr` column asking the daemon to open the pull or merge\nrequest its task lands by. The daemon runs the forge's own CLI, so this\ncarries only what the agent cannot read off the task or the repository\nitself.",
+        "description": "The agent of a landing step asking the daemon to open the pull or merge\nrequest its task lands by. The daemon runs the forge's own CLI, so this\ncarries only what the agent cannot read off the task or the repository\nitself.",
         "required": [
           "title",
           "body"
@@ -13879,19 +13209,25 @@
       },
       "ParsedWorkflowDto": {
         "type": "object",
-        "description": "Response of `POST /v1/workflows/parse`: a document's name and columns,\nread without saving it anywhere.",
+        "description": "Response of `POST /v1/workflows/parse`: what a document says, read without\nsaving it anywhere.",
         "required": [
           "name",
           "steps"
         ],
         "properties": {
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "name": {
             "type": "string"
           },
           "steps": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/WorkflowStepDto"
+              "$ref": "#/components/schemas/WorkflowEntryDto"
             }
           }
         }
@@ -14252,104 +13588,6 @@
           }
         }
       },
-      "PlanApprovalDto": {
-        "type": "object",
-        "description": "What an approval of a plan document did.",
-        "required": [
-          "status",
-          "tasks"
-        ],
-        "properties": {
-          "status": {
-            "$ref": "#/components/schemas/GoalStatus",
-            "description": "The status of the goal now."
-          },
-          "tasks": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/ApprovedPlanTask"
-            },
-            "description": "The tasks that the approval created, in the order of the document."
-          }
-        }
-      },
-      "PlanDocumentAuthor": {
-        "type": "string",
-        "description": "Who saved a revision of a plan document.",
-        "enum": [
-          "user",
-          "orchestrator"
-        ]
-      },
-      "PlanDocumentDto": {
-        "type": "object",
-        "description": "One revision of the plan document of a goal.",
-        "required": [
-          "goal_id",
-          "revision",
-          "text",
-          "problems"
-        ],
-        "properties": {
-          "approved_revision": {
-            "type": [
-              "integer",
-              "null"
-            ],
-            "format": "int64",
-            "description": "The revision that the user approved, or null before the approval. The\ndocument takes no save after it."
-          },
-          "author": {
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/PlanDocumentAuthor",
-                "description": "Who saved the revision."
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "goal_id": {
-            "type": "string"
-          },
-          "other_author_revision": {
-            "type": [
-              "integer",
-              "null"
-            ],
-            "format": "int64",
-            "description": "The highest revision before this one saved by the other author, or null\nwhere the other author saved none before it."
-          },
-          "problems": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/PlanProblem"
-            },
-            "description": "What the check of the save found, in the order of the lines."
-          },
-          "review": {
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/PlanReviewDto",
-                "description": "The review of the plan document running now, or null."
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "revision": {
-            "type": "integer",
-            "format": "int64",
-            "description": "Counts from 1. It is 0, with an empty text and no author, before the\nfirst save."
-          },
-          "text": {
-            "type": "string",
-            "description": "The whole document, in Markdown."
-          }
-        }
-      },
       "PlanDto": {
         "type": "object",
         "description": "A plan of the agent or of a subagent.",
@@ -14457,43 +13695,6 @@
           },
           "title": {
             "type": "string"
-          }
-        }
-      },
-      "PlanProblem": {
-        "type": "object",
-        "description": "One thing that is wrong in a plan document, and where.",
-        "required": [
-          "line",
-          "message"
-        ],
-        "properties": {
-          "line": {
-            "type": "integer",
-            "description": "One-based line number.",
-            "minimum": 0
-          },
-          "message": {
-            "type": "string"
-          }
-        }
-      },
-      "PlanReviewDto": {
-        "type": "object",
-        "description": "A review of the plan document that the orchestrator runs now\n(plan-documents).",
-        "required": [
-          "revision",
-          "session_id"
-        ],
-        "properties": {
-          "revision": {
-            "type": "integer",
-            "format": "int64",
-            "description": "The revision that the user sent back for review."
-          },
-          "session_id": {
-            "type": "string",
-            "description": "The orchestrator session running the review."
           }
         }
       },
@@ -14685,7 +13886,7 @@
       },
       "PrOperation": {
         "type": "string",
-        "description": "The work Ariadne does on one pull request as a goal of its own: one active\ngoal per request and operation, staffed by one task whose single column\nAriadne fixes for that operation, on no workflow of the catalog\n(reviewing-a-request, workflows).",
+        "description": "The work Ariadne does on one pull request: one open task per request and\noperation, whose single column Ariadne fixes for that operation, on no\nworkflow of the catalog\n(reviewing-a-request, workflows).",
         "enum": [
           "review",
           "babysit"
@@ -15536,6 +14737,28 @@
         },
         "additionalProperties": false
       },
+      "RemoteTaskParent": {
+        "type": "object",
+        "description": "The parent of a far subtask, a task of the source.",
+        "required": [
+          "id",
+          "title",
+          "step"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "step": {
+            "type": "string",
+            "description": "The fan-out step of the parent that the subtask belongs to."
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
       "RemoteTaskProtocol": {
         "type": "object",
         "description": "Explicit protocol negotiation, independent of application version.",
@@ -15577,6 +14800,8 @@
         "required": [
           "default_workflow",
           "id",
+          "landing",
+          "specification",
           "path",
           "base_branch",
           "permission_mode",
@@ -15596,8 +14821,8 @@
           },
           "default_workflow": {
             "type": "string",
-            "description": "The workflow a new goal runs on where its request names none, a name\nof the catalog (`GET /v1/workflows`).",
-            "example": "develop-review-merge"
+            "description": "The workflow a new task runs on where its request names none, a name\nof the catalog (`GET /v1/workflows`).",
+            "example": "develop-review-land"
           },
           "description": {
             "type": [
@@ -15619,6 +14844,10 @@
           "id": {
             "type": "string"
           },
+          "landing": {
+            "$ref": "#/components/schemas/Landing",
+            "description": "Where the finished work of a task goes. A daemon of an older release\nsends none."
+          },
           "path": {
             "type": "string",
             "description": "Absolute path of the checkout."
@@ -15626,6 +14855,10 @@
           "permission_mode": {
             "$ref": "#/components/schemas/PermissionMode",
             "description": "How the ACP permission requests of every session in this checkout are\nanswered."
+          },
+          "specification": {
+            "$ref": "#/components/schemas/SpecificationTool",
+            "description": "The tool of the specifications of this repository. A daemon of an\nolder release sends none."
           },
           "updated_at": {
             "type": "string"
@@ -15694,21 +14927,6 @@
           "title": {
             "type": "string",
             "description": "A short title of the defect; the comment opens on `[P0] Title`."
-          }
-        },
-        "additionalProperties": false
-      },
-      "ReviewPlanDocumentRequest": {
-        "type": "object",
-        "description": "Body of `POST /v1/goals/{id}/plan/review`.",
-        "required": [
-          "revision"
-        ],
-        "properties": {
-          "revision": {
-            "type": "integer",
-            "format": "int64",
-            "description": "The revision to send back for review. It is the last one."
           }
         },
         "additionalProperties": false
@@ -15856,26 +15074,6 @@
           }
         }
       },
-      "SavePlanDocumentRequest": {
-        "type": "object",
-        "description": "Body of `PUT /v1/goals/{id}/plan`.",
-        "required": [
-          "text",
-          "base_revision"
-        ],
-        "properties": {
-          "base_revision": {
-            "type": "integer",
-            "format": "int64",
-            "description": "The revision that the edit started from, 0 for the first save. A save\non a revision that is not the last one is refused."
-          },
-          "text": {
-            "type": "string",
-            "description": "The whole document. It replaces the text of the last revision."
-          }
-        },
-        "additionalProperties": false
-      },
       "SearchDetailDto": {
         "type": "object",
         "properties": {
@@ -15895,7 +15093,7 @@
       },
       "Seat": {
         "type": "string",
-        "description": "Where an agent sits: the orchestrator of a goal, the agent of one workflow\ncolumn of a task, the reviewer or keeper of a pull request\n(reviewing-a-request, babysitting-a-request-by-hand), or the explainer of a\nchange (explanations).\n\nA seat is a position, not an identity. Every agent below the orchestrator\nis generic, and what it can do comes from the skills it loads; the seat is\nonly what the state machine and the launcher need to know about it.",
+        "description": "Where an agent sits: the orchestrator of a task, the agent of one workflow\ncolumn of it, the reviewer or keeper of a pull request\n(reviewing-a-request, babysitting-a-request-by-hand), or the explainer of a\nchange (explanations).\n\nA seat is a position, not an identity. Every agent below the orchestrator\nis generic, and what it can do comes from the skills it loads; the seat is\nonly what the state machine and the launcher need to know about it.",
         "enum": [
           "orchestrator",
           "agent",
@@ -15903,6 +15101,20 @@
           "keeper",
           "explainer"
         ]
+      },
+      "SendBackRequest": {
+        "type": "object",
+        "description": "Body of `POST /v1/tasks/{id}/send-back`: the user sends back the step that\nthe task waits on.",
+        "required": [
+          "note"
+        ],
+        "properties": {
+          "note": {
+            "type": "string",
+            "description": "What the agent that gets the work back must change. A blank one is\nrefused."
+          }
+        },
+        "additionalProperties": false
       },
       "SendNow": {
         "type": "string",
@@ -16004,12 +15216,6 @@
               "null"
             ]
           },
-          "goal_id": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
           "host": {
             "type": "string",
             "description": "The host the session runs on: `local` for this daemon, else the name\nof the host (`GET /v1/hosts`) that runs the far task of the session.",
@@ -16064,7 +15270,7 @@
               "string",
               "null"
             ],
-            "description": "The workflow column `task_agent_id` works, where the session still has\none; null for an orchestrator, a PR session, or an agent its task\nno longer staffs."
+            "description": "The workflow column `task_agent_id` works, where the session still has\none; null for a PR session, or an agent its task no longer staffs."
           },
           "switched_from": {
             "type": [
@@ -16078,14 +15284,14 @@
               "string",
               "null"
             ],
-            "description": "The staffed agent this session runs; None for an orchestrator or PR session."
+            "description": "The staffed agent this session runs; None for a PR session."
           },
           "task_id": {
             "type": [
               "string",
               "null"
             ],
-            "description": "None for an orchestrator or a PR session."
+            "description": "None for a PR session."
           },
           "usage": {
             "$ref": "#/components/schemas/TokenUsageDto",
@@ -16164,12 +15370,6 @@
               "null"
             ]
           },
-          "goal_id": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
           "host": {
             "type": "string",
             "description": "The host the session runs on: `local` for this daemon, else the name\nof the host (`GET /v1/hosts`) that runs the far task of the session.",
@@ -16243,7 +15443,7 @@
               "string",
               "null"
             ],
-            "description": "The staffed agent this session runs; None for an orchestrator or PR session."
+            "description": "The staffed agent this session runs; None for a PR session."
           },
           "task_id": {
             "type": [
@@ -16256,7 +15456,7 @@
               "string",
               "null"
             ],
-            "description": "What this session is about: its task's title, the goal's title behind\nan orchestrator, or the PR review's title."
+            "description": "What this session is about: the title of its task or of its request."
           },
           "usage": {
             "oneOf": [
@@ -16893,6 +16093,7 @@
         "required": [
           "name",
           "seat",
+          "scope",
           "summary",
           "document",
           "document_is_default",
@@ -16920,6 +16121,17 @@
             "type": "string",
             "description": "Kebab-case; how an agent loads the skill and how a task names it.",
             "example": "code-review"
+          },
+          "scope": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SkillScope",
+                "description": "What the skill is for, or null for a skill of the user's own that\nnames no scope."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "seat": {
             "$ref": "#/components/schemas/SkillSeat",
@@ -16960,6 +16172,18 @@
         },
         "additionalProperties": false
       },
+      "SkillScope": {
+        "type": "string",
+        "description": "What a skill is for (skills-and-staffed-agents, \"Shipped skill catalog\").",
+        "enum": [
+          "orchestrate",
+          "produce",
+          "review",
+          "explain",
+          "operate",
+          "specification"
+        ]
+      },
       "SkillSeat": {
         "type": "string",
         "description": "Where a skill is used: by the orchestrator, to staff a task agent, or by a\nsession the daemon starts itself.",
@@ -16986,34 +16210,9 @@
           }
         }
       },
-      "SourceGoalReference": {
-        "type": "object",
-        "description": "Durable source identity. Connection aliases and tunnel addresses are not identities.",
-        "required": [
-          "daemon_id",
-          "goal_id",
-          "title",
-          "description"
-        ],
-        "properties": {
-          "daemon_id": {
-            "type": "string"
-          },
-          "description": {
-            "type": "string"
-          },
-          "goal_id": {
-            "type": "string"
-          },
-          "title": {
-            "type": "string"
-          }
-        },
-        "additionalProperties": false
-      },
       "SourcePostDto": {
         "type": "object",
-        "description": "The `source_post` frame of `GET /v1/events/stream?source=…`: a post of a\nworker agent to the orchestrator of its source goal. The worker sends it\non one open stream of that source, live, and never again.",
+        "description": "The `source_post` frame of `GET /v1/events/stream?source=…`: a post of a\nworker agent to the orchestrator of its parent on the source. The worker\nsends it on one open stream of that source, live, and never again.",
         "required": [
           "id",
           "task_id",
@@ -17035,6 +16234,13 @@
             "type": "string"
           }
         }
+      },
+      "SpecificationTool": {
+        "type": "string",
+        "description": "The table of the specification tools that Ariadne knows, one entry for each\n(specification-tools). The name of a tool is a value of the `specification`\noption of a repository, and the name of its skill.",
+        "enum": [
+          "openspec"
+        ]
       },
       "StartExplanationRequest": {
         "type": "object",
@@ -17252,14 +16458,24 @@
         ],
         "description": "One step of a turn, tagged by `type`."
       },
+      "StepForm": {
+        "type": "string",
+        "description": "How a step runs: one agent works an agent step, and a parallel step has one\nagent for each of its members.",
+        "enum": [
+          "agent",
+          "parallel"
+        ]
+      },
       "StepGate": {
         "type": "string",
-        "description": "What a step waits for before the next one may start: the author's commit,\na push, a merge onto the base, or a request merged by a human.",
+        "description": "What a step waits for before the next one may start: the author's commit,\na push, a merge onto the base, a request merged by a human, the landing\nthat the repository asks for, or the approval of the user.",
         "enum": [
           "committed",
           "pushed",
           "merged",
-          "request_merged"
+          "request_merged",
+          "landed",
+          "approved"
         ]
       },
       "SubagentRefDto": {
@@ -17403,6 +16619,41 @@
           }
         },
         "additionalProperties": false
+      },
+      "SubtaskCountDto": {
+        "type": "object",
+        "description": "The subtasks of one fan-out step of a task, counted.",
+        "required": [
+          "step",
+          "all",
+          "done",
+          "failed"
+        ],
+        "properties": {
+          "all": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The number of the subtasks of the step.",
+            "minimum": 0
+          },
+          "done": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Those that are `finished` or `cancelled`.",
+            "minimum": 0
+          },
+          "failed": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Those that are `failed`.",
+            "minimum": 0
+          },
+          "step": {
+            "type": "string",
+            "description": "The id of the fan-out step.",
+            "example": "plan"
+          }
+        }
       },
       "SwitchSessionRequest": {
         "type": "object",
@@ -17626,12 +16877,6 @@
             "type": "string",
             "description": "The task branch whose head moved."
           },
-          "goal_id": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
           "head": {
             "type": "string",
             "description": "Full sha of the commit the branch points at now."
@@ -17641,20 +16886,48 @@
           }
         }
       },
+      "TaskDeletedDto": {
+        "type": "object",
+        "description": "Payload of `task_deleted`: the id of the gone task, and its parent where\nit was a subtask.",
+        "required": [
+          "id",
+          "parent_id"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "parent_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The parent of a deleted subtask. Null for a task with no parent."
+          }
+        }
+      },
       "TaskDto": {
         "type": "object",
         "required": [
           "id",
+          "parent_id",
+          "parent_step",
+          "subtasks",
           "repo_id",
           "title",
           "description",
+          "issue_url",
           "status",
           "agents",
           "depends_on",
           "branch",
           "base_branch",
+          "landing",
+          "wait",
+          "members",
           "stalled",
           "usage",
+          "tree_usage",
           "created_at",
           "updated_at"
         ],
@@ -17664,11 +16937,11 @@
             "items": {
               "$ref": "#/components/schemas/TaskAgentDto"
             },
-            "description": "The agents staffed on the task, one per column of its goal's\nworkflow, in the order the orchestrator listed them. What each one can\ndo is the skills it carries."
+            "description": "The agents staffed on the task, one per column of its workflow, in the\norder that the create listed them. What each one can\ndo is the skills it carries."
           },
           "base_branch": {
             "type": "string",
-            "description": "The base in effect, which the branch starts from and lands on: the\nbase branch named at the create of the goal, or of a task without a\ngoal, else the base branch of the repository as it stands now. Empty\nonly from a daemon of an older release, which sends none.",
+            "description": "The base in effect, which the branch starts from and lands on: the\nbranch of the parent, or the base branch named at the create, else the\nbase branch of the repository as it stands now. Empty only from a daemon of an older release, which sends none.",
             "example": "main"
           },
           "branch": {
@@ -17699,15 +16972,9 @@
               }
             ]
           },
-          "goal_id": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
           "host": {
             "type": "string",
-            "description": "The host the task runs on: `local` for a task on the goal's own\ndaemon, else the name of a host (`GET /v1/hosts`).",
+            "description": "The host the task runs on: `local` for a task on this\ndaemon, else the name of a host (`GET /v1/hosts`).",
             "example": "local"
           },
           "host_daemon_id": {
@@ -17725,6 +16992,25 @@
           "id": {
             "type": "string"
           },
+          "issue_url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The issue that the task came from. Null for a task that came from none,\nand for each subtask.",
+            "example": "https://github.com/acme/widgets/issues/12"
+          },
+          "landing": {
+            "$ref": "#/components/schemas/Landing",
+            "description": "How the task lands, fixed at its creation: `merge` for a squash merge\nonto its base, `pr` for a request into it."
+          },
+          "members": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TaskMemberDto"
+            },
+            "description": "The members of the parallel step that the task is on, in the order of\nits list, each with its state. Empty on each other step."
+          },
           "merge_commit": {
             "type": [
               "string",
@@ -17736,30 +17022,52 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/PrOperation",
-                "description": "The pull request operation the task runs (reviewing-a-request,\nbabysitting-a-request-by-hand), or null for an ordinary task. Such a\ntask belongs to no goal."
+                "description": "The pull request operation the task runs (reviewing-a-request,\nbabysitting-a-request-by-hand), or null for an ordinary task. Such a\ntask has no parent."
               },
               {
                 "type": "null"
               }
             ]
           },
+          "parent_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The id of the task that this subtask belongs to. Null for a task with\nno parent."
+          },
+          "parent_step": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The fan-out step of the parent that the subtask belongs to. Null for\na task with no parent."
+          },
+          "parent_title": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The title of the parent as the source sent it, for a subtask that this\ndaemon runs for another one: the parent is a task of the source. Null\nfor each other task, whose parent a client reads by its id. A daemon of\nthe release before sends none.",
+            "example": "Add search"
+          },
           "pr_url": {
             "type": [
               "string",
               "null"
             ],
-            "description": "URL of the pull or merge request the task's `pr` column opened, once\nit has; null for a task landed directly. On a review or babysit task\n(one with an `operation`) that opened none, the request it works on, in\nthe response only."
+            "description": "URL of the pull or merge request the task's landing step opened,\nonce it has; null for a task landed directly. On a review or babysit task\n(one with an `operation`) that opened none, the request it works on, in\nthe response only."
           },
           "reason": {
             "type": [
               "string",
               "null"
             ],
-            "description": "Why a `failed` or `cancelled` task ended — an agent's own `fail_task`\nreason, a dependency that never landed, a cancelled goal. For a task\nthat has not ended, why it waits to start or to start its next\ncolumn, for example \"Waiting: host malvarez is over capacity (memory\n92 %)\" (hosts). Null otherwise, and for an ending nobody gave a reason\nfor."
+            "description": "Why a `failed` or `cancelled` task ended — an agent's own `fail_task`\nreason, a dependency that never landed, a cancelled parent. For a task\nthat has not ended, why it waits to start or to start its next\ncolumn, for example \"Waiting: host malvarez is over capacity (memory\n92 %)\" (hosts). While `wait` is `approval`, the report of the agent\nthat passed the step. Null otherwise, and for an ending nobody gave a\nreason for."
           },
           "repo_id": {
             "type": "string",
-            "description": "Id of the repository the task works in, one of its goal's."
+            "description": "Id of the repository the task works in."
           },
           "stacked_on": {
             "type": "array",
@@ -17780,13 +17088,20 @@
               "string",
               "null"
             ],
-            "description": "The column of its goal's workflow the task is in while it is\n`in_progress`; null before its first column and once it has ended."
+            "description": "The column of its workflow that the task is in while it is\n`in_progress`; null before its first column and once it has ended."
           },
           "steps": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/WorkflowStepDto"
             }
+          },
+          "subtasks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SubtaskCountDto"
+            },
+            "description": "One entry for each fan-out step of the task, in the order of its\nsteps. Empty for a task with no fan-out step."
           },
           "title": {
             "type": "string"
@@ -17805,12 +17120,27 @@
             ],
             "description": "Where the title came from when the user omitted it."
           },
+          "tree_usage": {
+            "$ref": "#/components/schemas/TokenUsageDto",
+            "description": "The usage of the task and of each subtask below it, at each depth.\nEqual to the total of `usage` for a task with no subtask."
+          },
           "updated_at": {
             "type": "string"
           },
           "usage": {
             "$ref": "#/components/schemas/TaskUsageDto",
             "description": "What the agents of this task have spent between them."
+          },
+          "wait": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TaskWait",
+                "description": "What the task waits for on its step, after the agent of the step\npassed it: `approval` for the approval of the user. The task is\n`in_progress` meanwhile. Null otherwise."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "workflow": {
             "type": [
@@ -17828,8 +17158,9 @@
       },
       "TaskExecutionContext": {
         "type": "object",
-        "description": "Worker context sufficient for task inspection without a local goal.",
+        "description": "Worker context sufficient for task inspection with no task for the parent.",
         "required": [
+          "source_parent",
           "execution_owner",
           "workflow",
           "revision",
@@ -17865,13 +17196,13 @@
               "string",
               "null"
             ],
-            "description": "Source identity for goal-less work. Goal work uses source_goal.daemon_id."
+            "description": "The persistent daemon ID of the source. A connection alias or a tunnel\naddress is no identity."
           },
-          "source_goal": {
+          "source_parent": {
             "oneOf": [
               {
-                "$ref": "#/components/schemas/SourceGoalReference",
-                "description": "Null for a task that has no goal."
+                "$ref": "#/components/schemas/RemoteTaskParent",
+                "description": "The parent on the source. Null for a task with no parent."
               },
               {
                 "type": "null"
@@ -17880,6 +17211,34 @@
           },
           "workflow": {
             "$ref": "#/components/schemas/TaskWorkflowContext"
+          }
+        }
+      },
+      "TaskMemberDto": {
+        "type": "object",
+        "description": "One member of the parallel step that a task is on.",
+        "required": [
+          "id",
+          "title",
+          "status"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "example": "review-code"
+          },
+          "report": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What its agent passed it or failed it with. Null while it runs."
+          },
+          "status": {
+            "$ref": "#/components/schemas/MemberStatus"
+          },
+          "title": {
+            "type": "string"
           }
         }
       },
@@ -17953,13 +17312,13 @@
               "string",
               "null"
             ],
-            "description": "The source of a task that has no goal."
+            "description": "The daemon that the task belongs to."
           },
-          "source_goal": {
+          "source_parent": {
             "oneOf": [
               {
-                "$ref": "#/components/schemas/TaskRowGoal",
-                "description": "Absent for a task that has no goal."
+                "$ref": "#/components/schemas/RemoteTaskParent",
+                "description": "The parent on the source. Absent for a task with no parent."
               },
               {
                 "type": "null"
@@ -17976,6 +17335,7 @@
           "title",
           "status",
           "branch",
+          "landing",
           "usage",
           "created_at",
           "updated_at"
@@ -18016,13 +17376,6 @@
               }
             ]
           },
-          "goal_id": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "Absent for a task with no goal."
-          },
           "host": {
             "type": "string",
             "description": "The host the task runs on; absent for `local`.",
@@ -18046,12 +17399,23 @@
           "id": {
             "type": "string"
           },
+          "landing": {
+            "$ref": "#/components/schemas/Landing",
+            "description": "How the task lands (`TaskDto.landing`)."
+          },
           "last_activity_at": {
             "type": [
               "string",
               "null"
             ],
             "description": "The latest RFC 3339 activity of a session of this task, ended sessions included."
+          },
+          "members": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TaskRowMemberDto"
+            },
+            "description": "The members of the parallel step that the task is on\n(`TaskDto.members`), with no report."
           },
           "operation": {
             "oneOf": [
@@ -18063,6 +17427,20 @@
                 "type": "null"
               }
             ]
+          },
+          "parent_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The parent of a subtask (`TaskDto.parent_id`)."
+          },
+          "parent_step": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The fan-out step of a subtask (`TaskDto.parent_step`)."
           },
           "pr_url": {
             "type": [
@@ -18108,10 +17486,28 @@
             "items": {
               "$ref": "#/components/schemas/TaskRowStepDto"
             },
-            "description": "The columns of a task that has no goal here to read them from."
+            "description": "The columns of the task (`TaskDto.steps`), in short."
+          },
+          "subtasks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SubtaskCountDto"
+            },
+            "description": "The subtasks of each fan-out step, counted (`TaskDto.subtasks`)."
           },
           "title": {
             "type": "string"
+          },
+          "tree_usage": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TokenUsageDto",
+                "description": "The usage of the task and of each subtask below it\n(`TaskDto.tree_usage`). A row of a task with no subtask leaves it out:\nit is equal to `usage`, and a page of rows stays small."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "updated_at": {
             "type": "string"
@@ -18119,23 +17515,34 @@
           "usage": {
             "$ref": "#/components/schemas/TokenUsageDto",
             "description": "What the agents of this task have spent between them."
+          },
+          "wait": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TaskWait",
+                "description": "What the task waits for on its step (`TaskDto.wait`)."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
-      "TaskRowGoal": {
+      "TaskRowMemberDto": {
         "type": "object",
-        "description": "The goal of a worker's task, on the daemon that owns the goal.",
+        "description": "One member of the parallel step that a task is on, in a list.",
         "required": [
-          "daemon_id",
-          "goal_id",
-          "title"
+          "id",
+          "title",
+          "status"
         ],
         "properties": {
-          "daemon_id": {
+          "id": {
             "type": "string"
           },
-          "goal_id": {
-            "type": "string"
+          "status": {
+            "$ref": "#/components/schemas/MemberStatus"
           },
           "title": {
             "type": "string"
@@ -18147,11 +17554,30 @@
         "description": "One column of a [`TaskRowDto`].",
         "required": [
           "id",
-          "title"
+          "title",
+          "form"
         ],
         "properties": {
+          "form": {
+            "$ref": "#/components/schemas/StepForm",
+            "description": "A daemon of the release before gives none: it has agent steps alone."
+          },
+          "gates": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StepGate"
+            },
+            "description": "The gates of the column, in the order of the document."
+          },
           "id": {
             "type": "string"
+          },
+          "members": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TaskRowStepMemberDto"
+            },
+            "description": "The members of a parallel step, in the order of its list."
           },
           "session": {
             "type": [
@@ -18159,6 +17585,22 @@
               "null"
             ],
             "description": "The column whose session this one shares."
+          },
+          "title": {
+            "type": "string"
+          }
+        }
+      },
+      "TaskRowStepMemberDto": {
+        "type": "object",
+        "description": "One member of a parallel step of a task, in a list.",
+        "required": [
+          "id",
+          "title"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
           },
           "title": {
             "type": "string"
@@ -18267,6 +17709,14 @@
             "description": "Every session on the task summed, whatever its column."
           }
         }
+      },
+      "TaskWait": {
+        "type": "string",
+        "description": "What a task in progress waits for on its step, after the agent of the step\npassed it. No agent of the task has work meanwhile.",
+        "enum": [
+          "approval",
+          "subtasks"
+        ]
       },
       "TaskWorkflowContext": {
         "type": "object",
@@ -19780,6 +19230,17 @@
               }
             ]
           },
+          "landing": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Landing",
+                "description": "Absent = unchanged."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "path": {
             "type": [
               "string",
@@ -19790,6 +19251,17 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/PermissionMode",
+                "description": "Absent = unchanged."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "specification": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SpecificationTool",
                 "description": "Absent = unchanged."
               },
               {
@@ -20028,30 +19500,77 @@
           "created_at": {
             "type": "string"
           },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The `description` of the document, where it has one."
+          },
           "document": {
             "type": "string",
             "description": "The effective document: the override, or the text Ariadne ships."
           },
+          "invalid": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/InvalidWorkflowDto",
+                "description": "The refusal of a stored document that the upgrade to YAML could not\nconvert. No task runs on such a workflow until a save repairs it."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "name": {
             "type": "string",
-            "description": "Kebab-case; named on the document's first line.",
-            "example": "develop-review-merge"
+            "description": "Kebab-case; the `name` of the document.",
+            "example": "develop-review-land"
           },
           "steps": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/WorkflowStepDto"
+              "$ref": "#/components/schemas/WorkflowEntryDto"
             },
-            "description": "`document`, parsed into its columns."
+            "description": "`document`, parsed into its entries. Empty where it does not parse."
           },
           "updated_at": {
             "type": "string"
           }
         }
       },
-      "WorkflowStepDto": {
+      "WorkflowEntryDto": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/WorkflowStepDto"
+          },
+          {
+            "$ref": "#/components/schemas/WorkflowIncludeDto"
+          }
+        ],
+        "description": "One entry of a list of steps of a workflow document. `form` tells the two\napart."
+      },
+      "WorkflowIncludeDto": {
         "type": "object",
-        "description": "One column of a workflow.",
+        "description": "An entry that the steps of another workflow take the place of.",
+        "required": [
+          "form",
+          "workflow"
+        ],
+        "properties": {
+          "form": {
+            "$ref": "#/components/schemas/IncludeForm"
+          },
+          "workflow": {
+            "type": "string",
+            "description": "The name of the workflow.",
+            "example": "develop-review-land"
+          }
+        }
+      },
+      "WorkflowMemberDto": {
+        "type": "object",
+        "description": "One member of a parallel step: the work of one agent.",
         "required": [
           "id",
           "title",
@@ -20063,21 +19582,70 @@
           "description": {
             "type": "string"
           },
-          "gate": {
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/StepGate",
-                "description": "What the step waits for before the next one starts, where the\ndocument named one."
-              },
-              {
-                "type": "null"
-              }
-            ]
+          "id": {
+            "type": "string",
+            "description": "Kebab-case, unique within the list that holds the parallel step."
+          },
+          "ranks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ModelRank"
+            }
+          },
+          "skills": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "title": {
+            "type": "string"
+          }
+        }
+      },
+      "WorkflowStepDto": {
+        "type": "object",
+        "description": "One step of a workflow, or of the saved steps of a task.",
+        "required": [
+          "form",
+          "id",
+          "title",
+          "description",
+          "skills",
+          "ranks",
+          "gates",
+          "subflow",
+          "members"
+        ],
+        "properties": {
+          "description": {
+            "type": "string"
+          },
+          "form": {
+            "$ref": "#/components/schemas/StepForm",
+            "description": "A daemon of the release before gives none: it has agent steps alone."
+          },
+          "gates": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StepGate"
+            },
+            "description": "What the step waits for before the next one starts, in the order of\nthe document: none, one or two gates."
           },
           "id": {
             "type": "string",
-            "description": "Kebab-case, unique within the workflow.",
+            "description": "Kebab-case, unique within its list of steps.",
             "example": "develop"
+          },
+          "members": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/WorkflowMemberDto"
+            },
+            "description": "The members of a parallel step. Null for an agent step."
           },
           "ranks": {
             "type": "array",
@@ -20099,6 +19667,16 @@
               "type": "string"
             },
             "description": "The skills an agent on this step loads."
+          },
+          "subflow": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/WorkflowEntryDto"
+            },
+            "description": "The steps of each subtask of a fan-out step. Null for each other step."
           },
           "title": {
             "type": "string",
@@ -20175,10 +19753,6 @@
     {
       "name": "permissions",
       "description": "The AI permission model: the local model the `ai` permission mode answers with"
-    },
-    {
-      "name": "goals",
-      "description": "Goals and their plans"
     },
     {
       "name": "pull-requests",

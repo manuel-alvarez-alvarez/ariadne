@@ -15,16 +15,15 @@ use rmcp::model::{CallToolResult, ContentBlock};
 use rmcp::{ErrorData as McpError, schemars, tool, tool_router};
 
 use ariadne_api::explanations::{AnchorDto, AnchorSide, StepDto, SubmitExplanationRequest};
-use ariadne_api::goals::{CompleteGoalRequest, SetTitleRequest};
-use ariadne_api::plan_documents::{PlanDocumentDto, SavePlanDocumentRequest};
 use ariadne_api::pull_requests::{
     EscalateCommentRequest, ReplyCommentRequest, ReviewCommentRequest, SubmitReviewRequest,
 };
 use ariadne_api::sessions::SwitchSessionRequest;
 use ariadne_api::skills::{SkillDto, SkillSeat};
 use ariadne_api::tasks::{
-    AgentAssignment, CompleteStepRequest, CreateTaskRequest, FailStepRequest, MoveTaskRequest,
-    OpenPullRequestRequest, TaskListQuery, TaskRowDto, TransitionRequest, UpdateTaskRequest,
+    AgentAssignment, CompleteStepRequest, CreateStandaloneTaskRequest, FailStepRequest,
+    MoveTaskRequest, OpenPullRequestRequest, TaskListQuery, TaskRowDto, TransitionRequest,
+    UpdateTaskRequest,
 };
 use ariadne_core::TaskStatus;
 
@@ -72,10 +71,8 @@ pub(super) struct CreateTaskReq {
     /// no agent on a column with a session: the agent of the column it names
     /// works it.
     pub agents: Vec<AgentReq>,
-    /// Ids of the tasks that must merge before this one starts.
+    /// Ids of the subtasks of your task that must merge before this one starts.
     pub depends_on: Option<Vec<String>>,
-    /// Repository id. Defaults to the repository of the goal.
-    pub repo_id: Option<String>,
     /// Omit it to let the daemon pick the host when the task can start. Pass `local` or the `name`
     /// of a `ready` host only where the task must run there.
     pub host: Option<String>,
@@ -97,16 +94,6 @@ pub(super) struct UpdateTaskReq {
     /// The ids of the tasks that must merge first. This list replaces the
     /// whole list.
     pub depends_on: Option<Vec<String>>,
-}
-
-#[derive(serde::Deserialize, schemars::JsonSchema)]
-#[schemars(crate = "rmcp::schemars")]
-pub(super) struct WritePlanReq {
-    /// The whole plan document, in Markdown. It replaces the last revision.
-    pub text: String,
-    /// The `revision` your text starts from: the last one you read or wrote.
-    /// Pass 0 for the first document.
-    pub base_revision: i64,
 }
 
 /// The one task a supervising tool acts on, by id.
@@ -379,8 +366,7 @@ pub(super) struct SubmitExplanationReq {
 // ---------- helpers ----------
 
 /// One agent an orchestrator staffed on a column, as the API takes it.
-/// Omitted skills tell the daemon to use the skills the goal copied from
-/// that column.
+/// Omitted skills tell the daemon to use the skills of that column.
 fn assignment(agent: AgentReq) -> AgentAssignment {
     AgentAssignment {
         step: Some(agent.step),
@@ -488,22 +474,21 @@ fn task_staffing_ack(task: &serde_json::Value) -> serde_json::Value {
     ack
 }
 
+/// The acknowledgement of `create_task`: [`task_staffing_ack`] with the host.
+/// A task that names no host gets one when it can start.
+fn created_ack(task: &serde_json::Value) -> serde_json::Value {
+    let mut ack = task_staffing_ack(task);
+    ack["host"] = match task["host_pending"].as_bool() {
+        Some(true) => serde_json::Value::Null,
+        _ => task["host"].clone(),
+    };
+    ack
+}
+
 fn pull_request_ack(task: &serde_json::Value) -> serde_json::Value {
     let mut ack = task_ack(task);
     ack["pr_url"] = task["pr_url"].clone();
     ack
-}
-
-/// A result about the plan document. Not `json_result`: it drops an empty
-/// array, and a document with no problems must still say so.
-fn plan_result(plan: serde_json::Value) -> Result<CallToolResult, McpError> {
-    Ok(CallToolResult::success(vec![ContentBlock::text(
-        plan.to_string(),
-    )]))
-}
-
-fn goal_ack(goal: &serde_json::Value) -> serde_json::Value {
-    serde_json::json!({"id": goal["id"], "status": goal["status"]})
 }
 
 #[derive(serde::Deserialize, schemars::JsonSchema)]
@@ -513,26 +498,22 @@ pub(super) struct TitleReq {
 
 #[tool_router(vis = "pub(super)")]
 impl AriadneMcp {
-    #[tool(
-        description = "Replace the title Ariadne made from the description of your goal or standalone task."
-    )]
+    #[tool(description = "Replace the title Ariadne made from the description of your task.")]
     async fn set_title(
         &self,
         Parameters(req): Parameters<TitleReq>,
     ) -> Result<CallToolResult, McpError> {
-        let path = if self.seat == super::McpSeat::Orchestrator {
-            format!("/v1/goals/{}/title", self.goal()?)
-        } else {
-            self.task_path(None, "/title")?
-        };
         let work = self
-            .put(&path, &SetTitleRequest { title: req.title })
+            .put(
+                &self.task_path(None, "/title")?,
+                &ariadne_api::tasks::SetTitleRequest { title: req.title },
+            )
             .await?;
         json_result(serde_json::json!({"id": work["id"], "title": work["title"]}))
     }
 
     #[tool(
-        description = "Read one task: its title, description, status, column, branch, dependencies, `pr_url` and `reason`. Each agent gives its `id`, column, model, skills and `session_id`. `goal_steps` gives each column's ranks and gate. Omit `task_id` for your own task."
+        description = "Read one task: its title, description, status, column, branch, dependencies, `pr_url` and `reason`. Each agent gives its `id`, column, model, skills and `session_id`. `steps` gives each column's ranks and gate. Omit `task_id` for your own task."
     )]
     async fn get_task(
         &self,
@@ -580,35 +561,35 @@ impl AriadneMcp {
     // ---- orchestrator ----
 
     #[tool(
-        description = "Create one task in the active goal, with one agent per column. A goal in planning refuses it. Staff no agent on a column with a session. Write `title` and `description` as the ticket your skill lays out. Returns `id`, `status`, `step`, `host` and the staffing. A null `host` is chosen at the start."
+        description = "Create one subtask of your task, for the fan-out step, with one agent per column. Staff no agent on a column with a session. Write `title` and `description` as the ticket your skill lays out. Returns `id`, `status`, `step`, `host` and the staffing. A null `host` is chosen at the start."
     )]
     async fn create_task(
         &self,
         Parameters(req): Parameters<CreateTaskReq>,
     ) -> Result<CallToolResult, McpError> {
         let agents = staffing(req.agents)?;
-        let path = format!("/v1/goals/{}/tasks", self.goal()?);
+        // The session gives the parent, and the daemon gives the step: the one
+        // that the parent is on (mcp-tool-surface, "create_task creates a
+        // subtask"). A subtask works in the repository of its parent.
         let task = self
             .post(
-                &path,
-                &CreateTaskRequest {
-                    title: req.title,
+                "/v1/tasks",
+                &CreateStandaloneTaskRequest {
+                    title: Some(req.title),
                     description: req.description,
-                    repo_id: req.repo_id,
-                    agents,
+                    repo_id: None,
+                    parent_id: self.task_id.clone(),
+                    parent_step: None,
                     depends_on: req.depends_on.unwrap_or_default(),
+                    workflow: None,
+                    issue_url: None,
+                    agents,
                     host: req.host,
-                    origin_task_id: None,
+                    base_branch: None,
                 },
             )
             .await?;
-        let mut ack = task_staffing_ack(&task);
-        // A task that names no host gets one when it can start.
-        ack["host"] = match task["host_pending"].as_bool() {
-            Some(true) => serde_json::Value::Null,
-            _ => task["host"].clone(),
-        };
-        json_result(ack)
+        json_result(created_ack(&task))
     }
 
     #[tool(
@@ -706,7 +687,7 @@ impl AriadneMcp {
         //
         // A skill with no document, shipped or written, is left out: an old
         // staffing on it keeps its row (skills-and-staffed-agents, "Dropped row
-        // that an open goal loads"), but staffing a new agent on it would hand
+        // that an unfinished task loads"), but staffing a new agent on it would hand
         // that agent an empty document to read.
         json_result(serde_json::Value::Array(
             skills
@@ -718,62 +699,19 @@ impl AriadneMcp {
     }
 
     #[tool(
-        description = "Read the goal's plan document. Returns the last `revision`, its `author`, `text` and `problems`, each with `line` and `message`. Revision 0 means that no document exists yet. `approved_revision` is the one that the user approved."
-    )]
-    async fn read_plan(
-        &self,
-        Parameters(_): Parameters<Empty>,
-    ) -> Result<CallToolResult, McpError> {
-        let plan: PlanDocumentDto = self.get(&self.plan_path()?).await?;
-        plan_result(serde_json::json!({
-            "revision": plan.revision,
-            "author": plan.author,
-            "approved_revision": plan.approved_revision,
-            "problems": plan.problems,
-            "text": plan.text,
-        }))
-    }
-
-    #[tool(
-        description = "Save the whole plan document as a new revision. Returns the new `revision` and its `problems`, each with `line` and `message`. A document with problems is saved, but the user cannot approve it. An old `base_revision` is refused."
-    )]
-    async fn write_plan(
-        &self,
-        Parameters(req): Parameters<WritePlanReq>,
-    ) -> Result<CallToolResult, McpError> {
-        let plan: PlanDocumentDto = self
-            .client
-            .put_json(
-                &self.plan_path()?,
-                &SavePlanDocumentRequest {
-                    text: req.text,
-                    base_revision: req.base_revision,
-                },
-            )
-            .await
-            .map_err(to_mcp_err)?;
-        plan_result(serde_json::json!({
-            "revision": plan.revision,
-            "problems": plan.problems,
-        }))
-    }
-
-    #[tool(
-        description = "List every task of the goal as a summary. The result has `goal_steps`, the goal columns once, and `tasks`. Each task gives its `id`, `title`, `status`, `step`, `depends_on`, `branch`, `pr_url`, `reason`, `stalled` and `agents`. No description and no usage. Use `get_task` to read one task."
+        description = "List every subtask of your task as a summary. The result has `steps`, the columns of a subtask once, and `tasks`. Each task gives its `id`, `title`, `status`, `step`, `depends_on`, `branch`, `pr_url`, `reason`, `stalled` and `agents`. No description and no usage. Use `get_task` to read one task."
     )]
     async fn list_tasks(
         &self,
         Parameters(_): Parameters<Empty>,
     ) -> Result<CallToolResult, McpError> {
-        let goal_id = self.goal()?;
-        let rows: Vec<TaskRowDto> = self
-            .client
-            .all_tasks(&TaskListQuery {
-                goal: Some(goal_id.to_owned()),
-                ..TaskListQuery::default()
-            })
-            .await
-            .map_err(to_mcp_err)?;
+        // The subtasks of the task of this session, and no other task.
+        let parent: serde_json::Value = self.get(&self.task_path(None, "")?).await?;
+        let of = TaskListQuery {
+            parent: self.task_id.clone(),
+            ..TaskListQuery::default()
+        };
+        let rows: Vec<TaskRowDto> = self.client.all_tasks(&of).await.map_err(to_mcp_err)?;
         // A row holds no agents, so each task is read whole.
         let paths: Vec<String> = rows
             .iter()
@@ -783,9 +721,9 @@ impl AriadneMcp {
         for paths in paths.chunks(READS_AT_ONCE) {
             tasks.extend(try_join_all(paths.iter().map(|path| self.get(path))).await?);
         }
-        let goal: serde_json::Value = self.get(&format!("/v1/goals/{goal_id}")).await?;
         let tasks: Vec<serde_json::Value> = tasks.iter().map(task_summary).collect();
-        json_result(serde_json::json!({"goal_steps": goal["steps"], "tasks": tasks}))
+        let steps = self.subflow(&parent);
+        json_result(serde_json::json!({"steps": steps, "tasks": tasks}))
     }
 
     #[tool(
@@ -819,7 +757,7 @@ impl AriadneMcp {
     }
 
     #[tool(
-        description = "Give a task up for good. Use it where the goal no longer needs the task, or where nothing you can rewrite would make it work. Returns the task's `id`, `status` and `step`."
+        description = "Give a task up for good. Use it where your task no longer needs it. Or use it where no rewrite would make it work. Returns the task's `id`, `status` and `step`."
     )]
     async fn cancel_task(
         &self,
@@ -855,18 +793,6 @@ impl AriadneMcp {
             )
             .await?,
         )
-    }
-
-    #[tool(
-        description = "End the goal. Call it once every task is finished or cancelled and the goal is met. Ariadne refuses it while any task is still going. Returns the goal's `id` and `status`."
-    )]
-    async fn complete_goal(
-        &self,
-        Parameters(_): Parameters<Empty>,
-    ) -> Result<CallToolResult, McpError> {
-        let path = format!("/v1/goals/{}/complete", self.goal()?);
-        let goal = self.post(&path, &CompleteGoalRequest {}).await?;
-        json_result(goal_ack(&goal))
     }
 
     // ---- agent ----
@@ -1188,22 +1114,29 @@ fn task_summary(task: &serde_json::Value) -> serde_json::Value {
 }
 
 impl AriadneMcp {
-    /// Read a task with its saved remote columns or its local goal columns.
+    /// The columns of the subtasks of `task`: the subflow of the step of this
+    /// session's agent, else of the step that the task is on.
+    fn subflow(&self, task: &serde_json::Value) -> serde_json::Value {
+        let step = task["agents"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|agent| agent["session_id"] == self.session_id.as_str())
+            .map_or(&task["step"], |agent| &agent["step"]);
+        task["steps"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|column| column["id"] == *step)
+            .map_or(serde_json::Value::Null, |column| column["subflow"].clone())
+    }
+
+    /// Read a task with its steps: those its source sent, else its own.
     async fn task_with_steps(&self, named: Option<String>) -> Result<CallToolResult, McpError> {
         let mut task: serde_json::Value = self.get(&self.task_path(named, "")?).await?;
-        task["goal_steps"] = if task["goal_id"].is_null() {
-            task["steps"].clone()
-        } else if let Some(steps) = task.pointer("/execution_context/workflow/steps") {
-            steps.clone()
-        } else {
-            let goal: serde_json::Value = self
-                .get(&format!(
-                    "/v1/goals/{}",
-                    task["goal_id"].as_str().unwrap_or_default()
-                ))
-                .await?;
-            goal["steps"].clone()
-        };
+        if let Some(steps) = task.pointer("/execution_context/workflow/steps") {
+            task["steps"] = steps.clone();
+        }
         if let Some(task) = task.as_object_mut() {
             for key in ["usage", "created_at", "updated_at"] {
                 task.remove(key);
@@ -1246,43 +1179,35 @@ mod tests {
 
     #[tokio::test]
     async fn set_title_sends_the_title_to_the_session_subject() {
-        for (seat, path, id) in [
-            (McpSeat::Orchestrator, "/v1/goals/01GOAL/title", "01GOAL"),
-            (McpSeat::Agent, "/v1/tasks/01TASK/title", "01TASK"),
-        ] {
-            let (endpoint, seen) = recording_daemon_answering_in_turn(vec![
-                serde_json::json!({"id": id, "title": "Sort the results"}).to_string(),
-            ])
-            .await;
-            let mut mcp = server_at(
-                seat.clone(),
-                Client::resolve(Some(&endpoint), None).with_session("01SESSION"),
-            );
-            if seat == McpSeat::Agent {
-                mcp.goal_id = None;
-            }
-            let answer = mcp
-                .set_title(Parameters(TitleReq {
-                    title: "Sort the results".into(),
-                }))
-                .await
-                .unwrap();
-            let ContentBlock::Text(text) = &answer.content[0] else {
-                panic!("a text answer");
-            };
-            assert_eq!(
-                serde_json::from_str::<serde_json::Value>(&text.text).unwrap(),
-                serde_json::json!({"id": id, "title": "Sort the results"})
-            );
-            let seen = seen.lock().unwrap();
-            assert_eq!(seen.len(), 1);
-            assert_eq!(seen[0].method, "PUT");
-            assert_eq!(seen[0].path, path);
-            assert_eq!(
-                serde_json::from_str::<serde_json::Value>(&seen[0].body).unwrap(),
-                serde_json::json!({"title": "Sort the results"})
-            );
-        }
+        let (endpoint, seen) = recording_daemon_answering_in_turn(vec![
+            serde_json::json!({"id": "01TASK", "title": "Sort the results"}).to_string(),
+        ])
+        .await;
+        let mcp = server_at(
+            McpSeat::Agent,
+            Client::resolve(Some(&endpoint), None).with_session("01SESSION"),
+        );
+        let answer = mcp
+            .set_title(Parameters(TitleReq {
+                title: "Sort the results".into(),
+            }))
+            .await
+            .unwrap();
+        let ContentBlock::Text(text) = &answer.content[0] else {
+            panic!("a text answer");
+        };
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&text.text).unwrap(),
+            serde_json::json!({"id": "01TASK", "title": "Sort the results"})
+        );
+        let seen = seen.lock().unwrap();
+        assert_eq!(seen.len(), 1);
+        assert_eq!(seen[0].method, "PUT");
+        assert_eq!(seen[0].path, "/v1/tasks/01TASK/title");
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&seen[0].body).unwrap(),
+            serde_json::json!({"title": "Sort the results"})
+        );
     }
 
     /// An explainer reads the diff of its task, narrowed as it asks, and puts
@@ -1759,7 +1684,6 @@ mod tests {
                 description: "D".into(),
                 agents: vec![],
                 depends_on: None,
-                repo_id: None,
                 host: None,
             }))
             .await
@@ -1779,7 +1703,6 @@ mod tests {
                     brief: None,
                 }],
                 depends_on: None,
-                repo_id: None,
                 host: None,
             }))
             .await
@@ -1959,73 +1882,71 @@ mod tests {
         )
     }
 
-    /// What a plan tool answered, as JSON.
+    /// What a tool answered, as JSON.
     fn answered(result: Result<CallToolResult, McpError>) -> serde_json::Value {
         let result = result.expect("the call");
         let ContentBlock::Text(text) = &result.content[0] else {
-            panic!("the plan came back as something other than text");
+            panic!("the answer came back as something other than text");
         };
-        serde_json::from_str(&text.text).expect("the plan is json")
+        serde_json::from_str(&text.text).expect("the answer is json")
     }
 
-    /// The document of the goal, whole, with each problem at its line.
-    #[tokio::test]
-    async fn the_plan_is_read_with_its_revision_and_its_problems() {
-        let (endpoint, seen) = recording_daemon_answering(
-            r##"{"goal_id":"01GOAL","revision":2,"text":"# Plan","author":"user","created_at":"","approved_revision":null,"problems":[{"line":3,"message":"no tasks"}]}"##,
-        )
-        .await;
-
-        let mcp = orchestrator_at(&endpoint);
-        let plan = answered(mcp.read_plan(Parameters(Empty {})).await);
-
-        assert_eq!(
-            plan,
-            serde_json::json!({
-                "revision": 2, "author": "user", "approved_revision": null,
-                "problems": [{"line": 3, "message": "no tasks"}], "text": "# Plan",
-            })
-        );
-        let seen = seen.lock().expect("lock").clone();
-        assert_eq!(seen[0].method, "GET");
-        assert_eq!(seen[0].path, "/v1/goals/01GOAL/plan");
-    }
-
-    /// The save names the revision it is based on, and returns the new one
-    /// with its problems. An empty list is there: it says the plan is ready.
-    #[tokio::test]
-    async fn the_plan_is_written_on_its_base_revision() {
-        for problems in [
-            serde_json::json!([]),
-            serde_json::json!([{"line": 7, "message": "no `Repository:`"}]),
+    /// No seat has a plan document tool or a goal call, and no tool of the
+    /// server is described by either (mcp-tool-surface, "Tools of the
+    /// orchestrator seat").
+    #[test]
+    fn no_seat_lists_a_plan_tool() {
+        for seat in [
+            McpSeat::Orchestrator,
+            McpSeat::Agent,
+            McpSeat::PullRequestReviewer,
+            McpSeat::PullRequestKeeper,
+            McpSeat::Explainer,
         ] {
-            let document = serde_json::json!({
-                "goal_id": "01GOAL", "revision": 3, "text": "# Plan",
-                "author": "orchestrator", "created_at": "",
-                "approved_revision": null, "problems": problems,
-            });
-            let (endpoint, seen) =
-                recording_daemon_answering_in_turn(vec![document.to_string()]).await;
-
-            let mcp = orchestrator_at(&endpoint);
-            let req = WritePlanReq {
-                text: "# Plan".into(),
-                base_revision: 2,
-            };
-            let written = answered(mcp.write_plan(Parameters(req)).await);
-
-            assert_eq!(
-                written,
-                serde_json::json!({"revision": 3, "problems": problems})
+            let mcp = server_at(
+                seat.clone(),
+                Client::resolve(Some("http://127.0.0.1:1"), None),
             );
-            let seen = seen.lock().expect("lock").clone();
-            assert_eq!(seen[0].method, "PUT");
-            assert_eq!(seen[0].path, "/v1/goals/01GOAL/plan");
-            let sent: serde_json::Value = serde_json::from_str(&seen[0].body).expect("a body");
-            assert_eq!(
-                sent,
-                serde_json::json!({"text": "# Plan", "base_revision": 2})
-            );
+            for gone in ["read_plan", "write_plan", "complete_goal"] {
+                assert!(!mcp.allows(gone), "{seat:?}: {gone}");
+            }
+            for tool in mcp.listed_tools() {
+                let text = serde_json::to_string(&tool).unwrap().to_lowercase();
+                for gone in ["goal", "plan document"] {
+                    assert!(!text.contains(gone), "{seat:?}: {gone}: {text}");
+                }
+            }
+        }
+    }
+
+    /// A result holds no field of a goal, whatever the daemon answers with.
+    #[tokio::test]
+    async fn a_result_names_no_goal() {
+        const TASK: &str = r#"{"id":"01T","goal_id":"01GOAL","step":"develop",
+            "execution_context":{"source_goal":{"goal_id":"01GOAL","title":"Source"},
+            "workflow":{"steps":[{"id":"develop"}]}}}"#;
+        let (endpoint, _) = recording_daemon_answering(TASK).await;
+        let read = answered(
+            orchestrator_at(&endpoint)
+                .get_task(Parameters(TaskIdOpt { task_id: None }))
+                .await,
+        );
+        assert_eq!(read["steps"], serde_json::json!([{"id": "develop"}]));
+
+        const SESSION: &str = r#"{"id":"01S","goal_id":"01GOAL","task_id":"01T"}"#;
+        let (endpoint, _) = recording_daemon_answering(SESSION).await;
+        let switched = answered(
+            orchestrator_at(&endpoint)
+                .switch_session(Parameters(SwitchSessionReq {
+                    session_id: "01S".into(),
+                    model: "codex-acp:m".into(),
+                    effort: None,
+                }))
+                .await,
+        );
+        for result in [read, switched] {
+            let text = result.to_string();
+            assert!(!text.contains("goal"), "{text}");
         }
     }
 
@@ -2042,7 +1963,7 @@ mod tests {
     async fn the_skill_catalog_excludes_orchestrator_only_skills() {
         let (endpoint, seen) = recording_daemon_answering(
             r#"[
-                {"name":"orchestration","seat":"orchestrator","summary":"Plan a goal.","document":"","document_is_default":true,"builtin":true,"created_at":"","updated_at":""},
+                {"name":"orchestration","seat":"orchestrator","summary":"Plan a task.","document":"","document_is_default":true,"builtin":true,"created_at":"","updated_at":""},
                 {"name":"pr-reviewer","seat":"pull_request","summary":"Review.","document":"Review\n\nA document.","document_is_default":true,"builtin":true,"created_at":"","updated_at":""},
                 {"name":"explainer","seat":"explainer","summary":"Explain.","document":"Explain\n\nA document.","document_is_default":true,"builtin":true,"created_at":"","updated_at":""},
                 {"name":"pr-babysit","seat":"task","summary":"Keep a request.","document":"Babysit\n\nA document.","document_is_default":true,"builtin":true,"created_at":"","updated_at":""},
@@ -2077,7 +1998,7 @@ mod tests {
 
     /// `pull-request` left the catalog (skills-and-staffed-agents), so an old
     /// staffing on it reads as a row with no document
-    /// (skills-and-staffed-agents, "Dropped row that an open goal loads"): the
+    /// (skills-and-staffed-agents, "Dropped row that an unfinished task loads"): the
     /// catalog leaves it out rather than staff a fresh agent on an empty
     /// document, while a skill that still has one, shipped or written, still
     /// lists. A document of blank space only reads the same as no document:
@@ -2192,104 +2113,109 @@ mod tests {
         }
     }
 
+    /// The agent of a fan-out step lists the task tools and the two step
+    /// calls, and it fails no task (mcp-tool-surface, "Tools of the
+    /// orchestrator seat").
     #[tokio::test]
-    async fn reading_a_remote_task_uses_its_saved_columns_without_reading_a_goal() {
-        let (endpoint, seen) = recording_daemon_answering(r#"{"goal_id":"source-goal","execution_context":{"workflow":{"steps":[{"id":"saved-column","gate":"committed"}]}}}"#).await;
-        let mcp = server_at(
-            McpSeat::Agent,
-            Client::resolve(Some(&endpoint), None).with_session("01SESSION"),
-        );
-        let result = mcp
-            .get_task(Parameters(TaskIdOpt { task_id: None }))
-            .await
-            .unwrap();
-        let body: serde_json::Value =
-            serde_json::from_str(&result.content[0].as_text().unwrap().text).unwrap();
-        assert_eq!(
-            body["goal_steps"],
-            serde_json::json!([{"id":"saved-column","gate":"committed"}])
-        );
-        let seen = seen.lock().unwrap();
-        assert_eq!(seen.len(), 1);
-        assert_eq!(seen[0].path, "/v1/tasks/01TASK");
-    }
-
-    #[tokio::test]
-    async fn reading_a_goal_less_task_uses_its_saved_columns_without_reading_a_goal() {
-        let (endpoint, seen) = recording_daemon_answering(r#"{"goal_id":null,"workflow":"solo","steps":[{"id":"saved-column","gate":"committed"}]}"#).await;
-        let mcp = server_at(
-            McpSeat::Agent,
-            Client::resolve(Some(&endpoint), None).with_session("01SESSION"),
-        );
-        let result = mcp
-            .get_task(Parameters(TaskIdOpt { task_id: None }))
-            .await
-            .unwrap();
-        let body: serde_json::Value =
-            serde_json::from_str(&result.content[0].as_text().unwrap().text).unwrap();
-        assert_eq!(
-            body["goal_steps"],
-            serde_json::json!([{"id":"saved-column","gate":"committed"}])
-        );
-        let seen = seen.lock().unwrap();
-        assert_eq!(seen.len(), 1);
-        assert_eq!(seen[0].path, "/v1/tasks/01TASK");
-    }
-
-    /// Reading a task also reads its goal so the copied workflow columns sit
-    /// beside the task and its agents.
-    #[tokio::test]
-    async fn reading_a_task_also_reads_its_goal_columns() {
-        let (endpoint, seen) = recording_daemon_answering(r#"{"goal_id":"01GOAL"}"#).await;
-        let mcp = server_at(
-            McpSeat::Agent,
-            Client::resolve(Some(&endpoint), None).with_session("01SESSION"),
-        );
-        mcp.get_task(Parameters(TaskIdOpt { task_id: None }))
-            .await
-            .expect("read the task");
-
-        let seen = seen.lock().expect("lock").clone();
-        assert_eq!(seen.len(), 2, "{seen:?}");
-        assert_eq!(seen[0].method, "GET");
-        assert_eq!(seen[0].path, "/v1/tasks/01TASK");
-        assert_eq!(seen[1].method, "GET");
-        assert_eq!(seen[1].path, "/v1/goals/01GOAL");
-    }
-
-    /// `list_tasks` asks for its goal's tasks with `goal`, reads the goal
-    /// columns once, and keeps a summary of each task.
-    #[tokio::test]
-    async fn listing_tasks_gives_the_goal_columns_once_and_task_summaries() {
-        let task = r#"{"id":"01T","goal_id":"01GOAL","repo_id":"01R","title":"t","description":"d","status":"running","step":"develop","depends_on":["01D"],"branch":"b","worktree_path":"/w","pr_url":"https://x/1","reason":"why","stalled":true,"merge_commit":"abc","agents":[{"step":"develop","id":"01A","skills":["coding"],"model":"m","effort":"high","brief":"br","session_id":"01S"}],"usage":{"total":{}},"created_at":"x","updated_at":"y"}"#;
-        let (endpoint, seen) = recording_daemon_answering_in_turn(vec![
-            r#"{"tasks":[{"id":"01T","title":"t","status":"in_progress","branch":"b","usage":{"input_tokens":0,"cached_input_tokens":0,"output_tokens":0},"created_at":"x","updated_at":"y"}],"daemon_id":"d","next_cursor":null,"total":1}"#.into(),
-            task.into(),
-            r#"{"steps":[{"id":"develop"}]}"#.into(),
-        ])
-        .await;
+    async fn the_orchestrator_lists_the_step_calls() {
         let mcp = server_at(
             McpSeat::Orchestrator,
+            Client::resolve(Some("http://127.0.0.1:1"), None),
+        );
+        for call in ["create_task", "list_tasks", "complete_step", "fail_step"] {
+            assert!(mcp.allows(call), "{call}");
+        }
+        assert!(!mcp.allows("fail_task"));
+    }
+
+    /// `create_task` of the agent of a fan-out step creates a subtask of its
+    /// own task: the session gives the parent (mcp-tool-surface, "create_task
+    /// creates a subtask").
+    #[tokio::test]
+    async fn the_orchestrator_of_a_task_creates_a_subtask_of_it() {
+        let (endpoint, seen) =
+            recording_daemon_answering(r#"{"id":"01SUB","host":"local","host_pending":true}"#)
+                .await;
+        let mcp = orchestrator_at(&endpoint);
+        let result = mcp
+            .create_task(Parameters(CreateTaskReq {
+                title: "Add the index".into(),
+                description: "Objective: add the index.".into(),
+                agents: vec![AgentReq {
+                    step: "develop".into(),
+                    model: "stub:test-model".into(),
+                    effort: None,
+                    skills: None,
+                    brief: None,
+                }],
+                depends_on: Some(vec!["01OTHER".into()]),
+                host: None,
+            }))
+            .await
+            .expect("create");
+        let seen = seen.lock().expect("lock");
+        assert_eq!(seen.len(), 1);
+        assert_eq!(seen[0].path, "/v1/tasks");
+        let body: serde_json::Value = serde_json::from_str(&seen[0].body).expect("a JSON body");
+        assert_eq!(body["parent_id"], "01TASK");
+        assert_eq!(body["depends_on"], serde_json::json!(["01OTHER"]));
+        assert!(body.get("workflow").is_none_or(serde_json::Value::is_null));
+        // The daemon places it at its start, so the answer names no host.
+        let ack: serde_json::Value =
+            serde_json::from_str(&result.content[0].as_text().unwrap().text).unwrap();
+        assert_eq!(ack["id"], "01SUB");
+        assert!(ack.get("host").is_none_or(serde_json::Value::is_null));
+    }
+
+    #[tokio::test]
+    async fn reading_a_remote_task_uses_its_saved_columns() {
+        let (endpoint, seen) = recording_daemon_answering(r#"{"execution_context":{"workflow":{"steps":[{"id":"saved-column","gate":"committed"}]}}}"#).await;
+        let mcp = server_at(
+            McpSeat::Agent,
             Client::resolve(Some(&endpoint), None).with_session("01SESSION"),
         );
-        let result = mcp.list_tasks(Parameters(Empty {})).await.expect("list");
+        let body = answered(mcp.get_task(Parameters(TaskIdOpt { task_id: None })).await);
+        assert_eq!(
+            body["steps"],
+            serde_json::json!([{"id":"saved-column","gate":"committed"}])
+        );
+        let seen = seen.lock().unwrap();
+        assert_eq!(seen.len(), 1);
+        assert_eq!(seen[0].path, "/v1/tasks/01TASK");
+    }
+
+    /// `list_tasks` asks for the subtasks of its own task, gives the columns
+    /// of a subtask once, and keeps a summary of each subtask.
+    #[tokio::test]
+    async fn listing_tasks_gives_the_subtask_columns_once_and_task_summaries() {
+        let parent = r#"{"id":"01TASK","step":"plan","steps":[{"id":"plan","subflow":[{"id":"develop"}]}],"agents":[{"step":"plan","session_id":"01SESSION"}]}"#;
+        let task = r#"{"id":"01T","parent_id":"01TASK","repo_id":"01R","title":"t","description":"d","status":"running","step":"develop","steps":[{"id":"develop"}],"depends_on":["01D"],"branch":"b","worktree_path":"/w","pr_url":"https://x/1","reason":"why","stalled":true,"merge_commit":"abc","agents":[{"step":"develop","id":"01A","skills":["coding"],"model":"m","effort":"high","brief":"br","session_id":"01S"}],"usage":{"total":{}},"created_at":"x","updated_at":"y"}"#;
+        let (endpoint, seen) = recording_daemon_answering_in_turn(vec![
+            parent.into(),
+            r#"{"tasks":[{"id":"01T","title":"t","status":"in_progress","branch":"b","usage":{"input_tokens":0,"cached_input_tokens":0,"output_tokens":0},"created_at":"x","updated_at":"y"}],"daemon_id":"d","next_cursor":null,"total":1}"#.into(),
+            task.into(),
+        ])
+        .await;
+        let body = answered(
+            orchestrator_at(&endpoint)
+                .list_tasks(Parameters(Empty {}))
+                .await,
+        );
 
         let seen = seen.lock().expect("lock").clone();
         let paths: Vec<&str> = seen.iter().map(|call| call.path.as_str()).collect();
         assert_eq!(
             paths,
             [
-                "/v1/tasks?goal=01GOAL&limit=200",
-                "/v1/tasks/01T",
-                "/v1/goals/01GOAL"
+                "/v1/tasks/01TASK",
+                "/v1/tasks?parent=01TASK&limit=200",
+                "/v1/tasks/01T"
             ]
         );
-        let body: serde_json::Value =
-            serde_json::from_str(&result.content[0].as_text().unwrap().text).unwrap();
         assert_eq!(
             body,
             serde_json::json!({
-                "goal_steps": [{"id": "develop"}],
+                "steps": [{"id": "develop"}],
                 "tasks": [{
                     "id": "01T",
                     "title": "t",
@@ -2306,34 +2232,28 @@ mod tests {
         );
     }
 
-    /// `get_task` keeps the goal columns and every other field, and drops
+    /// `get_task` keeps the saved columns and every other field, and drops
     /// usage and timestamps.
     #[tokio::test]
     async fn reading_a_task_drops_usage_and_timestamps() {
         let (endpoint, _) = recording_daemon_answering_in_turn(vec![
-            r#"{"id":"01T","goal_id":"01GOAL","repo_id":"01R","title":"t","description":"d","status":"running","step":"develop","depends_on":["01D"],"branch":"b","worktree_path":"/w","pr_url":null,"reason":null,"stalled":false,"merge_commit":null,"agents":[{"step":"develop","id":"01A"}],"usage":{"total":{}},"created_at":"x","updated_at":"y"}"#.into(),
-            r#"{"steps":[{"id":"develop"}]}"#.into(),
+            r#"{"id":"01T","repo_id":"01R","title":"t","description":"d","status":"running","step":"develop","steps":[{"id":"develop"}],"depends_on":["01D"],"branch":"b","worktree_path":"/w","pr_url":null,"reason":null,"stalled":false,"merge_commit":null,"agents":[{"step":"develop","id":"01A"}],"usage":{"total":{}},"created_at":"x","updated_at":"y"}"#.into(),
         ])
         .await;
         let mcp = server_at(
             McpSeat::Agent,
             Client::resolve(Some(&endpoint), None).with_session("01SESSION"),
         );
-        let result = mcp
-            .get_task(Parameters(TaskIdOpt { task_id: None }))
-            .await
-            .unwrap();
-        let body: serde_json::Value =
-            serde_json::from_str(&result.content[0].as_text().unwrap().text).unwrap();
+        let body = answered(mcp.get_task(Parameters(TaskIdOpt { task_id: None })).await);
         assert_eq!(
             body,
             serde_json::json!({
-                "id": "01T", "goal_id": "01GOAL", "repo_id": "01R", "title": "t",
+                "id": "01T", "repo_id": "01R", "title": "t",
                 "description": "d", "status": "running", "step": "develop",
+                "steps": [{"id": "develop"}],
                 "depends_on": ["01D"], "branch": "b", "worktree_path": "/w",
                 "stalled": false,
-                "agents": [{"step": "develop", "id": "01A"}],
-                "goal_steps": [{"id": "develop"}]
+                "agents": [{"step": "develop", "id": "01A"}]
             })
         );
     }
@@ -2486,7 +2406,6 @@ mod tests {
                     },
                 ],
                 depends_on: None,
-                repo_id: None,
                 host: None,
             }))
             .await
@@ -2495,7 +2414,7 @@ mod tests {
         let seen = seen.lock().expect("lock").clone();
         assert_eq!(seen.len(), 1, "{seen:?}");
         assert_eq!(seen[0].method, "POST");
-        assert_eq!(seen[0].path, "/v1/goals/01GOAL/tasks");
+        assert_eq!(seen[0].path, "/v1/tasks");
         let sent: serde_json::Value = serde_json::from_str(&seen[0].body).expect("json");
         assert_eq!(
             sent["agents"],
@@ -2546,14 +2465,14 @@ mod tests {
                         brief: None,
                     }],
                     depends_on: None,
-                    repo_id: None,
                     host: host.map(Into::into),
                 }))
                 .await
                 .expect("create the task");
             let seen = seen.lock().expect("lock").clone();
             let body: serde_json::Value = serde_json::from_str(&seen[0].body).expect("json");
-            assert_eq!(body.get("host").cloned(), sent, "{body}");
+            let named = body.get("host").filter(|host| !host.is_null());
+            assert_eq!(named.cloned(), sent, "{body}");
         }
     }
 
@@ -2584,7 +2503,6 @@ mod tests {
                     },
                 ],
                 depends_on: None,
-                repo_id: None,
                 host: None,
             }))
             .await
@@ -2612,7 +2530,6 @@ mod tests {
                 description: String::new(),
                 agents: vec![],
                 depends_on: None,
-                repo_id: None,
                 host: None,
             }))
             .await
@@ -3124,7 +3041,7 @@ mod tests {
     }
 
     /// Each write on a task answers its `id`, `status` and `step` and
-    /// nothing else; a goal write answers its `id` and `status`.
+    /// nothing else.
     #[tokio::test]
     async fn a_write_answers_a_short_acknowledgement() {
         const TASK: &str = r#"{"id":"01TASK","status":"in_progress","step":"review",
@@ -3165,17 +3082,6 @@ mod tests {
             &text_of(opened).await,
             r#"{"id":"01TASK","pr_url":"https://example.test/pull/1","status":"in_progress","step":"pr"}"#,
         );
-
-        const GOAL: &str = r#"{"id":"01GOAL","status":"active","title":"G","steps":[]}"#;
-        let (endpoint, _) = recording_daemon_answering(GOAL).await;
-        let completed = orchestrator_at(&endpoint)
-            .complete_goal(Parameters(Empty {}))
-            .await
-            .expect("complete");
-        assert_eq!(
-            text_of(completed).await,
-            r#"{"id":"01GOAL","status":"active"}"#
-        );
     }
 
     /// `create_task` answers the task's standing, the host it was placed on
@@ -3190,7 +3096,6 @@ mod tests {
             .create_task(Parameters(CreateTaskReq {
                 title: "T".into(),
                 description: "D".into(),
-                repo_id: None,
                 agents: vec![AgentReq {
                     step: "develop".into(),
                     skills: None,
@@ -3215,7 +3120,6 @@ mod tests {
             .create_task(Parameters(CreateTaskReq {
                 title: "T".into(),
                 description: "D".into(),
-                repo_id: None,
                 agents: vec![AgentReq {
                     step: "develop".into(),
                     skills: None,
@@ -3232,8 +3136,7 @@ mod tests {
     }
 
     /// Every other write on a task answers its `id`, `status` and `step`
-    /// alone, and `update_task` adds the staffing; `complete_goal` answers
-    /// the goal's `id` and `status`.
+    /// alone, and `update_task` adds the staffing.
     #[tokio::test]
     async fn every_other_write_answers_a_short_acknowledgement() {
         const TASK: &str = r#"{"id":"01TASK","status":"failed","step":"develop",
@@ -3290,17 +3193,6 @@ mod tests {
         assert_compact_json(
             &text_of(updated).await,
             r#"{"agents":[{"effort":"high","model":"codex-acp:m","skills":["coding"],"step":"develop"}],"id":"01TASK","status":"failed","step":"develop"}"#,
-        );
-
-        const GOAL: &str = r#"{"id":"01GOAL","status":"completed","title":"G","steps":[]}"#;
-        let (endpoint, _) = recording_daemon_answering(GOAL).await;
-        let completed = orchestrator_at(&endpoint)
-            .complete_goal(Parameters(Empty {}))
-            .await
-            .expect("complete the goal");
-        assert_eq!(
-            text_of(completed).await,
-            r#"{"id":"01GOAL","status":"completed"}"#
         );
     }
 }

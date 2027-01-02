@@ -12,8 +12,8 @@ use ariadne_api::attention::{
     AttentionCause, AttentionItemDto, AttentionProducer, AttentionSubjectDto, AttentionSubjectKind,
     AttentionTarget,
 };
-use ariadne_core::{AttentionReason, GoalStatus, Seat, SessionStatus, TaskStatus};
-use ariadne_store::{Result, SessionFilter, Store, TaskFilter};
+use ariadne_core::{AttentionReason, Seat, SessionStatus, TaskStatus};
+use ariadne_store::{Result, SessionFilter, Store, Task, TaskFilter};
 
 use crate::launcher::Launcher;
 use crate::scheduler::DESCRIPTOR_LIMIT_REASON;
@@ -36,7 +36,7 @@ pub(crate) async fn items(store: &Store, launcher: &Launcher) -> Result<Vec<Atte
     items.extend(failed_task_items(store).await?);
     items.extend(configuration_items(store).await?);
     items.extend(access_items(store).await?);
-    items.extend(orchestrator_given_up_items(store).await?);
+    items.extend(task_orchestrator_given_up_items(store).await?);
     items.extend(pull_request_given_up_items(store).await?);
     Ok(items)
 }
@@ -67,22 +67,22 @@ pub(crate) async fn last_session_error(store: &Store, session_id: &str) -> Resul
         }))
 }
 
-/// The two ways automatic recovery gives up on a taskless session, said
-/// plainly rather than with one generic word for both: a launch that
-/// never got off the ground (`scheduler::goals::orchestrator_could_not_start`,
-/// `scheduler::pull_requests::start_pull_request_session`) is not the
+/// The two ways automatic recovery gives up on a session that no task fails
+/// for, said plainly rather than with one generic word for both: a launch that
+/// never got off the ground
+/// (`scheduler::pull_requests::start_pull_request_session`) is not the
 /// same thing as one that started, ran, and then stopped answering
 /// through every relaunch the watchdog gave it
 /// (`scheduler::quiet::relaunch_wedged`) — told apart here by the
 /// persisted `wedged` evidence
-/// (`Goal::orchestrator_given_up_wedged`/`PullRequestRow::reviewer_given_up_wedged`),
+/// (`PullRequestRow::reviewer_given_up_wedged`),
 /// never by the alarm session's own `stalled` flag: `check_session_quiet`
 /// checks its relaunch threshold before its flag one, so a pass that
 /// first observes a session already past the relaunch threshold can give
 /// up without ever having raised the flag at all.
 ///
 /// The two counts differ too, and are not `SPAWN_RETRY_BUDGET` alike:
-/// `orchestrator_could_not_start` counts a failed spawn *attempt* before
+/// `start_pull_request_session` counts a failed spawn *attempt* before
 /// checking the budget, so the budget-reaching call is itself the
 /// `SPAWN_RETRY_BUDGET`th attempt — "would not start after
 /// `SPAWN_RETRY_BUDGET` attempts" names exactly what happened.
@@ -104,72 +104,108 @@ fn give_up_summary(subject: &str, wedged: bool, error: Option<&str>) -> String {
     }
 }
 
-/// Every goal whose orchestrator `scheduler::goals::orchestrator_could_not_start`
-/// has given up on (`Goal::orchestrator_given_up_at`), narrowed to goals
-/// still `planning` or `active` — one cancelled or completed no longer
-/// needs the recovery it names, whatever its last attempt left behind.
-/// Raised beside a failed task's own item rather than instead of it: a
-/// task that failed for its own reason (a test, a review) and an
-/// orchestrator that will not start are two different problems with two
-/// different actions, and suppressing this one on the strength of the
-/// other existing would drop the one action — resume the orchestrator —
-/// nothing else names. Each item names the goal's own alarm session, the
-/// one row the give-up itself is raised on, or the last orchestrator
-/// session the goal ever had where none carries the alarm any more, and
-/// its summary carries the budget spent and the last error that session
-/// itself reported, where it reported one.
-async fn orchestrator_given_up_items(store: &Store) -> Result<Vec<AttentionItemDto>> {
+/// Every task that waits for its subtasks and whose orchestrator the
+/// scheduler has given up on (needs-attention, "Item for a given-up
+/// orchestrator of a waiting task"). The task keeps its wait and each subtask
+/// runs on. A task that no longer waits raises nothing, whatever the mark
+/// still says. The item stands beside the item of a failed subtask: they are
+/// two problems with two actions.
+async fn task_orchestrator_given_up_items(store: &Store) -> Result<Vec<AttentionItemDto>> {
     let mut items = Vec::new();
-    for goal in store
-        .list_goals(&[GoalStatus::Planning, GoalStatus::Active])
-        .await?
-    {
-        let Some(since) = goal.orchestrator_given_up_at.clone() else {
+    for task_id in store.tasks_with_orchestrator_given_up().await? {
+        let task = match store.get_task(&task_id).await {
+            Ok(task) => task,
+            Err(ariadne_store::StoreError::NotFound { .. }) => continue,
+            Err(error) => return Err(error),
+        };
+        if task.status() != TaskStatus::InProgress || !task.waits_for_subtasks() {
+            continue;
+        }
+        let Some((since, wedged)) = store.task_orchestrator_given_up(&task.id).await? else {
             continue;
         };
-        let orchestrators = store
+        let session = store
             .list_sessions(SessionFilter {
-                goal_id: Some(goal.id.clone()),
+                task_id: Some(task.id.clone()),
                 ..Default::default()
             })
             .await?
             .into_iter()
-            .filter(|s| s.seat() == Some(Seat::Orchestrator))
-            .collect::<Vec<_>>();
-        let alarm = orchestrators
-            .iter()
-            .find(|s| s.attention_reason() == Some(AttentionReason::Disconnected))
-            .or_else(|| orchestrators.last());
-        let error = match alarm {
-            Some(alarm) => last_session_error(store, &alarm.id).await?,
+            .rfind(|session| session.seat() == Some(Seat::Orchestrator));
+        let error = match &session {
+            Some(session) => last_session_error(store, &session.id).await?,
             None => None,
         };
-        let summary = give_up_summary(
-            "The goal's orchestrator",
-            goal.orchestrator_given_up_wedged,
-            error.as_deref(),
-        );
+        let mut affected = vec![AttentionSubjectDto {
+            kind: AttentionSubjectKind::Task,
+            id: task.id.clone(),
+            label: task.title.clone(),
+            task_id: None,
+        }];
+        if let Some(session) = &session {
+            affected.push(AttentionSubjectDto {
+                kind: AttentionSubjectKind::Session,
+                id: session.id.clone(),
+                label: "orchestrator".into(),
+                task_id: Some(task.id.clone()),
+            });
+        }
         items.push(AttentionItemDto {
             occurrence: String::new(),
-            id: format!("recovery:unknown:orchestrator:{}", goal.id),
+            id: format!("recovery:unknown:orchestrator:task:{}", task.id),
             producer: AttentionProducer::Recovery,
             reason: AttentionCause::Unknown,
-            summary,
-            required_action: "Read why it will not start, then resume it yourself.".into(),
+            summary: give_up_summary("The task's orchestrator", wedged, error.as_deref()),
+            required_action: "Read why it will not start, then start its session again.".into(),
             since,
-            affected: vec![AttentionSubjectDto {
-                kind: AttentionSubjectKind::Goal,
-                id: goal.id.clone(),
-                label: goal.title.clone(),
-                task_id: None,
-                goal_id: None,
-            }],
-            target: AttentionTarget::Goal {
-                goal_id: goal.id.clone(),
+            affected,
+            target: AttentionTarget::Task {
+                task_id: task.id.clone(),
             },
         });
     }
     Ok(items)
+}
+
+/// Whether nothing automatic is left to answer the failure `transition_id`
+/// of `task` from the side of its parent. A task with no parent has nothing
+/// there, and so has a subtask whose parent does not wait for its subtasks on
+/// the fan-out step of that subtask (needs-attention, "Failed task with no
+/// automatic answer"). While the parent waits, the agent of the step answers
+/// first: the failure counts as answered when that agent was given up on
+/// ("Give-up mark of an orchestrator"), or when the turn that told it the
+/// failure ended ("Record of a confirmed failure").
+async fn step_agent_has_answered_for(
+    store: &Store,
+    task: &Task,
+    transition_id: &str,
+) -> Result<bool> {
+    let Some(parent_id) = &task.parent_id else {
+        return Ok(true);
+    };
+    let parent = match store.get_task(parent_id).await {
+        Ok(parent) => parent,
+        Err(ariadne_store::StoreError::NotFound { .. }) => return Ok(true),
+        Err(error) => return Err(error),
+    };
+    if parent.status() != TaskStatus::InProgress
+        || !parent.waits_for_subtasks()
+        || parent.step != task.parent_step
+    {
+        return Ok(true);
+    }
+    if store
+        .task_orchestrator_given_up(&parent.id)
+        .await?
+        .is_some()
+    {
+        return Ok(true);
+    }
+    // The step of a task from a goal can have no agent, so nobody is told (workflows, "Steps of a task from a goal").
+    if store.current_column_agent(&parent).await?.is_none() {
+        return Ok(true);
+    }
+    store.subtask_failure_told(&task.id, transition_id).await
 }
 
 /// Every request seat automatic recovery has given up on. A reviewer and a
@@ -234,7 +270,6 @@ async fn pull_request_given_up_items(store: &Store) -> Result<Vec<AttentionItemD
                     id: pull.repository_id.clone(),
                     label: format!("pull request #{}", pull.number),
                     task_id: None,
-                    goal_id: None,
                 }],
                 target: AttentionTarget::PullRequest {
                     pull_request_id: pull.id.clone(),
@@ -342,7 +377,7 @@ fn required_action_for(reason: &str) -> String {
 /// to. While the orchestrator might still be answering that telling — mid-turn,
 /// or not yet idle since the failure — the task is left out, the same
 /// "automatic recovery still trying" rule every other cause here follows
-/// (`orchestrator_has_answered_for`). One failed on the daemon's own
+/// (`step_agent_has_answered_for`). One failed on the daemon's own
 /// descriptor-limit words groups with every other one on it: one machine, one
 /// shortage. Every other one is its own `unknown` item, naming that task alone,
 /// rather than guessed into a group with no reliable evidence it shares a cause
@@ -351,7 +386,6 @@ async fn failed_task_items(store: &Store) -> Result<Vec<AttentionItemDto>> {
     let tasks = store
         .list_tasks(TaskFilter {
             status: Some(TaskStatus::Failed),
-            ..Default::default()
         })
         .await?;
     let mut descriptor_since: Option<String> = None;
@@ -380,9 +414,7 @@ async fn failed_task_items(store: &Store) -> Result<Vec<AttentionItemDto>> {
             // evidence to match against there is nothing to confirm.
             continue;
         };
-        if let Some(goal_id) = &task.goal_id
-            && !orchestrator_has_answered_for(store, goal_id, &task.id, &transition_id).await?
-        {
+        if !step_agent_has_answered_for(store, &task, &transition_id).await? {
             continue;
         }
         let reason = store.ended_reason(&task).await?;
@@ -391,7 +423,6 @@ async fn failed_task_items(store: &Store) -> Result<Vec<AttentionItemDto>> {
             id: task.id.clone(),
             label: task.title.clone(),
             task_id: None,
-            goal_id: None,
         };
         if reason.as_deref() == Some(DESCRIPTOR_LIMIT_REASON) {
             descriptor_since = Some(match descriptor_since {
@@ -434,63 +465,6 @@ async fn failed_task_items(store: &Store) -> Result<Vec<AttentionItemDto>> {
         });
     }
     Ok(items)
-}
-
-/// Whether a failed task's goal has nothing left to automatically answer
-/// it: either nothing automatic is ever coming (the goal is not
-/// `orchestrated`, or not `planning` or `active` any more), its
-/// orchestrator has already been given up on
-/// (`Goal::orchestrator_given_up_at`, stamped by
-/// `scheduler::goals::orchestrator_could_not_start` once the spawn budget
-/// actually runs out — distinct from the `disconnected` flag a mere crash
-/// also raises, which the liveness sweep may still resolve on its own, and
-/// kept whether or not an orchestrator session exists this instant: an
-/// orchestrated goal with none yet is one `keep_orchestrator` has not
-/// finished its first launch of, not one with nothing coming), or this
-/// exact task — its id *and* the id of the `task_transitions` row that
-/// most recently moved it to `failed` (`Store::latest_transition_to`) —
-/// is in `Goal::orchestrator_answered_failed_task_ids`.
-///
-/// That list is written only once, by the ACP driver itself, the moment
-/// the one `session/prompt` turn that actually carried this task's
-/// failure returns (`acp::prompt_once`, confirming exactly the
-/// `Delivery::GoalAttention` it was handed) — never by an ambient session
-/// status, which an unrelated turn landing on the same session first
-/// could satisfy without ever having carried this task's news. Matching
-/// on the transition id as well as the task id is what keeps an old
-/// confirmation from answering for a new failure of the same task: a
-/// retry stamps a fresh transition row, which a stale confirmation
-/// already written does not carry. `Task::updated_at` cannot serve this
-/// purpose — it moves on an ordinary metadata edit to a failed task
-/// (`Store::update_task`), which has nothing to do with the failure
-/// itself.
-async fn orchestrator_has_answered_for(
-    store: &Store,
-    goal_id: &str,
-    task_id: &str,
-    transition_id: &str,
-) -> Result<bool> {
-    let goal = match store.get_goal(goal_id).await {
-        Ok(goal) => goal,
-        // A goal gone from the store is a terminal one cleaned up after
-        // the fact: nothing is left to automatically answer for it.
-        Err(ariadne_store::StoreError::NotFound { .. }) => return Ok(true),
-        Err(error) => return Err(error),
-    };
-    if !goal.orchestrated || !matches!(goal.status(), GoalStatus::Planning | GoalStatus::Active) {
-        return Ok(true);
-    }
-    if goal.orchestrator_given_up_at.is_some() {
-        return Ok(true);
-    }
-    let answered: Vec<(String, String)> = goal
-        .orchestrator_answered_failed_task_ids
-        .as_deref()
-        .and_then(|json| serde_json::from_str(json).ok())
-        .unwrap_or_default();
-    Ok(answered
-        .iter()
-        .any(|(id, at)| id == task_id && at == transition_id))
 }
 
 /// An enabled forge integration whose last fetch failed on the daemon's
@@ -538,7 +512,6 @@ async fn configuration_items(store: &Store) -> Result<Vec<AttentionItemDto>> {
             id: repository.id.clone(),
             label: format!("{}/{}", forge.owner, forge.name),
             task_id: None,
-            goal_id: None,
         });
     }
     Ok(groups
@@ -600,7 +573,6 @@ async fn access_items(store: &Store) -> Result<Vec<AttentionItemDto>> {
             id: repository.id.clone(),
             label: format!("{}/{}", forge.owner, forge.name),
             task_id: None,
-            goal_id: None,
         });
     }
     Ok(groups

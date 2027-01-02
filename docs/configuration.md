@@ -26,14 +26,14 @@ log_filter = "info,ariadne_daemon=debug"
 cli_bin = "/usr/local/bin/ariadne" # runs the Ariadne MCP server for ACP sessions
                                    # (default: sibling of ariadned, else
                                    # `ariadne` on the daemon's own PATH)
-delete_merged_worktrees = true     # remove task worktrees after merge, and every
-                                   # task's worktree once its goal is cancelled or
-                                   # completed (default); false keeps them all for
-                                   # inspecting the work
+delete_merged_worktrees = true     # remove task worktrees after merge, and the
+                                   # worktree of each subtask once its parent is
+                                   # finished or cancelled (default); false keeps
+                                   # them all for inspecting the work
 delete_merged_branches = true      # only applies to a merged task's branch, when
                                    # worktrees are deleted too: a kept task worktree
-                                   # pins its branch, and cancelling or completing a
-                                   # goal never deletes a branch
+                                   # pins its branch, and the end of a parent never
+                                   # deletes the branch of a subtask
                                    # another worktree on the branch goes too when it
                                    # is under ~/.ariadne/worktrees and has nothing to
                                    # lose; any other keeps the branch
@@ -263,6 +263,46 @@ One forward carries everything both ways: requests, event streams and
 answers. A client on this machine uses the `endpoint` as if the far daemon
 were local.
 
+## Options of a repository
+
+Each repository has two options:
+
+| Option | Values | Default | What it says |
+| --- | --- | --- | --- |
+| `landing` | `merge`, `pr` | `merge` | How the work of a task lands: a merge, or a pull request. |
+| `specification` | `openspec` | `openspec` | The tool that holds the specification of the repository. |
+
+Set them when you register the repository, or change them later:
+
+```sh
+ariadne repo add ~/projects/api --landing pr --specification openspec
+ariadne repo update <repo-id> --landing merge
+```
+
+The repository dialog of the desktop app has the selects **Landing** (**Merge**
+or **Request**) and **Specification**. The daemon refuses each other value, and
+the refusal names the permitted values.
+
+The daemon adds the skill of the specification tool to each agent that needs it.
+It adds the skill `openspec` to each agent of the repository that has one of
+the skills `spec-writing`, `spec-review`, `validation` or `orchestration`. No
+workflow names it. You can edit the skill as each other skill.
+
+The agent runs one pinned version of OpenSpec through `npx`, which needs Node.js.
+Ariadne installs no OpenSpec, and turns its telemetry off in these sessions.
+Where the rules of your repository name an OpenSpec command, such as a script,
+the agent uses that command. Where the repository has no `openspec/` folder, the
+agent makes it on the branch of the task.
+
+At the upgrade, a repository whose default workflow is `develop-review-pr` gets
+the landing `pr`. Each other repository gets `merge`. Each repository gets
+`openspec`. The upgrade removes `develop-review-merge` and `develop-review-pr`:
+see [The develop-review-land workflow](workflows.md#the-develop-review-land-workflow).
+A repository whose default workflow was one of the two gets `specification`.
+
+The landing is read when a task is created. A change of it reaches no task that
+exists.
+
 ## What this daemon pushes to each host
 
 Make your changes on the local daemon. It pushes them to every host, and a
@@ -281,8 +321,8 @@ host's own API:
   model refuses them and shows the reason, and the daemon tries again. A host
   that is on takes them, and shows `unavailable`.
 - the settings of each repository the host has a checkout of: the default
-  workflow, the base branch, the description, the permission mode and
-  whether the forge integration is on.
+  workflow, the landing, the specification tool, the base branch, the
+  description, the permission mode and whether the forge integration is on.
 
 Skills include their registered document and supporting files under their skill directory.
 The transfer preserves nested paths and executable scripts. File changes and removals
@@ -331,6 +371,13 @@ The push also carries these settings of `local`, with no restart of the host:
 
 A host that refuses one of these pushes is `failed`, with the reason in
 `error`. The daemon tries the push again as for any other failed push.
+
+A host of an earlier release does not list `task-tree-v1` in the capabilities of
+`GET /v1/remote-tasks/protocol`. The daemon pushes no workflow to it, and no
+default workflow, landing or specification tool of a repository. It pushes each
+other item. The host is `failed`, with one problem that says to update Ariadne
+on that host. The Hosts screen and `ariadne host ls` show this problem. After
+the update, the host gets the workflows and the options.
 
 A repository matches by its forge: the same `owner/repo` on the same forge.
 The host keeps its own checkout path.
@@ -548,7 +595,7 @@ has, and tries again one day later. To stop the download, set
 `GET /v1/prices` gives the table, in USD for each million tokens. See
 [`model-prices`](../openspec/specs/model-prices/spec.md).
 
-The API gives the cost of each session, task and goal as `usage.cost_usd`. It is
+The API gives the cost of each session and task as `usage.cost_usd`. It is
 the cost that the agent reports, or a cost from the tokens and these prices. A
 later price does not change a stored cost. See
 [`http-api-event-stream-and-usage`](../openspec/specs/http-api-event-stream-and-usage/spec.md).
@@ -557,12 +604,12 @@ later price does not change a stored cost. See
 
 Ariadne shows the cost in USD beside the tokens, such as `$1.42`:
 
-- in the `tokens` column of `ariadne goal ls`, `task ls` and `session ls`;
-- in the usage block of `ariadne goal inspect`, `task inspect` and
+- in the `tokens` column of `ariadne task ls` and `session ls`;
+- in the usage block of `ariadne task inspect` and
   `session inspect`, whose JSON output carries `usage.cost_usd`;
 - in the status row of the console;
-- on the goal line, the task row, the task card, the goal and task panels and
-  the sessions of the desktop app;
+- on the task row, the task card, the task panel and the sessions of the
+  desktop app;
 - in the cost panels of the [dashboard](metrics.md#the-dashboard).
 
 A cost below one cent reads `<$0.01`, a cost from $1000 reads as `$1.2k`, and a
@@ -634,8 +681,8 @@ session, so that session's tool calls scope themselves to the right task
 without asking. `ARIADNE_SESSION_ID` names the session. `ARIADNE_SEAT` is
 `orchestrator`, `agent`, `explainer`, or — beside a pull request session —
 `reviewer` or `keeper`.
-An orchestrator's session gets `ARIADNE_GOAL_ID` alone; a task's column
-agent gets `ARIADNE_GOAL_ID` and `ARIADNE_TASK_ID` both.
+A session of a task, the session of its orchestrator included, gets
+`ARIADNE_TASK_ID`.
 `ARIADNE_PULL_REQUEST_ID` is set instead, on a session reviewing or keeping a
 pull request. `ARIADNE_EXPLANATION_ID` names the explanation of an
 `explainer` session. `ARIADNE_STEP` is the odd one out: the MCP server reads it as the

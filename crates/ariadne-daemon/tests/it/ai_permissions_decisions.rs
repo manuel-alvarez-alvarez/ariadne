@@ -745,7 +745,7 @@ async fn an_uncertain_allow_falls_to_console_and_then_to_the_learned_approval() 
     assert_eq!(learned[0].scope, "repository");
 
     let again = h
-        .task_on(&cast.goal, &cast.repo, "Again", crate::common::test_pin())
+        .task_on(&cast.parent, &cast.repo, "Again", crate::common::test_pin())
         .await;
     h.store
         .transition_task(&again.id, TaskStatus::Ready, Actor::Daemon, None, None)

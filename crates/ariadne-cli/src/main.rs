@@ -287,7 +287,6 @@ async fn run(cli: Cli, client: Arc<Client>) -> Result<ExitCode> {
         Command::Permissions { command } => {
             commands::permissions::run(&client, command, format).await
         }
-        Command::Goal { command } => commands::goal::run(&client, command, format).await,
         Command::Task { command } => {
             commands::task::run(&client, command, cli.host.as_deref(), format).await
         }
@@ -316,14 +315,14 @@ async fn run(cli: Cli, client: Arc<Client>) -> Result<ExitCode> {
         },
         Command::Events {
             follow,
-            goal,
             task,
+            tree,
             session,
             kinds,
         } => {
             let filters = commands::events::Filters {
-                goal,
                 task,
+                tree,
                 session,
                 kinds,
             };

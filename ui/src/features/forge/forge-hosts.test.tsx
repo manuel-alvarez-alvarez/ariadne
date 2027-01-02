@@ -783,26 +783,25 @@ const BOX_CHECKOUT = { ...BOX_REPO, path: "/box/widgets" }
 
 it.each([
   // The picked host has the repository.
-  ["box", [LOCAL_CHECKOUT], "box", "/box/widgets"],
+  ["box", [BOX_CHECKOUT], "box"],
+  // Without it there, the task runs on `local`.
+  ["local", [BOX_CHECKOUT], "local"],
   // Under All, `local` comes first.
-  ["", [LOCAL_CHECKOUT], "local", "/local/widgets"],
-  // Without it on `local`, the first host that has it.
-  ["", [], "box", "/box/widgets"],
+  ["", [BOX_CHECKOUT], "local"],
 ])(
-  "opens Create goal under the pick %j on a host with the repository",
-  async (pick, onLocalHost, host, path) => {
+  "opens Create task under the pick %j on a host with the repository",
+  async (pick, onBox, host) => {
     useSettingsStore.setState({ hostFilter: pick })
     const issues = [anIssue("issue")]
     stubHosts({
       local: {
-        "/v1/repositories": onLocalHost,
+        "/v1/repositories": [LOCAL_CHECKOUT],
         "/v1/repositories/repo-local/issues": issues,
         "/v1/workflows": [],
       },
       box: {
-        "/v1/repositories": [BOX_CHECKOUT],
+        "/v1/repositories": onBox,
         "/v1/repositories/repo-box/issues": issues,
-        "/v1/workflows": [],
       },
     })
     renderScreen(
@@ -818,9 +817,12 @@ it.each([
     )
     const user = userEvent.setup({ delay: null })
     await user.click(screen.getByRole("button", { name: /^Actions for #/ }))
-    await user.click(await screen.findByRole("menuitem", { name: "Create goal" }))
-    const dialog = await screen.findByRole("dialog")
+    const item = await screen.findByRole("menuitem", { name: "Create task" })
+    await waitFor(() => expect(item.getAttribute("aria-disabled")).not.toBe("true"))
+    await user.click(item)
+    const dialog = await screen.findByRole("dialog", { name: "New task" })
     expect(within(dialog).getByRole("combobox", { name: "Host" }).textContent).toContain(host)
-    expect(await within(dialog).findByTitle(path)).toBeTruthy()
+    // The repository is always the checkout of `local`, which owns the task.
+    expect(await within(dialog).findByTitle("/local/widgets")).toBeTruthy()
   },
 )

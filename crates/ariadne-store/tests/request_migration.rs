@@ -107,6 +107,19 @@ async fn an_upgrade_drops_the_requests_and_keeps_every_other_row() {
     let after: std::collections::BTreeMap<String, i64> =
         row_counts(&path).await.into_iter().collect();
     for (table, was) in &before {
+        // The catalog drops each workflow that Ariadne no longer ships, and a
+        // goal became a task.
+        if [
+            "workflows",
+            "goals",
+            "goal_steps",
+            "plan_document_revisions",
+            "plan_approvals",
+        ]
+        .contains(&table.as_str())
+        {
+            continue;
+        }
         let is = after
             .get(table)
             .unwrap_or_else(|| panic!("{table} is gone"));

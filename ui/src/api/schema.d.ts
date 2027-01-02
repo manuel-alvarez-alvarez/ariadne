@@ -567,197 +567,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/v1/goals": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** List goals. */
-        get: operations["goals_list"];
-        put?: never;
-        /**
-         * Create a goal in a registered repository. The scheduler starts its
-         *     orchestrator unless the goal is linked. The workflow is the one the
-         *     request names, or the repository's default.
-         */
-        post: operations["goals_create"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/goals/{goal_id}/tasks": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Create a task in a goal that left planning (orchestrator via MCP, or the
-         *     user). The tasks of a goal in planning come from its plan document.
-         */
-        post: operations["goals_tasks_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/goals/{id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Inspect a goal. */
-        get: operations["goals_get"];
-        put?: never;
-        post?: never;
-        /** Delete a finished goal and everything under it. */
-        delete: operations["goals_delete"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/goals/{id}/cancel": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Cancel a goal. */
-        post: operations["goals_cancel"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/goals/{id}/complete": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Complete the goal: it moves active -> completed and every session of it
-         *     is torn down.
-         * @description The orchestrator's call, because it is the only agent that knows whether
-         *     the plan did what the goal asked for — the daemon can see that every task
-         *     ended, and not whether the goal is met. The user's too: it is their goal,
-         *     and a goal whose orchestrator will not start is otherwise one nothing can
-         *     close.
-         *
-         *     What the daemon checks is the part it can see. A goal with a task still
-         *     going is not one anybody may declare finished, however sure they are.
-         */
-        post: operations["goals_complete"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/goals/{id}/plan": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Read the plan document of a goal: its last revision, or the one the query
-         *     names.
-         */
-        get: operations["goals_plan_get"];
-        /**
-         * Save the next revision of the plan document of a goal in planning, with
-         *     the problems its check finds. A text that has problems is saved too.
-         */
-        put: operations["goals_save"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/goals/{id}/plan/approve": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Approve the last revision of the plan document of a goal in planning. The
-         *     daemon creates every task of the document, or none, and the goal becomes
-         *     active. The call is the user's alone.
-         */
-        post: operations["goals_approve"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/goals/{id}/plan/review": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Send the last revision of a goal's plan document back to its live
-         *     orchestrator for review (plan-documents). The call is the user's alone.
-         * @description The daemon hands the orchestrator the last revision and its difference from
-         *     the orchestrator's own last revision. While the review turn runs, the user
-         *     cannot save or approve; the state ends when the turn ends, fails, or the
-         *     session stops.
-         */
-        post: operations["goals_review"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/goals/{id}/title": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        /** Set a provisional goal's title as its own orchestrator. */
-        put: operations["goals_set_title"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/v1/health": {
         parameters: {
             query?: never;
@@ -2677,7 +2486,7 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        put: operations["remote-tasks_put"];
+        put: operations["tasks_create"];
         post?: never;
         /**
          * Delete the copy of a task that its source deletes (hosts, "Deletion of a
@@ -2923,7 +2732,7 @@ export interface paths {
         /**
          * Ask Ariadne to keep any open request by hand on the model the user
          *     picks, or stop asking (babysitting-a-request-by-hand), regardless of its
-         *     author. Asking starts one staffed task for the babysit, with no goal and no
+         *     author. Asking starts one staffed task for the babysit, with no
          *     orchestrator, in one `babysit` column that Ariadne fixes: the model must be
          *     ranked inside that column's band, else 400. Asking again keeps the open task
          *     and moves its pin and skills. A request a task already keeps is refused to
@@ -2952,7 +2761,7 @@ export interface paths {
          * Ask Ariadne to review any open request on the model the user picks,
          *     or stop asking (reviewing-a-request). Authorship and GitHub review
          *     assignments do not restrict the ask. Asking starts one staffed task for the
-         *     review, with no goal and no orchestrator, in one `review` column that
+         *     review, with no orchestrator, in one `review` column that
          *     Ariadne fixes: the model must be ranked inside that column's band, else 400.
          *     Asking again keeps the open task and moves its pin and skills. The session
          *     waits while the request is a draft. A review of the user's own request posts
@@ -3010,7 +2819,7 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * List Ariadne sessions, newest activity first. A goal or task filter
+         * List Ariadne sessions, newest activity first. A task filter
          *     adds the worker sessions of its far tasks, under their `far~` ids (hosts).
          */
         get: operations["sessions_list"];
@@ -3332,8 +3141,8 @@ export interface paths {
          *     (resumed via the stored internal session id). Returns the session to
          *     attach to, which is this one either way — relaunched under its own id, or
          *     untouched when its agent turned out to be alive already.
-         * @description A missing worktree falls back to the repository checkout. A completed
-         *     goal stays completed while its session runs again.
+         * @description A missing worktree falls back to the repository checkout. A finished
+         *     task stays finished while its session runs again.
          */
         post: operations["sessions_resume"];
         delete?: never;
@@ -3356,7 +3165,7 @@ export interface paths {
          *     session and conversation; another agent starts a new session on the seat.
          * @description A user may switch manually to a disabled manual-only model. An agent
          *     session must switch only to a model automatic staffing can use. A session
-         *     of a cancelled goal is refused.
+         *     of a cancelled task is refused.
          */
         post: operations["sessions_switch_session"];
         delete?: never;
@@ -3565,7 +3374,11 @@ export interface paths {
         /** List tasks as short rows, one page at a time, newest first. */
         get: operations["tasks_list"];
         put?: never;
-        /** Create a local task without a goal. Only the user can create one. */
+        /**
+         * Create a task. The user creates one with no parent, which runs the
+         *     workflow that the request names, else the default of its repository. The
+         *     agent of a fan-out step creates a subtask.
+         */
         post: operations["tasks_create_standalone"];
         delete?: never;
         options?: never;
@@ -3597,6 +3410,26 @@ export interface paths {
          *     or failed and waiting for a retry.
          */
         patch: operations["tasks_update"];
+        trace?: never;
+    };
+    "/v1/tasks/{id}/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * The user approves the step that the task waits on. Its second gate is
+         *     checked again first, and a refusal leaves the task waiting.
+         */
+        post: operations["tasks_approve_step"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/v1/tasks/{id}/cancel": {
@@ -3783,6 +3616,26 @@ export interface paths {
          *     with a column nobody staffs is refused by that column's name.
          */
         post: operations["tasks_retry"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tasks/{id}/send-back": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * The user sends back the step that the task waits on, with a note for the
+         *     agent that gets the work.
+         */
+        post: operations["tasks_send_step_back"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3999,7 +3852,7 @@ export interface components {
             /** @description The name of the index entry, else the id. */
             name?: string;
             operation?: components["schemas"]["AgentOperationDto"] | null;
-            /** @description True when an unfinished goal or task pins a model of the agent. */
+            /** @description True when an unfinished task pins a model of the agent. */
             pinned?: boolean;
             /** @description Why discovery rejected this agent. */
             rejection_reason?: string | null;
@@ -4101,7 +3954,7 @@ export interface components {
              */
             skills?: string[];
             /**
-             * @description The id of the workflow column this agent works, one of the goal's
+             * @description The id of the workflow column this agent works, one of the task's
              *     columns. A task takes one agent per column, and a column named twice
              *     is refused. Omitted only for the one agent of a task with no workflow.
              */
@@ -4348,20 +4201,13 @@ export interface components {
             action: components["schemas"]["QuestionAction"];
             content?: Record<string, never> | null;
         };
-        /** @description Body of `POST /v1/goals/{id}/plan/approve`. */
-        ApprovePlanDocumentRequest: {
-            /**
-             * Format: int64
-             * @description The revision to approve. It is the last one, and it has no problem.
-             */
-            revision: number;
-        };
-        /** @description A task that the approval of a plan document created. */
-        ApprovedPlanTask: {
-            /** @description The id of the task. */
-            id: string;
-            /** @description The key of the task in the document. */
-            key: string;
+        /**
+         * @description Body of `POST /v1/tasks/{id}/approve`: the user approves the step that the
+         *     task waits on.
+         */
+        ApproveStepRequest: {
+            /** @description What the next step's agent reads after the report of this step. */
+            note?: string | null;
         };
         /**
          * @description Body of
@@ -4460,7 +4306,7 @@ export interface components {
          *     to tell apart from recovery's.
          * @enum {string}
          */
-        AttentionProducer: "recovery" | "agent_request" | "pull_request";
+        AttentionProducer: "recovery" | "agent_request" | "pull_request" | "approval";
         /**
          * @description Why a live agent session needs the user's attention.
          *
@@ -4472,8 +4318,6 @@ export interface components {
         AttentionReason: "waiting_permission" | "waiting_input" | "waiting_user" | "agent_error" | "disconnected" | "stalled" | "exhausted";
         /** @description One entity an item's blocker affects. */
         AttentionSubjectDto: {
-            /** @description The goal of a session subject that works on no task. */
-            goal_id?: string | null;
             id: string;
             kind: components["schemas"]["AttentionSubjectKind"];
             /**
@@ -4488,7 +4332,7 @@ export interface components {
          * @description What an item is about: an entity whose work the blocker touches.
          * @enum {string}
          */
-        AttentionSubjectKind: "goal" | "task" | "session" | "repository" | "pull_request";
+        AttentionSubjectKind: "task" | "session" | "repository" | "pull_request";
         /**
          * @description Where opening an item takes a client. Opening a target never resolves
          *     the item on its own — only the thing the item names doing so does.
@@ -4501,10 +4345,6 @@ export interface components {
             /** @enum {string} */
             kind: "task";
             task_id: string;
-        } | {
-            goal_id: string;
-            /** @enum {string} */
-            kind: "goal";
         } | {
             /** @enum {string} */
             kind: "pull_request";
@@ -4609,9 +4449,11 @@ export interface components {
              *     `known_hosts` file of the user.
              */
             known_hosts?: string | null;
+            landing?: components["schemas"]["Landing"] | null;
             /** @description The repository name: the last part of the destination. */
             name: string;
             owner: string;
+            specification?: components["schemas"]["SpecificationTool"] | null;
             /**
              * @description The Git remote URL to clone from. It must name the forge repository
              *     below, over the network: no local path or `file://` URL.
@@ -4660,18 +4502,14 @@ export interface components {
             turn_id: string;
         };
         /**
-         * @description Body of `POST /v1/goals/{id}/complete`: the orchestrator says the goal is
-         *     done. Its call, not the user's, and it carries nothing — every task being
-         *     finished or cancelled is the whole of the argument, and the daemon checks
-         *     that itself.
-         */
-        CompleteGoalRequest: Record<string, never>;
-        /**
          * @description Body of `POST /v1/tasks/{id}/step/complete`: the current column's agent
          *     hands the task to the next column, or finishes it from the last one.
          */
         CompleteStepRequest: {
-            /** @description The commit the task landed as, which the `merged` gate checks. */
+            /**
+             * @description The commit the task landed as, which the `merged` gate checks, and the
+             *     `landed` gate of a task that lands by a squash merge.
+             */
             merge_commit?: string | null;
             /**
              * @description The task has nothing to land: its work is on the base branch
@@ -4802,46 +4640,6 @@ export interface components {
             document: unknown;
             name: string;
         };
-        CreateGoalRequest: {
-            /**
-             * @description The branch every task of the goal starts from and lands on, one that
-             *     the checkout has. Omitted or null = the base branch of the repository,
-             *     as it is at each use. It cannot change once the goal is created.
-             * @example feature/search
-             */
-            base_branch?: string | null;
-            description?: string;
-            /**
-             * @description The reasoning effort to run that model at, one of the efforts `GET
-             *     /v1/models` lists for it; anything else is refused. Omitted (or
-             *     "default") = whatever the agent runs the model at.
-             * @example high
-             */
-            effort?: string | null;
-            issue_url?: string | null;
-            linked?: components["schemas"]["LinkedGoalDto"] | null;
-            /**
-             * @description What the orchestrator runs on, `<agent>:<model>` — the id of an agent
-             *     in the ACP registry and, after the `:`, the model of it:
-             *     `codex-acp:gpt-5.3-codex`, `opencode:ollama/llama3:8b`. Required —
-             *     a model is required, and no agent default stands in for one. The model
-             *     half is free text, handed to that agent as typed; a string naming no
-             *     registry agent is refused, and so are the empty string and the word
-             *     "default".
-             * @example codex-acp:gpt-5.3-codex
-             */
-            model: string;
-            /** @description Id of a registered repository (`POST /v1/repositories`). */
-            repository_id: string;
-            /** @description Omit or leave blank to start with a title from the description. */
-            title?: string | null;
-            /**
-             * @description The workflow every task of the goal runs on, a name of the catalog
-             *     (`GET /v1/workflows`). Omitted = the repository's default.
-             *     It cannot change once the goal is created.
-             */
-            workflow?: string | null;
-        };
         CreateHost: {
             color?: components["schemas"]["HostColor"] | null;
             endpoint: string;
@@ -4855,15 +4653,25 @@ export interface components {
             /** @description The named base to fetch on the worker. None uses its repository base. */
             base_branch?: string | null;
             description?: string;
+            /** @description The issue that the task came from. Needs `task-tree-v1`. */
+            issue_url?: string | null;
+            landing?: components["schemas"]["Landing"] | null;
             moved?: components["schemas"]["RemoteTaskMove"] | null;
+            parent?: components["schemas"]["RemoteTaskParent"] | null;
             repo_id: string;
-            /** @description Source identity for goal-less work. Goal work uses source_goal.daemon_id. */
+            /** @description The persistent daemon ID of the source. */
             source_daemon_id?: string | null;
-            source_goal?: components["schemas"]["SourceGoalReference"] | null;
             title: string;
             /** @description The first agent session of a provisionally titled standalone task. */
             title_session_id?: string | null;
             title_source?: string | null;
+            /**
+             * @description The daemon ID of the worker that the source sends the draft of a
+             *     create to. Another worker behind the endpoint refuses it with `409`
+             *     and makes no copy. A move names its worker in `moved`. Needs
+             *     `task-tree-v1`.
+             */
+            worker_id?: string | null;
             workflow: components["schemas"]["TaskWorkflowContext"];
         };
         CreateRepositoryRequest: {
@@ -4871,18 +4679,20 @@ export interface components {
             /** @description Omit for the repo's currently checked-out branch. */
             base_branch?: string | null;
             /**
-             * @description The workflow a new goal in this repository runs on where its request
-             *     names none. Omit for `develop-review-merge`.
+             * @description The workflow a new task in this repository runs on where its request
+             *     names none. Omit for `specification`.
              */
             default_workflow?: string | null;
             description?: string | null;
             forge?: components["schemas"]["ForgeUpdate"] | null;
+            landing?: components["schemas"]["Landing"] | null;
             /**
              * @description Absolute path of an existing git work tree.
              * @example /home/me/dev/ariadne
              */
             path: string;
             permission_mode?: components["schemas"]["PermissionMode"] | null;
+            specification?: components["schemas"]["SpecificationTool"] | null;
         };
         CreateSkillRequest: {
             /**
@@ -4895,9 +4705,14 @@ export interface components {
              * @example api-design
              */
             name: string;
+            scope?: components["schemas"]["SkillScope"] | null;
         };
         /** @description Create user-owned local work with its own saved columns. */
         CreateStandaloneTaskRequest: {
+            /**
+             * @description One agent for each step and each member of the workflow that takes one.
+             *     A step with a `session` takes none, and so do the steps of a subflow.
+             */
             agents: components["schemas"]["AgentAssignment"][];
             /**
              * @description The branch the task starts from and lands on, one that the checkout
@@ -4906,55 +4721,56 @@ export interface components {
              * @example release/2.1
              */
             base_branch?: string | null;
-            description?: string;
             /**
-             * @description The host to run the task on: `local` for this daemon, else a `ready`
-             *     host of `GET /v1/hosts`. Omitted = the daemon places the task on the
-             *     best eligible host when the task can start.
+             * @description Ids of the subtasks of the same parent that must finish before this
+             *     one starts. Only a subtask takes dependencies here.
              */
-            host?: string | null;
-            repo_id: string;
-            /** @description Omit or leave blank to start with a title from the description. */
-            title?: string | null;
-            /**
-             * @description The workflow the task runs. Omitted or null = no workflow: `agents`
-             *     holds exactly one agent with no `step`, and its step calls end the task.
-             */
-            workflow?: string | null;
-        };
-        CreateTaskRequest: {
-            /**
-             * @description The agents to staff: one per column of the goal's workflow, each with
-             *     its own model. A column left out is refused by its name.
-             */
-            agents: components["schemas"]["AgentAssignment"][];
-            /** @description Task ids this task depends on. */
             depends_on?: string[];
             description?: string;
             /**
              * @description The host to run the task on: `local` for this daemon, else a `ready`
              *     host of `GET /v1/hosts`. Omitted = the daemon places the task on the
-             *     best eligible host when the task can start; a task with an `origin_task_id` stays on this
-             *     daemon. New remote tasks become worker drafts during planning. The
-             *     source authorizes execution after the approval and the dependencies.
-             * @example worker
+             *     best eligible host when the task can start. A task whose workflow has a
+             *     step with a `subflow` then runs on this daemon, and each of its
+             *     subtasks is placed. With a host, the whole tree runs on that host: a
+             *     subtask of a task on a far host names no other one.
              */
             host?: string | null;
             /**
-             * @description On a linked goal only: the id of the far task on the goal's daemon
-             *     that this task runs. The goal holds one task for each. A repeated
-             *     create answers `200` with the task the goal already holds.
+             * @description The issue that the task comes from. Its first agent is told to close it
+             *     with the landing. A subtask takes none.
+             * @example https://github.com/acme/widgets/issues/12
              */
-            origin_task_id?: string | null;
-            /** @description Repository id. Defaults to the goal's repository. */
+            issue_url?: string | null;
+            /**
+             * @description The task that this one is a subtask of. The parent is `in_progress`
+             *     on a fan-out step; the subtask runs the subflow of that step, lands
+             *     by `merge` on the branch of the parent, and takes no `workflow`,
+             *     `repo_id`, `base_branch` or `issue_url` of its own. Its title is
+             *     required.
+             */
+            parent_id?: string | null;
+            /**
+             * @description The fan-out step of the parent that the subtask belongs to. Omitted
+             *     = the step that the parent is on.
+             */
+            parent_step?: string | null;
+            /**
+             * @description The repository of the task. Required for a task with no parent. A
+             *     subtask works in the repository of its parent, and a create that
+             *     names one beside `parent_id` is refused.
+             */
             repo_id?: string | null;
-            title: string;
+            /** @description Omit or leave blank to start with a title from the description. */
+            title?: string | null;
+            /**
+             * @description The workflow the task runs. Omitted or null = the default workflow of
+             *     the repository. It cannot change once the task is created.
+             */
+            workflow?: string | null;
         };
         CreateWorkflowRequest: {
-            /**
-             * @description The whole workflow document. Its `workflow <name>` line must equal
-             *     `name`.
-             */
+            /** @description The whole workflow document, in YAML. Its `name` must equal `name`. */
             document: string;
             /**
              * @description Kebab-case, and free: a name Ariadne already ships is refused.
@@ -4979,7 +4795,8 @@ export interface components {
             /**
              * @description The other binaries the daemon runs: git, without which no worktree can
              *     be cut at all, and the forge CLI `gh`, which is what a published
-             *     task is watched through.
+             *     task is watched through, and `node` and `npx`, which run the pinned
+             *     OpenSpec.
              */
             tools: components["schemas"]["BinaryDto"][];
             /** @example 0.1.0 */
@@ -5047,25 +4864,6 @@ export interface components {
             /** @enum {string} */
             event: "attention_changed";
         } | {
-            data: components["schemas"]["GoalDto"];
-            /** @enum {string} */
-            event: "goal_created";
-        } | {
-            /** @description Covers status changes: approval of the plan, cancel, completion. */
-            data: components["schemas"]["GoalDto"];
-            /** @enum {string} */
-            event: "goal_updated";
-        } | {
-            /** @description A terminal goal was deleted, its tasks with it. */
-            data: components["schemas"]["DeletedDto"];
-            /** @enum {string} */
-            event: "goal_deleted";
-        } | {
-            /** @description A new revision of a goal's plan document was saved (plan-documents). */
-            data: components["schemas"]["PlanDocumentDto"];
-            /** @enum {string} */
-            event: "plan_document_updated";
-        } | {
             data: components["schemas"]["TaskDto"];
             /** @enum {string} */
             event: "task_created";
@@ -5076,7 +4874,7 @@ export interface components {
             event: "task_updated";
         } | {
             /** @description A task that ended was deleted, its sessions with it. */
-            data: components["schemas"]["DeletedDto"];
+            data: components["schemas"]["TaskDeletedDto"];
             /** @enum {string} */
             event: "task_deleted";
         } | {
@@ -5416,12 +5214,6 @@ export interface components {
             /** @description The text read, without the agent's line-number prefixes. */
             text?: string | null;
         };
-        /** @description One open goal of the source. */
-        FleetGoalDto: {
-            id: string;
-            status: components["schemas"]["GoalStatus"];
-            title: string;
-        };
         /** @description One host as the source sees it. */
         FleetHostDto: {
             color?: components["schemas"]["HostColor"] | null;
@@ -5441,7 +5233,6 @@ export interface components {
         };
         /** @description The whole fleet state of one source, read-only on the host. */
         FleetStateDto: {
-            goals: components["schemas"]["FleetGoalDto"][];
             hosts: components["schemas"]["FleetHostDto"][];
             /**
              * Format: int64
@@ -5451,7 +5242,7 @@ export interface components {
             revision: number;
             source: components["schemas"]["FleetSourceDto"];
             tasks: components["schemas"]["FleetTaskDto"][];
-            /** @description True where a goal or a task was left out for the size limit. */
+            /** @description True where a task was left out for the size limit. */
             truncated: boolean;
             /** @description The name that the source gives the receiving host. */
             you: string;
@@ -5463,13 +5254,14 @@ export interface components {
         };
         /** @description One task of the source, and the host that runs it. */
         FleetTaskDto: {
-            goal_id?: string | null;
             /**
              * @description The host that runs the task as the source names it: `local` for the
              *     source.
              */
             host: string;
             id: string;
+            /** @description The parent of a subtask. Null for a task with no parent. */
+            parent_id?: string | null;
             status: components["schemas"]["TaskStatus"];
             title: string;
         };
@@ -5560,73 +5352,6 @@ export interface components {
         GenericDetailDto: {
             /** @description The call's content blocks. A block with bytes carries a `blob` URL. */
             content: components["schemas"]["ContentBlockDto"][];
-        };
-        GoalDto: {
-            /**
-             * @description The base in effect: the base branch that the create of the goal named,
-             *     else the base branch of `repository` as it stands now. Empty only from
-             *     a daemon of an older release, which sends none.
-             * @example main
-             */
-            base_branch: string;
-            created_at: string;
-            description: string;
-            /**
-             * @description The reasoning effort that model is run at, pinned like `model`. None =
-             *     whatever the agent runs it at on its own.
-             * @example high
-             */
-            effort?: string | null;
-            id: string;
-            issue_url?: string | null;
-            linked?: components["schemas"]["LinkedGoalDto"] | null;
-            /**
-             * @description What the orchestrator runs on, `<agent>:<model>`: the registry agent
-             *     and, after the `:`, the model of it.
-             * @example claude-acp:claude-opus-5
-             */
-            model: string;
-            /** @description Whether this goal has an orchestrator for its lifetime. */
-            orchestrated: boolean;
-            /** @description The registered repository of the goal, as it stands now. */
-            repository: components["schemas"]["RepositoryDto"];
-            status: components["schemas"]["GoalStatus"];
-            /**
-             * @description The columns of that workflow as they were when the goal was created:
-             *     a later edit of the catalog reaches later goals alone.
-             */
-            steps: components["schemas"]["WorkflowStepDto"][];
-            title: string;
-            /** @description Where the title came from when the user omitted it. */
-            title_source?: string | null;
-            updated_at: string;
-            /** @description What the agents of this goal have spent between them. */
-            usage: components["schemas"]["GoalUsageDto"];
-            /**
-             * @description The workflow every task of the goal runs on, chosen when the goal was
-             *     created.
-             */
-            workflow: string;
-        };
-        /**
-         * @description Goal lifecycle status.
-         * @enum {string}
-         */
-        GoalStatus: "planning" | "active" | "completed" | "cancelled";
-        /**
-         * @description What a goal cost, by the seat that spent it, and by the agent of every
-         *     column of every task under it.
-         */
-        GoalUsageDto: {
-            /**
-             * @description One entry per agent of every task of the goal that has a session,
-             *     task by task and column by column.
-             */
-            agents: components["schemas"]["AgentUsageDto"][];
-            /** @description The orchestrator's sessions, which belong to no task. */
-            orchestrator: components["schemas"]["TokenUsageDto"];
-            /** @description Every session of the goal summed, the orchestrator's included. */
-            total: components["schemas"]["TokenUsageDto"];
         };
         /** @description Response of `GET /v1/health`. */
         HealthResponse: {
@@ -5872,6 +5597,11 @@ export interface components {
             skipped_permissions: number;
             state: components["schemas"]["SyncState"];
         };
+        /**
+         * @description The `form` of an entry that is no step.
+         * @enum {string}
+         */
+        IncludeForm: "include";
         /** @description An image or a file that goes with console input. */
         InputAttachment: {
             /** @description The bytes in base64, at most 1 MiB of it. */
@@ -5937,6 +5667,17 @@ export interface components {
             supported_agents: string[];
             supported_credentials: string[];
             target: string;
+            /**
+             * @description What the inspected machine lacks that no selection needs: a setup can
+             *     go on without it.
+             */
+            warnings: string[];
+        };
+        /** @description Why a stored document does not parse. */
+        InvalidWorkflowDto: {
+            /** @description One-based line of the document. */
+            line: number;
+            message: string;
         };
         IssueDto: {
             assignees: string[];
@@ -5952,6 +5693,12 @@ export interface components {
         IssuesChangedDto: {
             repository_id: string;
         };
+        /**
+         * @description Where the finished work of a task goes in its repository
+         *     (repositories-branches-and-worktrees).
+         * @enum {string}
+         */
+        Landing: "merge" | "pr";
         /**
          * @description One user choice or denial of an ACP permission request, keyed by the
          *     repository, the tool name, the level and the normalized input.
@@ -6026,10 +5773,6 @@ export interface components {
             /** @description True where the host sent each frame after `after` again. */
             resumed: boolean;
         };
-        /** @description The origin of a goal that receives tasks from another daemon. */
-        LinkedGoalDto: {
-            origin_goal_id: string;
-        };
         LocationDto: {
             /** Format: int64 */
             line?: number | null;
@@ -6090,6 +5833,12 @@ export interface components {
             /** @description Why Ariadne cannot do this, and what to do, in plain words. */
             reason: string;
         };
+        /**
+         * @description The state of one member of the parallel step that a task is on (workflows,
+         *     "Entry into a parallel step").
+         * @enum {string}
+         */
+        MemberStatus: "running" | "completed" | "failed";
         /** @description Text the agent wrote, or a message the user sent into the running turn. */
         MessageStepDto: {
             content: components["schemas"]["ContentBlockDto"][];
@@ -6256,7 +6005,7 @@ export interface components {
             turn_id: string;
         };
         /**
-         * @description The agent of the `pr` column asking the daemon to open the pull or merge
+         * @description The agent of a landing step asking the daemon to open the pull or merge
          *     request its task lands by. The daemon runs the forge's own CLI, so this
          *     carries only what the agent cannot read off the task or the repository
          *     itself.
@@ -6271,12 +6020,13 @@ export interface components {
             document: string;
         };
         /**
-         * @description Response of `POST /v1/workflows/parse`: a document's name and columns,
-         *     read without saving it anywhere.
+         * @description Response of `POST /v1/workflows/parse`: what a document says, read without
+         *     saving it anywhere.
          */
         ParsedWorkflowDto: {
+            description?: string | null;
             name: string;
-            steps: components["schemas"]["WorkflowStepDto"][];
+            steps: components["schemas"]["WorkflowEntryDto"][];
         };
         PatchHost: {
             color?: components["schemas"]["HostColor"] | null;
@@ -6376,46 +6126,6 @@ export interface components {
             name: string;
             reason: string;
         };
-        /** @description What an approval of a plan document did. */
-        PlanApprovalDto: {
-            /** @description The status of the goal now. */
-            status: components["schemas"]["GoalStatus"];
-            /** @description The tasks that the approval created, in the order of the document. */
-            tasks: components["schemas"]["ApprovedPlanTask"][];
-        };
-        /**
-         * @description Who saved a revision of a plan document.
-         * @enum {string}
-         */
-        PlanDocumentAuthor: "user" | "orchestrator";
-        /** @description One revision of the plan document of a goal. */
-        PlanDocumentDto: {
-            /**
-             * Format: int64
-             * @description The revision that the user approved, or null before the approval. The
-             *     document takes no save after it.
-             */
-            approved_revision?: number | null;
-            author?: components["schemas"]["PlanDocumentAuthor"] | null;
-            goal_id: string;
-            /**
-             * Format: int64
-             * @description The highest revision before this one saved by the other author, or null
-             *     where the other author saved none before it.
-             */
-            other_author_revision?: number | null;
-            /** @description What the check of the save found, in the order of the lines. */
-            problems: components["schemas"]["PlanProblem"][];
-            review?: components["schemas"]["PlanReviewDto"] | null;
-            /**
-             * Format: int64
-             * @description Counts from 1. It is 0, with an empty text and no author, before the
-             *     first save.
-             */
-            revision: number;
-            /** @description The whole document, in Markdown. */
-            text: string;
-        };
         /** @description A plan of the agent or of a subagent. */
         PlanDto: {
             entries: components["schemas"]["PlanEntryDto"][];
@@ -6444,25 +6154,6 @@ export interface components {
             id: string;
             manual?: components["schemas"]["ManualAction"] | null;
             title: string;
-        };
-        /** @description One thing that is wrong in a plan document, and where. */
-        PlanProblem: {
-            /** @description One-based line number. */
-            line: number;
-            message: string;
-        };
-        /**
-         * @description A review of the plan document that the orchestrator runs now
-         *     (plan-documents).
-         */
-        PlanReviewDto: {
-            /**
-             * Format: int64
-             * @description The revision that the user sent back for review.
-             */
-            revision: number;
-            /** @description The orchestrator session running the review. */
-            session_id: string;
         };
         /** @enum {string} */
         PlanVariant: "entries" | "markdown";
@@ -6543,9 +6234,9 @@ export interface components {
          */
         PostWait: "question" | "permission";
         /**
-         * @description The work Ariadne does on one pull request as a goal of its own: one active
-         *     goal per request and operation, staffed by one task whose single column
-         *     Ariadne fixes for that operation, on no workflow of the catalog
+         * @description The work Ariadne does on one pull request: one open task per request and
+         *     operation, whose single column Ariadne fixes for that operation, on no
+         *     workflow of the catalog
          *     (reviewing-a-request, workflows).
          * @enum {string}
          */
@@ -6905,6 +6596,13 @@ export interface components {
              */
             worker_id?: string | null;
         };
+        /** @description The parent of a far subtask, a task of the source. */
+        RemoteTaskParent: {
+            id: string;
+            /** @description The fan-out step of the parent that the subtask belongs to. */
+            step: string;
+            title: string;
+        };
         /** @description Explicit protocol negotiation, independent of application version. */
         RemoteTaskProtocol: {
             /** @description Negotiated optional operations. New source references require source-dependency-controls-v1. */
@@ -6922,14 +6620,19 @@ export interface components {
             base_branch: string;
             created_at: string;
             /**
-             * @description The workflow a new goal runs on where its request names none, a name
+             * @description The workflow a new task runs on where its request names none, a name
              *     of the catalog (`GET /v1/workflows`).
-             * @example develop-review-merge
+             * @example develop-review-land
              */
             default_workflow: string;
             description?: string | null;
             forge?: components["schemas"]["ForgeDto"] | null;
             id: string;
+            /**
+             * @description Where the finished work of a task goes. A daemon of an older release
+             *     sends none.
+             */
+            landing: components["schemas"]["Landing"];
             /** @description Absolute path of the checkout. */
             path: string;
             /**
@@ -6937,6 +6640,11 @@ export interface components {
              *     answered.
              */
             permission_mode: components["schemas"]["PermissionMode"];
+            /**
+             * @description The tool of the specifications of this repository. A daemon of an
+             *     older release sends none.
+             */
+            specification: components["schemas"]["SpecificationTool"];
             updated_at: string;
         };
         /**
@@ -6974,14 +6682,6 @@ export interface components {
             priority: string;
             /** @description A short title of the defect; the comment opens on `[P0] Title`. */
             title?: string;
-        };
-        /** @description Body of `POST /v1/goals/{id}/plan/review`. */
-        ReviewPlanDocumentRequest: {
-            /**
-             * Format: int64
-             * @description The revision to send back for review. It is the last one.
-             */
-            revision: number;
         };
         /**
          * @description What a revoke did to the copy.
@@ -7064,24 +6764,13 @@ export interface components {
             /** Format: int64 */
             steps: number;
         };
-        /** @description Body of `PUT /v1/goals/{id}/plan`. */
-        SavePlanDocumentRequest: {
-            /**
-             * Format: int64
-             * @description The revision that the edit started from, 0 for the first save. A save
-             *     on a revision that is not the last one is refused.
-             */
-            base_revision: number;
-            /** @description The whole document. It replaces the text of the last revision. */
-            text: string;
-        };
         SearchDetailDto: {
             query?: string | null;
             text?: string | null;
         };
         /**
-         * @description Where an agent sits: the orchestrator of a goal, the agent of one workflow
-         *     column of a task, the reviewer or keeper of a pull request
+         * @description Where an agent sits: the orchestrator of a task, the agent of one workflow
+         *     column of it, the reviewer or keeper of a pull request
          *     (reviewing-a-request, babysitting-a-request-by-hand), or the explainer of a
          *     change (explanations).
          *
@@ -7091,6 +6780,17 @@ export interface components {
          * @enum {string}
          */
         Seat: "orchestrator" | "agent" | "reviewer" | "keeper" | "explainer";
+        /**
+         * @description Body of `POST /v1/tasks/{id}/send-back`: the user sends back the step that
+         *     the task waits on.
+         */
+        SendBackRequest: {
+            /**
+             * @description What the agent that gets the work back must change. A blank one is
+             *     refused.
+             */
+            note: string;
+        };
         /**
          * @description How a session takes a message that is sent now.
          * @enum {string}
@@ -7128,7 +6828,6 @@ export interface components {
              */
             effort?: string | null;
             ended_at?: string | null;
-            goal_id?: string | null;
             /**
              * @description The host the session runs on: `local` for this daemon, else the name
              *     of the host (`GET /v1/hosts`) that runs the far task of the session.
@@ -7158,8 +6857,7 @@ export interface components {
             status: components["schemas"]["SessionStatus"];
             /**
              * @description The workflow column `task_agent_id` works, where the session still has
-             *     one; null for an orchestrator, a PR session, or an agent its task
-             *     no longer staffs.
+             *     one; null for a PR session, or an agent its task no longer staffs.
              */
             step?: string | null;
             /**
@@ -7167,9 +6865,9 @@ export interface components {
              *     (`POST /v1/sessions/{id}/switch`); null otherwise.
              */
             switched_from?: string | null;
-            /** @description The staffed agent this session runs; None for an orchestrator or PR session. */
+            /** @description The staffed agent this session runs; None for a PR session. */
             task_agent_id?: string | null;
-            /** @description None for an orchestrator or a PR session. */
+            /** @description None for a PR session. */
             task_id?: string | null;
             /**
              * @description What this session's agent has spent, summed over every transcript it
@@ -7196,7 +6894,6 @@ export interface components {
              */
             effort?: string | null;
             ended_at?: string | null;
-            goal_id?: string | null;
             /**
              * @description The host the session runs on: `local` for this daemon, else the name
              *     of the host (`GET /v1/hosts`) that runs the far task of the session.
@@ -7222,13 +6919,10 @@ export interface components {
             status?: components["schemas"]["SessionStatus"] | null;
             /** @description The workflow column that agent works (`SessionDto.step`). */
             step?: string | null;
-            /** @description The staffed agent this session runs; None for an orchestrator or PR session. */
+            /** @description The staffed agent this session runs; None for a PR session. */
             task_agent_id?: string | null;
             task_id?: string | null;
-            /**
-             * @description What this session is about: its task's title, the goal's title behind
-             *     an orchestrator, or the PR review's title.
-             */
+            /** @description What this session is about: the title of its task or of its request. */
             title?: string | null;
             usage?: components["schemas"]["TokenUsageDto"] | null;
             /** @description The worktree, or the recorded working directory. */
@@ -7448,6 +7142,7 @@ export interface components {
              * @example code-review
              */
             name: string;
+            scope: components["schemas"]["SkillScope"] | null;
             /**
              * @description The seat this skill serves. A `task` skill staffs a task agent. Of
              *     the others, only `pr-reviewer` does, on the task of a review
@@ -7469,6 +7164,11 @@ export interface components {
             path: string;
         };
         /**
+         * @description What a skill is for (skills-and-staffed-agents, "Shipped skill catalog").
+         * @enum {string}
+         */
+        SkillScope: "orchestrate" | "produce" | "review" | "explain" | "operate" | "specification";
+        /**
          * @description Where a skill is used: by the orchestrator, to staff a task agent, or by a
          *     session the daemon starts itself.
          * @enum {string}
@@ -7479,17 +7179,10 @@ export interface components {
             command: string;
             id: string;
         };
-        /** @description Durable source identity. Connection aliases and tunnel addresses are not identities. */
-        SourceGoalReference: {
-            daemon_id: string;
-            description: string;
-            goal_id: string;
-            title: string;
-        };
         /**
          * @description The `source_post` frame of `GET /v1/events/stream?source=…`: a post of a
-         *     worker agent to the orchestrator of its source goal. The worker sends it
-         *     on one open stream of that source, live, and never again.
+         *     worker agent to the orchestrator of its parent on the source. The worker
+         *     sends it on one open stream of that source, live, and never again.
          */
         SourcePostDto: {
             body: string;
@@ -7498,6 +7191,13 @@ export interface components {
             id: string;
             task_id: string;
         };
+        /**
+         * @description The table of the specification tools that Ariadne knows, one entry for each
+         *     (specification-tools). The name of a tool is a value of the `specification`
+         *     option of a repository, and the name of its skill.
+         * @enum {string}
+         */
+        SpecificationTool: "openspec";
         /**
          * @description Body of `POST /v1/tasks/{id}/explanations` and of
          *     `POST /v1/pull-requests/{id}/explanations`.
@@ -7541,11 +7241,18 @@ export interface components {
             type: "compaction";
         });
         /**
-         * @description What a step waits for before the next one may start: the author's commit,
-         *     a push, a merge onto the base, or a request merged by a human.
+         * @description How a step runs: one agent works an agent step, and a parallel step has one
+         *     agent for each of its members.
          * @enum {string}
          */
-        StepGate: "committed" | "pushed" | "merged" | "request_merged";
+        StepForm: "agent" | "parallel";
+        /**
+         * @description What a step waits for before the next one may start: the author's commit,
+         *     a push, a merge onto the base, a request merged by a human, the landing
+         *     that the repository asks for, or the approval of the user.
+         * @enum {string}
+         */
+        StepGate: "committed" | "pushed" | "merged" | "request_merged" | "landed" | "approved";
         SubagentRefDto: {
             id: string;
             title: string;
@@ -7590,6 +7297,29 @@ export interface components {
             result?: string | null;
             /** @description The commit the explicit result describes. */
             reviewed_sha?: string | null;
+        };
+        /** @description The subtasks of one fan-out step of a task, counted. */
+        SubtaskCountDto: {
+            /**
+             * Format: int64
+             * @description The number of the subtasks of the step.
+             */
+            all: number;
+            /**
+             * Format: int64
+             * @description Those that are `finished` or `cancelled`.
+             */
+            done: number;
+            /**
+             * Format: int64
+             * @description Those that are `failed`.
+             */
+            failed: number;
+            /**
+             * @description The id of the fan-out step.
+             * @example plan
+             */
+            step: string;
         };
         /**
          * @description Switch a session to another model or agent: the old session ends, and a
@@ -7723,23 +7453,30 @@ export interface components {
         TaskBranchDto: {
             /** @description The task branch whose head moved. */
             branch: string;
-            goal_id?: string | null;
             /** @description Full sha of the commit the branch points at now. */
             head: string;
             task_id: string;
         };
+        /**
+         * @description Payload of `task_deleted`: the id of the gone task, and its parent where
+         *     it was a subtask.
+         */
+        TaskDeletedDto: {
+            id: string;
+            /** @description The parent of a deleted subtask. Null for a task with no parent. */
+            parent_id: string | null;
+        };
         TaskDto: {
             /**
-             * @description The agents staffed on the task, one per column of its goal's
-             *     workflow, in the order the orchestrator listed them. What each one can
+             * @description The agents staffed on the task, one per column of its workflow, in the
+             *     order that the create listed them. What each one can
              *     do is the skills it carries.
              */
             agents: components["schemas"]["TaskAgentDto"][];
             /**
              * @description The base in effect, which the branch starts from and lands on: the
-             *     base branch named at the create of the goal, or of a task without a
-             *     goal, else the base branch of the repository as it stands now. Empty
-             *     only from a daemon of an older release, which sends none.
+             *     branch of the parent, or the base branch named at the create, else the
+             *     base branch of the repository as it stands now. Empty only from a daemon of an older release, which sends none.
              * @example main
              */
             base_branch: string;
@@ -7750,9 +7487,8 @@ export interface components {
             depends_on: string[];
             description: string;
             execution_context?: components["schemas"]["TaskExecutionContext"] | null;
-            goal_id?: string | null;
             /**
-             * @description The host the task runs on: `local` for a task on the goal's own
+             * @description The host the task runs on: `local` for a task on this
              *     daemon, else the name of a host (`GET /v1/hosts`).
              * @example local
              */
@@ -7776,26 +7512,61 @@ export interface components {
              */
             host_unreachable?: boolean;
             id: string;
+            /**
+             * @description The issue that the task came from. Null for a task that came from none,
+             *     and for each subtask.
+             * @example https://github.com/acme/widgets/issues/12
+             */
+            issue_url: string | null;
+            /**
+             * @description How the task lands, fixed at its creation: `merge` for a squash merge
+             *     onto its base, `pr` for a request into it.
+             */
+            landing: components["schemas"]["Landing"];
+            /**
+             * @description The members of the parallel step that the task is on, in the order of
+             *     its list, each with its state. Empty on each other step.
+             */
+            members: components["schemas"]["TaskMemberDto"][];
             /** @description The commit the task landed as, where its last column reported one. */
             merge_commit?: string | null;
             operation?: components["schemas"]["PrOperation"] | null;
             /**
-             * @description URL of the pull or merge request the task's `pr` column opened, once
-             *     it has; null for a task landed directly. On a review or babysit task
+             * @description The id of the task that this subtask belongs to. Null for a task with
+             *     no parent.
+             */
+            parent_id: string | null;
+            /**
+             * @description The fan-out step of the parent that the subtask belongs to. Null for
+             *     a task with no parent.
+             */
+            parent_step: string | null;
+            /**
+             * @description The title of the parent as the source sent it, for a subtask that this
+             *     daemon runs for another one: the parent is a task of the source. Null
+             *     for each other task, whose parent a client reads by its id. A daemon of
+             *     the release before sends none.
+             * @example Add search
+             */
+            parent_title?: string | null;
+            /**
+             * @description URL of the pull or merge request the task's landing step opened,
+             *     once it has; null for a task landed directly. On a review or babysit task
              *     (one with an `operation`) that opened none, the request it works on, in
              *     the response only.
              */
             pr_url?: string | null;
             /**
              * @description Why a `failed` or `cancelled` task ended — an agent's own `fail_task`
-             *     reason, a dependency that never landed, a cancelled goal. For a task
+             *     reason, a dependency that never landed, a cancelled parent. For a task
              *     that has not ended, why it waits to start or to start its next
              *     column, for example "Waiting: host malvarez is over capacity (memory
-             *     92 %)" (hosts). Null otherwise, and for an ending nobody gave a reason
-             *     for.
+             *     92 %)" (hosts). While `wait` is `approval`, the report of the agent
+             *     that passed the step. Null otherwise, and for an ending nobody gave a
+             *     reason for.
              */
             reason?: string | null;
-            /** @description Id of the repository the task works in, one of its goal's. */
+            /** @description Id of the repository the task works in. */
             repo_id: string;
             /**
              * @description Ids of the dependencies the task started on, before they finished
@@ -7808,23 +7579,34 @@ export interface components {
             stalled: boolean;
             status: components["schemas"]["TaskStatus"];
             /**
-             * @description The column of its goal's workflow the task is in while it is
+             * @description The column of its workflow that the task is in while it is
              *     `in_progress`; null before its first column and once it has ended.
              */
             step?: string | null;
             steps?: components["schemas"]["WorkflowStepDto"][];
+            /**
+             * @description One entry for each fan-out step of the task, in the order of its
+             *     steps. Empty for a task with no fan-out step.
+             */
+            subtasks: components["schemas"]["SubtaskCountDto"][];
             title: string;
             /** @description The first agent session of a provisionally titled standalone task. */
             title_session_id?: string | null;
             /** @description Where the title came from when the user omitted it. */
             title_source?: string | null;
+            /**
+             * @description The usage of the task and of each subtask below it, at each depth.
+             *     Equal to the total of `usage` for a task with no subtask.
+             */
+            tree_usage: components["schemas"]["TokenUsageDto"];
             updated_at: string;
             /** @description What the agents of this task have spent between them. */
             usage: components["schemas"]["TaskUsageDto"];
+            wait: components["schemas"]["TaskWait"] | null;
             workflow?: string | null;
             worktree_path?: string | null;
         };
-        /** @description Worker context sufficient for task inspection without a local goal. */
+        /** @description Worker context sufficient for task inspection with no task for the parent. */
         TaskExecutionContext: {
             authorized: boolean;
             /**
@@ -7841,10 +7623,22 @@ export interface components {
              * @description Draft edits advance this revision. Authorization must name this revision.
              */
             revision: number;
-            /** @description Source identity for goal-less work. Goal work uses source_goal.daemon_id. */
+            /**
+             * @description The persistent daemon ID of the source. A connection alias or a tunnel
+             *     address is no identity.
+             */
             source_daemon_id?: string | null;
-            source_goal?: components["schemas"]["SourceGoalReference"] | null;
+            source_parent: components["schemas"]["RemoteTaskParent"] | null;
             workflow: components["schemas"]["TaskWorkflowContext"];
+        };
+        /** @description One member of the parallel step that a task is on. */
+        TaskMemberDto: {
+            /** @example review-code */
+            id: string;
+            /** @description What its agent passed it or failed it with. Null while it runs. */
+            report?: string | null;
+            status: components["schemas"]["MemberStatus"];
+            title: string;
         };
         /** @description One page of `GET /v1/tasks`, newest task first. */
         TaskPageDto: {
@@ -7873,9 +7667,9 @@ export interface components {
         TaskRowContext: {
             /** @description Persistent daemon ID of the worker that owns execution. */
             execution_owner: string;
-            /** @description The source of a task that has no goal. */
+            /** @description The daemon that the task belongs to. */
             source_daemon_id?: string | null;
-            source_goal?: components["schemas"]["TaskRowGoal"] | null;
+            source_parent?: components["schemas"]["RemoteTaskParent"] | null;
         };
         /**
          * @description One row of `GET /v1/tasks`: what a list, the board and the CLI table show
@@ -7890,8 +7684,6 @@ export interface components {
             /** @description Ids of tasks that must finish before this one starts. */
             depends_on?: string[];
             execution_context?: components["schemas"]["TaskRowContext"] | null;
-            /** @description Absent for a task with no goal. */
-            goal_id?: string | null;
             /**
              * @description The host the task runs on; absent for `local`.
              * @example worker
@@ -7907,9 +7699,20 @@ export interface components {
             /** @description The source progress is stale after a loss of the host. */
             host_unreachable?: boolean;
             id: string;
+            /** @description How the task lands (`TaskDto.landing`). */
+            landing: components["schemas"]["Landing"];
             /** @description The latest RFC 3339 activity of a session of this task, ended sessions included. */
             last_activity_at?: string | null;
+            /**
+             * @description The members of the parallel step that the task is on
+             *     (`TaskDto.members`), with no report.
+             */
+            members?: components["schemas"]["TaskRowMemberDto"][];
             operation?: components["schemas"]["PrOperation"] | null;
+            /** @description The parent of a subtask (`TaskDto.parent_id`). */
+            parent_id?: string | null;
+            /** @description The fan-out step of a subtask (`TaskDto.parent_step`). */
+            parent_step?: string | null;
             /** @description The pull or merge request of the task (`TaskDto.pr_url`). */
             pr_url?: string | null;
             /** @description Why the task ended, or why it waits (`TaskDto.reason`). */
@@ -7923,24 +7726,39 @@ export interface components {
             status: components["schemas"]["TaskStatus"];
             /** @description The column the task is in while it is `in_progress`. */
             step?: string | null;
-            /** @description The columns of a task that has no goal here to read them from. */
+            /** @description The columns of the task (`TaskDto.steps`), in short. */
             steps?: components["schemas"]["TaskRowStepDto"][];
+            /** @description The subtasks of each fan-out step, counted (`TaskDto.subtasks`). */
+            subtasks?: components["schemas"]["SubtaskCountDto"][];
             title: string;
+            tree_usage?: components["schemas"]["TokenUsageDto"] | null;
             updated_at: string;
             /** @description What the agents of this task have spent between them. */
             usage: components["schemas"]["TokenUsageDto"];
+            wait?: components["schemas"]["TaskWait"] | null;
         };
-        /** @description The goal of a worker's task, on the daemon that owns the goal. */
-        TaskRowGoal: {
-            daemon_id: string;
-            goal_id: string;
+        /** @description One member of the parallel step that a task is on, in a list. */
+        TaskRowMemberDto: {
+            id: string;
+            status: components["schemas"]["MemberStatus"];
             title: string;
         };
         /** @description One column of a [`TaskRowDto`]. */
         TaskRowStepDto: {
+            /** @description A daemon of the release before gives none: it has agent steps alone. */
+            form: components["schemas"]["StepForm"];
+            /** @description The gates of the column, in the order of the document. */
+            gates?: components["schemas"]["StepGate"][];
             id: string;
+            /** @description The members of a parallel step, in the order of its list. */
+            members?: components["schemas"]["TaskRowStepMemberDto"][];
             /** @description The column whose session this one shares. */
             session?: string | null;
+            title: string;
+        };
+        /** @description One member of a parallel step of a task, in a list. */
+        TaskRowStepMemberDto: {
+            id: string;
             title: string;
         };
         /**
@@ -7983,6 +7801,12 @@ export interface components {
             /** @description Every session on the task summed, whatever its column. */
             total: components["schemas"]["TokenUsageDto"];
         };
+        /**
+         * @description What a task in progress waits for on its step, after the agent of the step
+         *     passed it. No agent of the task has work meanwhile.
+         * @enum {string}
+         */
+        TaskWait: "approval" | "subtasks";
         /** @description Saved workflow columns; catalog edits do not change these columns. */
         TaskWorkflowContext: {
             name: string;
@@ -8471,8 +8295,10 @@ export interface components {
             /** @description New description, or empty to clear it. Absent = unchanged. */
             description?: string | null;
             forge?: components["schemas"]["ForgeUpdate"] | null;
+            landing?: components["schemas"]["Landing"] | null;
             path?: string | null;
             permission_mode?: components["schemas"]["PermissionMode"] | null;
+            specification?: components["schemas"]["SpecificationTool"] | null;
         };
         /** @description Explicit updates use the selected worker's saved SSH connection. */
         UpdateRequest: {
@@ -8552,26 +8378,60 @@ export interface components {
              */
             builtin: boolean;
             created_at: string;
+            /** @description The `description` of the document, where it has one. */
+            description?: string | null;
             /** @description The effective document: the override, or the text Ariadne ships. */
             document: string;
+            invalid?: components["schemas"]["InvalidWorkflowDto"] | null;
             /**
-             * @description Kebab-case; named on the document's first line.
-             * @example develop-review-merge
+             * @description Kebab-case; the `name` of the document.
+             * @example develop-review-land
              */
             name: string;
-            /** @description `document`, parsed into its columns. */
-            steps: components["schemas"]["WorkflowStepDto"][];
+            /** @description `document`, parsed into its entries. Empty where it does not parse. */
+            steps: components["schemas"]["WorkflowEntryDto"][];
             updated_at: string;
         };
-        /** @description One column of a workflow. */
+        /**
+         * @description One entry of a list of steps of a workflow document. `form` tells the two
+         *     apart.
+         */
+        WorkflowEntryDto: components["schemas"]["WorkflowStepDto"] | components["schemas"]["WorkflowIncludeDto"];
+        /** @description An entry that the steps of another workflow take the place of. */
+        WorkflowIncludeDto: {
+            form: components["schemas"]["IncludeForm"];
+            /**
+             * @description The name of the workflow.
+             * @example develop-review-land
+             */
+            workflow: string;
+        };
+        /** @description One member of a parallel step: the work of one agent. */
+        WorkflowMemberDto: {
+            description: string;
+            /** @description Kebab-case, unique within the list that holds the parallel step. */
+            id: string;
+            ranks: components["schemas"]["ModelRank"][];
+            skills: string[];
+            title: string;
+        };
+        /** @description One step of a workflow, or of the saved steps of a task. */
         WorkflowStepDto: {
             description: string;
-            gate?: components["schemas"]["StepGate"] | null;
+            /** @description A daemon of the release before gives none: it has agent steps alone. */
+            form: components["schemas"]["StepForm"];
             /**
-             * @description Kebab-case, unique within the workflow.
+             * @description What the step waits for before the next one starts, in the order of
+             *     the document: none, one or two gates.
+             */
+            gates: components["schemas"]["StepGate"][];
+            /**
+             * @description Kebab-case, unique within its list of steps.
              * @example develop
              */
             id: string;
+            /** @description The members of a parallel step. Null for an agent step. */
+            members: components["schemas"]["WorkflowMemberDto"][] | null;
             /**
              * @description The capability band the step allows: every `ModelRank` planning may
              *     staff it on, unordered. Empty where the document named none.
@@ -8584,6 +8444,8 @@ export interface components {
             session?: string | null;
             /** @description The skills an agent on this step loads. */
             skills: string[];
+            /** @description The steps of each subtask of a fan-out step. Null for each other step. */
+            subflow: components["schemas"]["WorkflowEntryDto"][] | null;
             /**
              * @description The display title.
              * @example Develop
@@ -9512,11 +9374,8 @@ export interface operations {
                 session?: string | null;
                 /** @description Filter by task id. */
                 task?: string | null;
-                /**
-                 * @description Filter by goal id: every event whose session, or whose task, belongs
-                 *     to that goal.
-                 */
-                goal?: string | null;
+                /** @description Filter by a task and each subtask below it. Refused beside `task`. */
+                tree?: string | null;
                 /**
                  * @description Return events with an id less than this one, which is how a descending
                  *     page walks further back.
@@ -9551,10 +9410,13 @@ export interface operations {
     events_stream: {
         parameters: {
             query?: {
-                /** @description Only events belonging to this goal. */
-                goal?: string | null;
                 /** @description Only events belonging to this task. */
                 task?: string | null;
+                /**
+                 * @description Only events belonging to this task or to a subtask below it. Refused
+                 *     beside `task`.
+                 */
+                tree?: string | null;
                 /**
                  * @description The persistent daemon ID of a source daemon that follows this stream.
                  *     The stream also carries `source_post` frames (`SourcePostDto`): the
@@ -9765,521 +9627,6 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ForgeTunnelDto"];
                 };
-            };
-        };
-    };
-    goals_list: {
-        parameters: {
-            query?: {
-                /**
-                 * @description Filter by status: one status, or several comma-separated
-                 *     (`status=active,completed`), matching goals in any of them.
-                 * @example active,completed
-                 */
-                status?: string | null;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["GoalDto"][];
-                };
-            };
-        };
-    };
-    goals_create: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["CreateGoalRequest"];
-            };
-        };
-        responses: {
-            /** @description the oldest active goal linked to the same origin goal */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["GoalDto"];
-                };
-            };
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["GoalDto"];
-                };
-            };
-            /** @description invalid request, such as a base that is no branch name */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description no such repository or workflow */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description the named base branch cannot be looked up, made or pushed, or every goal linked to the same origin goal has ended */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description invalid request fields */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    goals_tasks_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description goal id */
-                goal_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["CreateTaskRequest"];
-            };
-        };
-        responses: {
-            /** @description the task the linked goal already holds for `origin_task_id` */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["TaskDto"];
-                };
-            };
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["TaskDto"];
-                };
-            };
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description the goal is in planning, or no host can run the task */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description the host of a far task did not answer */
-            502: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    goals_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description goal id */
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["GoalDto"];
-                };
-            };
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    goals_delete: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description goal id */
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description the goal is not finished yet; cancel it first */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    goals_cancel: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description goal id */
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["GoalDto"];
-                };
-            };
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    goals_complete: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description goal id */
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["CompleteGoalRequest"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["GoalDto"];
-                };
-            };
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    goals_plan_get: {
-        parameters: {
-            query?: {
-                /** @description Read this revision. Omitted = the last one. */
-                revision?: number | null;
-            };
-            header?: never;
-            path: {
-                /** @description goal id */
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PlanDocumentDto"];
-                };
-            };
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    goals_save: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description goal id */
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["SavePlanDocumentRequest"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PlanDocumentDto"];
-                };
-            };
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description the goal is not in planning, or the base is not the last revision */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    goals_approve: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description goal id */
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ApprovePlanDocumentRequest"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PlanApprovalDto"];
-                };
-            };
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description the goal is not in planning, or the revision is not the last one, has a problem or has no task */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description the host of a far task did not answer */
-            502: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    goals_review: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description goal id */
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ReviewPlanDocumentRequest"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PlanReviewDto"];
-                };
-            };
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description the goal is not in planning, has no live orchestrator, a review already runs, or the revision is not the last one */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    goals_set_title: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description goal id */
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["SetTitleRequest"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["GoalDto"];
-                };
-            };
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
             };
         };
     };
@@ -12116,7 +11463,7 @@ export interface operations {
             };
         };
     };
-    "remote-tasks_put": {
+    tasks_create: {
         parameters: {
             query?: never;
             header?: never;
@@ -12430,7 +11777,7 @@ export interface operations {
                     "application/json": components["schemas"]["RepositoryDto"];
                 };
             };
-            /** @description not an absolute path, not a git work tree, an unknown branch, or a forge pin that is no catalog model */
+            /** @description not an absolute path, not a git work tree, an unknown branch, a forge pin that is no catalog model, or an option value that is not permitted */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -12476,7 +11823,7 @@ export interface operations {
                     "application/json": components["schemas"]["RepositoryDto"];
                 };
             };
-            /** @description a name or URL that cannot be used, or a branch the checkout does not have */
+            /** @description a name or URL that cannot be used, a branch the checkout does not have, or an option value that is not permitted */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -12551,7 +11898,7 @@ export interface operations {
                     "application/json": components["schemas"]["RepositoryDto"];
                 };
             };
-            /** @description not an absolute path, not a git work tree, an unknown branch, or a forge pin that is no catalog model */
+            /** @description not an absolute path, not a git work tree, an unknown branch, a forge pin that is no catalog model, or an option value that is not permitted */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -12877,10 +12224,10 @@ export interface operations {
             query?: {
                 /** @description Only sessions of this registry agent (`GET /v1/acp-agents`). */
                 agent?: string | null;
-                /** @description Filter by goal id. */
-                goal?: string | null;
                 /** @description Filter by task id. */
                 task?: string | null;
+                /** @description Filter by a task and each subtask below it. Refused beside `task`. */
+                tree?: string | null;
                 /** @description Filter by pull request id. */
                 pull_request?: string | null;
                 /**
@@ -13857,20 +13204,22 @@ export interface operations {
     tasks_list: {
         parameters: {
             query?: {
-                /** @description List tasks without a goal. */
-                no_goal?: boolean;
                 /**
-                 * @description List the tasks of the goals that are planning or active, ended tasks
-                 *     too, and the tasks with no goal that are pending, ready or in progress.
+                 * @description List each tree whose task with no parent is pending, ready or in
+                 *     progress, with each subtask of it, ended ones too.
                  */
                 live?: boolean;
-                /** @description Filter by goal id. */
-                goal?: string | null;
+                /** @description List the tasks with no parent. */
+                top?: boolean;
+                /** @description List the subtasks of this task. */
+                parent?: string | null;
+                /** @description List this task and each subtask below it, at each depth. */
+                tree?: string | null;
                 /** @description Filter by status. */
                 status?: components["schemas"]["TaskStatus"] | null;
                 /**
                  * @description The task that runs this far task of another daemon (hosts), in whatever
-                 *     goal and status: one task at most.
+                 *     status: one task at most.
                  */
                 origin_task_id?: string | null;
                 /** @description Max tasks in the page (default 50, cap 200). */
@@ -14046,6 +13395,45 @@ export interface operations {
                 };
                 content?: never;
             };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    tasks_approve_step: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description task id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["ApproveStepRequest"] | null;
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TaskDto"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description the task waits for no approval, or step_gate_failed */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -14450,6 +13838,50 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["TaskDto"];
                 };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    tasks_send_step_back: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description task id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SendBackRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TaskDto"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             403: {
                 headers: {

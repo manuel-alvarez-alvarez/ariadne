@@ -56,8 +56,8 @@ export function RouteErrorPage() {
         >
           Copy details
         </Button>
-        <Button variant="ghost" render={<Link to={paths.goals()} />}>
-          Back to goals
+        <Button variant="ghost" render={<Link to={paths.tasks()} />}>
+          Back to tasks
         </Button>
       </div>
     </div>

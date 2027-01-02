@@ -52,6 +52,9 @@ impl McpSeat {
     /// the same list, the only ones it ever sees.
     fn tools(&self) -> &'static [&'static str] {
         match self {
+            // The agent of a fan-out step: the tools of its subtasks, and the
+            // two step calls of its own step. It fails no task: it fails its
+            // step.
             McpSeat::Orchestrator => &[
                 "get_task",
                 "create_task",
@@ -59,19 +62,17 @@ impl McpSeat {
                 "list_models",
                 "list_hosts",
                 "list_skills",
-                "read_plan",
-                "write_plan",
-                "set_title",
                 "list_tasks",
                 "retry_task",
                 "cancel_task",
                 "move_task",
                 "switch_session",
-                "complete_goal",
+                "complete_step",
+                "fail_step",
                 "post_to_session",
             ],
             // The current column's agent moves the task with the two step
-            // tools, and the `pr` column keeps the request its task opens
+            // tools, and a landing step keeps the request its task opens
             // until a human merges it (workflows): the request's tools are its
             // own too. None of them resolves a thread: the reviewer that opened
             // it does.
@@ -129,8 +130,6 @@ pub(crate) struct AriadneMcp {
     client: std::sync::Arc<Client>,
     seat: McpSeat,
     session_id: String,
-    /// None for a pull request session, which works for no goal.
-    goal_id: Option<String>,
     task_id: Option<String>,
     /// The request a review session reviews. A column's agent finds the
     /// request its task opened through the daemon instead (workflows).
@@ -149,6 +148,9 @@ pub(crate) struct AriadneMcp {
     /// the launcher renders them (`ARIADNE_SKILL_SUPPLEMENTS`). None where
     /// no skill of the session has one.
     skill_supplements: Option<String>,
+    /// Whether the requester of this session is the user
+    /// (`ARIADNE_REQUESTER=user`): the agent of a task with no parent.
+    user_requester: bool,
     tool_router: ToolRouter<Self>,
 }
 
@@ -161,38 +163,23 @@ impl AriadneMcp {
             &std::env::var("ARIADNE_SEAT").unwrap_or_default(),
             pull_request_id.is_some(),
         )?;
-        let goal_id = std::env::var("ARIADNE_GOAL_ID").ok();
-        if goal_id.is_none()
-            && pull_request_id.is_none()
-            && std::env::var("ARIADNE_TASK_ID").is_err()
-        {
-            anyhow::bail!("ARIADNE_GOAL_ID not set");
+        let task_id = std::env::var("ARIADNE_TASK_ID").ok();
+        if pull_request_id.is_none() && task_id.is_none() {
+            anyhow::bail!("ARIADNE_TASK_ID not set");
         }
         Ok(Self {
             client: std::sync::Arc::new(Client::from_env().with_session(session_id.clone())),
             seat,
             session_id,
-            goal_id,
-            task_id: std::env::var("ARIADNE_TASK_ID").ok(),
+            task_id,
             pull_request_id,
             explanation_id: std::env::var("ARIADNE_EXPLANATION_ID").ok(),
             found_pull_request_id: Default::default(),
             skill_index: std::env::var("ARIADNE_SKILL_INDEX").ok(),
             skill_supplements: std::env::var("ARIADNE_SKILL_SUPPLEMENTS").ok(),
+            user_requester: std::env::var("ARIADNE_REQUESTER").is_ok_and(|who| who == "user"),
             tool_router: Self::tool_router(),
         })
-    }
-
-    /// The goal of this session, and a refusal for one that works for none.
-    fn goal(&self) -> Result<&str, McpError> {
-        self.goal_id
-            .as_deref()
-            .ok_or_else(|| McpError::invalid_params("this session works for no goal", None))
-    }
-
-    /// The plan document of this session's goal (plan-documents).
-    fn plan_path(&self) -> Result<String, McpError> {
-        Ok(format!("/v1/goals/{}/plan", self.goal()?))
     }
 
     /// An endpoint under the request this session answers for: the one a
@@ -236,6 +223,24 @@ impl AriadneMcp {
     /// Whether this session may call `name`: its seat lists it.
     fn allows(&self, name: &str) -> bool {
         self.seat.tools().contains(&name)
+    }
+
+    /// What this seat owes, from its first read to the call that ends its
+    /// turn: the store's seat text, picked by the seat
+    /// (prompts-and-simplified-technical-english). A review session's is the
+    /// pull request reviewer's own (reviewing-a-request). The agent of a step
+    /// reads the text that names its requester: the user for a task with no
+    /// orchestrator, and else the orchestrator ("Requester by the parent of
+    /// a task"). The agent of a fan-out step reads the orchestrator's text.
+    fn seat_text(&self) -> &'static str {
+        use ariadne_store::defaults::{
+            subtask_orchestrator_system_prompt, user_requester_system_prompt,
+        };
+        match &self.seat {
+            McpSeat::Agent if self.user_requester => user_requester_system_prompt(),
+            McpSeat::Orchestrator if !self.user_requester => subtask_orchestrator_system_prompt(),
+            seat => seat_text(seat),
+        }
     }
 
     /// The tools this session is listed, which are the ones it may call.
@@ -294,18 +299,21 @@ fn to_mcp_err(e: ClientError) -> McpError {
 
 /// A result is compact JSON with no empty field: an object field whose value
 /// is `null`, an empty array or an empty object is left out at every depth,
-/// so a reader finds a field only where it holds something.
+/// so a reader finds a field only where it holds something. The two fields that
+/// only a source of an older version reads are left out too (hosts).
 fn json_result(mut v: serde_json::Value) -> Result<CallToolResult, McpError> {
-    drop_empty_fields(&mut v);
+    drop_unread_fields(&mut v);
     Ok(CallToolResult::success(vec![ContentBlock::text(
         serde_json::to_string(&v).unwrap_or_else(|_| v.to_string()),
     )]))
 }
 
-fn drop_empty_fields(v: &mut serde_json::Value) {
+fn drop_unread_fields(v: &mut serde_json::Value) {
     match v {
         serde_json::Value::Object(fields) => {
-            fields.values_mut().for_each(drop_empty_fields);
+            fields.remove("goal_id");
+            fields.remove("source_goal");
+            fields.values_mut().for_each(drop_unread_fields);
             fields.retain(|_, field| match field {
                 serde_json::Value::Null => false,
                 serde_json::Value::Array(items) => !items.is_empty(),
@@ -313,15 +321,16 @@ fn drop_empty_fields(v: &mut serde_json::Value) {
                 _ => true,
             });
         }
-        serde_json::Value::Array(items) => items.iter_mut().for_each(drop_empty_fields),
+        serde_json::Value::Array(items) => items.iter_mut().for_each(drop_unread_fields),
         _ => {}
     }
 }
 
-/// Whether a session gets an answer to a question: the orchestrator writes a
-/// spec with the user, who is there in the console to ask; a column's agent
-/// works its task alone, and asks only where the task cannot go on without
-/// the answer.
+/// When a session asks the user, picked by seat. The orchestrator asks only
+/// when a subtask cannot go on. The agent of a column works alone, and asks
+/// where its skill says to ask, such as `spec-writing` for each open point, or
+/// where its task cannot go on (mcp-tool-surface, "Questions of the
+/// orchestrator", "Questions of a column agent").
 ///
 /// Every seat asks with the question tool of its own client, and the rule
 /// names no client. The orchestrator asks every question that way and never
@@ -332,17 +341,15 @@ fn drop_empty_fields(v: &mut serde_json::Value) {
 /// The explainer asks nothing: nobody waits in its console, and a turn that
 /// ends on a question ends its explanation (explanations).
 ///
-/// Only the opening differs by seat: whether the seat asks at all, asks
-/// only where its work cannot go on, or asks every question with the tool.
-/// The closing is one tail, written once, so a rewording reaches every seat
+/// Only the opening differs by seat. The closing is one tail, written once, so a rewording reaches every seat
 /// and no copy goes stale.
 fn ask_rule(seat: &McpSeat) -> String {
     let opening = match seat {
         McpSeat::Orchestrator => {
-            "To ask the user, use the question tool of your own client. Ask every question with it. Never ask a question in your turn text."
+            "Ask the user only when a subtask cannot go on without a user answer. Ask every question with the question tool of your own client. Never ask a question in your turn text."
         }
         McpSeat::Agent => {
-            "Ask the user only where the task cannot continue without a user answer. Use the question tool of your own client. If you have no such tool, ask in your turn text, then end the turn."
+            "Work alone. Ask the user only where your skill says to ask, or where the task cannot continue without a user answer. Ask every question with the question tool of your own client. Only if you have no such tool, ask in your turn text, then end the turn."
         }
         McpSeat::PullRequestReviewer | McpSeat::PullRequestKeeper => {
             "Ask the user only where the request cannot continue without a user answer. Use the question tool of your own client. If you have no such tool, ask in your turn text, then end the turn."
@@ -530,7 +537,7 @@ impl ServerHandler for AriadneMcp {
              this session. {}\n\n{}",
             self.seat.as_str(),
             session_rules(&self.seat),
-            seat_text(&self.seat).trim()
+            self.seat_text().trim()
         );
         for part in [&self.skill_supplements, &self.skill_index] {
             if let Some(part) = part.as_deref().map(str::trim)
@@ -630,21 +637,20 @@ pub(crate) mod tests {
             explanation_id: (seat == McpSeat::Explainer).then(|| "01EXPLANATION".into()),
             seat,
             session_id: "01SESSION".into(),
-            goal_id: (!pull_request).then(|| "01GOAL".into()),
             task_id: (!pull_request).then(|| "01TASK".into()),
             pull_request_id: pull_request.then(|| "01PR".into()),
             found_pull_request_id: Default::default(),
             skill_index: Some(skill_index),
             skill_supplements: None,
+            user_requester: false,
             tool_router: AriadneMcp::tool_router(),
         }
     }
 
     /// No tool carries a read-only hint, for any seat (planning-a-goal, "No
-    /// read-only hint"). To skip plan mode's permission request, the hint would
-    /// have to mark tools that change Ariadne's state, such as `create_task`.
-    /// An agent reads its tool list once, so the hint would stay after the plan
-    /// is approved.
+    /// read-only hint"). The hint would have to mark tools that change
+    /// Ariadne's state, such as `create_task`, and an agent reads its tool list
+    /// once.
     #[test]
     fn no_tool_is_listed_read_only() {
         for seat in SEATS {
@@ -678,15 +684,13 @@ pub(crate) mod tests {
                     "list_models",
                     "list_hosts",
                     "list_skills",
-                    "read_plan",
-                    "write_plan",
-                    "set_title",
                     "list_tasks",
                     "retry_task",
                     "cancel_task",
                     "move_task",
                     "switch_session",
-                    "complete_goal",
+                    "complete_step",
+                    "fail_step",
                     "post_to_session",
                 ][..],
             ),
@@ -741,7 +745,6 @@ pub(crate) mod tests {
         /// so a tool added or dropped is a line of this file.
         const EVERY_TOOL: &[&str] = &[
             "cancel_task",
-            "complete_goal",
             "complete_step",
             "create_task",
             "escalate_comment",
@@ -759,7 +762,6 @@ pub(crate) mod tests {
             "move_task",
             "open_pull_request",
             "post_to_session",
-            "read_plan",
             "reply_comment",
             "resolve_thread",
             "retry_task",
@@ -768,7 +770,6 @@ pub(crate) mod tests {
             "submit_review",
             "switch_session",
             "update_task",
-            "write_plan",
         ];
         assert_eq!(distinct_tools(), EVERY_TOOL);
         for gone in [
@@ -1104,23 +1105,28 @@ pub(crate) mod tests {
         }
     }
 
-    /// The orchestrator is told to ask the user; a column's agent is told to
-    /// work alone and ask only where the task cannot go on without the
-    /// answer. Every seat asks with the question tool of its own client. The
-    /// orchestrator asks every question with it and never in its turn text;
-    /// the other seats ask in their turn text where they have none. The rules
-    /// name no client, no hint and no withdrawal.
+    /// The orchestrator is told to ask the user only when a subtask cannot go
+    /// on; a column's agent is told to work alone, and to ask only where its
+    /// skill says to or where the task cannot go on without the answer. Every
+    /// seat asks with the question tool of its own client. The orchestrator
+    /// never asks in its turn text; the other seats do so only where they have
+    /// no such tool. The rules name no client, no hint and no withdrawal
+    /// (mcp-tool-surface, "Questions of the orchestrator", "Questions of a
+    /// column agent", "Question tool of the orchestrator").
     #[test]
-    fn only_the_orchestrator_is_told_to_ask() {
+    fn each_seat_is_told_when_to_ask_the_user() {
         let orchestrator = server_at(
             McpSeat::Orchestrator,
             Client::resolve(Some("http://127.0.0.1:1"), None),
         );
         let instructions = orchestrator.get_info().instructions.expect("instructions");
+        let only_for_a_subtask =
+            "Ask the user only when a subtask cannot go on without a user answer.";
+        assert!(instructions.contains(only_for_a_subtask), "{instructions}");
         assert!(
-            instructions.contains("To ask the user, use the question tool of your own client.")
+            instructions.contains("Ask every question with the question tool of your own client."),
+            "{instructions}"
         );
-        assert!(instructions.contains("Ask every question with it."));
         assert!(instructions.contains("Never ask a question in your turn text."));
         assert!(
             !instructions.contains("If you have no such tool"),
@@ -1136,7 +1142,12 @@ pub(crate) mod tests {
                 Client::resolve(Some("http://127.0.0.1:1"), None),
             );
             let instructions = mcp.get_info().instructions.expect("instructions");
-            let fallback = "If you have no such tool, ask in your turn text, then end the turn.";
+            let fallback = "f you have no such tool, ask in your turn text, then end the turn.";
+            assert_eq!(
+                instructions.contains(only_for_a_subtask),
+                matches!(seat, McpSeat::Orchestrator),
+                "{seat:?}: {instructions}"
+            );
             assert_eq!(
                 instructions.contains(fallback),
                 !matches!(seat, McpSeat::Orchestrator),
@@ -1168,17 +1179,24 @@ pub(crate) mod tests {
             }
         }
 
-        let agent = server_at(
-            McpSeat::Agent,
-            Client::resolve(Some("http://127.0.0.1:1"), None),
-        );
-        let instructions = agent.get_info().instructions.expect("instructions");
-        assert!(
-            instructions.contains(
-                "Ask the user only where the task cannot continue without a user answer."
-            ),
-            "{instructions}"
-        );
+        // The agent of `specify` is an agent whose requester is the user, and
+        // the agent of a subtask is one whose requester is the orchestrator.
+        // The same rule holds for both, and it permits the questions that
+        // `spec-writing` says to ask.
+        for user_requester in [true, false] {
+            let mut agent = server_at(
+                McpSeat::Agent,
+                Client::resolve(Some("http://127.0.0.1:1"), None),
+            );
+            agent.user_requester = user_requester;
+            let instructions = agent.get_info().instructions.expect("instructions");
+            for rule in [
+                "Work alone. Ask the user only where your skill says to ask, or where the task cannot continue without a user answer.",
+                "Ask every question with the question tool of your own client. Only if you have no such tool, ask in your turn text, then end the turn.",
+            ] {
+                assert!(instructions.contains(rule), "{rule}: {instructions}");
+            }
+        }
     }
 
     /// No shipped text names a tool that left the server, and a call to one
@@ -1356,7 +1374,11 @@ pub(crate) mod tests {
             .map(|skill| skill.name)
             .filter(|name| SkillSeat::of(name) == SkillSeat::Task);
         match seat {
-            McpSeat::Orchestrator | McpSeat::Explainer => fixed_skill(seat).into_iter().collect(),
+            // The daemon gives the orchestrator the skill of the
+            // specification tool too (specification-tools, "Skill of a
+            // specification tool").
+            McpSeat::Orchestrator => fixed_skill(seat).into_iter().chain(["openspec"]).collect(),
+            McpSeat::Explainer => fixed_skill(seat).into_iter().collect(),
             McpSeat::Agent => tasks.collect(),
             // The keeper's fixed skill is `pr-babysit`, a task skill too; a
             // review session refuses it, so neither lists it twice.
@@ -1453,8 +1475,12 @@ pub(crate) mod tests {
     /// the seat that says it fails the test.
     fn meaning_of(seat: &McpSeat, plain: &str) -> Option<&'static str> {
         Some(match (seat, plain) {
+            (McpSeat::Orchestrator, "requester") => "the user",
             (McpSeat::Orchestrator, "stage") => "a column",
             (McpSeat::Orchestrator, "your instructions") => "the briefing",
+            (McpSeat::Orchestrator, "the report") => "the column report",
+            (McpSeat::Orchestrator, "pass the work") => "`complete_step`",
+            (McpSeat::Orchestrator, "return the work") => "`fail_step`",
             (McpSeat::Agent, "requester") => "the orchestrator",
             (McpSeat::Agent, "stage") => "a column",
             (McpSeat::Agent, "the report") => "the column report",
@@ -1552,14 +1578,15 @@ pub(crate) mod tests {
         use ariadne_store::defaults::{default_skill_document, skill_supplement};
         for seat in SEATS {
             let store = store_seat(&seat);
-            let listed: Vec<String> = server_at(
+            let server = server_at(
                 seat.clone(),
                 Client::resolve(Some("http://127.0.0.1:1"), None),
-            )
-            .listed_tools()
-            .into_iter()
-            .map(|tool| tool.name.to_string())
-            .collect();
+            );
+            let listed: Vec<String> = server
+                .listed_tools()
+                .into_iter()
+                .map(|tool| tool.name.to_string())
+                .collect();
             for skill in skills_of(&seat) {
                 let document = default_skill_document(skill).unwrap();
                 let text = [session_rules(&seat), seat_text(&seat).to_string()]
@@ -1678,6 +1705,52 @@ pub(crate) mod tests {
         }
     }
 
+    /// The agent of a fan-out step reads the rules and the seat text of the
+    /// orchestrator, with the requester that its task gives it: the user for
+    /// a task with no parent, and else the orchestrator of its task
+    /// (planning-a-goal, "Agents of the specification workflow";
+    /// prompts-and-simplified-technical-english, "Requester by the parent of
+    /// a task").
+    #[test]
+    fn the_agent_of_a_fan_out_step_reads_the_orchestrator_texts() {
+        use ariadne_store::defaults::{default_system_prompt, subtask_orchestrator_system_prompt};
+        let mut mcp = server_at(
+            McpSeat::Orchestrator,
+            Client::resolve(Some("http://127.0.0.1:1"), None),
+        );
+        for (user_requester, text, requester) in [
+            (
+                true,
+                default_system_prompt(ariadne_core::Seat::Orchestrator),
+                "The requester is the user.",
+            ),
+            (
+                false,
+                subtask_orchestrator_system_prompt(),
+                "The requester is the orchestrator of your task. Reach it with `post_to_session`.",
+            ),
+        ] {
+            mcp.user_requester = user_requester;
+            let instructions = mcp.get_info().instructions.expect("instructions");
+            assert!(instructions.contains(text), "{instructions}");
+            assert!(instructions.contains(requester), "{instructions}");
+            assert!(
+                instructions.contains(&session_rules(&McpSeat::Orchestrator)),
+                "{instructions}"
+            );
+            for tie in [
+                "The report is the column report.",
+                "Pass the work with `complete_step`.",
+                "Return the work with `fail_step`.",
+            ] {
+                assert!(instructions.contains(tie), "{tie}: {instructions}");
+            }
+            // The seat text of the agent is not here: no task is given up,
+            // and no worktree is named.
+            assert!(!instructions.contains("`fail_task`"), "{instructions}");
+        }
+    }
+
     /// Each session's instructions hold its seat text and its skill index,
     /// after the session rules (prompts-and-simplified-technical-english).
     #[test]
@@ -1704,10 +1777,13 @@ pub(crate) mod tests {
                 default_system_prompt(ariadne_core::Seat::Explainer),
             ),
         ] {
-            let mcp = server_at(
+            let mut mcp = server_at(
                 seat.clone(),
                 Client::resolve(Some("http://127.0.0.1:1"), None),
             );
+            // The seat text of an orchestrator whose requester is the user;
+            // the other one is in the test of a fan-out step.
+            mcp.user_requester = seat == McpSeat::Orchestrator;
             let instructions = mcp.get_info().instructions.expect("instructions");
             let rules = instructions
                 .find(&session_rules(&seat))

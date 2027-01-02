@@ -47,6 +47,8 @@ Use `pr-reviewer` when the diff is an open forge request.
 6. Judge the repository axis and the acceptance axis below. Judge the diff
    against the Out of scope section. Judge each test by reading its setup,
    action and assertions. Apply each lens below that the diff touches.
+   Where the ticket names a specification, apply
+   `The specification of the ticket` too.
 
    Done when both axes and every lens that applies have been judged.
 7. Give each finding its trigger: the input or state that causes it. Name
@@ -104,16 +106,25 @@ Use `pr-reviewer` when the diff is an open forge request.
 - Find a criterion with no implementation or proof.
 - Find behavior outside the task.
 
+### The specification of the ticket
+
+Where the ticket names a specification, judge the change against its
+requirements too. Each of these is a must-fix finding of the acceptance axis:
+
+- The change breaks a requirement of it.
+- The diff changes a requirement of it. The close of it is a later stage.
+- An item of the work list that the ticket names is not marked as done.
+
 ### Specification lens
 
 A spec is ready when two people cannot read it two ways. Judge a changed
-rule inside the goal, and name the test that proves it.
+rule inside the task, and name the test that proves it.
 
 - Ambiguity: a rule two readers read two ways, to different behavior.
 - Testability: a rule with no observable pass condition, or an error path,
   empty case, boundary or limit left undecided.
 - Duplication: behavior stated twice, where one copy can go stale.
-- Scope: a requirement the goal did not request.
+- Scope: a requirement the task did not request.
 
 ### Performance lens
 

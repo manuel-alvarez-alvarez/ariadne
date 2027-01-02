@@ -14,7 +14,10 @@ use ariadne_api::agents::AcpAgentStatus;
 use ariadne_api::doctor::DaemonReportDto;
 use ariadne_daemon::timeouts::Timeouts;
 
-use common::{Harness, RUNS_OUT, STUB, harness};
+use common::daemon::Daemon;
+use common::{
+    Harness, RUNS_OUT, STUB, TIMEOUT, eventually_some, harness, shared_script, store_copy,
+};
 
 async fn report(h: &Harness) -> DaemonReportDto {
     h.get("/v1/doctor").await
@@ -56,7 +59,7 @@ async fn the_tools_a_session_and_a_published_task_need_are_reported() {
     let h = harness().await;
     let report = report(&h).await;
     let names: Vec<&str> = report.tools.iter().map(|t| t.name.as_str()).collect();
-    assert_eq!(names, ["git", "gh"]);
+    assert_eq!(names, ["git", "gh", "node", "npx"]);
 
     // Which of them are installed on the machine running the tests is not
     // this test's business; that each is asked the questions that apply to it
@@ -166,4 +169,34 @@ async fn doctor_reports_herdr_as_the_selected_place_with_its_reason() {
     assert_eq!(report["place"]["name"], "herdr");
     assert_eq!(report["place"]["available"], true);
     assert_eq!(report["place"]["reason"], "forced by session_place");
+}
+
+/// The report of the daemon has `node` and `npx`, which the pinned OpenSpec
+/// needs, after the other tools. A daemon whose PATH lacks them gives no path,
+/// and `ariadne doctor` warns (specification-tools, "Node check of doctor").
+#[tokio::test]
+async fn a_missing_node_is_a_warning() {
+    let dir = tempfile::tempdir().unwrap();
+    let (home, bin) = (dir.path().join("home"), dir.path().join("bin"));
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::create_dir_all(&bin).unwrap();
+    store_copy(&home.join("ariadne.db")).await;
+    // The daemon starts under python3, which is all that this PATH has.
+    let path = std::env::var_os("PATH").unwrap();
+    let python = ariadne_core::probe::which(&path, "python3").unwrap();
+    let python = shared_script(&format!("#!/bin/sh\nexec '{}' \"$@\"\n", python.display()));
+    std::os::unix::fs::symlink(python, bin.join("python3")).unwrap();
+    let _daemon = Daemon::spawn(&home, &[("PATH", bin.to_str().unwrap())]);
+
+    let report = eventually_some(TIMEOUT, "the daemon to report", async || {
+        ariadne_client::Client::for_home(Some(home.clone()))
+            .daemon_report()
+            .await
+            .ok()
+    })
+    .await;
+    for name in ["node", "npx"] {
+        let tool = report.tools.iter().find(|tool| tool.name == name).unwrap();
+        assert_eq!(tool.path, None, "{tool:?}");
+    }
 }

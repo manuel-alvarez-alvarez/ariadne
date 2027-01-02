@@ -1,4 +1,4 @@
-//! `task ls` shows the host of each task of a goal (command-line-interface,
+//! `task ls` shows the host of each task (command-line-interface,
 //! "Host column of the task list" to "Projected task shown once").
 use ariadne_api::tasks::{TaskDto, TaskPageDto, TaskRowDto, TaskUsageDto};
 use ariadne_core::TaskStatus;
@@ -12,15 +12,22 @@ const NOW: &str = "2026-01-01T00:00:00Z";
 /// A task on `host` in progress, whose title is `title` with no space in it.
 fn task(id: &str, title: &str, host: &str, host_unreachable: bool) -> Value {
     serde_json::to_value(TaskDto {
+        issue_url: None,
         title_source: None,
         title_session_id: None,
         workflow: None,
         steps: Vec::new(),
         execution_context: None,
+        older_source_goal: None,
+        parent_title: None,
+        parent_id: None,
+        parent_step: None,
+        subtasks: Vec::new(),
+        members: Vec::new(),
+        tree_usage: Default::default(),
         step: None,
         operation: None,
         id: id.into(),
-        goal_id: Some("01GOAL".into()),
         repo_id: "01REPO".into(),
         title: title.into(),
         description: String::new(),
@@ -30,6 +37,8 @@ fn task(id: &str, title: &str, host: &str, host_unreachable: bool) -> Value {
         stacked_on: Vec::new(),
         branch: format!("branch-{id}"),
         base_branch: "main".into(),
+        landing: Default::default(),
+        wait: None,
         worktree_path: None,
         stalled: false,
         merge_commit: None,
@@ -239,10 +248,10 @@ async fn all_hosts_keep_the_daemon_host_first_and_name_each_task_host_second() {
 }
 
 #[tokio::test]
-async fn inspect_remote_task_without_a_worker_goal() {
+async fn inspect_remote_task_with_the_steps_of_its_source() {
     let mut remote = task("01REMOTE", "remote-task", "build", true);
     remote["execution_context"] = json!({
-        "source_goal": {"daemon_id":"source", "goal_id":"01GOAL", "title":"Source", "description":""},
+        "source_daemon_id": "source",
         "execution_owner":"worker", "workflow":{"name":"saved-flow", "steps":[{"id":"build", "title":"Saved build", "description":"", "skills":[], "ranks":[]}]},
         "revision":1, "authorized":true, "authorized_revision":1
     });
@@ -270,7 +279,7 @@ async fn inspect_remote_task_without_a_worker_goal() {
 #[tokio::test]
 async fn all_hosts_show_a_projected_task_once() {
     let mut remote = task("01REMOTE", "unique-remote", "local", false);
-    remote["execution_context"] = json!({"source_goal":{"daemon_id":"source", "goal_id":"01GOAL", "title":"Source", "description":""}, "execution_owner":"worker", "workflow":{"name":"saved", "steps":[]}, "revision":1, "authorized":true, "authorized_revision":1});
+    remote["execution_context"] = json!({"source_daemon_id":"source", "execution_owner":"worker", "workflow":{"name":"saved", "steps":[]}, "revision":1, "authorized":true, "authorized_revision":1});
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let worker_endpoint = format!("http://{}", listener.local_addr().unwrap());
     let worker_task = remote.clone();
@@ -312,23 +321,23 @@ async fn all_hosts_show_a_projected_task_once() {
 }
 
 #[tokio::test]
-async fn worker_task_list_resolves_a_saved_source_goal_prefix() {
+async fn worker_task_list_resolves_a_parent_of_the_source_by_prefix() {
     let mut remote = task("01REMOTE", "worker-task", "local", false);
-    remote["execution_context"] = json!({"source_goal":{"daemon_id":"source", "goal_id":"01GOAL", "title":"Source", "description":""}, "execution_owner":"worker", "workflow":{"name":"saved", "steps":[]}, "revision":1, "authorized":true, "authorized_revision":1});
+    remote["parent_id"] = "01PARENT".into();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let endpoint = format!("http://{}", listener.local_addr().unwrap());
-    let app = Router::new()
-        .route(
-            "/v1/tasks",
-            get(move || async move { Json(page(json!([remote]))) }),
-        )
-        .route("/v1/goals", get(|| async { Json(json!([])) }));
+    let app = Router::new().route(
+        "/v1/tasks",
+        get(move || async move { Json(page(json!([remote]))) }),
+    );
     let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-    let (code, stdout, stderr) =
-        ariadne(&endpoint, "local", &["task", "ls", "--goal", "01GO"]).await;
+    for flag in ["--tree", "--parent"] {
+        let (code, stdout, stderr) =
+            ariadne(&endpoint, "local", &["task", "ls", flag, "01PA"]).await;
+        assert_eq!(code, Some(0), "{flag}: {stderr}");
+        assert!(stdout.contains("worker-task"), "{flag}: {stdout}");
+    }
     server.abort();
-    assert_eq!(code, Some(0), "{stderr}");
-    assert!(stdout.contains("worker-task"));
 }
 
 /// The id of the task the move tests move: 26 characters, so the CLI names it
@@ -369,6 +378,7 @@ async fn move_to_a_host_posts_that_host_and_prints_the_task_and_its_host() {
     let (endpoint, sent, server) = move_daemon(
         StatusCode::OK,
         serde_json::to_value(TaskDto {
+            issue_url: None,
             host: "build".into(),
             host_daemon_id: String::new(),
             ..serde_json::from_value(task(MOVED, "moved-task", "build", false)).unwrap()
@@ -394,6 +404,7 @@ async fn move_without_to_posts_no_host_and_prints_the_host_the_daemon_chose() {
     let (endpoint, sent, server) = move_daemon(
         StatusCode::OK,
         serde_json::to_value(TaskDto {
+            issue_url: None,
             host: "build".into(),
             host_daemon_id: String::new(),
             ..serde_json::from_value(task(MOVED, "moved-task", "build", false)).unwrap()

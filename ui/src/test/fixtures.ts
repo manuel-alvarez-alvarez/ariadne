@@ -20,10 +20,8 @@ import type {
   DashboardDto,
   EffortDto,
   ForgeDto,
-  GoalDto,
   LearnedPermissionDto,
   ModelDto,
-  PlanDocumentDto,
   RepositoryDto,
   SessionDto,
   SessionEntryDto,
@@ -34,6 +32,7 @@ import type {
   TaskRowDto,
   TokenUsage,
   WorkflowDto,
+  WorkflowStepDto,
 } from "@/api"
 import { type SessionPages, sessionOrder } from "@/api/session-rows"
 import { type TaskPages, taskPage, taskRow } from "@/api/task-rows"
@@ -43,7 +42,6 @@ type SessionPageDto = components["schemas"]["SessionPageDto"]
 /** The instant everything the daemon holds was created and last touched. */
 const STAMP = "2026-01-01T00:00:00Z"
 
-export const GOAL_ID = "01JGOAL0000000000000000001"
 const TASK_ID = "01JTASK0000000000000000001"
 const SESSION_ID = "01JSESS0000000000000000001"
 const AUTHOR_ID = "01JAGENT0000000000000AUTH"
@@ -51,20 +49,61 @@ const REVIEWER_ID = "01JAGENT0000000000000REVW"
 const REPO_ID = "01JREPO0000000000000000001"
 const LEARNED_ID = "01JLEARNED000000000000001"
 
+/** One agent step, with no skill, no rank and no gate but for the overrides. */
+export function aStep(overrides: Partial<WorkflowStepDto> = {}): WorkflowStepDto {
+  return {
+    form: "agent",
+    id: "develop",
+    title: "Develop",
+    description: "",
+    skills: [],
+    ranks: [],
+    session: null,
+    gates: [],
+    subflow: null,
+    members: null,
+    ...overrides,
+  }
+}
+
+/** A step whose subtasks each run one step, Build. */
+export function aFanOutStep(overrides: Partial<WorkflowStepDto> = {}): WorkflowStepDto {
+  return aStep({
+    id: "deliver",
+    title: "Deliver",
+    subflow: [aStep({ id: "build", title: "Build" })],
+    ...overrides,
+  })
+}
+
+/** A parallel step whose members are `titles`, each with its title in kebab case as its id. */
+export function aParallelStep(
+  titles: readonly string[],
+  overrides: Partial<WorkflowStepDto> = {},
+): WorkflowStepDto {
+  const members = titles.map((title) => ({
+    id: title.toLowerCase().replaceAll(" ", "-"),
+    title,
+    description: "",
+    skills: ["code-review"],
+    ranks: [],
+  }))
+  return aStep({ form: "parallel", id: "checks", title: "Checks", members, ...overrides })
+}
+
 export function aWorkflow(overrides: Partial<WorkflowDto> = {}): WorkflowDto {
   return {
-    name: "develop-review-merge",
-    document: "workflow develop-review-merge\n  develop[Develop]\n    Build the task.",
+    name: "develop-review-land",
+    document:
+      "name: develop-review-land\nsteps:\n  - id: develop\n    title: Develop\n    description: Build the task.",
     builtin: true,
     steps: [
-      {
-        id: "develop",
-        title: "Develop",
+      aStep({
         description: "Build the task.",
         skills: ["coding"],
         ranks: ["balanced"],
-        gate: "committed",
-      },
+        gates: ["committed"],
+      }),
     ],
     created_at: STAMP,
     updated_at: STAMP,
@@ -88,54 +127,21 @@ export function aTokenUsage(overrides: Partial<TokenUsage> = {}): TokenUsage {
 /** A row nobody has reported tokens for, which is how every fixture starts. */
 const NO_TOKENS = aTokenUsage()
 
-export function aGoal(overrides: Partial<GoalDto> = {}): GoalDto {
-  return {
-    id: GOAL_ID,
-    title: "Ship the board",
-    description: "",
-    issue_url: null,
-    model: "claude-agent-acp:claude-sonnet-5",
-    orchestrated: true,
-    workflow: "build-test",
-    repository: aRepository(),
-    base_branch: "main",
-    steps: [],
-    status: "active",
-    usage: {
-      agents: [],
-      total: NO_TOKENS,
-      orchestrator: NO_TOKENS,
-    },
-    created_at: STAMP,
-    updated_at: STAMP,
-    ...overrides,
-  }
-}
-
-/** A saved revision of the plan document of {@link aGoal}. */
-export function aPlanDocument(overrides: Partial<PlanDocumentDto> = {}): PlanDocumentDto {
-  return {
-    goal_id: GOAL_ID,
-    revision: 1,
-    author: "orchestrator",
-    text: "# Plan: Ship it\n\n## Summary\nOne task.\n\n## Decisions\n",
-    problems: [],
-    approved_revision: null,
-    other_author_revision: null,
-    review: null,
-    ...overrides,
-  }
-}
-
 export function aTask(overrides: Partial<TaskDto> = {}): TaskDto {
   return {
     id: TASK_ID,
-    goal_id: GOAL_ID,
+    parent_id: null,
+    parent_step: null,
+    subtasks: [],
     title: "Wire the sessions screen",
     description: "",
     status: "in_progress",
     branch: "wire-the-sessions-screen-000001",
     base_branch: "main",
+    landing: "merge",
+    issue_url: null,
+    wait: null,
+    members: [],
     repo_id: REPO_ID,
     stalled: false,
     agents: [
@@ -154,6 +160,7 @@ export function aTask(overrides: Partial<TaskDto> = {}): TaskDto {
     ],
     depends_on: [],
     usage: { total: NO_TOKENS, agents: [] },
+    tree_usage: NO_TOKENS,
     created_at: STAMP,
     updated_at: STAMP,
     ...overrides,
@@ -179,7 +186,6 @@ export function aSession(overrides: Partial<SessionDto> = {}): SessionDto {
   const id = overrides.id ?? SESSION_ID
   return {
     id,
-    goal_id: GOAL_ID,
     task_id: TASK_ID,
     seat: "agent",
     task_agent_id: AUTHOR_ID,
@@ -270,6 +276,7 @@ export function aSkill(overrides: Partial<SkillDto> = {}): SkillDto {
   return {
     name: "coding",
     seat: "task",
+    scope: "produce",
     summary: "Implement a task from its specification.",
     document: "---\nname: coding\ndescription: Implement a task from its specification.\n---\n",
     document_is_default: true,
@@ -301,6 +308,8 @@ export function aRepository(overrides: Partial<RepositoryDto> = {}): RepositoryD
     description: "The orchestrator itself.",
     permission_mode: "auto",
     default_workflow: "build-test",
+    landing: "merge",
+    specification: "openspec",
     forge: null,
     created_at: STAMP,
     updated_at: STAMP,

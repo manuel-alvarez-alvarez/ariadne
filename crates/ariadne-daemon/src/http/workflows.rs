@@ -5,7 +5,6 @@
 //! only a workflow of the user's own takes — and add the one a skill has no
 //! use for: parsing a document without saving it anywhere.
 
-use ariadne_core::workflow;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 
@@ -16,7 +15,7 @@ use ariadne_api::workflows::{
 use ariadne_store::{NewWorkflow, StoreError};
 
 use super::AppState;
-use super::convert::{workflow_dto, workflow_step_dto};
+use super::convert::{parsed_workflow_dto, workflow_dto};
 use super::error::{ApiError, ApiResult, Json};
 
 /// Create a workflow of the user's own. It carries its own document: nothing
@@ -133,19 +132,21 @@ pub(super) async fn reset(
         (status = 400, description = "workflow_invalid, with details.line")
     ))]
 pub(super) async fn parse(
+    State(state): State<AppState>,
     Json(req): Json<ParseWorkflowRequest>,
 ) -> ApiResult<Json<ParsedWorkflowDto>> {
-    let parsed = workflow::parse(&req.document).map_err(|e| {
-        ApiError::bad_request_with_details(
-            "workflow_invalid",
-            e.message.clone(),
-            serde_json::json!({ "line": e.line }),
-        )
-    })?;
-    Ok(Json(ParsedWorkflowDto {
-        name: parsed.name,
-        steps: parsed.steps.into_iter().map(workflow_step_dto).collect(),
-    }))
+    let parsed = state
+        .store
+        .parse_workflow_draft(&req.document)
+        .await?
+        .map_err(|e| {
+            ApiError::bad_request_with_details(
+                "workflow_invalid",
+                e.message,
+                serde_json::json!({ "line": e.line }),
+            )
+        })?;
+    Ok(Json(parsed_workflow_dto(parsed)))
 }
 
 /// `workflow_not_found` where the generic 404 code would otherwise read

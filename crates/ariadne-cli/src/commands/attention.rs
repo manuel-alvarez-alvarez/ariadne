@@ -3,7 +3,9 @@
 
 use anyhow::Result;
 
-use ariadne_api::attention::{AttentionCause, AttentionListDto, AttentionSubjectKind};
+use ariadne_api::attention::{
+    AttentionCause, AttentionListDto, AttentionProducer, AttentionSubjectKind, AttentionTarget,
+};
 use ariadne_client::{Client, SseEvent};
 use ariadne_core::AttentionReason;
 
@@ -40,11 +42,24 @@ fn recovery_blocks(recovery: &AttentionListDto, now: chrono::DateTime<chrono::Ut
         .items
         .iter()
         .map(|item| {
-            let mut lines = vec![
-                Line::text("action", item.required_action.clone()),
-                Line::command("dismiss", format!("ariadne attention dismiss {}", item.id)),
-            ];
-            if let ariadne_api::attention::AttentionTarget::Console { session_id } = &item.target {
+            let mut lines = vec![Line::text("action", item.required_action.clone())];
+            if let (AttentionProducer::Approval, AttentionTarget::Task { task_id }) =
+                (&item.producer, &item.target)
+            {
+                lines.push(Line::command(
+                    "approve",
+                    format!("ariadne task approve {task_id}"),
+                ));
+                lines.push(Line::command(
+                    "send back",
+                    format!("ariadne task send-back {task_id} --note TEXT"),
+                ));
+            }
+            lines.push(Line::command(
+                "dismiss",
+                format!("ariadne attention dismiss {}", item.id),
+            ));
+            if let AttentionTarget::Console { session_id } = &item.target {
                 lines.push(Line::command(
                     "attach",
                     format!("ariadne attach {session_id}"),
@@ -109,23 +124,19 @@ fn cause_label(cause: AttentionCause) -> &'static str {
 }
 
 /// The events that can put a row on this list or take one off it: a task's
-/// status or stall flag, a session's attention flag, and a goal appearing or
-/// going. Nothing else redraws it — an agent event moves the daemon, and it is
+/// status or stall flag and a session's attention flag. Nothing else redraws it — an agent event moves the daemon, and it is
 /// the daemon's own write that arrives here as a session update.
 fn relevant(frame: &SseEvent) -> bool {
     matches!(
         frame.event.as_str(),
-        "goal_created"
-            | "goal_updated"
-            | "goal_deleted"
-            | "task_created"
+        "task_created"
             | "task_updated"
             | "task_deleted"
             | "session_created"
             | "session_updated"
             // A repository's forge fetch error is a configuration recovery
-            // item's own evidence, and its removal or a goal's is what
-            // takes a stale one down (`GET /v1/attention`).
+            // item's own evidence, and its removal is what takes a stale one
+            // down (`GET /v1/attention`).
             | "repository_updated"
             | "repository_deleted"
             // A reviewer session's own give-up, set or cleared, is a
@@ -150,8 +161,8 @@ fn prints_a_table(format: Format, view: &View) -> bool {
 
 pub(crate) async fn run(client: &Client, watch: bool, format: Format) -> Result<()> {
     // Before the first request, let alone the first table: a `--columns` this
-    // board does not have is one error, not one per goal — and on a `--watch`
-    // it is an error rather than a cleared screen saying it forever.
+    // board does not have is one error — and on a `--watch` it is an error
+    // rather than a cleared screen saying it forever.
     if prints_a_table(format, view()) {
         check_columns(ROWS, view())?;
     }
@@ -176,8 +187,6 @@ pub(crate) async fn list(client: &Client) -> Result<Listing> {
     let now = chrono::Utc::now();
     let listing = Listing::new(
         &serde_json::json!({
-            // Keep the JSON envelope for existing scripts. Local goal rows are retired.
-            "goals": [],
             "count": attention.items.len(),
             "recovery": &attention.items,
             "complete": attention.complete,
@@ -217,7 +226,7 @@ mod tests {
         reason: AttentionCause,
         affected: Vec<(AttentionSubjectKind, &str)>,
     ) -> ariadne_api::attention::AttentionItemDto {
-        use ariadne_api::attention::{AttentionProducer, AttentionSubjectDto, AttentionTarget};
+        use ariadne_api::attention::AttentionSubjectDto;
         ariadne_api::attention::AttentionItemDto {
             occurrence: String::new(),
             id: "01I".into(),
@@ -233,7 +242,6 @@ mod tests {
                     id: id.into(),
                     label: id.into(),
                     task_id: None,
-                    goal_id: None,
                 })
                 .collect(),
             target: AttentionTarget::Settings {
@@ -243,8 +251,8 @@ mod tests {
     }
 
     #[test]
-    fn watch_redraws_on_a_goals_or_a_pull_requests_own_recovery_evidence() {
-        assert!(relevant(&frame("goal_updated")));
+    fn watch_redraws_on_a_tasks_or_a_pull_requests_own_recovery_evidence() {
+        assert!(relevant(&frame("task_updated")));
         assert!(relevant(&frame("pull_requests_changed")));
         assert!(relevant(&frame("attention_changed")));
         assert!(!relevant(&frame("ai_permissions_updated")));

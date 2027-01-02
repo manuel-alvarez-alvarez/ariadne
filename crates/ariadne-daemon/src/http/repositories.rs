@@ -1,6 +1,7 @@
 //! Repository endpoints.
 
 use std::path::{Path as FsPath, PathBuf};
+use std::str::FromStr;
 
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
@@ -9,7 +10,7 @@ use ariadne_api::repositories::{
     CloneRepositoryRequest, CreateRepositoryRequest, ForgeUpdate, RepositoryDto,
     UpdateRepositoryRequest,
 };
-use ariadne_core::PermissionMode;
+use ariadne_core::{Landing, PermissionMode, SpecificationTool};
 use ariadne_store::{NewRepository, RepositoryUpdate, SetForgeIntegration};
 
 use super::AppState;
@@ -25,7 +26,8 @@ use crate::gitwt::{GitManager, NamedBase};
     responses(
         (status = 201, body = RepositoryDto),
         (status = 400, description = "not an absolute path, not a git work tree, \
-                                      an unknown branch, or a forge pin that is no catalog model"),
+                                      an unknown branch, a forge pin that is no catalog model, \
+                                      or an option value that is not permitted"),
         (status = 409, description = "this path and base branch are already registered, \
                                       `ai` was asked for while the AI permission model is off, \
                                       or the forge integration cannot be enabled")
@@ -44,6 +46,7 @@ async fn register(
     req: CreateRepositoryRequest,
     known: Option<forge::Detected>,
 ) -> ApiResult<(StatusCode, Json<RepositoryDto>)> {
+    let (landing, specification) = options(req.landing.as_deref(), req.specification.as_deref())?;
     if req.permission_mode == Some(PermissionMode::Ai) {
         ai_needs_the_model(&state).await?;
     }
@@ -66,6 +69,8 @@ async fn register(
                 base_branch,
                 description: req.description,
                 permission_mode: req.permission_mode,
+                landing,
+                specification,
             },
             row,
         )
@@ -86,7 +91,8 @@ async fn register(
         (status = 200, body = RepositoryDto, description = "the checkout was already registered on the branch"),
         (status = 201, body = RepositoryDto),
         (status = 400, description = "a name or URL that cannot be used, \
-                                      or a branch the checkout does not have"),
+                                      a branch the checkout does not have, \
+                                      or an option value that is not permitted"),
         (status = 409, description = "the destination holds other content, \
                                       a path on the way is no real directory, \
                                       or `gh` is not signed in to the forge host"),
@@ -97,6 +103,8 @@ pub(super) async fn clone(
     Json(req): Json<CloneRepositoryRequest>,
 ) -> ApiResult<(StatusCode, Json<RepositoryDto>)> {
     use crate::hosts::CloneRefusal;
+    // Refused before the clone, which would stay behind a refused registration.
+    options(req.landing.as_deref(), req.specification.as_deref())?;
     let repo = forge::Remote {
         host: req.forge_host.to_lowercase(),
         owner: req.owner.to_lowercase(),
@@ -158,6 +166,8 @@ pub(super) async fn clone(
         state,
         CreateRepositoryRequest {
             auto_merge: None,
+            landing: req.landing,
+            specification: req.specification,
             default_workflow: None,
             path,
             base_branch: Some(req.base_branch),
@@ -196,7 +206,8 @@ pub(super) async fn get(
     responses(
         (status = 200, body = RepositoryDto),
         (status = 400, description = "not an absolute path, not a git work tree, \
-                                      an unknown branch, or a forge pin that is no catalog model"),
+                                      an unknown branch, a forge pin that is no catalog model, \
+                                      or an option value that is not permitted"),
         (status = 404),
         (status = 409, description = "this path and base branch are already registered, \
                                       `ai` was asked for while the AI permission model is off, \
@@ -207,6 +218,7 @@ pub(super) async fn update(
     Path(id): Path<String>,
     Json(req): Json<UpdateRepositoryRequest>,
 ) -> ApiResult<Json<RepositoryDto>> {
+    let (landing, specification) = options(req.landing.as_deref(), req.specification.as_deref())?;
     let current = state.store.get_repository(&id).await?;
     if req.permission_mode == Some(PermissionMode::Ai) {
         ai_needs_the_model(&state).await?;
@@ -246,6 +258,8 @@ pub(super) async fn update(
                     false => Some(d),
                 }),
                 permission_mode: req.permission_mode,
+                landing,
+                specification,
             },
             write,
         )
@@ -276,13 +290,42 @@ pub(super) async fn delete(
     Ok(StatusCode::NO_CONTENT)
 }
 
+/// The two options of a repository that a request names, or the refusal of a
+/// value that is not permitted, which names each permitted one.
+fn options(
+    landing: Option<&str>,
+    specification: Option<&str>,
+) -> ApiResult<(Option<Landing>, Option<SpecificationTool>)> {
+    Ok((
+        option("landing", landing, &Landing::ALL.map(|v| v.as_str()))?,
+        option(
+            "specification",
+            specification,
+            &SpecificationTool::ALL.map(|v| v.as_str()),
+        )?,
+    ))
+}
+
+fn option<T: FromStr>(name: &str, value: Option<&str>, permitted: &[&str]) -> ApiResult<Option<T>> {
+    value
+        .map(|value| {
+            value.parse().map_err(|_| {
+                ApiError::bad_request(format!(
+                    "unknown {name} `{value}`: use `{}`",
+                    permitted.join("` or `")
+                ))
+            })
+        })
+        .transpose()
+}
+
 /// Whatever git says about a checkout the caller named is a bad request:
 /// they gave the path, and the answer is about the path.
 pub(super) fn bad(e: impl std::fmt::Display) -> ApiError {
     ApiError::bad_request(e.to_string())
 }
 
-/// An absolute path, the first of the checks goal creation makes before it
+/// An absolute path, the first of the checks task creation makes before it
 /// writes a repo down.
 pub(super) fn repo_path(raw: &str) -> Result<PathBuf, ApiError> {
     let path = PathBuf::from(raw);

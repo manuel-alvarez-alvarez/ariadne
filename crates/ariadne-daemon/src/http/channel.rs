@@ -1,4 +1,4 @@
-//! The request the `pr` column opens, and the base a task's work is read
+//! The request a landing step opens, and the base a task's work is read
 //! against.
 
 use axum::extract::{Path, State};
@@ -116,7 +116,7 @@ pub(super) async fn open_pull_request(
             "no forge was detected for this repository",
         ));
     };
-    // The `pr` column keeps the request it opens, and the integration is
+    // A landing step keeps the request it opens, and the integration is
     // what reads the forge and tells it the request's news (pull-requests,
     // workflows): with it off, nobody would.
     if !state
@@ -148,6 +148,26 @@ pub(super) async fn open_pull_request(
             "push {} to {} first",
             task.branch, forge.remote
         )));
+    }
+
+    // The base of a subtask is the branch of its parent, which the remote
+    // can lack. The daemon pushes it first, and only where the remote has no
+    // such branch (pull-requests, "Request of a subtask").
+    if task.is_subtask()
+        && state
+            .launcher
+            .git
+            .remote_branch_tip(&repo_path, &forge.remote, &base)
+            .await
+            .map_err(unresolved)?
+            .is_none()
+    {
+        state
+            .launcher
+            .git
+            .push_branch(&repo_path, &forge.remote, &base)
+            .await
+            .map_err(unresolved)?;
     }
 
     // The host rides along: a repository on an enterprise host is opened
@@ -234,7 +254,6 @@ pub(super) async fn task_base(
     repo: &ariadne_store::Repository,
     task: &Task,
 ) -> ApiResult<String> {
-    let goal = state.store.task_goal(task).await?;
     let base = state.store.task_base_branch(task).await?;
     let git = &state.launcher.git;
     let dir = std::path::Path::new(&repo.path);
@@ -243,7 +262,7 @@ pub(super) async fn task_base(
     if !git.has_commit(dir, &tracking).await.unwrap_or(false) {
         return Ok(base);
     }
-    let ahead = state.launcher.uses_worker_base(task, &goal).await?
+    let ahead = state.launcher.uses_worker_base(task).await?
         || git
             .is_ancestor(dir, &base, &tracking)
             .await

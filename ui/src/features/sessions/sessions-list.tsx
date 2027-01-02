@@ -2,7 +2,7 @@
  * The sessions table on its own, told what to show and what is selected.
  *
  * Rows select instead of linking anywhere, so the same table serves the
- * session tabs of both the goal panel and the task panel — a panel picks a
+ * session tabs of the task panel and the pull request panel — a panel picks a
  * session without leaving the panel it is floating over.
  *
  * The session *is* one cell — the seat it ran as, with its id after it on the
@@ -12,8 +12,8 @@
  * over every session, of both kinds, is `sessions-page.tsx`'s own table, built
  * for the paging and the columns that screen alone needs.
  *
- * The filters come from the caller (`{goal, seat: "orchestrator"}`, `{task}`)
- * and always scope the list to one goal or one task, which is what decides
+ * The filters come from the caller (`{task}`, `{pull_request}`)
+ * and always scope the list to one task or one request, which is what decides
  * what an empty list is called: the subject is the panel's own heading, and
  * repeating it on every row says nothing.
  *
@@ -60,7 +60,7 @@ const COLUMNS = [
  *
  * The daemon lists sessions oldest-first, which puts the agent that is working
  * right now at the bottom of a long screen — and this table is read for what is
- * happening, not for what a goal's history was. `created_at` stands in for a
+ * happening, not for what a task's history was. `created_at` stands in for a
  * session that has never reported activity, so the order is total and a session
  * with nothing to say still sits where it belongs.
  */
@@ -73,16 +73,14 @@ function byLastActivity(sessions: SessionDto[]): SessionDto[] {
  * What an empty list is called where it is empty; never claims more than the
  * list is actually showing.
  *
- * A list narrowed to one seat is that seat's list — the goal panel's tab is
- * the orchestrator's sessions alone — so an empty one says the seat is
- * missing rather than that the goal has no sessions, which is a thing it can
+ * A list narrowed to one seat is that seat's list, so an empty one says the seat is
+ * missing rather than that the task has no sessions, which is a thing it can
  * say while four of them are running.
  */
 function emptyTitle(filters: SessionListFilters): string {
   if (filters.seat) return `No ${seatLabel(filters.seat).toLowerCase()} session yet`
   if (filters.pull_request) return "No Ariadne session on this request yet"
   if (filters.task) return "No sessions yet for this task"
-  if (filters.goal) return "No sessions yet for this goal"
   return "No sessions yet"
 }
 
@@ -106,7 +104,7 @@ export function SessionsList({
   /**
    * The workflow step a row's agent works, read by title under its seat.
    * The task panel's table and the pull request panel's table of its task
-   * pass this. The goal panel's leaves it out, and its rows show no step.
+   * pass this. A caller that leaves it out shows no step.
    */
   sessionStep?: (session: SessionDto) => string | undefined
   /** Called with the whole session, so callers do not have to look it up again. */
@@ -235,8 +233,7 @@ function SessionRow({
     >
       {/* The seat and the id on the same line, small and quiet enough that
           the seat is still what the cell reads as. The step, where the
-          caller names one, rides underneath — an agent of a task, not the
-          goal panel's orchestrator. */}
+          caller names one, rides underneath — an agent of a task. */}
       <TableCell>
         <span className="flex items-center gap-2">
           <span>{seat}</span>

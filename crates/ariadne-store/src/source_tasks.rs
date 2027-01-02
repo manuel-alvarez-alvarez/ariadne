@@ -1,15 +1,16 @@
 //! Source references and disposable worker progress. No execution rows live here.
-use ariadne_core::{GoalStatus, id::new_id};
+use ariadne_core::id::new_id;
 use serde_json::Value;
 
 use crate::{Change, Result, Store, StoreError, Task, now};
 
-#[derive(Debug, Clone, sqlx::FromRow)]
+#[derive(Debug, Clone, Default, sqlx::FromRow)]
 pub struct SourceTaskReference {
     pub id: String,
-    pub goal_id: String,
     pub repo_id: String,
     pub base_branch: Option<String>,
+    /// How the task lands, as [`ariadne_core::Landing`] spells it.
+    pub landing: String,
     pub host: String,
     pub worker_id: String,
     pub request: Option<String>,
@@ -42,6 +43,27 @@ pub struct SourceTaskReference {
     /// 1 once the move under way waits for the old host's follower.
     #[sqlx(default)]
     pub move_waits: i64,
+    /// The task that this far subtask belongs to: a task of this daemon, or a
+    /// far task whose worker made the subtask.
+    #[sqlx(default)]
+    pub parent_id: Option<String>,
+    /// The fan-out step of the parent that it belongs to.
+    #[sqlx(default)]
+    pub parent_step: Option<String>,
+    /// Its place among the subtasks of the parent. The write that records the
+    /// reference gives it.
+    #[sqlx(default)]
+    pub subtask_ordinal: Option<i64>,
+    /// Set while the worktree of the parent has still to take the squash of
+    /// this finished subtask: the reason of the last merge that did not go
+    /// through, empty before the first one (hosts, "Finish of a far
+    /// subtask").
+    #[sqlx(default)]
+    pub landing_hold: Option<String>,
+    /// The failure or the blocked merge that the agent of the fan-out step
+    /// was told last.
+    #[sqlx(default)]
+    pub told: Option<String>,
 }
 
 impl Store {
@@ -63,19 +85,6 @@ impl Store {
         )
     }
 
-    /// The references of one goal's far tasks, whatever their host.
-    pub async fn goal_source_task_references(
-        &self,
-        goal_id: &str,
-    ) -> Result<Vec<SourceTaskReference>> {
-        Ok(
-            sqlx::query_as("SELECT * FROM source_task_references WHERE goal_id = ? ORDER BY id")
-                .bind(goal_id)
-                .fetch_all(self.r())
-                .await?,
-        )
-    }
-
     /// Persist the stable identity before the first network write.
     pub async fn reserve_source_task(
         &self,
@@ -83,34 +92,25 @@ impl Store {
         dependencies: &[String],
     ) -> Result<()> {
         let mut tx = self.w().begin().await?;
-        if !reference.goal_id.is_empty() {
-            let status: String = sqlx::query_scalar("SELECT status FROM goals WHERE id = ?")
-                .bind(&reference.goal_id)
-                .fetch_one(&mut *tx)
-                .await?;
-            if ![GoalStatus::Planning.as_str(), GoalStatus::Active.as_str()]
-                .contains(&status.as_str())
-            {
-                return Err(StoreError::Conflict("the goal takes no new tasks".into()));
-            }
+        if let Some(parent) = &reference.parent_id {
+            // Read in the write transaction, as the create of a subtask of
+            // this daemon does.
+            let parent: Task = Self::fetch_by_in_tx(&mut tx, "task", "tasks", parent).await?;
+            let steps = Self::task_steps_in_tx(&mut tx, &parent).await?;
+            crate::subtasks::fan_out_step(&parent, &steps, reference.parent_step.as_deref())?;
         }
         Self::insert_source_reference_in_tx(&mut tx, &reference).await?;
-        if !reference.goal_id.is_empty() {
-            Self::insert_dependencies(&mut tx, &reference.goal_id, &reference.id, dependencies)
-                .await?;
+        if let Some(parent) = &reference.parent_id {
+            Self::insert_dependencies(&mut tx, parent, &reference.id, dependencies).await?;
         } else if !dependencies.is_empty() {
             return Err(StoreError::Invalid(
-                "a goal-less task takes no dependencies".into(),
+                "a task with no parent takes no dependencies".into(),
             ));
         }
         tx.commit().await?;
-        // A task of no goal has no goal to read again: the attention list is
-        // what its change publishes.
-        if reference.goal_id.is_empty() {
-            self.publish(Change::AttentionChanged);
-        } else {
-            self.publish_goal_update(&reference.goal_id).await?;
-        }
+        // The worker has still to answer, so no change of the task goes out:
+        // the attention list is what its change publishes.
+        self.publish(Change::AttentionChanged);
         Ok(())
     }
 
@@ -118,10 +118,11 @@ impl Store {
         tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
         reference: &SourceTaskReference,
     ) -> Result<()> {
-        sqlx::query("INSERT INTO source_task_references (id, goal_id, repo_id, host, worker_id, request, cache, created_at, updated_at, base_branch) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
-            .bind(&reference.id).bind(&reference.goal_id).bind(&reference.repo_id).bind(&reference.host)
+        sqlx::query("INSERT INTO source_task_references (id, repo_id, host, worker_id, request, cache, created_at, updated_at, base_branch, landing, parent_id, parent_step, subtask_ordinal) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, CASE WHEN ?11 IS NOT NULL THEN (SELECT COALESCE(MAX(subtask_ordinal), -1) + 1 FROM task_index WHERE parent_id = ?11) END)")
+            .bind(&reference.id).bind(&reference.repo_id).bind(&reference.host)
             .bind(&reference.worker_id).bind(&reference.request).bind(&reference.cache)
-            .bind(&reference.created_at).bind(&reference.updated_at).bind(&reference.base_branch).execute(&mut **tx).await?;
+            .bind(&reference.created_at).bind(&reference.updated_at).bind(&reference.base_branch).bind(&reference.landing)
+            .bind(&reference.parent_id).bind(&reference.parent_step).execute(&mut **tx).await?;
         Ok(())
     }
 
@@ -144,6 +145,15 @@ impl Store {
                 .fetch_optional(&mut *tx)
                 .await?
                 .ok_or_else(|| crate::not_found("source task reference", id))?;
+        // The worker made a subtask of a far task with no draft, so its
+        // answer names no source (hosts, "Subtasks of a far task").
+        let worker_made: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM source_task_references WHERE id = ? AND host = ?)",
+        )
+        .bind(&reference.parent_id)
+        .bind(&reference.host)
+        .fetch_one(&mut *tx)
+        .await?;
         // A move under way decides the owner; the old worker's answer waits
         // for it (hosts).
         // An answer about another copy of the task is not this one's.
@@ -157,18 +167,20 @@ impl Store {
         }
         if reference.worker_id != worker_id
             || cache["id"].as_str() != Some(id)
-            || cache["goal_id"].as_str()
-                != (!reference.goal_id.is_empty()).then_some(reference.goal_id.as_str())
-            || cache["execution_context"]["execution_owner"].as_str() != Some(worker_id)
+            || !reference.takes_goal(cache["goal_id"].as_str())
+            || !worker_made
+                && cache["execution_context"]["execution_owner"].as_str() != Some(worker_id)
         {
             return Err(StoreError::Conflict(
                 "worker identity or task identity changed; restore the original worker".into(),
             ));
         }
-        if cache["execution_context"]["source_goal"]["daemon_id"]
-            .as_str()
-            .or_else(|| cache["execution_context"]["source_daemon_id"].as_str())
-            != Some(source_id.as_str())
+        // A worker of the release before names its source in `source_goal`.
+        if !worker_made
+            && cache["execution_context"]["source_goal"]["daemon_id"]
+                .as_str()
+                .or_else(|| cache["execution_context"]["source_daemon_id"].as_str())
+                != Some(source_id.as_str())
         {
             return Err(StoreError::Conflict(
                 "worker response belongs to another source daemon".into(),
@@ -225,10 +237,21 @@ impl Store {
         };
         // A moved copy that started has left its start column behind.
         let started = status == Some("in_progress");
-        sqlx::query("UPDATE source_task_references SET cache=?,request=NULL,stale=CASE WHEN ? THEN 0 ELSE stale END,updated_at=?,progress_id=?,progress_at=?,retry_requested=?,dependency_failure=?,failure_operation_id=?,failure_revision=?,start_step=CASE WHEN ? THEN NULL ELSE start_step END WHERE id=?")
+        // A subtask of a task of this daemon is finished here only once the
+        // branch of that task has its squash (hosts, "Finish of a far
+        // subtask"). A parent with no branch has nothing to take.
+        let holds = changed
+            && status == Some("finished")
+            && sqlx::query_scalar::<_, bool>(
+                "SELECT EXISTS(SELECT 1 FROM tasks WHERE id = ? AND branch <> '')",
+            )
+            .bind(&reference.parent_id)
+            .fetch_one(&mut *tx)
+            .await?;
+        sqlx::query("UPDATE source_task_references SET cache=?,request=NULL,stale=CASE WHEN ? THEN 0 ELSE stale END,updated_at=?,progress_id=?,progress_at=?,retry_requested=?,dependency_failure=?,failure_operation_id=?,failure_revision=?,start_step=CASE WHEN ? THEN NULL ELSE start_step END,landing_hold=CASE WHEN ? THEN '' ELSE landing_hold END WHERE id=?")
             .bind(cache.to_string()).bind(fresh).bind(now()).bind(progress_id).bind(progress_at)
             .bind(if status == Some("failed") { reference.retry_requested } else { 0 })
-            .bind(failure).bind(operation).bind(failure_revision).bind(started).bind(id).execute(&mut *tx).await?;
+            .bind(failure).bind(operation).bind(failure_revision).bind(started).bind(holds).bind(id).execute(&mut *tx).await?;
         tx.commit().await?;
         let task = self.get_task(id).await?;
         if reference.request.is_some() {
@@ -238,9 +261,6 @@ impl Store {
                 task,
                 transition: None,
             });
-        }
-        if self.get_goal(&reference.goal_id).await.is_ok() {
-            self.publish_goal_update(&reference.goal_id).await?;
         }
         Ok(())
     }
@@ -264,11 +284,11 @@ impl Store {
 
     pub async fn request_source_retry(&self, id: &str) -> Result<Task> {
         let mut tx = self.w().begin().await?;
-        let eligible: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM source_task_references r LEFT JOIN goals g ON g.id=r.goal_id WHERE r.id=? AND r.cancel_requested=0 AND (r.goal_id='' OR g.status='active') AND json_extract(r.cache,'$.status')='failed')")
+        let eligible: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM source_task_references r WHERE r.id=? AND r.cancel_requested=0 AND json_extract(r.cache,'$.status')='failed')")
             .bind(id).fetch_one(&mut *tx).await?;
         if !eligible {
             return Err(StoreError::Conflict(
-                "only a failed task in an active source goal can retry".into(),
+                "only a failed task that was not cancelled can retry".into(),
             ));
         }
         sqlx::query("UPDATE source_task_references SET retry_requested=1 WHERE id=?")
@@ -307,7 +327,7 @@ impl Store {
         revision: i64,
     ) -> Result<bool> {
         let mut tx = self.w().begin().await?;
-        let eligible: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM source_task_references r LEFT JOIN goals g ON g.id=r.goal_id WHERE r.id=? AND r.cancel_requested=0 AND r.dependency_failure IS NULL AND r.request IS NULL AND r.moving IS NULL AND r.host=? AND r.worker_id=? AND (r.goal_id='' OR g.status='active') AND NOT EXISTS(SELECT 1 FROM task_dependencies d JOIN task_index t ON t.id=d.depends_on_task_id WHERE d.task_id=r.id AND t.status<>'finished'))")
+        let eligible: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM source_task_references r WHERE r.id=? AND r.cancel_requested=0 AND r.dependency_failure IS NULL AND r.request IS NULL AND r.moving IS NULL AND r.host=? AND r.worker_id=? AND NOT EXISTS(SELECT 1 FROM task_dependencies d JOIN task_index t ON t.id=d.depends_on_task_id WHERE d.task_id=r.id AND t.status<>'finished') AND (r.parent_id IS NULL OR EXISTS(SELECT 1 FROM tasks p WHERE p.id=r.parent_id AND p.status='in_progress' AND p.step=r.parent_step AND p.wait='subtasks')))")
             .bind(id).bind(host).bind(worker_id).fetch_one(&mut *tx).await?;
         if eligible {
             sqlx::query("UPDATE source_task_references SET authorization_revision=? WHERE id=?")
@@ -352,67 +372,164 @@ impl Store {
         host: &str,
         worker_id: &str,
     ) -> Result<bool> {
-        let goal_id: Option<String> = sqlx::query_scalar(
-            "DELETE FROM source_task_references WHERE id = ? AND host = ? AND worker_id = ? AND move_id = '' AND request IS NOT NULL AND moving IS NULL RETURNING goal_id",
+        let removed = sqlx::query(
+            "DELETE FROM source_task_references WHERE id = ? AND host = ? AND worker_id = ? AND move_id = '' AND request IS NOT NULL AND moving IS NULL",
         )
         .bind(id)
         .bind(host)
         .bind(worker_id)
-        .fetch_optional(self.w())
-        .await?;
-        let removed = goal_id.is_some();
-        self.publish_removed_reference(goal_id).await?;
+        .execute(self.w())
+        .await?
+        .rows_affected()
+            != 0;
+        self.publish_removed_reference(removed);
         Ok(removed)
     }
 
+    /// Remove far task `id`, with each subtask that its worker made.
     pub async fn remove_source_task_reference(&self, id: &str) -> Result<()> {
-        let goal_id: Option<String> =
-            sqlx::query_scalar("SELECT goal_id FROM source_task_references WHERE id = ?")
-                .bind(id)
-                .fetch_optional(self.w())
-                .await?;
-        sqlx::query("DELETE FROM source_task_references WHERE id = ?")
-            .bind(id)
-            .execute(self.w())
-            .await?;
-        self.publish_removed_reference(goal_id).await
+        let removed = sqlx::query(sqlx::AssertSqlSafe(format!(
+            "DELETE FROM source_task_references WHERE id IN ({})",
+            crate::subtasks::TREE_IDS
+        )))
+        .bind(id)
+        .execute(self.w())
+        .await?
+        .rows_affected()
+            != 0;
+        self.publish_removed_reference(removed);
+        Ok(())
     }
 
-    /// The task of a removed reference is gone, so nothing refetches it: a
-    /// client that holds it reads its goal again, or the attention list for a
-    /// task of no goal.
-    async fn publish_removed_reference(&self, goal_id: Option<String>) -> Result<()> {
-        match goal_id {
-            Some(goal) if !goal.is_empty() => {
-                if self.get_goal(&goal).await.is_ok() {
-                    self.publish_goal_update(&goal).await?;
-                }
-            }
-            Some(_) => self.publish(Change::AttentionChanged),
-            None => {}
+    /// The far subtasks of task `parent_id`, in the order of their creation.
+    pub async fn far_subtasks(&self, parent_id: &str) -> Result<Vec<SourceTaskReference>> {
+        Ok(sqlx::query_as(
+            "SELECT * FROM source_task_references WHERE parent_id = ? ORDER BY subtask_ordinal, id",
+        )
+        .bind(parent_id)
+        .fetch_all(self.r())
+        .await?)
+    }
+
+    /// Record the subtask that the worker of far task `parent` made, from its
+    /// first report (hosts, "Record of a subtask of a far task"). It is not
+    /// written where the source has the task already, or where `parent` is no
+    /// far task of that worker any more. Answers whether it wrote it.
+    pub async fn record_far_subtask(
+        &self,
+        parent: &SourceTaskReference,
+        worker_id: &str,
+        cache: &Value,
+    ) -> Result<bool> {
+        let id = cache["id"]
+            .as_str()
+            .filter(|id| !id.is_empty())
+            .ok_or_else(|| StoreError::Invalid("a reported subtask has no id".into()))?;
+        let mut tx = self.w().begin().await?;
+        let wanted: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM source_task_references
+                            WHERE id = ?1 AND host = ?2 AND worker_id = ?3 AND moving IS NULL)
+                AND NOT EXISTS(SELECT 1 FROM task_index WHERE id = ?4)",
+        )
+        .bind(&parent.id)
+        .bind(&parent.host)
+        .bind(worker_id)
+        .bind(id)
+        .fetch_one(&mut *tx)
+        .await?;
+        if !wanted {
+            return Ok(false);
+        }
+        let ts = now();
+        let text = |key: &str| cache[key].as_str().map(str::to_owned);
+        let reference = SourceTaskReference {
+            id: id.into(),
+            repo_id: parent.repo_id.clone(),
+            landing: text("landing")
+                .unwrap_or_else(|| ariadne_core::Landing::Merge.as_str().to_string()),
+            host: parent.host.clone(),
+            worker_id: worker_id.into(),
+            cache: cache.to_string(),
+            created_at: text("created_at").unwrap_or_else(|| ts.clone()),
+            updated_at: ts,
+            parent_id: Some(parent.id.clone()),
+            parent_step: text("parent_step"),
+            ..SourceTaskReference::default()
+        };
+        Self::insert_source_reference_in_tx(&mut tx, &reference).await?;
+        sqlx::query(
+            "UPDATE source_task_references
+                SET stale = 0, authorization_revision = 1, progress_id = ?, progress_at = ?
+              WHERE id = ?",
+        )
+        .bind(new_id())
+        .bind(text("updated_at"))
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        self.publish(Change::TaskCreated(self.get_task(id).await?));
+        Ok(true)
+    }
+
+    /// The ids of the far subtasks whose squash the worktree of their parent
+    /// has still to take.
+    pub async fn held_far_landings(&self) -> Result<Vec<String>> {
+        Ok(sqlx::query_scalar(
+            "SELECT id FROM source_task_references
+              WHERE landing_hold IS NOT NULL AND cancel_requested = 0 ORDER BY id",
+        )
+        .fetch_all(self.r())
+        .await?)
+    }
+
+    /// The far subtask `id` has its squash on the branch of its parent: it is
+    /// finished here too. Nothing changes where it was not waiting for that.
+    pub async fn take_far_landing(&self, id: &str) -> Result<()> {
+        self.set_landing_hold(id, None).await
+    }
+
+    /// Keep `reason` as why the squash of far subtask `id` is not in the
+    /// worktree of its parent yet.
+    pub async fn block_far_landing(&self, id: &str, reason: &str) -> Result<()> {
+        self.set_landing_hold(id, Some(reason)).await
+    }
+
+    async fn set_landing_hold(&self, id: &str, reason: Option<&str>) -> Result<()> {
+        let changed = sqlx::query(
+            "UPDATE source_task_references SET landing_hold = ?1, updated_at = ?2
+              WHERE id = ?3 AND landing_hold IS NOT NULL AND landing_hold IS NOT ?1",
+        )
+        .bind(reason)
+        .bind(now())
+        .bind(id)
+        .execute(self.w())
+        .await?
+        .rows_affected();
+        if changed > 0 {
+            self.publish(Change::TaskUpdated {
+                task: self.get_task(id).await?,
+                transition: None,
+            });
         }
         Ok(())
+    }
+
+    /// The task of a removed reference is gone, so nothing reads it again: a
+    /// client that holds it reads the attention list again.
+    fn publish_removed_reference(&self, removed: bool) {
+        if removed {
+            self.publish(Change::AttentionChanged);
+        }
     }
 }
 
 impl SourceTaskReference {
-    pub(crate) fn cached_agents(&self) -> Result<Vec<crate::TaskAgent>> {
-        let cache: Value =
-            serde_json::from_str(&self.cache).map_err(|e| StoreError::Invalid(e.to_string()))?;
-        Ok(cache["agents"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .enumerate()
-            .map(|(ordinal, a)| crate::TaskAgent {
-                id: a["id"].as_str().unwrap_or_default().into(),
-                task_id: self.id.clone(),
-                ordinal: ordinal as i64,
-                step: a["step"].as_str().unwrap_or_default().into(),
-                model: a["model"].as_str().unwrap_or_default().into(),
-                effort: a["effort"].as_str().map(str::to_owned),
-                brief: a["brief"].as_str().map(str::to_owned),
-            })
-            .collect())
+    /// Whether the worker of this far task can name `goal` in its answer. A
+    /// worker of the release before holds the id of the goal that the task had
+    /// before the upgrade, which is the id of its parent now
+    /// (goal-and-task-lifecycle, "Far task of a goal at the upgrade").
+    fn takes_goal(&self, goal: Option<&str>) -> bool {
+        goal.is_none() || goal == self.parent_id.as_deref()
     }
 }

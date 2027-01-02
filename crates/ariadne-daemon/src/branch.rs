@@ -173,7 +173,6 @@ impl BranchWatchers {
             self.git.clone(),
             Followed {
                 task_id: task.id.clone(),
-                goal_id: task.goal_id.clone(),
                 branch: branch.to_string(),
                 repo: repo.to_path_buf(),
             },
@@ -224,7 +223,6 @@ impl BranchWatchers {
 /// What one watch is about.
 struct Followed {
     task_id: String,
-    goal_id: Option<String>,
     branch: String,
     /// The repository the branch lives in — the checkout registered with the
     /// daemon, not the task's worktree.
@@ -247,7 +245,6 @@ async fn follow(
 ) {
     let Followed {
         task_id,
-        goal_id,
         branch,
         repo,
     } = what;
@@ -278,12 +275,10 @@ async fn follow(
         debug!(task = %task_id, branch = %branch, head = %tip, "the task branch moved");
         head = Some(tip.clone());
         events.publish(BusEvent {
-            goal_id: goal_id.clone(),
             task_id: Some(task_id.clone()),
             recorded: None,
             event: DomainEvent::TaskBranchUpdated(TaskBranchDto {
                 task_id: task_id.clone(),
-                goal_id: goal_id.clone(),
                 branch: branch.clone(),
                 head: tip,
             }),
@@ -479,11 +474,16 @@ mod tests {
     fn task(repo: &Path) -> Task {
         Task {
             base_branch: None,
+            landing: "merge".into(),
+            wait: None,
+            parent_id: None,
+            parent_step: None,
+            subtask_ordinal: None,
+            issue_url: None,
             title_source: None,
             title_session_id: None,
             step: None,
             id: "task-1".into(),
-            goal_id: Some("goal-1".into()),
             repo_id: "repo-1".into(),
             title: "work".into(),
             description: String::new(),
@@ -496,7 +496,6 @@ mod tests {
             created_at: String::new(),
             updated_at: String::new(),
             host: None,
-            far_goal_id: None,
             far_task_id: None,
             host_unreachable: 0,
             origin_task_id: None,

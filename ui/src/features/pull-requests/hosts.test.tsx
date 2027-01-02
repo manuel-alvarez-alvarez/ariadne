@@ -338,7 +338,8 @@ function twoCopies(
 }
 
 /**
- * The host label beside a piece of Ariadne's work in the panel, by desktop-app, "Host on a panel".
+ * The host label beside a piece of Ariadne's work in the panel, by desktop-app,
+ * "Host in the heading of a panel".
  */
 const hostOfWork = (text: string) =>
   screen

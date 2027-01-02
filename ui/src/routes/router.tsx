@@ -5,9 +5,9 @@
  * them, half are a single line, and a `routes.tsx` that mounts one page said
  * less about the feature than the line it held.
  *
- * Goals, tasks and sessions have no pages of their own — they open as side
- * panels driven by search params (see `paths.ts`) — so what is left of their
- * old `/goals/:goalId` and `/tasks/:taskId` deep links is a redirect onto the
+ * Tasks and sessions have no pages of their own — they open as side panels
+ * driven by search params (see `paths.ts`) — so what is left of the old
+ * `/goals`, `/goals/:goalId` and `/tasks/:taskId` links is a redirect onto the
  * board with the panel open.
  *
  * What the header calls each screen rides on the route's own `handle` — a
@@ -19,13 +19,19 @@
  * on a deep link has to resolve client-side.
  */
 
-import { createHashRouter, Navigate, type RouteObject, useParams } from "react-router-dom"
+import {
+  createHashRouter,
+  Navigate,
+  type RouteObject,
+  useParams,
+  useSearchParams,
+} from "react-router-dom"
 
 import { AppShell, type PageHandle } from "@/components/app-shell"
 import { AgentsPage } from "@/features/agents/agents-page"
 import { AiGatewaysPage } from "@/features/ai-gateways/ai-gateways-page"
+import { TasksPage } from "@/features/board/tasks-page"
 import { ForgeIndex, ForgePage } from "@/features/forge/forge-page"
-import { GoalsListPage } from "@/features/goals/goals-list-page"
 import { HostsPage } from "@/features/hosts/hosts-page"
 import { IssuesPage } from "@/features/issues/issues-page"
 import { PermissionsPage } from "@/features/permissions/permissions-page"
@@ -37,22 +43,23 @@ import { WorkflowsPage } from "@/features/workflows/workflows-page"
 import { DashboardsPage } from "@/routes/dashboards"
 import { RouteErrorPage } from "@/routes/error-page"
 import { NotFoundPage } from "@/routes/not-found-page"
-import { paths } from "@/routes/paths"
+import { oldBoardLink, paths } from "@/routes/paths"
 import { recordNavigation } from "@/telemetry/telemetry"
 
-function GoalPanelRedirect() {
-  const { goalId = "" } = useParams<{ goalId: string }>()
-  return <Navigate to={paths.goal(goalId)} replace />
+function OldBoardRedirect() {
+  const [search] = useSearchParams()
+  const { goalId } = useParams<{ goalId: string }>()
+  return <Navigate to={oldBoardLink(search, goalId)} replace />
 }
 
 function TaskPanelRedirect() {
   const { taskId = "" } = useParams<{ taskId: string }>()
-  return <Navigate to={`${paths.goals()}?task=${taskId}`} replace />
+  return <Navigate to={paths.task(taskId)} replace />
 }
 
 const routes: RouteObject[] = [
-  { index: true, element: <Navigate to={paths.goals()} replace /> },
-  { path: "goals", element: <GoalsListPage />, handle: { title: "Goals" } satisfies PageHandle },
+  { index: true, element: <Navigate to={paths.tasks()} replace /> },
+  { path: "tasks", element: <TasksPage />, handle: { title: "Tasks" } satisfies PageHandle },
   // Forge: what the forge integration (GitHub today) of an enabled
   // repository reads, one screen with a tab each. The screen's title is the
   // parent's.
@@ -66,8 +73,8 @@ const routes: RouteObject[] = [
       { path: "issues", element: <IssuesPage /> },
     ],
   },
-  { path: "goals/:goalId", element: <GoalPanelRedirect /> },
-  { path: "tasks", element: <Navigate to={paths.goals()} replace /> },
+  { path: "goals", element: <OldBoardRedirect /> },
+  { path: "goals/:goalId", element: <OldBoardRedirect /> },
   { path: "tasks/:taskId", element: <TaskPanelRedirect /> },
   { path: "sessions", element: <SessionsPage />, handle: { title: "Sessions" } },
   { path: "skills", element: <SkillsPage />, handle: { title: "Skills" } },

@@ -1,8 +1,8 @@
 /**
- * "Delete this?", for the three rows the daemon may refuse to let go of.
+ * "Delete this?", for the rows the daemon may refuse to let go of.
  *
- * A profile something still points at — a goal's orchestrator, a task's author, a
- * session that ran as it — a repository a goal was created for, and a goal that
+ * A profile something still points at — a task's agent, a
+ * session that ran as it — a repository a task works in, and a task that
  * has been put back to work since the panel rendered all come back as a `409`
  * naming what holds them. That is a normal outcome rather than an error to
  * toast away: it is shown in the dialog, the dialog stays open, and the

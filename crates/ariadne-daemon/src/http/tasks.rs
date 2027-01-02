@@ -1,5 +1,5 @@
 //! Task endpoints: CRUD and transitions. What a task's agents say to each
-//! other and the request its `pr` column opens are in [`super::channel`];
+//! other and the request its landing step opens are in [`super::channel`];
 //! the two step calls that move it through its columns are in
 //! [`super::steps`].
 
@@ -12,27 +12,18 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde::{Deserialize, Serialize};
 
 use ariadne_api::tasks::{
-    AgentAssignment, CreateTaskRequest, TaskDto, TaskListQuery, TaskPageDto, TaskRowDto,
-    TaskTransitionDto, TransitionRequest, UpdateTaskRequest,
+    AgentAssignment, TaskDto, TaskListQuery, TaskPageDto, TaskRowDto, TaskTransitionDto,
+    TransitionRequest, UpdateTaskRequest,
 };
-use ariadne_core::{Actor, GoalStatus, TaskStatus};
-use ariadne_store::{Goal, NewStandaloneTask, NewTask, NewTaskAgent, Task, TaskFilter, TaskUpdate};
+use ariadne_core::{Actor, TaskStatus};
+use ariadne_store::{NewStandaloneTask, NewTaskAgent, Task, TaskFilter, TaskUpdate};
 
 use super::AppState;
-use super::caller::{CallCtx, call_ctx, ensure_task_scope};
+use super::caller::{CallCtx, call_ctx, ensure_task_scope, task_ctx};
 use super::convert::{task_dto_of, task_dtos_of, transition_dto};
 use super::error::{ApiError, ApiResult, Json};
 use super::pins;
 use super::placement;
-
-fn check_dependencies(goal: &Goal, depends_on: &[String]) -> ApiResult<()> {
-    if goal.origin_goal_id.is_some() && !depends_on.is_empty() {
-        return Err(ApiError::bad_request(
-            "a linked goal receives tasks after their dependencies merge",
-        ));
-    }
-    Ok(())
-}
 
 /// The models an assignment list names.
 pub(super) fn models_of(agents: &[AgentAssignment]) -> Vec<String> {
@@ -128,7 +119,7 @@ impl FarHost {
 
 /// Refuse a far task that its host cannot run (hosts): what [`far_host`]
 /// refuses, or a model of `wanted` that [`FarHost::model`] refuses.
-pub(super) async fn check_host(
+pub(super) async fn check_host_models(
     state: &AppState,
     host: &str,
     repo: &ariadne_store::Repository,
@@ -140,6 +131,82 @@ pub(super) async fn check_host(
         far.model(asked, staffed)?;
     }
     Ok(())
+}
+
+/// Refuse a far task that its named host cannot run (hosts, "Host check before
+/// a far task"): what [`check_host_models`] refuses, an effort that the model
+/// of an agent does not have there, or a skill that an agent names and the host
+/// lacks.
+pub(super) async fn check_host(
+    state: &AppState,
+    host: &str,
+    repo: &ariadne_store::Repository,
+    agents: &[AgentAssignment],
+    staffed: bool,
+) -> ApiResult<()> {
+    let far = far_host(state, host, repo).await?;
+    for agent in agents {
+        let model = far.model(&agent.model, staffed)?;
+        let Some(effort) = named_effort(agent.effort.as_deref()) else {
+            continue;
+        };
+        let efforts: Vec<String> = model.efforts.iter().map(|e| e.id.clone()).collect();
+        if let Some(why) = ariadne_core::models::effort_error(Some(&efforts), effort) {
+            return Err(ApiError::bad_request(format!(
+                "host {host} cannot run the model {} with the effort {effort}: {why}",
+                agent.model
+            )));
+        }
+    }
+    let named: Vec<String> = agents
+        .iter()
+        .flat_map(|agent| agent.skills.iter().cloned())
+        .collect();
+    check_host_skills(host, &far.client, &named).await
+}
+
+/// The effort that an assignment names: none where it leaves the choice to
+/// the agent.
+fn named_effort(effort: Option<&str>) -> Option<&str> {
+    effort.filter(|effort| !["", "default"].contains(effort))
+}
+
+/// An entry of the `GET /v1/skills` of a host, as far as a check reads it.
+#[derive(Deserialize)]
+struct NamedSkill {
+    name: String,
+}
+
+/// The names of the skills that the catalog of `host` has.
+pub(super) async fn host_skills(
+    host: &str,
+    client: &ariadne_client::Client,
+) -> ApiResult<HashSet<String>> {
+    let skills: Vec<NamedSkill> = client
+        .get_json("/v1/skills")
+        .await
+        .map_err(|error| far_error(host, error))?;
+    Ok(skills.into_iter().map(|skill| skill.name).collect())
+}
+
+/// Refuse the first of `skills` that the catalog of `host` does not have
+/// (hosts, "Skill that the far host lacks"). The local catalog does not decide.
+pub(super) async fn check_host_skills(
+    host: &str,
+    client: &ariadne_client::Client,
+    skills: &[String],
+) -> ApiResult<()> {
+    if skills.is_empty() {
+        return Ok(());
+    }
+    let catalog = host_skills(host, client).await?;
+    match skills.iter().find(|skill| !catalog.contains(*skill)) {
+        Some(skill) => Err(ApiError::bad_request(format!(
+            "host {host} has no skill called {skill}; add it there, or name a skill of \
+             `GET /v1/skills` on that host"
+        ))),
+        None => Ok(()),
+    }
 }
 
 /// The agents of a far task, pinned as the request names them. The host's
@@ -156,15 +223,22 @@ fn far_agents(assignments: &[AgentAssignment]) -> ApiResult<Vec<NewTaskAgent>> {
                 skills: assignment.skills.clone(),
                 pin: ariadne_store::AgentPin {
                     model: model.to_string(),
-                    effort: assignment
-                        .effort
-                        .clone()
-                        .filter(|effort| !["", "default"].contains(&effort.as_str())),
+                    effort: named_effort(assignment.effort.as_deref()).map(str::to_string),
                 },
                 brief: assignment.brief.clone(),
             })
         })
         .collect()
+}
+
+/// What a task that names no host needs of the one that takes it, beside its
+/// models (see [`placement::Needs`]).
+struct UnplacedNeeds<'a> {
+    repo_id: &'a str,
+    title_source: Option<&'a str>,
+    named_base: Option<&'a str>,
+    local_only: bool,
+    issue: bool,
 }
 
 /// The agents of a task that names no host, pinned as the request names them
@@ -173,24 +247,22 @@ fn far_agents(assignments: &[AgentAssignment]) -> ApiResult<Vec<NewTaskAgent>> {
 /// host when the task can start.
 async fn unplaced_agents(
     state: &AppState,
-    repo_id: &str,
     agents: &[AgentAssignment],
-    goal_less: bool,
-    title_source: Option<&str>,
-    named_base: Option<&str>,
+    needs: UnplacedNeeds<'_>,
     manual: bool,
 ) -> ApiResult<Vec<NewTaskAgent>> {
     // A model written wrong is refused as such, not as one that no host has.
     for agent in agents {
         pins::spelled(&agent.model)?;
     }
-    let repo = state.store.get_repository(repo_id).await?;
+    let repo = state.store.get_repository(needs.repo_id).await?;
     let needs = placement::Needs {
         repo: &repo,
         models: &models_of(agents),
-        goal_less,
-        title_source,
-        named_base,
+        title_source: needs.title_source,
+        named_base: needs.named_base,
+        local_only: needs.local_only,
+        issue: needs.issue,
     };
     match placement::runnable(state, needs).await? {
         Ok(true) => resolve_agents(state, agents, manual).await,
@@ -258,202 +330,21 @@ pub(super) async fn resolve_agents(
     Ok(agents)
 }
 
-/// Create a task in a goal that left planning (orchestrator via MCP, or the
-/// user). The tasks of a goal in planning come from its plan document.
-#[utoipa::path(post, path = "/v1/goals/{goal_id}/tasks", tag = "tasks",
-    request_body = CreateTaskRequest,
-    params(("goal_id" = String, Path, description = "goal id")),
-    responses((status = 201, body = TaskDto),
-        (status = 200, body = TaskDto,
-            description = "the task the linked goal already holds for `origin_task_id`"),
-        (status = 400), (status = 409, description = "the goal is in planning, or no host can run the task"),
-        (status = 502, description = "the host of a far task did not answer")))]
-pub(super) async fn create(
-    State(state): State<AppState>,
-    Path(goal_id): Path<String>,
-    headers: HeaderMap,
-    Json(req): Json<CreateTaskRequest>,
-) -> ApiResult<(StatusCode, Json<TaskDto>)> {
-    let ctx = call_ctx(&state.store, &headers).await?;
-    if !matches!(ctx.actor, Actor::Orchestrator | Actor::User) {
-        return Err(ApiError::forbidden(
-            "only the orchestrator or the user may create tasks",
-        ));
-    }
-    if let Some(session) = &ctx.session
-        && session.goal_id.as_deref() != Some(goal_id.as_str())
-    {
-        return Err(ApiError::forbidden("session belongs to a different goal"));
-    }
-
-    let goal = state.store.get_goal(&goal_id).await?;
-    // The approval of the plan document creates the tasks of a plan
-    // (plan-documents).
-    if goal.status() == GoalStatus::Planning {
-        return Err(ApiError::conflict(
-            "the goal is in planning and takes no task; write the task in its plan document, \
-             and the user's approval of that creates it",
-        ));
-    }
-    check_dependencies(&goal, &req.depends_on)?;
-    if req.origin_task_id.is_some() && goal.origin_goal_id.is_none() {
-        return Err(ApiError::bad_request(
-            "origin_task_id names the task of a linked goal; this goal is not linked",
-        ));
-    }
-    // A far task of a linked goal would lose its replay key (hosts).
-    if req.origin_task_id.is_some()
-        && req
-            .host
-            .as_deref()
-            .is_some_and(|host| host != ariadne_api::tasks::LOCAL_HOST)
-    {
-        return Err(ApiError::bad_request(
-            "origin_task_id and a host other than local cannot go together: the task of a \
-             linked goal runs on this daemon",
-        ));
-    }
-    if req.origin_task_id.is_none()
-        && let Some(id) = &req.repo_id
-        && id != &goal.repository_id
-    {
-        return Err(ApiError::bad_request(format!(
-            "repo {id} is not the repository of goal {}",
-            goal.id
-        )));
-    }
-    let manual = ctx.actor == Actor::User;
-    let origin = req.origin_task_id.clone();
-    let (new, unplaced) = match prepare(&state, &goal, req, manual).await? {
-        PreparedTask::Worker(draft) => {
-            return super::source_tasks::create_draft(&state, *draft).await;
-        }
-        PreparedTask::Here { task, unplaced } => (task, unplaced),
-    };
-    let (task, created) = match &origin {
-        // The task the goal holds for the origin task answers a repeated
-        // create, so a lost answer makes no second task (hosts).
-        Some(origin) => state.store.create_linked_task(new, origin).await?,
-        None if unplaced => (state.store.create_unplaced_task(new).await?, true),
-        None => (state.store.create_task(new).await?, true),
-    };
-    // The answer is the task as it was made: the wake can give it a host.
-    let dto = task_dto_of(&state.store, task).await?;
-    if created && (unplaced || goal.origin_goal_id.is_some()) {
-        state.notify_scheduler(&dto.id);
-    }
-    let status = if created {
-        StatusCode::CREATED
-    } else {
-        StatusCode::OK
-    };
-    Ok((status, Json(dto)))
-}
-
-/// A task of a goal that passed every check of its creation, before it is
-/// written.
-pub(super) enum PreparedTask {
-    /// This daemon holds it. Where `unplaced`, the daemon chooses its host
-    /// when it can start.
-    Here { task: NewTask, unplaced: bool },
-    /// The worker of its host holds it.
-    Worker(Box<super::source_tasks::Draft>),
-}
-
-/// Check a task creation in `goal`, and make what it writes. `manual` where
-/// the user staffs the task, not the orchestrator.
-pub(super) async fn prepare(
-    state: &AppState,
-    goal: &Goal,
-    req: CreateTaskRequest,
-    manual: bool,
-) -> ApiResult<PreparedTask> {
-    check_staffing_shape(&req.agents, true)?;
-    // A linked task can keep a different repository through an upgrade.
-    let repo_id = match (&req.origin_task_id, &req.repo_id) {
-        (Some(_), Some(id)) if id != &goal.repository_id => {
-            state.store.get_repository(id).await?;
-            id.clone()
-        }
-        _ => goal.repository_id.clone(),
-    };
-
-    // The task that runs the far task of another daemon stays here: only this
-    // daemon holds its replay key (hosts).
-    let unplaced = req.host.is_none() && req.origin_task_id.is_none();
-    let host = match req.host.as_deref() {
-        // `local` names the goal's own daemon.
-        Some(ariadne_api::tasks::LOCAL_HOST) => None,
-        Some(host) => {
-            let repo = state.store.get_repository(&repo_id).await?;
-            check_host(state, host, &repo, &models_of(&req.agents), !manual).await?;
-            Some(host.to_string())
-        }
-        None => None,
-    };
-    let agents = match &host {
-        Some(_) => far_agents(&req.agents)?,
-        None if unplaced => {
-            let base = goal.base_branch.as_deref();
-            unplaced_agents(state, &repo_id, &req.agents, false, None, base, manual).await?
-        }
-        None => resolve_agents(state, &req.agents, manual).await?,
-    };
-
-    if let Some(host) = &host {
-        let workflow = ariadne_api::tasks::TaskWorkflowContext {
-            name: goal.workflow.clone(),
-            steps: state
-                .store
-                .goal_steps(&goal.id)
-                .await?
-                .into_iter()
-                .map(super::convert::step_dto)
-                .collect::<Result<Vec<_>, _>>()?,
-        };
-        let draft = super::source_tasks::draft(
-            state,
-            Some(goal),
-            goal.base_branch.as_deref(),
-            workflow,
-            &repo_id,
-            host,
-            req,
-        )
-        .await?;
-        return Ok(PreparedTask::Worker(Box::new(draft)));
-    }
-    Ok(PreparedTask::Here {
-        task: NewTask {
-            goal_id: goal.id.clone(),
-            repo_id,
-            title: req.title,
-            description: req.description,
-            agents,
-            depends_on: req.depends_on,
-        },
-        unplaced,
-    })
-}
-
 /// Set a provisional standalone task's title as its own agent.
 #[utoipa::path(put, path = "/v1/tasks/{id}/title", tag = "tasks",
     params(("id" = String, Path, description = "task id")),
-    request_body = ariadne_api::goals::SetTitleRequest,
+    request_body = ariadne_api::tasks::SetTitleRequest,
     responses((status = 200, body = TaskDto), (status = 400), (status = 403), (status = 404), (status = 409)))]
 pub(super) async fn set_title(
     State(state): State<AppState>,
     Path(id): Path<String>,
     headers: HeaderMap,
-    Json(req): Json<ariadne_api::goals::SetTitleRequest>,
+    Json(req): Json<ariadne_api::tasks::SetTitleRequest>,
 ) -> ApiResult<Json<TaskDto>> {
     let ctx = call_ctx(&state.store, &headers).await?;
-    let task = state.store.get_task(&id).await?;
-    if task.goal_id.is_some() {
-        return Err(ApiError::forbidden("a task of a goal takes no agent title"));
-    }
+    state.store.get_task(&id).await?;
     if !ctx.session.is_some_and(|session| {
-        session.seat() == Some(ariadne_core::Seat::Agent)
+        session.is_step_agent()
             && session.task_id.as_deref() == Some(&id)
             && session.status().is_live()
     }) {
@@ -484,48 +375,63 @@ pub(super) async fn list(
         })?),
         None => None,
     };
-    let mut tasks = match &q.origin_task_id {
-        Some(origin) => state
-            .store
-            .linked_task_of(origin)
-            .await?
-            .into_iter()
-            .collect(),
-        None => {
-            state
-                .store
-                .list_tasks(TaskFilter {
-                    goal_id: q.goal.clone(),
-                    status: q.status,
-                })
-                .await?
-        }
+    let tree: Option<HashSet<String>> = match &q.tree {
+        Some(id) => Some(state.store.tree_task_ids(id).await?.into_iter().collect()),
+        None => None,
     };
-    let live_goals: Option<HashSet<String>> = match q.live {
-        true => Some(
-            state
-                .store
-                .list_goals(&[GoalStatus::Planning, GoalStatus::Active])
-                .await?
-                .into_iter()
-                .map(|goal| goal.id)
-                .collect(),
-        ),
-        false => None,
+    let mut tasks = state
+        .store
+        .list_tasks(TaskFilter { status: q.status })
+        .await?;
+    // A tree is live while its task with no parent is: each subtask of it
+    // stays in the list, ended ones too.
+    let live_tops: HashSet<String> = match q.live {
+        true => {
+            let all = state.store.list_tasks(TaskFilter::default()).await?;
+            let parents: std::collections::HashMap<&str, &str> = all
+                .iter()
+                .filter_map(|task| Some((task.id.as_str(), task.parent_id.as_deref()?)))
+                .collect();
+            let open: HashSet<&str> = all
+                .iter()
+                .filter(|task| {
+                    task.parent_id.is_none()
+                        && matches!(
+                            task.status(),
+                            TaskStatus::Pending | TaskStatus::Ready | TaskStatus::InProgress
+                        )
+                })
+                .map(|task| task.id.as_str())
+                .collect();
+            all.iter()
+                .filter(|task| {
+                    let mut top = task.id.as_str();
+                    while let Some(parent) = parents.get(top) {
+                        top = parent;
+                    }
+                    open.contains(top)
+                })
+                .map(|task| task.id.clone())
+                .collect()
+        }
+        false => HashSet::new(),
+    };
+    // A remote subtask has its parent on its source, and no parent in its row.
+    let remote_parents = match q.top || q.parent.is_some() {
+        true => state.store.remote_parents().await?,
+        false => Default::default(),
+    };
+    let parent_of = |task: &Task| {
+        let here = task.parent_id.as_ref();
+        here.or_else(|| remote_parents.get(&task.id)).cloned()
     };
     tasks.retain(|task| {
-        q.goal
-            .as_ref()
-            .is_none_or(|goal| task.goal_id.as_ref() == Some(goal))
-            && (!q.no_goal || task.goal_id.is_none())
+        (q.origin_task_id.is_none() || task.origin_task_id == q.origin_task_id)
+            && (!q.top || parent_of(task).is_none())
+            && (q.parent.is_none() || parent_of(task) == q.parent)
+            && tree.as_ref().is_none_or(|tree| tree.contains(&task.id))
             && q.status.is_none_or(|status| task.status() == status)
-            && live_goals.as_ref().is_none_or(|live| match &task.goal_id {
-                Some(goal) => live.contains(goal),
-                None => !matches!(
-                    task.status(),
-                    TaskStatus::Finished | TaskStatus::Cancelled | TaskStatus::Failed
-                ),
-            })
+            && (!q.live || live_tops.contains(&task.id))
     });
     let total = tasks.len();
     // The store lists by id, and an id sorts by its time.
@@ -627,18 +533,11 @@ pub(super) async fn update(
     headers: HeaderMap,
     Json(req): Json<UpdateTaskRequest>,
 ) -> ApiResult<Json<TaskDto>> {
-    let ctx = call_ctx(&state.store, &headers).await?;
+    let ctx = task_ctx(&state.store, &headers, &id).await?;
     if !matches!(ctx.actor, Actor::Orchestrator | Actor::User) {
         return Err(ApiError::forbidden(
             "only the orchestrator or the user may edit tasks",
         ));
-    }
-    if let Some(deps) = &req.depends_on
-        && !deps.is_empty()
-    {
-        let task = state.store.get_task(&id).await?;
-        let goal = state.store.task_goal(&task).await?;
-        check_dependencies(&goal, deps)?;
     }
     // A task gets its host for what it holds: an edit and a placement never
     // cross.
@@ -656,9 +555,11 @@ pub(super) async fn update(
     }
     let current = state.store.get_task(&id).await?;
     check_unsent_host(&state, &current).await?;
-    if current.goal_id.is_none() && req.depends_on.as_ref().is_some_and(|d| !d.is_empty()) {
+    // A subtask depends on the subtasks of its parent (goal-and-task-lifecycle,
+    // "Dependencies of a subtask").
+    if current.parent_id.is_none() && req.depends_on.as_ref().is_some_and(|d| !d.is_empty()) {
         return Err(ApiError::bad_request(
-            "a goal-less task takes no dependencies",
+            "a task with no parent takes no dependencies",
         ));
     }
     if let Some(a) = &req.agents {
@@ -668,19 +569,22 @@ pub(super) async fn update(
     let agents = match &req.agents {
         Some(a) if current.host.is_some() => Some(far_agents(a)?),
         Some(a) if state.store.task_unplaced(&id).await? => {
-            let goal_less = current.goal_id.is_none();
             let manual = ctx.actor == Actor::User;
             // A title in the same edit is the user's.
             let titled = match req.title {
                 Some(_) => None,
                 None => current.title_source.as_deref(),
             };
-            let goal = state.store.task_goal(&current).await?;
-            let base = goal.base_branch.as_deref();
-            Some(
-                unplaced_agents(&state, &current.repo_id, a, goal_less, titled, base, manual)
-                    .await?,
-            )
+            let base = placement::named_base(&state.store, &current).await?;
+            let fans_out = placement::fans_out(&state.store, &current).await?;
+            let needs = UnplacedNeeds {
+                repo_id: &current.repo_id,
+                title_source: titled,
+                named_base: base.as_deref(),
+                local_only: fans_out,
+                issue: current.issue_url.is_some(),
+            };
+            Some(unplaced_agents(&state, a, needs, manual).await?)
         }
         Some(a) => Some(resolve_agents(&state, a, ctx.actor == Actor::User).await?),
         None => None,
@@ -688,14 +592,7 @@ pub(super) async fn update(
     if let (Some(host), Some(far_id)) = (&current.host, &current.far_task_id) {
         if let Some(assignments) = &req.agents {
             let repo = state.store.get_repository(&current.repo_id).await?;
-            check_host(
-                &state,
-                host,
-                &repo,
-                &models_of(assignments),
-                ctx.actor != Actor::User,
-            )
-            .await?;
+            check_host(&state, host, &repo, assignments, ctx.actor != Actor::User).await?;
         }
         let client = far_client(&state, host)?;
         let mut remote = req.clone();
@@ -705,6 +602,7 @@ pub(super) async fn update(
             .await
             .map_err(|error| far_error(host, error))?;
     }
+    let edits_dependencies = req.depends_on.is_some();
     let task = state
         .store
         .update_task(
@@ -713,18 +611,13 @@ pub(super) async fn update(
                 agents,
                 title: req.title,
                 description: req.description,
+                depends_on: req.depends_on,
             },
         )
         .await?;
-    // A goal-less task has no dependencies to clear.
-    if let Some(deps) = req
-        .depends_on
-        .filter(|d| current.goal_id.is_some() || !d.is_empty())
-    {
-        state.store.set_task_dependencies(&id, &deps).await?;
-    }
-    // The edit can name what a free host runs: look at the hosts again.
-    if placing.is_some() {
+    // The edit can name what a free host runs, and a changed dependency set
+    // can free the task: look at it again.
+    if placing.is_some() || edits_dependencies {
         state.notify_scheduler(&id);
     }
     let task = state.store.get_task(&task.id).await?;
@@ -814,7 +707,7 @@ pub(super) async fn transition(
     headers: HeaderMap,
     Json(req): Json<TransitionRequest>,
 ) -> ApiResult<Json<TaskDto>> {
-    let ctx = call_ctx(&state.store, &headers).await?;
+    let ctx = task_ctx(&state.store, &headers, &id).await?;
     ensure_task_scope(&ctx, &id)?;
     let task = apply_transition(&state, &ctx, &id, req).await?;
     Ok(Json(task_dto_of(&state.store, task).await?))
@@ -848,6 +741,10 @@ pub(crate) async fn apply_transition(
         return Err(ApiError::forbidden(
             "use the step route to complete a column",
         ));
+    }
+    // The agent passed its step: what comes next is the user's.
+    if ctx.actor == Actor::Agent && state.store.get_task(task_id).await?.waits_for_approval() {
+        return Err(ApiError::conflict(super::steps::WAITS));
     }
     if let Some(sha) = req.merge_commit.as_deref()
         && !valid_merge_commit(sha)
@@ -909,7 +806,7 @@ pub(super) async fn cancel(
     Path(id): Path<String>,
     headers: HeaderMap,
 ) -> ApiResult<Json<TaskDto>> {
-    let ctx = call_ctx(&state.store, &headers).await?;
+    let ctx = task_ctx(&state.store, &headers, &id).await?;
     if matches!(ctx.actor, Actor::Orchestrator | Actor::User) {
         let task = state.store.get_task(&id).await?;
         check_unsent_host(&state, &task).await?;
@@ -999,7 +896,7 @@ pub(super) async fn retry(
     Path(id): Path<String>,
     headers: HeaderMap,
 ) -> ApiResult<Json<TaskDto>> {
-    let ctx = call_ctx(&state.store, &headers).await?;
+    let ctx = task_ctx(&state.store, &headers, &id).await?;
     if matches!(ctx.actor, Actor::Orchestrator | Actor::User) {
         let task = state.store.get_task(&id).await?;
         check_unsent_host(&state, &task).await?;
@@ -1044,42 +941,89 @@ pub(super) async fn delete(
         return Err(ApiError::forbidden("only the user may delete a task"));
     }
     let task = state.store.get_task(&id).await?;
-    if state.store.remote_task_context(&id).await?.is_some() {
+    if sent_here(&state, &id).await? {
         return Err(ApiError::conflict(
             "another daemon owns this task; delete it there",
         ));
     }
     state.store.check_task_deletable(&task).await?;
-    if let (Some(host), Some(far_id)) = (&task.host, &task.far_task_id) {
-        delete_far(&state, host, &format!("/v1/tasks/{far_id}")).await?;
+    delete_far_subtasks(&state, &id).await?;
+    // The legacy far tasks of the tree: the task itself, and each linked
+    // subtask below it.
+    for id in state.store.tree_task_ids(&id).await? {
+        let task = state.store.get_task(&id).await?;
+        if state.store.source_task_reference(&id).await?.is_none()
+            && let (Some(host), Some(far_id)) = (&task.host, &task.far_task_id)
+        {
+            delete_far(&state, host, &format!("/v1/tasks/{far_id}")).await?;
+        }
     }
     delete_here(&state, &id).await
+}
+
+/// Whether another daemon sent task `id` here, or the task above it that this
+/// daemon made it for (hosts, "Subtasks of a far task").
+pub(super) async fn sent_here(state: &AppState, id: &str) -> ApiResult<bool> {
+    let top = state.store.top_task_id(id).await?;
+    Ok(state.store.remote_task_context(&top).await?.is_some())
+}
+
+/// Delete the copy of each far subtask below task `id` on its worker (hosts,
+/// "Deletion of a parent with far subtasks"). Each worker is asked who it is
+/// before the first copy goes, so a host that is away changes nothing. A far
+/// subtask that its worker made goes with its parent there.
+async fn delete_far_subtasks(state: &AppState, id: &str) -> ApiResult<()> {
+    let mut copies = Vec::new();
+    for subtask in state.store.tree_task_ids(id).await? {
+        let Some(reference) = state.store.source_task_reference(&subtask).await? else {
+            continue;
+        };
+        let of_far_parent = match &reference.parent_id {
+            Some(parent) => state.store.source_task_reference(parent).await?.is_some(),
+            None => false,
+        };
+        if !of_far_parent {
+            super::source_tasks::check_owner_answers(state, &reference).await?;
+            copies.push(reference);
+        }
+    }
+    for copy in copies {
+        delete_far(state, &copy.host, &format!("/v1/remote-tasks/{}", copy.id)).await?;
+    }
+    Ok(())
 }
 
 /// Take down what still runs for task `id`, then delete its record. The rows
 /// of its sessions go with it, and an agent that outlived them is one the
 /// daemon can no longer name.
 pub(super) async fn delete_here(state: &AppState, id: &str) -> ApiResult<StatusCode> {
-    for session in state
-        .store
-        .list_sessions(ariadne_store::SessionFilter {
-            task_id: Some(id.to_string()),
-            live_only: true,
-            ..Default::default()
-        })
-        .await?
-    {
-        let ended = if session.seat() == Some(ariadne_core::Seat::Explainer) {
-            state
-                .launcher
-                .end_explainer(&session, "the task was deleted")
-                .await
-        } else {
-            state.launcher.kill_session(&session.id).await
-        };
-        ended.map_err(|e| ApiError::conflict(e.to_string()))?;
+    // The subtasks go with the task (goal-and-task-lifecycle, "Deletion of a
+    // task with subtasks"), so what runs for each of them ends too.
+    let tree = state.store.tree_task_ids(id).await?;
+    for task_id in &tree {
+        for session in state
+            .store
+            .list_sessions(ariadne_store::SessionFilter {
+                task_id: Some(task_id.clone()),
+                live_only: true,
+                ..Default::default()
+            })
+            .await?
+        {
+            let ended = if session.seat() == Some(ariadne_core::Seat::Explainer) {
+                state
+                    .launcher
+                    .end_explainer(&session, "the task was deleted")
+                    .await
+            } else {
+                state.launcher.kill_session(&session.id).await
+            };
+            ended.map_err(|e| ApiError::conflict(e.to_string()))?;
+        }
     }
-    state.launcher.branches.unwatch(id);
+    for task_id in &tree {
+        state.launcher.branches.unwatch(task_id);
+    }
     state.store.delete_task(id).await?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -1122,7 +1066,9 @@ pub(super) async fn list_transitions(
     Ok(Json(rows.into_iter().map(transition_dto).collect()))
 }
 
-/// Create a local task without a goal. Only the user can create one.
+/// Create a task. The user creates one with no parent, which runs the
+/// workflow that the request names, else the default of its repository. The
+/// agent of a fan-out step creates a subtask.
 #[utoipa::path(post, path = "/v1/tasks", tag = "tasks",
     request_body = ariadne_api::tasks::CreateStandaloneTaskRequest,
     responses((status = 201, body = TaskDto),
@@ -1148,56 +1094,74 @@ async fn run_create_standalone(
     req: ariadne_api::tasks::CreateStandaloneTaskRequest,
 ) -> ApiResult<(StatusCode, Json<TaskDto>)> {
     let ctx = call_ctx(&state.store, &headers).await?;
+    if req.parent_id.is_some() {
+        return create_subtask(&state, &ctx, req).await;
+    }
     if ctx.actor != Actor::User {
         return Err(ApiError::forbidden(
-            "only the user may create a goal-less task",
+            "only the user may create a task with no parent",
         ));
     }
+    if req.parent_step.is_some() || !req.depends_on.is_empty() {
+        return Err(ApiError::bad_request(
+            "`parent_step` and `depends_on` are of a subtask; name its `parent_id`",
+        ));
+    }
+    let repo_id = req
+        .repo_id
+        .clone()
+        .ok_or_else(|| ApiError::bad_request("a task with no parent needs a `repo_id`"))?;
     let title = req.title.unwrap_or_default();
     let (_, title_source) = ariadne_store::creation_title(&title, &req.description)?;
-    check_staffing_shape(&req.agents, req.workflow.is_some())?;
+    // Each task runs a workflow (workflows, "Workflow of a task").
+    let workflow = match req.workflow {
+        Some(workflow) => workflow,
+        None => state.store.get_repository(&repo_id).await?.default_workflow,
+    };
+    check_staffing_shape(&req.agents, true)?;
+    // A task with a fan-out step that names no host stays here, so that each
+    // of its subtasks can go to each host (hosts, "Task with a fan-out step
+    // and no host").
+    let fans_out = state.store.workflow_fans_out(&workflow).await?;
     let host = match req.host.as_deref() {
         None | Some(ariadne_api::tasks::LOCAL_HOST) => None,
         Some(host) => {
-            let repo = state.store.get_repository(&req.repo_id).await?;
-            check_host(&state, host, &repo, &models_of(&req.agents), false).await?;
+            let repo = state.store.get_repository(&repo_id).await?;
+            check_host(&state, host, &repo, &req.agents, false).await?;
             Some(host.to_string())
         }
     };
     if let Some(host) = &host {
         let mut agents = far_agents(&req.agents)?;
+        let landing = state.store.get_repository(&repo_id).await?.landing();
         let steps = state
             .store
-            .standalone_task_steps(req.workflow.as_deref(), &mut agents)
+            .standalone_task_steps(Some(&workflow), landing, &mut agents)
             .await?
             .into_iter()
             .map(super::convert::step_dto)
             .collect::<Result<Vec<_>, _>>()?;
         let workflow = ariadne_api::tasks::TaskWorkflowContext {
-            name: req.workflow.unwrap_or_default(),
+            name: workflow,
             steps,
-        };
-        let request = CreateTaskRequest {
-            title,
-            description: req.description,
-            repo_id: Some(req.repo_id.clone()),
-            agents: req.agents,
-            depends_on: Vec::new(),
-            host: Some(host.clone()),
-            origin_task_id: None,
         };
         let draft = super::source_tasks::draft(
             &state,
-            None,
-            req.base_branch.as_deref(),
-            workflow,
-            &req.repo_id,
+            super::source_tasks::Work {
+                title,
+                description: req.description,
+                agents: req.agents,
+                base_branch: req.base_branch.as_deref(),
+                workflow: Some(workflow),
+                issue_url: req.issue_url,
+                ..Default::default()
+            },
+            &repo_id,
             host,
-            request,
         )
         .await?;
         let named_base = if let Some(base) = &req.base_branch {
-            let repo = state.store.get_repository(&req.repo_id).await?;
+            let repo = state.store.get_repository(&repo_id).await?;
             super::repositories::valid_base(&state, &repo, base).await?;
             Some(super::repositories::take_base(&state, &repo, base).await?)
         } else {
@@ -1212,30 +1176,36 @@ async fn run_create_standalone(
     let unplaced = req.host.is_none();
     let agents = match unplaced {
         true => {
-            let (repo, agents) = (&req.repo_id, &req.agents);
-            let base = req.base_branch.as_deref();
-            unplaced_agents(&state, repo, agents, true, title_source, base, true).await?
+            let needs = UnplacedNeeds {
+                repo_id: &repo_id,
+                title_source,
+                named_base: req.base_branch.as_deref(),
+                local_only: fans_out,
+                issue: req.issue_url.is_some(),
+            };
+            unplaced_agents(&state, &req.agents, needs, true).await?
         }
         false => resolve_agents(&state, &req.agents, true).await?,
     };
     let mut named_base = None;
     if let Some(base) = &req.base_branch {
-        let repo = state.store.get_repository(&req.repo_id).await?;
+        let repo = state.store.get_repository(&repo_id).await?;
         super::repositories::valid_base(&state, &repo, base).await?;
         // The store refuses a bad workflow or skill, but only after the push.
         state
             .store
-            .check_standalone_staffing(req.workflow.as_deref(), &agents)
+            .check_standalone_staffing(Some(&workflow), repo.landing(), &agents)
             .await?;
         named_base = Some(super::repositories::take_base(&state, &repo, base).await?);
     }
     let new = NewStandaloneTask {
-        repo_id: req.repo_id,
+        repo_id,
         title,
         description: req.description,
-        workflow: req.workflow,
+        workflow: Some(workflow),
         agents,
         base_branch: req.base_branch,
+        issue_url: req.issue_url,
     };
     let made = match unplaced {
         true => state.store.create_unplaced_standalone_task(new).await,
@@ -1249,4 +1219,173 @@ async fn run_create_standalone(
     let dto = task_dto_of(&state.store, task).await?;
     state.notify_scheduler(&dto.id);
     Ok((StatusCode::CREATED, Json(dto)))
+}
+
+/// Create a subtask of the task that `req` names as its parent
+/// (goal-and-task-lifecycle, "Creation of a subtask"). The user creates one,
+/// and the agent of the fan-out step that the subtask belongs to.
+async fn create_subtask(
+    state: &AppState,
+    ctx: &CallCtx,
+    req: ariadne_api::tasks::CreateStandaloneTaskRequest,
+) -> ApiResult<(StatusCode, Json<TaskDto>)> {
+    let parent_id = req.parent_id.clone().unwrap_or_default();
+    // The parent gives each of these, so a create that names one is wrong.
+    let given = [
+        ("repo_id", req.repo_id.is_some()),
+        ("workflow", req.workflow.is_some()),
+        ("base_branch", req.base_branch.is_some()),
+    ];
+    if req.issue_url.is_some() {
+        return Err(ApiError::bad_request(
+            "a subtask takes no `issue_url`: the issue belongs to the task at the top of its tree",
+        ));
+    }
+    if let Some((field, _)) = given.iter().find(|(_, named)| *named) {
+        return Err(ApiError::bad_request(format!(
+            "a subtask takes no `{field}`: its parent gives it"
+        )));
+    }
+    // The worker of a far parent makes its subtasks (hosts, "Create of a
+    // subtask of a far task at the source").
+    if let Some(parent) = state.store.source_task_reference(&parent_id).await? {
+        if ctx.session.is_some() {
+            return Err(ApiError::forbidden(format!(
+                "task {parent_id} runs on host {}; its agent there creates its subtasks",
+                parent.host
+            )));
+        }
+        return super::source_tasks::create_far_subtask(state, &parent, req).await;
+    }
+    let far_host = req
+        .host
+        .as_deref()
+        .filter(|host| *host != ariadne_api::tasks::LOCAL_HOST);
+    // A task of another daemon keeps its tree here (hosts, "Named host under
+    // a far task").
+    let in_far_tree = sent_here(state, &parent_id).await?;
+    if let Some(host) = far_host
+        && in_far_tree
+    {
+        return Err(ApiError::bad_request(format!(
+            "task {parent_id} runs here, on the host {}, and its subtasks run on the same \
+             host; leave out the host {host}",
+            ariadne_api::tasks::LOCAL_HOST
+        )));
+    }
+    let (parent, step) = state
+        .store
+        .subtask_place(&parent_id, req.parent_step.as_deref())
+        .await?;
+    orchestrator_of(state, ctx, &parent, &step.id).await?;
+    let title = req.title.unwrap_or_default();
+    if title.trim().is_empty() {
+        return Err(ApiError::bad_request("a subtask needs a `title`"));
+    }
+    if let Some(agent) = req.agents.iter().find(|agent| agent.step.is_none()) {
+        return Err(ApiError::bad_request(format!(
+            "the agent on {} names no step; name the step of the subflow it works",
+            agent.model
+        )));
+    }
+    let manual = ctx.actor == Actor::User;
+    let base = placement::subtask_base(&parent);
+    if let Some(host) = far_host {
+        let repo = state.store.get_repository(&parent.repo_id).await?;
+        check_host(state, host, &repo, &req.agents, !manual).await?;
+        let mut staffed = far_agents(&req.agents)?;
+        let (name, steps) = state
+            .store
+            .subtask_steps(&parent, &step, &mut staffed)
+            .await?;
+        let steps = steps
+            .into_iter()
+            .map(super::convert::step_dto)
+            .collect::<Result<Vec<_>, _>>()?;
+        let work = super::source_tasks::Work {
+            parent: Some(ariadne_api::tasks::RemoteTaskParent {
+                id: parent.id.clone(),
+                title: parent.title.clone(),
+                step: step.id,
+            }),
+            base_branch: base.as_deref(),
+            workflow: Some(ariadne_api::tasks::TaskWorkflowContext { name, steps }),
+            title: title.trim().to_string(),
+            description: req.description,
+            agents: req.agents,
+            depends_on: req.depends_on,
+            issue_url: None,
+        };
+        let draft = super::source_tasks::draft(state, work, &parent.repo_id, host).await?;
+        return super::source_tasks::create_draft(state, draft).await;
+    }
+    let unplaced = req.host.is_none() && !in_far_tree;
+    let agents = match unplaced {
+        true => {
+            let fans_out = step
+                .subflow
+                .iter()
+                .flatten()
+                .any(ariadne_store::TaskStep::fans_out);
+            let needs = UnplacedNeeds {
+                repo_id: &parent.repo_id,
+                title_source: None,
+                named_base: base.as_deref(),
+                local_only: fans_out,
+                issue: false,
+            };
+            unplaced_agents(state, &req.agents, needs, manual).await?
+        }
+        false => resolve_agents(state, &req.agents, manual).await?,
+    };
+    let task = state
+        .store
+        .create_subtask(ariadne_store::NewSubtask {
+            parent_id,
+            parent_step: Some(step.id),
+            title,
+            description: req.description,
+            agents,
+            depends_on: req.depends_on,
+            unplaced,
+        })
+        .await?;
+    let dto = task_dto_of(&state.store, task).await?;
+    state.notify_scheduler(&dto.id);
+    Ok((StatusCode::CREATED, Json(dto)))
+}
+
+/// Let the user through, and the agent of fan-out step `step` of `parent`:
+/// the orchestrator of each subtask of that step (goal-and-task-lifecycle,
+/// "Orchestrator of a subtask"). Each other agent is refused.
+pub(super) async fn orchestrator_of(
+    state: &AppState,
+    ctx: &CallCtx,
+    parent: &Task,
+    step: &str,
+) -> ApiResult<()> {
+    let Some(session) = &ctx.session else {
+        return Ok(());
+    };
+    let refused = || {
+        ApiError::forbidden(format!(
+            "only the agent of the step {step} of task {} acts on its subtasks",
+            parent.id
+        ))
+    };
+    if !session.orchestrates_task() || session.task_id.as_deref() != Some(&parent.id) {
+        return Err(refused());
+    }
+    let steps = state.store.task_steps(parent).await?;
+    let column = ariadne_store::agent_column(&steps, step);
+    let agent = state
+        .store
+        .list_task_agents(&parent.id)
+        .await?
+        .into_iter()
+        .find(|agent| agent.step == column);
+    match agent {
+        Some(agent) if session.task_agent_id.as_deref() == Some(&agent.id) => Ok(()),
+        _ => Err(refused()),
+    }
 }

@@ -7,20 +7,23 @@
 
 import { act, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
-import { afterEach, beforeEach, expect, it } from "vitest"
+import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import { DetailPanels } from "@/components/detail-panels"
 import { EventStreamProvider } from "@/events/provider"
 import { shortId } from "@/lib/format"
 import { useSettingsStore } from "@/stores/settings"
 import { FakeEventSource, stubEventSource } from "@/test/event-source"
-import { aGoal, aRepository, aSession, aSessionPage, aTask } from "@/test/fixtures"
+import { aRepository, aSession, aSessionPage, aStep, aTask } from "@/test/fixtures"
 import { errorResponse, renderScreen } from "@/test/harness"
+import { headerMenuItem } from "@/test/header-menu"
 import { forgetHosts, type SeenRequest, stubHosts } from "@/test/hosts"
 import { byContent } from "@/test/text-content"
 
 const BOX = "http://box.test:7676"
-const GOAL = aGoal({ id: "01JBOXGOAL000000000000000B", title: "Goal on box" })
-const TASK = aTask({ id: "01JBOXTASK000000000000000T", goal_id: GOAL.id, status: "failed" })
+const TASK = aTask({ id: "01JBOXTASK000000000000000T", status: "failed" })
+
+const opened = vi.hoisted(() => vi.fn())
+vi.mock("@tauri-apps/api/core", () => ({ isTauri: () => true, invoke: opened }))
 
 beforeEach(() => {
   stubEventSource()
@@ -39,7 +42,6 @@ it("reads the task of a named host and refreshes it on that host's stream", asyn
   const seen = stubHosts({
     box: {
       [`/v1/tasks/${TASK.id}`]: TASK,
-      [`/v1/goals/${GOAL.id}`]: GOAL,
       "/v1/sessions": aSessionPage([]),
       [`/v1/tasks/${TASK.id}/transitions`]: [],
     },
@@ -48,7 +50,7 @@ it("reads the task of a named host and refreshes it on that host's stream", asyn
     <EventStreamProvider>
       <DetailPanels />
     </EventStreamProvider>,
-    { route: `/goals?task=${TASK.id}&host=box` },
+    { route: `/tasks?task=${TASK.id}&host=box` },
   )
   expect(await screen.findByRole("heading", { name: TASK.title })).toBeTruthy()
   expect(onBox(seen, "GET", `/v1/tasks/${TASK.id}`)).toHaveLength(1)
@@ -73,7 +75,6 @@ it("names the host of the task panel under any pick while a named host is listed
   stubHosts({
     box: {
       [`/v1/tasks/${TASK.id}`]: TASK,
-      [`/v1/goals/${GOAL.id}`]: GOAL,
       "/v1/sessions": aSessionPage([]),
       [`/v1/tasks/${TASK.id}/transitions`]: [],
     },
@@ -82,7 +83,7 @@ it("names the host of the task panel under any pick while a named host is listed
     <EventStreamProvider>
       <DetailPanels />
     </EventStreamProvider>,
-    { route: `/goals?task=${TASK.id}&host=box` },
+    { route: `/tasks?task=${TASK.id}&host=box` },
   )
 
   await screen.findByRole("heading", { name: TASK.title })
@@ -100,7 +101,6 @@ it("retries a failed task on the host the panel is open on", async () => {
   const seen = stubHosts({
     box: {
       [`/v1/tasks/${TASK.id}`]: TASK,
-      [`/v1/goals/${GOAL.id}`]: GOAL,
       "/v1/sessions": aSessionPage([]),
       [`/v1/tasks/${TASK.id}/transitions`]: [],
       [`/v1/tasks/${TASK.id}/retry`]: { ...TASK, status: "ready" },
@@ -110,7 +110,7 @@ it("retries a failed task on the host the panel is open on", async () => {
     <EventStreamProvider>
       <DetailPanels />
     </EventStreamProvider>,
-    { route: `/goals?task=${TASK.id}&host=box` },
+    { route: `/tasks?task=${TASK.id}&host=box` },
   )
 
   await user.click(await screen.findByRole("button", { name: "More task actions" }))
@@ -128,19 +128,18 @@ it("names the host in the title of a task that failed to load there", async () =
     <EventStreamProvider>
       <DetailPanels />
     </EventStreamProvider>,
-    { route: `/goals?task=${TASK.id}&host=box` },
+    { route: `/tasks?task=${TASK.id}&host=box` },
   )
 
   expect(await screen.findByText(byContent(`Could not load task ${TASK.id} on box`))).toBeTruthy()
 })
 
 it("opens a dependency of a task of a named host on that host", async () => {
-  const dependency = aTask({ id: "01JBOXTASK000000000000000D", goal_id: GOAL.id, title: "Lay it" })
+  const dependency = aTask({ id: "01JBOXTASK000000000000000D", title: "Lay it" })
   stubHosts({
     box: {
       [`/v1/tasks/${TASK.id}`]: { ...TASK, status: "pending", depends_on: [dependency.id] },
       [`/v1/tasks/${dependency.id}`]: dependency,
-      [`/v1/goals/${GOAL.id}`]: GOAL,
       "/v1/sessions": aSessionPage([]),
       [`/v1/tasks/${TASK.id}/transitions`]: [],
     },
@@ -149,27 +148,26 @@ it("opens a dependency of a task of a named host on that host", async () => {
     <EventStreamProvider>
       <DetailPanels />
     </EventStreamProvider>,
-    { route: `/goals?task=${TASK.id}&host=box` },
+    { route: `/tasks?task=${TASK.id}&host=box` },
   )
 
   await screen.findAllByRole("link", { name: dependency.title })
   const hrefs = screen
     .getAllByRole("link", { name: dependency.title })
     .map((link) => link.getAttribute("href"))
-  expect(new Set(hrefs)).toEqual(new Set([`/goals?task=${dependency.id}&host=box`]))
+  expect(new Set(hrefs)).toEqual(new Set([`/tasks?task=${dependency.id}&host=box`]))
 })
 
-it("opens the source goal from a worker task through the matching daemon identity", async () => {
+it("opens the parent of a worker's subtask on the host that dispatched it", async () => {
   const user = userEvent.setup({ delay: null })
+  const parent = aTask({ id: "01JSOURCETASK0000000000000", title: "Ship the widget" })
   const remote = aTask({
     ...TASK,
+    parent_id: parent.id,
+    parent_step: "deliver",
     execution_context: {
-      source_goal: {
-        daemon_id: "source-id",
-        goal_id: GOAL.id,
-        title: "Source goal",
-        description: "",
-      },
+      source_parent: null,
+      source_daemon_id: "source-id",
       execution_owner: "worker-id",
       workflow: { name: "saved", steps: [] },
       revision: 1,
@@ -178,55 +176,65 @@ it("opens the source goal from a worker task through the matching daemon identit
     },
   })
   stubHosts({
-    local: { "/v1/remote-tasks/protocol": { protocol: "remote-tasks-v1", daemon_id: "source-id" } },
+    local: {
+      "/v1/remote-tasks/protocol": { protocol: "remote-tasks-v1", daemon_id: "source-id" },
+      [`/v1/tasks/${parent.id}`]: parent,
+    },
     box: {
       [`/v1/tasks/${TASK.id}`]: remote,
       "/v1/remote-tasks/protocol": { protocol: "remote-tasks-v1", daemon_id: "worker-id" },
       "/v1/sessions": aSessionPage([]),
     },
   })
-  const { location } = renderScreen(<DetailPanels />, { route: `/goals?task=${TASK.id}&host=box` })
-  await user.click(await screen.findByRole("button", { name: "Source goal" }))
-  expect(location.url).toBe(`/goals?goal=${GOAL.id}`)
+  const { location } = renderScreen(<DetailPanels />, { route: `/tasks?task=${TASK.id}&host=box` })
+  await user.click(await screen.findByRole("button", { name: "Ship the widget" }))
+  expect(location.url).toBe(`/tasks?task=${parent.id}`)
 })
 
-it("edits a worker draft using its saved workflow without a goal", async () => {
+it("opens the console on the host of the task", async () => {
+  const user = userEvent.setup({ delay: null })
+  const task = aTask({ ...TASK, status: "in_progress", step: "build" })
+  stubHosts({ box: { [`/v1/tasks/${task.id}`]: task, "/v1/sessions": aSessionPage([]) } })
+  renderScreen(<DetailPanels />, { route: `/tasks?task=${task.id}&host=box` })
+
+  await user.click(await headerMenuItem("More task actions", "Open console"))
+  expect(opened).toHaveBeenCalledWith("open_console", { id: task.id, host: "box" })
+})
+
+it("edits a worker draft using its saved workflow", async () => {
   const user = userEvent.setup({ delay: null })
   const remote = aTask({
     ...TASK,
     status: "pending",
     execution_context: {
-      source_goal: {
-        daemon_id: "source-id",
-        goal_id: GOAL.id,
-        title: "Source goal",
-        description: "",
-      },
+      source_parent: null,
+      source_daemon_id: "source-id",
       execution_owner: "worker-id",
       workflow: {
         name: "saved",
-        steps: [{ id: "build", title: "Saved build", description: "", skills: [], ranks: [] }],
+        steps: [
+          aStep({ id: "build", title: "Saved build", description: "", skills: [], ranks: [] }),
+        ],
       },
       revision: 1,
       authorized: false,
       authorized_revision: null,
     },
   })
-  const seen = stubHosts({
+  stubHosts({
     box: {
       [`/v1/tasks/${TASK.id}`]: remote,
       "/v1/repositories": [aRepository({ id: remote.repo_id, path: "/worker/repo" })],
       "/v1/sessions": aSessionPage([]),
     },
   })
-  renderScreen(<DetailPanels />, { route: `/goals?task=${TASK.id}&host=box` })
+  renderScreen(<DetailPanels />, { route: `/tasks?task=${TASK.id}&host=box` })
   await user.click(await screen.findByRole("button", { name: "More task actions" }))
   await user.click(await screen.findByRole("menuitem", { name: "Edit task" }))
   expect(await screen.findByRole("dialog", { name: "Edit task" })).toBeTruthy()
   expect(screen.getAllByText("Saved build").length).toBeGreaterThan(0)
   expect(await screen.findByText("/worker/repo")).toBeTruthy()
   expect(screen.getByRole("combobox", { name: "Repository" }).hasAttribute("disabled")).toBe(true)
-  expect(onBox(seen, "GET", `/v1/goals/${GOAL.id}`)).toHaveLength(0)
 })
 
 it("labels a named source task with the client's worker alias", async () => {
@@ -234,7 +242,8 @@ it("labels a named source task with the client's worker alias", async () => {
     ...TASK,
     host: "gpu",
     execution_context: {
-      source_goal: { daemon_id: "source-id", goal_id: GOAL.id, title: "Source", description: "" },
+      source_parent: null,
+      source_daemon_id: "source-id",
       execution_owner: "worker-id",
       workflow: { name: "saved", steps: [] },
       revision: 1,
@@ -250,18 +259,17 @@ it("labels a named source task with the client's worker alias", async () => {
       "/v1/sessions": aSessionPage([]),
     },
   })
-  renderScreen(<DetailPanels />, { route: `/goals?task=${TASK.id}&host=box` })
+  renderScreen(<DetailPanels />, { route: `/tasks?task=${TASK.id}&host=box` })
   expect(await screen.findByRole("img", { name: "local" })).toBeTruthy()
   expect(screen.queryByText("gpu")).toBeNull()
 })
 
-/** A far task of a local goal, with a live session and an ended one, as the goal's daemon lists them. */
+/** A far task of `local`, with a live session and an ended one, as its source lists them. */
 function farTask() {
-  const far = aTask({ id: "01JFARTASK0000000000000000", goal_id: GOAL.id, host: "box" })
+  const far = aTask({ id: "01JFARTASK0000000000000000", host: "box" })
   const session = (id: string, status: "running" | "exited") =>
     aSession({
       id: `far~${far.id}~${id}`,
-      goal_id: GOAL.id,
       task_id: far.id,
       host: "box",
       status,
@@ -281,14 +289,13 @@ async function openFarSession(open: "live" | "ended") {
   const seen = stubHosts({
     local: {
       [`/v1/tasks/${far.id}`]: far,
-      [`/v1/goals/${GOAL.id}`]: GOAL,
       "/v1/sessions": aSessionPage([ended, live]),
       [`/v1/sessions/${ended.id}`]: ended,
       [`/v1/sessions/${live.id}`]: live,
       [`/v1/tasks/${far.id}/transitions`]: [],
     },
   })
-  const { location } = renderScreen(<DetailPanels />, { route: `/goals?task=${far.id}` })
+  const { location } = renderScreen(<DetailPanels />, { route: `/tasks?task=${far.id}` })
   await user.click(await screen.findByRole("tab", { name: /Sessions/ }))
   expect(await screen.findByText(shortId(live.id))).toBeTruthy()
   expect(screen.getByText(shortId(ended.id))).toBeTruthy()
@@ -308,10 +315,10 @@ async function openFarSession(open: "live" | "ended") {
   expect(screen.queryByText("Not a session of this task")).toBeNull()
 }
 
-it("lists the sessions of a far task, ended ones too, and opens a live one on the goal's daemon", async () => {
+it("lists the sessions of a far task, ended ones too, and opens a live one on its source", async () => {
   await openFarSession("live")
 })
 
-it("opens an ended session of a far task on the goal's daemon", async () => {
+it("opens an ended session of a far task on its source", async () => {
   await openFarSession("ended")
 })

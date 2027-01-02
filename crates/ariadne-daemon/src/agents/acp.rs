@@ -59,7 +59,6 @@ fn plan(
                 .map(|(name, value)| EnvVariable { name, value })
                 .collect(),
         }],
-        plan_mode: ctx.plan_mode,
         pin_required: ctx.seat == Seat::Explainer,
     };
     write_config(ctx, &config)?;

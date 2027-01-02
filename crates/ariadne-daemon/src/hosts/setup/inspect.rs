@@ -36,6 +36,21 @@ fn connection(ssh: String) -> SetupRequest {
     }
 }
 
+/// The warning about a machine that lacks what the pinned OpenSpec runs on
+/// (specification-tools, "Node in the inspection of a host").
+fn openspec_warning(node: bool, npx: bool) -> Option<String> {
+    let missing = match (node, npx) {
+        (true, true) => return None,
+        (false, true) => "node is",
+        (true, false) => "npx is",
+        (false, false) => "node and npx are",
+    };
+    Some(format!(
+        "{missing} not on the new machine. The pinned OpenSpec cannot run there. Setup can \
+         continue, and it does not install Node.js for OpenSpec."
+    ))
+}
+
 /// An inspection, and what the review reads beside it.
 struct Inspected {
     inspection: InspectionDto,
@@ -69,7 +84,7 @@ export PATH="$HOME/.local/bin:$worker_path"
 for tool in git tar gh codex claude; do
     if command -v "$tool" >/dev/null 2>&1; then printf '%s\n' "$tool"; fi
 done
-for tool in node npm uv; do
+for tool in node npm npx uv; do
     if command -v "$tool" >/dev/null 2>&1 && "$tool" --version >/dev/null 2>&1; then printf '%s\n' "$tool"; fi
 done
 if command -v brew >/dev/null 2>&1 && [ "$(id -u)" != 0 ]; then
@@ -237,6 +252,9 @@ if [ -s "$HOME/.claude/.credentials.json" ]; then echo credential-file:claude; f
                 agents,
                 github,
                 sign_ins: sign_ins(),
+                warnings: openspec_warning(has("node"), has("npx"))
+                    .into_iter()
+                    .collect(),
             },
             manager,
             agents: source,

@@ -3,6 +3,7 @@
 //! on them.
 use crate::common::forge::{answer, check_states, stub_forge_cli};
 use crate::common::{assert_quiet, delete, get, harness, post_json, sh};
+use ariadne_core::Landing;
 use axum::http::StatusCode;
 use serde_json::{Value, json};
 
@@ -72,7 +73,7 @@ async fn enabled_repository(h: &crate::common::Harness) -> String {
         .json(
             post_json(
                 "/v1/repositories",
-                json!({"path": path, "forge": {"enabled": true}}),
+                json!({"default_workflow": "develop-review-land", "path": path, "forge": {"enabled": true}}),
             ),
             StatusCode::CREATED,
         )
@@ -381,7 +382,7 @@ async fn a_request_of_mine_has_a_row_once_a_task_opened_it_and_not_before() {
     let stub = stub_forge_cli(initial);
     let h = harness().forge_cli(&stub).await;
     let checkout = h.git_repo("repo");
-    let cast = h.active_cast_running(Some("develop-review-pr")).await;
+    let cast = h.active_cast_landing(Landing::Pr).await;
     let remote = h.dir.path().join("remote.git");
     sh(
         &checkout,
@@ -392,8 +393,8 @@ async fn a_request_of_mine_has_a_row_once_a_task_opened_it_and_not_before() {
             cast.task.branch
         ),
     );
-    h.advance_to(&cast.task, "pr").await;
-    let agent = h.agent_session(&cast, "pr").await;
+    h.advance_to(&cast.task, "land").await;
+    let agent = h.agent_session(&cast, "land").await;
     h.store
         .set_forge_integration(SetForgeIntegration {
             repository_id: cast.repo.id.clone(),

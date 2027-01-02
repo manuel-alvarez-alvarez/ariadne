@@ -190,11 +190,6 @@ fn fetch_values(path: &str) -> Vec<Value> {
         .collect()
 }
 
-/// One JSON document from the daemon, or nothing at all.
-fn fetch_value(path: &str) -> Option<Value> {
-    fetch_values(path).into_iter().next()
-}
-
 /// A JSON list from each selected host; anything else is no candidates.
 fn fetch(path: &str) -> Vec<Value> {
     fetch_values(path)
@@ -231,16 +226,6 @@ fn ids(rows: &[Value], help: impl Fn(&Value) -> String) -> Vec<CompletionCandida
         .rev()
         .map(|row| candidate(s(row, "id"), help(row)))
         .collect()
-}
-
-/// Every row of `path` that `keep` accepts, newest first, on its id.
-fn by_id(
-    path: &str,
-    keep: fn(&Value) -> bool,
-    help: impl Fn(&Value) -> String,
-) -> Vec<CompletionCandidate> {
-    let rows: Vec<Value> = fetch(path).into_iter().filter(keep).collect();
-    ids(&rows, help)
 }
 
 fn anything(_: &Value) -> bool {
@@ -294,6 +279,14 @@ pub(crate) fn retryable_task_ids() -> Vec<CompletionCandidate> {
     tasks_by_id(Some(TaskStatus::Failed), anything)
 }
 
+/// What `task approve` and `task send-back` can act on: the tasks that wait
+/// for the approval of the user, each one in progress.
+pub(crate) fn approvable_task_ids() -> Vec<CompletionCandidate> {
+    tasks_by_id(Some(TaskStatus::InProgress), |row| {
+        row["wait"] == "approval"
+    })
+}
+
 /// What `task cancel` can act on: everything that has not already finished or
 /// been cancelled. Seven statuses against a query that takes one, so the
 /// narrowing is here.
@@ -312,28 +305,6 @@ fn task_has_ended(row: &Value) -> bool {
 
 fn task_is_open(row: &Value) -> bool {
     status::<TaskStatus>(row).is_some_and(|s| !s.is_terminal())
-}
-
-// ---- goals ---------------------------------------------------------------
-
-fn goal_help(g: &Value) -> String {
-    format!("[{}] {}", s(g, "status"), s(g, "title"))
-}
-
-/// Goal ids, newest first (goal subcommands and `--goal` filters).
-pub(crate) fn goal_ids() -> Vec<CompletionCandidate> {
-    by_id("/v1/goals", anything, goal_help)
-}
-
-/// What `goal cancel` can act on: a goal still under way. `GET /v1/goals`
-/// takes as many statuses as we care to name, so the daemon does the filtering.
-pub(crate) fn cancellable_goal_ids() -> Vec<CompletionCandidate> {
-    by_id("/v1/goals?status=planning,active", anything, goal_help)
-}
-
-/// What `goal rm` can act on: a finished goal, the only kind it will delete.
-pub(crate) fn deletable_goal_ids() -> Vec<CompletionCandidate> {
-    by_id("/v1/goals?status=completed,cancelled", anything, goal_help)
 }
 
 // ---- sessions ------------------------------------------------------------
@@ -406,40 +377,30 @@ fn session_has_ended(row: &Value) -> bool {
     status::<SessionStatus>(row).is_some_and(|s| !s.is_live())
 }
 
-/// Session, task and goal ids (top-level `ariadne attach`), live sessions
-/// first: attaching wants a console that is live, and the rest of the list is
-/// there because a task or goal id attaches to the session of its seat.
+/// Session and task ids (top-level `ariadne attach`), live sessions first:
+/// attaching wants a console that is live, and the rest of the list is there
+/// because a task id attaches to the session of its seat.
 ///
-/// The three lists are read together on one round rather than one after
-/// another, so the budget covers the lot.
+/// The two lists are read together on one round rather than one after another,
+/// so the budget covers the lot.
 pub(crate) fn attach_ids() -> Vec<CompletionCandidate> {
-    let (mut sessions, mut tasks, mut goals) = (Vec::new(), Vec::new(), Vec::new());
+    let (mut sessions, mut tasks) = (Vec::new(), Vec::new());
     let hosts = per_host(|client| async move {
-        tokio::join!(
-            get(&client, "/v1/sessions"),
-            all_tasks(&client, None),
-            get(&client, "/v1/goals"),
-        )
+        tokio::join!(get(&client, "/v1/sessions"), all_tasks(&client, None))
     });
-    for (s, t, g) in hosts {
+    for (s, t) in hosts {
         sessions.extend(session_rows(s));
         tasks.extend(t);
-        goals.extend(rows(g));
     }
-    attach_order(sessions, tasks, goals)
+    attach_order(sessions, tasks)
 }
 
-/// Live sessions, then tasks and goals, then the sessions that have ended —
-/// each list newest first.
-fn attach_order(
-    sessions: Vec<Value>,
-    tasks: Vec<Value>,
-    goals: Vec<Value>,
-) -> Vec<CompletionCandidate> {
+/// Live sessions, then tasks, then the sessions that have ended — each list
+/// newest first.
+fn attach_order(sessions: Vec<Value>, tasks: Vec<Value>) -> Vec<CompletionCandidate> {
     let (live, ended): (Vec<Value>, Vec<Value>) = sessions.into_iter().partition(session_is_live);
     let mut out = session_candidates(&live, session_help);
     out.extend(ids(&tasks, task_help));
-    out.extend(ids(&goals, goal_help));
     out.extend(session_candidates(&ended, session_help));
     out
 }
@@ -491,25 +452,9 @@ pub(crate) fn dashboard_names() -> Vec<CompletionCandidate> {
         .collect()
 }
 
-/// Registered repository ids (repo subcommands, `goal create --repo`).
+/// Registered repository ids (repo subcommands).
 pub(crate) fn repo_ids() -> Vec<CompletionCandidate> {
     fetch("/v1/repositories").iter().map(repository).collect()
-}
-
-/// Repository of the goal named in `task create <goal> --repo`.
-///
-/// The goal id comes off the
-/// command line, where the goal was named as a positional.
-pub(crate) fn goal_repository() -> Vec<CompletionCandidate> {
-    let words: Vec<String> = std::env::args().collect();
-    let Some(goal) = goal_on_the_line(&words) else {
-        return Vec::new();
-    };
-    fetch_value(&format!("/v1/goals/{goal}"))
-        .as_ref()
-        .and_then(|g| g.get("repository"))
-        .map(|repo| vec![repository(repo)])
-        .unwrap_or_default()
 }
 
 /// One repository as a candidate: the id, described by the checkout it stands
@@ -521,51 +466,6 @@ fn repository(r: &Value) -> CompletionCandidate {
         _ => head,
     };
     candidate(s(r, "id"), help)
-}
-
-/// The goal id on a `task create` line, in whatever order its flags came.
-///
-/// Ids are ULIDs and no flag looks like one, but a flag's *value* can — a
-/// title with an id quoted in it, a `--depends-on` task — so a word some flag
-/// is eating is never the goal. What is left is the one positional `task
-/// create` has, wherever on the line it ended up.
-fn goal_on_the_line(words: &[String]) -> Option<String> {
-    let start = words.iter().position(|w| w == "create")? + 1;
-    let mut eaten = false;
-    for word in &words[start..] {
-        if let Some(takes_the_next) = flag(word) {
-            eaten = takes_the_next;
-            continue;
-        }
-        if !eaten && is_ulid(word) {
-            return Some(word.clone());
-        }
-        eaten = false;
-    }
-    None
-}
-
-/// Whether `word` is a flag and, if it is, whether its value is the *next*
-/// word rather than carried inside it: `--repo x` and `-d x` eat what follows,
-/// `--repo=x` and `-dx` have already eaten theirs.
-///
-/// A cluster of short flags ending in one that takes a value (`-yd x`) would
-/// need the parser to unpick, and reads here as a short flag carrying its own
-/// value. `task create` has exactly one short flag and it takes a value, so
-/// there is no cluster on the line this reads.
-fn flag(word: &str) -> Option<bool> {
-    if let Some(long) = word.strip_prefix("--") {
-        // A bare `--` is the end-of-flags separator, not a flag.
-        return (!long.is_empty()).then_some(!long.contains('='));
-    }
-    let short = word.strip_prefix('-')?;
-    // A bare `-` is a value like any other.
-    (!short.is_empty()).then_some(short.len() == 1)
-}
-
-/// How every id in Ariadne is spelled: a 26-character ULID.
-fn is_ulid(word: &str) -> bool {
-    word.len() == 26 && word.chars().all(|c| c.is_ascii_alphanumeric())
 }
 
 // ---- agents, prompts -----------------------------------------------------
@@ -950,10 +850,6 @@ mod tests {
         json!({"id": id, "status": status, "seat": "author", "model": "codex-acp:o3"})
     }
 
-    fn goal(id: &str, status: &str) -> Value {
-        json!({"id": id, "status": status, "title": "a goal"})
-    }
-
     fn kept(rows: &[Value], keep: fn(&Value) -> bool) -> Vec<&str> {
         rows.iter()
             .filter(|r| keep(r))
@@ -1199,7 +1095,7 @@ mod tests {
         );
     }
 
-    /// `ariadne attach` takes a session, task or goal id, and only a live
+    /// `ariadne attach` takes a session or task id, and only a live
     /// session has a live console: those come first, and the ones that have
     /// ended come last.
     #[test]
@@ -1209,82 +1105,9 @@ mod tests {
             session("01RUNNING", "running"),
         ];
         let tasks = vec![task("01TASK", "in_progress")];
-        let goals = vec![goal("01GOAL", "active")];
         assert_eq!(
-            offered(&attach_order(sessions, tasks, goals)),
-            ["01RUNNING", "01TASK", "01GOAL", "01EXITED"]
-        );
-    }
-
-    /// The goal of a `task create` is a positional, and completion has only
-    /// the raw line to find it on: whatever the flag order, and whatever a
-    /// flag is carrying.
-    #[test]
-    fn the_goal_is_found_wherever_task_create_put_it() {
-        let goal = "01J9ZQ4T7K3M8N2P5R6S7V8W9X";
-        assert_eq!(goal.len(), 26, "the fixture is ULID-shaped");
-        let other = "01AAAAAAAAAAAAAAAAAAAAAAAA";
-
-        let found = |line: &[&str]| goal_on_the_line(&words(line));
-        assert_eq!(
-            found(&["ariadne", "task", "create", goal, "--repo"]),
-            Some(goal.to_string()),
-        );
-        assert_eq!(
-            found(&["ariadne", "task", "create", "--title", "t", goal, "--repo"]),
-            Some(goal.to_string()),
-            "flags may come first",
-        );
-        assert_eq!(
-            found(&["ariadne", "task", "create", "--title", other, goal]),
-            Some(goal.to_string()),
-            "an id quoted inside a title is a value, not the goal",
-        );
-        assert_eq!(
-            found(&["ariadne", "task", "create", "--depends-on", other, goal]),
-            Some(goal.to_string()),
-            "and neither is the task another flag names",
-        );
-        assert_eq!(
-            found(&[
-                "ariadne",
-                "task",
-                "create",
-                &format!("--title={other}"),
-                goal
-            ]),
-            Some(goal.to_string()),
-            "a flag that carries its own value eats nothing after it",
-        );
-        assert_eq!(
-            found(&["ariadne", "task", "create", "-d", other, goal]),
-            Some(goal.to_string()),
-            "short flags take a value too",
-        );
-        assert_eq!(
-            found(&["ariadne", "task", "create", "-done thing", goal]),
-            Some(goal.to_string()),
-            "and a short flag may carry that value attached, eating nothing",
-        );
-        assert_eq!(
-            found(&["ariadne", "task", "create", &format!("-d{other}"), goal]),
-            Some(goal.to_string()),
-            "even when what it carries is itself id-shaped",
-        );
-        assert_eq!(
-            found(&["ariadne", "task", "create", "--", goal]),
-            Some(goal.to_string()),
-            "the end-of-flags separator is not a flag and eats nothing",
-        );
-        assert_eq!(
-            found(&["ariadne", "task", "create", "--repo"]),
-            None,
-            "nothing to complete against until a goal is on the line",
-        );
-        assert_eq!(
-            found(&["ariadne", "task", "ls"]),
-            None,
-            "and no goal is looked for on a line that creates nothing",
+            offered(&attach_order(sessions, tasks)),
+            ["01RUNNING", "01TASK", "01EXITED"]
         );
     }
 }

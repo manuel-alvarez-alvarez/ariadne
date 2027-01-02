@@ -11,13 +11,13 @@ import { beforeEach, expect, it } from "vitest"
 
 import { qk } from "@/api"
 import { DataTable } from "@/components/data-table"
-import { GoalTasks } from "@/features/goals/goal-tasks"
 import { stubEventSource } from "@/test/event-source"
-import { aGoal, aTask, aTaskList, aTaskPage, GOAL_ID } from "@/test/fixtures"
+import { aFanOutStep, aTask, aTaskList, aTaskPage } from "@/test/fixtures"
 import { daemonFetch, errorResponse, jsonResponse, renderScreen } from "@/test/harness"
 
 import { taskListQueryOptions } from "./queries"
 import { TaskPanel } from "./task-panel"
+import { TaskSubtasks } from "./task-subtasks"
 
 const TASK = aTask()
 
@@ -35,39 +35,38 @@ function answerEveryRead(body: unknown): void {
   daemonFetch.mockImplementation(() => Promise.resolve(jsonResponse(body)))
 }
 
-it("keeps an empty goal task list under the warning, and clears it on a successful retry", async () => {
+it("keeps an empty list of subtasks under the warning, and clears it on a successful retry", async () => {
   const user = userEvent.setup({ delay: null })
-  const { queryClient } = renderScreen(<GoalTasks host="local" goalId={GOAL_ID} steps={[]} />, {
+  const parent = aTask({ id: "parent", steps: [aFanOutStep()] })
+  const { queryClient } = renderScreen(<TaskSubtasks host="local" task={parent} steps={[]} />, {
     seed: (client) =>
       client.setQueryData(
-        taskListQueryOptions("local", { goal: GOAL_ID }).queryKey,
+        taskListQueryOptions("local", { parent: parent.id }).queryKey,
         aTaskList(aTaskPage([])),
       ),
   })
-  await screen.findByText("No tasks yet")
+  await screen.findByText("No subtasks yet")
 
   failEveryRead()
   await queryClient.refetchQueries({ queryKey: qk.tasks.lists("local") })
-  await screen.findByText("Could not refresh tasks")
-  expect(screen.getByText("No tasks yet")).toBeTruthy()
+  await screen.findByText("Could not refresh subtasks")
+  expect(screen.getByText("No subtasks yet")).toBeTruthy()
 
   answerEveryRead(aTaskPage([]))
   await user.click(screen.getByRole("button", { name: "Retry" }))
-  await waitFor(() => expect(screen.queryByText("Could not refresh tasks")).toBeNull())
-  expect(screen.getByText("No tasks yet")).toBeTruthy()
+  await waitFor(() => expect(screen.queryByText("Could not refresh subtasks")).toBeNull())
+  expect(screen.getByText("No subtasks yet")).toBeTruthy()
 })
 
 it("keeps the cached task and its empty history under warnings, and a retry clears them", async () => {
   const empty = "The task has not moved yet"
   const user = userEvent.setup({ delay: null })
-  const goal = aGoal({ id: GOAL_ID })
   const { queryClient } = renderScreen(
     <TaskPanel host="local" taskId={TASK.id} onClose={() => {}} />,
     {
-      route: "/goals?tab=history",
+      route: "/tasks?tab=history",
       seed: (client) => {
         client.setQueryData(qk.tasks.detail("local", TASK.id), TASK)
-        client.setQueryData(qk.goals.detail("local", goal.id), goal)
         client.setQueryData(qk.tasks.transitions("local", TASK.id), [])
       },
     },

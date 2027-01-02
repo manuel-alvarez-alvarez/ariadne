@@ -12,12 +12,13 @@ use crate::common;
 use axum::http::StatusCode;
 
 use ariadne_api::skills::{SkillDto, SkillSeat};
-use ariadne_core::{GoalStatus, Seat, TaskStatus};
+use ariadne_api::tasks::TaskDto;
+use ariadne_core::{Actor, Landing, Seat, TaskStatus};
 use ariadne_store::defaults::{
     BUILTIN_SKILLS, ORCHESTRATION_SKILL, PR_BABYSIT_SKILL, default_skill_document,
     default_system_prompt, skill_text,
 };
-use ariadne_store::{AgentSession, NewSkill, NewTask, NewTaskAgent, Task};
+use ariadne_store::{AgentSession, NewSkill, Store, Task};
 
 use common::{Harness, delete, get, harness, post, post_json, put_json};
 
@@ -26,32 +27,38 @@ use common::{Harness, delete, get, harness, post, post_json, put_json};
 #[tokio::test]
 async fn a_shipped_skill_runs_on_the_document_ariadne_ships() {
     let h = harness().await;
+    for name in ["coding", "openspec"] {
+        let shipped: SkillDto = h
+            .json(get(&format!("/v1/skills/{name}")), StatusCode::OK)
+            .await;
+        assert_eq!(shipped.document, default_skill_document(name).unwrap());
+        assert!(shipped.document_is_default);
+        assert!(shipped.builtin);
 
-    let shipped: SkillDto = h.json(get("/v1/skills/coding"), StatusCode::OK).await;
-    assert_eq!(shipped.document, default_skill_document("coding").unwrap());
-    assert!(shipped.document_is_default);
-    assert!(shipped.builtin);
-
-    let edited: SkillDto = h
+        let edited: SkillDto = h
         .json(
             put_json(
-                "/v1/skills/coding",
-                serde_json::json!({ "document": "---\nname: coding\ndescription: ours\n---\n" }),
+                &format!("/v1/skills/{name}"),
+                serde_json::json!({ "document": format!("---\nname: {name}\ndescription: ours\n---\n") }),
             ),
             StatusCode::OK,
         )
         .await;
-    assert_eq!(edited.summary, "ours");
-    assert!(!edited.document_is_default);
+        assert_eq!(edited.summary, "ours");
+        assert!(!edited.document_is_default);
 
-    let reset: SkillDto = h
-        .json(post("/v1/skills/coding/document/reset"), StatusCode::OK)
-        .await;
-    assert_eq!(reset.document, default_skill_document("coding").unwrap());
-    assert!(
-        reset.document_is_default,
-        "the reset dropped the text rather than copying the default in"
-    );
+        let reset: SkillDto = h
+            .json(
+                post(&format!("/v1/skills/{name}/document/reset")),
+                StatusCode::OK,
+            )
+            .await;
+        assert_eq!(reset.document, default_skill_document(name).unwrap());
+        assert!(
+            reset.document_is_default,
+            "the reset dropped the text rather than copying the default in"
+        );
+    }
 }
 
 /// Every skill Ariadne ships is seeded into a fresh database, and every one of
@@ -130,42 +137,32 @@ async fn a_skill_of_your_own_is_deleted_rather_than_reset() {
     assert_eq!(status, StatusCode::NOT_FOUND);
 }
 
-/// A skill a nonterminal goal's agent still loads is a 409; the same delete
-/// succeeds once that goal ends, since nothing more will ever staff from it.
+/// A skill that an agent of a task that has not ended still loads is a 409; the
+/// same delete succeeds once that task ends, since nothing more will load it.
 #[tokio::test]
-async fn a_skill_is_freed_for_deletion_once_the_goal_loading_it_ends() {
+async fn a_skill_is_freed_for_deletion_once_the_task_loading_it_ends() {
     let h = harness().await;
     h.store
         .create_skill(NewSkill {
             name: "api-design".into(),
+            scope: None,
             document: "---\nname: api-design\ndescription: mine\n---\n".into(),
         })
         .await
         .unwrap();
-    let (goal, repo) = h.goal().await;
+    let cast = h.cast().await;
     h.store
-        .create_task(NewTask {
-            goal_id: goal.id.clone(),
-            repo_id: repo.id.clone(),
-            title: "Shape it".into(),
-            description: "do things".into(),
-            agents: vec![NewTaskAgent::new(
-                "develop",
-                ["api-design"],
-                common::test_pin(),
-            )],
-            depends_on: vec![],
-        })
+        .set_agent_skills(&cast.develop().id, &["api-design".into()])
         .await
         .unwrap();
 
     let (status, _) = h.send(delete("/v1/skills/api-design")).await;
     assert_eq!(status, StatusCode::CONFLICT);
 
-    h.store
-        .end_goal(&goal.id, GoalStatus::Completed)
-        .await
-        .unwrap();
+    let (status, _) = h
+        .send(post(&format!("/v1/tasks/{}/cancel", cast.parent.id)))
+        .await;
+    assert_eq!(status, StatusCode::OK);
 
     let (status, _) = h.send(delete("/v1/skills/api-design")).await;
     assert_eq!(status, StatusCode::NO_CONTENT);
@@ -444,8 +441,8 @@ async fn a_shipped_skill_cannot_be_deleted() {
 #[tokio::test]
 async fn an_orchestrator_session_indexes_the_orchestration_skill() {
     let h = harness().await;
-    let goal = h.planning_goal().await;
-    let session = h.launcher.spawn_orchestrator(&goal.id).await.unwrap();
+    let parent = h.planning_parent().await;
+    let session = h.start_orchestrator(&parent).await.unwrap();
 
     let run_dir = h.launcher.cfg.run_dir.join(&session.id);
     let system = h
@@ -461,13 +458,16 @@ async fn an_orchestrator_session_indexes_the_orchestration_skill() {
         ariadne_store::defaults::skill_supplement(ORCHESTRATION_SKILL, Seat::Orchestrator)
             .expect("the orchestrator seat has an orchestration supplement")
             .trim();
+    let tool = ariadne_store::defaults::skill_supplement("openspec", Seat::Orchestrator)
+        .expect("the orchestrator seat has an openspec supplement")
+        .trim();
     assert_eq!(
         owed,
         format!(
-            "{}\n\n{supplement}",
+            "{}\n\n{supplement}\n\n{tool}",
             default_system_prompt(Seat::Orchestrator).trim()
         ),
-        "the seat's own text, then the supplement, word for word out of the code"
+        "the seat's own text, then the supplements, word for word out of the code"
     );
     let document = run_dir
         .join("skills")
@@ -492,9 +492,9 @@ async fn an_orchestrator_session_indexes_the_orchestration_skill() {
 #[tokio::test]
 async fn an_edited_orchestration_skill_reaches_the_next_launch() {
     let h = harness().await;
-    let goal = h.planning_goal().await;
+    let parent = h.planning_parent().await;
 
-    let first = h.launcher.spawn_orchestrator(&goal.id).await.unwrap();
+    let first = h.start_orchestrator(&parent).await.unwrap();
 
     const EDITED: &str = "---\nname: orchestration\ndescription: our playbook\n---\nAsk twice.\n";
     h.store
@@ -527,7 +527,7 @@ async fn an_edited_orchestration_skill_reaches_the_next_launch() {
     );
     h.launcher.kill_session(&first.id).await.unwrap();
 
-    let second = h.launcher.spawn_orchestrator(&goal.id).await.unwrap();
+    let second = h.start_orchestrator(&parent).await.unwrap();
     let document = h
         .launcher
         .cfg
@@ -544,7 +544,7 @@ async fn an_edited_orchestration_skill_reaches_the_next_launch() {
 }
 
 /// The session of the agent of column `step`, once the scheduler has started
-/// it: the goal is active and the task in progress, and the daemon moves it
+/// it: the parent waits for the task, which is in progress, and the daemon moves it
 /// forward to that column.
 async fn column_session(h: &Harness, task: &Task, step: &str) -> AgentSession {
     h.advance_to(task, step).await;
@@ -564,15 +564,15 @@ fn skill_file(h: &Harness, session: &AgentSession, skill: &str) -> std::path::Pa
 }
 
 /// A column's agent loads the skills it is staffed on, and no other: the
-/// `pr` column of `develop-review-pr` runs in the develop session, so that
+/// `land` column of a task that lands by a request runs in the develop session, so that
 /// agent is indexed on `coding` and on `pr-babysit`, over the seat text every
 /// column's agent owes.
 #[tokio::test]
-async fn a_columns_agent_loads_its_staffed_skills_and_the_pr_column_loads_pr_babysit() {
+async fn a_columns_agent_loads_its_staffed_skills_and_a_request_landing_loads_pr_babysit() {
     let h = harness().scheduler().await;
     h.git_repo("repo");
-    let cast = h.active_cast_running(Some("develop-review-pr")).await;
-    let pr = column_session(&h, &cast.task, "pr").await;
+    let cast = h.active_cast_landing(Landing::Pr).await;
+    let pr = column_session(&h, &cast.task, "land").await;
 
     let launch = h.launch_file(&pr.id).expect("a launch file");
     assert!(
@@ -638,6 +638,77 @@ async fn an_old_staffing_on_pull_request_reads_as_empty() {
     );
 }
 
+/// An open of the database is what an upgrade runs. It leaves the text that a
+/// user wrote over a shipped skill, and a reset still gives the new shipped
+/// text.
+#[tokio::test]
+async fn an_edited_skill_survives_the_upgrade() {
+    let h = harness().await;
+    for name in ["spec-writing", ORCHESTRATION_SKILL] {
+        let mine = format!("---\nname: {name}\ndescription: mine\n---\n\nMy own rules.\n");
+        let _: SkillDto = h
+            .json(
+                put_json(
+                    &format!("/v1/skills/{name}"),
+                    serde_json::json!({"document": mine}),
+                ),
+                StatusCode::OK,
+            )
+            .await;
+
+        Store::open(h.dir.path().join("test.db")).await.unwrap();
+
+        let kept: SkillDto = h.get(&format!("/v1/skills/{name}")).await;
+        assert_eq!(kept.document, mine);
+        assert!(kept.builtin && !kept.document_is_default, "{name}");
+        let reset: SkillDto = h
+            .json(
+                post(&format!("/v1/skills/{name}/document/reset")),
+                StatusCode::OK,
+            )
+            .await;
+        assert_eq!(reset.document, default_skill_document(name).unwrap());
+    }
+}
+
+/// A dropped skill stays, with no text, while an agent of an unfinished task
+/// loads it. The first open after the task ends takes out the staffing and the
+/// row, and the task keeps its other skills (skills-and-staffed-agents,
+/// "Dropped row that an unfinished task loads" and "Staffing of an ended task
+/// on a dropped skill").
+#[tokio::test]
+async fn a_dropped_skill_stays_while_a_task_loads_it() {
+    let h = harness().await;
+    let cast = h.cast().await;
+    h.stage_dropped_skill(&cast.develop().id, "pull-request", 2)
+        .await;
+    h.advance(&cast.task, TaskStatus::InProgress).await;
+    let database = h.dir.path().join("test.db");
+
+    Store::open(&database).await.unwrap();
+
+    let kept: SkillDto = h.get("/v1/skills/pull-request").await;
+    assert!(kept.builtin);
+    assert_eq!(kept.document, "");
+
+    h.store
+        .transition_task(
+            &cast.task.id,
+            TaskStatus::Finished,
+            Actor::Daemon,
+            None,
+            Some("cafe1234"),
+        )
+        .await
+        .unwrap();
+    Store::open(&database).await.unwrap();
+
+    h.error(get("/v1/skills/pull-request"), StatusCode::NOT_FOUND)
+        .await;
+    let task: TaskDto = h.get(&format!("/v1/tasks/{}", cast.task.id)).await;
+    assert_eq!(task.agents[0].skills, ["coding", "merge"]);
+}
+
 /// The system prompt of a seat is Ariadne's own and says nothing about the
 /// work: what an agent can do arrives as an index of its skills, one line
 /// each, with the document left on disk for the agent to read when it needs
@@ -655,4 +726,103 @@ fn a_seat_prompt_carries_only_what_the_seat_owes() {
             );
         }
     }
+}
+
+/// `specification` is a scope of a skill: the shipped `openspec` has it, and a
+/// skill of the user's own can name it (http-api-event-stream-and-usage,
+/// "Specification scope of a skill"). A skill that names no scope has none.
+#[tokio::test]
+async fn a_skill_takes_the_specification_scope() {
+    let h = harness().await;
+    let create = |body| post_json("/v1/skills", body);
+    let document = "---\nname: ours\ndescription: ours\n---\n";
+    let _: SkillDto = h
+        .json(
+            create(serde_json::json!(
+                {"name": "ours", "document": document, "scope": "specification"}
+            )),
+            StatusCode::CREATED,
+        )
+        .await;
+    let _: SkillDto = h
+        .json(
+            create(serde_json::json!({"name": "plain", "document": document})),
+            StatusCode::CREATED,
+        )
+        .await;
+    h.error(
+        create(serde_json::json!({"name": "odd", "document": document, "scope": "odd"})),
+        StatusCode::UNPROCESSABLE_ENTITY,
+    )
+    .await;
+
+    let listed: serde_json::Value = h.get("/v1/skills").await;
+    let scope_of = |name: &str| {
+        let skills = listed.as_array().unwrap();
+        skills.iter().find(|s| s["name"] == name).unwrap()["scope"].clone()
+    };
+    assert_eq!(scope_of("openspec"), "specification");
+    assert_eq!(scope_of("ours"), "specification");
+    assert_eq!(scope_of("coding"), "produce");
+    assert!(scope_of("plain").is_null());
+}
+
+/// A skill that the saved subflow of an open task names stays, also before a
+/// subtask loads it. The end of the task frees it
+/// (skills-and-staffed-agents, "Delete of a skill that a task names").
+#[tokio::test]
+async fn a_skill_that_saved_steps_name_stays() {
+    use crate::subtasks::task_on;
+    use crate::workflow_steps::session_at;
+
+    let h = harness().scheduler().await;
+    h.store
+        .create_skill(NewSkill {
+            name: "api-design".into(),
+            scope: None,
+            document: "---\nname: api-design\ndescription: mine\n---\n".into(),
+        })
+        .await
+        .unwrap();
+    let document = "name: skilled-fan
+steps:
+  - id: plan
+    title: Plan
+    subflow:
+      - id: build
+        title: Build
+        skills: [api-design]
+  - id: validate
+    title: Validate
+";
+    let task = task_on(&h, "skilled-fan", document, &["plan", "validate"]).await;
+    session_at(&h, &task, "plan").await;
+
+    let refused = h
+        .error(delete("/v1/skills/api-design"), StatusCode::CONFLICT)
+        .await;
+    assert!(refused.error.message.contains("saved steps"), "{refused:?}");
+
+    let _: TaskDto = h
+        .json(
+            post(&format!("/v1/tasks/{}/cancel", task.id)),
+            StatusCode::OK,
+        )
+        .await;
+    // The workflow names the skill too, and the saved steps are a copy of
+    // it. With the workflow gone, only the ended task names the skill.
+    let (status, said) = h.send(delete("/v1/workflows/skilled-fan")).await;
+    assert_eq!(
+        status,
+        StatusCode::NO_CONTENT,
+        "{}",
+        String::from_utf8_lossy(&said)
+    );
+    let (status, said) = h.send(delete("/v1/skills/api-design")).await;
+    assert_eq!(
+        status,
+        StatusCode::NO_CONTENT,
+        "{}",
+        String::from_utf8_lossy(&said)
+    );
 }

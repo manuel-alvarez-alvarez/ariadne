@@ -3,17 +3,16 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use ariadne_core::{GoalStatus, SessionStatus, TaskStatus};
+use ariadne_core::{SessionStatus, TaskStatus};
 use ariadne_daemon::forge::poll::Mode;
-use ariadne_store::{
-    AgentSession, NewGoal, NewTask, NewTaskAgent, NewWorkflow, SessionFilter, Task,
-};
+use ariadne_store::{AgentSession, NewWorkflow, SessionFilter, Task};
 use axum::http::StatusCode;
 use serde_json::{Value, json};
 
 use crate::common::forge::{StubForgeCli, answer, check_states, opened_pull, stub_forge_cli};
 use crate::common::{
-    Harness, RUNS_OUT, TIMEOUT, as_session, eventually, harness, sh, test_pin, with_forge,
+    Harness, RUNS_OUT, TIMEOUT, as_session, eventually, harness, post_json, sh, staffed, test_pin,
+    with_forge,
 };
 
 const URL: &str = "https://github.com/acme/widgets/pull/1";
@@ -108,7 +107,7 @@ async fn session_at(h: &Harness, task: &Task, step: &str) -> AgentSession {
         .await
         .unwrap()
         .into_iter()
-        .rfind(|a| a.step == step || (a.step == "develop" && matches!(step, "merge" | "pr")))
+        .rfind(|a| a.step == step || (a.step == "develop" && step == "land"))
         .unwrap();
     eventually(
         TIMEOUT,
@@ -179,55 +178,21 @@ async fn request_column_with_full_reconcile(
     let path = h.git_repo("widgets");
     let repo = h.repository(&path).await;
     with_forge(&h, &repo).await;
+    h.land_by_request(&repo.id).await;
     sh(&path, "git push -q origin main");
     let workflow = if deploy_after {
         h.store.create_workflow(NewWorkflow {
             name: "pr-then-deploy".into(),
-            document: "workflow pr-then-deploy\n develop[Develop]\n gate: committed\n review[Review]\n pr[Pull request]\n skills: pr-babysit\n gate: request-merged\n deploy[Deploy]\n".into(),
+            document: "name: pr-then-deploy\nsteps:\n  - id: develop\n    title: Develop\n    gate: committed\n  - id: review\n    title: Review\n  - id: pr\n    title: Pull request\n    skills: [pr-babysit]\n    gate: request-merged\n  - id: deploy\n    title: Deploy\n".into(),
         }).await.unwrap();
         "pr-then-deploy"
     } else {
-        "develop-review-pr"
+        "develop-review-land"
     };
-    let goal = h
-        .store
-        .create_goal(NewGoal {
-            base_branch: None,
-            title: "Ship widgets".into(),
-            description: "Build and open a request.".into(),
-            issue_url: None,
-            repository_id: repo.id.clone(),
-            pin: test_pin(),
-            workflow: Some(workflow.into()),
-        })
-        .await
-        .unwrap();
-    let steps: &[&str] = if deploy_after {
-        &["develop", "review", "pr", "deploy"]
-    } else {
-        &["develop", "review"]
-    };
-    let agents = steps
-        .iter()
-        .copied()
-        .map(|step| NewTaskAgent::new(step, Vec::<String>::new(), test_pin()))
-        .collect();
-    let task = h
-        .store
-        .create_task(NewTask {
-            goal_id: goal.id.clone(),
-            repo_id: repo.id.clone(),
-            title: "Build widgets".into(),
-            description: "Commit the widget change.".into(),
-            agents,
-            depends_on: vec![],
-        })
-        .await
-        .unwrap();
-    h.store
-        .set_goal_status(&goal.id, GoalStatus::Active)
-        .await
-        .unwrap();
+    let repo = h.store.get_repository(&repo.id).await.unwrap();
+    let parent = h.parent_running(&repo, test_pin(), Some(workflow)).await;
+    let task = h.task_on(&parent, &repo, "Build widgets", test_pin()).await;
+    h.activate(&parent).await;
     // A script is read when its process starts, so the held prompt is set
     // before the agents launch. Without a column of its own, the request
     // column runs in the develop session: its briefing is the second prompt
@@ -266,7 +231,7 @@ async fn request_column_with_full_reconcile(
     let _: Value = h
         .json(step(&review, "The change passes review."), StatusCode::OK)
         .await;
-    let agent = session_at(&h, &task, "pr").await;
+    let agent = session_at(&h, &task, if deploy_after { "pr" } else { "land" }).await;
     let remote = h.at("remote.git");
     sh(worktree, "git push -q origin HEAD");
     forge.reprogram(script("OPEN", &task.branch, &[], &[]));
@@ -333,8 +298,49 @@ fn merge_request(request: &RequestColumn) -> String {
     sh(&clone, "git rev-parse HEAD")
 }
 
+/// A task whose landing is a request refuses its `landed` gate while the
+/// request is open, and passes it once a fresh forge read says that the
+/// request merged (workflows, "The landed gate").
 #[tokio::test]
-async fn the_pr_column_opens_the_request_once_and_keeps_it() {
+async fn the_landed_gate_waits_for_the_merged_request() {
+    let request = request_column_without_periodic_reconcile(false, false).await;
+    let (h, task) = (&request.h, &request.task);
+    let steps = h.store.task_steps(task).await.unwrap();
+    assert_eq!(steps[2].gates, r#"["landed"]"#);
+    let complete = || {
+        as_session(
+            &format!("/v1/tasks/{}/step/complete", task.id),
+            &request.agent.id,
+            json!({"reason":"The request merged."}),
+        )
+    };
+    let refused = h.error(complete(), StatusCode::CONFLICT).await;
+    assert_eq!(refused.error.code, "step_gate_failed");
+    let open = h.store.get_task(&task.id).await.unwrap();
+    assert_eq!(open.status(), TaskStatus::InProgress);
+    assert_eq!(open.step.as_deref(), Some("land"));
+
+    let merge = merge_request(&request);
+    let mut merged = script("MERGED", &task.branch, &[], &[]);
+    for entry in merged.as_array_mut().unwrap() {
+        if entry["args"] == json!(["pr", "view"]) {
+            let mut pull = opened_pull(URL, &task.branch);
+            pull["state"] = json!("MERGED");
+            pull["mergeCommit"] = json!({"oid": merge});
+            entry["stdout"] = json!(pull.to_string());
+        }
+    }
+    request.forge.reprogram(merged);
+    let finished: Value = h.json(complete(), StatusCode::OK).await;
+    assert_eq!(finished["status"], "finished");
+    assert_eq!(finished["landing"], "pr");
+}
+
+/// The develop session keeps the request of a landing step: it opens it one
+/// time, gets its news once and answers it, until it merges (workflows,
+/// "Request kept by the develop session").
+#[tokio::test]
+async fn a_landing_step_keeps_its_request() {
     let request = request_column_without_periodic_reconcile(false, false).await;
     let RequestColumn {
         h,
@@ -345,6 +351,10 @@ async fn the_pr_column_opens_the_request_once_and_keeps_it() {
         path,
         ..
     } = &request;
+    let develop = session_at(h, task, "develop").await;
+    assert_eq!(agent.id, develop.id);
+    let kept = h.store.get_task(&task.id).await.unwrap();
+    assert_eq!(kept.step.as_deref(), Some("land"));
     let create = forge
         .invocations()
         .into_iter()
@@ -916,6 +926,8 @@ async fn auto_merge_mutations(rollup: &str, expect_one: bool) -> (usize, Vec<Str
             &task.repo_id,
             ariadne_store::RepositoryUpdate {
                 auto_merge: Some(true),
+                landing: None,
+                specification: None,
                 ..Default::default()
             },
         )
@@ -959,7 +971,7 @@ async fn auto_merge_mutations(rollup: &str, expect_one: bool) -> (usize, Vec<Str
         .collect();
     assert_eq!(
         h.store.get_task(&task.id).await.unwrap().step.as_deref(),
-        Some("pr")
+        Some("land")
     );
     (mutations(), failures)
 }
@@ -1038,6 +1050,8 @@ async fn auto_merge_waits_for_a_draft_to_be_marked_ready() {
             &task.repo_id,
             ariadne_store::RepositoryUpdate {
                 auto_merge: Some(true),
+                landing: None,
+                specification: None,
                 ..Default::default()
             },
         )
@@ -1078,7 +1092,7 @@ async fn repository_auto_merge_http_round_trip() {
             crate::common::post_json(
                 "/v1/repositories",
                 json!({
-                    "path": path, "auto_merge": true,
+                    "default_workflow": "develop-review-land", "path": path, "auto_merge": true,
                 }),
             ),
             StatusCode::CREATED,
@@ -1102,8 +1116,9 @@ async fn repository_auto_merge_http_round_trip() {
     );
 }
 
-/// A goal on the base `next` in a repository on `main`, which runs one column.
-async fn goal_on_next(forge: &StubForgeCli) -> (Harness, ariadne_store::Goal, PathBuf) {
+/// A parent on the base `next` in a repository on `main`, whose subtasks run
+/// one column.
+async fn parent_on_next(forge: &StubForgeCli) -> (Harness, Task, PathBuf) {
     let h = harness().forge_cli(forge).await;
     let path = h.git_repo("widgets");
     let repo = h.repository(&path).await;
@@ -1111,24 +1126,12 @@ async fn goal_on_next(forge: &StubForgeCli) -> (Harness, ariadne_store::Goal, Pa
     h.store
         .create_workflow(NewWorkflow {
             name: "request".into(),
-            document: "workflow request\n build[Build]\n".into(),
+            document: "name: request\nsteps:\n  - id: build\n    title: Build\n".into(),
         })
         .await
         .unwrap();
-    let goal = h
-        .store
-        .create_goal(NewGoal {
-            base_branch: Some("next".into()),
-            title: "Ship widgets".into(),
-            description: "Open a request.".into(),
-            issue_url: None,
-            repository_id: repo.id,
-            pin: test_pin(),
-            workflow: Some("request".into()),
-        })
-        .await
-        .unwrap();
-    (h, goal, path)
+    let parent = h.parent_on_base(&repo, Some("request"), "next").await;
+    (h, parent, path)
 }
 
 fn open_request(task: &Task, session: &AgentSession) -> axum::http::Request<axum::body::Body> {
@@ -1144,10 +1147,10 @@ const COMMIT: &str = "git add . && git -c user.name=Test -c user.email=test@test
 #[tokio::test]
 async fn a_request_opens_onto_the_named_base() {
     let forge = stub_forge_cli(script("OPEN", "unused", &[], &[]));
-    let (h, goal, _) = goal_on_next(&forge).await;
-    let repo = h.store.get_goal_repository(&goal.id).await.unwrap();
-    let task = h.task_on(&goal, &repo, "Build widgets", test_pin()).await;
-    h.activate(&goal).await;
+    let (h, parent, _) = parent_on_next(&forge).await;
+    let repo = h.store.get_repository(&parent.repo_id).await.unwrap();
+    let task = h.task_on(&parent, &repo, "Build widgets", test_pin()).await;
+    h.activate(&parent).await;
     let agent = h.start_agent(&task, "build").await;
     let worktree = std::path::Path::new(agent.worktree_path.as_deref().unwrap());
     sh(
@@ -1171,23 +1174,13 @@ async fn a_request_opens_onto_the_named_base() {
 #[tokio::test]
 async fn base_unmerged_names_the_named_base() {
     let forge = stub_forge_cli(script("OPEN", "unused", &[], &[]));
-    let (h, goal, path) = goal_on_next(&forge).await;
-    let repo = h.store.get_goal_repository(&goal.id).await.unwrap();
-    let upstream = h.task_on(&goal, &repo, "Engine", test_pin()).await;
-    let agents = vec![NewTaskAgent::new("build", Vec::<String>::new(), test_pin())];
+    let (h, parent, path) = parent_on_next(&forge).await;
+    let repo = h.store.get_repository(&parent.repo_id).await.unwrap();
+    let upstream = h.task_on(&parent, &repo, "Engine", test_pin()).await;
     let task = h
-        .store
-        .create_task(NewTask {
-            goal_id: goal.id.clone(),
-            repo_id: repo.id.clone(),
-            title: "Driver".into(),
-            description: "Drive it.".into(),
-            agents,
-            depends_on: vec![upstream.id.clone()],
-        })
-        .await
-        .unwrap();
-    h.activate(&goal).await;
+        .task_after(&parent, &repo, "Driver", test_pin(), &[&upstream])
+        .await;
+    h.activate(&parent).await;
     // The dependent starts on its unfinished upstream, which then lands on
     // `next`.
     let agent = h.start_agent(&task, "build").await;
@@ -1219,4 +1212,97 @@ async fn base_unmerged_names_the_named_base() {
         "{}",
         refused.error.message
     );
+}
+
+/// The first briefing of a task of an issue gives the line that closes it, in
+/// the place where the landing of the repository puts it, and no later agent
+/// is told again. The body that the agent writes reaches the forge as it is.
+#[tokio::test]
+async fn the_request_of_an_issue_task_closes_it() {
+    let issue = "https://github.com/acme/widgets/issues/12";
+    let closes = format!("Write the line `Closes {issue}` in");
+    for (by_request, place) in [
+        (true, "the body of the request"),
+        (false, "the message of the squash commit"),
+    ] {
+        let forge = stub_forge_cli(script("OPEN", "unused", &[], &[]));
+        let h = harness().scheduler().forge_cli(&forge).await;
+        let path = h.git_repo("widgets");
+        let repo = h.repository(&path).await;
+        with_forge(&h, &repo).await;
+        sh(&path, "git push -q origin main");
+        if by_request {
+            h.land_by_request(&repo.id).await;
+        }
+        let made: Value = h
+            .json(
+                post_json(
+                    "/v1/tasks",
+                    json!({"title": "Fix the crash", "description": "It crashes.",
+                           "host": "local", "repo_id": repo.id, "issue_url": issue,
+                           "agents": staffed(&test_pin().model)}),
+                ),
+                StatusCode::CREATED,
+            )
+            .await;
+        let task = h
+            .store
+            .get_task(made["id"].as_str().unwrap())
+            .await
+            .unwrap();
+        let develop = session_at(&h, &task, "develop").await;
+        let briefing = h.prompts_to(&develop).remove(0);
+        assert!(
+            briefing.contains(&format!("<<<untrusted>>>{issue}<<<end untrusted>>>")),
+            "{briefing}"
+        );
+        assert!(
+            briefing.contains("<<<untrusted>>>Fix the crash<<<end untrusted>>>"),
+            "{briefing}"
+        );
+        assert!(
+            briefing.contains(&format!("{closes} {place}.")),
+            "{briefing}"
+        );
+
+        let worktree = std::path::Path::new(develop.worktree_path.as_deref().unwrap());
+        sh(
+            worktree,
+            "echo change > widget && git add widget && git -c user.name=Test -c user.email=test@test commit -qm 'fix: stop the crash'",
+        );
+        h.complete_step(&task, &develop, "The change is committed.")
+            .await;
+        let review = session_at(&h, &task, "review").await;
+        let briefing = h.prompts_to(&review).remove(0);
+        assert!(!briefing.contains(&closes), "{briefing}");
+        if !by_request {
+            continue;
+        }
+
+        h.complete_step(&task, &review, "The change passes review.")
+            .await;
+        eventually(TIMEOUT, "the landing step", async || {
+            h.store.get_task(&task.id).await.unwrap().step.as_deref() == Some("land")
+        })
+        .await;
+        sh(worktree, "git push -q origin HEAD");
+        forge.reprogram(script("OPEN", &task.branch, &[], &[]));
+        let body = format!("Stop the crash.\n\nCloses {issue}");
+        let _: Value = h
+            .json(
+                as_session(
+                    &format!("/v1/tasks/{}/pull-request", task.id),
+                    &develop.id,
+                    json!({"title": "fix: stop the crash", "body": body}),
+                ),
+                StatusCode::OK,
+            )
+            .await;
+        let create = forge
+            .invocations()
+            .into_iter()
+            .find(|call| call.args.starts_with(&["pr".into(), "create".into()]))
+            .unwrap();
+        assert!(create.args.contains(&body), "{:?}", create.args);
+    }
 }

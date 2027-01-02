@@ -24,7 +24,7 @@ function Screen() {
       <a href="file:///tmp/secret">File</a>
       <a href="https://example.com/blocked-script">Script</a>
       <a href="ariadne://settings">Custom</a>
-      <a href="#/goals">Goals</a>
+      <a href="#/tasks">Tasks</a>
     </>
   )
 }
@@ -75,7 +75,7 @@ it("ignores an internal link", async () => {
   const user = userEvent.setup({ delay: null })
   const { getByText } = mount()
 
-  await user.click(getByText("Goals"))
+  await user.click(getByText("Tasks"))
 
   expect(openUrl).not.toHaveBeenCalled()
 })
@@ -84,10 +84,10 @@ it("leaves a same-origin Tauri fragment link alone", () => {
   mount()
   const target = document.createElement("span")
   const anchor = {
-    href: "tauri://localhost/#goals",
+    href: "tauri://localhost/#tasks",
     origin: window.location.origin,
     protocol: "tauri:",
-    textContent: "Goals",
+    textContent: "Tasks",
   } as HTMLAnchorElement
   vi.spyOn(target, "closest").mockReturnValue(anchor)
   document.body.append(target)

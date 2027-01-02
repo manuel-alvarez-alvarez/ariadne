@@ -1,4 +1,4 @@
-//! Initial titles for goals and tasks created without one.
+//! Initial titles for tasks created without one.
 
 use crate::{Result, StoreError};
 

@@ -3,18 +3,17 @@
  * hand-writing paths so a feature can move its routes without breaking the
  * links other features have to it.
  *
- * Goals, tasks and sessions have no pages of their own: their details open in
- * side panels driven by search params (`?goal=` on the goals board, `?task=`
- * on any screen but the sessions one, `?session=` on its own for a session's
- * own panel, and `?tab=sessions&session=` for a session *inside* a goal's or a
- * task's panel), which `src/components/detail-panels.tsx` reads. The sessions
- * screen is the exception because it claims `?goal=` and `?task=` as the
- * filters they are for the daemon's own list endpoint. A pinned goal or task
- * panel that the sidebar takes there travels in `?panel_goal=` or
+ * Tasks and sessions have no pages of their own: their details open in side
+ * panels driven by search params (`?task=` on any screen but the sessions one,
+ * `?session=` on its own for a session's own panel, and
+ * `?tab=sessions&session=` for a session *inside* a task's panel), which
+ * `src/components/detail-panels.tsx` reads. The sessions screen is the
+ * exception because it claims `?task=` as the filter it is for the daemon's own
+ * list endpoint. A pinned task panel that the sidebar takes there travels in
  * `?panel_task=` instead (see {@link carriedPanelSearch}).
  *
- * Each panel param has a `?host=` beside it: the host the goal, task, session
- * or pull request lives on. Every helper that opens a panel takes that host,
+ * Each panel param has a `?host=` beside it: the host the task, session or
+ * pull request lives on. Every helper that opens a panel takes that host,
  * and writes `?host=` for a named host only, so a link without one — every
  * link from before hosts, and every one to `local` — resolves to `local`.
  */
@@ -69,10 +68,10 @@ export const DASHBOARD_PARAM = "dashboard"
 const FOCUS_PARAM = "focus"
 
 /**
- * The params a goal or task panel travels in on the sessions screen, which
- * reads `?goal=` and `?task=` as its list filters.
+ * The param a task panel travels in on the sessions screen, which reads
+ * `?task=` as its list filter.
  */
-const SESSIONS_PANEL_PARAMS = { goal: "panel_goal", task: "panel_task" } as const
+const SESSIONS_TASK_PANEL = "panel_task"
 
 export const paths = {
   /** The Forge screen, which opens on its pull requests tab. */
@@ -81,7 +80,7 @@ export const paths = {
   pullRequests: () => "/forge/pull-requests",
   pullRequest: (id: string, current = new URLSearchParams(), host: Host = LOCAL_HOST) => {
     const next = withHost(new URLSearchParams(current), host)
-    for (const key of ["task", "goal", "session", "tab", ...Object.values(SESSIONS_PANEL_PARAMS)]) {
+    for (const key of ["task", "session", "tab", SESSIONS_TASK_PANEL]) {
       next.delete(key)
     }
     next.set("pr", id)
@@ -89,10 +88,11 @@ export const paths = {
   },
   /** The open issues of the enabled repositories, Forge's second tab (issues-and-goals). */
   issues: () => "/forge/issues",
-  goals: () => "/goals",
-  /** The goals board with this goal's panel open, on the goal's host. */
-  goal: (goalId: string, host: Host = LOCAL_HOST) =>
-    `/goals?${withHost(new URLSearchParams({ goal: goalId }), host).toString()}`,
+  /** The tasks board. */
+  tasks: () => "/tasks",
+  /** The tasks board with this task's panel open, on the task's host. */
+  task: (taskId: string, host: Host = LOCAL_HOST) =>
+    `/tasks?${withHost(new URLSearchParams({ task: taskId }), host).toString()}`,
   skills: () => "/skills",
   workflows: () => "/workflows",
   workflow: (name: string) => `/workflows?${WORKFLOW_PARAM}=${encodeURIComponent(name)}`,
@@ -115,19 +115,24 @@ export const paths = {
   permissions: () => "/permissions",
   repositories: () => "/repositories",
   dashboards: () => "/dashboards",
-  /**
-   * The goals board with this goal's panel open on one of its sessions.
-   *
-   * The only way to show an orchestrator session, which belongs to no task: the goal
-   * panel opens on the board and nowhere else (see `detail-panels.tsx`), so
-   * this leaves whatever screen the link was on.
-   */
-  goalSession: (goalId: string, sessionId: string, host: Host = LOCAL_HOST) =>
-    `/goals?${withHost(new URLSearchParams({ goal: goalId, tab: "sessions", session: sessionId }), host).toString()}`,
 } as const
 
+/**
+ * Where a link to the board of an earlier release goes now: the goal it names
+ * is a task with the same id. A task that the link names too is the panel it
+ * opened, and its statuses were those of goals, so they go.
+ */
+export function oldBoardLink(current: URLSearchParams, goalId = current.get("goal")): string {
+  const next = new URLSearchParams(current)
+  next.delete("goal")
+  next.delete("status")
+  if (goalId && !next.has("task")) next.set("task", goalId)
+  const search = next.toString()
+  return search ? `${paths.tasks()}?${search}` : paths.tasks()
+}
+
 /** The panels one pane can hold, in the order a URL naming several is read. */
-const PANEL_KINDS = ["pr", "task", "goal", "session"] as const
+const PANEL_KINDS = ["pr", "task", "session"] as const
 
 interface ShownPanel {
   kind: (typeof PANEL_KINDS)[number]
@@ -137,9 +142,7 @@ interface ShownPanel {
 }
 
 function panelParam(pathname: string, kind: ShownPanel["kind"]): string {
-  return pathname === paths.sessions() && (kind === "goal" || kind === "task")
-    ? SESSIONS_PANEL_PARAMS[kind]
-    : kind
+  return pathname === paths.sessions() && kind === "task" ? SESSIONS_TASK_PANEL : kind
 }
 
 /** Which panel the URL names on the screen at `pathname`, or `null` for none. */
@@ -173,10 +176,9 @@ export function carriedPanelSearch(from: string, current: URLSearchParams, to: s
  *
  * `replace` is set only where it matters — the caller's `navigate`/`Link`
  * otherwise pushes, which is right for opening a panel from a list. It is
- * true exactly where a target drops a `goal` that was open: a task panel
- * swaps into the goal's place in the same history entry rather than stacking
- * a new one over it, which is what keeps closing the task from stepping back
- * into the goal it replaced (`routes/panel-history.ts`).
+ * true where the panel takes the place of the one that is open: it then takes
+ * its history entry too, which keeps a close from stepping back into the panel
+ * that it replaced (`routes/panel-history.ts`).
  */
 interface PanelTarget {
   pathname?: string
@@ -185,62 +187,19 @@ interface PanelTarget {
 }
 
 /**
- * The target that opens the task's panel over the current screen: same
- * pathname, `?task=` added, every other filter or panel param kept — so a
- * task opened from a goal's lane replaces that goal's panel in the pane.
- *
- * Right only on a screen where `?task=` *is* a panel, so every caller goes
- * through {@link taskPanelFrom}, which knows the one screen where it is not.
- *
- * The panel's own params go: `tab` and `session` belong to whichever panel
- * put them there, and would otherwise open the new one on a tab or a session
- * that is not its. `goal` goes too — a task panel replaces the goal's rather
- * than sitting over it, and the task's own `goal_id` is the way back (see
- * `features/tasks/task-panel.tsx`'s breadcrumb). Every caller gets the
- * `replace` this drop asks for by reading it off the returned target —
- * {@link PanelTarget} — rather than working it out again itself.
- */
-function taskPanelTo(
-  current: URLSearchParams,
-  taskId: string,
-  host: Host = LOCAL_HOST,
-): PanelTarget {
-  const next = withHost(withoutArrival(current), host)
-  const replace = next.has("goal") || next.has("pr")
-  next.delete("pr")
-  next.set("task", taskId)
-  next.delete("tab")
-  next.delete("session")
-  next.delete("goal")
-  return replace ? { search: `?${next.toString()}`, replace } : { search: `?${next.toString()}` }
-}
-
-/**
- * The target that opens the goal's panel on the board, keeping the board's own
- * params. Every param of the panel open before goes: a `task` or a `pr` would
- * stay in the pane, and a `session` would open the new goal on a session that
- * is not its own, or that its host does not have.
- */
-export function goalPanelTo(
-  current: URLSearchParams,
-  goalId: string,
-  host: Host = LOCAL_HOST,
-): PanelTarget {
-  const next = withHost(withoutArrival(current), host)
-  for (const param of ["pr", "task", "tab", "session"]) next.delete(param)
-  next.set("goal", goalId)
-  return { search: `?${next.toString()}` }
-}
-
-/**
- * Where a task's panel opens from the screen at `pathname` — over that screen,
- * with the one exception the app has.
+ * Where a task's panel opens from the screen at `pathname`: over that screen,
+ * every filter of it kept, with the one exception the app has.
  *
  * On the sessions screen `?task=` is that screen's own filter rather than a
  * panel (`features/sessions/filters.ts`), so the panel opens on the board
  * instead: something that says "task" has to show the task, not quietly narrow
- * the list underneath. Over a goal or pull request panel there, it replaces
- * that panel's entry, as {@link taskPanelTo} does everywhere else.
+ * the list underneath. Where a carried task panel is open there, the task takes
+ * its place in `?panel_task=`, and the list keeps its filters.
+ *
+ * The panel's own params go: `tab` and `session` belong to whichever panel put
+ * them there, and would otherwise open the new one on a tab or a session that
+ * is not its. An open task or pull request panel gives way in the same history
+ * entry, so a close does not step back into it.
  *
  * The rule lives here because every way into a task panel has to obey it — the
  * palette's rows, the task a create dialog has just made, the links inside a
@@ -253,13 +212,19 @@ export function taskPanelFrom(
   taskId: string,
   host: Host = LOCAL_HOST,
 ): PanelTarget {
-  if (pathname !== paths.sessions()) return taskPanelTo(current, taskId, host)
-  const target = {
-    pathname: paths.goals(),
-    search: `?${withHost(new URLSearchParams({ task: taskId }), host).toString()}`,
+  const open = shownPanel(pathname, current)?.kind
+  const carried = pathname === paths.sessions() && open === "task"
+  const replace = open === "pr" || open === "task" ? { replace: true } : {}
+  if (pathname === paths.sessions() && !carried) {
+    const search = withHost(new URLSearchParams({ task: taskId }), host)
+    return { pathname: paths.tasks(), search: `?${search.toString()}`, ...replace }
   }
-  const over = shownPanel(pathname, current)?.kind
-  return over === "goal" || over === "pr" ? { ...target, replace: true } : target
+  const next = withHost(withoutArrival(current), host)
+  next.delete("pr")
+  next.set(panelParam(pathname, "task"), taskId)
+  next.delete("tab")
+  next.delete("session")
+  return { search: `?${next.toString()}`, ...replace }
 }
 
 /** `taskPanelFrom` against the current location, for links outside a list. */
@@ -275,10 +240,10 @@ export function useTaskPanelTo(taskId: string, host: Host = LOCAL_HOST): PanelTa
  * list it was picked from stays behind it, with the picked row still marked.
  *
  * Unlike {@link panelSessionTo}, the session here is not inside anything: a
- * `?session=` with no `?goal=` and no `?task=` around it *is* the panel (see
- * `detail-panels.tsx`), which is why those two give way. The sessions screen is
- * where they are not panels at all but the list's own filters
- * (`features/sessions/filters.ts`), and there they stay: a session picked out
+ * `?session=` with no `?task=` around it *is* the panel (see
+ * `detail-panels.tsx`), which is why that one gives way. The sessions screen is
+ * where it is no panel at all but the list's own filter
+ * (`features/sessions/filters.ts`), and there it stays: a session picked out
  * of a narrowed list has to leave that list exactly as it was.
  */
 export function sessionPanelFrom(
@@ -290,32 +255,24 @@ export function sessionPanelFrom(
   const next = withHost(withoutArrival(current), host)
   next.set("session", sessionId)
   next.delete("pr")
-  for (const param of Object.values(SESSIONS_PANEL_PARAMS)) next.delete(param)
+  next.delete(SESSIONS_TASK_PANEL)
   // The panel's own tab belongs to whichever session was open before this one.
   next.delete("tab")
-  if (pathname !== paths.sessions()) {
-    next.delete("goal")
-    next.delete("task")
-  }
+  if (pathname !== paths.sessions()) next.delete("task")
   return { search: `?${next.toString()}` }
 }
 
 /**
  * Link target that shows a session inside the panel that is already open:
  * everything else is kept, `tab` and `session` point the panel at it. `null`
- * is the way back out of the session, onto the list it came from. The session
- * reads the same `tab` for its own, so `"plan"` opens it on its plan document.
+ * is the way back out of the session, onto the list it came from.
  *
  * This is how a session id mentioned somewhere in a panel — a review's session
  * — becomes a way to watch that agent.
  */
-function panelSessionTo(
-  current: URLSearchParams,
-  sessionId: string | null,
-  tab: "sessions" | "plan" = "sessions",
-): { search: string } {
+function panelSessionTo(current: URLSearchParams, sessionId: string | null): { search: string } {
   const next = withoutArrival(current)
-  next.set("tab", tab)
+  next.set("tab", "sessions")
   if (sessionId === null) next.delete("session")
   else next.set("session", sessionId)
   return { search: `?${next.toString()}` }
@@ -335,13 +292,9 @@ export function usePanelSessionTo(sessionId: string): { search: string } {
  * Replaces rather than pushes — where the user is *inside* a panel is not a
  * step of its own, and Back should leave the panel, not walk its tabs.
  */
-export function usePanelSessionNavigation(): (
-  sessionId: string | null,
-  tab?: "sessions" | "plan",
-) => void {
+export function usePanelSessionNavigation(): (sessionId: string | null) => void {
   const [search, setSearch] = useSearchParams()
-  return (sessionId, tab) =>
-    setSearch(panelSessionTo(search, sessionId, tab).search, { replace: true })
+  return (sessionId) => setSearch(panelSessionTo(search, sessionId).search, { replace: true })
 }
 
 /**

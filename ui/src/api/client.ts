@@ -8,8 +8,8 @@
  *
  * Usage:
  *
- *     const goals = await unwrap(api("local").GET("/v1/goals", { params: { query: { limit: 50 } } }))
- *     const goal = await unwrap(api(host).GET("/v1/goals/{id}", { params: { path: { id } } }))
+ *     const tasks = await unwrap(api("local").GET("/v1/tasks", { params: { query: { limit: 50 } } }))
+ *     const task = await unwrap(api(host).GET("/v1/tasks/{id}", { params: { path: { id } } }))
  *
  * `unwrap` returns the response body and throws [`ApiError`] on anything else,
  * which is the contract TanStack Query expects.
@@ -157,17 +157,13 @@ function createTelemetryClient(url: string): Client<paths> {
 }
 
 /**
- * URL of one host's SSE endpoint, with the optional goal/task filters applied,
+ * URL of one host's SSE endpoint, with the optional task filter applied,
  * or null for a host this client cannot reach.
  */
-export function eventStreamUrl(
-  host: Host,
-  filters: { goal?: string; task?: string } = {},
-): string | null {
+export function eventStreamUrl(host: Host, filters: { task?: string } = {}): string | null {
   const base = hostBaseUrl(host)
   if (base === null) return null
   const url = new URL("/v1/events/stream", `${base}/`)
-  if (filters.goal) url.searchParams.set("goal", filters.goal)
   if (filters.task) url.searchParams.set("task", filters.task)
   return url.toString()
 }

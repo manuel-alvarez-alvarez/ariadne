@@ -11,11 +11,7 @@ export type { components, operations, paths } from "./schema"
 
 type Schemas = components["schemas"]
 
-export type GoalDto = Schemas["GoalDto"]
 export type IssueDto = Schemas["IssueDto"]
-export type GoalUsage = Schemas["GoalUsageDto"]
-export type GoalStatus = Schemas["GoalStatus"]
-export type CreateGoalRequest = Schemas["CreateGoalRequest"]
 
 export type RepositoryDto = Schemas["RepositoryDto"]
 export type CreateRepositoryRequest = Schemas["CreateRepositoryRequest"]
@@ -26,6 +22,8 @@ export type SetTunnelRequest = Schemas["SetTunnelRequest"]
 export type ForgeDetectionDto = Schemas["ForgeDetectionDto"]
 export type DetectForgeRequest = Schemas["DetectForgeRequest"]
 export type PermissionMode = Schemas["PermissionMode"]
+export type Landing = Schemas["Landing"]
+export type SpecificationTool = Schemas["SpecificationTool"]
 
 export type TaskDto = Schemas["TaskDto"]
 export type TaskPageDto = Schemas["TaskPageDto"]
@@ -34,7 +32,6 @@ export type AgentAssignment = Schemas["AgentAssignment"]
 export type TaskUsage = Schemas["TaskUsageDto"]
 export type TaskStatus = Schemas["TaskStatus"]
 export type TaskTransitionDto = Schemas["TaskTransitionDto"]
-export type CreateTaskRequest = Schemas["CreateTaskRequest"]
 export type CreateStandaloneTaskRequest = Schemas["CreateStandaloneTaskRequest"]
 export type UpdateTaskRequest = Schemas["UpdateTaskRequest"]
 
@@ -52,16 +49,19 @@ export type AttentionCause = Schemas["AttentionCause"]
 
 /**
  * What one agent spent — the same three counters wherever they are read: a
- * session's own, each half of a task's {@link TaskUsage}, each seat of a
- * goal's {@link GoalUsage}.
+ * session's own, and each half of a task's {@link TaskUsage}.
  */
 export type TokenUsage = Schemas["TokenUsageDto"]
 
 export type SkillDto = Schemas["SkillDto"]
+export type SkillScope = Schemas["SkillScope"]
 export type CreateSkillRequest = Schemas["CreateSkillRequest"]
 export type UpdateSkillRequest = Schemas["UpdateSkillRequest"]
 export type WorkflowDto = Schemas["WorkflowDto"]
 export type WorkflowStepDto = Schemas["WorkflowStepDto"]
+export type WorkflowEntryDto = Schemas["WorkflowEntryDto"]
+export type WorkflowIncludeDto = Schemas["WorkflowIncludeDto"]
+export type WorkflowMemberDto = Schemas["WorkflowMemberDto"]
 export type ParsedWorkflowDto = Schemas["ParsedWorkflowDto"]
 export type CreateWorkflowRequest = Schemas["CreateWorkflowRequest"]
 export type UpdateWorkflowRequest = Schemas["UpdateWorkflowRequest"]
@@ -105,12 +105,17 @@ export type DashboardDto = Schemas["DashboardDto"]
 export type CreateDashboardRequest = Schemas["CreateDashboardRequest"]
 
 /**
- * Every domain event carried by `GET /v1/events/stream`, as a tagged union.
+ * The domain events of `GET /v1/events/stream` that the app reads, as a tagged
+ * union. It leaves out the kinds of what an earlier release worked on and no
+ * daemon has now.
  *
  * This stays a tagged union so the event dispatcher is exhaustive.
  */
-export type DomainEvent = Schemas["DomainEvent"]
-/** `"goal_updated" | "task_updated" | ...` */
+export type DomainEvent = Exclude<
+  Schemas["DomainEvent"],
+  { event: `goal_${string}` | `plan_${string}` }
+>
+/** `"task_created" | "task_updated" | ...` */
 export type DomainEventKind = DomainEvent["event"]
 
 export type PullRequestDto = components["schemas"]["PullRequestDto"]
@@ -121,7 +126,6 @@ export type PullRequestCommentDto = Schemas["PullRequestCommentDto"]
 export type TreeEntryDto = Schemas["TreeEntryDto"]
 
 /** The walkthrough of a change an explainer session submits (explanations). */
-export type PlanDocumentDto = Schemas["PlanDocumentDto"]
 export type ExplanationDto = Schemas["ExplanationDto"]
 export type StartExplanationRequest = Schemas["StartExplanationRequest"]
 

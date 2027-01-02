@@ -67,7 +67,8 @@ pub(crate) struct QuotaBlock {
 
 #[derive(Clone)]
 pub(super) struct ExhaustedNotice {
-    goal_id: String,
+    /// The parent of the task, whose orchestrator is told.
+    parent_id: String,
     /// The column of the agent that moved, and the title of its task.
     column: String,
     task_title: String,
@@ -186,22 +187,26 @@ impl super::Scheduler {
                     let _ = self.store.clear_session_attention(&session.id).await;
                 }
                 info!(session = %session.id, to = %next.id, model, "switched an exhausted session");
-                if let (Some(goal_id), Some(task_id), Some(Seat::Agent)) =
-                    (&session.goal_id, &session.task_id, session.seat())
+                let task = match &session.task_id {
+                    Some(id) => self.store.get_task(id).await.ok(),
+                    None => None,
+                };
+                if session.seat() == Some(Seat::Agent)
+                    && let Some(task) = task
+                    && let Some(parent_id) = task.parent_id.clone()
                 {
-                    let task = self.store.get_task(task_id).await.ok();
                     let column = match &session.task_agent_id {
                         Some(id) => self.store.get_task_agent(id).await.ok().map(|a| a.step),
                         None => None,
                     }
-                    .or_else(|| task.as_ref().and_then(|task| task.step.clone()))
+                    .or_else(|| task.step.clone())
                     .unwrap_or_default();
                     self.exhausted_notices.insert(
                         format!("{}:{switches}", session.id),
                         ExhaustedNotice {
-                            goal_id: goal_id.clone(),
+                            parent_id,
                             column,
-                            task_title: task.map_or_else(|| task_id.clone(), |task| task.title),
+                            task_title: crate::agents::prompts::task_title(&task),
                             old_model: session.model.clone(),
                             new_model: model,
                         },
@@ -217,13 +222,28 @@ impl super::Scheduler {
 
     /// No switch is left for an exhausted column agent: its task fails, and
     /// an automatic retry is scheduled (scheduler-attention-and-watchdogs,
-    /// "Automatic retry").
+    /// "Automatic retry"). The task of a passed fan-out step does not
+    /// fail.
     async fn fail_exhausted_task(&mut self, session: &AgentSession) {
-        let (Some(task_id), Some(Seat::Agent), None) =
-            (&session.task_id, session.seat(), &session.pull_request_id)
-        else {
+        let (Some(task_id), true, None) = (
+            &session.task_id,
+            session.is_step_agent(),
+            &session.pull_request_id,
+        ) else {
             return;
         };
+        // A task that waits for its subtasks keeps its wait: the subtasks
+        // have the work, and the flag of the session tells the user
+        // (scheduler-attention-and-watchdogs, "Given-up orchestrator of a
+        // waiting task").
+        if self
+            .store
+            .get_task(task_id)
+            .await
+            .is_ok_and(|task| task.waits_for_subtasks())
+        {
+            return;
+        }
         self.fail_for_retry(
             task_id,
             "its session ran out of its model limit and no model is left to switch to",
@@ -237,13 +257,7 @@ impl super::Scheduler {
 
     pub(super) async fn tell_exhausted_notices(&mut self) {
         for (old_session, notice) in self.exhausted_notices.clone() {
-            let Ok(orchestrators) = self
-                .live_sessions(&notice.goal_id, None, Seat::Orchestrator)
-                .await
-            else {
-                continue;
-            };
-            let Some(orchestrator) = orchestrators.first() else {
+            let Some(orchestrator) = self.live_orchestrator(&notice.parent_id).await else {
                 continue;
             };
             let text = crate::agents::prompts::exhausted_switch_notice(
@@ -253,7 +267,7 @@ impl super::Scheduler {
                 &notice.old_model,
                 &notice.new_model,
             );
-            if self.hand_prompt(orchestrator, text) {
+            if self.hand_prompt(&orchestrator, text) {
                 self.exhausted_notices.remove(&old_session);
             }
         }

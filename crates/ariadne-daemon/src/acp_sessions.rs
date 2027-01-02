@@ -1,4 +1,5 @@
 //! Session pages for Ariadne work.
+use crate::http::FarScope;
 use crate::http::convert::session_entries;
 use anyhow::Result;
 use ariadne_api::sessions::{SessionEntryDto, SessionPageDto, SessionPageQuery};
@@ -38,8 +39,8 @@ impl std::fmt::Display for QueryError {
 /// page it asks for.
 pub(crate) struct Filter {
     agent: Option<String>,
-    goal: Option<String>,
     task: Option<String>,
+    tree: Option<String>,
     pull_request: Option<String>,
     status: Option<ariadne_core::SessionStatus>,
     seat: Option<Seat>,
@@ -76,6 +77,13 @@ impl Filter {
             Some(cursor) => Some(Cursor::decode(cursor).ok_or(QueryError::InvalidCursor)?),
             None => None,
         };
+        if query.task.is_some() && query.tree.is_some() {
+            return Err(QueryError::InvalidFilter(
+                "`task` and `tree` cannot both be set: `task` keeps one task, and `tree` \
+                 keeps it with its subtasks"
+                    .into(),
+            ));
+        }
         let all = query.all.unwrap_or(false);
         let since = bound("since", &query.since)?;
         let until = bound("until", &query.until)?;
@@ -85,8 +93,8 @@ impl Filter {
             .then(|| Utc::now() - TimeDelta::days(DEFAULT_WINDOW_DAYS));
         Ok(Self {
             agent: query.agent.clone(),
-            goal: query.goal.clone(),
             task: query.task.clone(),
+            tree: query.tree.clone(),
             pull_request: query.pull_request.clone(),
             status: query.status,
             seat: query.seat,
@@ -132,8 +140,8 @@ impl Filter {
     fn of_store(&self, live: &crate::forge::live::LivePulls) -> SessionPageFilter {
         SessionPageFilter {
             rows: SessionFilter {
-                goal_id: self.goal.clone(),
                 task_id: self.task.clone(),
+                tree_id: self.tree.clone(),
                 pull_request_id: self.pull_request.clone(),
                 status: self.status,
                 live_only: self.live_only(),
@@ -151,12 +159,14 @@ impl Filter {
         }
     }
 
-    /// The goal and the task whose far tasks the listing reads off their
-    /// workers: none without a goal or task filter, and none for a pull
-    /// request filter, which no far session matches.
-    pub(crate) fn far_scope(&self) -> Option<(Option<&str>, Option<&str>)> {
-        (self.pull_request.is_none() && (self.goal.is_some() || self.task.is_some()))
-            .then_some((self.goal.as_deref(), self.task.as_deref()))
+    /// The far tasks whose sessions the listing reads off their workers: none
+    /// without a task or tree filter, and none for a pull request filter, which no far session matches.
+    pub(crate) fn far_scope(&self) -> Option<FarScope<'_>> {
+        let narrowed = self.task.is_some() || self.tree.is_some();
+        (self.pull_request.is_none() && narrowed).then_some(FarScope {
+            task: self.task.as_deref(),
+            tree: self.tree.as_deref(),
+        })
     }
 
     /// Whether a worker's row of a far task passes the filters a local row
@@ -211,8 +221,7 @@ pub(crate) async fn title_of(
     {
         return Some(task.title);
     }
-    let goal = session.goal_id.as_ref()?;
-    store.get_goal(goal).await.ok().map(|goal| goal.title)
+    None
 }
 
 /// One row of the listing before the page is cut: what it takes to build the

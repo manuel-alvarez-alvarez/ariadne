@@ -46,8 +46,8 @@ async fn existing_goals_and_tasks_have_no_named_base() {
     pool.close().await;
 
     let store = Store::open(&path).await.unwrap();
-    let goal = store.get_goal("goal").await.unwrap();
-    assert_eq!(goal.base_branch, None);
+    let of_the_goal = store.get_task("goal").await.unwrap();
+    assert_eq!(of_the_goal.base_branch, None);
     for (id, branch) in [("of-goal", "its-branch"), ("alone", "own-branch")] {
         let task = store.get_task(id).await.unwrap();
         assert_eq!(task.branch, branch);

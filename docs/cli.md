@@ -1,6 +1,6 @@
 # Using the CLI
 
-Use `ariadne` to create goals, follow the work, and connect to an agent's
+Use `ariadne` to create tasks, follow the work, and connect to an agent's
 console. `ariadne --help` is the complete command reference.
 
 ## Command telemetry
@@ -12,7 +12,7 @@ The CLI does not send prompt or message text.
 
 ## A first run
 
-Choose a model that `ariadne models ls` reports, then create a goal with its
+Choose a model that `ariadne models ls` reports, then create a task with its
 full `<agent-id>:<model-id>` name.
 
 ```sh
@@ -21,14 +21,16 @@ ariadne doctor
 ariadne models ls
 
 ariadne repo add ~/projects/api --description "the public API"
-ariadne goal create --title "Add rate limiting" --repo ~/projects/api \
+ariadne task create -d "Add rate limiting" --repo ~/projects/api \
     --model codex-acp:<model-id>
-ariadne goal attach <goal-id>
+ariadne task attach <task-id>
 ```
 
-The final command opens the orchestrator console. Answer its questions there;
-then it writes the [plan document](how-it-works.md#the-plan-document). Approve the
-plan in Ariadne Desktop to start its tasks.
+The task runs the default workflow of the repository, which is
+[`specification`](workflows.md#the-specification-workflow) for a new one. The
+final command opens the console of its first agent. Answer its questions there.
+The task then waits for you: `ariadne task approve <task-id>` accepts the
+specification, and the work goes on.
 
 ## Install and refresh ACP agents
 
@@ -88,7 +90,7 @@ ariadne session ls --agent codex-acp --dir ~/projects/api
 ariadne session ls --status running --attention
 ```
 
-Its columns are `id`, `title`, `status`, `goal`, `task`, `seat`, `agent`,
+Its columns are `id`, `title`, `status`, `task`, `seat`, `agent`,
 `model`, `age` and `tokens`; add `directory` with `--columns`. The `tokens`
 column also shows the [cost](configuration.md#where-the-cost-shows), such as
 `↑1.2M 89.1% ↓45k $1.42`. The `seat`
@@ -97,8 +99,8 @@ develop`; every other seat names only itself. By default, the table holds only t
 last 7 days of activity. Use `--since` or `--until` to set an activity bound.
 Use `--all` to remove the default 7-day window, include ended sessions, and
 fetch every page into one table.
-`--agent`, `--status`, `--seat`, `--goal`, `--task` and `--attention`
-narrow which rows show; `--dir` and `--search` narrow by working directory and
+`--agent`, `--status`, `--seat`, `--task`, `--tree`, `--pull-request` and
+`--attention` narrow which rows show; `--dir` and `--search` narrow by working directory and
 text; `--limit` and `--cursor` page the table. See [Resuming a
 session](resuming-sessions.md) for finding and continuing one of these.
 
@@ -106,8 +108,8 @@ session](resuming-sessions.md) for finding and continuing one of these.
 
 `ariadne attach` is an interactive console, not a shell inside the agent. It
 shows the session's recorded events and sends each line you type as the next
-prompt. The agent keeps working after you leave. It takes a session id, a
-task id or a goal id from the table above. A session that has ended is
+prompt. The agent keeps working after you leave. It takes a session id or a
+task id from the table above. A session that has ended is
 revived first, and then its console opens. Leave the console with Ctrl-C
 twice or Ctrl-D.
 
@@ -119,11 +121,13 @@ ended session alive with no console, revive it with
 `ariadne session resume <session-id>`.
 
 ```sh
-ariadne attach <goal-id>                 # the orchestrator
 ariadne attach <task-id>                 # the agent of the task's current column
-ariadne task attach <task-id> --step review   # one column's agent instead
+ariadne task attach <task-id> --step review   # one column's or one member's agent
 ariadne attach <session-id>              # one specific session, live or ended
 ```
+
+On a [parallel step](workflows.md#a-parallel-step), a task id opens the member
+that asks you something, else the first one that runs.
 
 In a terminal the console is full screen. It takes the alternate screen of
 the terminal, and it gives the screen back when you leave. Your shell and its
@@ -757,20 +761,43 @@ has one, colors comments, strings, numbers and keywords for the common
 languages, and has a `Copy` button that copies the code as written. Diffs
 keep their green and red lines.
 
+## Repository options
+
+A repository has a landing option and a specification option. `repo add` and
+`repo update` set them:
+
+```sh
+ariadne repo add ~/projects/api --landing pr --specification openspec
+ariadne repo update <repo-id> --landing merge --specification openspec
+```
+
+`--landing` takes `merge` or `pr`. `--specification` takes `openspec`.
+`repo add` without these flags gives `merge` and `openspec`. `repo update`
+without them keeps both values. `repo ls` and `repo inspect` show both values.
+See [Options of a repository](configuration.md#options-of-a-repository).
+
 ## Work with tasks
 
 ```sh
 ariadne attention                         # sessions and tasks needing you
 ariadne attention dismiss <item-id>       # dismiss one attention occurrence
-ariadne task ls --goal <goal-id>          # current tasks
+ariadne task ls --tree <task-id>          # a task and its subtasks
 ariadne session ls --attention            # only sessions waiting for input
 ariadne task inspect <task-id>            # task, agents, diff, and history
 ariadne task diff <task-id>               # proposed change
+ariadne task approve <task-id>            # approve the step it waits on
+ariadne task send-back <task-id> --note "Cover the offline case"
 ```
 
 `ariadne attention` shows only the daemon's shared items, including during incomplete reads.
 An incomplete table read keeps its warning; JSON keeps `complete: false`; quiet output exits unsuccessfully.
 Dismissal hides one occurrence without answering a request or changing the underlying work.
+
+`ariadne task approve` and `ariadne task send-back` answer a task that waits for
+your approval, which `task ls` shows as `in progress · needs approval`. Each one
+runs with no confirmation, and prints the task id and its new step. `--note` is
+optional for an approval and required for a send back. See
+[Approval of a step](workflows.md#approval-of-a-step).
 
 Use `ariadne attention --columns id` to print an ID table without summaries or actions.
 Select `id`, `title`, `reason`, `task`, and `age` in any order, separated by commas.
@@ -802,10 +829,12 @@ The orchestrator reads this meaning with each model when it lists them, and
 staffs the lowest rank that covers the task. Give `flagship` to one model of a
 vendor at most: only you can set it, as only you can set `local`. A [model of an AI
 gateway](ai-gateways.md#run-claude-code-on-a-model) always has the rank `local`,
-and refuses another one. A task can change its model before it starts:
+and refuses another one. A task can change its models before it starts.
+`--agent` replaces the whole staffing, so name each step that takes an agent:
 
 ```sh
-ariadne task update <task-id> --model codex-acp:<model-id> --effort high
+ariadne task update <task-id> --agent develop=codex-acp:<model-id>@high \
+    --agent review=claude-acp:<model-id>
 ```
 
 `task update` applies only while a task is pending or ready. How agents'
@@ -901,7 +930,7 @@ sets the wait between timer fetches, and `--reset-poll-interval` goes back to
 integration](forge.md). There is no repository
 setting that pins a review: every review's model and effort are picked on
 the request itself, by `pr review` below. A request a task opens needs no
-pin either way: the agent of the task's `pr` column keeps it. See [The
+pin either way: the agent of the task's landing column keeps it. See [The
 forge integration](forge.md) for what each session does.
 
 ```sh
@@ -945,8 +974,7 @@ S]... [--attach]` asks Ariadne to review a request of your own
 `--model` is required with neither `--stop` nor `--again`, since there is no repository
 setting to fall back to, and the model must be ranked `balanced`,
 `frontier` or `flagship`, the band of the [fixed `review` column](workflows.md#pull-request-reviews-and-babysits).
-The ask makes one task with no goal; `pr inspect` prints its id as `review
-task`. `--skill` loads another skill beside `pr-reviewer`, which
+The ask makes one task; `pr inspect` prints its id as `review task`. `--skill` loads another skill beside `pr-reviewer`, which
 every review loads anyway; repeat it for more than one. `--attach` waits for
 the review session to start and opens its console, with `ariadne attach`. `ariadne pr review <repo> <number> --stop` stops Ariadne's
 review and cannot be combined with `--model`, `--effort`, `--skill` or
@@ -962,8 +990,8 @@ no task opened
 ([`babysitting-a-request-by-hand`](../openspec/specs/babysitting-a-request-by-hand/spec.md)), the same way `pr review` asks for a review:
 `--model` is required with neither `--stop` nor `--again`, and the model must be ranked `balanced`,
 `frontier` or `flagship`, the band of the [fixed `babysit`
-column](workflows.md#pull-request-reviews-and-babysits). The ask makes one task with
-no goal; `pr inspect` prints its id as `babysit task`. `--skill` loads another
+column](workflows.md#pull-request-reviews-and-babysits). The ask makes one task;
+`pr inspect` prints its id as `babysit task`. `--skill` loads another
 skill beside `pr-babysit`, which every keeper session loads anyway. `--attach`
 waits for the keeper session to start and opens its console. `ariadne pr
 babysit <repo> <number> --stop` stops it, and cannot be combined with
@@ -977,16 +1005,15 @@ work on one on its own (see [The forge integration](forge.md)).
 ```sh
 ariadne issue ls --repo <repo-id>
 ariadne issue ls --repo <repo-id> --all
-ariadne goal create --from-issue https://github.com/owner/repo/issues/7 \
+ariadne task create --from-issue https://github.com/owner/repo/issues/7 \
     --model codex-acp:<model-id>
 ```
 
 `ariadne issue ls` lists open issues from an enabled repository, assigned to
-your forge login by default, or every open one with `--all`. `goal create
---from-issue` reads one issue and uses its title and body to fill the goal.
-The orchestrator reads them marked as somebody else's words, never yours,
-since the issue could be anybody's; a title and description you type
-yourself reach it in plain text.
+your forge login by default, or every open one with `--all`. `task create
+--from-issue` reads one issue and uses its title, its body and its repository
+to fill the task. The agents read them marked as somebody else's words, never
+yours, since the issue could be anybody's. `task inspect` prints the issue.
 
 ```sh
 ariadne forge tunnel
@@ -1065,108 +1092,92 @@ See [AI gateways](ai-gateways.md) for the key, the decision models, and other ho
 
 ## Custom workflows
 
-A workflow is a linear kanban of columns a goal's tasks step through, one
-agent per column. Ariadne ships two, `develop-review-merge` and
-`develop-review-pr`; `ariadne workflow` manages the catalog the way `ariadne
+A workflow is a linear kanban of columns a task steps through, one
+agent per column. Ariadne ships two, `specification` and
+`develop-review-land`; `ariadne workflow` manages the catalog the way `ariadne
 skill` manages skills — a shipped one is reset rather than deleted, one of
 your own is deleted rather than reset. See [Workflows](workflows.md) for the
 document syntax and what each gate checks.
 
 ```sh
 ariadne workflow ls
-ariadne workflow show develop-review-merge
-ariadne workflow check --file draft.md
-ariadne workflow create my-workflow --file draft.md
-ariadne workflow update my-workflow --file draft.md
-ariadne workflow reset develop-review-merge
+ariadne workflow show develop-review-land
+ariadne workflow check --file draft.yaml
+ariadne workflow create my-workflow --file draft.yaml
+ariadne workflow update my-workflow --file draft.yaml
+ariadne workflow reset develop-review-land
 ariadne workflow rm my-workflow
 ```
 
 `create` and `update` read the document from `--file`, or from stdin where
 none is named or where `-` names it. `check` parses a draft without saving it anywhere: it prints
-the document's columns, or the line a syntax rule broke on. `show` prints
+the steps, the subflows and the members of the document, or the line a syntax rule broke on. `show` prints
 the document whole, through `$PAGER`; `--format json` prints the DTO.
 
-### Running a goal through a workflow
+### Create a task
 
-Every goal runs through a workflow. `goal create --workflow <name>` picks
-it; left out, the goal takes its repository's default workflow.
+Each piece of work is a task, and each task runs a workflow. `task create
+--workflow <name>` picks it; left out, the task takes the default workflow of its repository.
 `repo add --workflow <name>` and `repo update --workflow <name>` set that
 default:
 
 ```sh
-ariadne goal create --title "Add rate limiting" --repo ~/projects/api \
-    --model codex-acp:<model-id> --workflow develop-review-merge
-ariadne repo update <repo-id> --workflow develop-review-merge
+ariadne task create -d "Add rate limiting" --repo ~/projects/api \
+    --model codex-acp:<model-id> --workflow develop-review-land
+ariadne repo update <repo-id> --workflow develop-review-land
 ```
 
-The tasks of a goal come from its [plan document](how-it-works.md#the-plan-document).
-`task create <goal-id>` adds a task after you approve the plan, or to a linked
-goal. A goal in planning refuses it. A task is staffed one agent per column with
-`--agent STEP[:SKILLS]=MODEL[@EFFORT]`, repeatable:
+`--repo` takes a repository id or a registered path. With `--from-issue`, you
+can omit it. `--host NAME` names a ready host. Without it, the daemon
+[picks the host](hosts.md#how-the-daemon-places-a-task), and `--host local` also
+leaves the choice to the daemon.
+
+Each step that takes an agent needs a model. `--model`, with an optional
+`--effort`, gives one model to each of them. `--agent
+STEP[:SKILLS]=MODEL[@EFFORT]`, repeatable, gives one step its own. Where a step
+has no model, the command fails and names it:
 
 ```sh
-ariadne task create <goal-id> --title "Add the rate limiter" \
-    --agent develop:coding=codex-acp:<model-id> \
+ariadne task create -d "Add the rate limiter" --repo ~/projects/api \
+    --workflow develop-review-land --model codex-acp:<model-id> \
     --agent review:code-review=claude-acp:<model-id>@high
-ariadne task update <task-id> --agent develop=codex-acp:<other-model-id>
+ariadne task update <task-id> --agent develop=codex-acp:<other-model-id> \
+    --agent review=claude-acp:<model-id>
 ```
 
 Leaving the `:SKILLS` half out stages the column's own skills. `task update
 --agent` replaces the whole staffing.
 
-With `goal create`, give `--repo REPO` once. `--from-issue` can supply the
-repository when you omit `--repo`. You can omit `--title` and give a description. The
-daemon uses its first line with text, and the orchestrator can give the goal a
-more specific title as it starts. A task in a goal still needs `--title`.
+You can omit `--title` and give a description. The daemon then uses its first
+line with text, and the first agent can give the task a more specific title. The
+task keeps its original branch.
 
-`goal create --base BRANCH` names the branch that every task of the goal starts
-from and lands on. Without it, the goal uses the base branch of its repository.
-The named base is fixed at the create:
+`task create --base BRANCH` names the branch that the task starts from and lands
+on, in place of the base branch of the repository. The named base is fixed at
+the create:
 
 ```sh
-ariadne goal create --title "Add search" --repo ~/projects/api \
-    --model codex-acp:<model-id> --base feature/search
+ariadne task create -d "Backport the fix" --repo ~/projects/api \
+    --model codex-acp:<model-id> --base release/2.1
 ```
 
-A task of a goal takes no `--base` of its own, and `task create <goal-id>`
-refuses the flag. `goal inspect` shows the repository with the base in effect.
-`task inspect` prints it as `base`, except for a review or babysit
+`task inspect` prints the base in effect as `base`, except for a review or babysit
 task. See [`goal-and-task-lifecycle`](../openspec/specs/goal-and-task-lifecycle/spec.md).
 
-A task needs no goal. Leave the goal out and give `--repo`, a repository id or
-registered path. `--workflow NAME` is optional; `--host NAME` names a ready
-host. Without it, the daemon [picks the host](hosts.md#how-the-daemon-places-a-task).
-`--host local` also leaves the choice to the daemon. `--depends-on` is refused,
-since no other task is there to wait for. With a workflow, `--agent` staffs each
-column as above. Without one, give exactly one `--agent` with no column.
-`--base BRANCH` names the branch that the task starts from and lands on, in
-place of the base branch of the repository:
+`task ls --top` lists the tasks that have no parent. `--parent <task-id>` lists
+the subtasks of a task, and `--tree <task-id>` lists the task and each subtask
+below it.
 
-```sh
-ariadne task create -d "Bump the lockfile for the next release" --repo ~/projects/api \
-    --agent :coding=codex-acp:<model-id>@high --host build
-ariadne task create -d "Backport the fix" --repo ~/projects/api \
-    --agent :coding=codex-acp:<model-id> --base release/2.1
-ariadne task ls --no-goal
-```
-
-When you omit `--title` for a standalone task, its first agent can refine
-the title taken from the description. The task keeps its original branch.
-
-New tasks assigned to a remote host start as blocked worker drafts.
-The source goal keeps their references and cached progress. The worker owns their execution and staffing.
-Execution starts after the approval of the plan and dependency completion across hosts.
-Both daemons use the same task ID. The worker needs no corresponding goal.
-Older remote mirrors and linked goals keep their existing lifecycle.
-
-Use the source goal's task commands to inspect and control this work.
+A task that you create on a remote host starts there as a worker draft, which the
+source authorizes at the create. The source keeps a reference to the task and its
+cached progress. The host owns its execution and its staffing. Both daemons use
+the same task ID.
+Use the task commands of the source to inspect and control this work.
 Disconnected tasks retain acknowledged progress and show `(unreachable)`.
 Cancellation remains pending until the worker confirms its outcome. A completion that wins cancellation stays finished.
 The worker records dependency failures. An explicit source retry restores a blocked draft on the same task ID.
-Execution still waits for source approval and completed dependencies.
-The source retains cancellation coordination after goal deletion until the worker answers.
-Workers need `remote-tasks-v1` and the `source-dependency-controls-v1` capability.
+Workers need `remote-tasks-v1` and the capabilities `source-dependency-controls-v1`
+and `task-tree-v1`.
 An incompatible worker produces an upgrade instruction before task creation.
 
 `task ls` shows each task's current column in a `step` column, and `--step
@@ -1174,20 +1185,58 @@ An incompatible worker produces an upgrade instruction before task creation.
 column after the title, which names that host. A host that cannot be reached
 shows `(unreachable)` after its name. A task whose host the daemon has still to
 choose shows `not chosen`. A list with no such task has no `HOST`
-column. `task inspect` prints the workflow, the current
+column. `task inspect` prints the workflow, the landing, the current
 column, and one line per column — its skills, its pin, and its session.
-On a worker, inspection uses the task’s saved workflow without a worker goal.
-A goal filter can use the saved source-goal ID or its prefix.
+For a task with subtasks, its `tokens` block also has a `with subtasks` line:
+the spend of the task and of each subtask below it.
+On a worker, inspection uses the saved workflow of the task.
 With `--host all`, a source projection and worker response appear once.
 `task history` paints the column a move left and the one it entered beside
-the statuses. `goal inspect` prints the workflow and its columns, each with
+the statuses. `workflow show` prints the columns of a workflow, each with
 its capability band — every rank it lists — and its gate:
 
 ```sh
 ariadne task ls --step review
 ariadne task inspect <task-id>
-ariadne goal inspect <goal-id>
+ariadne workflow show develop-review-land
 ```
+
+### Work with subtasks
+
+A task on a step with a `subflow` has subtasks
+([A step with subtasks](workflows.md#a-step-with-subtasks)). The agent of that
+step creates them, and you can create one too while the task is on that step.
+`task create --parent <task-id>` needs `--title`, and one `--agent` for each
+step of the subflow. The parent gives the repository, the workflow and the
+branch, so `--repo`, `--workflow` and `--base` are refused. `--depends-on` names
+other subtasks of the same parent. `--parent-step` names the fan-out step, and
+the default is the step that the parent is on. `--host` names the host of the
+subtask, and `local` is a host too. With no `--host`, the daemon picks a free
+host when the subtask can start
+([Subtasks on other hosts](hosts.md#subtasks-on-other-hosts)):
+
+```sh
+ariadne task create --parent <task-id> --title "Add the search index" \
+    --depends-on <subtask-id> --agent develop=codex-acp:<model-id> \
+    --agent review=claude-acp:<model-id>
+```
+
+`task ls` prints each subtask below its parent, with its title indented. After
+the step of a parent, it prints how many subtasks of that step ended, such as
+`plan 1/3 · 1 failed`. `--top` lists only the tasks with no parent, `--parent
+<id>` only the subtasks of one task, and `--tree <id>` a task with each subtask
+below it. `session ls` and `events` take `--tree <id>` too:
+
+```sh
+ariadne task ls --top
+ariadne task ls --parent <task-id>
+ariadne session ls --tree <task-id>
+ariadne events -f --tree <task-id>
+```
+
+`task inspect` prints the parent of a subtask, the line `waits for: subtasks
+(1/2)` of a task that waits, and one line for each subtask. `task cancel` on a
+task with subtasks says how many subtasks it cancels with the task.
 
 `attach --step <id>` opens the console of that column's agent, live or not;
 left out, it is the task's current column. `--seat agent` names the same
@@ -1214,9 +1263,12 @@ ariadne doctor
 
 `ariadne doctor` checks the CLI, daemon, configuration, service, and ACP
 agents. It gives the reason for each agent that cannot run a session. It also
-names each agent that an unfinished goal or task is pinned to and that is not
+names each agent that an unfinished task is pinned to and that is not
 installed, with its install command. With no ready agent, it names the
 commands that list and install one.
+
+It gives a warning where `node` or `npx` is missing, because the pinned OpenSpec
+needs them. The warning does not change the exit code.
 
 ## Update an SSH worker
 
@@ -1302,8 +1354,10 @@ See "Update route" and the requirements after it in [`hosts`](../openspec/specs/
    For an agent, the group is about what the agent needs on the worker: its runtime and its provider CLI.
    A manual item gives the reason and, where one exists, the command to run on the worker.
    An agent that this daemon can run on its own machine says `on this machine`.
+   It gives a warning where the worker has no `node` or no `npx`, because the pinned OpenSpec needs them.
+   Setup continues with that warning, and review repeats it.
    Inspection lists each sign-in, whether Ariadne can copy it, and the command that signs in on the worker.
-   Add `--format json` for the `InspectionDto`, with its `agents`, `github` and `sign_ins` fields.
+   Add `--format json` for the `InspectionDto`, with its `agents`, `github`, `sign_ins` and `warnings` fields.
 
 3. Create a request file on the machine where you run the CLI:
 
@@ -1512,11 +1566,11 @@ With `--format json`, the JSON keeps its form, and each item has a `host` field.
 In `session ls` JSON, `total` counts every host and `next_cursor` holds one cursor for each host.
 A hint, such as `Next:`, starts with its host and adds `--host NAME`.
 To continue with `--cursor`, select one host with `--host NAME`. `--limit` applies to each host.
-A host that lacks the ID of a filter, such as `task ls --goal G`, adds no rows.
+A host that lacks the ID of a filter, such as `task ls --tree T`, adds no rows.
 When no host has that ID, the command fails as not found.
 A host that is down, has no endpoint or fails produces a warning.
 One successful host gives exit code 0.
-With `--watch --host all`, goal, task, session and PR lists redraw one merged table after host changes.
+With `--watch --host all`, task, session and PR lists redraw one merged table after host changes.
 `attention --watch --host all` redraws its merged view too.
 `events -f --host all` follows every ready host and labels each line with its host.
 JSON event lines have a `host` field.
@@ -1528,7 +1582,7 @@ A command for one ID, such as `task inspect`, finds the host that has the ID.
 Its first line is `host: NAME`, and in JSON the answer has a `host` field.
 When the ID or its prefix matches on two hosts, the command is refused, and the message names both hosts.
 `no host has that ID` prints only when each ready host answered not found. A host that fails prints its own error as a warning.
-`attach`, `goal attach` and `task attach` find the host in the same way.
+`attach` and `task attach` find the host in the same way.
 A read that every host answers prints one block for each host, headed by the host name.
 These reads are `version`, `daemon status`, `doctor`, `models show`, `ai-gateway models`, `ai-gateway default` with no arguments, `skill get`, `skill inspect`, `workflow show`, `permissions ai show`, `permissions ai test`, `forge tunnel`, `workflow check` and `completions`.
 With `--format json`, such a read prints an array, and each item has a `host` field.
@@ -1541,7 +1595,7 @@ The local daemon syncs these settings to every host.
 On a named host, these commands write the host's own settings:
 
 - `repo add PATH [--branch BRANCH]`, `repo update ID --path PATH` and `repo rm ID`.
-  A synced flag, such as `--description` or `--workflow`, is refused on a named host.
+  A synced flag, such as `--description`, `--workflow`, `--landing` or `--specification`, is refused on a named host.
 
 Some commands run on `local` only, and refuse `--host NAME` and `--host all`:
 
@@ -1579,13 +1633,12 @@ the built-in help screen.
 | `agent` | `ls [--available]`, `install AGENT`, `upgrade AGENT`, `uninstall AGENT`, `refresh`, and `update AGENT [--flag FLAG]... [--clear-flags\|--reset]`. |
 | `models` | `ls`, `show MODEL`, `enable MODEL`, `disable MODEL`, `rank MODEL RANK\|--clear`. |
 | `ai-gateway` | `ls`, `add NAME --base-url URL [--api-key KEY]`, `edit NAME [--base-url URL] [--api-key KEY\|--clear-api-key]`, `rm NAME`, `models NAME`, `coding ls NAME`, `coding add NAME MODEL...`, `coding rm NAME MODEL...`, `default [GATEWAY MODEL\|--clear]`. |
-| `skill` | `ls`, `get NAME`, `inspect NAME`, `create NAME [--file FILE]`, `set NAME [--file FILE]`, `reset NAME [-y]`, `rm NAME [-y]`. |
+| `skill` | `ls`, `get NAME`, `inspect NAME`, `create NAME [--file FILE] [--scope orchestrate\|produce\|review\|explain\|operate\|specification]`, `set NAME [--file FILE]`, `reset NAME [-y]`, `rm NAME [-y]`. |
 | `workflow` | `ls`, `show NAME`, `check [--file FILE]`, `create NAME [--file FILE]`, `update NAME [--file FILE]`, `reset NAME [-y]`, `rm NAME [-y]`. |
-| `repo` | `ls`, `inspect ID`, `add PATH`, `update ID`, `rm ID [-y]`. Add and update use `--branch`, `--description`, `--permission-mode auto\|ask\|learn\|ai`, `--workflow`, and `--forge on\|off`; update also uses `--path`. |
-| `goal` | `create --model AGENT:MODEL [--title] [-d\|--description] [--from-issue] [--repo REPO] [--effort] [--workflow] [--base BRANCH]`; `ls [--status STATUS,...] [-a] [--watch]`; `inspect`, `complete`, `cancel [-y]`, `rm [-y]`, and `attach` take an ID. |
-| `task` | `create [GOAL] [--title TEXT] --agent [STEP][:SKILLS]=MODEL[@EFFORT] [--description] [--depends-on]... [--repo] [--base BRANCH]` (the title is required with `GOAL`, and `--base` is only for a task with no goal); `update ID` accepts `--title`, `--description`, repeatable `--agent` and `--depends-on`, or `--clear-depends-on`; `ls` accepts `--goal`, repeatable `--status`, `-a`, `--step`, and `--watch`; `inspect`, `history`, `cancel [-y]`, `retry`, `rm [-y]` (a failed, finished or cancelled task), `move [--to HOST]`, `diff`, `attach [--seat] [--step]`, and `logs [--seat] [-f] [--steps] [--tail] [--since] [--kind]...` take an ID. |
-| `session` | `ls` accepts `--agent`, `--task`, `--goal`, `--pull-request`, repeatable `--status`, `--seat`, `--attention`, `--dir`, `--since`, `--until`, `--search`, `--limit`, `--cursor`, `-a`, and `--watch`; `switch ID --model AGENT:MODEL [--effort]`; `inspect ID`; `send ID TEXT`; `logs ID [-f] [--steps] [--tail] [--since] [--kind]...`; `resume ID`; `kill ID [-y]`. |
-| `events`, `attention`, `attach` | `events [-f] [--goal] [--task] [--session] [--kind]...`; `attention [--watch]`; `attach ID [--seat orchestrator\|agent\|reviewer\|keeper]`. |
+| `repo` | `ls`, `inspect ID`, `add PATH`, `update ID`, `rm ID [-y]`. Add and update use `--branch`, `--description`, `--permission-mode auto\|ask\|learn\|ai`, `--workflow`, `--landing merge\|pr`, `--specification openspec`, and `--forge on\|off`; update also uses `--path`. |
+| `task` | `create [--title TEXT] [-d\|--description] [--from-issue URL] [--repo REPO] [--workflow NAME] [--model AGENT:MODEL] [--effort EFFORT] [--agent STEP[:SKILLS]=MODEL[@EFFORT]]... [--base BRANCH] [--parent TASK] [--parent-step STEP] [--depends-on ID]...` (the title is required with `--parent`, which refuses `--repo`, `--workflow` and `--base`); `update ID` accepts `--title`, `--description`, repeatable `--agent` and `--depends-on`, or `--clear-depends-on`; `ls` accepts `--tree`, `--parent`, `--top`, repeatable `--status`, `-a`, `--step`, and `--watch`; `inspect`, `history`, `approve [--note TEXT]`, `send-back --note TEXT`, `cancel [-y]`, `retry`, `rm [-y]` (a failed, finished or cancelled task), `move [--to HOST]`, `diff`, `attach [--seat] [--step]`, and `logs [--seat] [-f] [--steps] [--tail] [--since] [--kind]...` take an ID. |
+| `session` | `ls` accepts `--agent`, `--task`, `--tree`, `--pull-request`, repeatable `--status`, `--seat`, `--attention`, `--dir`, `--since`, `--until`, `--search`, `--limit`, `--cursor`, `-a`, and `--watch`; `switch ID --model AGENT:MODEL [--effort]`; `inspect ID`; `send ID TEXT`; `logs ID [-f] [--steps] [--tail] [--since] [--kind]...`; `resume ID`; `kill ID [-y]`. |
+| `events`, `attention`, `attach` | `events [-f] [--task] [--tree] [--session] [--kind]...`; `attention [--watch]`; `attach ID [--seat orchestrator\|agent\|reviewer\|keeper\|explainer]`. |
 | `query` | `query EXPR [--at RFC3339\|SPAN \| --since RFC3339\|SPAN [--step SPAN]]`; evaluates the supported PromQL subset at now, at `--at`, or as a range from `--since`. |
 | `pr`, `issue`, `forge` | `pr ls [--repo] [--mine\|--review-requests] [--watch]`, `inspect REPO NUMBER`, `search --repo REPO QUERY`, `refresh [--repo]`, `review REPO NUMBER [--model] [--effort] [--skill]... [--attach\|--stop\|--again]`, `babysit REPO NUMBER [--model] [--effort] [--skill]... [--attach\|--stop]`; `issue ls --repo REPO [--all]`; `forge tunnel [on\|off]`. |
 | `permissions` | `ai show`, `enable`, `disable`, `set` with `--gateway`, `--model`, `--allow-threshold`, or `--deny-threshold`, and `test --tool TEXT --input JSON [--kind] [--option]... [--location]... [--workspace]`; `learned list [--repo]`, `show ID`, `rm ID`, and `scope ID all\|repository`. |

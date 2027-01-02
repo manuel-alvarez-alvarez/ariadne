@@ -105,8 +105,8 @@ pub enum EventOrder {
 pub struct EventFilter {
     pub session_id: Option<String>,
     pub task_id: Option<String>,
-    /// The goal an event belongs to, through its session or through its task.
-    pub goal_id: Option<String>,
+    /// The events of this task and of each subtask below it.
+    pub tree_id: Option<String>,
     /// Only events with an id above this one.
     pub after: Option<String>,
     /// Only events with an id below this one, which is how a descending page
@@ -466,8 +466,7 @@ impl Store {
     /// A page of recorded events, narrowed by whichever filters were set.
     ///
     /// The query is assembled here rather than by `Filtered`, which builds one
-    /// `SELECT * FROM <table>` and binds each clause once: the goal reaches an
-    /// event through two other tables and binds its id twice. Every fragment
+    /// `SELECT * FROM <table>` with one order. Every fragment
     /// below is a literal and every value is bound, which is what makes the
     /// assembled string safe to assert.
     pub async fn list_events(&self, filter: EventFilter) -> Result<Vec<AgentEvent>> {
@@ -496,16 +495,9 @@ impl Store {
             sql.push_str(" AND task_id = ?");
             binds.push(task_id);
         }
-        // `agent_events` holds no goal of its own: an event belongs to the
-        // goal of the session that reported it, or of the task it was on.
-        // Both are read, because an event can carry a task and no session.
-        if let Some(goal_id) = filter.goal_id {
-            sql.push_str(
-                " AND (session_id IN (SELECT id FROM agent_sessions WHERE goal_id = ?)
-                    OR task_id IN (SELECT id FROM tasks WHERE goal_id = ?))",
-            );
-            binds.push(goal_id.clone());
-            binds.push(goal_id);
+        if let Some(tree_id) = filter.tree_id {
+            sql.push_str(crate::subtasks::IN_TREE);
+            binds.push(tree_id);
         }
         sql.push_str(match filter.order {
             EventOrder::Asc => " ORDER BY id LIMIT ?",

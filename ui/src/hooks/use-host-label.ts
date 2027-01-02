@@ -30,7 +30,7 @@ export function useRowsShowHost(): boolean {
   return isPending ? false : named && !pickedOne
 }
 
-/** Whether a goal, task or session panel names its host: with a named host listed. */
+/** Whether a task or session panel names its host: with a named host listed. */
 export function usePanelShowsHost(): boolean {
   return useNamedHostListed()
 }

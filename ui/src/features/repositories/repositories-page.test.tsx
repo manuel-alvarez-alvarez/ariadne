@@ -10,7 +10,7 @@
  * fold are `repositories-table.browser.test.tsx`. The rest is the two places the daemon
  * can say no and the screen has to keep the user somewhere useful: an empty
  * list, which is the normal state of a fresh install, and the 409 that says a
- * goal or a task still holds the repository being removed. That refusal has to
+ * task still holds the repository being removed. That refusal has to
  * stay on screen, and the button that caused it has to stop being clickable,
  * because nothing about clicking it again would change the answer.
  *
@@ -371,12 +371,27 @@ describe("RepositoriesPage", () => {
     expect(repository.querySelector("svg.lucide-git-branch")).not.toBeNull()
     expect(repository.querySelectorAll("button")).toHaveLength(1)
     expect(within(repository).queryByRole("group")).toBeNull()
-    expect(setup.textContent).toBe("WorkflowreleasePermissionsLearn")
+    expect(setup.textContent).toBe("WorkflowreleaseLandingMergeSpecOpenSpecPermissionsLearn")
     const workflow = within(setup).getByRole("link", { name: "Workflow: release" })
     expect(workflow.textContent).toBe("release")
     const mode = within(setup).getByRole("group", { name: "Permission mode: Learn" })
     expect(mode.textContent).toBe("Learn")
     for (const pill of [workflow, mode]) expect(pill.querySelector("svg")).not.toBeNull()
+  })
+
+  it("shows the landing and the tool of each repository", async () => {
+    stubDaemon([ARIADNE, { ...SANDBOX, landing: "pr" }])
+    renderScreen(<RepositoriesPage />)
+
+    for (const [path, landing] of [
+      [ARIADNE.path, "Merge"],
+      [SANDBOX.path, "Request"],
+    ] as const) {
+      const row = within((await screen.findByTitle(path)).closest("tr") as HTMLElement)
+      expect(row.getByRole("group", { name: `Landing: ${landing}` }).textContent).toBe(landing)
+      const tool = row.getByRole("group", { name: "Specification: OpenSpec" })
+      expect(tool.textContent).toBe("OpenSpec")
+    }
   })
 
   it.each([
@@ -441,7 +456,7 @@ describe("RepositoriesPage", () => {
     stubDaemon([])
     renderScreen(<RepositoriesPage />)
 
-    // The same words the new-goal dialog uses for the same state.
+    // The same words the New dialog uses for the same state.
     expect(await screen.findByText("No repositories registered")).toBeDefined()
 
     // Two buttons say it — the header's and the empty state's own.
@@ -470,14 +485,14 @@ describe("removing a repository", () => {
     deleteFailure = {
       status: 409,
       code: "conflict",
-      message: `repository ${ARIADNE.id} is still used by 2 goals`,
+      message: `repository ${ARIADNE.id} is still used by 2 tasks`,
     }
 
     await user.click((await openRowMenu(ARIADNE.path)).getByRole("menuitem", { name: "Remove" }))
     await user.click(await screen.findByRole("button", { name: "Remove repository" }))
 
     expect(await screen.findByText("This repository is still in use")).toBeDefined()
-    expect(screen.getByText(/still used by 2 goals/)).toBeDefined()
+    expect(screen.getByText(/still used by 2 tasks/)).toBeDefined()
     // The dialog stays up, and re-confirming would only ask the same question.
     expect(screen.getByRole("button", { name: "Remove repository" }).hasAttribute("disabled")).toBe(
       true,

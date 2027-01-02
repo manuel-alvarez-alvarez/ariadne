@@ -302,7 +302,7 @@ async fn maintenance_keeps_admitted_tasks_running_and_holds_new_tasks() {
     let h = harness().scheduler().await;
     h.git_repo("repo");
     let cast = h.cast().await;
-    h.activate(&cast.goal).await;
+    h.activate(&cast.parent).await;
     eventually(TIMEOUT, "first task admission", || async {
         h.status(&cast.task.id).await == TaskStatus::InProgress
     })
@@ -312,7 +312,7 @@ async fn maintenance_keeps_admitted_tasks_running_and_holds_new_tasks() {
         .await;
     let queued = h
         .task_on(
-            &cast.goal,
+            &cast.parent,
             &cast.repo,
             "queued during maintenance",
             test_pin(),
@@ -330,7 +330,7 @@ async fn maintenance_keeps_admitted_tasks_running_and_holds_new_tasks() {
             .await
             .unwrap()
     );
-    let steps = h.store.goal_steps(&cast.goal.id).await.unwrap();
+    let steps = h.subflow(&cast.parent).await;
     h.advance_to(&cast.task, &steps[1].id).await;
     h.notify(&cast.task.id);
     h.flush_scheduler().await;
@@ -479,7 +479,7 @@ async fn a_live_cleanup_policy_keeps_the_finished_worktree() {
     let h = harness().scheduler().await;
     h.git_repo("repo");
     let cast = h.cast().await;
-    h.activate(&cast.goal).await;
+    h.activate(&cast.parent).await;
     h.flush_scheduler().await;
     let task = h.store.get_task(&cast.task.id).await.unwrap();
     let path = std::path::PathBuf::from(task.worktree_path.unwrap());
@@ -737,7 +737,7 @@ async fn explicit_updates_hold_new_tasks_until_maintenance_ends() {
     let h = harness().scheduler().await;
     h.git_repo("repo");
     let cast = h.cast().await;
-    h.activate(&cast.goal).await;
+    h.activate(&cast.parent).await;
     eventually(TIMEOUT, "first task admission", || async {
         h.status(&cast.task.id).await == TaskStatus::InProgress
     })
@@ -750,7 +750,7 @@ async fn explicit_updates_hold_new_tasks_until_maintenance_ends() {
         .await;
     let queued = h
         .task_on(
-            &cast.goal,
+            &cast.parent,
             &cast.repo,
             "queued during maintenance",
             test_pin(),
@@ -768,7 +768,7 @@ async fn explicit_updates_hold_new_tasks_until_maintenance_ends() {
             .await
             .unwrap()
     );
-    let steps = h.store.goal_steps(&cast.goal.id).await.unwrap();
+    let steps = h.subflow(&cast.parent).await;
     h.advance_to(&cast.task, &steps[1].id).await;
     h.notify(&cast.task.id);
     h.flush_scheduler().await;
@@ -802,6 +802,97 @@ async fn explicit_updates_hold_new_tasks_until_maintenance_ends() {
     assert_eq!(h.status(&queued.id).await, TaskStatus::InProgress);
 }
 
+/// Start maintenance, and say whether it is ready at once.
+async fn hold(h: &super::common::Harness) -> bool {
+    let held: Value = h
+        .json(
+            super::common::post_json("/v1/maintenance", json!({"active": true})),
+            StatusCode::OK,
+        )
+        .await;
+    held["ready"] == true
+}
+
+async fn drained(h: &super::common::Harness) {
+    use super::common::{TIMEOUT, eventually};
+    eventually(TIMEOUT, "the hold to drain", || async {
+        h.get::<Value>("/v1/maintenance").await["ready"] == true
+    })
+    .await;
+}
+
+/// Maintenance admits no new subtask, so a parent that waits for one would
+/// hold the drain for ever (hosts, "Wait before process replacement").
+#[tokio::test]
+async fn a_parent_of_a_queued_subtask_does_not_hold_maintenance() {
+    use super::subtasks::{fanned, subtask};
+    use ariadne_core::TaskStatus;
+    let h = harness().scheduler().await;
+    let (parent, plan) = fanned(&h).await;
+    let queued = subtask(&h, &parent, &plan, "Write the store").await;
+    assert!(!hold(&h).await, "the parent is at work on its step");
+
+    h.complete_step(&parent, &plan, "One subtask is planned.")
+        .await;
+    h.notify(&queued.id);
+    h.flush_scheduler().await;
+    drained(&h).await;
+    assert_ne!(h.status(&queued.id).await, TaskStatus::InProgress);
+    assert!(h.sessions_of(&queued.id).await.is_empty());
+    let parent = h.store.get_task(&parent.id).await.unwrap();
+    assert!(parent.waits_for_subtasks());
+}
+
+/// The subtask that runs holds the drain, and its parent does again once it
+/// leaves the wait for its next step.
+#[tokio::test]
+async fn a_running_subtask_holds_maintenance() {
+    use super::common::{TIMEOUT, eventually};
+    use super::subtasks::{fanned, finish, subtask};
+    use super::workflow_steps::session_at;
+    use ariadne_core::SessionStatus;
+    let h = harness().scheduler().await;
+    let (parent, plan) = fanned(&h).await;
+    let running = subtask(&h, &parent, &plan, "Write the store").await;
+    h.complete_step(&parent, &plan, "One subtask is planned.")
+        .await;
+    let idle = async |task: &ariadne_store::Task, step: &str| {
+        let session = session_at(&h, task, step).await;
+        eventually(TIMEOUT, "the turn to end", async || {
+            h.session_status(&session).await == SessionStatus::Idle
+        })
+        .await;
+        session
+    };
+    // No turn is left to hold the drain: only the subtask is.
+    idle(&running, "build").await;
+    assert!(!hold(&h).await);
+    h.flush_scheduler().await;
+    assert!(!hold(&h).await);
+
+    finish(&h, &running).await;
+    let validate = idle(&parent, "validate").await;
+    assert!(!hold(&h).await, "the parent is at work again");
+    h.complete_step(&parent, &validate, "The work holds.").await;
+    drained(&h).await;
+}
+
+/// A task at an `approved` gate waits for the user, who can take days.
+#[tokio::test]
+async fn a_task_at_its_approval_does_not_hold_maintenance() {
+    use super::approvals::{approve, waiting};
+    let h = harness().scheduler().await;
+    let (task, _) = waiting(&h).await;
+    hold(&h).await;
+    drained(&h).await;
+
+    // It was admitted, so it goes on after the approval, and holds again.
+    approve(&h, &task, json!({})).await;
+    let ready: Value = h.get("/v1/maintenance").await;
+    assert_eq!(ready["ready"], false);
+    super::workflow_steps::session_at(&h, &task, "plan").await;
+}
+
 #[tokio::test]
 async fn releasing_update_maintenance_preserves_a_pending_configuration_drain() {
     use super::common::{TIMEOUT, eventually, post_json};
@@ -809,7 +900,7 @@ async fn releasing_update_maintenance_preserves_a_pending_configuration_drain() 
     let h = harness().scheduler().await;
     h.git_repo("repo");
     let cast = h.cast().await;
-    h.activate(&cast.goal).await;
+    h.activate(&cast.parent).await;
     eventually(TIMEOUT, "admitted task", || async {
         h.status(&cast.task.id).await == TaskStatus::InProgress
     })
@@ -851,9 +942,20 @@ async fn an_agent_resumed_by_hand_between_turns_does_not_hold_maintenance() {
     use super::common::{TIMEOUT, eventually, post_json};
     use ariadne_core::SessionStatus;
     let h = harness().await;
-    let (_cast, session) = h.resumable_agent().await;
+    let (cast, session) = h.resumable_agent().await;
     let revived = h.launcher.revive_session(&session.id, None).await.unwrap();
     assert_eq!(revived.status(), SessionStatus::Running);
+    // The parent is at work, and would hold the drain itself.
+    h.store
+        .transition_task(
+            &cast.parent.id,
+            ariadne_core::TaskStatus::Failed,
+            ariadne_core::Actor::Daemon,
+            None,
+            None,
+        )
+        .await
+        .unwrap();
     assert!(h.launcher.acp.is_running(&session.id));
 
     let _: Value = h

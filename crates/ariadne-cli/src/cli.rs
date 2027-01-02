@@ -10,7 +10,6 @@ use crate::commands::agent::AgentCommand;
 use crate::commands::ai_gateway::AiGatewayCommand;
 use crate::commands::completions::CompletionsCommand;
 use crate::commands::dashboard::DashboardCommand;
-use crate::commands::goal::GoalCommand;
 use crate::commands::issue::IssueCommand;
 use crate::commands::models::ModelsCommand;
 use crate::commands::permissions::PermissionsCommand;
@@ -25,17 +24,18 @@ use crate::output::{ColorChoice, Format};
 /// command in particular, so they are not filed under any command's options.
 pub(crate) const GLOBAL: &str = "Global options";
 
-/// What `ariadne --help` ends with: the first goal, start to finish, as the
+/// What `ariadne --help` ends with: the first task, start to finish, as the
 /// README's quick start runs it.
 const EXAMPLES: &str = "\
 Examples:
   ariadne daemon start                     # the daemon everything else talks to
   ariadne repo add ~/projects/api          # register a checkout to work in
-  ariadne goal create --title \"Add rate limiting\" --repo ~/projects/api
-  ariadne goal attach <goal-id>            # agree the plan with the orchestrator
-  ariadne attention                        # what is waiting for you, every goal
-  ariadne task ls --goal <goal-id>         # the tasks it was broken into
-  ariadne attach <id>                      # a session, task or goal id
+  ariadne task create --repo ~/projects/api -d \"Add rate limiting\" \\
+      --model claude-acp:claude-sonnet-5   # start the work
+  ariadne attention                        # what is waiting for you
+  ariadne task approve <task-id>           # approve the step that waits
+  ariadne task ls --tree <task-id>         # the subtasks it was split into
+  ariadne attach <id>                      # a session or task id
 ";
 const QUERY_EXAMPLES: &str = "Examples:\n  ariadne query 'sum by (seat) (ariadne_tokens_total)'\n  ariadne query 'rate(ariadne_tokens_total[5m])' --since 6h --step 1m\n  ariadne query up --at 2026-01-01T10:00:00Z --format json";
 const AI_GATEWAY_EXAMPLES: &str = "Examples:\n  ariadne ai-gateway ls\n  ariadne ai-gateway add omlx --base-url http://127.0.0.1:8000/v1\n  ariadne ai-gateway models omlx\n  ariadne ai-gateway coding add omlx qwen3-coder";
@@ -73,11 +73,11 @@ Examples:
 const WORKFLOW_EXAMPLES: &str = "\
 Examples:
   ariadne workflow ls                           # every workflow, shipped and yours
-  ariadne workflow show develop-review-merge
+  ariadne workflow show develop-review-land
   ariadne workflow check --file draft.md        # read it back, or the line it breaks on
   ariadne workflow create my-workflow --file draft.md
   ariadne workflow update my-workflow --file draft.md
-  ariadne workflow reset develop-review-merge   # back to the one Ariadne ships
+  ariadne workflow reset develop-review-land   # back to the one Ariadne ships
 ";
 
 const REPO_EXAMPLES: &str = "\
@@ -98,17 +98,9 @@ Examples:
   ariadne permissions ai disable
 ";
 
-const GOAL_EXAMPLES: &str = "\
-Examples:
-  ariadne goal create --title \"Add rate limiting\" --repo ~/projects/api
-  ariadne goal ls --status planning,active
-  ariadne goal attach <goal-id>            # the orchestrator's console
-  ariadne goal inspect <goal-id>
-";
-
 const TASK_EXAMPLES: &str = "\
 Examples:
-  ariadne task ls --goal <goal-id>
+  ariadne task ls --tree <task-id>         # a task and its subtasks
   ariadne task ls --status in-progress,failed
   ariadne task inspect <task-id>           # and: diff, history
   ariadne task attach <task-id>            # the current column's console
@@ -118,7 +110,7 @@ Examples:
 const SESSION_EXAMPLES: &str = "\
 Examples:
   ariadne session ls                       # recent Ariadne sessions
-  ariadne session ls --all --goal <goal-id>
+  ariadne session ls --all --tree <task-id>
   ariadne session ls --agent codex-acp --since 2026-09-01
   ariadne session ls --cursor <token>
   ariadne session logs <session-id>        # its transcript so far
@@ -129,7 +121,6 @@ Examples:
 /// What `ariadne attach --help` ends with.
 const ATTACH_EXAMPLES: &str = "\
 Examples:
-  ariadne attach <goal-id>                 # the goal's orchestrator
   ariadne attach <task-id>                 # the agent of the task's current column
   ariadne task attach <task-id> --step review   # one column's agent instead
   ariadne attach <session-id>              # that one session
@@ -145,7 +136,7 @@ Exit codes:
   2  the command as typed cannot be run: a bad argument, an id that names
      several things, or something irreversible refused without --yes
   3  nothing answered at the daemon endpoint
-  4  no goal, task, session, repository or skill of that name
+  4  no task, session, repository or skill of that name
   5  the daemon refused: the thing is not in a state that allows it";
 
 #[derive(Parser)]
@@ -154,10 +145,10 @@ Exit codes:
     version,
     about = "Coding-agent orchestrator CLI",
     long_about = "Coding-agent orchestrator CLI.\n\n\
-        Every command here asks the ariadned daemon for something. It plans a \
-        goal with an orchestrator agent and steps each task through the \
-        columns of its workflow, one agent per column, in one worktree from \
-        the first commit to the end. Each of them is an ACP agent the daemon \
+        Every command here asks the ariadned daemon for something. It steps \
+        each task through the columns of its workflow, one agent per column, \
+        in one worktree from the first commit to the end, and a column can \
+        split its task into subtasks. Each of them is an ACP agent the daemon \
         drives, with a console `ariadne attach` drops you into, and `ariadne \
         attention` is what says which of them is waiting for you.",
     after_help = format!("{EXAMPLES}\n{EXIT_CODES}")
@@ -286,7 +277,7 @@ pub(crate) enum Command {
     /// Print shell completions, or install them into your shell
     ///
     /// What is printed is the dynamic registration: a few lines the shell
-    /// evaluates, which call `ariadne` back on every TAB — so task, goal and
+    /// evaluates, which call `ariadne` back on every TAB — so task and
     /// session ids, skill names and models are the ones the daemon has now,
     /// with their status and title beside them.
     ///
@@ -378,9 +369,9 @@ pub(crate) enum Command {
     },
     /// Manage workflows
     ///
-    /// A workflow is a linear kanban of columns that every task of a goal is
-    /// stepped through, one agent per column, each column's gate saying what
-    /// it hands on. Ariadne ships a catalog of them and you add your own; a
+    /// A workflow is a linear kanban of columns that a task is stepped
+    /// through, one agent per column, each column's gate saying what it hands
+    /// on. Ariadne ships a catalog of them and you add your own; a
     /// shipped workflow is reset rather than deleted, one of yours is
     /// deleted rather than reset, and `check` reads a draft back without
     /// saving it anywhere.
@@ -416,10 +407,10 @@ pub(crate) enum Command {
     },
     /// Manage repositories
     ///
-    /// The checkouts goals may work in. A repository is registered once —
-    /// with the base branch its tasks branch off — and named by every goal
+    /// The checkouts tasks may work in. A repository is registered once —
+    /// with the base branch its tasks branch off — and named by every task
     /// after that; the same checkout can be registered once per base branch.
-    /// Its default workflow applies when a goal leaves `--workflow` out.
+    /// Its default workflow applies when a task leaves `--workflow` out.
     #[command(after_help = REPO_EXAMPLES)]
     Repo {
         #[command(subcommand)]
@@ -448,22 +439,12 @@ pub(crate) enum Command {
         #[command(subcommand)]
         command: PermissionsCommand,
     },
-    /// Manage goals
-    ///
-    /// A goal is a whole effort. An orchestrator agent breaks it into tasks
-    /// from the goal's own description and starts them; `goal inspect` shows
-    /// what it made of it.
-    #[command(after_help = GOAL_EXAMPLES)]
-    Goal {
-        #[command(subcommand)]
-        command: GoalCommand,
-    },
     /// Manage tasks
     ///
-    /// A task is one unit of a goal, worked through the columns of the
-    /// goal's workflow by one agent per column, all of them in one worktree
-    /// of its own from its first commit to the end. Its diff and its
-    /// history are here.
+    /// A task is one piece of work, worked through the columns of its
+    /// workflow by one agent per column, all of them in one worktree of its
+    /// own from its first commit to the end. Its diff and its history are
+    /// here.
     #[command(after_help = TASK_EXAMPLES)]
     Task {
         #[command(subcommand)]
@@ -483,19 +464,19 @@ pub(crate) enum Command {
     /// Show what the daemon has been doing, one line per event
     ///
     /// The agent events already recorded, and with -f the live stream on top
-    /// of them: goals, tasks, sessions and pull requests as they change.
+    /// of them: tasks, sessions and pull requests as they change.
     /// Each line is `time · kind · subject · detail`; `--format json` writes
     /// one object per line, so a pipe can read it as it goes.
     Events {
         /// Keep printing events as they happen
         #[arg(short, long)]
         follow: bool,
-        /// Only events of this goal
-        #[arg(long, add = clap_complete::engine::ArgValueCandidates::new(crate::complete::goal_ids))]
-        goal: Option<String>,
         /// Only events of this task
         #[arg(long, add = clap_complete::engine::ArgValueCandidates::new(crate::complete::task_ids))]
         task: Option<String>,
+        /// Only events of this task and of each subtask below it
+        #[arg(long, conflicts_with = "task", add = clap_complete::engine::ArgValueCandidates::new(crate::complete::task_ids))]
+        tree: Option<String>,
         /// Only events of this agent session
         #[arg(long, add = clap_complete::engine::ArgValueCandidates::new(crate::complete::session_ids))]
         session: Option<String>,
@@ -515,19 +496,18 @@ pub(crate) enum Command {
         #[arg(long)]
         watch: bool,
     },
-    /// Attach to the console of a session, task or goal id
+    /// Attach to the console of a session or task id
     ///
     /// The console of whichever agent that id names. A session that has ended
     /// is revived first. Leave the console with Ctrl-C twice or Ctrl-D; the
     /// agent keeps working.
     #[command(after_help = ATTACH_EXAMPLES)]
     Attach {
-        /// Session, task or goal id
+        /// Session or task id
         #[arg(add = clap_complete::engine::ArgValueCandidates::new(crate::complete::attach_ids))]
         id: String,
-        /// Which seat of that id to attach to (default: agent for a task,
-        /// which is the agent of its current column; orchestrator for a
-        /// goal; not valid with a session id)
+        /// Which seat of a task to attach to (default: the agent of its
+        /// current column; not valid with a session id)
         #[arg(long, value_parser = values::Spelling::<ariadne_core::Seat>::new())]
         seat: Option<ariadne_core::Seat>,
     },
@@ -611,7 +591,6 @@ const NO_FORMAT: &[&[&str]] = &[
     &["attach"],
     &["mcp"],
     &["daemon", "logs"],
-    &["goal", "attach"],
     &["task", "attach"],
 ];
 
@@ -631,7 +610,6 @@ const LISTINGS: &[&str] = &[
     "ai-gateway ls",
     "ai-gateway models",
     "attention",
-    "goal ls",
     "models ls",
     "skill ls",
     "repo ls",
@@ -653,11 +631,6 @@ const QUIET_OUTPUT: &[&str] = &[
     "ai-gateway ls",
     "ai-gateway models",
     "attention",
-    "goal cancel",
-    "goal complete",
-    "goal create",
-    "goal ls",
-    "goal rm",
     "models disable",
     "models enable",
     "models ls",
@@ -676,6 +649,7 @@ const QUIET_OUTPUT: &[&str] = &[
     "skill reset",
     "skill rm",
     "skill set",
+    "task approve",
     "task cancel",
     "task create",
     "task history",
@@ -683,6 +657,7 @@ const QUIET_OUTPUT: &[&str] = &[
     "task move",
     "task retry",
     "task rm",
+    "task send-back",
     "task update",
     "workflow create",
     "workflow ls",
@@ -700,7 +675,7 @@ const PAGED: &[&str] = &["session logs", "task diff", "task logs", "workflow sho
 /// with on every other command. Test-only: nothing at runtime hides the flag
 /// on the caller's behalf, so nothing at runtime needs the list.
 #[cfg(test)]
-const WATCHED: &[&str] = &["attention", "goal ls", "session ls", "task ls", "pr ls"];
+const WATCHED: &[&str] = &["attention", "session ls", "task ls", "pr ls"];
 
 /// The clap command, with each global flag hidden wherever it does nothing.
 ///

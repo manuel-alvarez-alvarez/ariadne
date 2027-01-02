@@ -240,12 +240,15 @@ src/
     ui/            shadcn/ui primitives
   features/
     command-palette/ ⌘K: search over every entity, plus the actions
-    goals/         the goals board (its `Group` control, goal lines and sections,
-                   and the order of its `Tree` in `task-tree.ts`;
+    board/         the tasks board (its `Group` control and its sections, the order
+                   of its `Tree` in `task-tree.ts`, and the subtasks under
+                   their parent in `subtasks.ts`;
                    the row and its columns are `task-row.tsx` and
-                   `board-columns.tsx` of tasks/), the attention strip, the goal panel,
+                   `board-columns.tsx` of tasks/), the attention strip,
                    and the attention count the shell shows everywhere else
-    tasks/         the task panel: facts, steps, diff, sessions, history. Its
+    tasks/         the task panel: facts, steps, diff, sessions, history, and
+                   the subtasks of a task with a fan-out step
+                   (`task-subtasks.tsx`, the rules in `subtasks.ts`). Its
                    Diff tab and the pull request panel's Changes tab are one
                    worktree browser (`worktree-browser.tsx`, its reads in
                    `worktree-queries.ts`): a tree of the change's files and one
@@ -265,24 +268,20 @@ src/
                    user's own, or the ones that ask for their review — and the
                    pane over one
     issues/        the Forge tab of open issues from an enabled repository's
-                   forge, and starting a goal from one
-    new/           the New dialog, which starts a session, a task or a goal:
+                   forge, and starting a task from one
+    new/           the New dialog, the one form that creates a task:
                    `choices.ts` derives each value (the user's edit, else the
                    saved choice, else the default), `use-new-form.ts` reads the
                    lists, `new-dialog-provider.tsx` mounts the one dialog in the
-                   shell, and `starting.tsx` waits for the console. Open it
+                   shell and opens the panel of the new task. Open it
                    with `useOpenNew` (`open-new-context.ts`)
     sessions/      the sessions screen, the session panel and its console: the
                    turns of the daemon's trajectory
-    plan-document/ the Plan tab of the orchestrator's session: the plan document
-                   of a goal (`plan-documents`), its editor, and the drafts that stay
-                   while the tab is closed (`drafts.ts`). It is not the agent's
-                   checklist, `sessions/trajectory/plan.tsx`
     models/        the pin picker, the model catalog and the agent summary
     skills/        skills screen: the catalog, and the document each one is
     workflows/     the Workflows screen: the catalog, the document editor, and
                    its parsed kanban preview
-    repositories/  the registered checkouts goals are created against, their
+    repositories/  the registered checkouts tasks are created against, their
                    forge integration, and the webhook tunnel switch
                    the settings dialog shows
     hosts/         the Hosts screen: the folding hosts table with its fact pills and
@@ -321,7 +320,7 @@ buttons such as New and Add machine in `actions`. Use `PageHeaderFilters`
 when a selected tab supplies the controls. Give each control a stable ID.
 Set `active` for a filter whose value differs from its default.
 Put no label beside a control. Name what a select filters in its choices
-("All ranks", "Group by goal") and in its `aria-label`, and draw an on/off
+("All ranks", "Group by status") and in its `aria-label`, and draw an on/off
 control with `HeaderToggle` (`components/header-toggle.tsx`).
 Put the tabs or the count of a screen in `PageHeaderLead`, which follows the
 title. Give the tabs `HEADER_TABS`. A part of the screen, such as an editor,
@@ -417,9 +416,6 @@ write a key literal. Every key is `[host, entity, "list" | "detail", ...]`,
 the host first; below, the host is left out of each key for brevity:
 
 ```
-["goals",        "list", filters]   ["goals",    "detail", id]
-["goals",        "detail", id, "plan"]  (the last revision of the plan document)
-["goals",        "detail", id, "plan", { revision }]  (one immutable revision of the plan document)
 ["tasks",        "list", filters]   ["tasks",    "detail", id]
 ["tasks",        "detail", id, "transitions" | "diff" | "tree" | "file" | "explanation"]
 ["tasks",        "detail", id, "diff" | "file", { path }]
@@ -459,8 +455,8 @@ the host first; below, the host is left out of each key for brevity:
 ["remote-task-protocol", endpoint]  (the daemon identity behind a connection)
 ```
 
-Every `qk` helper takes the host first: `qk.goals.lists(host)` invalidates
-one host's goal lists and no other's, and `qk.host(host)` is one host's whole
+Every `qk` helper takes the host first: `qk.tasks.lists(host)` invalidates
+one host's task lists and no other's, and `qk.host(host)` is one host's whole
 cache. Ids are a daemon's own, so two hosts never share an entry.
 `qk.hosts.list()` takes no host for the app's hosts, which are the settings
 daemon's. `qk.hosts.list(host)` is what a named host's daemon lists
@@ -489,8 +485,8 @@ pages: the cursor stays out of the key, because the pages of one filter are the
 pages of one infinite query.
 
 A sessions list has two forms. `qk.sessions.list` (`sessionsQueryOptions`) holds
-all rows of its request as one array. The board and goal panel use
-`attention=true` for their badges. The session panels also use this form.
+all rows of its request as one array. The board uses
+`attention=true` for its badges. The session panels also use this form.
 `qk.sessions.pages` holds pages of 50, and each filter of its key
 (`SessionPageFilters`) goes to `GET /v1/sessions`. Read it with `useSessionPages`
 (`features/sessions/queries.ts`), which merges the hosts in one order and gives
@@ -507,7 +503,7 @@ A task list holds short rows (`TaskRowDto`), newest first, 200 on a page. Read
 it with `useTaskLists` (`features/tasks/queries.ts`), and read a field that the
 row does not have from `taskQueryOptions`. Its `partial` names the hosts with
 pages left: do not count their tasks or call their list empty. A view that hides
-the work of ended goals passes `live`, so no page holds only hidden tasks. Put `MoreTasks`
+the trees that ended passes `live`, so no page holds only hidden tasks. Put `MoreTasks`
 at the end of a list, and call `useEveryTaskPage` only in a view that needs
 every task (`desktop-app`, "Pages of a task list").
 
@@ -575,9 +571,10 @@ row by hand.
 
 A row or a panel shows the icon only where `useRowsShowHost()` or
 `usePanelShowsHost()` (`hooks/use-host-label.ts`) says so. `desktop-app`,
-"Host on a row under All hosts" and the requirements after it, define when. The goals board and sessions screen also read
-`useHostSelection()` (`hooks/use-host-filter.ts`). `HostCoverage` shows absent
-hosts (`desktop-app`, "Hosts that a screen does not show").
+"Host on a row of a list over all hosts" and the requirements after it, define
+when. The tasks board and sessions screen also read `useHostSelection()`
+(`hooks/use-host-filter.ts`). `HostCoverage` shows absent hosts (`desktop-app`,
+"Line for the hosts that a screen does not show").
 
 ### The event stream
 
@@ -615,12 +612,12 @@ cached sessions lists" and the requirements after it):
 
 - `sessionBelongs` (`src/api/session-rows.ts`) applies each filter as the daemon
   does. Change it with the filters of `GET /v1/sessions`. A far session belongs
-  only in a list of its goal or its task.
+  only in a list of its task or of a tree that holds its task.
 - `patchSessionPages` puts the row in the order of the daemon
   (`compareSessions`). The `end` of the last page is where the next page starts:
   a session after it is left to its page. The total moves with the filter.
 - An event has no `title`. It comes from a cached list, else from the cached
-  task, goal or pull request. After a read it comes from the answer.
+  task or pull request. After a read it comes from the answer.
 - A list in a read takes the events after the read ends (`afterSessionRead`).
   Never start a read for an event: with agents at work it would not end.
   `totalAfterRead` says which total holds then.
@@ -641,13 +638,9 @@ cached sessions lists" and the requirements after it):
 
 | event | effect |
 |---|---|
-| `goal_created` | patch `goals.detail`, invalidate `goals.lists` |
-| `goal_updated` | patch `goals.detail`, invalidate `goals.lists`; a completed or cancelled goal also invalidates the `live` entry of `tasks.lists`, which leaves out its tasks |
-| `goal_deleted` | remove `goals.detail`, invalidate `goals.lists`, every task and session key, and `attention.lists` |
-| `plan_document_updated` | write the document into `goals.plan`, unless a newer revision is there; a read under way is started again instead |
 | `task_created` | patch `tasks.detail`, invalidate `tasks.lists` |
-| `task_updated` | patch `tasks.detail`, patch the short row into the loaded pages of every cached `tasks.lists` entry it belongs in (the `live` entry takes no task whose cached `goals.detail` is completed or cancelled; refetch one in a read or marked stale), invalidate `attention.lists`; a transition on the event also invalidates `tasks.transitions`, `tasks.diff`, `tasks.tree` and `tasks.file` — a transition can be the task landing, and the diff answers for the merge commit once there is one |
-| `task_deleted` | `dropTask`: remove `tasks.detail`, invalidate `tasks.lists`, `goals.lists`, every session key and `attention.lists` |
+| `task_updated` | patch `tasks.detail`, patch the short row into the loaded pages of every cached `tasks.lists` entry it belongs in (the `live` entry takes a task with no parent only while it has not ended, and a subtask only while the cached task with no parent of its tree has not ended; refetch one in a read or marked stale), invalidate `attention.lists`; the end of a task with no parent, and a new start of an ended one that has subtasks, also invalidates the `live` entries, which leave out its subtasks; an event of a far subtask also invalidates `tasks.detail` of each task above it and the lists that show one, for their `tree_usage`; a transition on the event also invalidates `tasks.transitions`, `tasks.diff`, `tasks.tree` and `tasks.file` — a transition can be the task landing, and the diff answers for the merge commit once there is one |
+| `task_deleted` | `dropTask`: remove `tasks.detail`, invalidate `tasks.lists`, every session key and `attention.lists` |
 | `task_branch_updated` | invalidate `tasks.diff`, `tasks.tree` and `tasks.file` for the task — a commit in the author's worktree, with nothing about the task row itself changed |
 | `explanation_updated` | write the explanation into `tasks.explanation` or `pullRequests.explanation` of its subject; a read under way is started again instead |
 | `message_sent` | nothing: no view reads a message |
@@ -659,7 +652,7 @@ cached sessions lists" and the requirements after it):
 | `workflow_created`, `workflow_updated` | patch `workflows.detail`, invalidate `workflows.lists` |
 | `workflow_deleted` | remove `workflows.detail`, invalidate `workflows.lists` |
 | `repository_created` | patch `repositories.detail`, invalidate `repositories.lists` |
-| `repository_updated` | the same, plus every goal key — each goal carries its repository inline — every task key — a task with no named base has the base of its repository — and `attention.lists`, a forge fetch error being a configuration recovery item's own evidence |
+| `repository_updated` | the same, plus every task key — a task with no named base has the base of its repository — and `attention.lists`, a forge fetch error being a configuration recovery item's own evidence |
 | `repository_deleted` | remove `repositories.detail`, invalidate `repositories.lists` and `attention.lists` |
 | `ai_permissions_updated` | patch `permissions.ai()` whole — the one settings row, no list beside it |
 | `forge_settings_updated` | patch `forge.tunnel()` whole — the tunnel switch and state, no list beside it |
@@ -716,7 +709,7 @@ trajectory (`trajectory`), in the layout and the blocks of the terminal console
 console"). From top to bottom it has the header, the transcript, the strip of subagent links, the
 plan line, the input and two status rows, and only the transcript scrolls.
 The daemon folds the events, so write no fold of events here. The session
-view mounts it in the session panel, a task, a goal and a pull request, with
+view mounts it in the session panel, a task and a pull request, with
 no switch and no URL parameter. It lives in
 `src/features/sessions/trajectory/`, with the parts it shares in
 `src/features/sessions/console/`:
@@ -918,21 +911,21 @@ There is no per-feature route file: there are a handful of routes, half of them
 one line, and a file that mounted one said less about its feature than the line
 it held. What the header calls a screen rides on the route's own `handle`.
 
-Screens with URLs of their own — `#/goals`, `#/sessions`, `#/skills`,
+Screens with URLs of their own — `#/tasks`, `#/sessions`, `#/skills`,
 `#/workflows`, `#/agents`, `#/hosts`, `#/permissions`, `#/repositories`, `#/dashboards`,
 and the Forge screen's two tabs, `#/forge/pull-requests` and `#/forge/issues`
 (`#/forge` opens the first) — and `#/` redirects onto the board. `#/models`
-redirects onto `#/agents`, which folded the model catalog in; `#/tasks`
-redirects the same way onto the board. The Dashboards screen is
+redirects onto `#/agents`, which folded the model catalog in. `#/goals`, the
+board of an earlier release, redirects onto `#/tasks` (`oldBoardLink`). The Dashboards screen is
 `src/routes/dashboards.tsx`: a picker and a Reset action over `GET /v1/dashboards`
 (`src/features/dashboard/queries.ts`), and an iframe over the `ui/dashboard`
 package's own build (or, in development, its own dev server — see "The
 dashboard package"), which renders the picked Perses dashboard.
-Goals, tasks and sessions have no pages: their details occupy one **floating pane** driven by
-search params (`?goal=` on the board, `?task=` over any screen, `?session=` for
-a session's own panel, `?tab=sessions&session=` for a session inside a goal's or
-a task's panel, `?pr=` for a pull request's panel, `?host=` beside any of
-those four for the host the entity lives on, `?skill=` and `?workflow=`
+Tasks and sessions have no pages: their details occupy one **floating pane** driven by
+search params (`?task=` over any screen, `?session=` for
+a session's own panel, `?tab=sessions&session=` for a session inside a
+task's panel, `?pr=` for a pull request's panel, `?host=` beside any of
+those three for the host the entity lives on, `?skill=` and `?workflow=`
 for the selected row on their own screens, `?focus=` for a control a link asks
 the panel it opens to hand the keyboard to), which `src/components/detail-panels.tsx`
 reads. The old `#/goals/:goalId` and `#/tasks/:taskId` deep links survive as
@@ -956,22 +949,18 @@ Keep these pin rules (`desktop-app`). Each test path is under `src/`.
   opened in a narrow window with the pin on`).
 - Build a link that keeps a pinned panel with `carriedPanelSearch`. The sidebar
   and the Forge tabs use it (`components/pinned-navigation.test.tsx::carries a
-  pinned goal panel to every entry of the sidebar`, `::carries a pinned task
+  pinned task panel to every entry of the sidebar`, `::carries a pinned task
   panel to each screen the sidebar opens, on the same tab`).
 - Return each panel bare from `DetailPanels`, so a carried one stays mounted
   (`components/pinned-navigation.test.tsx::keeps a console draft and the
   focus-return target of a pinned session panel`).
 - Read the open panel with `shownPanel`, not with a param name of your own
   (`routes/paths.test.ts::reads no panel from the sessions screen's filters`,
-  `features/command-palette/command-palette.test.tsx::acts on the goal and the
-  task of a panel carried onto the sessions screen`).
-- Send a `?goal=` link from another screen to the board, also with the pin on.
-  Keep it there only where a pinned goal pane is open, or the pane already
-  holds that goal (`components/pinned-navigation.test.tsx::keeps a pinned
-  goal panel open on every screen, and keeps it there once unpinned`, `::still
-  sends an unpinned goal link followed from another screen to the board`,
-  `::sends a goal link to the board when no pane is open, with the pin on`,
-  `::sends a goal link followed beside a pinned %s pane to the board`).
+  `features/command-palette/command-palette.test.tsx::offers both consoles for a
+  task panel carried onto the sessions screen`).
+- Keep a pinned task panel open on each screen
+  (`components/pinned-navigation.test.tsx::keeps a pinned task panel open on
+  every screen, and keeps it there once unpinned`).
 - Rewrite the entry on close where it was pushed over a pinned pane
   (`useCloseOutright`; `components/pinned-navigation.test.tsx::still closes a
   carried panel in place once it is unpinned`,
@@ -990,46 +979,48 @@ here must keep. `PanelSheet` owns close decisions and focus return, over
 `ui/docked-pane.tsx`, and opens a panel on its own first control, never on
 Pin, Expand or Close (`[data-pane-control]`). `PanelHeader` draws those three at
 the end of its title row, with Close last in tab order. Do not add a row for
-them. The pane holds one panel at a time: a task opened from a goal
-replaces the goal's panel rather than stacking on it, carrying a breadcrumb
-back that reopens the goal in its place, and session drill-downs replace the
+them. The pane holds one panel at a time: a subtask opened from its
+parent replaces the panel of the parent rather than stacking on it, carrying a
+breadcrumb back that reopens the parent in its place, and session drill-downs replace the
 panel outright, header and tabs included. Escape within the pane closes it
-outright — never back to a goal a task replaced — and does nothing on the
+outright — never back to a parent that a subtask replaced — and does nothing on the
 board; modal portals own their own Escape. Keep `ui/sheet.tsx` for modal
 drawers, the learned-permission detail and the AI gateway model detail.
 
 **The sessions screen is the one exception**, and the only place a param means
-two things: there `?goal=` and `?task=` are what the *list* is narrowed to — the
-daemon's own filters on `GET /v1/sessions`, shown as a chip above the table —
-so `#/sessions?goal=<id>` is every agent that has run for one goal rather than
-a redirect to that goal's panel. Nothing but the session panel opens over that
-screen from its own params, and the Context column links to those filters
-instead of to a panel; the work itself is one step further on, from the session
-panel's own Goal and Task links. See `src/features/sessions/filters.ts`.
+two things: there `?task=` is what the *list* is narrowed to, and `?tree=` is
+that task with its subtasks. Both are the daemon's own filters on
+`GET /v1/sessions`, shown as one chip in the header, so `#/sessions?tree=<id>`
+is every agent that has run for one tree rather than a redirect to the panel of
+its task. `?task_host=` names the host that the id belongs to. Nothing but the
+session panel opens over that screen from its own params, and the Work column
+links to those filters instead of to a panel; the work itself is one step
+further on, from the session panel's own Task link. See
+`src/features/sessions/filters.ts`.
 
-A pinned goal or task panel that the sidebar carries there also shows. Name it
-with `?panel_goal=` or `?panel_task=`, which filter nothing
-(`components/pinned-navigation.test.tsx::shows a carried goal panel on Sessions
-without filtering the list by it`, `routes/paths.test.ts::names a goal or task
-panel apart from the sessions screen's filters, both ways`). Keep the filter
+A pinned task panel that the sidebar carries there also shows. Name it
+with `?panel_task=`, which filters nothing
+(`components/pinned-navigation.test.tsx::shows a carried task panel on Sessions
+without filtering the list by it`, `routes/paths.test.ts::names a task panel
+apart from the sessions screen's filters, both ways`). Keep the filter
 links as they are (`components/pinned-navigation.test.tsx::narrows Sessions by
 the filter in its own link, opening no panel`). Open a task from there with
-`taskPanelFrom`
-(`features/goals/goal-panel-carried.test.tsx::opens a task made in a goal panel
-on Sessions on the board, filtering nothing`). Close such a panel as `carried`,
+`taskPanelFrom`: it goes to the board, or takes the place of a carried task panel
+(`features/tasks/task-panel-carried.test.tsx::opens a subtask made in a carried
+panel in its place on Sessions, filtering nothing`). Close such a panel as `carried`,
 which leaves the filters (`routes/panel-history.test.ts::takes a panel off the
 sessions screen and leaves its filters`).
 
 That exception is why the helpers that open a panel take the screen they are
 opened **from**: `taskPanelFrom(pathname, …)` lands on the board from the
 sessions screen, where `?task=` would otherwise narrow the list instead of
-opening what was picked, and `sessionPanelFrom` leaves that screen's `?goal=`
-and `?task=` alone where every other screen has them cleared away. Everything
+opening what was picked, and `sessionPanelFrom` leaves that screen's `?task=`
+and `?tree=` alone where every other screen has them cleared away. Everything
 built on them — `sessionTerminalFrom`, `taskSessionPanelFrom`, and
 `attentionTarget` above all — inherits the rule, so the attention list answers
 correctly from every screen it is carried onto.
 
-Link with the helpers in `src/routes/paths.ts` (`paths.goal`, `taskPanelFrom`,
+Link with the helpers in `src/routes/paths.ts` (`paths.task`, `taskPanelFrom`,
 `sessionPanelFrom`, `usePanelSessionTo`, `usePanelSessionNavigation`, …) rather
 than hand-written paths, so a panel opened from a list keeps the screen and
 the filters behind it. Each helper that opens a panel takes the host last, and
@@ -1041,7 +1032,7 @@ inside the task panel reads it with `usePanelHost()`; the session detail view,
 console and actions take a `host` prop. A console opens its stream at
 `hostBaseUrl(host)` and posts input, cancel and answers with `api(host)`. The
 sessions screen reads the picked hosts with `useSessionPages`, or the host of its
-goal or task chip alone. The palette reads its sessions with
+task chip alone. The palette reads its sessions with
 `usePaletteSessions`, and both read tasks with `useTaskLists`; the palette's
 skills, workflows and repositories stay `local`.
 
@@ -1069,28 +1060,25 @@ fall behind them. `ui/README.md`'s keyboard table is kept by hand: match it to
 `SHORTCUT_HELP`, row for row, in the same order, when a chord changes.
 "Keyboard shortcuts" in the palette opens the same sheet.
 
-The New dialog (`src/features/new/new-dialog.tsx`) binds ⌘1, ⌘2 and ⌘3 itself,
-while it is the top dialog: the shell's chords do not fire over a dialog. Their
-rows in `SHORTCUT_HELP` come from `NEW_KIND_SHORTCUTS`.
-
 Never write a filled value of the New dialog into its edits. A value that is
-derived stays valid when a list, the host or the kind changes, and an untouched
-dialog closes with no question (`desktop-app`, "Edits through a change of kind").
+derived stays valid when a list, the host or the workflow changes, and an untouched
+dialog closes with no question (`desktop-app`, "No edit from a filled setting").
 
 The palette (`src/features/command-palette/`) leads with **Needs attention** —
-the attention list's own rows (`features/goals/attention.ts`), which decide
+the attention list's own rows (`features/board/attention.ts`), which decide
 where a pick lands through the same `attentionTarget` the strip and the alerts
 ask, so a prompt opens the console it is waiting in and anything else opens
 wherever it is otherwise read — and then the actions, including the ones that only
-exist for what the screen underneath has open: a new task in the goal whose
-panel is up, beside New session, New task and New goal, `ariadne attach <id>` for the task or session that is. It searches
-the goal, task and skill lists that are **already in the query
+exist for what the screen underneath has open: a new subtask of the task whose
+panel is up, beside New task, `ariadne attach <id>` for the task or session that is. It searches
+the task and skill lists that are **already in the query
 cache** — the same keys their own screens read, fetched only while it is open,
 and every page of the task lists once a search is typed. It never reads every
 session: `palette-sessions.ts` reads one page of the newest from each host and,
 after a pause in the typing, one page that the daemon matches by title
 (`desktop-app`, "Session search of the command palette"). Its rows
-navigate through `src/routes/paths.ts`, so a task opens on whatever screen it was opened over, replacing a goal already open there. Two
+navigate through `src/routes/paths.ts`, so a task opens on whatever screen it was opened over, replacing a task already open there. A pick that opens a panel
+gives the focus to the pane (`components/palette-focus.browser.test.tsx`). Two
 notes on the matching, both in `score.ts`:
 
 - ulids live in an entry's `keywords`, matched literally, never fuzzily: 26

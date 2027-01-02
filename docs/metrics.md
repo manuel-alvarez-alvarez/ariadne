@@ -5,7 +5,7 @@ OpenTelemetry metrics. It keeps them in the telemetry database
 ([Telemetry](telemetry.md)), and they are the one source of stats. Read them
 with `ariadne query`, or in the dashboard of the desktop app.
 
-No metric names a goal, a task, a session, a launch or a path. A repository
+No metric names a task, a session, a launch or a path. A repository
 is its name, the last part of its checkout path. A model is its catalog id,
 `<agent>:<model>`. A value that is absent reads `none`.
 
@@ -37,11 +37,9 @@ So `ariadne.tasks.ended` is `ariadne_tasks_ended_total`, and
 
 | Metric | Type | Labels | What it counts |
 | --- | --- | --- | --- |
-| `ariadne_tasks_ended_total` | counter | `status`, `step`, `landed`, `workflow`, `repo`, `model` | tasks that finished, were cancelled or failed; `model` credits the agent of the coding column (`gate: committed`), or of the last column |
-| `ariadne_task_lead_time_seconds` | histogram | `status`, `step`, `workflow`, `repo` | from a task's creation to its ending |
-| `ariadne_task_status_time_seconds` | histogram | `status` | the time a task spent in the status it left |
-| `ariadne_goals_ended_total` | counter | `status`, `workflow`, `repo` | goals completed or cancelled |
-| `ariadne_goal_lead_time_seconds` | histogram | `status`, `workflow` | from a goal's creation to its ending |
+| `ariadne_tasks_ended_total` | counter | `status`, `step`, `landed`, `workflow`, `repo`, `model`, `kind` | tasks that finished, were cancelled or failed; `model` credits the agent of the coding column (`gate: committed`), or of the last column; `kind` is `subtask` for a task with a parent, and `task` for each other task |
+| `ariadne_task_lead_time_seconds` | histogram | `status`, `step`, `workflow`, `repo`, `kind` | from a task's creation to its ending |
+| `ariadne_task_status_time_seconds` | histogram | `status`, `kind` | the time a task spent in the status it left |
 | `ariadne_sessions_ended_total` | counter | `status`, `seat`, `model`, `step`, `attention_reason` | agent runs that ended |
 | `ariadne_session_lifetime_seconds` | histogram | `seat`, `model`, `step` | how long a run lived |
 | `ariadne_tokens_total` | counter | `kind`, `model`, `seat`, `repo`, `step` | tokens spent: `input`, `cached_input` (part of `input`) and `output` |
@@ -64,8 +62,7 @@ upgrade.
 
 | Metric | Labels | What it shows |
 | --- | --- | --- |
-| `ariadne_tasks_active` | `status` | unfinished tasks |
-| `ariadne_goals_active` | `status` | unfinished goals |
+| `ariadne_tasks_active` | `status`, `kind` | unfinished tasks |
 | `ariadne_sessions_live` | `status`, `seat`, `step` | sessions starting, running or idle |
 | `ariadne_attention_pending` | `reason` | flags up now |
 
@@ -104,7 +101,7 @@ change shows in the next read.
 `ariadne query EXPR` reads a series selector now. Add `--since SPAN --step
 SPAN` for a range, and `--format json` for the Prometheus response. A counter
 reads its total since the daemon started; the subset the query routes take
-is in [Telemetry](telemetry.md#query-apis).
+is in [Telemetry](telemetry.md#querying-metrics-and-logs).
 
 ```sh
 # Tasks that ended, by every label set

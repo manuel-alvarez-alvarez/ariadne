@@ -50,8 +50,8 @@ interface Example {
   workspace: string
 }
 
-/** A worktree in the shape Ariadne gives a task, with a generic user, goal and task. */
-const WORKSPACE = "/Users/user/.ariadne/worktrees/goal/task"
+/** A worktree in the shape Ariadne gives a task, with a generic user, tree and task. */
+const WORKSPACE = "/Users/user/.ariadne/worktrees/tree/task"
 
 const EDIT_OPTIONS = ["Yes", "Yes, allow all edits during this session", "No"]
 

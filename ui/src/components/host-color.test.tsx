@@ -134,7 +134,7 @@ it("draws the host name of each error, warning and message in its colour, and re
   stubHosts({}, [LOCAL, { ...BOX, color: "red" }])
   const { queryClient } = renderScreen(
     <>
-      <ErrorState title={hostTitle("Could not load goals", "box", 2)} error={new Error("boom")} />
+      <ErrorState title={hostTitle("Could not load tasks", "box", 2)} error={new Error("boom")} />
       <RefreshWarning
         what={
           <>

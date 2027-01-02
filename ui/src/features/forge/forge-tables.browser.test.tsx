@@ -45,7 +45,8 @@ const LOCAL = {
 }
 /**
  * A named worker with a long name, so every row names its host (desktop-app,
- * "Host on a row under All hosts"). It answers at its own path of the stubbed daemon.
+ * "Host on a row of a list over all hosts"). It answers at its own path of the
+ * stubbed daemon.
  */
 const WORKER = {
   ...LOCAL,
@@ -98,7 +99,7 @@ const shared: PullRequestDto = {
 
 const issue: IssueDto = {
   number: 12,
-  title: "Document how a goal becomes a landed change, with every step of the workflow named",
+  title: "Document how a task becomes a landed change, with every step of the workflow named",
   body: "",
   url: "https://github.com/acme/widgets/issues/12",
   labels: ["documentation", "good first issue", "help wanted"],
@@ -623,12 +624,12 @@ it("loads request actions on first open and returns keyboard focus after the men
   expect(reads).toBe(1)
 })
 
-it("returns focus to the issue actions after dismissing Create goal", async () => {
+it("returns focus to the issue actions after dismissing Create task", async () => {
   await mount("issues", NARROWEST)
   const trigger = page.getByRole("button", { name: `Actions for #12 ${issue.title}` })
   await trigger.click()
-  await page.getByRole("menuitem", { name: "Create goal" }).click()
-  const dialog = page.getByRole("dialog", { name: "New goal" })
+  await page.getByRole("menuitem", { name: "Create task" }).click()
+  const dialog = page.getByRole("dialog", { name: "New task" })
   await expect.element(dialog).toBeVisible()
   await userEvent.keyboard("{Escape}")
   await expect.element(dialog).not.toBeInTheDocument()
@@ -697,8 +698,8 @@ it.each([
     await mount("issues", NARROWEST, "light", { readWorkerIssues: () => workerIssues })
     const trigger = page.getByRole("button", { name: `Actions for #12 ${issue.title}` })
     await trigger.click()
-    const item = page.getByRole("menuitem", { name: "Create goal" })
-    const dialog = page.getByRole("dialog", { name: "New goal" })
+    const item = page.getByRole("menuitem", { name: "Create task" })
+    const dialog = page.getByRole("dialog", { name: "New task" })
     if (surface === "dialog") await item.click()
     const open = surface === "menu" ? item : dialog
     await expect.element(open).toBeVisible()

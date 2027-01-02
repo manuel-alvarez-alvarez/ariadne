@@ -76,9 +76,10 @@ nothing to land.
 
 ### Names
 
-`<repo>` is the primary checkout of the repository. `<upstream>` is
-`<remote>/<base>` where `git remote -v` names a remote that has the base, else
-the local `<base>`.
+`<repo>` is the primary checkout of the repository. For a subtask, `<base>` is
+the branch of its parent. `<repo>` is then the checkout that holds that branch.
+`<upstream>` is `<remote>/<base>` where `git remote -v` names a remote that has
+the base, else the local `<base>`.
 
 ### Where a failure goes
 
@@ -89,6 +90,10 @@ that fits.
   check's output as the return report.
 - A failed check that names no file of the task. Send it to the
   requester. Land nothing.
+- A fast-forward that an uncommitted or untracked file of `<repo>` blocks. The
+  base did not move. Send the blocking paths to the requester once. Land
+  nothing more, and change no file there. After an update says that the paths
+  are clear, run the fast-forward again. Then go on with step 7.
 - Else the base moved: a non-fast-forward rejection, an extra file in
   `git diff --stat`, or a failed fast-forward. Start again from step 1.
 

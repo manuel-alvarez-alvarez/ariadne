@@ -1,6 +1,6 @@
 /**
  * Matching text a component builds from several elements: "Could not load
- * goals on" and a `HostLabel` are two nodes, so `getByText` of the sentence
+ * tasks on" and a `HostLabel` are two nodes, so `getByText` of the sentence
  * finds neither.
  */
 

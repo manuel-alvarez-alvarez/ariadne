@@ -4,12 +4,13 @@
  * state and calls the daemon.
  */
 
-import { CheckIcon } from "lucide-react"
+import { CheckIcon, TriangleAlertIcon } from "lucide-react"
 import { type ReactNode, useId } from "react"
 
 import type { RepositoryDto } from "@/api"
 import type { components } from "@/api/schema"
 import { SectionTitle } from "@/components/section-title"
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
@@ -462,6 +463,13 @@ export function ReviewStep({
   const copied = copiedSignIns(draft, inspection)
   return (
     <>
+      {review.inspection.warnings.map((warning) => (
+        <Alert key={warning}>
+          <TriangleAlertIcon />
+          <AlertTitle>Warning</AlertTitle>
+          <AlertDescription>{warning}</AlertDescription>
+        </Alert>
+      ))}
       {GROUPS.map(({ group, title }) => {
         const items = review.plan.filter((item) => item.group === group)
         return (

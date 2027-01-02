@@ -5,7 +5,7 @@
 //! back on its feet. The three thresholds are the scheduler's own,
 //! read from it rather than copied, so a test says "past the nudge" and means
 //! whatever that is today. Every seat is under it, since every seat can go
-//! quiet: the orchestrator of a goal still being planned, and the agent of
+//! quiet: the orchestrator of a fan-out step, and the agent of
 //! the column a task is in — whose task carries a flag of its own next to the
 //! session's. An agent that dies while its work is still going says so too,
 //! rather than ending quietly.
@@ -35,7 +35,7 @@ use tokio::sync::mpsc::UnboundedSender;
 use tracing_subscriber::layer::SubscriberExt;
 
 use ariadne_core::flaky_test;
-use ariadne_core::{Actor, AttentionReason, GoalStatus, Seat, SessionStatus, TaskStatus};
+use ariadne_core::{Actor, AttentionReason, Landing, Seat, SessionStatus, TaskStatus};
 // The watchdog's timeline and the orchestrator's budget come from the scheduler
 // rather than being written down again here, so that moving a threshold moves
 // the tests with it instead of leaving them backdating clocks past a number
@@ -45,14 +45,13 @@ use ariadne_daemon::scheduler::{
     QUIET_RELAUNCH_SECS as RELAUNCH_SECS, START_GRACE_SECS, SchedEvent,
 };
 use ariadne_daemon::timeouts::Timeouts;
-use ariadne_store::defaults::PULL_REQUEST_WORKFLOW;
-use ariadne_store::{AgentSession, Goal, NewTaskAgent, SessionFilter, Task};
+use ariadne_store::{AgentSession, NewTaskAgent, SessionFilter, Task};
 
 #[cfg(unix)]
 use common::sh;
-use common::{Harness, QUIET, RUNS_OUT, TIMEOUT, eventually, harness, test_pin};
+use common::{Harness, RUNS_OUT, TIMEOUT, eventually, harness, test_pin};
 
-/// The budget the goal's orchestrator spends: how many attempts starting one is
+/// The budget an orchestrator spends: how many attempts starting one is
 /// worth, as the scheduler has it.
 const SPAWN_RETRY_BUDGET: usize = ariadne_daemon::scheduler::SPAWN_RETRY_BUDGET as usize;
 /// A full reconciliation tick no test ever reaches: what a test about one
@@ -127,14 +126,14 @@ async fn agent_starts_of(h: &Harness, task: &Task) -> usize {
         .count()
 }
 
-/// One daemon, one goal, and the agents a test puts under it.
+/// One daemon, one parent, and the agents a test puts under it.
 ///
 /// Everything a test writes goes through the harness it derefs to; what this
-/// adds is the goal and task the watchdog is watched over, and a scheduler
+/// adds is the parent and the subtask the watchdog is watched over, and a scheduler
 /// started only once the seeding is done.
 struct World {
     h: Harness,
-    goal: Goal,
+    parent: Task,
     task: Task,
     /// The agent of the task's first column, `develop`.
     develop: String,
@@ -150,26 +149,26 @@ impl Deref for World {
 }
 
 impl World {
-    /// An active goal with one task on it.
+    /// A parent that waits for its one subtask.
     async fn active() -> World {
         World::build(harness().await).await
     }
 
-    /// An active goal on the `develop-review-pr` workflow, whose last column
-    /// keeps the request the task opens.
+    /// The same, where the subtask lands by a request: its last column keeps
+    /// the request that the task opens.
     async fn on_pull_requests() -> World {
         let h = harness().await;
-        let cast = h.active_cast_running(Some(PULL_REQUEST_WORKFLOW)).await;
+        let cast = h.active_cast_landing(Landing::Pr).await;
         World {
             develop: cast.develop().id.clone(),
             review: cast.review().id.clone(),
             h,
-            goal: cast.goal,
+            parent: cast.parent,
             task: cast.task,
         }
     }
 
-    /// An active goal whose scheduler reconciles everything once, at the
+    /// The same, whose scheduler reconciles everything once, at the
     /// start, and then only what it is woken about: a test about what one
     /// wake does reads the wake's own pass, never the tick's. Its window over
     /// a session's wakes runs out, so a wake the test sends after a burst is
@@ -199,12 +198,12 @@ impl World {
 
     async fn build(h: Harness) -> World {
         let cast = h.cast().await;
-        let goal = h.activate(&cast.goal).await;
+        let parent = h.activate(&cast.parent).await;
         World {
             develop: cast.develop().id.clone(),
             review: cast.review().id.clone(),
             h,
-            goal,
+            parent,
             task: cast.task,
         }
     }
@@ -216,18 +215,18 @@ impl World {
             .await
             .unwrap()
             .into_iter()
-            .rfind(|a| a.step == step || (a.step == "develop" && matches!(step, "merge" | "pr")))
+            .rfind(|a| a.step == step || (a.step == "develop" && step == "land"))
             .unwrap_or_else(|| panic!("the task has no agent on column {step}"))
             .id
     }
 
-    /// Another task on the same goal, with the same agents behind it.
+    /// Another subtask of the same parent, with the same agents behind it.
     async fn extra_task(&self, title: &str) -> Task {
-        let repo = self.store.get_goal_repository(&self.goal.id).await.unwrap();
         self.store
-            .create_task(ariadne_store::NewTask {
-                goal_id: self.goal.id.clone(),
-                repo_id: repo.id,
+            .create_subtask(ariadne_store::NewSubtask {
+                parent_id: self.parent.id.clone(),
+                parent_step: None,
+                unplaced: false,
                 title: title.into(),
                 description: "do things".into(),
                 agents: vec![
@@ -240,6 +239,65 @@ impl World {
             .unwrap()
     }
 
+    /// The orchestrator of the world's parent, with a stub agent running under
+    /// it, between turns.
+    async fn idle_orchestrator(&self) -> AgentSession {
+        let orchestrator = self.orchestrator_session(&self.parent).await;
+        self.agent_runs(&orchestrator).await;
+        self.set_status(&orchestrator, SessionStatus::Idle).await;
+        orchestrator
+    }
+
+    /// Fail a subtask of the world's parent, as its own agent does.
+    async fn fail(&self, task: &Task) {
+        self.advance(task, TaskStatus::InProgress).await;
+        self.store
+            .transition_task(
+                &task.id,
+                TaskStatus::Failed,
+                Actor::Agent,
+                Some("the crate the task names was deleted upstream"),
+                None,
+            )
+            .await
+            .unwrap();
+    }
+
+    /// The transition of the last failure of `task`.
+    async fn failure(&self, task: &Task) -> String {
+        self.store
+            .latest_transition_to(&task.id, TaskStatus::Failed)
+            .await
+            .unwrap()
+            .expect("the task failed")
+    }
+
+    /// Whether a turn of the orchestrator confirmed that failure.
+    async fn told(&self, task: &Task) -> bool {
+        let failure = self.failure(task).await;
+        self.store
+            .subtask_failure_told(&task.id, &failure)
+            .await
+            .unwrap()
+    }
+
+    /// How many times `orchestrator` was told that `task` failed.
+    fn news(&self, orchestrator: &AgentSession, task: &Task) -> usize {
+        self.prompted(orchestrator)
+            .matches(&format!(
+                "The subtask \"{}\" ({}) failed.",
+                task.title, task.id
+            ))
+            .count()
+    }
+
+    /// How many times `orchestrator` was told that a subtask went quiet.
+    fn quiet_news(&self, orchestrator: &AgentSession) -> usize {
+        self.prompted(orchestrator)
+            .matches("has gone quiet")
+            .count()
+    }
+
     /// The develop agent of a task walked to `status`, with a stub agent
     /// running under it: the opening most of these tests share.
     async fn agent_on(&self, task: &Task, status: TaskStatus) -> AgentSession {
@@ -250,9 +308,7 @@ impl World {
             self.briefed(task).await;
         }
         let develop = self.develop_of(task).await;
-        let session = self
-            .session(&self.goal, Some(task), Seat::Agent, &develop)
-            .await;
+        let session = self.session(task, Seat::Agent, &develop).await;
         self.agent_runs(&session).await;
         session
     }
@@ -263,9 +319,7 @@ impl World {
         self.advance_to(task, "review").await;
         self.briefed(task).await;
         let develop = self.develop_of(task).await;
-        let session = self
-            .session(&self.goal, Some(task), Seat::Agent, &develop)
-            .await;
+        let session = self.session(task, Seat::Agent, &develop).await;
         self.agent_runs(&session).await;
         session
     }
@@ -306,9 +360,9 @@ impl Sched {
             .unwrap();
     }
 
-    fn goal(&self, goal: &Goal) {
+    fn parent(&self, parent: &Task) {
         self.0
-            .send(SchedEvent::GoalChanged(goal.id.clone()))
+            .send(SchedEvent::TaskChanged(parent.id.clone()))
             .unwrap();
     }
 
@@ -343,57 +397,13 @@ const RESUME: &str = "Not a new request: continue \"task\" at Develop. Check if 
 
 // -- the timeline -----------------------------------------------------------
 
-/// Planning turns never receive automatic nudges or stalled flags.
-/// The separate planning producer can request console input (needs-attention).
-#[tokio::test]
-async fn an_idle_planning_orchestrator_is_never_nudged_or_flagged_stalled() {
-    let h = harness().await;
-    let goal = h.planning_goal().await;
-    let session = h.orchestrator_session(&goal).await;
-    h.agent_runs(&session).await;
-    h.idle_for(&session, FLAG_SECS + 60).await;
-
-    // A second orchestrator, stuck mid-turn for exactly as long: its flag is
-    // what says the pass over this goal ran to completion.
-    let control = h.orchestrator_session(&goal).await;
-    h.agent_runs(&control).await;
-    h.launched_ago(&control, FLAG_SECS + 60).await;
-
-    let sched = Sched(scheduler::start(
-        h.store.clone(),
-        h.launcher.clone(),
-        false,
-        h.timeouts,
-    ));
-    sched.goal(&goal);
-    eventually(
-        TIMEOUT,
-        "the mid-turn orchestrator to be raised",
-        async || h.attention(&control).await == Some(AttentionReason::Stalled),
-    )
-    .await;
-
-    assert_eq!(
-        h.prompts_to(&session).len(),
-        0,
-        "an orchestrator between turns is waiting on the user, not silent"
-    );
-    assert_eq!(
-        h.attention(&session).await,
-        None,
-        "and it is not flagged stalled while it waits"
-    );
-}
-
 /// The agent of a later column is watched the same way once its column is
 /// the task's.
 #[tokio::test]
 async fn a_review_column_agent_idle_past_the_threshold_is_raised_on_its_session() {
     let w = World::active().await;
     w.advance_to(&w.task, "review").await;
-    let session = w
-        .session(&w.goal, Some(&w.task), Seat::Agent, &w.review)
-        .await;
+    let session = w.session(&w.task, Seat::Agent, &w.review).await;
     w.agent_runs(&session).await;
     w.idle_for(&session, NUDGE_SECS + 60).await;
 
@@ -701,26 +711,26 @@ async fn an_agent_that_reported_an_error_is_left_alone() {
 /// puts it back — whatever the agent happened to be asking when it went, since
 /// what the user has to know is that the work lost its agent.
 ///
-/// An orchestrator, so that nothing but the sweep is under test: the goal's own
+/// An orchestrator, so that nothing but the sweep is under test: the task's own
 /// reconciliation cannot start a replacement here (the repository is not a git
 /// repository) and would have nothing to say about attention if it could.
 #[tokio::test]
 async fn a_vanished_agent_with_work_still_active_is_flagged_disconnected() {
     let h = harness().cannot_spawn().await;
-    let goal = h.planning_goal().await;
+    let parent = h.planning_parent().await;
     // Launched and running in the database, with no agent process under it.
     // Launched rather than merely written, since a row whose start is still
     // in front of it has no agent yet for reasons that are nobody's alarm —
     // which is the grace window's own test below. And heard from since that
     // launch, because an agent that had been working and lost its process is
     // what this is about: one that came up and was never heard from at all is
-    // a death on arrival, which the goal reads as a launch of its own that
+    // a death on arrival, which the task reads as a launch of its own that
     // failed (scheduler-attention-and-watchdogs, "Death on arrival").
-    let session = h.orchestrator_session(&goal).await;
+    let session = h.orchestrator_session(&parent).await;
     h.launched_ago(&session, 60).await;
     h.store.touch_session(&session.id).await.unwrap();
     // And a second one that was sitting on a question that died with it.
-    let on_a_prompt = h.orchestrator_session(&goal).await;
+    let on_a_prompt = h.orchestrator_session(&parent).await;
     h.launched_ago(&on_a_prompt, 60).await;
     h.store.touch_session(&on_a_prompt.id).await.unwrap();
     h.raise(&on_a_prompt, AttentionReason::WaitingPermission)
@@ -748,7 +758,7 @@ async fn a_vanished_agent_with_work_still_active_is_flagged_disconnected() {
     // And it stays raised: a session that ended needing attention keeps the
     // reason until it is resumed or replaced. Flushed rather than waited
     // out, so the pass this send started is known done, not merely likely.
-    sched.goal(&goal);
+    sched.parent(&parent);
     sched.flush().await;
     assert_eq!(
         h.attention(&session).await,
@@ -766,9 +776,7 @@ async fn a_step_agent_that_cannot_be_resumed_is_flagged_disconnected() {
     w.advance(&w.task, TaskStatus::InProgress).await;
     // Ended, with no agent conversation to resume and no git repository to
     // spawn a fresh one in: the resume attempt cannot succeed.
-    let session = w
-        .session(&w.goal, Some(&w.task), Seat::Agent, &w.develop)
-        .await;
+    let session = w.session(&w.task, Seat::Agent, &w.develop).await;
     w.set_status(&session, SessionStatus::Exited).await;
 
     let sched = w.scheduler();
@@ -788,14 +796,10 @@ async fn a_vanished_agent_nobody_is_waiting_on_is_not_raised() {
     let w = World::active().await;
     w.advance_to(&w.task, "review").await;
     let in_review = w.store.get_task(&w.task.id).await.unwrap();
-    let left_behind = w
-        .session(&w.goal, Some(&in_review), Seat::Agent, &w.develop)
-        .await;
+    let left_behind = w.session(&in_review, Seat::Agent, &w.develop).await;
 
     let cancelled_task = w.extra_task("cancelled").await;
-    let cancelled = w
-        .session(&w.goal, Some(&cancelled_task), Seat::Agent, &w.develop)
-        .await;
+    let cancelled = w.session(&cancelled_task, Seat::Agent, &w.develop).await;
     w.store
         .transition_task(
             &cancelled_task.id,
@@ -845,28 +849,28 @@ async fn a_vanished_agent_nobody_is_waiting_on_is_not_raised() {
 #[tokio::test]
 async fn a_superseded_session_drops_its_attention_when_the_replacement_starts() {
     let h = harness().await;
-    let goal = h.planning_goal().await;
+    let parent = h.planning_parent().await;
     // The orchestrator cwd has to exist for the spawn to get off the ground.
     std::fs::create_dir_all(h.dir.path().join("repo")).unwrap();
-    let session = h.orchestrator_session(&goal).await;
+    let session = h.orchestrator_session(&parent).await;
     h.set_status(&session, SessionStatus::Exited).await;
     h.raise(&session, AttentionReason::Disconnected).await;
 
-    // Nothing live for the goal, so reconciliation starts a new orchestrator.
+    // Nothing live for the task, so reconciliation starts a new orchestrator.
     let sched = Sched(scheduler::start(
         h.store.clone(),
         h.launcher.clone(),
         false,
         h.timeouts,
     ));
-    sched.goal(&goal);
+    sched.parent(&parent);
     eventually(
         TIMEOUT,
         "the replacement orchestrator to be running",
         async || {
             h.store
-                .list_sessions(ariadne_store::SessionFilter {
-                    goal_id: Some(goal.id.clone()),
+                .list_sessions(SessionFilter {
+                    task_id: Some(parent.id.clone()),
                     live_only: true,
                     ..Default::default()
                 })
@@ -884,16 +888,16 @@ async fn a_superseded_session_drops_its_attention_when_the_replacement_starts() 
 }
 
 /// A daemon restart takes every agent down, and the orchestrator it takes
-/// down is the one that holds the plan. So a goal whose orchestrator left a
+/// down is the one that holds the plan. So a task whose orchestrator left a
 /// conversation behind gets that orchestrator back — the same row, resumed on
 /// that conversation — rather than a new one started from the briefing, and
 /// a new row beside it on every restart.
 #[tokio::test]
 async fn an_orchestrator_whose_agent_went_away_is_resumed_in_its_own_row() {
     let h = harness().await;
-    let goal = h.planning_goal().await;
+    let parent = h.planning_parent().await;
     std::fs::create_dir_all(h.dir.path().join("repo")).unwrap();
-    let session = h.orchestrator_session(&goal).await;
+    let session = h.orchestrator_session(&parent).await;
     h.seed_conversation(&session.id, "uuid-1234").await;
     h.set_status(&session, SessionStatus::Exited).await;
     h.raise(&session, AttentionReason::Disconnected).await;
@@ -904,7 +908,7 @@ async fn an_orchestrator_whose_agent_went_away_is_resumed_in_its_own_row() {
         false,
         h.timeouts,
     ));
-    sched.goal(&goal);
+    sched.parent(&parent);
     // Waited for through the agent rather than the row's own status: a resume
     // writes the row back into `starting` and names its launch before the
     // process exists, so a read taken on the status alone catches the
@@ -917,8 +921,8 @@ async fn an_orchestrator_whose_agent_went_away_is_resumed_in_its_own_row() {
     )
     .await;
 
-    let rows = orchestrators(&h, &goal).await;
-    assert_eq!(rows.len(), 1, "one goal, one orchestrator: {rows:?}");
+    let rows = h.sessions_of(&parent.id).await;
+    assert_eq!(rows.len(), 1, "one task, one orchestrator: {rows:?}");
     let launch = h.launch_file(&session.id).expect("a launch file");
     assert_eq!(
         launch.resume_session_id.as_deref(),
@@ -928,125 +932,103 @@ async fn an_orchestrator_whose_agent_went_away_is_resumed_in_its_own_row() {
     assert_eq!(h.attention(&session).await, None, "and the alarm is down");
 }
 
-/// A taskless orchestrator that goes quiet again after every relaunch has
-/// no task to fail instead — unlike a column's agent, whose task carries
-/// why it ended. This exhausted-relaunch decision is its own give-up,
-/// recorded the same way the spawn-retry path's own give-up already is
-/// (`Goal::orchestrator_given_up_at`), so `GET /v1/attention` still
-/// raises one item for it rather than leaving only the bare `stalled`
-/// flag the watchdog itself has stopped acting on.
+/// The orchestrator of a waiting task that hangs in a turn after every
+/// relaunch is given up on. The task does not fail: it keeps its wait, its
+/// agent stays where it is, and one item says what happened
+/// (scheduler-attention-and-watchdogs, "Given-up orchestrator of a waiting
+/// task").
 #[tokio::test]
-async fn an_orchestrator_that_wedges_after_every_relaunch_is_given_up_on_without_a_task_to_fail() {
-    let h = harness().await;
-    let goal = h.planning_goal().await;
-    std::fs::create_dir_all(h.dir.path().join("repo")).unwrap();
-    let session = h.orchestrator_session(&goal).await;
-    h.agent_runs(&session).await;
-
-    let sched = Sched(scheduler::start(
-        h.store.clone(),
-        h.launcher.clone(),
-        false,
-        h.timeouts,
-    ));
-    sched.goal(&goal);
-
-    // Two relaunches out of the budget of three, each one wedging again.
-    for relaunch in 1..=2 {
-        h.launched_ago(&session, RELAUNCH_SECS + 60).await;
-        let launched = h.launched_at(&session).await;
-        sched.goal(&goal);
-        eventually(TIMEOUT, &format!("relaunch {relaunch}"), async || {
-            h.relaunched(&session, &launched).await
+async fn an_orchestrator_that_wedges_after_every_relaunch_is_given_up_on_and_its_task_waits() {
+    let w = World::woken_only().await;
+    // The first turn of each launch waits for a file that nobody writes.
+    let mut script = common::acp::script();
+    script["prompts"] = serde_json::json!([{
+        "wait_for": w.at("never").display().to_string(),
+        "updates": [],
+        "stop_reason": "end_turn",
+    }]);
+    // Each relaunch opens the conversation again.
+    script["stored_sessions"] = serde_json::json!(["stub-session"]);
+    w.agent.reprogram(script);
+    let _author = w.agent_on(&w.task, TaskStatus::InProgress).await;
+    let session = w.orchestrator_session(&w.parent).await;
+    w.agent_runs(&session).await;
+    w.launcher
+        .acp
+        .send_prompt(&session.id, "How is the work?".into())
+        .unwrap();
+    let in_turn = async |prompts: usize| {
+        eventually(TIMEOUT, "the turn to hang", async || {
+            w.prompts_to(&session).len() == prompts
+                && w.session_status(&session).await == SessionStatus::Running
         })
         .await;
-    }
-    assert!(
-        h.store
-            .get_goal(&goal.id)
+    };
+    in_turn(1).await;
+    let given_up = async || {
+        w.store
+            .task_orchestrator_given_up(&w.parent.id)
             .await
             .unwrap()
-            .orchestrator_given_up_at
-            .is_none(),
-        "not given up on while a relaunch is still being tried"
-    );
+    };
+
+    // Two relaunches out of the budget of three, each one wedging again.
+    let sched = w.scheduler();
+    for relaunch in 1..=2 {
+        assert_eq!(given_up().await, None, "a relaunch is still being tried");
+        w.launched_ago(&session, RELAUNCH_SECS + 60).await;
+        let launched = w.launched_at(&session).await;
+        sched.parent(&w.parent);
+        eventually(TIMEOUT, &format!("relaunch {relaunch}"), async || {
+            w.launched_at(&session).await != launched
+        })
+        .await;
+        in_turn(1 + relaunch).await;
+    }
 
     // And it wedges once more: the budget runs out.
-    h.launched_ago(&session, RELAUNCH_SECS + 60).await;
-    sched.goal(&goal);
-
-    eventually(
-        TIMEOUT,
-        "the goal's orchestrator to be given up on",
-        async || {
-            h.store
-                .get_goal(&goal.id)
-                .await
-                .unwrap()
-                .orchestrator_given_up_at
-                .is_some()
-        },
-    )
+    w.launched_ago(&session, RELAUNCH_SECS + 60).await;
+    sched.parent(&w.parent);
+    eventually(TIMEOUT, "the orchestrator to be given up on", async || {
+        given_up().await.is_some()
+    })
     .await;
-
-    let list: ariadne_api::attention::AttentionListDto = h.get("/v1/attention").await;
+    let mark = given_up().await;
+    assert!(mark.as_ref().unwrap().1, "it ran, and stopped answering");
+    let list: ariadne_api::attention::AttentionListDto = w.get("/v1/attention").await;
     assert_eq!(list.items.len(), 1, "{:?}", list.items);
-    assert_eq!(
-        list.items[0].reason,
-        ariadne_api::attention::AttentionCause::Unknown
-    );
-    assert_eq!(list.items[0].affected[0].id, goal.id);
-    let goal_row = h.store.get_goal(&goal.id).await.unwrap();
+    let item = &list.items[0];
+    assert_eq!(item.reason, ariadne_api::attention::AttentionCause::Unknown);
+    assert_eq!(item.affected[0].id, w.parent.id);
     assert!(
-        goal_row.orchestrator_given_up_wedged,
-        "the budget ran out on a relaunch, not a spawn that never started"
-    );
-    // The jump straight from the first pass to the relaunch threshold
-    // (`h.launched_ago(&session, RELAUNCH_SECS + 60)`) skips the flag
-    // threshold entirely, so the alarm session never actually carries
-    // `AttentionReason::Stalled` — the summary's cause must still read
-    // right, read from the persisted mark rather than inferred from that
-    // flag. Only two relaunches actually ran: the third call gave up in
-    // place of relaunching, per `SPAWN_RETRY_BUDGET - 1`.
-    assert!(
-        list.items[0]
-            .summary
+        item.summary
             .contains("stopped answering after 2 relaunches"),
         "{}",
-        list.items[0].summary
+        item.summary
     );
-    let given_up_at = goal_row
-        .orchestrator_given_up_at
-        .expect("already given up on");
 
-    // The exhausted relaunch left the wedged session alive, still silent.
-    // A later pass finding that same, still-live session must not clear
-    // the give-up mark, re-set it with a new `since`, or otherwise change
-    // the item a client already has: no genuine recovery happened.
-    // Flushed, not merely slept past: this waits for the two passes just
-    // sent to have actually been reconciled to completion before the
-    // assertion below reads their effect.
-    sched.goal(&goal);
-    sched.flush().await;
-    sched.goal(&goal);
-    sched.flush().await;
+    // The session that is still silent is no sign of life: the mark and the
+    // item stay as they are, and the agent is left in place.
+    for _ in 0..2 {
+        sched.parent(&w.parent);
+        sched.flush().await;
+    }
+    assert_eq!(given_up().await, mark);
+    let still: ariadne_api::attention::AttentionListDto = w.get("/v1/attention").await;
+    assert_eq!(still.items, list.items, "the item does not flap");
+    assert!(w.agent_is_running(&session));
+    let parent = w.store.get_task(&w.parent.id).await.unwrap();
+    assert!(parent.waits_for_subtasks());
+    assert_eq!(w.status(&w.task.id).await, TaskStatus::InProgress);
 
-    assert_eq!(
-        h.store
-            .get_goal(&goal.id)
-            .await
-            .unwrap()
-            .orchestrator_given_up_at,
-        Some(given_up_at.clone()),
-        "the give-up mark and its since must survive ordinary reconciliation \
-         of the same wedged session"
-    );
-    let still: ariadne_api::attention::AttentionListDto = h.get("/v1/attention").await;
-    assert_eq!(
-        still.items, list.items,
-        "the item must not flap across later passes"
-    );
-    assert_eq!(still.complete, list.complete);
+    // What the agent reports after the mark takes it down (needs-attention,
+    // "Clear of the give-up mark").
+    w.store.touch_session(&session.id).await.unwrap();
+    sched.parent(&w.parent);
+    eventually(TIMEOUT, "the mark to go", async || {
+        given_up().await.is_none()
+    })
+    .await;
 }
 
 /// Resuming an agent is the recovery: whatever it needed the user for goes
@@ -1055,9 +1037,7 @@ async fn an_orchestrator_that_wedges_after_every_relaunch_is_given_up_on_without
 #[tokio::test]
 async fn resuming_a_session_clears_its_attention() {
     let w = World::active().await;
-    let session = w
-        .session(&w.goal, Some(&w.task), Seat::Agent, &w.develop)
-        .await;
+    let session = w.session(&w.task, Seat::Agent, &w.develop).await;
     w.make_resumable(&w.task, &session).await;
     w.set_status(&session, SessionStatus::Exited).await;
     w.raise(&session, AttentionReason::Disconnected).await;
@@ -1140,27 +1120,25 @@ async fn a_prompt_flag_does_not_outlive_the_session_it_was_raised_on() {
         ended.attention_reason()
     }
 
-    // One goal, walked from planning to active, so every seat is retired in
+    // One parent, before and after the pass, so every seat is retired in
     // the state its own work is still going in.
     let h = harness().await;
     let cast = h.cast().await;
-    let orchestrator_session = h.orchestrator_session(&cast.goal).await;
+    let orchestrator_session = h.orchestrator_session(&cast.parent).await;
     assert_eq!(
         retire_on(&h, &orchestrator_session, AttentionReason::WaitingInput).await,
         None,
-        "the goal is still being planned, and the orchestrator is still waiting on nobody"
+        "the orchestrator has still to pass its step, and is waiting on nobody"
     );
 
-    let goal = h.activate(&cast.goal).await;
+    let parent = h.activate(&cast.parent).await;
     h.advance(&cast.task, TaskStatus::InProgress).await;
-    let author_session = h
-        .session(&goal, Some(&cast.task), Seat::Agent, &cast.develop().id)
+    let author_session = h.session(&cast.task, Seat::Agent, &cast.develop().id).await;
+    let review = h
+        .task_on(&parent, &cast.repo, "in review", test_pin())
         .await;
-    let review = h.task_on(&goal, &cast.repo, "in review", test_pin()).await;
     h.advance_to(&review, "review").await;
-    let reviewer_session = h
-        .session(&goal, Some(&review), Seat::Agent, &cast.review().id)
-        .await;
+    let reviewer_session = h.session(&review, Seat::Agent, &cast.review().id).await;
 
     assert_eq!(
         retire_on(&h, &author_session, AttentionReason::WaitingPermission).await,
@@ -1180,7 +1158,7 @@ async fn a_prompt_flag_does_not_outlive_the_session_it_was_raised_on() {
 #[tokio::test]
 async fn a_stale_prompt_flag_from_before_the_daemon_started_is_swept_up() {
     let h = harness().cannot_spawn().await;
-    let goal = h.planning_goal().await;
+    let parent = h.planning_parent().await;
 
     // Written the way an older daemon left them: ended, and still saying they
     // are waiting on somebody.
@@ -1190,7 +1168,7 @@ async fn a_stale_prompt_flag_from_before_the_daemon_started_is_swept_up() {
         AttentionReason::AgentError,
         AttentionReason::Stalled,
     ] {
-        let session = h.orchestrator_session(&goal).await;
+        let session = h.orchestrator_session(&parent).await;
         h.set_status(&session, SessionStatus::Exited).await;
         h.stale_attention(&session, reason).await;
         sessions.push(session);
@@ -1228,12 +1206,8 @@ async fn a_starting_session_is_swept_only_once_its_grace_window_has_run_out() {
     w.advance(&w.task, TaskStatus::InProgress).await;
     // Two sessions of the column's agent with no process between them, and
     // nothing but the age of their start to tell them apart.
-    let coming_up = w
-        .session(&w.goal, Some(&w.task), Seat::Agent, &w.develop)
-        .await;
-    let never_came_up = w
-        .session(&w.goal, Some(&w.task), Seat::Agent, &w.develop)
-        .await;
+    let coming_up = w.session(&w.task, Seat::Agent, &w.develop).await;
+    let never_came_up = w.session(&w.task, Seat::Agent, &w.develop).await;
     w.starting_for(&never_came_up, START_GRACE_SECS + 60).await;
 
     // The sweep runs on the tick, and the first tick is immediate.
@@ -1261,28 +1235,21 @@ async fn a_starting_session_is_swept_only_once_its_grace_window_has_run_out() {
     );
 }
 
-// -- finished goals ---------------------------------------------------------
+// -- ended tasks ------------------------------------------------------------
 
-/// A finished goal owns nothing live, and the scheduler keeps it that way on
+/// A task that ended owns nothing live, and the scheduler keeps it that way on
 /// every pass rather than only on the way in.
 ///
 /// The kill that runs at the transition is a one-off: a `resume` landing just
-/// after it — the UI's button on the orchestrator of a goal that had completed
-/// seconds earlier — puts an agent back under a goal with no work left, where
-/// it sits for ever holding the machine awake. So the completed arm reconciles
-/// like every other one — convergently, rather than re-issuing the kill every
-/// tick at a session that has already ended.
+/// after it puts an agent back under a task with no work left, where it sits
+/// for ever holding the machine awake. So the pass of an ended task kills it,
+/// and does nothing where no session is live.
 #[tokio::test]
-async fn a_session_that_outlived_its_completed_goal_is_killed() {
+async fn a_session_that_outlived_its_ended_task_is_killed() {
     let h = harness().await;
-    let goal = h.planning_goal().await;
-    h.store
-        .set_goal_status(&goal.id, GoalStatus::Completed)
-        .await
-        .unwrap();
-    // Live under a goal that was already finished, which is what a revive
-    // racing the completion leaves behind.
-    let session = h.orchestrator_session(&goal).await;
+    let parent = h.planning_parent().await;
+    h.cancel(&parent.id).await;
+    let session = h.orchestrator_session(&parent).await;
     h.agent_runs(&session).await;
 
     let sched = Sched(scheduler::start(
@@ -1291,7 +1258,7 @@ async fn a_session_that_outlived_its_completed_goal_is_killed() {
         false,
         h.timeouts,
     ));
-    sched.goal(&goal);
+    sched.parent(&parent);
     eventually(
         TIMEOUT,
         "the leftover orchestrator to be killed",
@@ -1299,21 +1266,13 @@ async fn a_session_that_outlived_its_completed_goal_is_killed() {
     )
     .await;
 
-    // And the passes after it do nothing at all. The sends are ordered on one
-    // channel, so the last one having been seen means the others have too.
+    // And the passes after it do nothing at all.
     let prompted = h.prompts_to(&session).len();
     for _ in 0..3 {
-        sched.goal(&goal);
+        sched.parent(&parent);
     }
-    eventually(TIMEOUT, "the passes to have run", async || {
-        h.store.get_goal(&goal.id).await.unwrap().status() == GoalStatus::Completed
-    })
-    .await;
-    assert_eq!(
-        h.prompts_to(&session).len(),
-        prompted,
-        "a finished session is sent nothing"
-    );
+    sched.flush().await;
+    assert_eq!(h.prompts_to(&session).len(), prompted);
     assert_eq!(h.session_status(&session).await, SessionStatus::Exited);
 }
 
@@ -1460,9 +1419,7 @@ async fn a_descriptor_shortage_does_not_spend_adjacent_retry_attempts() {
 async fn a_step_agent_heard_from_once_that_cannot_be_started_again_fails_its_task() {
     let w = World::active().await;
     w.advance_to(&w.task, "review").await;
-    let reviewer = w
-        .session(&w.goal, Some(&w.task), Seat::Agent, &w.review)
-        .await;
+    let reviewer = w.session(&w.task, Seat::Agent, &w.review).await;
     w.seed_conversation(&reviewer.id, "uuid-1234").await;
     w.launched_ago(&reviewer, 60).await;
     w.store.touch_session(&reviewer.id).await.unwrap();
@@ -1478,215 +1435,149 @@ async fn a_step_agent_heard_from_once_that_cannot_be_started_again_fails_its_tas
     .await;
 }
 
-/// Every session this goal has, which on a goal with no tasks is every
-/// orchestrator it ever tried to start.
-async fn orchestrators(h: &Harness, goal: &Goal) -> Vec<AgentSession> {
-    h.store
-        .list_sessions(SessionFilter {
-            goal_id: Some(goal.id.clone()),
-            ..Default::default()
-        })
-        .await
-        .unwrap()
-}
-
-/// A goal in planning always wants an orchestrator, and its row goes in
-/// before the launch: a spawn that cannot get off the ground — a model the
-/// agent does not know, an agent that is not installed — used to leave a
-/// fresh "disconnected" session on the strip every tick, for ever. So the
-/// attempts are counted the way a task's author's are, and when they run out
-/// one row is left carrying the alarm.
-///
-/// The user's answer to it is that alarm coming down: taking it down is what
-/// says somebody has dealt with what stopped it, and the count starts again
-/// from there.
+/// The orchestrator of a waiting task that cannot start uses its spawn-retry
+/// budget, and is started no more. The task keeps its wait, one row carries
+/// the alarm, and each later pass tries nothing
+/// (scheduler-attention-and-watchdogs, "Orchestrator that never starts").
 #[tokio::test]
 async fn an_orchestrator_that_can_never_be_started_gives_up_with_one_alarm() {
-    let h = harness().cannot_spawn().await;
-    let goal = h.planning_goal().await;
-    // The orchestrator's cwd has to exist for an attempt to get as far as the
-    // launch it cannot perform — and for the user's resume to get that far
-    // too.
-    std::fs::create_dir_all(h.dir.path().join("repo")).unwrap();
+    let w = World::cannot_spawn().await;
+    // The cwd of a launch has to exist for an attempt to get that far.
+    std::fs::create_dir_all(w.dir.path().join("repo")).unwrap();
+    w.fail(&w.task).await;
 
+    let sched = w.scheduler();
+    eventually(TIMEOUT, "the spawn budget to run out", async || {
+        sched.parent(&w.parent);
+        w.store
+            .task_orchestrator_given_up(&w.parent.id)
+            .await
+            .unwrap()
+            .is_some_and(|(_, wedged)| !wedged)
+    })
+    .await;
+    sched.flush().await;
+    let rows = w.sessions_of(&w.parent.id).await;
+    assert_eq!(alarms(&rows), 1, "{rows:?}");
+    assert!(rows.iter().all(|s| !s.status().is_live()), "{rows:?}");
+
+    for _ in 0..3 {
+        sched.parent(&w.parent);
+    }
+    sched.flush().await;
+    let after = w.sessions_of(&w.parent.id).await;
+    assert_eq!(after.len(), rows.len(), "it is not started again");
+    assert_eq!(alarms(&after), 1, "{after:?}");
+    let parent = w.store.get_task(&w.parent.id).await.unwrap();
+    assert!(parent.waits_for_subtasks());
+}
+
+/// Before the pass of its step, the same orchestrator fails its task, as each
+/// other step agent does (scheduler-attention-and-watchdogs, "Given-up
+/// orchestrator of a waiting task").
+#[tokio::test]
+async fn an_orchestrator_that_cannot_start_before_the_pass_fails_its_task() {
+    let h = harness().cannot_spawn().await;
+    let parent = h.planning_parent().await;
     let sched = Sched(scheduler::start(
         h.store.clone(),
         h.launcher.clone(),
         false,
         h.timeouts,
     ));
-    for _ in 0..SPAWN_RETRY_BUDGET + 2 {
-        sched.goal(&goal);
-    }
-    eventually(
-        TIMEOUT,
-        "the orchestrator's spawn budget to run out",
-        async || {
-            orchestrators(&h, &goal)
-                .await
-                .iter()
-                .any(|s| s.attention_reason() == Some(AttentionReason::Disconnected))
-        },
-    )
-    .await;
-
-    let rows = orchestrators(&h, &goal).await;
-    let mut flagged = rows
-        .iter()
-        .filter(|s| s.attention_reason() == Some(AttentionReason::Disconnected));
-    let alarm = flagged.next().expect("a row carrying the alarm").clone();
-    assert!(
-        flagged.next().is_none(),
-        "one goal, one row that says anything: {rows:?}"
-    );
-    assert!(
-        rows.iter().all(|s| !s.status().is_live()),
-        "and no orchestrator left running: {rows:?}"
-    );
-
-    // And the passes after it try nothing at all: no new row. Flushed
-    // rather than waited out, so every send above is known reconciled.
-    for _ in 0..3 {
-        sched.goal(&goal);
-    }
-    sched.flush().await;
-    assert_eq!(
-        orchestrators(&h, &goal).await.len(),
-        rows.len(),
-        "an orchestrator that was given up on is not spawned again"
-    );
-
-    // The user's answer: the alarm taken down. An orchestrator that never
-    // started has no conversation for a resume to go back to, so the flag
-    // coming down is the whole of it — which is what the daemon reads as
-    // dealt with.
-    h.store.clear_session_attention(&alarm.id).await.unwrap();
-    assert_eq!(h.attention(&alarm).await, None, "the alarm is down");
-
-    sched.goal(&goal);
-    eventually(
-        TIMEOUT,
-        "the daemon to try starting one again",
-        async || orchestrators(&h, &goal).await.len() > rows.len(),
-    )
+    eventually(TIMEOUT, "the spawn budget to run out", async || {
+        sched.parent(&parent);
+        h.status(&parent.id).await == TaskStatus::Failed
+    })
     .await;
 }
 
 /// A launch that works and an agent that runs are not the same thing. An
-/// orchestrator whose agent comes up and exits — a protocol it will not
-/// speak, a folder it will not open — leaves the seat empty again
-/// within a tick, and a goal always wants that seat filled: the daemon spawned
-/// one every five seconds for as long as the goal lived, and the user was
-/// never told, because the alarm each death raised was cleared by the
-/// replacement that went on to die the same way.
-///
-/// So a death on arrival spends an attempt like a launch that never got off
-/// the ground, and it ends where that one ends: one alarm, on one row, and
-/// nothing started again. Here every launch works — the agent process is
-/// started — and it exits at once, never heard from.
+/// orchestrator whose agent comes up and exits, never heard from, leaves the
+/// seat empty again within a tick. So a death on arrival spends an attempt like
+/// a launch that never got off the ground, and it ends where that one ends: one
+/// alarm, on one row, and nothing started again.
 ///
 /// One alarm however the deaths are noticed. Each of these rows is a dead
 /// agent, and the liveness sweep raises `disconnected` on any it finds before
-/// the retirement the runtime is about to write — which under load is a
-/// second alarm on a goal that has already given up, since the count that
-/// cleared the others is not spent again. So the goal is swept while a
-/// retirement lags behind it, and it still leaves the user one alarm.
+/// the retirement that the runtime is about to write. So the task is swept
+/// while a retirement lags behind it, and it still leaves the user one alarm
+/// (scheduler-attention-and-watchdogs, "Orchestrator that dies on arrival",
+/// "One alarm however deaths were noticed").
 #[tokio::test]
 async fn an_orchestrator_that_dies_the_moment_it_starts_is_given_up_on() {
-    let h = harness()
-        .dying_agent()
-        .timeouts(Timeouts {
-            full_reconcile: SWEEPS_SOON,
-            ..Timeouts::default()
-        })
-        .await;
-    let goal = h.planning_goal().await;
+    let w = World::build(
+        harness()
+            .dying_agent()
+            .timeouts(Timeouts {
+                full_reconcile: SWEEPS_SOON,
+                ..Timeouts::default()
+            })
+            .await,
+    )
+    .await;
     // The cwd of a launch has to exist for the launch to be performed at all.
-    std::fs::create_dir_all(h.dir.path().join("repo")).unwrap();
+    std::fs::create_dir_all(w.dir.path().join("repo")).unwrap();
+    w.fail(&w.task).await;
 
-    let sched = Sched(scheduler::start(
-        h.store.clone(),
-        h.launcher.clone(),
-        false,
-        h.timeouts,
-    ));
-    sched.goal(&goal);
-    // Every death is flagged by the sweep and cleared by the launch that
-    // replaces it, so the flag alone says nothing: what is waited for is the
-    // mark the scheduler leaves on the goal once the budget is out, with
-    // every launch over and one of them carrying the alarm. A pass that finds
-    // an agent gone before its row says so starts the next one uncounted, so
-    // the rows can be more than the budget. Woken on every poll
-    // rather than left to the tick: a death this session's own agent already
-    // reported is a goal event away, not a sweep away.
+    let sched = w.scheduler();
+    // The flag alone says nothing: each launch clears the one of the death
+    // before it. So the mark of the scheduler is waited for, with every launch
+    // over. Woken on every poll rather than left to the tick.
     eventually(TIMEOUT, "the deaths to run the budget out", async || {
-        sched.goal(&goal);
-        let goal = h.store.get_goal(&goal.id).await.unwrap();
-        let rows = orchestrators(&h, &goal).await;
-        goal.orchestrator_given_up_at.is_some()
+        sched.parent(&w.parent);
+        let rows = w.sessions_of(&w.parent.id).await;
+        w.store
+            .task_orchestrator_given_up(&w.parent.id)
+            .await
+            .unwrap()
+            .is_some()
             && rows.iter().all(|s| !s.status().is_live())
-            && rows
-                .iter()
-                .any(|s| s.attention_reason() == Some(AttentionReason::Disconnected))
+            && alarms(&rows) == 1
     })
     .await;
-
-    let rows = orchestrators(&h, &goal).await;
+    let rows = w.sessions_of(&w.parent.id).await;
     assert!(rows.len() >= SPAWN_RETRY_BUDGET, "{rows:?}");
-    assert_eq!(
-        alarms(&rows),
-        1,
-        "one goal, one row that says anything: {rows:?}"
-    );
 
     // A retirement that lagged: a row whose agent is long gone and whose
     // status has not caught up with it, which is what the sweep finds under
-    // load. The sweep retires it and raises its own alarm, and the goal takes
-    // that one down again — waited for as one state, since the sweep and the
-    // pass that answers it are one tick.
+    // load. The sweep retires it and raises its own alarm, and the pass of the
+    // task takes that one down again.
     let lagging = rows
         .iter()
         .find(|s| s.attention_reason().is_none())
         .expect("a death the alarm is not on")
         .clone();
-    h.set_status(&lagging, SessionStatus::Running).await;
+    w.set_status(&lagging, SessionStatus::Running).await;
     eventually(TIMEOUT, "the swept row to leave one alarm", async || {
-        !h.session_status(&lagging).await.is_live() && alarms(&orchestrators(&h, &goal).await) == 1
+        !w.session_status(&lagging).await.is_live()
+            && alarms(&w.sessions_of(&w.parent.id).await) == 1
     })
     .await;
 
-    // And nothing has been started again: given up on, rather than between
-    // two launches. Three more passes over the same goal is what "a tick
-    // later" needs proving, and a flush sent after them is what proves they
-    // ran, rather than a wait that only bets they were fast enough.
     for _ in 0..3 {
-        sched.goal(&goal);
+        sched.parent(&w.parent);
     }
     sched.flush().await;
-    let after = orchestrators(&h, &goal).await;
+    let after = w.sessions_of(&w.parent.id).await;
     assert_eq!(
         after.len(),
         rows.len(),
-        "an orchestrator that was given up on is not spawned again: {after:?}"
-    );
-    assert_eq!(
-        alarms(&after),
-        1,
-        "and the alarm the user answers stands: {after:?}"
+        "it is not started again: {after:?}"
     );
 
-    // A taskless orchestrator has no failed task to be named by: this is
-    // its only route onto `GET /v1/attention`, through the scheduler's own
-    // give-up decision (`Goal::orchestrator_given_up_at`) rather than the
-    // `disconnected` flag above, which a mere crash also raises and which
-    // the sweep could still resolve on its own.
-    let list: ariadne_api::attention::AttentionListDto = h.get("/v1/attention").await;
-    assert_eq!(list.items.len(), 1, "{:?}", list.items);
-    assert_eq!(
-        list.items[0].reason,
-        ariadne_api::attention::AttentionCause::Unknown
-    );
-    assert_eq!(list.items[0].affected[0].id, goal.id);
+    // One item names the waiting task, and one the failed subtask that nobody
+    // is left to answer for.
+    let list: ariadne_api::attention::AttentionListDto = w.get("/v1/attention").await;
+    let mut named: Vec<&str> = list
+        .items
+        .iter()
+        .map(|item| item.affected[0].id.as_str())
+        .collect();
+    named.sort_unstable();
+    let mut wanted = [w.parent.id.as_str(), w.task.id.as_str()];
+    wanted.sort_unstable();
+    assert_eq!(named, wanted, "{:?}", list.items);
 }
 
 /// How many of these rows are asking for the user.
@@ -1718,7 +1609,7 @@ async fn a_task_whose_agent_dies_the_moment_it_starts_fails_with_the_reason_on_i
     // sends once the runtime has let it go, or not at all.
     h.git_repo("repo");
     let cast = h.cast().await;
-    let goal = h.activate(&cast.goal).await;
+    let parent = h.activate(&cast.parent).await;
 
     let sched = Sched(scheduler::start(
         h.store.clone(),
@@ -1726,7 +1617,7 @@ async fn a_task_whose_agent_dies_the_moment_it_starts_fails_with_the_reason_on_i
         false,
         h.timeouts,
     ));
-    sched.goal(&goal);
+    sched.parent(&parent);
     sched.task(&cast.task);
     eventually(
         TIMEOUT,
@@ -1773,9 +1664,7 @@ async fn an_ended_launch_does_not_retire_its_successor() {
     w.advance(&w.task, TaskStatus::InProgress).await;
     w.briefed(&w.task).await;
     let develop = w.develop_of(&w.task).await;
-    let session = w
-        .session(&w.goal, Some(&w.task), Seat::Agent, &develop)
-        .await;
+    let session = w.session(&w.task, Seat::Agent, &develop).await;
     let ended_launch = "ended-launch".to_string();
     w.agent_runs(&session).await;
     let successor = w.launch_id(&session).await.unwrap();
@@ -1791,26 +1680,21 @@ async fn an_ended_launch_does_not_retire_its_successor() {
     assert!(w.launcher.acp.is_running(&session.id));
 }
 
-/// A goal the user cancelled takes its tasks with it, and every one of them
-/// records why: a cancelled task is not a task that quietly stopped.
+/// A task that the user cancelled takes its subtasks with it, and the cancel is
+/// on the record of each one a single time, with who did it.
 #[tokio::test]
-async fn a_cancelled_goal_records_why_on_every_task_it_took_with_it() {
+async fn a_cancelled_task_ends_every_subtask_once() {
     let w = World::cannot_spawn().await;
     let second = w.extra_task("the other one").await;
-    w.store
-        .set_goal_status(&w.goal.id, GoalStatus::Cancelled)
-        .await
-        .unwrap();
+    w.cancel(&w.parent.id).await;
 
     let sched = w.scheduler();
     for _ in 0..3 {
-        sched.goal(&w.goal);
+        sched.parent(&w.parent);
     }
+    sched.flush().await;
     for task in [&w.task, &second] {
-        eventually(TIMEOUT, "the task to be cancelled", async || {
-            w.store.get_task(&task.id).await.unwrap().status() == TaskStatus::Cancelled
-        })
-        .await;
+        assert_eq!(w.status(&task.id).await, TaskStatus::Cancelled);
         let ended: Vec<_> = w
             .store
             .list_task_transitions(&task.id)
@@ -1820,90 +1704,7 @@ async fn a_cancelled_goal_records_why_on_every_task_it_took_with_it() {
             .filter(|t| t.to_status == TaskStatus::Cancelled.as_str())
             .collect();
         assert_eq!(ended.len(), 1, "{ended:?}");
-        assert_eq!(ended[0].reason.as_deref(), Some("goal cancelled"));
-    }
-}
-
-/// A goal whose tasks all landed is not completed by the daemon: whether the
-/// goal is *met* is a judgement about the work, and only its orchestrator can
-/// make it. What the daemon does is say that there is nothing left running,
-/// to the orchestrator's own agent, and `complete_goal` is the answer.
-#[tokio::test]
-async fn a_goal_whose_tasks_all_landed_wakes_its_orchestrator() {
-    let w = World::active().await;
-    let orchestrator = w.orchestrator_session(&w.goal).await;
-    w.agent_runs(&orchestrator).await;
-    w.set_status(&orchestrator, SessionStatus::Idle).await;
-    w.advance_to(&w.task, "merge").await;
-    w.store
-        .transition_task(
-            &w.task.id,
-            TaskStatus::Finished,
-            Actor::Agent,
-            None,
-            Some("cafe1234"),
-        )
-        .await
-        .unwrap();
-
-    let sched = w.scheduler();
-    for _ in 0..3 {
-        sched.goal(&w.goal);
-    }
-    eventually(TIMEOUT, "the orchestrator to be woken", async || {
-        w.prompted(&orchestrator).contains("Every task is done.")
-    })
-    .await;
-    assert_eq!(
-        w.store.get_goal(&w.goal.id).await.unwrap().status(),
-        GoalStatus::Active,
-        "the daemon does not decide the goal is met"
-    );
-}
-
-impl World {
-    /// An active goal whose done message repeats twice inside a `QUIET` listen, and whose
-    /// scheduler reconciles often.
-    async fn repeating_done() -> World {
-        World::build(
-            harness()
-                .timeouts(Timeouts {
-                    goal_done_repeat: QUIET / 2,
-                    full_reconcile: Duration::from_millis(50),
-                    ..Timeouts::default()
-                })
-                .await,
-        )
-        .await
-    }
-
-    /// The task lands, and the orchestrator is idle to hear it.
-    async fn landed_with_idle_orchestrator(&self) -> AgentSession {
-        let orchestrator = self.orchestrator_session(&self.goal).await;
-        self.agent_runs(&orchestrator).await;
-        self.set_status(&orchestrator, SessionStatus::Idle).await;
-        self.advance_to(&self.task, "merge").await;
-        self.store
-            .transition_task(
-                &self.task.id,
-                TaskStatus::Finished,
-                Actor::Agent,
-                None,
-                Some("cafe1234"),
-            )
-            .await
-            .unwrap();
-        orchestrator
-    }
-
-    fn done_messages(&self, orchestrator: &AgentSession) -> usize {
-        self.prompted(orchestrator)
-            .matches("Every task is done.")
-            .count()
-    }
-
-    async fn needs_attention(&self) -> ariadne_api::attention::AttentionListDto {
-        self.get("/v1/attention").await
+        assert_eq!(ended[0].actor, Actor::User.as_str());
     }
 }
 
@@ -1911,263 +1712,60 @@ impl World {
 // revision, recorded in the commit message or beside the test. See
 // `crates/AGENTS.md#checks` for the marker's import and retry rule.
 flaky_test! {
-    // Suspected race: the test counts the messages once it sees the
-    // item, and the item is listed as soon as the third repeat is due.
-    // The fourth message can still be missing from the transcript then,
-    // so the count reads three.
-    /// While every task is done and the goal is active, an idle orchestrator
-    /// hears the message again after each interval, three times at most. One
-    /// interval after the third repeat the goal has one item, and no fifth
-    /// message follows.
-    #[tokio::test]
-    async fn a_goal_left_open_with_every_task_done_is_repeated_three_times_then_listed() {
-        let w = World::repeating_done().await;
-        let orchestrator = w.landed_with_idle_orchestrator().await;
-        let _sched = w.scheduler();
-
-        eventually(TIMEOUT, "the goal to be listed", async || {
-            !w.needs_attention().await.items.is_empty()
-        })
-        .await;
-        assert_eq!(
-            w.done_messages(&orchestrator),
-            4,
-            "the first message and three repeats"
-        );
-        let list = w.needs_attention().await;
-        assert_eq!(list.items.len(), 1, "{:?}", list.items);
-        let item = &list.items[0];
-        assert!(item.summary.contains("Every task is done"), "{item:?}");
-        assert!(item.summary.contains("still open"), "{item:?}");
-        assert!(
-            item.required_action.contains("orchestrator console")
-                && item.required_action.contains("complete the goal"),
-            "{item:?}"
-        );
-        assert_eq!(
-            item.target,
-            ariadne_api::attention::AttentionTarget::Goal {
-                goal_id: w.goal.id.clone()
-            }
-        );
-
-        // Nothing more is sent: a message the daemon would still send arrives
-        // inside the listen, which spans two intervals.
-        tokio::time::sleep(QUIET).await;
-        assert_eq!(w.done_messages(&orchestrator), 4);
-        assert_eq!(w.needs_attention().await.items.len(), 1);
-    }
-
-    /// A repeat goes only to an idle orchestrator: one mid-turn is not
-    /// interrupted, however many intervals pass.
-    #[tokio::test]
-    async fn a_repeat_does_not_interrupt_a_running_orchestrator() {
-        let w = World::build(harness().timeouts(Timeouts {
-            goal_done_repeat: Duration::MAX,
-            ..Timeouts::default()
-        }).await).await;
-
-        let hold = w.dir.path().join("held-unrelated-turn");
-        let settle = w.dir.path().join("held-settle-turn");
-        let mut script = common::acp::script();
-        script["prompts"] = serde_json::json!([
-            {},
-            {"wait_for": hold.display().to_string(), "updates": []},
-            {"wait_for": settle.display().to_string(), "updates": []}
-        ]);
-        w.agent.reprogram(script);
-        let orchestrator = w.landed_with_idle_orchestrator().await;
-        let _sched = w.scheduler();
-        eventually(TIMEOUT, "the first notification to finish", async || {
-            w.done_messages(&orchestrator) == 1
-                && w.session_status(&orchestrator).await == SessionStatus::Idle
-        }).await;
-        w.launcher.acp.send_prompt(&orchestrator.id, "Unrelated work".into()).unwrap();
-        eventually(TIMEOUT, "the unrelated turn to start", async || {
-            hold.with_extension("reached").exists()
-        })
-        .await;
-
-        // Make the repeat due only after the unrelated turn is running.
-        _sched.0.send(SchedEvent::GoalDoneRepeatDueForTest).unwrap();
-        _sched.goal(&w.goal);
-        _sched.flush().await;
-        assert_eq!(w.session_status(&orchestrator).await, SessionStatus::Running);
-        assert!(w.needs_attention().await.items.iter().all(|item| {
-            item.target != ariadne_api::attention::AttentionTarget::Goal {
-                goal_id: w.goal.id.clone(),
-            }
-        }));
-        const MARKER: &str = "repeat-check-settled";
-        w.launcher.acp.send_prompt(&orchestrator.id, MARKER.into()).unwrap();
-        std::fs::write(&hold, "go").unwrap();
-        eventually(TIMEOUT, "the marker behind any queued repeat", async || {
-            w.prompted(&orchestrator).contains(MARKER)
-        }).await;
-        assert_eq!(w.done_messages(&orchestrator), 1);
-    }
-
     // Failed and passed on revision f9412f80 (CI run 47531696403). The retried
     // confirmation did not land within the 30 s timeout. The CI log holds no
     // daemon log, and no local run failed, so the cause is not known.
-    /// The ledger key comes off a `GoalAttention` delivery's turn whether or
-    /// not `confirm_goal_orchestrator_answered`'s own write actually lands —
-    /// its only job is the one in-flight attempt, not standing in for the
-    /// store on whether a later pass should retry. A write that fails leaves
-    /// the store itself reading unconfirmed, which is what a later pass acts
-    /// on: forced here with a trigger that rejects the write once, so the
-    /// failure is the database's own rather than a guess about what a real
-    /// one looks like, on the same live launch throughout — no restart, no
-    /// relaunch, just the next pass finding the write can land now.
+    /// The key of the news comes off at the end of its turn, whether or not the
+    /// write of the confirmation landed: its only job is the one attempt in
+    /// flight. A write that fails leaves the failure unconfirmed in the store,
+    /// which is what a later pass acts on. A trigger rejects the write here, so
+    /// the failure is the database's own, on the same live launch throughout.
     #[tokio::test]
     async fn a_failed_confirmation_write_is_retried_once_the_write_can_land() {
         let w = World::active().await;
-        let orchestrator = w.orchestrator_session(&w.goal).await;
-        w.agent_runs(&orchestrator).await;
-        w.set_status(&orchestrator, SessionStatus::Idle).await;
-        w.advance(&w.task, TaskStatus::InProgress).await;
-        w.store
-            .transition_task(
-                &w.task.id,
-                TaskStatus::Failed,
-                Actor::Agent,
-                Some("the crate the task names was deleted upstream"),
-                None,
-            )
-            .await
-            .unwrap();
-
-        w.reject_goal_confirm(&w.goal.id).await;
+        let orchestrator = w.idle_orchestrator().await;
+        w.fail(&w.task).await;
+        sqlx::query(
+            "CREATE TRIGGER reject_confirmation BEFORE INSERT ON subtask_failure_notices
+             BEGIN SELECT RAISE(ABORT, 'rejected for test'); END",
+        )
+        .execute(&w.db)
+        .await
+        .unwrap();
 
         let sched = w.scheduler();
-        sched.goal(&w.goal);
+        sched.parent(&w.parent);
         eventually(
             TIMEOUT,
-            "the orchestrator to hear the failure, its confirming write rejected",
-            async || w.prompted(&orchestrator).contains(&w.task.title),
-        )
-        .await;
-        eventually(
-            TIMEOUT,
-            "that turn to end despite the write failing",
-            async || w.session_status(&orchestrator).await == SessionStatus::Idle,
-        )
-        .await;
-        assert!(
-            w.store
-                .get_goal(&w.goal.id)
-                .await
-                .unwrap()
-                .orchestrator_answered_failed_task_ids
-                .is_none(),
-            "the rejected write must not have landed"
-        );
-
-        // The write can land now, and the next pass is the one that finds out:
-        // the ledger key this delivery's own failed turn already freed is what
-        // lets it try again, on the same launch, rather than finding its own
-        // prior attempt still blocking it.
-        w.stop_rejecting_goal_confirm(&w.goal.id).await;
-        sched.goal(&w.goal);
-        eventually(
-            TIMEOUT,
-            "the retried confirmation to land now that the write can succeed",
+            "that turn to end, its confirming write rejected",
             async || {
-                w.store
-                    .get_goal(&w.goal.id)
-                    .await
-                    .unwrap()
-                    .orchestrator_answered_failed_task_ids
-                    .is_some()
+                w.news(&orchestrator, &w.task) == 1
+                    && w.session_status(&orchestrator).await == SessionStatus::Idle
             },
         )
         .await;
+        assert!(!w.told(&w.task).await, "the rejected write did not land");
+
+        // The next pass finds the failure unconfirmed, and no key in its way.
+        sqlx::query("DROP TRIGGER reject_confirmation")
+            .execute(&w.db)
+            .await
+            .unwrap();
+        sched.parent(&w.parent);
+        eventually(TIMEOUT, "the retried confirmation to land", async || {
+            w.told(&w.task).await
+        })
+        .await;
     }
-}
-
-/// The item does not wait for an idle orchestrator: one that runs after the
-/// third repeat does not hold it back, and it is sent no fifth message.
-#[tokio::test]
-async fn the_goal_done_item_appears_while_the_orchestrator_runs() {
-    // An interval much longer than the turns of the stub: the orchestrator
-    // is set running well before the item is due.
-    let w = World::build(
-        harness()
-            .timeouts(Timeouts {
-                goal_done_repeat: RUNS_OUT,
-                full_reconcile: Duration::from_millis(50),
-                ..Timeouts::default()
-            })
-            .await,
-    )
-    .await;
-    let orchestrator = w.landed_with_idle_orchestrator().await;
-    let _sched = w.scheduler();
-    eventually(TIMEOUT, "the third repeat", async || {
-        w.done_messages(&orchestrator) == 4
-    })
-    .await;
-    eventually(TIMEOUT, "the last turn to end", async || {
-        w.session_status(&orchestrator).await == SessionStatus::Idle
-    })
-    .await;
-    w.set_status(&orchestrator, SessionStatus::Running).await;
-    assert!(
-        w.needs_attention().await.items.is_empty(),
-        "the item is not due before one more interval"
-    );
-
-    eventually(TIMEOUT, "the goal to be listed", async || {
-        !w.needs_attention().await.items.is_empty()
-    })
-    .await;
-    assert_eq!(
-        w.session_status(&orchestrator).await,
-        SessionStatus::Running,
-        "the orchestrator ran when the item appeared"
-    );
-    assert_eq!(w.done_messages(&orchestrator), 4);
-}
-
-/// The item goes when the goal leaves `active`.
-#[tokio::test]
-async fn the_goal_done_item_goes_when_the_goal_is_completed() {
-    let w = World::repeating_done().await;
-    let _orchestrator = w.landed_with_idle_orchestrator().await;
-    let _sched = w.scheduler();
-    eventually(TIMEOUT, "the goal to be listed", async || {
-        !w.needs_attention().await.items.is_empty()
-    })
-    .await;
-
-    w.store.complete_goal(&w.goal.id).await.unwrap();
-    assert!(w.needs_attention().await.items.is_empty());
-}
-
-/// The item goes when a task of the goal is no longer finished or
-/// cancelled.
-#[tokio::test]
-async fn the_goal_done_item_goes_when_a_task_is_open_again() {
-    let w = World::repeating_done().await;
-    let _orchestrator = w.landed_with_idle_orchestrator().await;
-    let _sched = w.scheduler();
-    eventually(TIMEOUT, "the goal to be listed", async || {
-        !w.needs_attention().await.items.is_empty()
-    })
-    .await;
-
-    let repo = w.store.get_repository(&w.task.repo_id).await.unwrap();
-    w.task_on(&w.goal, &repo, "more work", test_pin()).await;
-    assert!(w.needs_attention().await.items.is_empty());
 }
 
 /// An orchestrator between turns outlives a daemon restart in its relay
 /// pane. The new daemon attaches to it again and replays the setup of its
 /// launch. The replay stores no new event, and it must not move the row
-/// back to `running` either: the orchestrator is idle, and the goal's last
-/// task that ends after the restart still wakes it.
+/// back to `running` either: the orchestrator is idle, and a subtask
+/// that fails after the restart still wakes it.
 #[tokio::test]
-async fn an_orchestrator_that_outlives_a_daemon_restart_hears_every_task_is_done() {
+async fn an_orchestrator_that_outlives_a_daemon_restart_hears_of_a_failed_subtask() {
     let w = World::build(harness().session_place("tmux").await).await;
     let _cleanup = common::RelayCleanup(w.launcher.cfg.root.clone());
     let mut script = common::acp::script();
@@ -2175,12 +1773,12 @@ async fn an_orchestrator_that_outlives_a_daemon_restart_hears_every_task_is_done
     script["relay_parent"] = serde_json::json!(true);
     script["reject_config_value"] = serde_json::json!("refused-model");
     w.agent.reprogram(script);
-    let orchestrator = w.orchestrator_session(&w.goal).await;
+    let orchestrator = w.orchestrator_session(&w.parent).await;
     w.agent_runs(&orchestrator).await;
     let (status, _) = w
         .send(common::post_json(
             &format!("/v1/sessions/{}/console/input", orchestrator.id),
-            serde_json::json!({"text": "plan the goal"}),
+            serde_json::json!({"text": "plan the work"}),
         ))
         .await;
     assert_eq!(status, axum::http::StatusCode::NO_CONTENT);
@@ -2228,119 +1826,15 @@ async fn an_orchestrator_that_outlives_a_daemon_restart_hears_every_task_is_done
         "the replayed setup leaves the idle orchestrator idle"
     );
 
-    w.advance_to(&w.task, "merge").await;
-    w.store
-        .transition_task(
-            &w.task.id,
-            TaskStatus::Finished,
-            Actor::Agent,
-            None,
-            Some("cafe1234"),
-        )
-        .await
-        .unwrap();
+    w.fail(&w.task).await;
     let sched = w.scheduler();
-    sched.goal(&w.goal);
+    sched.parent(&w.parent);
     eventually(TIMEOUT, "the orchestrator to be woken", async || {
-        w.prompted(&orchestrator).contains("Every task is done.")
+        w.news(&orchestrator, &w.task) == 1
     })
     .await;
-    w.store
-        .set_goal_status(&w.goal.id, GoalStatus::Cancelled)
-        .await
-        .unwrap();
+    w.cancel(&w.parent.id).await;
     w.launcher.acp.kill_and_wait(&orchestrator.id).await;
-}
-
-/// A goal with every task done and an orchestrator mid-turn: the daemon
-/// holds the message back until the turn ends. The log says why, and says
-/// it once, however many passes find the same situation.
-#[tokio::test]
-async fn a_held_back_goal_message_is_logged_once_with_its_reason() {
-    let w = World::active().await;
-    let orchestrator = w.orchestrator_session(&w.goal).await;
-    w.agent_runs(&orchestrator).await;
-    w.advance_to(&w.task, "merge").await;
-    w.store
-        .transition_task(
-            &w.task.id,
-            TaskStatus::Finished,
-            Actor::Agent,
-            None,
-            Some("cafe1234"),
-        )
-        .await
-        .unwrap();
-    assert_eq!(
-        w.session_status(&orchestrator).await,
-        SessionStatus::Running
-    );
-
-    let _capture = capture(&w);
-    let sched = w.scheduler();
-    for _ in 0..3 {
-        sched.goal(&w.goal);
-        sched.flush().await;
-    }
-    let held: Vec<String> = captured_messages(&w)
-        .await
-        .into_iter()
-        .filter(|message| {
-            message.starts_with("the daemon holds back the goal's message to the orchestrator")
-                && message.contains(&w.goal.id)
-        })
-        .collect();
-    assert_eq!(held.len(), 1, "{held:?}");
-    assert!(
-        held[0].contains("the orchestrator is running, not idle"),
-        "{held:?}"
-    );
-    assert!(!w.prompted(&orchestrator).contains("Every task is done."));
-}
-
-/// A reason the daemon already logged for a situation stays logged: an
-/// orchestrator that goes from running to starting and back to running does not
-/// have the first reason said again.
-#[tokio::test]
-async fn a_reason_logged_for_a_situation_is_not_logged_again_when_it_returns() {
-    let w = World::active().await;
-    let orchestrator = w.orchestrator_session(&w.goal).await;
-    w.agent_runs(&orchestrator).await;
-    w.advance_to(&w.task, "merge").await;
-    w.store
-        .transition_task(
-            &w.task.id,
-            TaskStatus::Finished,
-            Actor::Agent,
-            None,
-            Some("cafe1234"),
-        )
-        .await
-        .unwrap();
-
-    let _capture = capture(&w);
-    let sched = w.scheduler();
-    for status in [
-        SessionStatus::Running,
-        SessionStatus::Starting,
-        SessionStatus::Running,
-    ] {
-        w.store
-            .set_session_status(&orchestrator.id, status)
-            .await
-            .unwrap();
-        sched.goal(&w.goal);
-        sched.flush().await;
-    }
-    let held: Vec<String> = captured_messages(&w)
-        .await
-        .into_iter()
-        .filter(|message| {
-            message.starts_with("the daemon holds back the goal's message to the orchestrator")
-                && message.contains(&w.goal.id)
-        })
-        .collect();
-    assert_eq!(held.len(), 2, "{held:?}");
 }
 
 // -- deliveries and relaunches ----------------------------------------------
@@ -2566,9 +2060,7 @@ async fn a_task_failed_for_a_quiet_agent_is_retried_after_the_backoff() {
     let session = w.agent_on(&w.task, TaskStatus::InProgress).await;
     w.make_resumable(&w.task, &session).await;
     std::fs::create_dir_all(w.dir.path().join("repo")).unwrap();
-    let orchestrator = w.orchestrator_session(&w.goal).await;
-    w.agent_runs(&orchestrator).await;
-    w.set_status(&orchestrator, SessionStatus::Idle).await;
+    let orchestrator = w.idle_orchestrator().await;
     let dependent = w.extra_task("dependent").await;
     w.store
         .set_task_dependencies(&dependent.id, std::slice::from_ref(&w.task.id))
@@ -2785,43 +2277,6 @@ impl World {
     }
 }
 
-/// The orchestrator outlives the plan. Once the goal it planned is being
-/// worked on it stays up — it is what the user talks to about work already
-/// running, and what the daemon tells when a task needs a decision — and an
-/// orchestrator with nothing to do is neither ended nor nudged nor flagged.
-#[tokio::test]
-async fn an_idle_orchestrator_stays_up_for_the_whole_goal() {
-    let w = World::active().await;
-    // The orchestrator's own cwd, which a revive needs to be there.
-    std::fs::create_dir_all(w.dir.path().join("repo")).unwrap();
-    let orchestrator = w.orchestrator_session(&w.goal).await;
-    w.agent_runs(&orchestrator).await;
-    w.seed_conversation(&orchestrator.id, "uuid-orchestrator")
-        .await;
-    w.set_status(&orchestrator, SessionStatus::Idle).await;
-
-    let sched = w.scheduler();
-    sched.goal(&w.goal);
-    // Whatever that pass had to say is known said once a flush sent after
-    // it is answered, rather than guessed from how long it usually takes.
-    sched.flush().await;
-    assert_eq!(
-        w.session_status(&orchestrator).await,
-        SessionStatus::Idle,
-        "the orchestrator was let go once its plan was under way"
-    );
-    assert_eq!(
-        w.prompted(&orchestrator),
-        "",
-        "nothing happened on the goal, and the daemon prompted its agent anyway"
-    );
-    assert_eq!(
-        w.attention(&orchestrator).await,
-        None,
-        "an orchestrator with nothing to do is not one the user is called for"
-    );
-}
-
 /// A flag raised for the user is not an agent waiting on one. `waiting_user`
 /// says the user has something to do about this task — a request that is
 /// theirs to merge — and nothing about whether the agent is working, so it is
@@ -2929,12 +2384,10 @@ async fn an_open_pull_request_raises_no_attention() {
 /// went away, and the row of its open request. Answers the agent's session
 /// and the row's id.
 async fn on_the_pr_column_with_a_kept_request(w: &World) -> (AgentSession, String) {
-    w.advance_to(&w.task, "pr").await;
+    w.advance_to(&w.task, "land").await;
     w.briefed(&w.task).await;
-    let keeper = w.agent_of("pr").await;
-    let session = w
-        .session(&w.goal, Some(&w.task), Seat::Agent, &keeper)
-        .await;
+    let keeper = w.agent_of("land").await;
+    let session = w.session(&w.task, Seat::Agent, &keeper).await;
     w.make_resumable(&w.task, &session).await;
     const URL: &str = "https://github.com/acme/widgets/pull/1";
     w.store
@@ -3036,23 +2489,30 @@ async fn an_idle_pr_agent_keeping_its_open_request_is_never_nudged() {
     assert_eq!(w.attention(&session).await, None, "nor flagged stalled");
 }
 
-/// A task that failed is a decision no column's agent can make: retry it, rewrite it,
-/// staff it differently or give it up. So the daemon wakes the orchestrator,
-/// the agent the user is also talking to, and says which task it is.
-///
-/// Once per situation, not once per pass: a second task failing is news, and
-/// the same one still failed is not.
+/// A failed subtask is a decision that no agent of its own can make: retry it,
+/// rewrite it, staff it differently or give it up. So the daemon wakes the
+/// orchestrator, and says which subtask it is. Once per failure, not once per
+/// pass, and with no nudge for sitting idle
+/// (scheduler-attention-and-watchdogs, "Agent of a passed fan-out step").
 #[tokio::test]
 async fn a_failed_task_wakes_the_orchestrator_once() {
     let w = World::active().await;
-    let orchestrator = w.orchestrator_session(&w.goal).await;
-    w.agent_runs(&orchestrator).await;
-    // Start while no task needs attention. The immediate opening sweep must
-    // not race the explicit notification and record this failure as told
-    // before the stub has received its prompt.
+    // The orchestrator's own cwd, which a revive needs to be there.
+    std::fs::create_dir_all(w.dir.path().join("repo")).unwrap();
+    let _author = w.agent_on(&w.task, TaskStatus::InProgress).await;
+    let orchestrator = w.idle_orchestrator().await;
+    w.idle_for(&orchestrator, RELAUNCH_SECS + 60).await;
+    let launched = w.launched_at(&orchestrator).await;
+
+    // Nothing to say: the idle orchestrator stays up, and is left alone.
     let sched = w.scheduler();
-    w.set_status(&orchestrator, SessionStatus::Idle).await;
-    w.advance(&w.task, TaskStatus::InProgress).await;
+    sched.parent(&w.parent);
+    sched.flush().await;
+    assert_eq!(w.session_status(&orchestrator).await, SessionStatus::Idle);
+    assert_eq!(w.prompted(&orchestrator), "");
+    assert_eq!(w.attention(&orchestrator).await, None);
+    assert_eq!(w.launched_at(&orchestrator).await, launched);
+
     w.store
         .transition_task(
             &w.task.id,
@@ -3063,75 +2523,64 @@ async fn a_failed_task_wakes_the_orchestrator_once() {
         )
         .await
         .unwrap();
-
-    sched.goal(&w.goal);
+    sched.parent(&w.parent);
     eventually(TIMEOUT, "the orchestrator to be woken", async || {
-        w.prompted(&orchestrator).contains("failed")
+        w.told(&w.task).await
     })
     .await;
     let woken = w.prompted(&orchestrator);
-    assert!(woken.contains(&w.task.title), "{woken}");
-    assert!(woken.contains("`list_tasks`"), "{woken}");
-    assert_eq!(
-        woken.matches("`list_tasks`").count(),
-        1,
-        "exactly one delivery, the moment the orchestrator could hear it"
-    );
+    assert!(woken.contains("was deleted upstream"), "{woken}");
 
-    // Every pass after it says the same thing, so nothing is said again.
-    // Flushed after each send, so every pass is known reconciled before the
-    // count below is read, rather than counted against a baseline an
-    // `eventually` loop could have already doubled before this point.
     for _ in 0..3 {
-        sched.goal(&w.goal);
+        sched.parent(&w.parent);
         sched.flush().await;
     }
-    assert_eq!(
-        w.prompted(&orchestrator).matches("`list_tasks`").count(),
-        1,
-        "the orchestrator was woken again for the same situation"
-    );
+    assert_eq!(w.news(&orchestrator, &w.task), 1);
 }
 
-/// Editing a confirmed, still-failed task's description must not erase its
-/// recovery item: `Task::updated_at` moves on the edit
-/// (`Store::update_task`), but the confirmation pair this scheduler writes
-/// and `attention::recovery` reads is keyed on the task's failed
-/// *transition* id, which the edit does not touch.
+/// A failed subtask with a scheduled retry says nothing: the daemon is about to
+/// do the one thing that the orchestrator would ask for
+/// (scheduler-attention-and-watchdogs, "Silence during a scheduled retry").
 #[tokio::test]
-async fn editing_a_failed_tasks_description_does_not_lose_its_recovery_item() {
-    let w = World::active().await;
-    let orchestrator = w.orchestrator_session(&w.goal).await;
-    w.agent_runs(&orchestrator).await;
-    w.set_status(&orchestrator, SessionStatus::Idle).await;
+async fn a_failure_with_a_scheduled_retry_is_not_told() {
+    let w = World::woken_only().await;
+    let orchestrator = w.idle_orchestrator().await;
     w.advance(&w.task, TaskStatus::InProgress).await;
-    w.store
-        .transition_task(
+    let (_, retry) = w
+        .store
+        .fail_task_for_retry(
             &w.task.id,
-            TaskStatus::Failed,
-            Actor::Agent,
-            Some("the crate the task names was deleted upstream"),
-            None,
+            "the agent reported nothing after every relaunch",
+            &w.timeouts.auto_retry_delays,
+            chrono::Utc::now(),
         )
         .await
         .unwrap();
+    assert!(retry.is_some(), "the retry is scheduled");
+    let other = w.extra_task("the other one").await;
+    w.fail(&other).await;
 
     let sched = w.scheduler();
-    eventually(TIMEOUT, "the orchestrator to be woken", async || {
-        sched.goal(&w.goal);
-        w.prompted(&orchestrator).contains("failed")
+    sched.parent(&w.parent);
+    eventually(TIMEOUT, "the news of the other failure", async || {
+        w.told(&other).await
     })
     .await;
-    let transition_id = w
-        .store
-        .latest_transition_to(&w.task.id, TaskStatus::Failed)
-        .await
-        .unwrap()
-        .expect("a failed task has a transition to failed on record");
-    w.store
-        .confirm_goal_orchestrator_answered(&w.goal.id, &[(w.task.id.clone(), transition_id)])
-        .await
-        .unwrap();
+    sched.parent(&w.parent);
+    sched.flush().await;
+    assert_eq!(w.news(&orchestrator, &w.task), 0);
+}
+
+/// Editing a confirmed, still failed subtask's description does not remove its
+/// recovery item. The confirmation names the failed *transition*, which the
+/// edit does not touch, and not `updated_at`, which it moves.
+#[tokio::test]
+async fn editing_a_failed_tasks_description_does_not_lose_its_recovery_item() {
+    let w = World::active().await;
+    w.fail(&w.task).await;
+
+    let failure = w.failure(&w.task).await;
+    w.store.confirm_subtask_failures(&[failure]).await.unwrap();
 
     let before: ariadne_api::attention::AttentionListDto = w.get("/v1/attention").await;
     assert_eq!(before.items.len(), 1, "{:?}", before.items);
@@ -3140,9 +2589,8 @@ async fn editing_a_failed_tasks_description_does_not_lose_its_recovery_item() {
         .update_task(
             &w.task.id,
             ariadne_store::TaskUpdate {
-                agents: None,
-                title: None,
                 description: Some("a rewritten description".to_string()),
+                ..Default::default()
             },
         )
         .await
@@ -3164,91 +2612,41 @@ async fn editing_a_failed_tasks_description_does_not_lose_its_recovery_item() {
     );
 }
 
-/// A task retried and failed again before the scheduler ever reconciled the
-/// brief non-failed window between the two failures sees the same
-/// `goal_attention` situation text both times — title, id and `failed`
-/// status, nothing else — so the in-memory `goal_told` cache alone cannot
-/// tell the two failures apart. Only the persisted, transition-id-keyed
-/// confirmation can, and it must: the second failure is unconfirmed, so the
-/// orchestrator is told of it too.
+/// A subtask that is retried and fails again before a pass saw it run reads the
+/// same to each pass: same title, same id, same reason. The confirmation names
+/// the transition, so the second failure is told too (needs-attention,
+/// "Evidence of the orchestrator's answer").
 #[tokio::test]
 async fn a_second_failure_missed_between_reconciles_is_still_told() {
     let w = World::active().await;
-    let orchestrator = w.orchestrator_session(&w.goal).await;
-    w.agent_runs(&orchestrator).await;
-    w.set_status(&orchestrator, SessionStatus::Idle).await;
-    w.advance(&w.task, TaskStatus::InProgress).await;
-    let reason = "the tests did not pass";
-    w.store
-        .transition_task(
-            &w.task.id,
-            TaskStatus::Failed,
-            Actor::Agent,
-            Some(reason),
-            None,
-        )
-        .await
-        .unwrap();
+    let orchestrator = w.idle_orchestrator().await;
+    w.fail(&w.task).await;
 
     let sched = w.scheduler();
-    eventually(TIMEOUT, "the orchestrator to be woken", async || {
-        sched.goal(&w.goal);
-        w.prompted(&orchestrator).contains("failed")
+    sched.parent(&w.parent);
+    eventually(TIMEOUT, "the first failure to be told", async || {
+        w.told(&w.task).await
     })
     .await;
-    let told_once = w.prompted(&orchestrator).matches("Read them with").count();
-    let first_transition = w
-        .store
-        .latest_transition_to(&w.task.id, TaskStatus::Failed)
-        .await
-        .unwrap()
-        .expect("a failed task has a transition to failed on record");
-    w.store
-        .confirm_goal_orchestrator_answered(
-            &w.goal.id,
-            &[(w.task.id.clone(), first_transition.clone())],
-        )
-        .await
-        .unwrap();
-    w.set_status(&orchestrator, SessionStatus::Idle).await;
+    assert_eq!(w.news(&orchestrator, &w.task), 1);
 
-    // Retried and failed again, on the exact same words, with no
-    // reconciliation pass sent in between: nothing has told the scheduler
-    // this task ever left `failed`, let alone come back to it.
-    w.store
-        .transition_task(&w.task.id, TaskStatus::Ready, Actor::User, None, None)
-        .await
-        .unwrap();
-    w.store
-        .transition_task(
-            &w.task.id,
-            TaskStatus::Failed,
-            Actor::Agent,
-            Some(reason),
-            None,
-        )
-        .await
-        .unwrap();
-    let second_transition = w
-        .store
-        .latest_transition_to(&w.task.id, TaskStatus::Failed)
-        .await
-        .unwrap()
-        .expect("a failed task has a transition to failed on record");
-    assert_ne!(
-        first_transition, second_transition,
-        "the retry must have stamped a new transition for this to prove anything"
-    );
-
-    eventually(
-        TIMEOUT,
-        "the orchestrator to be woken again for the new failure",
-        async || {
-            sched.goal(&w.goal);
-            w.prompted(&orchestrator).matches("Read them with").count() > told_once
-        },
-    )
+    // Retried and failed again in the same words, with no wake in between.
+    for (to, actor) in [
+        (TaskStatus::Ready, Actor::User),
+        (TaskStatus::Failed, Actor::Agent),
+    ] {
+        w.store
+            .transition_task(&w.task.id, to, actor, None, None)
+            .await
+            .unwrap();
+    }
+    assert!(!w.told(&w.task).await, "the second failure is a new one");
+    sched.parent(&w.parent);
+    eventually(TIMEOUT, "the second failure to be told", async || {
+        w.told(&w.task).await
+    })
     .await;
+    assert_eq!(w.news(&orchestrator, &w.task), 2);
 }
 
 /// A situation is not told once and forgotten if the telling failed. The
@@ -3270,20 +2668,8 @@ async fn a_situation_survives_a_failed_hand_off_and_is_told_on_the_next_pass() {
         })
         .await;
     let w = World::build(h).await;
-    let orchestrator = w.orchestrator_session(&w.goal).await;
-    w.agent_runs(&orchestrator).await;
-    w.set_status(&orchestrator, SessionStatus::Idle).await;
-    w.advance(&w.task, TaskStatus::InProgress).await;
-    w.store
-        .transition_task(
-            &w.task.id,
-            TaskStatus::Failed,
-            Actor::Agent,
-            Some("the crate the task names was deleted upstream"),
-            None,
-        )
-        .await
-        .unwrap();
+    let orchestrator = w.idle_orchestrator().await;
+    w.fail(&w.task).await;
 
     // Live per the registry, but its prompt channel is already closed.
     let reopen = w
@@ -3291,64 +2677,46 @@ async fn a_situation_survives_a_failed_hand_off_and_is_told_on_the_next_pass() {
         .acp
         .close_prompt_channel_until_reopened_for_test(&orchestrator.id);
     let sched = w.scheduler();
-    sched.goal(&w.goal);
+    sched.parent(&w.parent);
     // Waited out rather than slept past: the flush answers only once the
-    // goal reconciliation just sent has been reconciled to completion, which
-    // is the failed hand-off actually having been attempted.
+    // pass just sent has run to completion, which is the failed hand-off
+    // actually having been attempted.
     sched.flush().await;
     assert!(
         w.prompts_to(&orchestrator).is_empty(),
         "the closed channel could not have delivered anything"
     );
 
-    // The same agent hears again, and the situation is still owed.
-    reopen();
-    sched.goal(&w.goal);
-    eventually(
-        TIMEOUT,
-        "the orchestrator to be told now that it can hear it",
-        async || w.prompted(&orchestrator).contains("failed"),
-    )
-    .await;
+    assert!(!w.told(&w.task).await);
 
-    // Told once, however many more passes ask about the same situation.
-    // Flushed after each send, so every pass is known reconciled before the
-    // count below is read, rather than counted across passes an `eventually`
-    // loop fired before it stopped asking.
+    // The same agent hears again, and the failure is still owed.
+    reopen();
+    sched.parent(&w.parent);
+    eventually(TIMEOUT, "the orchestrator to be told", async || {
+        w.told(&w.task).await
+    })
+    .await;
     for _ in 0..3 {
-        sched.goal(&w.goal);
+        sched.parent(&w.parent);
         sched.flush().await;
     }
-    assert_eq!(
-        w.prompted(&orchestrator).matches("Read them with").count(),
-        1,
-        "exactly one delivery, once the channel could carry it"
-    );
+    assert_eq!(w.news(&orchestrator, &w.task), 1);
 }
 
 /// Work in progress is what the orchestrator delegated, so it is not woken
-/// for it: a task being written and a task under review are the delegation
-/// working.
+/// for it: a subtask under review is the delegation working.
 #[tokio::test]
-async fn a_goal_whose_tasks_are_running_leaves_its_orchestrator_alone() {
+async fn a_task_whose_subtasks_run_leaves_its_orchestrator_alone() {
     let w = World::active().await;
-    let orchestrator = w.orchestrator_session(&w.goal).await;
-    w.agent_runs(&orchestrator).await;
-    w.set_status(&orchestrator, SessionStatus::Idle).await;
+    let orchestrator = w.idle_orchestrator().await;
     w.advance_to(&w.task, "review").await;
 
     let sched = w.scheduler();
-    // Flushed after each send, so every pass is known reconciled before the
-    // next one is sent, rather than guessed from a wait between them.
     for _ in 0..3 {
-        sched.goal(&w.goal);
+        sched.parent(&w.parent);
         sched.flush().await;
     }
-    assert!(
-        !w.prompted(&orchestrator).contains("`list_tasks`"),
-        "{:?}",
-        w.prompted(&orchestrator)
-    );
+    assert_eq!(w.prompted(&orchestrator), "");
 }
 
 // -- the wakes an agent's own events send -----------------------------------
@@ -3440,11 +2808,9 @@ async fn a_burst_that_queues_behind_a_slow_reconcile_still_costs_two_reconciles(
     // worktree of it.
     h.git_repo("repo");
     let cast = h.cast().await;
-    let goal = h.activate(&cast.goal).await;
+    let parent = h.activate(&cast.parent).await;
     h.advance(&cast.task, TaskStatus::InProgress).await;
-    let author = h
-        .session(&goal, Some(&cast.task), Seat::Agent, &cast.develop().id)
-        .await;
+    let author = h.session(&cast.task, Seat::Agent, &cast.develop().id).await;
 
     // Everything the scheduler logs from here is this test's to count.
     let _capture = capture(&h);
@@ -3457,8 +2823,8 @@ async fn a_burst_that_queues_behind_a_slow_reconcile_still_costs_two_reconciles(
     // The one tick this scheduler has is the immediate one. The orchestrator
     // it starts is what says that pass is over, so nothing but the wakes
     // below reconciles the task.
-    eventually(TIMEOUT, "the goal's own pass to be over", async || {
-        h.sessions_of_goal(&goal.id).await.len() > 1
+    eventually(TIMEOUT, "the opening pass to be over", async || {
+        h.sessions_of_tree(&parent.id).await.len() > 1
     })
     .await;
     sched.flush().await;
@@ -3498,11 +2864,9 @@ async fn a_window_still_ends_under_a_stream_of_wakes_that_never_pauses() {
         })
         .await;
     let cast = h.cast().await;
-    let goal = h.activate(&cast.goal).await;
+    h.activate(&cast.parent).await;
     h.advance(&cast.task, TaskStatus::InProgress).await;
-    let author = h
-        .session(&goal, Some(&cast.task), Seat::Agent, &cast.develop().id)
-        .await;
+    let author = h.session(&cast.task, Seat::Agent, &cast.develop().id).await;
 
     let _capture = capture(&h);
     let sched = Sched(scheduler::start(
@@ -3511,10 +2875,6 @@ async fn a_window_still_ends_under_a_stream_of_wakes_that_never_pauses() {
         false,
         h.timeouts,
     ));
-    eventually(TIMEOUT, "the goal's own pass to be over", async || {
-        h.sessions_of_goal(&goal.id).await.len() > 1
-    })
-    .await;
     sched.flush().await;
 
     let ended = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -3604,7 +2964,6 @@ async fn pull_request_session(h: &Harness, number: i64) -> AgentSession {
     let session = h
         .store
         .create_session(ariadne_store::NewSession {
-            goal_id: None,
             task_id: None,
             seat: Some(Seat::Reviewer),
             task_agent_id: None,
@@ -3668,7 +3027,6 @@ async fn keeper_session(h: &Harness, number: i64) -> AgentSession {
     let session = h
         .store
         .create_session(ariadne_store::NewSession {
-            goal_id: None,
             task_id: None,
             seat: Some(Seat::Keeper),
             task_agent_id: None,
@@ -4222,7 +3580,6 @@ async fn a_keeper_recovery_keeps_a_reviewers_give_up_mark() {
     let reviewer = h
         .store
         .create_session(ariadne_store::NewSession {
-            goal_id: None,
             task_id: None,
             seat: Some(Seat::Reviewer),
             task_agent_id: None,
@@ -4347,7 +3704,6 @@ async fn a_reviewer_session_refuses_to_restart_on_a_head_branch_that_turned_inva
     let session = h
         .store
         .create_session(ariadne_store::NewSession {
-            goal_id: None,
             task_id: None,
             seat: Some(Seat::Reviewer),
             task_agent_id: None,
@@ -4456,46 +3812,18 @@ async fn an_idle_pull_request_session_is_waiting_on_the_forge_and_a_wedged_one_i
     assert_eq!(h.attention(&idle).await, None, "nor flagged stalled");
 }
 
-/// `reconcile_goal` fetches the goal once, at the top, and carries that copy
-/// through `keep_orchestrator` and `list_tasks`
-/// before `tell_orchestrator` ever reads it: a pass that started before a
-/// failure's turn confirmed, and only reaches that read afterward, used to
-/// answer from the stale copy — "not confirmed yet" — and find the now-idle
-/// session below it, handing the same, already-confirmed failure off a
-/// second time.
+/// A pass reads which failures are unconfirmed, and then starts or finds the
+/// orchestrator. A turn that ends in between confirms one of them, and a pass
+/// that sent what it read first would tell that failure again. So the pass
+/// reads again right before the send, under `AcpRuntime::subtask_news_lock`.
+/// The end of a turn confirms and frees its key under the same lock, so neither
+/// of the two lands inside the other (needs-attention, "Fresh read of the
+/// confirmed list").
 ///
-/// Reading the confirmed list fresh, right before the hand-off, narrows the
-/// window; it does not close it. The daemon's own runtime is multi-threaded
-/// (`#[tokio::main]`, no `current_thread` flavor), so the ACP driver
-/// confirming this exact failure can run on another worker at the very
-/// moment this pass reaches that read, whatever stands between the read
-/// and the send — no ordering inside one task excludes a different one
-/// running on a different core.
-///
-/// What actually closes it is `AcpRuntime::goal_attention_lock`, held
-/// across this pass's whole read-and-send on one side and
-/// `acp::prompt_once`'s whole confirm-and-dequeue on the other: whichever
-/// of the two acquires it first runs to completion before the other even
-/// starts its own read, so the read never lands inside the write it would
-/// otherwise race. That is a property of holding the same lock on both
-/// sides, true for every interleaving of the two at once, not one more
-/// timing window to land a test inside: a correctly held mutex has no gap
-/// a scheduling accident can still find, so there is nothing here for a
-/// forced run to turn red against, and none was found forcing one — on
-/// this runtime, under load, against a version of this code with no lock
-/// at all, repeatedly, nor is one on record from the review that raised
-/// the question. The real check on the guarantee is the one above it:
-/// both sides take the same lock before touching the state the other
-/// reads or writes, which code reading confirms and a race cannot
-/// contradict.
-///
-/// What this test does force, on the daemon's own multi-threaded runtime so
-/// the scheduler and the ACP driver can actually land on different
-/// workers, is the wider, pre-ledger gap this fix narrows: the first turn
-/// is held open on a gate so its confirmation lands exactly when the gate
-/// is released, and the goal carries fifty other failed tasks so the
-/// second pass's own `latest_transition_to` loop is still reading when it
-/// does.
+/// No test can force every interleaving of the two. This one holds the first
+/// turn on a gate, releases it as the second pass starts, and gives that pass
+/// fifty other failed subtasks to read, on the multi-threaded runtime of the
+/// daemon.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_pass_started_before_confirmation_does_not_retell_an_already_confirmed_failure() {
     let h = harness()
@@ -4505,20 +3833,8 @@ async fn a_pass_started_before_confirmation_does_not_retell_an_already_confirmed
         })
         .await;
     let w = World::build(h).await;
-    let orchestrator = w.orchestrator_session(&w.goal).await;
-    w.agent_runs(&orchestrator).await;
-    w.set_status(&orchestrator, SessionStatus::Idle).await;
-    w.advance(&w.task, TaskStatus::InProgress).await;
-    w.store
-        .transition_task(
-            &w.task.id,
-            TaskStatus::Failed,
-            Actor::Agent,
-            Some("the crate the task names was deleted upstream"),
-            None,
-        )
-        .await
-        .unwrap();
+    let orchestrator = w.idle_orchestrator().await;
+    w.fail(&w.task).await;
 
     // Written all at once: the scheduler has not started, so the order of
     // the writes is nothing it can see.
@@ -4526,11 +3842,7 @@ async fn a_pass_started_before_confirmation_does_not_retell_an_already_confirmed
         let w = &w;
         async move {
             let extra = w.extra_task(&format!("padding {i}")).await;
-            w.advance(&extra, TaskStatus::InProgress).await;
-            w.store
-                .transition_task(&extra.id, TaskStatus::Failed, Actor::Agent, None, None)
-                .await
-                .unwrap();
+            w.fail(&extra).await;
         }
     }))
     .await;
@@ -4538,7 +3850,7 @@ async fn a_pass_started_before_confirmation_does_not_retell_an_already_confirmed
     // The orchestrator's next turn is held open until the gate file exists,
     // so its confirmation (`acp::prompt_once`) lands at a moment this test
     // chooses rather than whenever the stub happens to answer.
-    let gate = w.dir.path().join("stale-goal-gate");
+    let gate = w.dir.path().join("stale-news-gate");
     let mut script = common::acp::script();
     script["prompts"] = serde_json::json!([{
         "wait_for": gate.display().to_string(),
@@ -4548,19 +3860,18 @@ async fn a_pass_started_before_confirmation_does_not_retell_an_already_confirmed
     w.agent.reprogram(script);
 
     let sched = w.scheduler();
-    sched.goal(&w.goal);
+    sched.parent(&w.parent);
     eventually(
         TIMEOUT,
         "the orchestrator to hear the failure",
-        async || w.prompted(&orchestrator).contains(&w.task.title),
+        async || w.news(&orchestrator, &w.task) == 1,
     )
     .await;
 
-    // Released and asked again in the same breath: the second pass's own
-    // goal fetch races the first turn's confirmation, which the fifty
-    // other failed tasks give it a real chance to lose.
+    // Released and asked again in the same breath: the read of the second
+    // pass races the confirmation of the first turn.
     std::fs::write(&gate, "go").unwrap();
-    sched.goal(&w.goal);
+    sched.parent(&w.parent);
     sched.flush().await;
 
     // An ordinary prompt, queued only now and carrying no delivery of its
@@ -4586,122 +3897,224 @@ async fn a_pass_started_before_confirmation_does_not_retell_an_already_confirmed
     .await;
 
     assert_eq!(
-        w.prompts_to(&orchestrator)
-            .iter()
-            .filter(|prompt| prompt.contains(&w.task.title))
-            .count(),
+        w.news(&orchestrator, &w.task),
         1,
         "exactly one delivery of an already-confirmed failure"
     );
 }
 
-/// The ledger key the fix above protects names a goal's failed tasks alone
-/// (`acp::Delivery::key`), so a stall warning and a later, distinct "every
-/// task is done" notice — both confirmed with no failed task on record,
-/// `failed_tasks` empty either way — could collide on it. Restoring the
-/// ledger's original removal, taken off the moment each delivery's own
-/// turn confirms it rather than kept for the rest of the launch, is what
-/// keeps that collision from suppressing the second notice: once a
-/// delivery is confirmed its key is gone, whatever the next one's is.
+/// A subtask that goes quiet is told to the orchestrator once, and the warning
+/// about one says nothing about the next one: a second quiet subtask is told
+/// too, and the first one is not said again beside it
+/// (scheduler-attention-and-watchdogs, "Agent of a passed fan-out step").
 #[tokio::test]
-async fn a_stalled_tasks_warning_does_not_suppress_the_done_notice_that_follows() {
+async fn each_quiet_subtask_is_told_once() {
     let w = World::active().await;
-    let orchestrator = w.orchestrator_session(&w.goal).await;
-    w.agent_runs(&orchestrator).await;
-    w.set_status(&orchestrator, SessionStatus::Idle).await;
-    let session = w.agent_on(&w.task, TaskStatus::InProgress).await;
-    w.raise(&session, AttentionReason::Stalled).await;
+    let orchestrator = w.idle_orchestrator().await;
+    let first = w.agent_on(&w.task, TaskStatus::InProgress).await;
+    w.raise(&first, AttentionReason::Stalled).await;
 
     let sched = w.scheduler();
-    sched.goal(&w.goal);
-    eventually(
-        TIMEOUT,
-        "the orchestrator to hear the stall warning",
-        async || w.prompted(&orchestrator).contains("has gone quiet"),
-    )
-    .await;
-    eventually(
-        TIMEOUT,
-        "the stall warning's own turn to confirm",
-        async || w.session_status(&orchestrator).await == SessionStatus::Idle,
-    )
+    for _ in 0..3 {
+        sched.parent(&w.parent);
+        sched.flush().await;
+    }
+    eventually(TIMEOUT, "the warning and the end of its turn", async || {
+        w.quiet_news(&orchestrator) == 1
+            && w.session_status(&orchestrator).await == SessionStatus::Idle
+    })
     .await;
 
-    // The stall clears, and the task lands: a different situation, with
-    // the same empty `failed_tasks` the stall warning's own key carried.
-    w.store.clear_session_attention(&session.id).await.unwrap();
-    w.advance_to(&w.task, "merge").await;
-    w.store
-        .transition_task(
-            &w.task.id,
-            TaskStatus::Finished,
-            Actor::Agent,
-            None,
-            Some("cafe1234"),
-        )
-        .await
-        .unwrap();
-
-    sched.goal(&w.goal);
-    eventually(
-        TIMEOUT,
-        "the orchestrator to hear every task is done, not suppressed by the stall's own key",
-        async || w.prompted(&orchestrator).contains("Every task is done."),
-    )
+    let other = w.extra_task("the other one").await;
+    let second = w.agent_on(&other, TaskStatus::InProgress).await;
+    w.raise(&second, AttentionReason::Stalled).await;
+    sched.parent(&w.parent);
+    eventually(TIMEOUT, "the second warning", async || {
+        w.quiet_news(&orchestrator) == 2
+    })
     .await;
+    let last = w.prompts_to(&orchestrator).pop().unwrap();
+    assert!(last.contains("the other one"), "{last}");
+    assert!(!last.contains(&w.task.id), "{last}");
 }
 
-/// The same task stalling twice renders the identical "has gone quiet"
-/// line both times — nothing about a stall names which occurrence of it
-/// this is, unlike a failure's own transition id. Clearing the first
-/// stall's situation (`tell_orchestrator` dropping `goal_told` for this
-/// goal once `goal_attention` has nothing left to say) and the ledger key
-/// its own confirmed turn already took off is what lets the second stall
-/// be told again rather than finding a cache or a key still saying it
-/// already was.
+/// A subtask that goes quiet again after it was heard from is a new situation,
+/// in the same words as the first one: it is told again.
 #[tokio::test]
 async fn a_tasks_stall_recurring_after_it_cleared_is_told_again() {
     let w = World::active().await;
-    let orchestrator = w.orchestrator_session(&w.goal).await;
-    w.agent_runs(&orchestrator).await;
-    w.set_status(&orchestrator, SessionStatus::Idle).await;
+    let orchestrator = w.idle_orchestrator().await;
     let session = w.agent_on(&w.task, TaskStatus::InProgress).await;
 
     let sched = w.scheduler();
-    w.raise(&session, AttentionReason::Stalled).await;
-    sched.goal(&w.goal);
-    eventually(
-        TIMEOUT,
-        "the orchestrator to hear the first stall",
-        async || w.prompted(&orchestrator).contains("has gone quiet"),
-    )
-    .await;
-    eventually(
-        TIMEOUT,
-        "the first stall's own turn to confirm",
-        async || w.session_status(&orchestrator).await == SessionStatus::Idle,
-    )
-    .await;
-    let told_once = w.prompted(&orchestrator).matches("has gone quiet").count();
+    for told in 1..=2 {
+        w.raise(&session, AttentionReason::Stalled).await;
+        sched.parent(&w.parent);
+        eventually(TIMEOUT, "the stall and the end of its turn", async || {
+            w.quiet_news(&orchestrator) == told
+                && w.session_status(&orchestrator).await == SessionStatus::Idle
+        })
+        .await;
 
-    // Cleared, and nothing else said while it stays clear: no situation to
-    // render, so nothing for `tell_orchestrator` to send.
-    w.store.clear_session_attention(&session.id).await.unwrap();
-    sched.goal(&w.goal);
-    sched.flush().await;
+        w.store.clear_session_attention(&session.id).await.unwrap();
+        sched.parent(&w.parent);
+        sched.flush().await;
+        assert_eq!(
+            w.quiet_news(&orchestrator),
+            told,
+            "a cleared stall is no news"
+        );
+    }
+}
+
+/// A task that waits for the user is no stall, however long the wait is: no
+/// agent of it is nudged, raised or started again
+/// (scheduler-attention-and-watchdogs, "Quiet wait for an approval").
+#[tokio::test]
+async fn an_approval_wait_is_no_stall() {
+    let h = harness().scheduler().await;
+    let (task, review) = crate::approvals::waiting(&h).await;
+    eventually(TIMEOUT, "the agent of the step to end", async || {
+        !h.launcher.acp.is_running(&review.id)
+            && h.store.get_session(&review.id).await.unwrap().status() == SessionStatus::Exited
+    })
+    .await;
+    let told = h.prompts_to(&review).len();
+    let sessions = h.store.list_sessions(Default::default()).await.unwrap();
+    for session in &sessions {
+        h.backdate(&["last_activity_at", "launched_at"], session, 24 * 60 * 60)
+            .await;
+    }
+    for _ in 0..2 {
+        h.notify(&task.id);
+        h.flush_scheduler().await;
+    }
+    assert!(!h.launcher.acp.is_running(&review.id));
+    assert_eq!(h.prompts_to(&review).len(), told);
+    let after = h.store.list_sessions(Default::default()).await.unwrap();
     assert_eq!(
-        w.prompted(&orchestrator).matches("has gone quiet").count(),
-        told_once,
-        "a cleared stall says nothing more on its own"
+        after.len(),
+        sessions.len(),
+        "nothing starts during the wait"
     );
+    assert!(after.iter().all(|s| s.attention_reason().is_none()));
+    let read = h.store.get_task(&task.id).await.unwrap();
+    assert_eq!(read.stalled, 0);
+    assert!(read.waits_for_approval());
+}
 
-    // The same task, stalled again: the identical line, rendered fresh.
-    w.raise(&session, AttentionReason::Stalled).await;
-    sched.goal(&w.goal);
-    eventually(
-        TIMEOUT,
-        "the recurring stall to be told again rather than found already confirmed",
-        async || w.prompted(&orchestrator).matches("has gone quiet").count() > told_once,
-    )
+/// A subtask that fails while its parent waits wakes the agent of the
+/// fan-out step one time, with the title and the reason. The step does not
+/// end, the agent gets no nudge for sitting idle, and a retry that finishes
+/// ends the step (workflows, "Failed subtask of a fan-out step";
+/// scheduler-attention-and-watchdogs, "Agent of a passed fan-out step").
+#[tokio::test]
+async fn a_failed_subtask_wakes_the_agent_of_the_step() {
+    use crate::subtasks::{fanned, finish, on_step, subtask};
+    use crate::workflow_steps::session_at;
+
+    let h = harness().scheduler().await;
+    let (task, plan) = fanned(&h).await;
+    let first = subtask(&h, &task, &plan, "Write the store").await;
+    let second = subtask(&h, &task, &plan, "Write the route").await;
+    h.complete_step(&task, &plan, "Two subtasks are planned.")
+        .await;
+    finish(&h, &first).await;
+    let build = session_at(&h, &second, "build").await;
+    h.fail_step(&second, &build, "The suite does not compile")
+        .await;
+    assert_eq!(h.status(&second.id).await, TaskStatus::Failed);
+
+    let news = |prompt: &String| {
+        prompt.contains("The subtask \"Write the route\"")
+            && prompt.contains("The suite does not compile")
+    };
+    eventually(TIMEOUT, "the news of the failed subtask", || async {
+        h.prompts_to(&plan).iter().any(news)
+    })
     .await;
+    let waiting = h.store.get_task(&task.id).await.unwrap();
+    assert_eq!(waiting.step.as_deref(), Some("plan"));
+    assert!(waiting.waits_for_subtasks());
+
+    // Past the nudge threshold, the agent gets no nudge and no second news.
+    eventually(TIMEOUT, "the agent of plan to end its turn", || async {
+        h.session_status(&plan).await == SessionStatus::Idle
+    })
+    .await;
+    h.backdate(&["last_activity_at", "launched_at"], &plan, NUDGE_SECS + 5)
+        .await;
+    h.notify(&task.id);
+    h.flush_scheduler().await;
+    let prompts = h.prompts_to(&plan);
+    assert_eq!(prompts.iter().filter(|prompt| news(prompt)).count(), 1);
+    assert!(
+        !prompts
+            .iter()
+            .any(|prompt| prompt.contains("Not a new request")),
+        "{prompts:?}"
+    );
+    assert_eq!(h.session_status(&plan).await, SessionStatus::Idle);
+
+    // The agent retries the subtask, it finishes, and the step ends.
+    let _: serde_json::Value = h
+        .json(
+            common::as_session(
+                &format!("/v1/tasks/{}/retry", second.id),
+                &plan.id,
+                serde_json::json!({}),
+            ),
+            axum::http::StatusCode::OK,
+        )
+        .await;
+    eventually(TIMEOUT, "the subtask to start again", || async {
+        h.status(&second.id).await == TaskStatus::InProgress
+    })
+    .await;
+    finish(&h, &second).await;
+    on_step(&h, &task, "validate").await;
+}
+
+/// The process of the agent of a passed fan-out step that goes away is no
+/// news: the session is retired with no flag, the task keeps its wait, and
+/// the agent is not started again for that alone
+/// (scheduler-attention-and-watchdogs, "Agent of a passed fan-out step").
+#[tokio::test]
+async fn a_waiting_orchestrator_that_went_away_is_not_flagged() {
+    use crate::subtasks::{fanned, subtask};
+    use crate::workflow_steps::session_at;
+
+    let h = harness().scheduler().await;
+    let (task, plan) = fanned(&h).await;
+    let first = subtask(&h, &task, &plan, "Write the store").await;
+    h.complete_step(&task, &plan, "One subtask is planned.")
+        .await;
+    let _ = session_at(&h, &first, "build").await;
+
+    // The row says that the session is idle, and no process is under it.
+    h.launcher.kill_session(&plan.id).await.unwrap();
+    sqlx::query("UPDATE agent_sessions SET status = 'idle' WHERE id = ?")
+        .bind(&plan.id)
+        .execute(&h.db)
+        .await
+        .unwrap();
+    let before = h.sessions_of(&task.id).await.len();
+    h.sched
+        .as_ref()
+        .unwrap()
+        .send(SchedEvent::FullReconcile)
+        .unwrap();
+    h.flush_scheduler().await;
+
+    assert_eq!(h.session_status(&plan).await, SessionStatus::Exited);
+    assert_eq!(h.attention(&plan).await, None);
+    assert_eq!(h.sessions_of(&task.id).await.len(), before);
+    assert!(!h.agent_is_running(&plan));
+    assert!(
+        h.store
+            .get_task(&task.id)
+            .await
+            .unwrap()
+            .waits_for_subtasks()
+    );
 }

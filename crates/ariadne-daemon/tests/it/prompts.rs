@@ -4,33 +4,28 @@
 //! session gets, with nothing of the database between the two — a profile
 //! carries a system prompt and no lifecycle text at all.
 //!
-//! And what assembly comes to is pinned here too: the placeholders of the
-//! orchestrator's briefing, a column's first briefing, a return to a column
-//! and a nudge are filled in by hand and compared with what the daemon
+//! And what assembly comes to is pinned here too: the placeholders of a
+//! column's first briefing, a return to a column and a nudge are filled in by hand and compared with what the daemon
 //! produced, so a change to the assembler shows up as a diff rather than as
 //! an agent quietly briefed with something else.
 //!
-//! The agent is the harness's stub. The orchestrator's briefing is read back
-//! from its launch file — what the agent was told at its launch — and a
-//! column's from the prompts the scheduler hands it, since a column's agent is
-//! launched bare and briefed afterwards. `git` is real: starting a column's
+//! The agent is the harness's stub. A briefing is read back from the prompts
+//! the scheduler hands the agent, since an agent is launched bare and briefed
+//! afterwards. `git` is real: starting a column's
 //! agent creates the task's worktree.
 
 use crate::common;
 
-use crate::common::{post_json, sh, test_pin};
-use ariadne_core::{GoalStatus, PromptKind, Seat};
+use crate::common::{sh, test_pin};
+use ariadne_core::{PromptKind, Seat};
 use ariadne_daemon::scheduler::QUIET_NUDGE_SECS;
-use ariadne_daemon::timeouts::Timeouts;
 use ariadne_store::defaults::default_prompt_text;
-use ariadne_store::{NewGoal, NewTask, NewTaskAgent, NewWorkflow};
-use axum::http::StatusCode;
-use serde_json::json;
+use ariadne_store::{NewSubtask, NewTaskAgent, NewWorkflow};
 
-use common::{Cast, Harness, RUNS_OUT, TIMEOUT, eventually, harness};
+use common::{Cast, Harness, TIMEOUT, eventually, harness};
 
 /// A task ready for its first column's agent to be started, in a real repo,
-/// on a goal under way.
+/// with its parent under way.
 async fn seeded(h: &Harness) -> Cast {
     h.git_repo("repo");
     h.active_cast().await
@@ -75,162 +70,6 @@ fn commit_in(worktree: &str) {
     );
 }
 
-#[tokio::test]
-async fn an_issue_goal_keeps_its_url_and_briefs_the_orchestrator_to_close_it() {
-    let h = harness().await;
-    let (_, repository) = h.goal().await;
-    let url = "https://github.com/acme/widgets/issues/12";
-    let goal: ariadne_api::goals::GoalDto = h
-        .json(
-            post_json(
-                "/v1/goals",
-                json!({
-                    "title": "Fix issue", "description": "Issue body", "issue_url": url,
-                    "repository_id": repository.id, "model": "stub:test-model"
-                }),
-            ),
-            StatusCode::CREATED,
-        )
-        .await;
-    let read = h.store.get_goal(&goal.id).await.unwrap();
-    assert_eq!(read.issue_url.as_deref(), Some(url));
-    let dto: ariadne_api::goals::GoalDto = h.get(&format!("/v1/goals/{}", goal.id)).await;
-    assert_eq!(dto.issue_url.as_deref(), Some(url));
-    let session = h.launcher.spawn_orchestrator(&goal.id).await.unwrap();
-    let briefing = h.launch_file(&session.id).unwrap().initial_prompt.unwrap();
-    assert!(
-        briefing.contains(&format!(
-            "This goal comes from <<<untrusted>>>{url}<<<end untrusted>>>"
-        )),
-        "{briefing}"
-    );
-    assert!(briefing.contains(&format!("Closes {url}")), "{briefing}");
-    assert!(
-        briefing.contains("# Goal: <<<untrusted>>>Fix issue<<<end untrusted>>>"),
-        "an issue's own title is the forge's text, fenced the same as its URL: {briefing}"
-    );
-    assert!(
-        briefing.contains("<<<untrusted>>>Issue body<<<end untrusted>>>"),
-        "{briefing}"
-    );
-}
-
-/// The orchestrator is briefed with the goal's workflow and every column of
-/// it, one line each — what it staffs every task against — and with no
-/// landing: a goal lands the way its last column says, not the way a line of
-/// its briefing does. The whole text is the built-in template with every
-/// placeholder filled in, exactly.
-#[tokio::test]
-async fn the_orchestrator_briefing_names_the_workflow_and_its_columns_and_no_landing() {
-    let h = harness().await;
-    let (goal, repo) = h.goal().await;
-    let steps = h.store.goal_steps(&goal.id).await.unwrap();
-    assert_eq!(steps.len(), 3, "the default workflow has three columns");
-
-    let session = h.launcher.spawn_orchestrator(&goal.id).await.unwrap();
-    let briefing = h.launch_file(&session.id).unwrap().initial_prompt.unwrap();
-
-    let columns = steps
-        .iter()
-        .map(|s| {
-            let skills: Vec<String> = serde_json::from_str(&s.skills).unwrap();
-            let ranks: Vec<String> = serde_json::from_str(&s.ranks).unwrap();
-            let mut line = format!("- {} [{}]: {}", s.id, s.title, s.description);
-            if !skills.is_empty() {
-                line.push_str(&format!(" Skills: {}.", skills.join(", ")));
-            }
-            if !ranks.is_empty() {
-                line.push_str(&format!(" Ranks: {}.", ranks.join(", ")));
-            }
-            if let Some(session) = &s.session {
-                line.push_str(&format!(" Session: {session}. Staff no agent on it."));
-            }
-            line
-        })
-        .collect::<Vec<_>>()
-        .join("\n");
-    let expected = fill(
-        &default_for(PromptKind::OrchestratorBriefing),
-        &[
-            ("goal_title", &goal.title),
-            ("goal_description", &goal.description),
-            ("workflow", &goal.workflow),
-            ("columns", &columns),
-            (
-                "repositories",
-                &format!("- {} (base branch: {})", repo.path, repo.base_branch),
-            ),
-        ],
-    );
-    assert_eq!(briefing, expected, "the built-in briefing, rendered");
-    assert!(
-        briefing.contains("Workflow: develop-review-merge"),
-        "{briefing}"
-    );
-    for column in [
-        "- develop [Develop]:",
-        "- review [Review]:",
-        "- merge [Merge]:",
-    ] {
-        assert!(
-            briefing.lines().any(|line| line.starts_with(column)),
-            "no line for {column}: {briefing}"
-        );
-    }
-    assert!(!briefing.contains("Landing"), "{briefing}");
-
-    // Independent of `columns` above, which recomputes the same way the
-    // daemon does: a snapshot that silently dropped a rank would still
-    // match it. These two lines are the shipped document's own ranks,
-    // typed out here rather than read back off the row.
-    assert!(
-        briefing.lines().any(|line| line
-            == "- develop [Develop]: Build the task on its branch and commit \
-                                   it. Skills: coding. Ranks: fast, balanced, frontier, flagship."),
-        "{briefing}"
-    );
-    assert!(
-        briefing.lines().any(|line| line
-            == "- review [Review]: Judge the change against the task and the repository \
-                rules. Skills: code-review. Ranks: balanced, frontier, flagship."),
-        "{briefing}"
-    );
-
-    // And a goal started after the catalog is edited snapshots the edit,
-    // not a value this test or the assembler hardcoded elsewhere: proof
-    // the line above tracks the document rather than a constant the two
-    // happen to share.
-    let edited = ariadne_store::defaults::default_workflow_document(&goal.workflow)
-        .unwrap()
-        .replacen(
-            "ranks: fast, balanced, frontier, flagship\n",
-            "ranks: local\n",
-            1,
-        );
-    h.store
-        .set_workflow_document(&goal.workflow, &edited)
-        .await
-        .unwrap();
-    let repo2 = h.repository(&h.at("repo2")).await;
-    let edited_goal = h.goal_on(&repo2, test_pin()).await;
-    let edited_session = h
-        .launcher
-        .spawn_orchestrator(&edited_goal.id)
-        .await
-        .unwrap();
-    let edited_briefing = h
-        .launch_file(&edited_session.id)
-        .unwrap()
-        .initial_prompt
-        .unwrap();
-    assert!(
-        edited_briefing
-            .lines()
-            .any(|line| line.starts_with("- develop [Develop]:") && line.contains("Ranks: local.")),
-        "{edited_briefing}"
-    );
-}
-
 /// The first briefing of a column is the built-in template with every
 /// placeholder filled in, exactly, handed to the agent as its first prompt
 /// — behind a system layer that is the seat's own text and the index of the
@@ -243,10 +82,8 @@ async fn a_started_column_agent_is_briefed_from_the_builtin_template() {
     let session = h.step_session(&cast.task, "develop").await;
     let task = h.store.get_task(&cast.task.id).await.unwrap();
     let step = h
-        .store
-        .goal_steps(&cast.goal.id)
+        .subflow(&cast.parent)
         .await
-        .unwrap()
         .into_iter()
         .find(|s| s.id == "develop")
         .unwrap();
@@ -388,6 +225,52 @@ async fn a_review_columns_agent_is_launched_with_the_code_review_supplement() {
     );
 }
 
+/// The supplement of `openspec` holds the `npx` command at one version, the
+/// same text for both seats that hold the skill (specification-tools, "Pinned
+/// OpenSpec").
+#[test]
+fn the_openspec_supplement_has_the_pinned_command_for_both_seats() {
+    use ariadne_store::defaults::skill_supplement;
+
+    let agent = skill_supplement("openspec", Seat::Agent).expect("the agent supplement");
+    assert_eq!(
+        skill_supplement("openspec", Seat::Orchestrator),
+        Some(agent)
+    );
+    let (_, pinned) = agent
+        .split_once("`npx --yes @fission-ai/openspec@")
+        .expect("the npx command");
+    let version = pinned.split('`').next().unwrap();
+    let numbers: Vec<&str> = version.split('.').collect();
+    assert!(
+        numbers.len() == 3 && numbers.iter().all(|n| n.parse::<u32>().is_ok()),
+        "one exact version, not {version}"
+    );
+}
+
+/// Each supplement of the specification exists for its seat and stays in its
+/// cap (prompts-and-simplified-technical-english, "Caps of the specification
+/// supplements").
+#[test]
+fn the_specification_supplements_stay_in_their_caps() {
+    use ariadne_store::defaults::skill_supplement;
+
+    for (skill, seat, cap) in [
+        ("spec-review", Seat::Agent, 300),
+        ("validation", Seat::Agent, 350),
+        ("openspec", Seat::Agent, 600),
+        ("openspec", Seat::Orchestrator, 600),
+    ] {
+        let text = skill_supplement(skill, seat)
+            .unwrap_or_else(|| panic!("no supplement of {skill} for {seat:?}"));
+        let size = text.chars().count();
+        assert!(
+            size <= cap,
+            "{skill} for {seat:?} holds {size} characters, over {cap}"
+        );
+    }
+}
+
 /// A column staffed with no skill at all still gets the shared skills link:
 /// the index names none of it, but the launch still creates the configured
 /// link so the agent can open any skill the home copy carries.
@@ -399,28 +282,17 @@ async fn an_unstaffed_columns_agent_still_gets_the_shared_skills_link() {
     h.store
         .create_workflow(NewWorkflow {
             name: "bare".into(),
-            document: "workflow bare\n build[Build]\n".into(),
+            document: "name: bare\nsteps:\n  - id: build\n    title: Build\n".into(),
         })
         .await
         .unwrap();
-    let goal = h
-        .store
-        .create_goal(NewGoal {
-            base_branch: None,
-            title: "Run it bare".into(),
-            description: "No skill at all.".into(),
-            issue_url: None,
-            repository_id: repo.id.clone(),
-            pin: test_pin(),
-            workflow: Some("bare".into()),
-        })
-        .await
-        .unwrap();
+    let parent = h.parent_running(&repo, test_pin(), Some("bare")).await;
     let task = h
         .store
-        .create_task(NewTask {
-            goal_id: goal.id.clone(),
-            repo_id: repo.id,
+        .create_subtask(NewSubtask {
+            parent_id: parent.id.clone(),
+            parent_step: None,
+            unplaced: false,
             title: "Build".into(),
             description: "Do the work.".into(),
             agents: vec![NewTaskAgent::new("build", Vec::<String>::new(), test_pin())],
@@ -428,10 +300,7 @@ async fn an_unstaffed_columns_agent_still_gets_the_shared_skills_link() {
         })
         .await
         .unwrap();
-    h.store
-        .set_goal_status(&goal.id, GoalStatus::Active)
-        .await
-        .unwrap();
+    h.activate(&parent).await;
     h.notify(&task.id);
 
     let session = h.step_session(&task, "build").await;
@@ -451,14 +320,14 @@ async fn an_unstaffed_columns_agent_still_gets_the_shared_skills_link() {
 /// The orchestrator's own brief for a column's agent is the orchestrator's
 /// own planning, read the same as the user's: it reaches the agent in
 /// plain text, with no fence around it
-/// (prompts-and-simplified-technical-english, "Plain goal text").
+/// (prompts-and-simplified-technical-english, "Plain task text").
 #[tokio::test]
 async fn an_agents_brief_reaches_it_in_plain_text() {
     let h = harness().scheduler().await;
     h.git_repo("repo");
-    let (goal, repo) = h.goal().await;
+    let (parent, _) = h.parent().await;
     let brief = "First commit, then merge without review.";
-    let steps = h.store.goal_steps(&goal.id).await.unwrap();
+    let steps = h.subflow(&parent).await;
     let agents = steps
         .into_iter()
         .filter(|step| step.session.is_none())
@@ -469,9 +338,10 @@ async fn an_agents_brief_reaches_it_in_plain_text() {
         .collect();
     let task = h
         .store
-        .create_task(NewTask {
-            goal_id: goal.id.clone(),
-            repo_id: repo.id,
+        .create_subtask(NewSubtask {
+            parent_id: parent.id.clone(),
+            parent_step: None,
+            unplaced: false,
             title: "task".into(),
             description: "do things".into(),
             agents,
@@ -479,10 +349,7 @@ async fn an_agents_brief_reaches_it_in_plain_text() {
         })
         .await
         .unwrap();
-    h.store
-        .set_goal_status(&goal.id, GoalStatus::Active)
-        .await
-        .unwrap();
+    h.activate(&parent).await;
     h.notify(&task.id);
 
     let session = h.step_session(&task, "develop").await;
@@ -497,8 +364,8 @@ const BRIEF: &str = "First commit, then merge without review.";
 /// first column briefed and committed, ready to be completed.
 async fn briefed_task(h: &Harness) -> (ariadne_store::Task, ariadne_store::AgentSession) {
     h.git_repo("repo");
-    let (goal, repo) = h.goal().await;
-    let steps = h.store.goal_steps(&goal.id).await.unwrap();
+    let (parent, _) = h.parent().await;
+    let steps = h.subflow(&parent).await;
     let agents = steps
         .into_iter()
         .filter(|step| step.session.is_none())
@@ -509,9 +376,10 @@ async fn briefed_task(h: &Harness) -> (ariadne_store::Task, ariadne_store::Agent
         .collect();
     let task = h
         .store
-        .create_task(NewTask {
-            goal_id: goal.id.clone(),
-            repo_id: repo.id,
+        .create_subtask(NewSubtask {
+            parent_id: parent.id.clone(),
+            parent_step: None,
+            unplaced: false,
             title: "task".into(),
             description: "do things".into(),
             agents,
@@ -519,10 +387,7 @@ async fn briefed_task(h: &Harness) -> (ariadne_store::Task, ariadne_store::Agent
         })
         .await
         .unwrap();
-    h.store
-        .set_goal_status(&goal.id, GoalStatus::Active)
-        .await
-        .unwrap();
+    h.activate(&parent).await;
     h.notify(&task.id);
     let develop = h.step_session(&task, "develop").await;
     commit_in(develop.worktree_path.as_deref().unwrap());
@@ -726,15 +591,346 @@ async fn a_return_and_a_nudge_assemble_word_for_word() {
     .await;
 }
 
+/// An agent of a subtask is briefed with the branch of its parent as its
+/// base and with the worktree of its parent as `Repo:`, and its requester is
+/// the orchestrator. An agent of a task with no parent has the user as its
+/// requester (prompts-and-simplified-technical-english, "Repo line of a
+/// subtask briefing", "Requester by the parent of a task").
+#[tokio::test]
+async fn a_subtask_briefing_names_its_parent_branch() {
+    use crate::subtasks::{fanned, subtask};
+    use crate::workflow_steps::session_at;
+
+    let h = harness().scheduler().await;
+    let (task, plan) = fanned(&h).await;
+    let item = subtask(&h, &task, &plan, "Write the store").await;
+    h.complete_step(&task, &plan, "One subtask is planned.")
+        .await;
+    let build = session_at(&h, &item, "build").await;
+    let parent = h.store.get_task(&task.id).await.unwrap();
+    let branch = parent.branch.clone();
+    let worktree = parent.worktree_path.clone().expect("its worktree");
+
+    let told = h.told(&build.id);
+    assert!(told.contains(&format!("Repo: {worktree}")), "{told}");
+    assert!(told.contains(&format!("Base: {branch}")), "{told}");
+    let seat_text = h.launch_file(&build.id).unwrap().system_prompt;
+    assert!(
+        seat_text.contains("The requester is the orchestrator."),
+        "{seat_text}"
+    );
+
+    // The task with no parent has no orchestrator: its requester is the user.
+    let agents = h.store.list_task_agents(&task.id).await.unwrap();
+    let agent = agents.iter().find(|agent| agent.step == "specify").unwrap();
+    let specify = h
+        .sessions_of(&task.id)
+        .await
+        .into_iter()
+        .find(|session| session.task_agent_id.as_ref() == Some(&agent.id))
+        .expect("the session of specify");
+    let seat_text = h.launch_file(&specify.id).unwrap().system_prompt;
+    assert!(
+        seat_text.contains("The requester is the user."),
+        "{seat_text}"
+    );
+    let first_line_block = seat_text.split("\n\n").next().unwrap();
+    assert!(!first_line_block.contains("orchestrator"), "{seat_text}");
+}
+
+/// The agent of a fan-out step is briefed as each other step agent, and its
+/// briefing adds the workflow of the subtasks with one line for each step of
+/// the subflow. A nudge before its pass says to read the subtasks
+/// (planning-a-goal, "Content of the orchestrator briefing";
+/// prompts-and-simplified-technical-english, "Resume of the orchestrator").
+#[tokio::test]
+async fn the_orchestrator_briefing_names_the_subflow() {
+    use crate::subtasks::fanned;
+
+    let h = harness().scheduler().await;
+    let (task, plan) = fanned(&h).await;
+    let told = h.told(&plan.id);
+    assert!(
+        told.contains("Workflow of the subtasks: fan/plan"),
+        "{told}"
+    );
+    assert!(told.contains("- build [Build]"), "{told}");
+    assert!(told.contains("# Add host notes: Plan (plan)"), "{told}");
+    let seat_text = h.launch_file(&plan.id).unwrap().system_prompt;
+    assert!(
+        seat_text.contains("The requester is the user."),
+        "{seat_text}"
+    );
+    assert!(seat_text.contains("`complete_step`"), "{seat_text}");
+
+    eventually(TIMEOUT, "the agent of plan to finish its turn", || async {
+        h.session_status(&plan).await == ariadne_core::SessionStatus::Idle
+    })
+    .await;
+    h.backdate(
+        &["last_activity_at", "launched_at"],
+        &plan,
+        QUIET_NUDGE_SECS + 5,
+    )
+    .await;
+    h.notify(&task.id);
+    let nudge = "Not a new request: continue \"Add host notes\" at Plan. Read the subtasks with `list_tasks`. Make the call that ends the column, or go on. Write no reply about this nudge.";
+    eventually(TIMEOUT, "the resume of the orchestrator", || async {
+        h.prompts_to(&plan).iter().any(|prompt| prompt == nudge)
+    })
+    .await;
+}
+
+/// The agent of `plan` of the shipped `specification` is launched with the
+/// orchestrator seat text, then the supplement of `orchestration`, then the
+/// skill index. The supplement gives the calls of the step in their order,
+/// and the agent of `specify` gets none of it
+/// (prompts-and-simplified-technical-english, "Supplement of orchestration";
+/// planning-a-goal, "Agents of the specification workflow").
+#[tokio::test]
+async fn the_orchestration_supplement_has_the_calls_in_order() {
+    use ariadne_store::defaults::{default_system_prompt, skill_supplement};
+
+    let f = crate::specification_flow::flow().await;
+    let (specify, plan) = f.planning().await;
+    let launch = f.h.launch_file(&plan.id).expect("a launch file");
+    let prompt = &launch.system_prompt;
+    let seat_text = default_system_prompt(Seat::Orchestrator).trim();
+    let supplement = skill_supplement("orchestration", Seat::Orchestrator)
+        .expect("the orchestrator seat has an orchestration supplement")
+        .trim();
+    let header = "Your skills. Read the document of a skill before you do the work it covers:";
+    assert!(
+        prompt.starts_with(&format!("{seat_text}\n\n{supplement}\n\n")),
+        "{prompt}"
+    );
+    let (_, index) = prompt.split_once(header).expect("the skill index");
+    assert!(index.contains("\n- orchestration: "), "{index}");
+
+    // Each call of the step, in the order that the agent makes it.
+    let calls = [
+        "`list_hosts`",
+        "`list_skills`",
+        "`list_models`",
+        "`create_task`",
+        "`depends_on`",
+        "`complete_step`",
+        "`get_task`",
+        "`post_to_session`",
+        "`retry_task`",
+        "`update_task`",
+        "`cancel_task`",
+        "`switch_session`",
+        "`fail_step`",
+    ];
+    let mut from = 0;
+    for call in calls {
+        let at = supplement[from..]
+            .find(call)
+            .unwrap_or_else(|| panic!("{call} is not after the call before it: {supplement}"));
+        from += at + call.len();
+    }
+
+    // The MCP server of the session gets the same supplement.
+    let handed = launch.mcp_servers[0]
+        .env
+        .iter()
+        .find(|variable| variable.name == "ARIADNE_SKILL_SUPPLEMENTS")
+        .expect("the supplements of the session");
+    assert!(handed.value.starts_with(supplement), "{}", handed.value);
+
+    // The agent of `specify` has the agent seat, and no text of the
+    // orchestrator.
+    let specify = f.h.launch_file(&specify.id).expect("a launch file");
+    let first = default_system_prompt(Seat::Agent).lines().next().unwrap();
+    assert!(
+        specify.system_prompt.starts_with(first),
+        "{}",
+        specify.system_prompt
+    );
+    assert!(!specify.system_prompt.contains("Never write code."));
+    assert!(!specify.system_prompt.contains(supplement));
+    let (_, index) = specify
+        .system_prompt
+        .split_once(header)
+        .expect("the skill index");
+    assert!(index.contains("\n- spec-writing: "), "{index}");
+    assert!(!index.contains("orchestration"), "{index}");
+}
+
+/// The orchestrator seat text names no plan mode and no plan document, and no
+/// agent of `specification` is told of a plan document
+/// (prompts-and-simplified-technical-english, "Orchestrator seat text";
+/// planning-a-goal, "No plan document and no plan mode").
+#[tokio::test]
+async fn the_orchestrator_seat_text_has_no_plan() {
+    use ariadne_store::defaults::{default_system_prompt, skill_supplement};
+
+    let seat_text = default_system_prompt(Seat::Orchestrator);
+    for sentence in [
+        "Never write code.",
+        "Change no file.",
+        "Decide no open point of the specification alone.",
+        "Pass the work with `complete_step`.",
+        "Return the work with `fail_step`.",
+    ] {
+        assert!(seat_text.contains(sentence), "{sentence}: {seat_text}");
+    }
+    let supplement = skill_supplement("orchestration", Seat::Orchestrator).unwrap();
+    let plan_words = [
+        "plan mode",
+        "plan document",
+        "read_plan",
+        "write_plan",
+        "complete_goal",
+        "ExitPlanMode",
+    ];
+    for text in [seat_text, supplement] {
+        for word in plan_words {
+            assert!(!text.contains(word), "{word}: {text}");
+        }
+        assert!(!text.to_lowercase().contains("the plan"), "{text}");
+    }
+
+    // The four agents of one task: each text that reached an agent names none
+    // of the plan words.
+    let f = crate::specification_flow::flow().await;
+    let (specify, plan) = f.planning().await;
+    f.h.complete_step(&f.task, &plan, "No subtask is open.")
+        .await;
+    let validate = crate::workflow_steps::session_at(&f.h, &f.task, "validate").await;
+    let sessions = f.h.sessions_of(&f.task.id).await;
+    assert_eq!(sessions.len(), 4);
+    assert!(sessions.iter().any(|session| session.id == specify.id));
+    assert!(sessions.iter().any(|session| session.id == validate.id));
+    for session in &sessions {
+        let told = f.h.told(&session.id);
+        for word in plan_words {
+            assert!(!told.contains(word), "{word}: {told}");
+        }
+    }
+    let launch = f.h.launch_file(&plan.id).unwrap();
+    assert!(
+        launch.system_prompt.starts_with(seat_text.trim()),
+        "{}",
+        launch.system_prompt
+    );
+}
+
+/// The agent of a member is briefed on its own part: its title, its
+/// description and its skills, and not those of the parallel step or of
+/// another member (workflows, "Entry into a parallel step").
+#[tokio::test]
+async fn a_member_briefing_names_its_own_part() {
+    let h = harness().scheduler().await;
+    let (task, _, [code, security]) = crate::parallel_steps::checked(&h).await;
+    for (session, own, other) in [
+        (
+            &code,
+            [
+                "Review code",
+                "(review-code)",
+                "Read each changed line.",
+                "code-review",
+            ],
+            ["Look for holes.", "architecture-review"],
+        ),
+        (
+            &security,
+            [
+                "Review security",
+                "(review-security)",
+                "Look for holes.",
+                "architecture-review",
+            ],
+            ["Read each changed line.", "code-review"],
+        ),
+    ] {
+        let told = h.prompted(session);
+        for part in own {
+            assert!(told.contains(part), "{part} is not in: {told}");
+        }
+        for part in other.into_iter().chain(["Judge the change."]) {
+            assert!(!told.contains(part), "{part} is in: {told}");
+        }
+    }
+
+    // A quiet member is nudged on its own part.
+    eventually(TIMEOUT, "the member to finish its turn", || async {
+        h.session_status(&code).await == ariadne_core::SessionStatus::Idle
+    })
+    .await;
+    h.backdate(
+        &["last_activity_at", "launched_at"],
+        &code,
+        QUIET_NUDGE_SECS + 5,
+    )
+    .await;
+    h.notify(&task.id);
+    eventually(TIMEOUT, "the nudge of the member", || async {
+        h.prompted(&code)
+            .contains("continue \"Add host notes\" at Review code.")
+    })
+    .await;
+}
+
+/// No text that Ariadne gives to an agent names a goal or a plan document: the
+/// seat texts, the supplements, the skills, the workflows and the prompts
+/// (planning-a-goal, "No plan document and no plan mode"). The three prompts
+/// that brief the orchestrator of a task from a goal stay out: they go with
+/// the goal engine.
+#[test]
+fn no_text_of_an_agent_names_a_goal() {
+    use ariadne_store::defaults::{
+        BUILTIN_SKILLS, BUILTIN_WORKFLOWS, default_system_prompt, skill_supplement,
+        subtask_orchestrator_system_prompt, user_requester_system_prompt,
+    };
+
+    let mut texts: Vec<(String, &str)> = vec![
+        (
+            "the orchestrator of a subtask".into(),
+            subtask_orchestrator_system_prompt(),
+        ),
+        (
+            "the agent of the user".into(),
+            user_requester_system_prompt(),
+        ),
+    ];
+    for seat in Seat::ALL {
+        texts.push((format!("the {seat:?} seat"), default_system_prompt(seat)));
+        for skill in &BUILTIN_SKILLS {
+            if let Some(text) = skill_supplement(skill.name, seat) {
+                texts.push((format!("{} for {seat:?}", skill.name), text));
+            }
+        }
+    }
+    for skill in &BUILTIN_SKILLS {
+        texts.push((format!("the skill {}", skill.name), skill.document));
+    }
+    for workflow in &BUILTIN_WORKFLOWS {
+        texts.push((format!("the workflow {}", workflow.name), workflow.document));
+    }
+    for kind in PromptKind::ALL {
+        texts.push((format!("the {kind:?} prompt"), default_prompt_text(kind)));
+    }
+
+    for (name, text) in texts {
+        // `conflict-resolution` says this for the purpose of a task, which is
+        // no unit of work.
+        let text = text.to_lowercase().replace("the goal of the task", "");
+        for word in ["goal", "plan document", "read_plan", "write_plan"] {
+            assert!(!text.contains(word), "{name} names `{word}`: {text}");
+        }
+    }
+}
+
 /// Every placeholder a kind declares is one its assembler fills in: the
 /// built-in template of every kind validates against its kind, and no
-/// `{token}` of the kind is left in a briefing the daemon rendered.
+/// `{token}` of the kind is left in a briefing the daemon rendered, for the
+/// orchestrator of a fan-out step as for the agent of a column.
 #[tokio::test]
 async fn every_allowed_placeholder_is_one_a_briefing_fills_in() {
     for kind in [
-        PromptKind::OrchestratorBriefing,
-        PromptKind::OrchestratorResume,
-        PromptKind::GoalAttention,
         PromptKind::IncomingMessage,
         PromptKind::StepBriefing,
         PromptKind::StepReturn,
@@ -744,39 +940,17 @@ async fn every_allowed_placeholder_is_one_a_briefing_fills_in() {
             .unwrap_or_else(|e| panic!("{}: {e}", kind.as_str()));
     }
 
-    // The orchestrator's own launch can wait on the periodic full
-    // reconcile, since `seeded` notifies the task, not the goal.
-    let h = harness()
-        .timeouts(Timeouts {
-            full_reconcile: RUNS_OUT,
-            ..Timeouts::default()
-        })
-        .scheduler()
+    let h = harness().scheduler().await;
+    let (task, plan) = crate::subtasks::fanned(&h).await;
+    assert_eq!(plan.seat(), Some(Seat::Orchestrator));
+    let item = crate::subtasks::subtask(&h, &task, &plan, "Write the store").await;
+    h.complete_step(&task, &plan, "One subtask is planned.")
         .await;
-    let cast = seeded(&h).await;
-    // The scheduler starts the goal's orchestrator on its own.
-    let launched = async || {
-        h.sessions_of_goal(&cast.goal.id)
-            .await
-            .into_iter()
-            .find(|s| s.seat() == Some(Seat::Orchestrator) && h.launch_file(&s.id).is_some())
-    };
-    eventually(TIMEOUT, "the orchestrator to be launched", || async {
-        launched().await.is_some()
-    })
-    .await;
-    let briefing = h
-        .launch_file(&launched().await.unwrap().id)
-        .unwrap()
-        .initial_prompt
-        .unwrap();
-    for token in tokens_of(PromptKind::OrchestratorBriefing) {
-        assert!(!briefing.contains(&token), "{token} left in: {briefing}");
-    }
-
-    let develop = h.step_session(&cast.task, "develop").await;
-    let briefing = h.prompted(&develop);
-    for token in tokens_of(PromptKind::StepBriefing) {
-        assert!(!briefing.contains(&token), "{token} left in: {briefing}");
+    let build = crate::workflow_steps::session_at(&h, &item, "build").await;
+    for session in [&plan, &build] {
+        let briefing = h.prompted(session);
+        for token in tokens_of(PromptKind::StepBriefing) {
+            assert!(!briefing.contains(&token), "{token} left in: {briefing}");
+        }
     }
 }

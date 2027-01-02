@@ -27,7 +27,6 @@
 
 import { useEffect, useRef } from "react"
 
-import type { NewKind } from "@/features/new/choices"
 import { CONSOLE_KEYS } from "@/features/sessions/trajectory/console-keys"
 import {
   isTypingTarget,
@@ -49,19 +48,8 @@ const PALETTE_SHORTCUT: Shortcut = { key: "k" }
 /** ⌘, / Ctrl+, — settings, as every desktop app spells it. */
 export const SETTINGS_SHORTCUT: Shortcut = { key: "," }
 
-/** `N` — the New dialog, from any screen, on the kind of the last create. */
+/** `N` — the New dialog, from any screen. */
 export const NEW_SHORTCUT: KeySequence = { key: "n" }
-
-/**
- * ⌘1, ⌘2 and ⌘3 — the kinds of the New dialog, in the order of its switch. The
- * dialog binds them itself (`features/new/new-dialog.tsx`): they are its own
- * keys, and mean nothing while it is closed.
- */
-export const NEW_KIND_SHORTCUTS: readonly { kind: NewKind; chord: Shortcut }[] = [
-  { kind: "session", chord: { key: "1" } },
-  { kind: "task", chord: { key: "2" } },
-  { kind: "goal", chord: { key: "3" } },
-]
 
 /** `?` — the cheat sheet, which is where the rest of these are written down. */
 export const HELP_SHORTCUT: KeySequence = { key: "?" }
@@ -77,13 +65,13 @@ export const SIDEBAR_SHORTCUT: KeySequence = { key: "[" }
 
 /**
  * `G` then a letter — every screen the sidebar lists, in its order, keyed by
- * its initial (`g`oals, `s`essions, `p`rofiles, `a`gents, `h`osts, `r`epositories).
+ * its initial (`t`asks, `s`essions, `p`rofiles, `a`gents, `h`osts, `r`epositories).
  *
  * Keyed by path so the palette can label its "Go to …" rows from the same list
  * the shell binds, rather than spelling the chords twice.
  */
 const SCREEN_SHORTCUTS: readonly { path: string; label: string; chord: KeySequence }[] = [
-  { path: paths.goals(), label: "Goals", chord: { lead: "g", key: "g" } },
+  { path: paths.tasks(), label: "Tasks", chord: { lead: "g", key: "t" } },
   { path: paths.sessions(), label: "Sessions", chord: { lead: "g", key: "s" } },
   { path: paths.skills(), label: "Skills", chord: { lead: "g", key: "k" } },
   { path: paths.agents(), label: "Agents", chord: { lead: "g", key: "a" } },
@@ -129,11 +117,7 @@ interface ShortcutHelp {
 export const SHORTCUT_HELP: readonly ShortcutHelp[] = [
   { keys: shortcutLabel(PALETTE_SHORTCUT), what: "Open the command palette" },
   { keys: shortcutLabel(SETTINGS_SHORTCUT), what: "Open settings" },
-  { keys: keySequenceLabel(NEW_SHORTCUT), what: "New session, task or goal, from any screen" },
-  ...NEW_KIND_SHORTCUTS.map(({ kind, chord }) => ({
-    keys: shortcutLabel(chord),
-    what: `Pick ${kind[0]?.toUpperCase()}${kind.slice(1)} in the New dialog`,
-  })),
+  { keys: keySequenceLabel(NEW_SHORTCUT), what: "New task, from any screen" },
   { keys: shortcutLabel({ key: "Enter" }), what: "Create, or save the open form" },
   { keys: keySequenceLabel(SIDEBAR_SHORTCUT), what: "Fold the sidebar to a rail, and back" },
   ...SCREEN_SHORTCUTS.map((screen) => ({

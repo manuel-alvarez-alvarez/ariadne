@@ -2,14 +2,13 @@
 
 /**
  * The turn console is the console of a session in each place that mounts the
- * session view: the session panel, a task, a goal and a pull request. Each
+ * session view: the session panel, a task and a pull request. Each
  * reads the trajectory stream, and none reads the console stream.
  */
 
 import { screen } from "@testing-library/react"
 import { beforeEach, expect, it } from "vitest"
 
-import { GoalSessionView } from "@/features/goals/goal-sessions"
 import { PullRequestPanel } from "@/features/pull-requests/pull-request-panel"
 import { TaskSessionView } from "@/features/tasks/task-sessions"
 import { FakeEventSource, stubEventSource } from "@/test/event-source"
@@ -19,12 +18,10 @@ import { pull } from "@/test/pull-request"
 
 import { SessionPanel } from "./session-panel"
 
-const GOAL_ID = "01JGOAL000000000000000001"
 const TASK_ID = "01JTASK000000000000000001"
 const session = aSession({
   id: "01JSESS0000000000000000001",
   status: "idle",
-  goal_id: GOAL_ID,
   task_id: TASK_ID,
   pull_request_id: "pull-42",
 })
@@ -60,14 +57,6 @@ it("shows the turn console in the session panel", async () => {
 
 it("shows the turn console in a task", async () => {
   renderScreen(<TaskSessionView taskId={TASK_ID} sessionId={session.id} onSelect={() => {}} />)
-
-  expect(await consoleStreams()).toEqual(TRAJECTORY)
-})
-
-it("shows the turn console in a goal", async () => {
-  renderScreen(
-    <GoalSessionView host="local" goalId={GOAL_ID} sessionId={session.id} onSelect={() => {}} />,
-  )
 
   expect(await consoleStreams()).toEqual(TRAJECTORY)
 })

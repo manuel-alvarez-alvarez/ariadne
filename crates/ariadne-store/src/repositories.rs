@@ -1,7 +1,7 @@
 //! Repository repository: the git checkouts Ariadne knows about.
 
-use ariadne_core::PermissionMode;
 use ariadne_core::id::new_id;
+use ariadne_core::{Landing, PermissionMode, SpecificationTool};
 
 use crate::defaults::DEFAULT_WORKFLOW;
 use crate::forge::{ForgeWrite, write_forge};
@@ -11,8 +11,8 @@ use crate::{Change, Repository, Result, SetForgeIntegration, Store, StoreError, 
 #[derive(Debug, Clone)]
 pub struct NewRepository {
     pub auto_merge: Option<bool>,
-    /// The workflow a new goal in this repository runs on where its request
-    /// names none. None = `develop-review-merge`.
+    /// The workflow a new task in this repository runs on where its request
+    /// names none. None = `specification`.
     pub default_workflow: Option<String>,
     /// Absolute path of the checkout.
     pub path: String,
@@ -20,6 +20,10 @@ pub struct NewRepository {
     pub description: Option<String>,
     /// None = `auto`.
     pub permission_mode: Option<PermissionMode>,
+    /// None = `merge`.
+    pub landing: Option<Landing>,
+    /// None = `openspec`.
+    pub specification: Option<SpecificationTool>,
 }
 
 /// Partial update; `None` leaves a field alone.
@@ -32,6 +36,8 @@ pub struct RepositoryUpdate {
     /// Some(None) clears the description.
     pub description: Option<Option<String>>,
     pub permission_mode: Option<PermissionMode>,
+    pub landing: Option<Landing>,
+    pub specification: Option<SpecificationTool>,
 }
 
 impl Store {
@@ -62,8 +68,9 @@ impl Store {
         let mut tx = self.w().begin().await?;
         sqlx::query(
             "INSERT INTO repositories (id, path, base_branch, description, permission_mode,
-                                       default_workflow, auto_merge, created_at, updated_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                                       default_workflow, auto_merge, landing, specification,
+                                       created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(&id)
         .bind(&new.path)
@@ -72,6 +79,8 @@ impl Store {
         .bind(new.permission_mode.unwrap_or(PermissionMode::Auto).as_str())
         .bind(&default_workflow)
         .bind(new.auto_merge.unwrap_or(false))
+        .bind(new.landing.unwrap_or_default().as_str())
+        .bind(new.specification.unwrap_or_default().as_str())
         .bind(&ts)
         .bind(&ts)
         .execute(&mut *tx)
@@ -134,6 +143,10 @@ impl Store {
         let permission_mode = update
             .permission_mode
             .unwrap_or_else(|| current.permission_mode());
+        let landing = update.landing.unwrap_or_else(|| current.landing());
+        let specification = update
+            .specification
+            .unwrap_or_else(|| current.specification());
         let default_workflow = update.default_workflow.unwrap_or(current.default_workflow);
         self.check_default_workflow(&default_workflow).await?;
         let path = update.path.unwrap_or(current.path);
@@ -143,7 +156,8 @@ impl Store {
         sqlx::query(
             "UPDATE repositories SET path = ?, base_branch = ?, description = ?,
                                      permission_mode = ?,
-                                     default_workflow = ?, auto_merge = ?, updated_at = ?
+                                     default_workflow = ?, auto_merge = ?,
+                                     landing = ?, specification = ?, updated_at = ?
              WHERE id = ?",
         )
         .bind(&path)
@@ -152,6 +166,8 @@ impl Store {
         .bind(permission_mode.as_str())
         .bind(&default_workflow)
         .bind(update.auto_merge.unwrap_or(current.auto_merge))
+        .bind(landing.as_str())
+        .bind(specification.as_str())
         .bind(now())
         .bind(id)
         .execute(&mut *tx)
@@ -170,18 +186,15 @@ impl Store {
         Ok(repository)
     }
 
-    /// Delete a repository; fails with `Conflict` while a goal or a task
-    /// still references it, naming which, as [`Store::delete_skill`] does.
+    /// Delete a repository; fails with `Conflict` while a task still
+    /// references it, naming which, as [`Store::delete_skill`] does.
     pub async fn delete_repository(&self, id: &str) -> Result<()> {
         self.get_repository(id).await?;
-        let (goals, tasks): (i64, i64) = sqlx::query_as(
-            "SELECT (SELECT COUNT(*) FROM goals WHERE repository_id = ?1),
-                    (SELECT COUNT(*) FROM task_index WHERE repo_id = ?1)",
-        )
-        .bind(id)
-        .fetch_one(self.r())
-        .await?;
-        let referenced = plural_list(&[(goals, "goal", "goals"), (tasks, "task", "tasks")]);
+        let tasks: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM task_index WHERE repo_id = ?")
+            .bind(id)
+            .fetch_one(self.r())
+            .await?;
+        let referenced = plural_list(&[(tasks, "task", "tasks")]);
         if !referenced.is_empty() {
             return Err(StoreError::Conflict(format!(
                 "repository {id} is still used by {referenced}"

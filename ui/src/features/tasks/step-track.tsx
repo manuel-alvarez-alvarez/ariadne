@@ -7,8 +7,8 @@
  *
  * The dots sit inside the card's link, so none of them is a tab stop
  * ({@link NOT_A_STOP}): the card's hidden hints line names the current step
- * for a keyboard. The goals board has its own smaller marks (`pipeline.tsx`),
- * which say the same of each step's agent ({@link AgentLines}).
+ * for a keyboard. The tasks board has its own smaller marks (`pipeline.tsx`),
+ * which say the same of who works each step ({@link WorkerLines}).
  */
 
 import { CheckIcon, ChevronRightIcon } from "lucide-react"
@@ -19,9 +19,17 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { cn } from "@/lib/format"
 import { taskSessionPanelFrom } from "@/routes/paths"
-import { describedSteps, stepAgent, stepTitle, type TrackStep } from "./steps"
+import {
+  describedSteps,
+  type MemberState,
+  memberState,
+  type StepState,
+  stepAgent,
+  stepState,
+  stepTitle,
+  type TrackStep,
+} from "./steps"
 import { SessionLink } from "./task-sessions"
-import { type StepState, stepState } from "./workflow-steps"
 
 const NOT_A_STOP = -1
 
@@ -98,7 +106,14 @@ export function StepTrack({
               <TooltipContent className="max-w-64 flex-col items-start gap-0.5">
                 <span className="font-medium">{step.title}</span>
                 {step.description ? <span>{step.description}</span> : null}
-                <AgentLines looked={looked} host={host} step={step} steps={steps} />
+                <WorkerLines
+                  task={task}
+                  state={state}
+                  looked={looked}
+                  host={host}
+                  step={step}
+                  steps={steps}
+                />
               </TooltipContent>
             </Tooltip>
             <span
@@ -130,7 +145,14 @@ export function StepTrack({
                   <span key={step.id} className="flex flex-col items-start gap-0.5">
                     <span className="font-medium">{step.title}</span>
                     {step.description ? <span>{step.description}</span> : null}
-                    <AgentLines looked={looked} host={host} step={step} steps={steps} />
+                    <WorkerLines
+                      task={task}
+                      state={stepState(task, index, current)}
+                      looked={looked}
+                      host={host}
+                      step={step}
+                      steps={steps}
+                    />
                   </span>
                 ) : null,
               )}
@@ -144,6 +166,43 @@ export function StepTrack({
 
 function Arrow() {
   return <ChevronRightIcon aria-hidden className="size-3 shrink-0 text-muted-foreground/60" />
+}
+
+/** The state of a member, as its step's tooltip says it. */
+const MEMBER_LABEL: Record<MemberState, string> = {
+  done: "done",
+  current: "current",
+  ahead: "later",
+  failed: "failed",
+}
+
+/**
+ * Who works a step, for its tooltip: its agent, or each member of a parallel
+ * step with its state and its agent.
+ */
+export function WorkerLines({
+  task,
+  state,
+  ...lines
+}: {
+  task: TaskRowDto
+  /** The state of the step itself. */
+  state: StepState
+  looked: LookedAtTask
+  host: Host
+  step: TrackStep
+  steps: readonly TrackStep[]
+}) {
+  const { members } = lines.step
+  if (!members) return <AgentLines {...lines} />
+  return members.map((member) => (
+    <span key={member.id} className="mt-1 flex flex-col items-start gap-0.5">
+      <span className="font-medium">
+        {member.title}: {MEMBER_LABEL[memberState(task, member.id, state)]}
+      </span>
+      <AgentLines {...lines} step={member} />
+    </span>
+  ))
 }
 
 /** Who works a step: what it runs on, its skills and its session, for a tooltip. */

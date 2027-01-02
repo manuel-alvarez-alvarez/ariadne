@@ -34,7 +34,7 @@ export function startAt(entry: string): void {
 
 /** Where the router is, kept up to date by the probe `renderScreen` mounts. */
 interface Location {
-  /** Pathname and search, as a link would spell them: `/goals?goal=01J…`. */
+  /** Pathname and search, as a link would spell them: `/tasks?task=01J…`. */
   url: string
 }
 

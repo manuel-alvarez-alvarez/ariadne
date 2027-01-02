@@ -1,8 +1,8 @@
 /**
  * What the side panels do to browser history.
  *
- * Opening one from a list is a link (a goal on the board, a task in a lane
- * with nothing else open), so it pushes: the panel is somewhere the user
+ * Opening one from a list is a link (a task on the board with nothing else
+ * open), so it pushes: the panel is somewhere the user
  * went, and Back is how they leave it again. Closing therefore steps *back*
  * over that entry instead of writing a new one. Rewriting the URL in place
  * would look right — the panel does close — but it leaves the entry that
@@ -13,12 +13,10 @@
  * reload, so its entry is the first of the session — closing has nothing to
  * step back to and rewrites the URL instead.
  *
- * In-panel navigation (a tab, a session, a dependency, a task opened over a
- * goal) replaces rather than pushes, so a panel is one entry however long the
- * user stays inside it and whatever else it shows along the way — see
- * `features/tasks/task-card.tsx` and `task-panel.tsx`'s breadcrumb, which is
- * why a task and a goal never share a history entry's params for `closePanel`
- * to have to tell apart.
+ * In-panel navigation (a tab, a session, a dependency, a subtask opened from
+ * its parent) replaces rather than pushes, so a panel is one entry however long
+ * the user stays inside it and whatever else it shows along the way — see
+ * `features/tasks/task-card.tsx` and `task-panel.tsx`'s breadcrumb.
  *
  * Stepping back is wrong where the entry behind holds a panel as well: the
  * sidebar carries a pinned panel onto the next screen by pushing, and a pinned
@@ -33,9 +31,7 @@ import { useLocation, useNavigationType } from "react-router-dom"
 /**
  * The params each panel owns. A closing panel takes its own state with it:
  * `tab` and `session` say where *inside* a panel the user was and mean nothing
- * once it is gone. A task also drops a stray `goal` — the two never open
- * together on purpose, but a hand-written URL can still hold both, and a task
- * replaces the goal rather than sitting over it.
+ * once it is gone.
  *
  * The session panel is the one `session` with no panel around it (see
  * `components/detail-panels.tsx`); its `tab` is the session view's own
@@ -43,11 +39,10 @@ import { useLocation, useNavigationType } from "react-router-dom"
  */
 const PANEL_PARAMS = {
   pr: ["pr", "host"],
-  goal: ["goal", "task", "tab", "session", "host"],
-  task: ["task", "goal", "tab", "session", "host"],
+  task: ["task", "tab", "session", "host"],
   session: ["session", "tab", "host"],
-  /** A goal or task panel on the sessions screen, whose `goal` and `task` are filters. */
-  carried: ["panel_goal", "panel_task", "tab", "session", "host"],
+  /** A task panel on the sessions screen, whose `task` is a filter. */
+  carried: ["panel_task", "tab", "session", "host"],
 } as const satisfies Record<string, readonly string[]>
 
 export type Panel = keyof typeof PANEL_PARAMS

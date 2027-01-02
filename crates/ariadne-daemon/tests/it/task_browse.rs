@@ -33,8 +33,8 @@ impl Browsed {
             ),
         );
         let repo = h.repository(&path).await;
-        let goal = h.goal_on(&repo, test_pin()).await;
-        let task = h.task_on(&goal, &repo, "Browse", test_pin()).await;
+        let parent = h.parent_on(&repo, test_pin()).await;
+        let task = h.task_on(&parent, &repo, "Browse", test_pin()).await;
         Self {
             h,
             repo: path,
@@ -287,8 +287,8 @@ async fn a_task_on_an_unborn_base_reads_its_whole_branch_as_added() {
     std::fs::create_dir_all(&path).unwrap();
     sh(&path, "git init -q -b main");
     let repo = h.repository(&path).await;
-    let goal = h.goal_on(&repo, test_pin()).await;
-    let task = h.task_on(&goal, &repo, "First", test_pin()).await;
+    let parent = h.parent_on(&repo, test_pin()).await;
+    let task = h.task_on(&parent, &repo, "First", test_pin()).await;
     sh(
         &path,
         &format!(

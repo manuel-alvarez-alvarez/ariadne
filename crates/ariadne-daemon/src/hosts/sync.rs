@@ -38,7 +38,10 @@ use ariadne_api::repositories::{
 };
 use ariadne_api::skills::{CreateSkillRequest, SkillDto, UpdateSkillRequest};
 use ariadne_api::stream::DomainEvent;
-use ariadne_api::workflows::{CreateWorkflowRequest, UpdateWorkflowRequest, WorkflowDto};
+use ariadne_api::tasks::RemoteTaskProtocol;
+use ariadne_api::workflows::{
+    CreateWorkflowRequest, UpdateWorkflowRequest, WorkflowDto, WorkflowEntryDto,
+};
 use ariadne_client::{Client, ClientError};
 use ariadne_core::models::ModelRank;
 use ariadne_store::AiPermissionSettings;
@@ -160,6 +163,10 @@ enum Push {
     /// One agent that the host failed to install. It is never queued: it is
     /// the problem of that agent, which the push of the set tries again.
     Agent(String),
+    /// The one push that stands for each workflow and each repository option
+    /// of a host of the release before, which takes none. It fails until the
+    /// host is updated (hosts, "Problem of a host of the release before").
+    HostUpdate,
 }
 
 /// Which repositories a push of the repositories covers.
@@ -198,6 +205,7 @@ enum Item<'a> {
     Agents,
     AgentStatus,
     Agent(&'a str),
+    HostUpdate,
 }
 
 impl Push {
@@ -237,6 +245,7 @@ impl Push {
             Push::Agents | Push::AgentsMoved => "installed agents".into(),
             Push::AgentStatus => "agent status".into(),
             Push::Agent(id) => format!("agent {id}"),
+            Push::HostUpdate => "workflows".into(),
         }
     }
 
@@ -265,6 +274,7 @@ impl Push {
             Push::Agents | Push::AgentsMoved => Item::Agents,
             Push::AgentStatus => Item::AgentStatus,
             Push::Agent(id) => Item::Agent(id),
+            Push::HostUpdate => Item::HostUpdate,
         }
     }
 }
@@ -494,6 +504,44 @@ pub(super) async fn run(
             let _ = done.send(());
         }
     }
+}
+
+/// Each local workflow, by name, but an included one before each workflow that
+/// includes it: a host refuses an include that it does not have (hosts, "Order
+/// of the workflow push").
+async fn workflows_to_push(
+    store: &ariadne_store::Store,
+) -> Result<Vec<WorkflowDto>, ariadne_store::StoreError> {
+    fn place(name: &str, left: &mut BTreeMap<String, WorkflowDto>, ordered: &mut Vec<WorkflowDto>) {
+        // Taken out before its includes, so a cycle ends.
+        if let Some(workflow) = left.remove(name) {
+            for include in includes(&workflow.steps) {
+                place(include, left, ordered);
+            }
+            ordered.push(workflow);
+        }
+    }
+    fn includes(entries: &[WorkflowEntryDto]) -> Vec<&str> {
+        entries
+            .iter()
+            .flat_map(|entry| match entry {
+                WorkflowEntryDto::Include(include) => vec![include.workflow.as_str()],
+                WorkflowEntryDto::Step(step) => includes(step.subflow.as_deref().unwrap_or(&[])),
+            })
+            .collect()
+    }
+    let mut left: BTreeMap<String, WorkflowDto> = store
+        .list_workflows()
+        .await?
+        .into_iter()
+        .map(|row| (row.name.clone(), workflow_dto(row)))
+        .collect();
+    let names: Vec<String> = left.keys().cloned().collect();
+    let mut ordered = Vec::new();
+    for name in names {
+        place(&name, &mut left, &mut ordered);
+    }
+    Ok(ordered)
 }
 
 /// The time now, as RFC 3339.
@@ -739,6 +787,10 @@ impl Pushes {
             match pusher.everything(agents_again).await {
                 Ok(items) => {
                     self.repair(&push);
+                    // An updated host takes each item again.
+                    if pusher.task_tree == Some(true) {
+                        self.repair(&Push::HostUpdate);
+                    }
                     for item in items.into_iter().rev() {
                         self.supersede(&item);
                         self.queue.push_front(item);
@@ -1105,6 +1157,8 @@ struct Pusher<'a> {
     /// appeared, as RFC 3339.
     warnings: HashMap<String, (String, Vec<String>)>,
     digest: Digest,
+    /// Whether the host lists `task-tree-v1`, or `None` until it is read.
+    task_tree: Option<bool>,
     /// When the digest is next read, while the host has one.
     next_digest: Option<Instant>,
 }
@@ -1189,6 +1243,7 @@ impl<'a> Pusher<'a> {
             remotes: HashMap::new(),
             warnings: HashMap::new(),
             digest: Digest::default(),
+            task_tree: None,
             next_digest: None,
         }
     }
@@ -1273,11 +1328,30 @@ impl Pusher<'_> {
                 self.warnings.remove(name);
                 Ok(())
             }
-            Push::Workflow(workflow) => self.workflow(workflow).await,
-            Push::WorkflowDeleted(name) => self
-                .delete(&format!("/v1/workflows/{name}"))
-                .await
-                .map_err(|error| format!("workflow {name}: {error}")),
+            Push::Workflow(workflow) => {
+                let takes = self
+                    .takes_task_tree()
+                    .await
+                    .map_err(|error| format!("workflow {}: {error}", workflow.name))?;
+                // A host of the release before takes none: `HostUpdate`
+                // says it once for all of them.
+                if takes {
+                    self.workflow(workflow).await
+                } else {
+                    Ok(())
+                }
+            }
+            Push::WorkflowDeleted(name) => {
+                let named = |error: ClientError| format!("workflow {name}: {error}");
+                if self.takes_task_tree().await.map_err(named)? {
+                    self.delete(&format!("/v1/workflows/{name}"))
+                        .await
+                        .map_err(named)
+                } else {
+                    Ok(())
+                }
+            }
+            Push::HostUpdate => self.host_update(pushes).await,
             Push::Repositories(scope) => self.repositories(scope.clone(), pushes).await,
             Push::Repository(id) => self.repository(id, pushes).await,
             Push::Learned(row) => {
@@ -1310,6 +1384,46 @@ impl Pusher<'_> {
         }
     }
 
+    /// Whether the host takes the task tree (hosts, "Task tree capability").
+    /// A host that does not is a host of the release before: it gets no
+    /// workflow, neither repository option and no default workflow. Read
+    /// once for each `ready`: a daemon changes its release with a restart.
+    async fn takes_task_tree(&mut self) -> Result<bool, ClientError> {
+        if let Some(takes) = self.task_tree {
+            return Ok(takes);
+        }
+        let takes = match self
+            .client
+            .get_json::<RemoteTaskProtocol>("/v1/remote-tasks/protocol")
+            .await
+        {
+            Ok(protocol) => protocol.takes_tree(),
+            Err(error) if not_found(&error) => false,
+            Err(error) => return Err(error),
+        };
+        self.task_tree = Some(takes);
+        Ok(takes)
+    }
+
+    /// The one failed push of a host of the release before. Each try reads the
+    /// protocol again: a host that takes the tree now gets everything.
+    async fn host_update(&mut self, pushes: &mut Pushes) -> Result<(), String> {
+        self.task_tree = None;
+        let takes = self
+            .takes_task_tree()
+            .await
+            .map_err(|error| format!("workflows: {error}"))?;
+        if !takes {
+            return Err(format!(
+                "workflows: update Ariadne on host {}: it takes no workflow and neither repository option",
+                self.inner.cfg.hosts[self.index].0
+            ));
+        }
+        self.digest = Digest::default();
+        pushes.enqueue_all();
+        Ok(())
+    }
+
     /// A push of each item, in the order one item can need another: skills
     /// before the workflows that name them, workflows before the
     /// repositories that default to them, and repositories before their
@@ -1317,6 +1431,16 @@ impl Pusher<'_> {
     /// on ready": models, dashboards, tunnel, AI gateways, default decision
     /// model, agents, AI permissions, configuration.
     async fn everything(&mut self, agents_again: bool) -> Result<Vec<Push>, String> {
+        let takes_tree = self
+            .takes_task_tree()
+            .await
+            .map_err(|error| format!("protocol: {error}"))?;
+        if !takes_tree {
+            // A host of the release before gets the full push, with no read
+            // of its digest.
+            self.digest.mode = Mode::Absent;
+            self.next_digest = None;
+        }
         if self.digest.mode != Mode::Absent
             && let Some(items) = self.drift_pushes(agents_again).await?
         {
@@ -1328,8 +1452,12 @@ impl Pusher<'_> {
         for skill in store.list_skills().await.map_err(local)? {
             pushes.push(Push::Skill(skill_dto(skill)));
         }
-        for workflow in store.list_workflows().await.map_err(local)? {
-            pushes.push(Push::Workflow(workflow_dto(workflow)));
+        if takes_tree {
+            for workflow in workflows_to_push(store).await.map_err(local)? {
+                pushes.push(Push::Workflow(workflow));
+            }
+        } else {
+            pushes.push(Push::HostUpdate);
         }
         pushes.push(Push::Repositories(Scope::All));
         for row in store.list_learned_permissions(None).await.map_err(local)? {
@@ -1514,8 +1642,7 @@ impl Pusher<'_> {
                 pushes.push(Push::Skill(dto));
             }
         }
-        for workflow in store.list_workflows().await.map_err(local)? {
-            let dto = workflow_dto(workflow);
+        for dto in workflows_to_push(store).await.map_err(local)? {
             if differs(
                 &format!("workflow:{}", dto.name),
                 &digest::workflow(&dto.document),
@@ -1692,9 +1819,15 @@ impl Pusher<'_> {
             document: (!reset).then(|| skill.document.clone()),
             files: Some(files.clone()),
         };
+        // A host of an older release refuses a create that names a scope.
+        let scope = match skill.scope {
+            Some(scope) if self.takes_task_tree().await.map_err(|e| e.to_string())? => Some(scope),
+            _ => None,
+        };
         let create = CreateSkillRequest {
             name: skill.name.clone(),
             document: skill.document.clone(),
+            scope,
         };
         let skill_error = |error: ClientError| {
             if matches!(&error, ClientError::Api { status, message, .. } if *status == StatusCode::UNPROCESSABLE_ENTITY && message.contains("unknown field `files`"))
@@ -1851,6 +1984,7 @@ impl Pusher<'_> {
     fn repository_request(
         local: &RepositoryDto,
         remote: &RepositoryDto,
+        takes_tree: bool,
     ) -> UpdateRepositoryRequest {
         // Sent only where it moves: turning the integration on asks the
         // host's forge CLI who is signed in.
@@ -1874,7 +2008,9 @@ impl Pusher<'_> {
             // Sent only where it moves, so a host that predates the setting
             // still takes every other repository setting.
             auto_merge: (local.auto_merge != remote.auto_merge).then_some(local.auto_merge),
-            default_workflow: Some(local.default_workflow.clone()),
+            // Nor the two options below: a host of the release before can
+            // lack the workflow that the default names.
+            default_workflow: takes_tree.then(|| local.default_workflow.clone()),
             path: None,
             // Sent only where it moves: a sent branch is checked against
             // the host's checkout.
@@ -1884,6 +2020,8 @@ impl Pusher<'_> {
             description: Some(local.description.clone().unwrap_or_default()),
             permission_mode: Some(local.permission_mode),
             forge,
+            landing: takes_tree.then(|| local.landing.as_str().to_string()),
+            specification: takes_tree.then(|| local.specification.as_str().to_string()),
         }
     }
 
@@ -1909,7 +2047,12 @@ impl Pusher<'_> {
                 .repositories(Scope::Moved(id.to_string()), pushes)
                 .await;
         };
-        let request = Self::repository_request(&local, remote);
+        let remote = remote.clone();
+        let takes_tree = self
+            .takes_task_tree()
+            .await
+            .map_err(|error| format!("repository {id}: {error}"))?;
+        let request = Self::repository_request(&local, &remote, takes_tree);
         let updated = self
             .client
             .put_json::<RepositoryDto, _>(&format!("/v1/repositories/{host_id}"), &request)
@@ -1924,6 +2067,10 @@ impl Pusher<'_> {
     /// local ones the host still lacks. Keeps the local id of each paired
     /// repository with the host's id for it.
     async fn repositories(&mut self, scope: Scope, pushes: &mut Pushes) -> Result<(), String> {
+        let takes_tree = self
+            .takes_task_tree()
+            .await
+            .map_err(|error| format!("repositories: {error}"))?;
         let before = self.pairs.take();
         // One read of the host list for the push (daemon-link, "Cloned
         // repository in the list"). A clone answers its registration, which
@@ -1991,7 +2138,7 @@ impl Pusher<'_> {
                 continue;
             }
             let push = Push::Repository(local.id.clone());
-            let request = Self::repository_request(local, remote);
+            let request = Self::repository_request(local, remote, takes_tree);
             match self
                 .client
                 .put_json::<RepositoryDto, _>(&format!("/v1/repositories/{}", remote.id), &request)
@@ -2064,6 +2211,9 @@ impl Pusher<'_> {
             owner: forge.owner.clone(),
             name: forge.name.clone(),
             known_hosts,
+            // The push of the settings that follows sends the two options.
+            landing: None,
+            specification: None,
         };
         let named = format!("repository {}/{}", forge.owner, forge.name);
         match client
@@ -2674,7 +2824,9 @@ mod tests {
     fn repository(id: &str, branch: &str, forge: Option<(&str, &str)>) -> RepositoryDto {
         RepositoryDto {
             auto_merge: false,
-            default_workflow: "develop-review-merge".into(),
+            landing: Default::default(),
+            specification: Default::default(),
+            default_workflow: "develop-review-land".into(),
             id: id.into(),
             path: format!("/src/{id}"),
             base_branch: branch.into(),

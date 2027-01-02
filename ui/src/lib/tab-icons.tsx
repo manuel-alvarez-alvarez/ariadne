@@ -1,6 +1,6 @@
 /**
  * The icon of each tab concept, once for the whole app: Sessions is the same
- * icon in the task pane and in the goal pane, and a concept the sidebar also
+ * icon in the task pane and in the pull request pane, and a concept the sidebar also
  * names (Sessions, Forge's pull requests, Permissions) has the sidebar's icon.
  * `components/app-sidebar.tsx` imports those three from here so the two cannot
  * drift apart.
@@ -11,7 +11,6 @@ import {
   CircleCheckIcon,
   CircleDotIcon,
   CirclePlayIcon,
-  ClipboardListIcon,
   DownloadIcon,
   EyeIcon,
   FileTextIcon,
@@ -52,7 +51,6 @@ export const TAB_ICONS = {
   connection: PlugIcon,
   display: MonitorIcon,
   updates: DownloadIcon,
-  plan: ClipboardListIcon,
   terminal: SquareTerminalIcon,
   webhookTunnel: WebhookIcon,
   diagnostics: StethoscopeIcon,

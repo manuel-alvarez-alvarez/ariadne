@@ -82,9 +82,8 @@ pub struct SessionPage {
 /// What the sessions of a page are shown with beside their own rows.
 #[derive(Debug, Default)]
 pub struct SessionPageParts {
-    /// The titles of the tasks and of the goals, by id.
+    /// The titles of the tasks, by id.
     pub task_titles: HashMap<String, String>,
-    pub goal_titles: HashMap<String, String>,
     /// As [`Store::session_usage`] answers it, by session id. A session that
     /// has reported nothing is absent.
     pub usage: HashMap<String, TokenUsage>,
@@ -107,11 +106,9 @@ impl SessionPageFilter {
             let dir: PathBuf = dir.components().collect();
             dir.join("").display().to_string()
         });
-        // A goal, a task or a request narrows the rows more than the status.
+        // A task or a request narrows the rows more than the status.
         let narrow = &self.rows;
-        let narrow = narrow.goal_id.is_some()
-            || narrow.task_id.is_some()
-            || narrow.pull_request_id.is_some();
+        let narrow = narrow.task_id.is_some() || narrow.pull_request_id.is_some();
         let table = if self.rows.live_only && !narrow {
             LIVE_SESSIONS
         } else {
@@ -218,11 +215,6 @@ async fn parts_of(
             ids(|session| session.task_id.as_deref()),
         )
         .await?,
-        goal_titles: by_id(
-            "id, title FROM goals",
-            ids(|session| session.goal_id.as_deref()),
-        )
-        .await?,
         steps: by_id(
             "id, step FROM task_agents",
             ids(|session| session.task_agent_id.as_deref()),
@@ -247,7 +239,7 @@ struct SessionUsageRow {
 ///
 /// SQLite folds the case of ASCII letters alone, so the titles are matched
 /// here. Only those of the work behind `rows` are read. The title of a
-/// session is its task's, else its goal's, else its request's.
+/// session is its task's, else its request's.
 async fn titled(
     tx: &mut sqlx::SqliteConnection,
     rows: Filtered,
@@ -267,21 +259,10 @@ async fn titled(
             &[],
         )
         .await?;
-    let goals = rows
-        .read(
-            &mut *tx,
-            "SELECT id, title FROM goals WHERE id IN (SELECT goal_id",
-            " AND task_id IS NULL)",
-            &[],
-        )
-        .await?;
-    let clause = format!(
-        " AND (task_id IN ({IDS}) OR (task_id IS NULL AND (goal_id IN ({IDS}) \
-         OR (pull_request_id IN ({IDS}) \
-             AND NOT EXISTS (SELECT 1 FROM goals g WHERE g.id = agent_sessions.goal_id)))))"
-    );
+    let clause =
+        format!(" AND (task_id IN ({IDS}) OR (task_id IS NULL AND pull_request_id IN ({IDS})))");
     let pulls = ids_json(title.pull_requests.keys().map(String::as_str));
-    Ok(rows.with(&clause, [matching(tasks), matching(goals), pulls]))
+    Ok(rows.with(&clause, [matching(tasks), pulls]))
 }
 
 #[cfg(test)]
@@ -537,17 +518,5 @@ mod tests {
             ..Default::default()
         };
         assert_seeks(ended, "idx_sessions_status_listing", "status=? AND ").await;
-    }
-
-    #[tokio::test]
-    async fn an_index_gives_the_order_of_the_sessions_of_a_goal() {
-        for live_only in [false, true] {
-            let of_goal = SessionFilter {
-                goal_id: Some("g".into()),
-                live_only,
-                ..Default::default()
-            };
-            assert_seeks(of_goal, "idx_sessions_goal_listing", "goal_id=? AND ").await;
-        }
     }
 }

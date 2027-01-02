@@ -133,7 +133,7 @@ impl FromStr for ModelRef {
 /// (http-api-event-stream-and-usage): a reader of a transcript knows none, so
 /// neither cost field is serialized.
 ///
-/// Addition is how a session, a task and a goal are totalled from the
+/// Addition is how a session, a task and a tree are totalled from the
 /// transcripts under them, and it saturates: a counter no arithmetic here can
 /// overflow in practice must not be the thing that panics a daemon if one
 /// ever does. A sum has the cost of the parts that have one.

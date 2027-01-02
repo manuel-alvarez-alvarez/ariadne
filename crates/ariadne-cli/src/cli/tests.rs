@@ -5,7 +5,7 @@ use super::*;
 
 use clap::FromArgMatches;
 
-use ariadne_core::{GoalStatus, PermissionMode, Seat, SessionStatus, TaskStatus};
+use ariadne_core::{PermissionMode, Seat, SessionStatus, TaskStatus};
 
 use crate::commands::dashboard::DashboardCommand;
 use crate::commands::models::ModelsCommand;
@@ -13,6 +13,7 @@ use crate::commands::permissions::{
     AiPermissionsCommand, LearnedPermissionsCommand, PermissionsCommand,
 };
 use crate::commands::skill::SkillCommand;
+use crate::commands::task::create::CreateArgs;
 use crate::commands::workflow::WorkflowCommand;
 use crate::output::ColorChoice;
 
@@ -30,7 +31,6 @@ const GROUPS: &[&str] = &[
     "ai-gateway",
     "dashboard",
     "daemon",
-    "goal",
     "permissions",
     "pr",
     "repo",
@@ -70,7 +70,7 @@ fn the_root_and_every_group_are_one_help_screen_shape() {
 /// set.
 #[test]
 fn no_help_screen_leaks_the_endpoint_of_the_shell_it_runs_in() {
-    for path in [vec![], vec!["goal"], vec!["repo"], vec!["task", "create"]] {
+    for path in [vec![], vec!["events"], vec!["repo"], vec!["task", "create"]] {
         let name = path.join(" ");
         let help = long_help(&path);
         assert!(!help.contains("[env:"), "{name}: {help}");
@@ -83,12 +83,12 @@ fn no_help_screen_leaks_the_endpoint_of_the_shell_it_runs_in() {
 }
 
 /// The old pipeline's words are gone from every help screen: a task is
-/// staffed one agent per workflow column, and how it ends is the workflow's
-/// own gate, so no screen offers an author, a reviewer or a landing. The
-/// `reviewer` seat is the pull request review session's and stays where a
-/// seat is named.
+/// staffed one agent per workflow column, so no screen offers an author or a
+/// reviewer. Only the repository commands name a landing, which is an option of
+/// a repository. The `reviewer` seat is the pull request review session's and
+/// stays where a seat is named.
 #[test]
-fn no_help_screen_names_an_author_a_reviewer_or_a_landing() {
+fn no_help_screen_names_an_author_or_a_reviewer() {
     fn screens(cmd: &clap::Command, path: &mut Vec<String>, out: &mut Vec<(String, String)>) {
         out.push((path.join(" "), cmd.clone().render_long_help().to_string()));
         for sub in cmd.get_subcommands() {
@@ -102,8 +102,11 @@ fn no_help_screen_names_an_author_a_reviewer_or_a_landing() {
     assert!(out.len() > 50, "the walk reached {} screens", out.len());
     for (name, help) in out {
         let lower = help.to_lowercase();
-        for gone in ["author", "landing", "--reviewer", "no-reviewer"] {
+        for gone in ["author", "--reviewer", "no-reviewer"] {
             assert!(!lower.contains(gone), "{name} names {gone}: {help}");
+        }
+        if !name.starts_with("repo") {
+            assert!(!lower.contains("landing"), "{name} names a landing: {help}");
         }
     }
 }
@@ -112,18 +115,16 @@ fn no_help_screen_names_an_author_a_reviewer_or_a_landing() {
 /// help has no business printing `[default: ""]` at a reader.
 #[test]
 fn an_empty_description_is_not_advertised_as_a_default() {
-    for path in [["goal", "create"], ["task", "create"]] {
-        let help = long_help(&path);
-        assert!(help.contains("-d, --description"), "{help}");
-        assert!(!help.contains("[default: \"\"]"), "{help}");
-    }
+    let help = long_help(&["task", "create"]);
+    assert!(help.contains("-d, --description"), "{help}");
+    assert!(!help.contains("[default: \"\"]"), "{help}");
 }
 
 #[test]
-fn a_goal_takes_one_repository_flag() {
+fn a_task_takes_one_repository_flag() {
     let args = [
         "ariadne",
-        "goal",
+        "task",
         "create",
         "--model",
         "stub:test-model",
@@ -139,45 +140,33 @@ fn a_goal_takes_one_repository_flag() {
 }
 
 #[test]
-fn an_issue_can_supply_the_goal_title_and_repository() {
-    let Command::Goal {
-        command:
-            GoalCommand::Create {
-                title,
-                description,
-                from_issue,
-                repo,
-                ..
-            },
-    } = parse(&[
+fn an_issue_can_supply_the_task_title_and_repository() {
+    let line = [
         "ariadne",
-        "goal",
+        "task",
         "create",
         "--from-issue",
         "https://github.com/acme/widgets/issues/12",
         "--model",
         "stub:test-model",
-    ])
-    .command
+    ];
+    let Command::Task {
+        command: TaskCommand::Create(create),
+    } = parse(&line).command
     else {
-        panic!("goal create")
+        panic!("task create")
     };
-    assert_eq!(title, None);
-    assert_eq!(description, None);
-    assert!(repo.is_none());
+    assert_eq!(create.title, None);
+    assert_eq!(create.description, None);
+    assert!(create.repo.is_none());
     assert_eq!(
-        from_issue.as_deref(),
+        create.from_issue.as_deref(),
         Some("https://github.com/acme/widgets/issues/12")
     );
-
-    let Command::Issue {
-        command: IssueCommand::Ls { repo, all },
-    } = parse(&["ariadne", "issue", "ls", "--repo", "/work/widgets", "--all"]).command
-    else {
-        panic!("issue ls")
-    };
-    assert_eq!(repo, "/work/widgets");
-    assert!(all);
+    // The issue belongs to the task at the top of a tree.
+    let parent = line.into_iter().chain(["--parent", "01TASK"]);
+    let error = Cli::try_parse_from(parent).err().expect("no subtask");
+    assert_eq!(error.kind(), clap::error::ErrorKind::ArgumentConflict);
 }
 
 /// Every command a user can actually run, and whether `--format` shapes
@@ -231,13 +220,6 @@ const LEAVES: &[(&str, bool)] = &[
     ("dashboard set", true),
     ("doctor", true),
     ("events", true),
-    ("goal attach", false),
-    ("goal cancel", true),
-    ("goal complete", true),
-    ("goal create", true),
-    ("goal inspect", true),
-    ("goal ls", true),
-    ("goal rm", true),
     ("forge tunnel", true),
     ("issue ls", true),
     ("mcp serve", false),
@@ -281,6 +263,7 @@ const LEAVES: &[(&str, bool)] = &[
     ("skill rm", true),
     ("skill set", true),
     ("query", true),
+    ("task approve", true),
     ("task attach", false),
     ("task cancel", true),
     ("task create", true),
@@ -292,6 +275,7 @@ const LEAVES: &[(&str, bool)] = &[
     ("task move", true),
     ("task retry", true),
     ("task rm", true),
+    ("task send-back", true),
     ("task update", true),
     ("update check", true),
     ("update install", true),
@@ -515,7 +499,7 @@ fn quiet_parses_after_a_mutation() {
     assert!(
         parse(&[
             "ariadne",
-            "goal",
+            "task",
             "create",
             "-q",
             "--title",
@@ -588,9 +572,6 @@ fn session_ls_all_and_cursor_are_exclusive() {
 #[test]
 fn a_listing_hides_what_is_finished_behind_the_same_flag() {
     let all = |argv: &[&str]| match parse(argv).command {
-        Command::Goal {
-            command: GoalCommand::Ls { all, .. },
-        } => all,
         Command::Task {
             command: TaskCommand::Ls { all, .. },
         } => all,
@@ -600,7 +581,6 @@ fn a_listing_hides_what_is_finished_behind_the_same_flag() {
         _ => panic!("ls"),
     };
     for argv in [
-        vec!["ariadne", "goal", "ls"],
         vec!["ariadne", "task", "ls"],
         vec!["ariadne", "session", "ls"],
     ] {
@@ -629,36 +609,20 @@ fn every_no_format_path_names_a_real_command() {
 
 /// Every filter takes the daemon's own spelling and nothing else, so a value
 /// that is not one is clap's refusal here rather than a request the daemon has
-/// to turn down — and `goal ls --status` takes as many as the caller likes.
+/// to turn down — and `task ls --status` takes as many as the caller likes.
 #[test]
 fn a_filter_takes_only_the_values_the_daemon_knows() {
-    let statuses = |args: &[&str]| {
-        let mut argv = vec!["ariadne", "goal", "ls"];
-        argv.extend_from_slice(args);
-        let Command::Goal {
-            command: GoalCommand::Ls { statuses, .. },
-        } = parse(&argv).command
-        else {
-            panic!("goal ls");
-        };
-        statuses
-    };
-    assert_eq!(statuses(&[]), []);
+    assert_eq!(task_statuses(&[]), []);
     assert_eq!(
-        statuses(&["--status", "active", "--status", "completed"]),
-        [GoalStatus::Active, GoalStatus::Completed]
+        task_statuses(&["in_progress", "finished"]),
+        [TaskStatus::InProgress, TaskStatus::Finished]
     );
-    assert_eq!(
-        statuses(&["--status", "planning"]),
-        [GoalStatus::Planning],
-        "a status is spelled on the command line the way the daemon spells it"
-    );
-    let Err(err) = try_parse(&["ariadne", "goal", "ls", "--status", "done"]) else {
-        panic!("\"done\" is not a goal status");
+    let Err(err) = try_parse(&["ariadne", "task", "ls", "--status", "done"]) else {
+        panic!("\"done\" is not a task status");
     };
     let msg = err.to_string();
     assert!(msg.contains("invalid value 'done'"), "{msg}");
-    assert!(msg.contains("completed"), "the refusal lists the real ones");
+    assert!(msg.contains("finished"), "the refusal lists the real ones");
 
     // The seats: the orchestrator, the agent of a task's column, the reviewer
     // and the keeper of a pull request, and the explainer of a change.
@@ -728,7 +692,6 @@ fn a_status_is_spelled_in_kebab_or_in_snake() {
             "ariadne",
             "task",
             "create",
-            "01GOAL",
             "--title",
             "t",
             "--agent",
@@ -785,37 +748,39 @@ fn task_statuses(values: &[&str]) -> Vec<TaskStatus> {
 }
 
 /// What each agent runs on is chosen on the way in, as one string: `--model`
-/// for the orchestrator, `--agent STEP[:SKILLS]=MODEL` per workflow column,
+/// for each step, `--agent STEP[:SKILLS]=MODEL` per workflow column,
 /// and every spelling lands in the field the request is built from. A model
 /// is required, so every spelling carries one.
 #[test]
 fn a_model_can_be_chosen_for_every_agent_on_the_line() {
-    let orchestrator = |args: &[&str]| {
-        let mut argv = vec![
-            "ariadne", "goal", "create", "--title", "Ship it", "--repo", "01REPO",
-        ];
-        argv.extend_from_slice(args);
-        let Command::Goal {
-            command: GoalCommand::Create { model, .. },
-        } = parse(&argv).command
-        else {
-            panic!("goal create")
-        };
-        model
-    };
-    assert_eq!(
-        orchestrator(&["--model", "codex-acp:gpt-5.3-codex"]),
-        "codex-acp:gpt-5.3-codex",
-        "a model travels as it was typed"
-    );
-
     let Command::Task {
-        command: TaskCommand::Create { agents, .. },
+        command: TaskCommand::Create(CreateArgs { model, effort, .. }),
     } = parse(&[
         "ariadne",
         "task",
         "create",
-        "01GOAL",
+        "--repo",
+        "01REPO",
+        "--model",
+        "codex-acp:gpt-5.3-codex",
+    ])
+    .command
+    else {
+        panic!("task create")
+    };
+    assert_eq!(
+        model.as_deref(),
+        Some("codex-acp:gpt-5.3-codex"),
+        "a model travels as it was typed"
+    );
+    assert_eq!(effort, None);
+
+    let Command::Task {
+        command: TaskCommand::Create(CreateArgs { agents, .. }),
+    } = parse(&[
+        "ariadne",
+        "task",
+        "create",
         "--title",
         "Do it",
         "--agent",
@@ -871,30 +836,23 @@ fn a_model_can_be_chosen_for_every_agent_on_the_line() {
     assert!(edited(&["--title", "Do it better"]).is_empty());
 }
 
-/// A model is required wherever an agent is chosen: `goal create` refuses a
-/// line with no `--model`, `task create` a line with no `--agent`, and an
-/// agent slot the `=MODEL` half — there is no agent default to hand a pin
-/// back to, so `default` names no agent either.
+/// A model is required wherever an agent is chosen: `--model` takes no
+/// `default`, and an agent slot the `=MODEL` half — there is no agent default
+/// to hand a pin back to, so `default` names no agent either.
 #[test]
 fn a_line_with_no_model_is_a_usage_error() {
     assert!(
         try_parse(&[
-            "ariadne", "goal", "create", "--title", "Ship it", "--repo", "01REPO",
+            "ariadne", "task", "create", "--repo", "01REPO", "--model", "default",
         ])
         .is_err(),
-        "goal create parses with no --model"
-    );
-
-    assert!(
-        try_parse(&["ariadne", "task", "create", "01GOAL", "--title", "Do it"]).is_err(),
-        "task create parses with no --agent"
+        "default is no model"
     );
 
     let err = try_parse(&[
         "ariadne",
         "task",
         "create",
-        "01GOAL",
         "--title",
         "Do it",
         "--agent",
@@ -958,12 +916,11 @@ fn a_line_with_no_model_is_a_usage_error() {
 #[test]
 fn an_agent_slot_names_its_column_skills_model_and_effort() {
     let Command::Task {
-        command: TaskCommand::Create { agents, .. },
+        command: TaskCommand::Create(CreateArgs { agents, .. }),
     } = parse(&[
         "ariadne",
         "task",
         "create",
-        "01GOAL",
         "--title",
         "Do it",
         "--agent",
@@ -984,16 +941,13 @@ fn an_agent_slot_names_its_column_skills_model_and_effort() {
     assert!(agents[1].skills.is_empty(), "empty means the column's own");
 
     let err = try_parse(&[
-        "ariadne", "task", "create", "01GOAL", "--title", "Do it", "--agent", "develop",
+        "ariadne", "task", "create", "--title", "Do it", "--agent", "develop",
     ])
     .map(|_| ())
     .expect_err("an agent slot with no model")
     .to_string();
     assert!(err.contains("a model is required"), "{err}");
     assert!(err.contains("STEP=MODEL"), "{err}");
-
-    // `task create` with no `--agent` staffs nobody, which is a usage error.
-    assert!(try_parse(&["ariadne", "task", "create", "01GOAL", "--title", "Do it"]).is_err());
 
     let Command::Task {
         command: TaskCommand::Update { agents, .. },
@@ -1032,7 +986,6 @@ fn an_agent_slot_names_its_column_skills_model_and_effort() {
             "ariadne",
             "task",
             "create",
-            "01GOAL",
             "--title",
             "Do it",
             "--agent",
@@ -1043,49 +996,68 @@ fn an_agent_slot_names_its_column_skills_model_and_effort() {
     }
 }
 
-/// `goal create --workflow` names the workflow every task of the goal runs
-/// on, and the `--landing` of the old pipeline is gone — a workflow's own
-/// gates say how every task of the goal ends.
+/// `task create --workflow` names the workflow of the task, and the `--landing`
+/// of the old pipeline is gone: the repository says how its work lands.
 #[test]
-fn goal_create_workflow_sends_the_name_and_landing_is_gone() {
-    let Command::Goal {
-        command: GoalCommand::Create { workflow, .. },
-    } = parse(&[
+fn task_create_workflow_sends_the_name_and_landing_is_gone() {
+    let line = [
         "ariadne",
-        "goal",
+        "task",
         "create",
-        "--title",
-        "Ship it",
         "--repo",
         "01REPO",
         "--model",
         "codex-acp:gpt-5.3-codex",
         "--workflow",
-        "develop-review-merge",
-    ])
-    .command
+        "develop-review-land",
+    ];
+    let Command::Task {
+        command: TaskCommand::Create(CreateArgs { workflow, .. }),
+    } = parse(&line).command
     else {
-        panic!("goal create")
+        panic!("task create")
     };
-    assert_eq!(workflow.as_deref(), Some("develop-review-merge"));
+    assert_eq!(workflow.as_deref(), Some("develop-review-land"));
+    let landing = line.into_iter().chain(["--landing", "merge"]);
+    assert!(Cli::try_parse_from(landing).is_err());
+}
 
-    assert!(
-        try_parse(&[
-            "ariadne",
+/// No command and no flag names a goal: each piece of work is a task.
+#[test]
+fn no_goal_command_or_flag_parses() {
+    for line in [
+        &["goal", "ls"][..],
+        &[
             "goal",
             "create",
-            "--title",
-            "Ship it",
             "--repo",
             "01REPO",
             "--model",
-            "codex-acp:gpt-5.3-codex",
-            "--landing",
-            "merge",
-        ])
-        .is_err(),
-        "a workflow's own gates say how a task ends, so --landing is gone"
-    );
+            "codex-acp:o3",
+        ],
+        &["goal", "attach", "01TASK"],
+        &["goal", "inspect", "01TASK"],
+        &["goal", "cancel", "01TASK"],
+        &["goal", "complete", "01TASK"],
+        &["goal", "rm", "01TASK"],
+        &["task", "create", "01TASK", "--title", "t"],
+        &["task", "ls", "--goal", "01TASK"],
+        &["task", "ls", "--no-goal"],
+        &["session", "ls", "--goal", "01TASK"],
+        &["events", "--goal", "01TASK"],
+    ] {
+        let argv: Vec<&str> = std::iter::once("ariadne")
+            .chain(line.iter().copied())
+            .collect();
+        assert!(try_parse(&argv).is_err(), "{line:?} still parses");
+    }
+    // No screen of the tree offers one under another name either.
+    let mut screens = vec![built()];
+    while let Some(screen) = screens.pop() {
+        let help = screen.clone().render_long_help().to_string();
+        assert!(!help.to_lowercase().contains("goal"), "{help}");
+        screens.extend(screen.get_subcommands().cloned());
+    }
 }
 
 #[test]
@@ -1119,14 +1091,12 @@ fn session_switch_requires_a_model_and_accepts_effort_default() {
 /// beside `--model`, and `@EFFORT` on an agent slot.
 #[test]
 fn an_effort_can_be_chosen_beside_every_model() {
-    let Command::Goal {
-        command: GoalCommand::Create { model, effort, .. },
+    let Command::Task {
+        command: TaskCommand::Create(CreateArgs { model, effort, .. }),
     } = parse(&[
         "ariadne",
-        "goal",
+        "task",
         "create",
-        "--title",
-        "Ship it",
         "--repo",
         "01REPO",
         "--model",
@@ -1136,18 +1106,17 @@ fn an_effort_can_be_chosen_beside_every_model() {
     ])
     .command
     else {
-        panic!("goal create")
+        panic!("task create")
     };
-    assert_eq!(model, "codex-acp:gpt-5.6-sol");
+    assert_eq!(model.as_deref(), Some("codex-acp:gpt-5.6-sol"));
     assert_eq!(effort.as_deref(), Some("xhigh"));
 
     let Command::Task {
-        command: TaskCommand::Create { agents, .. },
+        command: TaskCommand::Create(CreateArgs { agents, .. }),
     } = parse(&[
         "ariadne",
         "task",
         "create",
-        "01GOAL",
         "--title",
         "Do it",
         "--agent",
@@ -1226,7 +1195,7 @@ fn a_model_naming_no_agent_is_a_usage_error() {
     let lines: [&[&str]; 3] = [
         &[
             "ariadne",
-            "goal",
+            "task",
             "create",
             "--title",
             "Ship it",
@@ -1239,7 +1208,6 @@ fn a_model_naming_no_agent_is_a_usage_error() {
             "ariadne",
             "task",
             "create",
-            "01GOAL",
             "--title",
             "Do it",
             "--agent",
@@ -1267,7 +1235,7 @@ fn a_model_naming_no_agent_is_a_usage_error() {
     // agent either, since nothing is being handed back.
     assert!(
         try_parse(&[
-            "ariadne", "goal", "create", "--title", "Ship it", "--repo", "01REPO", "--model",
+            "ariadne", "task", "create", "--title", "Ship it", "--repo", "01REPO", "--model",
             "default",
         ])
         .is_err()
@@ -1300,7 +1268,7 @@ fn an_agent_id_is_the_daemons_to_check() {
 fn an_agent_slot_that_names_no_real_agent_is_a_usage_error() {
     let refused = |spec: &str| {
         try_parse(&[
-            "ariadne", "task", "create", "01GOAL", "--title", "Do it", "--agent", spec,
+            "ariadne", "task", "create", "--title", "Do it", "--agent", spec,
         ])
         .map(|_| ())
         .expect_err("an agent slot that says half of what it means")
@@ -1315,31 +1283,68 @@ fn an_agent_slot_that_names_no_real_agent_is_a_usage_error() {
     assert!(err.contains("a model is required"), "{err}");
     let err = refused("review@high");
     assert!(err.contains("a model is required"), "{err}");
-    // A model with no column is how a task with no workflow is staffed, so
-    // `task create` takes it; `task update` still refuses it.
-    assert!(
-        try_parse(&[
-            "ariadne",
-            "task",
-            "create",
-            "--title",
-            "Do it",
-            "--repo",
-            "r",
-            "--agent",
-            "=codex-acp:o3"
-        ])
-        .is_ok()
-    );
+    // Each agent works a column.
+    assert!(refused("=codex-acp:o3").contains("no column"));
     // And the half after the `@`, which the forms in the refusal spell out.
     let err = refused("review=codex-acp:o3@");
     assert!(err.contains("no effort was named"), "{err}");
     assert!(refused("review=@high").contains("STEP:SKILLS=MODEL@EFFORT"));
 }
 
-/// A repository supplies the workflow for a new goal that leaves it out.
+/// `--landing` and `--specification` reach `repo add` and `repo update`. A
+/// command without one sends none, and a value that is not permitted is a
+/// usage error that names the permitted ones.
 #[test]
-fn a_repository_sets_the_default_workflow_for_new_goals() {
+fn repo_add_and_update_take_the_two_options() {
+    use ariadne_core::{Landing, SpecificationTool};
+
+    let options = |argv: &[&str]| match parse(argv).command {
+        Command::Repo {
+            command:
+                RepoCommand::Add {
+                    landing,
+                    specification,
+                    ..
+                }
+                | RepoCommand::Update {
+                    landing,
+                    specification,
+                    ..
+                },
+        } => (landing, specification),
+        _ => panic!("repo add or update"),
+    };
+    for command in [["add", "/r"], ["update", "01R"]] {
+        let argv = |rest: &[&'static str]| {
+            let mut argv = vec!["ariadne", "repo", command[0], command[1]];
+            argv.extend_from_slice(rest);
+            argv
+        };
+        assert_eq!(
+            options(&argv(&["--landing", "pr", "--specification", "openspec"])),
+            (Some(Landing::Pr), Some(SpecificationTool::Openspec))
+        );
+        assert_eq!(
+            options(&argv(&["--landing", "merge"])),
+            (Some(Landing::Merge), None)
+        );
+        assert_eq!(options(&argv(&["--description", "text"])), (None, None));
+        for (flag, value, permitted) in [
+            ("--landing", "rebase", "merge, pr"),
+            ("--specification", "none", "openspec"),
+        ] {
+            let error = Cli::try_parse_from(argv(&[flag, value]))
+                .err()
+                .expect("a value that is not permitted")
+                .to_string();
+            assert!(error.contains(permitted), "{error}");
+        }
+    }
+}
+
+/// A repository supplies the workflow for a new task that leaves it out.
+#[test]
+fn a_repository_sets_the_default_workflow_for_new_tasks() {
     let Command::Repo {
         command:
             RepoCommand::Add {
@@ -1360,7 +1365,7 @@ fn a_repository_sets_the_default_workflow_for_new_goals() {
         "--description",
         "the API",
         "--workflow",
-        "develop-review-pr",
+        "by-request",
     ])
     .command
     else {
@@ -1370,7 +1375,7 @@ fn a_repository_sets_the_default_workflow_for_new_goals() {
     assert_eq!(branch.as_deref(), Some("next"));
     assert_eq!(description.as_deref(), Some("the API"));
     assert_eq!(permission_mode, None, "the daemon's `auto` stands in");
-    assert_eq!(workflow.as_deref(), Some("develop-review-pr"));
+    assert_eq!(workflow.as_deref(), Some("by-request"));
 
     // The flags that used to say how landing works are gone, not ignored.
     for gone in [
@@ -1599,11 +1604,11 @@ fn every_workflow_verb_parses_and_is_classified() {
     };
     for verb in ["show", "reset", "rm"] {
         let Command::Workflow { command } =
-            parse(&["ariadne", "workflow", verb, "develop-review-merge"]).command
+            parse(&["ariadne", "workflow", verb, "develop-review-land"]).command
         else {
             panic!("workflow {verb}");
         };
-        assert_eq!(named(command), Some("develop-review-merge".to_string()));
+        assert_eq!(named(command), Some("develop-review-land".to_string()));
     }
 
     let Command::Workflow {
@@ -1976,7 +1981,7 @@ fn every_permissions_verb_parses() {
         "--location",
         "/Users/user/notes/b.md",
         "--workspace",
-        "/Users/user/.ariadne/worktrees/goal/task",
+        "/Users/user/.ariadne/worktrees/parent/task",
     ])
     .command
     else {
@@ -1995,7 +2000,7 @@ fn every_permissions_verb_parses() {
     );
     assert_eq!(
         workspace.as_deref(),
-        Some("/Users/user/.ariadne/worktrees/goal/task")
+        Some("/Users/user/.ariadne/worktrees/parent/task")
     );
 }
 
@@ -2345,27 +2350,9 @@ fn the_host_colour_flag_offers_exactly_the_eight_host_colours() {
 }
 
 #[test]
-fn goal_and_standalone_task_titles_are_optional_but_goal_task_titles_are_required() {
-    let Command::Goal {
-        command: GoalCommand::Create { title, .. },
-    } = parse(&[
-        "ariadne",
-        "goal",
-        "create",
-        "--model",
-        "stub:model",
-        "--repo",
-        "01REPO",
-        "-d",
-        "Plan from this description",
-    ])
-    .command
-    else {
-        panic!("goal create")
-    };
-    assert!(title.is_none());
+fn a_task_title_is_optional() {
     let Command::Task {
-        command: TaskCommand::Create { goal, title, .. },
+        command: TaskCommand::Create(CreateArgs { title, .. }),
     } = parse(&[
         "ariadne",
         "task",
@@ -2373,7 +2360,7 @@ fn goal_and_standalone_task_titles_are_optional_but_goal_task_titles_are_require
         "--repo",
         "01REPO",
         "--agent",
-        "=stub:model",
+        "develop=stub:model",
         "-d",
         "Work from this description",
     ])
@@ -2381,21 +2368,5 @@ fn goal_and_standalone_task_titles_are_optional_but_goal_task_titles_are_require
     else {
         panic!("task create")
     };
-    assert!(goal.is_none());
     assert!(title.is_none());
-    let error = try_parse(&[
-        "ariadne",
-        "task",
-        "create",
-        "01GOAL",
-        "--agent",
-        "develop=stub:model",
-    ])
-    .err()
-    .expect("a goal task needs a title");
-    assert_eq!(
-        error.kind(),
-        clap::error::ErrorKind::MissingRequiredArgument
-    );
-    assert!(error.to_string().contains("--title"));
 }

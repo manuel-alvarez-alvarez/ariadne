@@ -244,13 +244,6 @@ The `forge` of a repository SHALL be `kind`, `host`, `owner`, `name`, `remote`,
 - **WHEN** a repository with no forge row is read
 - **THEN** `forge` is null
 
-### Requirement: Forge of a goal's repository
-A goal SHALL carry its repository with the same `forge`.
-
-#### Scenario: A goal with a forge repository
-- **WHEN** a goal is read
-- **THEN** its repository has the same `forge`
-
 ### Requirement: Forge field of a repository write
 The requests that create and update a repository SHALL take `forge`, an update of
 `enabled` alone.
@@ -614,3 +607,12 @@ switch fires, SHALL leave the switch exactly as the person just set it.
 #### Scenario: A redundant probe
 - **WHEN** the same path is probed again
 - **THEN** the switch stays on and is sent enabled
+
+### Requirement: Forge of a task's repository
+A read of the repository of a task SHALL give the same `forge` as each other
+read of that repository.
+
+#### Scenario: A task in a forge repository
+- **GIVEN** a task in a repository with a `forge`
+- **WHEN** a client reads the repository that the `repo_id` of the task names
+- **THEN** it has the same `forge`

@@ -8,7 +8,7 @@ editing anything here; commit-message and history rules live in the root
 
 ```
 ariadne-core     id, models, state_machine, workflow, ACP and the binary/path probe
-ariadne-api      REST DTOs and errors for agents, goals, tasks, sessions, skills and workflows
+ariadne-api      REST DTOs and errors for agents, tasks, sessions, skills and workflows
 ariadne-store    SQLite repositories, migrations, and defaults that seed shipped skills and workflows
 ariadne-client   REST and SSE client plus home, socket and TCP endpoint resolution for CLI and daemon
 ariadne-console  terminal console: ANSI, markdown, trajectory, theme and the full-screen console; daemon hosts its terminal WebSocket

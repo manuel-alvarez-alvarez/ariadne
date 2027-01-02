@@ -10,12 +10,12 @@
  * every panel has a pending state, and none of them needs data to be a pane
  * with focus in it.
  *
- * A task replaces its goal rather than stacking on it: the case worth
- * watching is that the goal's sheet is gone outright, not merely hidden
- * behind the task's, once that navigation lands. Focus belongs to whichever
- * sheet is mounted now; see `hooks/use-focus-return.ts`.
+ * A subtask replaces its parent rather than stacking on it: the case worth
+ * watching is that the parent's pane is gone outright, not merely hidden
+ * behind the other's, once that navigation lands. Focus belongs to whichever
+ * pane is mounted now; see `hooks/use-focus-return.ts`.
  *
- * Where that focus *lands* is the second thing here: the task panel opens on
+ * Where that focus *lands* is the second thing here: the panel of a subtask opens on
  * its breadcrumb, which is therefore the one control in the app a deep link
  * puts a focus ring on before anything is clicked. It wears the app's own
  * ring rather than the browser's outline.
@@ -26,9 +26,9 @@ import userEvent from "@testing-library/user-event"
 import { type NavigateFunction, useNavigate } from "react-router-dom"
 import { expect, it } from "vitest"
 import { qk } from "@/api"
-import { GoalBoard } from "@/features/goals/goal-board"
+import { TaskBoard } from "@/features/board/task-board"
 import { paths } from "@/routes/paths"
-import { aGoal, aSession, aTask, aTaskList, aTaskPage } from "@/test/fixtures"
+import { aFanOutStep, aTask, aTaskList, aTaskPage } from "@/test/fixtures"
 import { daemonFetch, jsonResponse, renderScreen } from "@/test/harness"
 import { DetailPanels } from "./detail-panels"
 
@@ -53,24 +53,20 @@ function mountPanels(at: string) {
   )
 }
 
-it("unmounts the goal outright once a task replaces it, and focuses the task", async () => {
-  mountPanels(`${paths.goals()}?goal=g1&tab=sessions&session=s1`)
-  const goalSheet = screen
-    .getByRole("heading", { name: "Session s1" })
-    .closest('[data-slot="docked-pane"]')
-  if (!goalSheet) throw new Error("no sheet holding the goal's session")
+it("unmounts the session outright once a task replaces it, and focuses the task", async () => {
+  mountPanels(`${paths.tasks()}?session=s1`)
+  const sessionSheet = document.querySelector('[data-slot="docked-pane"]')
+  if (!sessionSheet) throw new Error("no pane holding the session")
   // The pane takes focus on mount.
-  await waitFor(() => expect(goalSheet.contains(document.activeElement)).toBe(true))
+  await waitFor(() => expect(sessionSheet.contains(document.activeElement)).toBe(true))
 
-  // The task card's own navigation: `taskPanelTo` adds `?task=` and drops
-  // `?goal=` in the one step, since the task replaces it rather than stacking
-  // on it.
+  // A link to a task adds `?task=` and drops `?session=` in the one step.
   await act(async () => {
-    go?.({ pathname: paths.goals(), search: "?task=t1" })
+    go?.({ pathname: paths.tasks(), search: "?task=t1" })
   })
 
   // Gone outright, not merely hidden behind the task's sheet.
-  expect(screen.queryByRole("heading", { name: "Session s1" })).toBeNull()
+  expect(sessionSheet.isConnected).toBe(false)
   expect(document.querySelectorAll('[data-slot="docked-pane"]')).toHaveLength(1)
 
   const taskSheet = screen.getByText("Loading task").closest('[data-slot="docked-pane"]')
@@ -78,69 +74,80 @@ it("unmounts the goal outright once a task replaces it, and focuses the task", a
   await waitFor(() => expect(taskSheet.contains(document.activeElement)).toBe(true))
 })
 
-it("gives the task panel's breadcrumb the app's own focus ring, once the task names its goal", async () => {
-  const task = aTask({ id: "t1", goal_id: "g1" })
+it("gives the breadcrumb of a subtask the app's own focus ring", async () => {
+  const parent = aTask({ id: "t0", title: "Ship the board" })
+  const task = aTask({ id: "t1", parent_id: parent.id, parent_step: "deliver" })
   renderScreen(<DetailPanels />, {
-    route: `${paths.goals()}?task=t1`,
-    seed: (client) => client.setQueryData(qk.tasks.detail("local", task.id), task),
+    route: `${paths.tasks()}?task=t1`,
+    seed: (client) => {
+      client.setQueryData(qk.tasks.detail("local", parent.id), parent)
+      client.setQueryData(qk.tasks.detail("local", task.id), task)
+    },
   })
 
-  // The goal is still loading, so the button wears the word rather than the
-  // title — it is the first focusable thing in the sheet either way.
   const nav = await screen.findByLabelText("Breadcrumb")
   const breadcrumb = nav.querySelector("button")
-  if (!breadcrumb) throw new Error("no way back to the goal in the breadcrumb")
+  if (!breadcrumb) throw new Error("no way back to the parent in the breadcrumb")
   await waitFor(() => expect(document.activeElement).toBe(breadcrumb))
   expect(breadcrumb.className).toContain("focus-visible:ring-3")
   expect(breadcrumb.className).toContain("outline-none")
 })
 
-it("replaces a goal's own session view with the task it names, and Escape empties the pane rather than returning to it", async () => {
-  const goal = aGoal({ id: "g1" })
-  const task = aTask({ id: "t1", goal_id: "g1", title: "Wire the dispatcher" })
-  const session = aSession({ id: "s1", goal_id: "g1", task_id: "t1" })
+it("opens a subtask in the place of its parent, and Escape empties the pane", async () => {
+  const parent = aTask({
+    id: "t0",
+    title: "Ship the board",
+    step: "deliver",
+    steps: [aFanOutStep()],
+    subtasks: [{ step: "deliver", all: 1, done: 0, failed: 0 }],
+  })
+  const task = aTask({
+    id: "t1",
+    title: "Wire the dispatcher",
+    parent_id: parent.id,
+    parent_step: "deliver",
+  })
   daemonFetch.mockImplementation((input: Request | string | URL) => {
     const url = new URL(typeof input === "string" ? input : (input as Request).url)
-    if (url.pathname === "/v1/goals/g1") return Promise.resolve(jsonResponse(goal))
-    if (url.pathname === "/v1/sessions/s1") return Promise.resolve(jsonResponse(session))
+    if (url.pathname === "/v1/tasks/t0") return Promise.resolve(jsonResponse(parent))
     if (url.pathname === "/v1/tasks/t1") return Promise.resolve(jsonResponse(task))
+    if (url.pathname === "/v1/tasks") return Promise.resolve(jsonResponse(aTaskPage([task])))
     return new Promise(() => {})
   })
-  mountPanels(`${paths.goals()}?goal=g1&tab=sessions&session=s1`)
+  const { location } = renderScreen(<DetailPanels />, {
+    route: `${paths.tasks()}?task=t0&tab=subtasks`,
+  })
   const user = userEvent.setup({ delay: null })
-  await user.click(await screen.findByRole("link", { name: task.title }))
+  await user.click(await screen.findByRole("link", { name: new RegExp(task.title) }))
 
-  // One panel in the DOM: the task's. The goal's session view is gone, not
+  // One panel in the DOM: the subtask's. That of the parent is gone, not
   // stacked under it.
-  expect(document.querySelectorAll('[data-slot="docked-pane"]')).toHaveLength(1)
   expect(await screen.findByRole("heading", { name: task.title })).toBeDefined()
+  expect(document.querySelectorAll('[data-slot="docked-pane"]')).toHaveLength(1)
+  expect(location.url).toBe("/tasks?task=t1")
 
   await user.keyboard("{Escape}")
-  // The board, with no panel — not back onto the goal's session it was
-  // followed from.
+  // The board, with no panel — not back onto the parent it was followed from.
   await waitFor(() =>
     expect(document.querySelectorAll('[data-slot="docked-pane"]')).toHaveLength(0),
   )
 })
 
-it("floats a goal over the board, and a click on its scrim closes the goal", async () => {
-  const first = aGoal({ id: "g1", title: "First lane" })
-  const second = aGoal({ id: "g2", title: "Second lane" })
+it("floats a task over the board, and a click on its scrim closes the task", async () => {
+  const first = aTask({ id: "t1", title: "First task" })
+  const second = aTask({ id: "t2", title: "Second task" })
   const { location } = renderScreen(
     <>
       <main>
-        <GoalBoard
-          hosts={["local"]}
-          goals={[first, second].map((goal) => ({ ...goal, host: "local" }))}
-        />
+        <TaskBoard hosts={["local"]} />
       </main>
       <DetailPanels />
     </>,
     {
-      route: "/goals?goal=g1",
+      route: "/tasks?task=t1",
       seed: (client) => {
-        client.setQueryData(qk.goals.detail("local", first.id), first)
-        client.setQueryData(qk.tasks.list("local", {}), aTaskList(aTaskPage([])))
+        client.setQueryData(qk.tasks.detail("local", first.id), first)
+        client.setQueryData(qk.tasks.list("local", {}), aTaskList(aTaskPage([first, second])))
       },
     },
   )
@@ -151,30 +158,30 @@ it("floats a goal over the board, and a click on its scrim closes the goal", asy
   const scrim = document.querySelector('[data-slot="docked-pane-scrim"]')
   if (!scrim) throw new Error("no scrim over the board")
   await userEvent.setup({ delay: null }).click(scrim)
-  expect(location.url).toBe("/goals")
+  expect(location.url).toBe("/tasks")
   expect(document.querySelectorAll('[data-slot="docked-pane"]')).toHaveLength(0)
 })
 
-it("swaps the open goal for another goal the URL names", async () => {
-  const first = aGoal({ id: "g1", title: "First goal" })
-  const second = aGoal({ id: "g2", title: "Second goal" })
+it("swaps the open task for another task the URL names", async () => {
+  const first = aTask({ id: "t1", title: "First task" })
+  const second = aTask({ id: "t2", title: "Second task" })
   renderScreen(
     <>
       <Navigator />
       <DetailPanels />
     </>,
     {
-      route: `${paths.goals()}?goal=g1`,
+      route: `${paths.tasks()}?task=t1`,
       seed: (client) => {
-        client.setQueryData(qk.goals.detail("local", first.id), first)
-        client.setQueryData(qk.goals.detail("local", second.id), second)
-        client.setQueryData(qk.tasks.list("local", {}), aTaskList(aTaskPage([])))
+        client.setQueryData(qk.tasks.detail("local", first.id), first)
+        client.setQueryData(qk.tasks.detail("local", second.id), second)
+        client.setQueryData(qk.tasks.list("local", {}), aTaskList(aTaskPage([first, second])))
       },
     },
   )
   expect(screen.getByRole("region", { name: first.title })).toBeDefined()
   await act(async () => {
-    go?.({ pathname: paths.goals(), search: "?goal=g2" })
+    go?.({ pathname: paths.tasks(), search: "?task=t2" })
   })
   expect(await screen.findByRole("region", { name: second.title })).toBeDefined()
   expect(document.querySelectorAll('[data-slot="docked-pane"]')).toHaveLength(1)

@@ -11,7 +11,6 @@ async fn recovery_preserves_an_unanswered_turn_and_a_sent_permission_answer() {
     let store = Store::open(home.path().join("store.db")).await.unwrap();
     let session = store
         .create_session(NewSession {
-            goal_id: None,
             task_id: None,
             seat: None,
             task_agent_id: None,
@@ -94,7 +93,6 @@ async fn a_received_prompt_response_stays_pending_until_its_effects_are_stored()
     let store = Store::open(home.path().join("store.db")).await.unwrap();
     let session = store
         .create_session(NewSession {
-            goal_id: None,
             task_id: None,
             seat: None,
             task_agent_id: None,
@@ -136,7 +134,6 @@ async fn replaying_one_relay_effect_keeps_one_event_and_one_usage_record() {
     let store = Store::open(home.path().join("store.db")).await.unwrap();
     let session = store
         .create_session(NewSession {
-            goal_id: None,
             task_id: None,
             seat: None,
             task_agent_id: None,
@@ -187,7 +184,6 @@ async fn a_replayed_relay_effect_does_not_move_the_session_status_again() {
     let store = Store::open(home.path().join("store.db")).await.unwrap();
     let session = store
         .create_session(NewSession {
-            goal_id: None,
             task_id: None,
             seat: None,
             task_agent_id: None,
@@ -233,7 +229,6 @@ async fn a_replayed_stop_left_half_applied_still_moves_the_session_to_idle() {
     let store = Store::open(home.path().join("store.db")).await.unwrap();
     let session = store
         .create_session(NewSession {
-            goal_id: None,
             task_id: None,
             seat: None,
             task_agent_id: None,
@@ -302,7 +297,6 @@ async fn a_replayed_completed_event_keeps_the_activity_clock() {
     let store = Store::open(home.path().join("store.db")).await.unwrap();
     let session = store
         .create_session(NewSession {
-            goal_id: None,
             task_id: None,
             seat: None,
             task_agent_id: None,
@@ -349,7 +343,6 @@ async fn a_replayed_stop_restores_its_usage_without_replacing_a_newer_write() {
     let store = Store::open(home.path().join("store.db")).await.unwrap();
     let session = store
         .create_session(NewSession {
-            goal_id: None,
             task_id: None,
             seat: None,
             task_agent_id: None,
@@ -419,7 +412,6 @@ async fn a_replayed_unfinished_event_keeps_the_activity_clock() {
     let store = Store::open(home.path().join("store.db")).await.unwrap();
     let session = store
         .create_session(NewSession {
-            goal_id: None,
             task_id: None,
             seat: None,
             task_agent_id: None,
@@ -481,7 +473,6 @@ async fn a_replayed_unfinished_stop_keeps_a_newer_usage_write_of_the_same_source
     let store = Store::open(home.path().join("store.db")).await.unwrap();
     let session = store
         .create_session(NewSession {
-            goal_id: None,
             task_id: None,
             seat: None,
             task_agent_id: None,
@@ -553,7 +544,6 @@ async fn a_daemon_start_deletes_the_processed_frames_of_sessions_that_ended_befo
     let store = Store::open(&path).await.unwrap();
     let session = store
         .create_session(NewSession {
-            goal_id: None,
             task_id: None,
             seat: None,
             task_agent_id: None,

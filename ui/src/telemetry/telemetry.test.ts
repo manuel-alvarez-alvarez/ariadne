@@ -21,7 +21,7 @@ describe("Telemetry", () => {
     configureTelemetry({ baseUrl: "http://daemon.test", enabled: true })
 
     recordLog("warn", "slow request")
-    recordApiRequest("GET", "/v1/goals", 200, 42)
+    recordApiRequest("GET", "/v1/tasks", 200, 42)
     await vi.advanceTimersByTimeAsync(5_000)
     await flushTelemetry()
 
@@ -51,7 +51,7 @@ describe("Telemetry", () => {
     configureTelemetry({ baseUrl: "http://daemon.test", enabled: false })
 
     recordLog("error", "failed")
-    recordNavigation("/goals")
+    recordNavigation("/tasks")
     await flushTelemetry()
 
     expect(fetch).not.toHaveBeenCalled()
@@ -79,7 +79,7 @@ describe("Telemetry", () => {
     daemonFetch.mockResolvedValue(new Response(null, { status: 400 }))
     configureTelemetry({ baseUrl: "http://daemon.test", enabled: true })
 
-    recordNavigation("/goals")
+    recordNavigation("/tasks")
     await vi.advanceTimersByTimeAsync(5_000)
 
     expect(debug).toHaveBeenCalledWith("[telemetry] export failed")

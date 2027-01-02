@@ -80,6 +80,16 @@ async fn an_upgrade_keeps_the_sessions_their_events_and_the_triggers() {
     let pool = sqlx::SqlitePool::connect_with(options).await.unwrap();
     let after = attached(&pool).await;
     for (name, sql) in &before {
+        // They went with the table of the goals, and the column that named it.
+        if [
+            "delete_goal_execution",
+            "session_goal_reference",
+            "idx_sessions_goal_listing",
+        ]
+        .contains(&name.as_str())
+        {
+            continue;
+        }
         let kept = after.iter().find(|(n, _)| n == name);
         assert_eq!(
             kept.map(|(_, sql)| squeezed(sql)),

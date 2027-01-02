@@ -363,7 +363,7 @@ async fn a_repository_takes_the_ai_mode_only_once_the_model_is_on() {
         .json(
             post_json(
                 "/v1/repositories",
-                json!({"path": path, "permission_mode": "ai"}),
+                json!({"default_workflow": "develop-review-land", "path": path, "permission_mode": "ai"}),
             ),
             StatusCode::CONFLICT,
         )
@@ -373,7 +373,10 @@ async fn a_repository_takes_the_ai_mode_only_once_the_model_is_on() {
     // A repository already registered cannot be edited into it either.
     let registered: RepositoryDto = h
         .json(
-            post_json("/v1/repositories", json!({"path": path})),
+            post_json(
+                "/v1/repositories",
+                json!({"default_workflow": "develop-review-land", "path": path}),
+            ),
             StatusCode::CREATED,
         )
         .await;
@@ -401,7 +404,7 @@ async fn a_repository_takes_the_ai_mode_only_once_the_model_is_on() {
         .json(
             post_json(
                 "/v1/repositories",
-                json!({"path": path, "base_branch": "next", "permission_mode": "ai"}),
+                json!({"default_workflow": "develop-review-land", "path": path, "base_branch": "next", "permission_mode": "ai"}),
             ),
             StatusCode::CREATED,
         )

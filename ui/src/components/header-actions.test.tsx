@@ -106,7 +106,6 @@ describe("HeaderActions", () => {
 
 it("draws the actions of each surface", () => {
   const surfaces = [
-    "goals/goal-actions.tsx",
     "tasks/task-actions.tsx",
     "sessions/session-actions.tsx",
     "pull-requests/pull-request-panel.tsx",

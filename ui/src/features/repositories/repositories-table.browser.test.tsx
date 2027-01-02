@@ -181,14 +181,17 @@ for (const width of [THRESHOLD, WIDE])
     expectNothingCut()
     // A long workflow name is cut, and never to its icon alone.
     expect(box(cellsOf(long.path)[2].querySelector("a") as Element).width).toBeGreaterThan(60)
-    // The two rows of Setup: the words align, and so do the pills.
+    // The rows of Setup: the words align, and so do the pills.
     const [, , setup] = cellsOf(long.path)
-    const [workflow, mode] = ["Workflow: ", "Permission mode: "].map(
+    const pills = ["Workflow: ", "Landing: ", "Specification: ", "Permission mode: "].map(
       (name) => setup.querySelector(`[aria-label^="${name}"]`) as Element,
-    ) as [Element, Element]
-    expect([wordBefore(workflow), wordBefore(mode)]).toEqual(["Workflow", "Permissions"])
-    expect(box(workflow).left).toBe(box(mode).left)
-    expect(box(mode).top).toBeGreaterThanOrEqual(box(workflow).bottom)
+    )
+    expect(pills.map(wordBefore)).toEqual(["Workflow", "Landing", "Spec", "Permissions"])
+    for (const [index, pill] of pills.entries())
+      if (index > 0) {
+        expect(box(pill).left).toBe(box(pills[0] as Element).left)
+        expect(box(pill).top).toBeGreaterThanOrEqual(box(pills[index - 1] as Element).bottom)
+      }
   })
 
 for (const theme of ["light", "dark"])
@@ -228,6 +231,8 @@ for (const theme of ["light", "dark"])
     expect(words(off.path)).toEqual([
       ["Forge", "GitHub · off"],
       ["Workflow", off.default_workflow],
+      ["Landing", "Merge"],
+      ["Spec", "OpenSpec"],
       ["Permissions", "Auto"],
       ["Hosts", "Checkout"],
       ["Hosts", "Checkout"],

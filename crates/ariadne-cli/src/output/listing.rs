@@ -31,6 +31,9 @@ pub(crate) struct Listing {
     json: Value,
     /// The same payload in the field order of its type, which a `Value` loses.
     json_text: String,
+    /// The place in the payload of each row, for a table in another order
+    /// than the payload. Empty where the two orders are the same.
+    places: Vec<usize>,
     empty: String,
     count: Option<Count>,
     notes: Vec<Note>,
@@ -147,6 +150,7 @@ impl Listing {
             rows,
             json: serde_json::to_value(payload)?,
             json_text: serde_json::to_string_pretty(payload)?,
+            places: Vec::new(),
             empty: empty.into(),
             count: None,
             notes: Vec::new(),
@@ -155,17 +159,43 @@ impl Listing {
         })
     }
 
+    /// Say where in the payload each row is, for a table whose rows are in
+    /// another order than the payload.
+    pub(crate) fn placed(mut self, places: Vec<usize>) -> Self {
+        self.places = places;
+        self
+    }
+
     /// Keep task rows selected by their JSON payload when merging hosts.
-    pub(crate) fn retain_tasks(&mut self, mut keep: impl FnMut(&Value) -> bool) {
-        if let Value::Array(items) = &mut self.json {
-            let mut index = 0;
-            self.rows.retain(|_| {
-                let retain = keep(&items[index]);
-                index += 1;
-                retain
-            });
-            items.retain(|item| keep(item));
-        }
+    pub(crate) fn retain_tasks(&mut self, keep: impl FnMut(&Value) -> bool) {
+        let Value::Array(items) = &mut self.json else {
+            return;
+        };
+        let kept: Vec<bool> = items.iter().map(keep).collect();
+        let places = std::mem::take(&mut self.places);
+        let mut row = 0;
+        self.rows.retain(|_| {
+            let at = places.get(row).copied().unwrap_or(row);
+            row += 1;
+            kept[at]
+        });
+        // Each row that stays names its new place in the payload.
+        let mut next = 0;
+        let moved: Vec<usize> = kept
+            .iter()
+            .map(|keep| {
+                let at = next;
+                next += usize::from(*keep);
+                at
+            })
+            .collect();
+        self.places = places
+            .into_iter()
+            .filter(|at| kept[*at])
+            .map(|at| moved[at])
+            .collect();
+        let mut kept = kept.into_iter();
+        items.retain(|_| kept.next().unwrap_or(true));
     }
 
     pub(crate) fn task_values(&self) -> &[Value] {
@@ -544,6 +574,31 @@ mod tests {
                 Out::Stdout(_) => None,
             })
             .collect()
+    }
+
+    /// A table in another order than its payload drops the rows of the
+    /// tasks that go, and no other row.
+    #[test]
+    fn a_placed_table_keeps_the_rows_of_the_tasks_that_stay() {
+        let items = [json!({"id": "a"}), json!({"id": "b"}), json!({"id": "c"})];
+        let rows = vec![vec!["c".to_owned()], vec!["a".into()], vec!["b".into()]];
+        let mut listing = Listing::new(&items, COLUMNS, rows, "No items.")
+            .unwrap()
+            .placed(vec![2, 0, 1]);
+        listing.retain_tasks(|task| task["id"] != "a");
+        assert_eq!(
+            listing.task_values(),
+            [json!({"id": "b"}), json!({"id": "c"})]
+        );
+        assert_eq!(listing.table().1, [["c"], ["b"]]);
+        // The rows that stay still name their tasks.
+        listing.retain_tasks(|task| task["id"] != "b");
+        assert_eq!(listing.task_values(), [json!({"id": "c"})]);
+        assert_eq!(listing.table().1, [["c"]]);
+
+        let mut plain = self::listing(&[("a", "one"), ("b", "two")]);
+        plain.retain_tasks(|task| task["id"] != "a");
+        assert_eq!(plain.table().1, [["b", "two"]]);
     }
 
     #[test]

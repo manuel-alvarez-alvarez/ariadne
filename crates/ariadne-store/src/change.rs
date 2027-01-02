@@ -6,8 +6,8 @@
 //! change can reach the database unannounced.
 
 use crate::{
-    AgentEvent, AgentSession, Dashboard, Explanation, Goal, LearnedPermission, PlanDocument,
-    Repository, Skill, Task, TaskTransition, Workflow,
+    AgentEvent, AgentSession, Dashboard, Explanation, LearnedPermission, Repository, Skill, Task,
+    TaskTransition, Workflow,
 };
 
 /// A committed write, carrying the row as it now stands.
@@ -18,21 +18,17 @@ pub enum Change {
     /// started or stopped working on, or a flag of one it works on. Carries
     /// the repository id; the requests themselves are the forge's.
     PullRequestsChanged(String),
-    GoalCreated(Goal),
-    GoalUpdated(Goal),
-    GoalDeleted(String),
-    /// A new revision of a goal's plan document (plan-documents).
-    PlanDocumentUpdated(PlanDocument),
     TaskCreated(Task),
     /// Any task write; `transition` is set when it was a status change.
     TaskUpdated {
         task: Task,
         transition: Option<TaskTransition>,
     },
-    /// A task that ended was deleted; its goal, where it has one, stays.
+    /// A task that ended was deleted.
     TaskDeleted {
         id: String,
-        goal_id: Option<String>,
+        /// The parent of a deleted subtask.
+        parent_id: Option<String>,
     },
     SessionCreated(AgentSession),
     SessionUpdated(AgentSession),

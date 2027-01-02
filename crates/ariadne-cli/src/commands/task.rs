@@ -1,21 +1,24 @@
 //! `ariadne task ...`
 
+pub(crate) mod create;
 pub(super) mod edit;
+
+use std::collections::HashMap;
 
 use anyhow::Result;
 use clap::Subcommand;
 use serde_json::json;
 
-use ariadne_api::goals::GoalDto;
 use ariadne_api::stream::EventStreamQuery;
 use ariadne_api::tasks::{
-    AgentAssignment, CreateStandaloneTaskRequest, CreateTaskRequest, LOCAL_HOST, MoveTaskRequest,
-    TaskDto, TaskListQuery, TaskRowDto, TaskTransitionDto,
+    AgentAssignment, ApproveStepRequest, LOCAL_HOST, MoveTaskRequest, SendBackRequest,
+    SubtaskCountDto, TaskDto, TaskListQuery, TaskRowDto, TaskTransitionDto,
 };
 use ariadne_api::usage::TokenUsageDto;
 use ariadne_api::workflows::WorkflowStepDto;
 use ariadne_client::{Client, ClientError, SseEvent};
-use ariadne_core::TaskStatus;
+use ariadne_core::models::ModelRank;
+use ariadne_core::{TaskStatus, TaskWait};
 use http::StatusCode;
 
 use super::follow;
@@ -25,14 +28,14 @@ use crate::cli::values::Spelling;
 use crate::error::Failure;
 use crate::output::listing::Listing;
 use crate::output::{
-    Column, Format, Kv, UNCAPPED, age, col, dash, empty_state, local_time, moment, ok_id_line,
-    pager, print, print_json, print_kv, print_list, spend_cell, status_line, usage_block, view,
-    yes_no,
+    Column, Format, Kv, UNCAPPED, View, age, col, dash, empty_state, local_time, moment,
+    ok_id_line, pager, print, print_json, print_kv, print_list, spend_cell, status_line, style,
+    usage_block, view, yes_no,
 };
 use ariadne_console::Since;
 
 use crate::commands::transcript::Filters;
-use edit::{Edits, parse_agent_slot, parse_create_agent_slot, resolve_repo, update_request};
+use edit::{Edits, parse_agent_slot, update_request};
 
 /// Columns of `task ls`. Titles and branches are the long ones: a task whose
 /// title runs to a paragraph would otherwise push the status off-screen.
@@ -91,32 +94,6 @@ const HISTORY: &[Column] = &[
     col("reason", 60).rank(0),
 ];
 
-/// What `task create --help` ends with.
-const CREATE_EXAMPLES: &str = "\
-Examples:
-  ariadne task create <goal-id> --title \"Add the rate limiter middleware\" \\
-      --agent develop:coding,testing=claude-acp:claude-sonnet-5 \\
-      --agent review=codex-acp:gpt-5.6-luna
-
-  # after another task, reasoned deeply on the develop column
-  ariadne task create <goal-id> --title \"Wire it up\" --depends-on <task-id> \\
-      --agent develop=codex-acp:gpt-5.6-sol@xhigh \\
-      --agent review=claude-acp:claude-opus-5@high
-
-  # no goal: a task of its own, in a repository, on a workflow of your choice
-  ariadne task create --title \"Fix the flaky test\" --repo ~/projects/api \\
-      --workflow default --agent develop=codex-acp:gpt-5.6-sol \\
-      --agent review=claude-acp:claude-opus-5
-
-  # no goal: on a branch other than the repository's base
-  ariadne task create --title \"Backport the fix\" --repo ~/projects/api \\
-      --base release/2.1 --agent :coding=claude-acp:claude-sonnet-5
-
-  # no goal and no workflow: one agent does it all, and on a ready host
-  ariadne task create --title \"Bump the lockfile\" --repo ~/projects/api \\
-      --agent :coding=claude-acp:claude-sonnet-5 --host build
-";
-
 /// What `task update --help` ends with.
 const UPDATE_EXAMPLES: &str = "\
 Examples:
@@ -128,53 +105,21 @@ Examples:
 
 #[derive(Subcommand)]
 pub(crate) enum TaskCommand {
-    /// Create a task, in a goal or on its own
+    /// Create a task in a repository, on a workflow
     ///
-    /// What the orchestrator does through its MCP tools, from the terminal: the
-    /// task starts out `pending` and is picked up once the tasks it depends on
-    /// have finished. A goal in planning refuses it: its tasks come from its
-    /// plan document. Prints the new task id.
+    /// Each piece of work is a task. It runs the steps of `--workflow`, or of
+    /// the default workflow of its repository, and each step that takes an
+    /// agent needs a model: `--model` gives one to each of them, and `--agent`
+    /// gives one step its own. Prints the new task id.
     ///
-    /// With no goal, the task is its own: `--repo` is required, `--workflow`
-    /// is optional, `--host` names the ready host it runs on (this machine
-    /// when left out) and `--depends-on` is refused.
-    #[command(after_help = CREATE_EXAMPLES)]
-    Create {
-        /// Goal id the task belongs to; leave it out for a task of its own
-        #[arg(requires = "title", add = clap_complete::engine::ArgValueCandidates::new(crate::complete::goal_ids))]
-        goal: Option<String>,
-        /// Short task title. Required with a goal. Otherwise, omit it to use the description.
-        #[arg(long)]
-        title: Option<String>,
-        /// Task description: the brief every column's agent works from
-        #[arg(short = 'd', long, default_value = "", hide_default_value = true)]
-        description: String,
-        /// One workflow column's staffing: the column id, then optionally
-        /// `:SKILLS` — comma-separated; empty means the column's own — then
-        /// `=MODEL`, the agent and model it runs on, required, and optionally
-        /// `@EFFORT` to say how deeply it reasons there
-        /// (`--agent review:code-review=codex-acp:gpt-5.6-luna@high`).
-        /// Repeatable, one per column of the goal's (or `--workflow`'s)
-        /// workflow. A task with no goal and no workflow takes exactly one,
-        /// with no column: `--agent =MODEL` or `--agent :SKILLS=MODEL@EFFORT`
-        #[arg(long = "agent", required = true, value_name = "[STEP][:SKILLS]=MODEL[@EFFORT]", value_parser = parse_create_agent_slot)]
-        agents: Vec<AgentAssignment>,
-        /// With no goal, the workflow the task runs; left out, it has none
-        #[arg(long)]
-        workflow: Option<String>,
-        /// Id of a task that must finish before this one starts; repeatable
-        #[arg(long = "depends-on", add = clap_complete::engine::ArgValueCandidates::new(crate::complete::task_ids))]
-        depends_on: Vec<String>,
-        /// Which repository the task works in, by id or by its registered
-        /// path. With a goal, defaults to its repository. Otherwise required
-        #[arg(long, add = clap_complete::engine::ArgValueCandidates::new(crate::complete::goal_repository))]
-        repo: Option<String>,
-        /// With no goal, the branch the task starts from and lands on,
-        /// default: the repository's base branch. A task of a goal uses the
-        /// base of its goal
-        #[arg(long, value_name = "BRANCH")]
-        base: Option<String>,
-    },
+    /// With `--parent`, the task is a subtask of that task. It needs
+    /// `--title`, and staffs the steps of the subflow. The parent gives the
+    /// repository, the workflow and the branch, so `--repo`, `--workflow` and
+    /// `--base` are refused. `--depends-on` names other subtasks of the same
+    /// parent. `--host` names the host that it runs on. Left out, the daemon
+    /// picks a free host when the subtask can start.
+    #[command(after_help = create::EXAMPLES)]
+    Create(create::CreateArgs),
     /// Edit a task that has not started, or failed
     ///
     /// Title, description, staffing and dependencies, while the task is
@@ -208,12 +153,6 @@ pub(crate) enum TaskCommand {
     },
     /// List tasks: the unfinished ones, newest first (--all includes the rest)
     Ls {
-        /// Filter by goal id
-        #[arg(long, add = clap_complete::engine::ArgValueCandidates::new(crate::complete::goal_ids))]
-        goal: Option<String>,
-        /// List only the tasks that have no goal
-        #[arg(long, conflicts_with = "goal")]
-        no_goal: bool,
         /// Filter by status; repeatable and comma-separated, and a task in
         /// any of the named statuses is listed. Names the statuses precisely,
         /// so it replaces the unfinished/finished split --all makes
@@ -226,6 +165,15 @@ pub(crate) enum TaskCommand {
         /// Narrow to tasks whose current workflow column is this one
         #[arg(long)]
         step: Option<String>,
+        /// List this task and each subtask below it
+        #[arg(long, add = clap_complete::engine::ArgValueCandidates::new(crate::complete::task_ids))]
+        tree: Option<String>,
+        /// List only the subtasks of this task
+        #[arg(long, add = clap_complete::engine::ArgValueCandidates::new(crate::complete::task_ids))]
+        parent: Option<String>,
+        /// List only the tasks that have no parent
+        #[arg(long, conflicts_with = "parent")]
+        top: bool,
         /// Redraw the table whenever a task changes, until Ctrl-C
         #[arg(long)]
         watch: bool,
@@ -256,6 +204,31 @@ pub(crate) enum TaskCommand {
         /// Task id
         #[arg(add = clap_complete::engine::ArgValueCandidates::new(crate::complete::retryable_task_ids))]
         id: String,
+    },
+    /// Approve the step that a task waits on
+    ///
+    /// The task moves to its next step, or finishes from its last one. Prints
+    /// the task id and the new step.
+    Approve {
+        /// Task id
+        #[arg(add = clap_complete::engine::ArgValueCandidates::new(crate::complete::approvable_task_ids))]
+        id: String,
+        /// What the agent of the next step reads after the report
+        #[arg(long, value_name = "TEXT")]
+        note: Option<String>,
+    },
+    /// Send back the step that a task waits on, with a note for its agent
+    ///
+    /// The task moves to the nearest step above, as a failure of the step
+    /// does. The first step runs again itself. Prints the task id and the new
+    /// step.
+    SendBack {
+        /// Task id
+        #[arg(add = clap_complete::engine::ArgValueCandidates::new(crate::complete::approvable_task_ids))]
+        id: String,
+        /// What the agent that gets the work must change
+        #[arg(long, value_name = "TEXT", value_parser = nonblank)]
+        note: String,
     },
     /// Delete a task that ended, with every session that ran it
     ///
@@ -298,7 +271,8 @@ pub(crate) enum TaskCommand {
         /// current column
         #[arg(long, conflicts_with = "step", value_parser = Spelling::<ariadne_core::Seat>::new())]
         seat: Option<ariadne_core::Seat>,
-        /// Workflow column id; with none, the task's current column
+        /// Workflow column id, or the id of a member of a parallel step; with
+        /// none, the task's current column
         #[arg(long)]
         step: Option<String>,
     },
@@ -336,83 +310,8 @@ pub(crate) async fn run(
     format: Format,
 ) -> Result<()> {
     match cmd {
-        TaskCommand::Create {
-            goal,
-            title,
-            description,
-            agents,
-            workflow,
-            depends_on,
-            repo,
-            base,
-        } => {
-            let t: TaskDto = match goal {
-                Some(goal) => {
-                    let title = title
-                        .filter(|title| !title.trim().is_empty())
-                        .ok_or_else(|| Failure::usage("a task in a goal needs --title").err())?;
-                    if workflow.is_some() {
-                        return Err(Failure::usage(
-                            "--workflow is for a task with no goal; a goal's tasks run its workflow",
-                        )
-                        .err());
-                    }
-                    if base.is_some() {
-                        return Err(Failure::usage(
-                            "--base is for a task with no goal; a task of a goal uses the base of its goal",
-                        )
-                        .err());
-                    }
-                    if agents.iter().any(|a| a.step.is_none()) {
-                        return Err(Failure::usage(
-                            "every --agent of a goal's task names its column: STEP[:SKILLS]=MODEL",
-                        )
-                        .err());
-                    }
-                    let goal = resolve::id(client, Kind::Goal, &goal).await?;
-                    let depends_on = resolve::ids(client, Kind::Task, &depends_on).await?;
-                    let repo_id = match repo {
-                        Some(spec) => Some(resolve_repo(client, &goal, &spec).await?),
-                        None => None,
-                    };
-                    client
-                        .post_json(
-                            &format!("/v1/goals/{goal}/tasks"),
-                            &CreateTaskRequest {
-                                title,
-                                description,
-                                repo_id,
-                                agents,
-                                depends_on,
-                                host: None,
-                                origin_task_id: None,
-                            },
-                        )
-                        .await?
-                }
-                None => {
-                    let body = standalone_request(
-                        title,
-                        description,
-                        agents,
-                        workflow,
-                        &depends_on,
-                        repo,
-                        host,
-                    )?;
-                    let repo_id = super::goal::resolve_repository(client, &body.repo_id).await?;
-                    client
-                        .post_json(
-                            "/v1/tasks",
-                            &CreateStandaloneTaskRequest {
-                                repo_id,
-                                base_branch: base,
-                                ..body
-                            },
-                        )
-                        .await?
-                }
-            };
+        TaskCommand::Create(args) => {
+            let t = create::create(client, args, host).await?;
             print(format, &t, || {
                 outln!(
                     "{}",
@@ -446,34 +345,34 @@ pub(crate) async fn run(
             })?;
         }
         TaskCommand::Ls {
-            goal,
-            no_goal,
             statuses,
             all,
             step,
+            tree,
+            parent,
+            top,
             watch,
         } => {
-            let scope = Scope { goal, no_goal };
+            let scope = Scope { tree, parent, top };
             ls(client, scope, statuses, all, step, watch, format).await?
         }
         TaskCommand::Inspect { id } => {
             let id = resolve::id(client, Kind::Task, &id).await?;
             let t: TaskDto = client.get_json(&task_path(&id)).await?;
-            // The goal carries the columns the task runs through, titles and
-            // all; the task alone names only the id of the one it is in.
-            let goal: Option<GoalDto> = if t.execution_context.is_none() && t.goal_id.is_some() {
-                Some(
-                    client
-                        .get_json(&format!(
-                            "/v1/goals/{}",
-                            t.goal_id.as_deref().unwrap_or_default()
-                        ))
-                        .await?,
-                )
-            } else {
-                None
+            // The parent and the subtasks are lines of the block only: the
+            // JSON is the task as the daemon gave it.
+            let (parent, subtasks) = match format {
+                Format::Table => (parent_of(client, &t).await?, subtasks_of(client, &t).await?),
+                Format::Json => (None, Vec::new()),
             };
-            print(format, &t, || print_kv(&inspect_pairs(&t, goal.as_ref())))?;
+            print(format, &t, || {
+                print_kv(&tree_pairs(
+                    inspect_pairs(&t),
+                    &t,
+                    parent.as_ref(),
+                    &subtasks,
+                ))
+            })?;
         }
         TaskCommand::History { id } => {
             let id = resolve::id(client, Kind::Task, &id).await?;
@@ -486,7 +385,17 @@ pub(crate) async fn run(
             let id = resolve::id(client, Kind::Task, &id).await?;
             let t: TaskDto = client.get_json(&task_path(&id)).await?;
             let subject = Subject::new("task", &t.title, &t.id);
-            confirm("cancel", &subject, &cancel_question(&t, &subject), yes)?;
+            // The question is the only reader of the count.
+            let open = match yes {
+                true => 0,
+                false => open_subtasks(client, &t).await?,
+            };
+            confirm(
+                "cancel",
+                &subject,
+                &cancel_question(&t, &subject, open),
+                yes,
+            )?;
             let t: TaskDto = client.post_empty(&format!("/v1/tasks/{id}/cancel")).await?;
             print_status(&t, format)?;
         }
@@ -494,6 +403,24 @@ pub(crate) async fn run(
             let id = resolve::id(client, Kind::Task, &id).await?;
             let t: TaskDto = client.post_empty(&format!("/v1/tasks/{id}/retry")).await?;
             print_status(&t, format)?;
+        }
+        TaskCommand::Approve { id, note } => {
+            let id = resolve::id(client, Kind::Task, &id).await?;
+            let body = ApproveStepRequest { note };
+            let t: TaskDto = client
+                .post_json(&format!("/v1/tasks/{id}/approve"), &body)
+                .await?;
+            print(format, &t, || outln!("{}", moved_line(&t, view())))?;
+        }
+        TaskCommand::SendBack { id, note } => {
+            let id = resolve::id(client, Kind::Task, &id).await?;
+            let t: TaskDto = client
+                .post_json(
+                    &format!("/v1/tasks/{id}/send-back"),
+                    &SendBackRequest { note },
+                )
+                .await?;
+            print(format, &t, || outln!("{}", moved_line(&t, view())))?;
         }
         TaskCommand::Rm { id, yes } => {
             let id = resolve::id(client, Kind::Task, &id).await?;
@@ -554,24 +481,11 @@ pub(crate) async fn run(
         }
         TaskCommand::Attach { id, seat, step } => {
             let id = resolve::id(client, Kind::Task, &id).await?;
-            match (step, seat) {
-                (Some(step), _) => crate::commands::attach::attach_step(client, &id, &step).await?,
-                (None, Some(seat)) => {
-                    crate::commands::attach::attach(client, &id, Some(seat)).await?
-                }
-                // Neither flag: the task's own current column says which
-                // agent's session that is — a pending task with no column
-                // yet falls through to the plain seat-based lookup, which
-                // reports the same "nothing to attach to" it always did.
-                (None, None) => {
-                    let t: TaskDto = client.get_json(&task_path(&id)).await?;
-                    match t.step {
-                        Some(step) => {
-                            crate::commands::attach::attach_step(client, &id, &step).await?
-                        }
-                        None => crate::commands::attach::attach(client, &id, None).await?,
-                    }
-                }
+            match step {
+                Some(step) => crate::commands::attach::attach_step(client, &id, &step).await?,
+                // The agent of the current step of the task, revived where it
+                // is gone: the lookup of `ariadne attach`.
+                None => crate::commands::attach::attach(client, &id, seat).await?,
             }
         }
         TaskCommand::Logs {
@@ -597,54 +511,6 @@ pub(crate) async fn run(
         }
     }
     Ok(())
-}
-
-/// The body of `POST /v1/tasks`, checked the way the daemon will, so the
-/// refusal comes before a round trip. `repo_id` still holds what was typed.
-fn standalone_request(
-    title: Option<String>,
-    description: String,
-    agents: Vec<AgentAssignment>,
-    workflow: Option<String>,
-    depends_on: &[String],
-    repo: Option<String>,
-    host: Option<&str>,
-) -> Result<CreateStandaloneTaskRequest> {
-    if !depends_on.is_empty() {
-        return Err(Failure::usage(
-            "--depends-on needs a goal: a task with no goal has no other task to wait for",
-        )
-        .err());
-    }
-    let Some(repo_id) = repo else {
-        return Err(Failure::usage("a task with no goal needs --repo")
-            .hint("ariadne repo ls lists the registered repositories")
-            .err());
-    };
-    match &workflow {
-        Some(_) if agents.iter().any(|a| a.step.is_none()) => {
-            return Err(Failure::usage(
-                "with --workflow, every --agent names its column: STEP[:SKILLS]=MODEL",
-            )
-            .err());
-        }
-        None if agents.len() != 1 || agents[0].step.is_some() => {
-            return Err(Failure::usage(
-                "with no --workflow, the task takes exactly one --agent and no column: =MODEL or :SKILLS=MODEL",
-            )
-            .err());
-        }
-        _ => {}
-    }
-    Ok(CreateStandaloneTaskRequest {
-        title,
-        description,
-        repo_id,
-        workflow,
-        agents,
-        host: host.filter(|h| *h != "local").map(str::to_owned),
-        base_branch: None,
-    })
 }
 
 /// The refusal of a move, as the daemon sent it. A `move_pending` answer
@@ -674,27 +540,49 @@ fn task_path(id: &str) -> String {
     format!("/v1/tasks/{id}")
 }
 
-/// The events that change what `task ls` shows. A goal going takes its tasks
-/// with it, which no `task_*` event says.
+/// The events that change what `task ls` shows.
 fn relevant(frame: &SseEvent) -> bool {
     matches!(
         frame.event.as_str(),
-        "task_created" | "task_updated" | "task_deleted" | "goal_deleted"
+        "task_created" | "task_updated" | "task_deleted"
     )
 }
 
-/// Which tasks `task ls` asks for by goal: one goal's, the goal-less ones, or
-/// (both unset) every task.
-struct Scope {
-    goal: Option<String>,
-    no_goal: bool,
+/// Which tasks `task ls` asks the daemon for: those of one tree, below one
+/// parent or with no parent. With nothing set, it is every task.
+pub(crate) struct Scope {
+    pub(crate) tree: Option<String>,
+    pub(crate) parent: Option<String>,
+    pub(crate) top: bool,
+}
+
+impl Scope {
+    /// The scope with each id that the caller typed as a full id on `client`.
+    async fn resolved(self, client: &Client) -> Result<Self> {
+        Ok(Self {
+            tree: match self.tree {
+                Some(tree) => Some(resolve::above(client, &tree).await?),
+                None => None,
+            },
+            parent: match self.parent {
+                Some(parent) => Some(resolve::above(client, &parent).await?),
+                None => None,
+            },
+            ..self
+        })
+    }
+
+    /// Whether the scope leaves some task out.
+    fn narrows(&self) -> bool {
+        self.tree.is_some() || self.parent.is_some() || self.top
+    }
 }
 
 /// `task ls [--watch]`: the table, and with `--watch` the table again every
 /// time a task moves.
 async fn ls(
     client: &Client,
-    Scope { goal, no_goal }: Scope,
+    scope: Scope,
     statuses: Vec<TaskStatus>,
     all: bool,
     step: Option<String>,
@@ -702,114 +590,65 @@ async fn ls(
     format: Format,
 ) -> Result<()> {
     // Resolved once rather than per redraw: what the caller typed names the
-    // same goal every time round, and a watch is not a new question.
+    // same task every time round, and a watch is not a new question.
+    let scope = scope.resolved(client).await?;
     if !watch {
-        return list(client, goal, no_goal, &statuses, all, step.as_deref())
+        return listing(client, &scope, &statuses, all, step.as_deref())
             .await?
             .print(format);
     }
-    let goal = match goal {
-        Some(goal) => Some(resolve_task_goal(client, &goal).await?),
-        None => None,
-    };
-    // The stream takes the same goal filter the list does, so a watch on one
-    // goal is not woken by every other goal in the system.
+    // The stream takes the tree of the list, so a watch on one is not woken
+    // by every other task in the system. The subtasks of a parent are in its
+    // tree.
     let path = query_path(
         "/v1/events/stream",
         &EventStreamQuery {
-            goal: goal.clone(),
             task: None,
+            tree: scope.tree.clone().or_else(|| scope.parent.clone()),
             source: None,
             ..Default::default()
         },
     )?;
     follow::watch(client, &path, relevant, async || {
-        render(
-            client,
-            goal.clone(),
-            no_goal,
-            &statuses,
-            all,
-            step.as_deref(),
-            format,
-        )
-        .await
+        listing(client, &scope, &statuses, all, step.as_deref())
+            .await?
+            .print(format)
     })
     .await
 }
 
-/// `task ls`, as one host answers it: the goal the caller typed, resolved on
-/// that host, and the list under it.
+/// `task ls`, as one host answers it: the ids the caller typed, resolved on
+/// that host, and the list under them.
 pub(crate) async fn list(
     client: &Client,
-    goal: Option<String>,
-    no_goal: bool,
+    scope: Scope,
     statuses: &[TaskStatus],
     all: bool,
     step: Option<&str>,
 ) -> Result<Listing> {
-    let goal = match goal {
-        Some(goal) => Some(resolve_task_goal(client, &goal).await?),
-        None => None,
-    };
-    listing(client, goal, no_goal, statuses, all, step).await
-}
-
-/// Resolve a source goal saved on a worker when that worker has no goal row.
-async fn resolve_task_goal(client: &Client, typed: &str) -> Result<String> {
-    match resolve::id(client, Kind::Goal, typed).await {
-        Ok(id) => Ok(id),
-        Err(error) if crate::error::exit(&error) == crate::error::Exit::NotFound => {
-            let tasks: Vec<TaskRowDto> = client.all_tasks(&TaskListQuery::default()).await?;
-            let mut goals = std::collections::BTreeMap::new();
-            for task in tasks {
-                if let Some(context) = task.execution_context
-                    && let Some(source) = context.source_goal
-                {
-                    goals.insert(source.goal_id, source.title);
-                }
-            }
-            let rows = goals.into_iter().map(|(id, title)| resolve::row(id, title));
-            Ok(resolve::among(Kind::Goal, rows).pick(typed)?.id.clone())
-        }
-        Err(error) => Err(error),
-    }
-}
-
-/// The table as it stands, read afresh.
-async fn render(
-    client: &Client,
-    goal: Option<String>,
-    no_goal: bool,
-    statuses: &[TaskStatus],
-    all: bool,
-    step: Option<&str>,
-    format: Format,
-) -> Result<()> {
-    listing(client, goal, no_goal, statuses, all, step)
-        .await?
-        .print(format)
+    let scope = scope.resolved(client).await?;
+    listing(client, &scope, statuses, all, step).await
 }
 
 /// The list as it stands. `--step` narrows client-side: the daemon's own
-/// filter is the goal and the one status `one_of` can ask for, the same split
-/// every other listing follows.
+/// filter is the scope and the one status `one_of` can ask for, the same
+/// split every other listing follows.
 async fn listing(
     client: &Client,
-    goal: Option<String>,
-    no_goal: bool,
+    scope: &Scope,
     statuses: &[TaskStatus],
     all: bool,
     step: Option<&str>,
 ) -> Result<Listing> {
-    let filtered = goal.is_some() || no_goal || !statuses.is_empty() || step.is_some();
+    let filtered = scope.narrows() || !statuses.is_empty() || step.is_some();
     // `GET /v1/tasks` takes one status, so one is asked for and the rest is
     // narrowed on the answer — with the live/finished split.
     let status = one_of(statuses);
     let tasks: Vec<TaskRowDto> = client
         .all_tasks(&TaskListQuery {
-            no_goal,
-            goal,
+            top: scope.top,
+            parent: scope.parent.clone(),
+            tree: scope.tree.clone(),
             status,
             ..TaskListQuery::default()
         })
@@ -819,16 +658,18 @@ async fn listing(
     // `HOST` appears only when a task of the list runs somewhere other than
     // the daemon that answered, or has no host yet.
     let hosts = tasks.iter().any(|t| t.host != LOCAL_HOST || t.host_pending);
-    let rows = tasks
-        .iter()
-        .map(|t| {
-            let mut row = ls_row(t, now);
+    // The table has each subtask below its parent. The JSON keeps the order
+    // of the list, so each row names its place there.
+    let (places, rows) = tree_rows(&tasks, now)
+        .into_iter()
+        .map(|(at, mut row)| {
+            let t = &tasks[at];
             if hosts {
                 row.insert(2, host_cell(&t.host, t.host_pending, t.host_unreachable));
             }
-            row
+            (at, row)
         })
-        .collect();
+        .unzip();
     // A row of the daemon leaves out the usual host. A script reads it here.
     let payload = tasks
         .iter()
@@ -839,7 +680,7 @@ async fn listing(
             Ok(task)
         })
         .collect::<Result<Vec<_>>>()?;
-    Listing::new(
+    Ok(Listing::new(
         &payload,
         if hosts { LS_HOST } else { LS },
         rows,
@@ -847,10 +688,46 @@ async fn listing(
         // would send the reader looking for tasks that are right there.
         match (filtered, all) {
             (true, _) => empty_state("No tasks match that filter.", Some("ariadne task ls")),
-            (false, true) => empty_state("No tasks yet.", Some("ariadne goal create --help")),
+            (false, true) => empty_state("No tasks yet.", Some("ariadne task create --help")),
             (false, false) => empty_state("No tasks are under way.", Some("ariadne task ls --all")),
         },
-    )
+    )?
+    .placed(places))
+}
+
+/// The rows of `task ls` in the order of the table, each with its place in
+/// `tasks`. A subtask is directly below its parent, and its title is indented
+/// by two spaces for each level. A subtask whose parent is not in `tasks`
+/// stands at its own place, with no indent.
+fn tree_rows(
+    tasks: &[TaskRowDto],
+    now: chrono::DateTime<chrono::Utc>,
+) -> Vec<(usize, Vec<String>)> {
+    let places: HashMap<&str, usize> = tasks
+        .iter()
+        .enumerate()
+        .map(|(at, t)| (t.id.as_str(), at))
+        .collect();
+    // The subtasks of each task of the list, and the tasks with no parent
+    // there, each in the order of the list.
+    let mut below = vec![Vec::new(); tasks.len()];
+    let mut top = Vec::new();
+    for (at, t) in tasks.iter().enumerate() {
+        match t.parent_id.as_deref().and_then(|id| places.get(id)) {
+            Some(parent) => below[*parent].push(at),
+            None => top.push(at),
+        }
+    }
+    // Each task to print, with its level: the last one is the next row.
+    let mut open: Vec<(usize, usize)> = top.into_iter().rev().map(|at| (at, 0)).collect();
+    let mut rows = Vec::with_capacity(tasks.len());
+    while let Some((at, level)) = open.pop() {
+        let mut row = ls_row(&tasks[at], now);
+        row[1].insert_str(0, &"  ".repeat(level));
+        rows.push((at, row));
+        open.extend(below[at].iter().rev().map(|child| (*child, level + 1)));
+    }
+    rows
 }
 
 /// The host of a task in `task ls`. A host that cannot be reached is marked,
@@ -866,13 +743,47 @@ fn host_cell(host: &str, pending: bool, unreachable: bool) -> String {
     }
 }
 
+/// The status of a task as a list says it: what the task waits for, where it
+/// waits on its step for the user or for its subtasks.
+fn status_cell(status: TaskStatus, wait: Option<TaskWait>) -> &'static str {
+    match wait {
+        Some(TaskWait::Approval) => style::NEEDS_APPROVAL,
+        Some(TaskWait::Subtasks) => style::WAITS_FOR_SUBTASKS,
+        None => status.as_str(),
+    }
+}
+
+/// The subtasks of the step that the task is on, as the daemon counted them.
+/// None where the step has no subtask.
+fn current_subtasks<'a>(
+    step: Option<&str>,
+    subtasks: &'a [SubtaskCountDto],
+) -> Option<&'a SubtaskCountDto> {
+    subtasks
+        .iter()
+        .find(|count| Some(count.step.as_str()) == step && count.all > 0)
+}
+
+/// The step of a task in `task ls`. A task with subtasks on that step adds
+/// how many of them ended, and how many failed: `plan 1/3 · 1 failed`.
+fn step_cell(step: Option<&str>, subtasks: &[SubtaskCountDto]) -> String {
+    let Some(count) = current_subtasks(step, subtasks) else {
+        return dash(step);
+    };
+    let failed = match count.failed {
+        0 => String::new(),
+        failed => format!(" · {failed} failed"),
+    };
+    format!("{} {}/{}{failed}", dash(step), count.done, count.all)
+}
+
 /// One row of `task ls`, in [`LS`]'s order.
 fn ls_row(t: &TaskRowDto, now: chrono::DateTime<chrono::Utc>) -> Vec<String> {
     vec![
         t.id.clone(),
         t.title.clone(),
-        t.status.as_str().into(),
-        dash(t.step.as_deref()),
+        status_cell(t.status, t.wait).into(),
+        step_cell(t.step.as_deref(), &t.subtasks),
         age(&t.created_at, now),
         yes_no(t.stalled, "-"),
         yes_no(t.pr_url.is_some(), "-"),
@@ -899,10 +810,9 @@ fn history_row(t: &TaskTransitionDto) -> Vec<String> {
 /// Which of the tasks the daemon answered with `task ls` shows: the ones
 /// still going, newest first, with everything behind --all.
 ///
-/// The same default as `session ls` and `goal ls`. A goal that has run its
-/// course is thirty finished tasks and the two that matter, and the two are
-/// what a list is read for; `--status finished` is how one asks for the
-/// thirty. A named --status takes over, since it has already said which tasks
+/// The same default as `session ls`. Work that has run its course is thirty
+/// finished tasks and the two that matter, and the two are what a list is read
+/// for; `--status finished` is how one asks for the thirty. A named --status takes over, since it has already said which tasks
 /// are wanted.
 fn visible(
     tasks: Vec<TaskRowDto>,
@@ -928,22 +838,17 @@ fn visible(
 /// pulled out of the `Inspect` arm so the block's own content is testable
 /// without a daemon behind it.
 ///
-/// A task names its goal's workflow, its current column, and the agent of
-/// every column in column order; the goal is what carries the columns, since
-/// a task pending its first column has no `step` of its own yet.
-fn inspect_pairs(t: &TaskDto, g: Option<&GoalDto>) -> Vec<(&'static str, Kv)> {
+/// A task names its workflow, its current column, and the agent of every
+/// column in column order. A task on a worker keeps the workflow that its
+/// source sent.
+fn inspect_pairs(t: &TaskDto) -> Vec<(&'static str, Kv)> {
     let own_workflow = t.workflow.clone().unwrap_or_default();
     let (workflow, steps) = match &t.execution_context {
         Some(context) => (&context.workflow.name, &context.workflow.steps),
-        None => match g {
-            Some(goal) => (&goal.workflow, &goal.steps),
-            // A goal-less task keeps its own workflow and columns.
-            None => (&own_workflow, &t.steps),
-        },
+        None => (&own_workflow, &t.steps),
     };
     let mut pairs = vec![
         ("id", Kv::id(t.id.clone())),
-        ("goal", Kv::id(t.goal_id.clone().unwrap_or_default())),
         ("title", Kv::title(t.title.clone())),
         ("status", Kv::status(t.status.as_str())),
         ("workflow", workflow.clone().into()),
@@ -957,6 +862,7 @@ fn inspect_pairs(t: &TaskDto, g: Option<&GoalDto>) -> Vec<(&'static str, Kv)> {
             }),
         ),
         ("branch", t.branch.clone().into()),
+        ("landing", t.landing.as_str().into()),
         ("worktree", dash(t.worktree_path.as_deref()).into()),
         ("tokens", usage_lines(t).into()),
         ("stalled", yes_no(t.stalled, "no").into()),
@@ -965,11 +871,16 @@ fn inspect_pairs(t: &TaskDto, g: Option<&GoalDto>) -> Vec<(&'static str, Kv)> {
         // the agent that gave it up said about it.
         ("reason", dash(t.reason.as_deref()).into()),
         // The forge's own link, where the rest of a published task's story
-        // is; only a `pr` column that opened one reports it.
+        // is; only a landing step that opened one reports it.
         ("pull request", dash(t.pr_url.as_deref()).into()),
         ("created", Kv::meta(moment(&t.created_at))),
         ("description", format!("\n---\n{}", t.description).into()),
     ];
+    if let Some(url) = &t.issue_url
+        && let Some(at) = pairs.iter().position(|(key, _)| *key == "title")
+    {
+        pairs.insert(at + 1, ("issue", url.clone().into()));
+    }
     // The request of a review or babysit task has its own base, and a daemon
     // of an older release sends none.
     if t.operation.is_none()
@@ -978,9 +889,21 @@ fn inspect_pairs(t: &TaskDto, g: Option<&GoalDto>) -> Vec<(&'static str, Kv)> {
     {
         pairs.insert(at + 1, ("base", t.base_branch.clone().into()));
     }
+    if let Some(wait) = t.wait
+        && let Some(at) = pairs.iter().position(|(key, _)| *key == "step")
+    {
+        pairs.insert(at + 1, ("waits for", waits_for(t, wait).into()));
+        // The report of the agent is then the `reason` of the task.
+        if wait == TaskWait::Approval
+            && let Some(reason) = pairs.iter_mut().find(|(key, _)| *key == "reason")
+        {
+            reason.0 = "report";
+        }
+    }
     if t.host != LOCAL_HOST || t.host_pending {
+        let at = pairs.iter().position(|(key, _)| *key == "status");
         pairs.insert(
-            3,
+            at.expect("the block has a status"),
             (
                 "host",
                 host_cell(&t.host, t.host_pending, t.host_unreachable).into(),
@@ -990,31 +913,158 @@ fn inspect_pairs(t: &TaskDto, g: Option<&GoalDto>) -> Vec<(&'static str, Kv)> {
     pairs
 }
 
+/// What a task waits for on its step. A wait for subtasks adds how many of
+/// them ended: `subtasks (1/2)`.
+fn waits_for(t: &TaskDto, wait: TaskWait) -> String {
+    match (wait, current_subtasks(t.step.as_deref(), &t.subtasks)) {
+        (TaskWait::Subtasks, Some(count)) => {
+            format!("{} ({}/{})", wait.as_str(), count.done, count.all)
+        }
+        _ => wait.as_str().into(),
+    }
+}
+
+/// `pairs` with the tree of the task: the id and the title of its parent,
+/// and one line for each subtask with its id, title, status and step.
+fn tree_pairs(
+    mut pairs: Vec<(&'static str, Kv)>,
+    t: &TaskDto,
+    parent: Option<&TaskDto>,
+    subtasks: &[TaskRowDto],
+) -> Vec<(&'static str, Kv)> {
+    if !subtasks.is_empty()
+        && let Some(at) = pairs.iter().position(|(key, _)| *key == "depends on")
+    {
+        let lines = subtasks
+            .iter()
+            .map(|s| {
+                format!(
+                    "{} · {} · {} · {}",
+                    s.id,
+                    s.title,
+                    s.status.as_str(),
+                    dash(s.step.as_deref())
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(INDENT);
+        pairs.insert(at + 1, ("subtasks", lines.into()));
+    }
+    if let Some(id) = &t.parent_id
+        && let Some(at) = pairs.iter().position(|(key, _)| *key == "id")
+    {
+        // A worker can hold a subtask whose parent is on the source.
+        let line = match parent {
+            Some(parent) => format!("{id} · {}", parent.title),
+            None => id.clone(),
+        };
+        pairs.insert(at + 1, ("parent", line.into()));
+    }
+    pairs
+}
+
+/// The parent of a subtask, read for its title. None for a task with no
+/// parent, and for a parent that this daemon does not hold.
+async fn parent_of(client: &Client, t: &TaskDto) -> Result<Option<TaskDto>> {
+    let Some(id) = &t.parent_id else {
+        return Ok(None);
+    };
+    match client.get_json(&task_path(id)).await {
+        Ok(parent) => Ok(Some(parent)),
+        Err(error) => {
+            let error = anyhow::Error::from(error);
+            match crate::error::exit(&error) == crate::error::Exit::NotFound {
+                true => Ok(None),
+                false => Err(error),
+            }
+        }
+    }
+}
+
+/// The subtasks of a task, oldest first. The counts of the task say whether
+/// it has one, so a task with none costs no request.
+async fn subtasks_of(client: &Client, t: &TaskDto) -> Result<Vec<TaskRowDto>> {
+    if t.subtasks.iter().all(|count| count.all == 0) {
+        return Ok(Vec::new());
+    }
+    Ok(client
+        .all_tasks(&TaskListQuery {
+            parent: Some(t.id.clone()),
+            ..TaskListQuery::default()
+        })
+        .await?)
+}
+
+/// How many subtasks below a task, at each depth, have not ended. A cancel
+/// of the task cancels each of them.
+async fn open_subtasks(client: &Client, t: &TaskDto) -> Result<usize> {
+    if t.subtasks.iter().all(|count| count.all == 0) {
+        return Ok(0);
+    }
+    let tree: Vec<TaskRowDto> = client
+        .all_tasks(&TaskListQuery {
+            tree: Some(t.id.clone()),
+            ..TaskListQuery::default()
+        })
+        .await?;
+    Ok(tree
+        .iter()
+        .filter(|s| s.id != t.id && !s.status.is_terminal())
+        .count())
+}
+
 /// One line per column of the task's workflow, in column order: the column,
-/// the skills its agent carries, the pin it runs on, and its session — a
-/// column nobody has staffed yet reads as unstaffed rather than vanishing
-/// from the block, since it is what a retry is refused for.
+/// the skills its agent carries, the pin it runs on, its session, the ranks
+/// of its band and its gates. A column nobody has staffed yet reads as
+/// unstaffed rather than vanishing from the block, since it is what a retry
+/// is refused for. A parallel step has a line for each member below its own,
+/// with the state of the member while the task is on the step.
 fn step_lines(t: &TaskDto, steps: &[WorkflowStepDto]) -> String {
     if steps.is_empty() {
         return "-".to_string();
     }
-    steps
+    let staffed = |column: &str| match t.agents.iter().find(|a| a.step == column) {
+        Some(a) => format!(
+            "{} · {}",
+            agent_pin_label(&a.skills, &a.model, a.effort.as_deref()),
+            dash(a.session_id.as_deref())
+        ),
+        None => "unstaffed".to_string(),
+    };
+    let band = |ranks: &[ModelRank]| {
+        (!ranks.is_empty()).then(|| format!("ranks {}", super::ranks_label(ranks)))
+    };
+    let line = |parts: Vec<Option<String>>| parts.into_iter().flatten().collect::<Vec<_>>();
+    let mut lines = Vec::new();
+    for s in steps {
+        let title = match &s.subflow {
+            Some(subflow) => format!("{} ({})", s.title, super::workflow::columns_label(subflow)),
+            None => s.title.clone(),
+        };
+        let gates: Vec<&str> = s.gates.iter().map(|gate| gate.as_str()).collect();
+        lines.push(line(vec![
+            Some(title),
+            s.members
+                .is_none()
+                .then(|| staffed(super::attach::session_owner(steps, &s.id))),
+            band(&s.ranks),
+            (!gates.is_empty()).then(|| format!("gates {}", gates.join(", "))),
+        ]));
+        for member in s.members.iter().flatten() {
+            let state = (t.step.as_deref() == Some(s.id.as_str()))
+                .then(|| t.members.iter().find(|m| m.id == member.id))
+                .flatten();
+            lines.push(line(vec![
+                Some(format!("  {}", member.title)),
+                state.map(|m| m.status.as_str().to_string()),
+                Some(staffed(&member.id)),
+                band(&member.ranks),
+            ]));
+        }
+    }
+    lines
         .iter()
-        .map(|s| {
-            match t
-                .agents
-                .iter()
-                .find(|a| a.step == crate::commands::attach::session_owner(steps, &s.id))
-            {
-                Some(a) => format!(
-                    "{} · {} · {}",
-                    s.title,
-                    agent_pin_label(&a.skills, &a.model, a.effort.as_deref()),
-                    dash(a.session_id.as_deref())
-                ),
-                None => format!("{} · unstaffed", s.title),
-            }
-        })
+        .map(|parts| parts.join(" · "))
         .collect::<Vec<_>>()
         .join(INDENT)
 }
@@ -1045,7 +1095,13 @@ fn usage_lines(t: &TaskDto) -> String {
             .filter(|u| !t.agents.iter().any(|a| a.id == u.agent_id))
             .map(|u| (u.agent_id.clone(), u.usage)),
     );
-    usage_block(&t.usage.total, &agents, INDENT)
+    let mut block = usage_block(&t.usage.total, &agents, INDENT);
+    // The lines above are the task alone. This one adds each subtask below it.
+    if t.subtasks.iter().any(|count| count.all > 0) {
+        block.push_str(INDENT);
+        block.push_str(&format!("with subtasks  {}", spend_cell(&t.tree_usage)));
+    }
+    block
 }
 
 /// What one staffed agent spent on the task, if the daemon reported it at
@@ -1060,9 +1116,15 @@ fn spent_by(t: &TaskDto, agent_id: &str) -> Option<TokenUsageDto> {
 
 /// What `task cancel` asks before the work is thrown away: cancelling is
 /// irreversible and the id alone does not say which work that is, so the
-/// question names the task and where it got to.
-fn cancel_question(t: &TaskDto, subject: &Subject) -> String {
-    format!("Cancel {} task {}?", t.status.as_str(), subject.named())
+/// question names the task and where it got to. `open` is the number of
+/// subtasks below it that have not ended: the cancel takes them too.
+fn cancel_question(t: &TaskDto, subject: &Subject, open: usize) -> String {
+    let task = format!("Cancel {} task {}", t.status.as_str(), subject.named());
+    match open {
+        0 => format!("{task}?"),
+        1 => format!("{task} and its 1 subtask that has not ended?"),
+        open => format!("{task} and its {open} subtasks that have not ended?"),
+    }
 }
 
 /// What a mutation prints: the task it produced, or where it got to.
@@ -1075,14 +1137,34 @@ fn print_status(t: &TaskDto, format: Format) -> Result<()> {
     })
 }
 
+/// Where an answer of the user took a task: its new step, or the status that
+/// it ended with.
+fn moved_line(t: &TaskDto, view: &View) -> String {
+    let to = match &t.step {
+        Some(step) => format!("on {step}"),
+        None => t.status.as_str().to_string(),
+    };
+    status_line(view.color, view.quiet, "task", &t.id, &to)
+}
+
+/// A note with something in it: a blank one is a usage error.
+fn nonblank(note: &str) -> Result<String, String> {
+    match note.trim().is_empty() {
+        true => Err("the note is blank".into()),
+        false => Ok(note.to_string()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     use ariadne_api::tasks::{AgentUsageDto, TaskAgentDto, TaskUsageDto};
 
+    use ariadne_core::Landing;
+
     use crate::commands::fixtures;
-    use crate::output::{View, kv_block, render_table, style};
+    use crate::output::{kv_block, render_table};
 
     /// Three hours after every fixture was created, so an `AGE` cell is a
     /// figure a test can name.
@@ -1098,7 +1180,7 @@ mod tests {
         TaskDto {
             title: "Add the frobnicator".into(),
             branch: "add-the-frobnicator-01task".into(),
-            ..fixtures::task("01TASK", "01GOAL")
+            ..fixtures::task("01TASK")
         }
     }
 
@@ -1131,9 +1213,104 @@ mod tests {
         }
     }
 
+    /// A create from an issue takes its title, its body, its repository and
+    /// its URL, and a flag wins over the issue.
+    #[tokio::test]
+    async fn a_create_from_an_issue_sends_its_title() {
+        use axum::{Json, Router, routing::get, routing::post};
+        use std::sync::{Arc, Mutex};
+
+        let url = "https://github.com/acme/widgets/issues/12";
+        let sent: Arc<Mutex<Vec<serde_json::Value>>> = Arc::default();
+        let saved = sent.clone();
+        let widgets = json!({"id": "repo-1", "path": "/work/widgets", "base_branch": "main",
+            "default_workflow": "solo", "permission_mode": "auto",
+            "forge": {"kind": "github", "host": "github.com", "owner": "acme",
+                      "name": "widgets", "remote": "origin", "enabled": true,
+                      "login": "octocat", "webhook_enabled": true,
+                      "poll_interval_minutes": null,
+                      "webhook": {"state": "polling", "url": null, "error": null,
+                                  "last_delivery_at": null, "fetch_error": null,
+                                  "rights_refused": false}},
+            "created_at": "x", "updated_at": "x"});
+        let issue = json!({"number": 12, "title": "Fix widget", "body": "The widget fails.",
+            "url": url, "labels": [], "assignees": [], "updated_at": "x"});
+        let solo = json!([{"name": "solo", "description": null, "builtin": false, "steps": [],
+            "document": "name: solo\nsteps:\n  - id: build\n    title: Build\n",
+            "invalid": null, "created_at": "x", "updated_at": "x"}]);
+        let app = Router::new()
+            .route(
+                "/v1/repositories",
+                get(async move || Json(json!([widgets]))),
+            )
+            .route(
+                "/v1/repositories/repo-1/issues/12",
+                get(async move || Json(issue)),
+            )
+            .route("/v1/workflows", get(async move || Json(solo)))
+            .route(
+                "/v1/tasks",
+                post(async move |Json(body): Json<serde_json::Value>| {
+                    saved.lock().unwrap().push(body);
+                    Json(dto())
+                }),
+            );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let client = Client::tcp(format!("http://{}", listener.local_addr().unwrap()));
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let args = |title: Option<&str>, description: Option<&str>| create::CreateArgs {
+            title: title.map(Into::into),
+            description: description.map(Into::into),
+            from_issue: Some(url.into()),
+            agents: Vec::new(),
+            model: Some("stub:test-model".into()),
+            effort: None,
+            workflow: None,
+            depends_on: Vec::new(),
+            repo: None,
+            base: Some("feature/search".into()),
+            parent: None,
+            parent_step: None,
+        };
+        for args in [args(None, None), args(Some("Mine"), Some("My words."))] {
+            run(&client, TaskCommand::Create(args), None, Format::Json)
+                .await
+                .unwrap();
+        }
+        server.abort();
+        let sent = sent.lock().unwrap();
+        for (body, title, description) in [
+            (&sent[0], "Fix widget", "The widget fails."),
+            (&sent[1], "Mine", "My words."),
+        ] {
+            assert_eq!(body["title"], title);
+            assert_eq!(body["description"], description);
+            assert_eq!(body["issue_url"], url);
+            assert_eq!(body["repo_id"], "repo-1");
+            assert_eq!(body["base_branch"], "feature/search");
+            assert_eq!(body["agents"][0]["step"], "build");
+        }
+    }
+
+    #[test]
+    fn inspect_prints_the_issue_of_a_task() {
+        let t = TaskDto {
+            issue_url: Some("https://github.com/acme/widgets/issues/12".into()),
+            host: "build".into(),
+            ..dto()
+        };
+        let keys: Vec<String> = inspect_lines(&t).into_iter().map(|(key, _)| key).collect();
+        assert_eq!(keys[1..5], ["title", "issue", "host", "status"]);
+        assert!(inspect_lines(&t).contains(&(
+            "issue".into(),
+            "https://github.com/acme/widgets/issues/12".into()
+        )));
+        assert!(!inspect_lines(&dto()).iter().any(|(key, _)| key == "issue"));
+    }
+
     /// The keys and values of `task inspect`, as printed.
     fn inspect_lines(t: &TaskDto) -> Vec<(String, String)> {
-        kv_block(&inspect_pairs(t, None), &View::default())
+        kv_block(&inspect_pairs(t), &View::default())
             .lines()
             .filter_map(|line| line.split_once(' '))
             .map(|(key, value)| (key.to_string(), value.trim().to_string()))
@@ -1180,8 +1357,7 @@ mod tests {
             description: String::new(),
             skills: vec![skill.into()],
             ranks: Vec::new(),
-            session: None,
-            gate: None,
+            ..WorkflowStepDto::default()
         }
     }
 
@@ -1280,8 +1456,16 @@ mod tests {
         };
         let subject = Subject::new("task", &t.title, &t.id);
         assert_eq!(
-            cancel_question(&t, &subject),
+            cancel_question(&t, &subject, 0),
             "Cancel in_progress task \"Add the frobnicator\" (…2qdn2p1x)?"
+        );
+        assert_eq!(
+            cancel_question(&t, &subject, 2),
+            "Cancel in_progress task \"Add the frobnicator\" (…2qdn2p1x) and its 2 subtasks that have not ended?"
+        );
+        assert_eq!(
+            cancel_question(&t, &subject, 1),
+            "Cancel in_progress task \"Add the frobnicator\" (…2qdn2p1x) and its 1 subtask that has not ended?"
         );
     }
 
@@ -1295,24 +1479,23 @@ mod tests {
             host_cell(&t.host, t.host_pending, t.host_unreachable),
             "not chosen"
         );
-        let block = kv_block(&inspect_pairs(&t, None), &View::plain());
+        let block = kv_block(&inspect_pairs(&t), &View::plain());
         assert!(block.contains("not chosen"), "{block}");
     }
 
-    /// `task inspect` types its id, its goal, its title and its status the
-    /// way a row of `task ls` would: the id and the goal dimmed, the title
+    /// `task inspect` types its id, its title and its status the way a row of
+    /// `task ls` would: the id dimmed, the title
     /// bold, the status carrying its glyph inside its colour. Colour is
     /// escapes and nothing else — strip them and the block reads exactly as
     /// it does with `--color never`, and everything this task leaves plain
     /// (branch, tokens, …) is untouched either way.
     #[test]
-    fn a_goal_less_task_inspects_its_own_workflow_and_columns() {
+    fn a_task_inspects_its_own_workflow() {
         let t = TaskDto {
-            goal_id: None,
             workflow: Some("solo".into()),
             ..dto()
         };
-        let block = kv_block(&inspect_pairs(&t, None), &View::plain());
+        let block = kv_block(&inspect_pairs(&t), &View::plain());
         assert!(block.contains("solo"), "{block}");
     }
 
@@ -1322,7 +1505,7 @@ mod tests {
             depends_on: vec!["01DEP".into()],
             ..dto()
         };
-        let pairs = inspect_pairs(&t, Some(&fixtures::goal("01GOAL", "Ship the board")));
+        let pairs = inspect_pairs(&t);
         let keys: Vec<_> = pairs.iter().map(|(key, _)| *key).collect();
         assert!(keys.contains(&"depends on"), "{keys:?}");
         assert!(keys.contains(&"pull request"), "{keys:?}");
@@ -1445,27 +1628,23 @@ mod tests {
                 session_id: Some("01SESSION".into()),
                 ..fixtures::agent("01REV", "review", &["code-review"])
             }],
-            ..dto()
-        };
-        let g = GoalDto {
+            workflow: Some("develop-review-land".into()),
             steps: vec![
                 column("develop", "Develop", "coding"),
                 column("review", "Review", "code-review"),
             ],
-            ..fixtures::goal("01GOAL", "Ship the board")
+            ..dto()
         };
-        let pairs = inspect_pairs(&t, Some(&g));
+        let pairs = inspect_pairs(&t);
         let keys: Vec<_> = pairs.iter().map(|(key, _)| *key).collect();
         assert_eq!(
-            &keys[..7],
-            [
-                "id", "goal", "title", "status", "workflow", "step", "agents"
-            ]
+            &keys[..6],
+            ["id", "title", "status", "workflow", "step", "agents"]
         );
 
         let block = kv_block(&pairs, &View::plain());
         assert!(
-            block.contains("workflow      develop-review-merge"),
+            block.contains("workflow      develop-review-land"),
             "{block}"
         );
         assert!(block.contains("step          review"), "{block}");
@@ -1479,19 +1658,330 @@ mod tests {
         );
     }
 
+    /// A parallel step has one line for each member with its state, a fan-out
+    /// step names the steps of its subflow, and a step says its band and its
+    /// gates.
+    #[test]
+    fn inspect_prints_each_member() {
+        use ariadne_api::tasks::TaskMemberDto;
+        use ariadne_api::workflows::{StepForm, WorkflowEntryDto, WorkflowMemberDto};
+        use ariadne_core::MemberStatus;
+        use ariadne_core::workflow::StepGate;
+
+        let member = |id: &str, title: &str| WorkflowMemberDto {
+            id: id.into(),
+            title: title.into(),
+            description: String::new(),
+            skills: vec!["code-review".into()],
+            ranks: vec![ModelRank::Flagship],
+        };
+        let state = |id: &str, status: MemberStatus| TaskMemberDto {
+            id: id.into(),
+            title: id.into(),
+            status,
+            report: None,
+        };
+        let t = TaskDto {
+            workflow: Some("checked".into()),
+            step: Some("checks".into()),
+            steps: vec![
+                WorkflowStepDto {
+                    ranks: vec![ModelRank::Balanced, ModelRank::Flagship],
+                    gates: vec![StepGate::Approved],
+                    ..column("develop", "Develop", "coding")
+                },
+                WorkflowStepDto {
+                    form: StepForm::Parallel,
+                    skills: Vec::new(),
+                    members: Some(vec![member("code", "Code"), member("security", "Security")]),
+                    ..column("checks", "Checks", "")
+                },
+                WorkflowStepDto {
+                    subflow: Some(vec![
+                        WorkflowEntryDto::Step(Box::new(column("build", "Build", "coding"))),
+                        WorkflowEntryDto::Step(Box::new(column("land", "Land", "merge"))),
+                    ]),
+                    ..column("plan", "Plan", "orchestration")
+                },
+            ],
+            members: vec![
+                state("code", MemberStatus::Completed),
+                state("security", MemberStatus::Running),
+            ],
+            agents: vec![TaskAgentDto {
+                session_id: Some("01SESSION".into()),
+                ..fixtures::agent("01CODE", "code", &["code-review"])
+            }],
+            ..dto()
+        };
+        let block = kv_block(&inspect_pairs(&t), &View::plain());
+        for line in [
+            "Develop · unstaffed · ranks balanced, flagship · gates approved",
+            "  Code · completed · code-review · stub:test-model · 01SESSION · ranks flagship",
+            "  Security · running · unstaffed · ranks flagship",
+            "Plan (Build → Land) · unstaffed",
+        ] {
+            assert!(block.contains(line), "no {line:?} in {block}");
+        }
+        assert!(
+            block.lines().any(|line| line.trim() == "Checks"),
+            "the step has a line with no agent of its own: {block}"
+        );
+
+        // The states belong to the step that the task is on.
+        let left = TaskDto {
+            step: Some("plan".into()),
+            members: Vec::new(),
+            ..t
+        };
+        let block = kv_block(&inspect_pairs(&left), &View::plain());
+        assert!(block.contains("  Security · unstaffed"), "{block}");
+    }
+
+    /// Each answer of the user prints the id and where the task went.
+    #[test]
+    fn approve_and_send_back_print_the_new_step() {
+        let on = |step: &str| TaskDto {
+            step: Some(step.into()),
+            ..dto()
+        };
+        assert_eq!(
+            moved_line(&on("plan"), &View::plain()),
+            "task 01TASK is now on plan"
+        );
+        assert_eq!(
+            moved_line(&on("specify"), &View::plain()),
+            "task 01TASK is now on specify"
+        );
+        let done = TaskDto {
+            status: TaskStatus::Finished,
+            step: None,
+            ..dto()
+        };
+        assert_eq!(
+            moved_line(&done, &View::plain()),
+            "task 01TASK is now finished"
+        );
+        assert!(nonblank(" \n").is_err());
+    }
+
+    /// A wait for the user is in the status cell, and the block says what the
+    /// task waits for and what its agent reported.
+    #[test]
+    fn a_task_that_waits_for_its_approval_says_so() {
+        let t = TaskDto {
+            status: TaskStatus::InProgress,
+            step: Some("review-spec".into()),
+            wait: Some(TaskWait::Approval),
+            reason: Some("The specification holds.".into()),
+            ..dto()
+        };
+        assert_eq!(
+            ls_row(&listed(&t), now())[2],
+            "in progress · needs approval"
+        );
+        let block = kv_block(&inspect_pairs(&t), &View::plain());
+        assert!(block.contains("waits for     approval"), "{block}");
+        assert!(
+            block.contains("report        The specification holds."),
+            "{block}"
+        );
+    }
+
+    /// A subtask of `parent`, as the list answers it.
+    fn subtask(id: &str, title: &str, parent: &str) -> TaskRowDto {
+        listed(&TaskDto {
+            id: id.into(),
+            title: title.into(),
+            parent_id: Some(parent.into()),
+            parent_step: Some("plan".into()),
+            step: Some("develop".into()),
+            ..dto()
+        })
+    }
+
+    /// The counts of one fan-out step, as the daemon gives them.
+    fn counted(step: &str, done: u64, all: u64, failed: u64) -> SubtaskCountDto {
+        SubtaskCountDto {
+            step: step.into(),
+            all,
+            done,
+            failed,
+        }
+    }
+
+    /// The table has each subtask directly below its parent, two spaces in
+    /// for each level. The step of the parent has the counts of the daemon.
+    #[test]
+    fn a_tree_prints_indented_with_its_counts() {
+        let parent = listed(&TaskDto {
+            id: "01PARENT".into(),
+            title: "Ship the search".into(),
+            step: Some("plan".into()),
+            wait: Some(TaskWait::Subtasks),
+            subtasks: vec![counted("plan", 1, 3, 1)],
+            ..dto()
+        });
+        let other = listed(&TaskDto {
+            id: "01OTHER".into(),
+            title: "Bump the lockfile".into(),
+            step: Some("develop".into()),
+            ..dto()
+        });
+        // The order of the list: the newest task first.
+        let tasks = [
+            subtask("03DEEP", "Tune the ranking", "02INDEX"),
+            subtask("02QUERY", "Parse the query", "01PARENT"),
+            subtask("02INDEX", "Add the index", "01PARENT"),
+            parent,
+            other,
+            subtask("00LOST", "Fix the cache", "00GONE"),
+        ];
+        let (places, rows): (Vec<usize>, Vec<Vec<String>>) =
+            tree_rows(&tasks, now()).into_iter().unzip();
+        assert_eq!(places, [3, 1, 2, 0, 4, 5]);
+        assert_eq!(
+            rows.iter().map(|row| row[1].as_str()).collect::<Vec<_>>(),
+            [
+                "Ship the search",
+                "  Parse the query",
+                "  Add the index",
+                "    Tune the ranking",
+                "Bump the lockfile",
+                "Fix the cache",
+            ]
+        );
+        assert_eq!(rows[0][2], "in progress · waits for subtasks");
+        assert_eq!(rows[0][3], "plan 1/3 · 1 failed");
+        assert_eq!(rows[1][3], "develop", "a task with no subtask");
+
+        // The printed table keeps the indent of each title.
+        let table = render_table(LS, &rows, &View::plain()).expect("render");
+        let lines: Vec<&str> = table.lines().collect();
+        let column = lines[1].find("Ship the search").expect("the parent");
+        assert_eq!(
+            lines[2].find("Parse the query"),
+            Some(column + 2),
+            "{table}"
+        );
+        assert_eq!(lines[3].find("Add the index"), Some(column + 2), "{table}");
+        assert_eq!(
+            lines[4].find("Tune the ranking"),
+            Some(column + 4),
+            "{table}"
+        );
+        assert_eq!(lines[5].find("Bump the lockfile"), Some(column), "{table}");
+
+        // A list with the parent left out, as `--parent` gives it.
+        let below = [
+            subtask("02QUERY", "Parse the query", "01PARENT"),
+            subtask("02INDEX", "Add the index", "01PARENT"),
+        ];
+        let titles: Vec<String> = tree_rows(&below, now())
+            .into_iter()
+            .map(|(_, row)| row[1].clone())
+            .collect();
+        assert_eq!(titles, ["Parse the query", "Add the index"]);
+    }
+
+    /// The count is the one of the step that the task is on. A step with no
+    /// subtask, and a count with no failure, add nothing.
+    #[test]
+    fn the_step_cell_counts_the_subtasks_of_the_current_step() {
+        let counts = [counted("plan", 2, 2, 0), counted("fix", 0, 0, 0)];
+        assert_eq!(step_cell(Some("plan"), &counts), "plan 2/2");
+        assert_eq!(step_cell(Some("fix"), &counts), "fix");
+        assert_eq!(step_cell(Some("validate"), &counts), "validate");
+        assert_eq!(step_cell(None, &counts), "-");
+    }
+
+    /// A task that waits for its subtasks says how many ended, and has one
+    /// line for each of them.
+    #[test]
+    fn a_waiting_parent_inspects_its_subtasks() {
+        let t = TaskDto {
+            step: Some("plan".into()),
+            wait: Some(TaskWait::Subtasks),
+            subtasks: vec![counted("plan", 1, 2, 0)],
+            ..dto()
+        };
+        let done = TaskRowDto {
+            status: TaskStatus::Finished,
+            step: None,
+            ..subtask("02INDEX", "Add the index", "01TASK")
+        };
+        let subtasks = [done, subtask("02QUERY", "Parse the query", "01TASK")];
+        let pairs = tree_pairs(inspect_pairs(&t), &t, None, &subtasks);
+        let keys: Vec<_> = pairs.iter().map(|(key, _)| *key).collect();
+        assert!(!keys.contains(&"parent"), "{keys:?}");
+        assert!(keys.contains(&"reason"), "no report of an agent: {keys:?}");
+        let block = kv_block(&pairs, &View::plain());
+        assert!(block.contains("waits for     subtasks (1/2)"), "{block}");
+        assert!(
+            block.contains(
+                "subtasks      02INDEX · Add the index · finished · -\n              02QUERY · Parse the query · in_progress · develop"
+            ),
+            "{block}"
+        );
+    }
+
+    /// A subtask names its parent by id and title. A parent that the daemon
+    /// does not hold is named by its id alone.
+    #[test]
+    fn a_subtask_inspects_its_parent() {
+        let t = TaskDto {
+            parent_id: Some("01PARENT".into()),
+            parent_step: Some("plan".into()),
+            ..dto()
+        };
+        let parent = TaskDto {
+            id: "01PARENT".into(),
+            title: "Ship the search".into(),
+            ..dto()
+        };
+        let pairs = tree_pairs(inspect_pairs(&t), &t, Some(&parent), &[]);
+        let keys: Vec<_> = pairs.iter().map(|(key, _)| *key).collect();
+        assert_eq!(&keys[..3], ["id", "parent", "title"]);
+        assert!(!keys.contains(&"subtasks"), "{keys:?}");
+        let block = kv_block(&pairs, &View::plain());
+        assert!(
+            block.contains("parent        01PARENT · Ship the search\n"),
+            "{block}"
+        );
+
+        let alone = tree_pairs(inspect_pairs(&t), &t, None, &[]);
+        let block = kv_block(&alone, &View::plain());
+        assert!(block.contains("parent        01PARENT\n"), "{block}");
+    }
+
+    /// The landing of a task is fixed at its creation, so its block names it
+    /// beside the branch and the base.
+    #[test]
+    fn task_inspect_names_the_landing() {
+        for (landing, word) in [(Landing::Merge, "merge"), (Landing::Pr, "pr")] {
+            let t = TaskDto { landing, ..dto() };
+            let pairs = inspect_pairs(&t);
+            let keys: Vec<_> = pairs.iter().map(|(key, _)| *key).collect();
+            let at = keys.iter().position(|key| *key == "branch").unwrap();
+            assert_eq!(keys[at..at + 3], ["branch", "base", "landing"]);
+            let block = kv_block(&pairs, &View::plain());
+            assert!(
+                block.contains(&format!("landing       {word}\n")),
+                "{block}"
+            );
+        }
+    }
+
     /// A task pending its first column has no `step` of its own yet, and the
-    /// block says so with a dash rather than inventing one; a goal whose
-    /// columns the daemon did not send reads the same way.
+    /// block says so with a dash rather than inventing one; columns that the
+    /// daemon did not send read the same way.
     #[test]
     fn a_task_before_its_first_column_has_no_step_to_name() {
         let t = TaskDto {
             status: TaskStatus::Pending,
             ..dto()
         };
-        let block = kv_block(
-            &inspect_pairs(&t, Some(&fixtures::goal("01GOAL", "Ship the board"))),
-            &View::plain(),
-        );
+        let block = kv_block(&inspect_pairs(&t), &View::plain());
         assert!(block.contains("step          -"), "{block}");
         assert!(block.contains("agents        -"), "{block}");
     }

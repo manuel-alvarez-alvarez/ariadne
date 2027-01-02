@@ -36,7 +36,7 @@ pub struct AcpAgentDto {
     pub install: Option<AgentInstallDto>,
     /// The version of the index where it is newer than the installed one.
     pub upgrade_version: Option<String>,
-    /// True when an unfinished goal or task pins a model of the agent.
+    /// True when an unfinished task pins a model of the agent.
     #[serde(default)]
     pub pinned: bool,
     /// The install or upgrade that runs, or that failed last.

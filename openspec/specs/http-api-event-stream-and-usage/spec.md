@@ -26,8 +26,8 @@ Out of scope:
 Known gaps:
 
 - An agent with no transcript found falls back to its prompt responses. An
-  adapter that reports neither supported usage shape then leaves its session,
-  task and goal usage at zero. That fallback is only as whole as the adapter
+  adapter that reports neither supported usage shape then leaves its session
+  and task usage at zero. That fallback is only as whole as the adapter
   makes it: older releases of codex-acp answer a prompt with the usage of the
   last model request of the turn, not of the turn.
 - A request that an agent writes to no file is not counted. Codex adds nothing
@@ -239,29 +239,6 @@ A response DTO SHALL NOT deny a field.
   declare
 - **THEN** the field is no error
 
-### Requirement: Workflow of a goal request
-`CreateGoalRequest` SHALL take the `workflow` of the goal.
-
-#### Scenario: A named workflow
-- **WHEN** a goal is created with a `workflow` in its request
-- **THEN** the goal has that workflow
-
-#### Scenario: A request with no workflow
-- **WHEN** a goal is created with no `workflow`
-- **THEN** the goal takes the default of its repository
-
-### Requirement: Workflow of a goal answer
-`GoalDto` SHALL carry the workflow of the goal with the columns that the goal
-snapshotted (`workflows`).
-
-#### Scenario: A new goal
-- **WHEN** a goal is created
-- **THEN** its `GoalDto` carries the columns of its workflow
-
-#### Scenario: The fields in OpenAPI
-- **WHEN** a client reads the OpenAPI document
-- **THEN** it describes the step routes and every workflow field
-
 ### Requirement: Agents of a task request
 The task requests SHALL take `agents`, one for each column.
 
@@ -276,12 +253,15 @@ The task requests SHALL take `agents`, one for each column.
 - **WHEN** a task passes from the column `develop` to the column `review`
 - **THEN** `TaskDto.step` is `review`
 
-### Requirement: No landing on a task
-The task requests and `TaskDto` SHALL NOT carry a landing.
+### Requirement: No landing in a task request
+The create and the edit of a task SHALL NOT take a landing: a task takes that of
+its repository at its creation (`goal-and-task-lifecycle`, "Landing of a task").
+A read of the task gives it (see "Landing of a task in a read").
 
 #### Scenario: The fields in OpenAPI
 - **WHEN** a client reads the OpenAPI document
-- **THEN** it has nothing of a landing
+- **THEN** neither the create request nor the edit request of a task has a field
+  for a landing
 
 ### Requirement: Form of a merge commit in a request
 A `merge_commit` of a request, on `POST /v1/tasks/{id}/transitions` and on `POST
@@ -300,10 +280,11 @@ that a `merged` or `request-merged` gate verifies (`workflows`).
 - **THEN** the daemon answers 422
 
 ### Requirement: Request URL of a task
-`TaskDto.pr_url` SHALL be the request that the `pr` column of the task opened.
+`TaskDto.pr_url` SHALL be the request that a column of the task opened, such as
+the `land` column of a task whose `landing` is `pr`.
 
 #### Scenario: A task with an opened request
-- **WHEN** the `pr` column of a task opens a request
+- **WHEN** the `land` column of a task opens a request
 - **THEN** `TaskDto.pr_url` is that request
 
 ### Requirement: Request URL of a task with an operation
@@ -548,23 +529,11 @@ the daemon is the one reporter, and it ingests in process.
 - **THEN** the runtime of the daemon ingests it with no HTTP request
 
 ### Requirement: Session listing
-`GET /v1/sessions` SHALL list sessions of goals, tasks and PR reviews.
+`GET /v1/sessions` SHALL list sessions of tasks and PR reviews.
 
 #### Scenario: A page of sessions
 - **WHEN** a client reads `GET /v1/sessions`
-- **THEN** the page lists the sessions of goals, tasks and reviews
-
-### Requirement: Far sessions in the session listing
-A `goal` or `task` filter SHALL also list the worker sessions of far tasks
-(`hosts`, "Worker sessions in a filtered list").
-
-#### Scenario: A goal with a far task
-- **WHEN** a client lists the sessions of a goal or a task that has a far task
-- **THEN** the page has the worker sessions, ended ones too, with their host
-
-#### Scenario: Pages of local and far rows
-- **WHEN** a listing has local rows and far rows
-- **THEN** the pages and `total` cover the merged rows
+- **THEN** the page lists the sessions of tasks and reviews
 
 ### Requirement: Fields of a session page
 `SessionPageDto` SHALL carry `sessions`, `next_cursor`, `total` and
@@ -581,7 +550,7 @@ A `goal` or `task` filter SHALL also list the worker sessions of far tasks
 
 ### Requirement: Fields of a session entry
 Each entry of a session page SHALL carry its session fields and the title of its
-task, goal or request.
+task or request.
 
 #### Scenario: A session of a task
 - **WHEN** the page has a session of a task
@@ -613,31 +582,6 @@ rows").
 - **WHEN** a client lists a far task and a local task
 - **THEN** the far row carries the daemon ID of the worker, and the local row the
   ID of this daemon
-
-### Requirement: Fields of the session query
-`SessionPageQuery` SHALL keep `agent`, `dir`, `since`, `until`, `q`, `status`,
-`seat`, `goal`, `task`, `pull_request`, `attention`, `all`, `limit` and
-`cursor`.
-
-#### Scenario: The agent and goal filters
-- **WHEN** a client filters by agent or by goal
-- **THEN** the page has only the Ariadne work of that agent or goal
-
-#### Scenario: The task filter
-- **WHEN** a client filters by `task`
-- **THEN** the page has the sessions of that one task
-
-#### Scenario: The seat filter
-- **WHEN** a client filters by `seat`
-- **THEN** the page has the sessions of that one seat
-
-#### Scenario: The status filter
-- **WHEN** a client filters by `status`
-- **THEN** the page has the sessions of that one status
-
-#### Scenario: The attention filter
-- **WHEN** a client filters by `attention`
-- **THEN** the page has only the sessions that wait on somebody
 
 ### Requirement: Absolute path of the directory filter
 `dir` MUST be an absolute path.
@@ -769,25 +713,12 @@ An unreadable cursor of `GET /v1/tasks` SHALL get the same answer as one of
 - **THEN** the daemon refuses it
 
 ### Requirement: Filters of the task list
-`goal`, `no_goal`, `live`, `status` and `origin_task_id` SHALL narrow the list
-before it is cut in pages.
+`tree`, `parent`, `top`, `live`, `status` and `origin_task_id` SHALL narrow the
+list before it is cut in pages.
 
 #### Scenario: A filtered list
 - **WHEN** a client sends one of these filters
 - **THEN** each page has only the tasks that pass it
-
-### Requirement: Live tasks filter
-`live=true` SHALL keep the tasks of the goals that are planning or active, ended
-tasks too, and the tasks with no goal that are pending, ready or in progress.
-
-#### Scenario: Work of an ended goal
-- **WHEN** a client sends `live=true`
-- **THEN** no page has the work of an ended goal
-
-#### Scenario: A failed task with no goal
-- **GIVEN** a failed task with no goal
-- **WHEN** a client sends `live=true`
-- **THEN** no page has that task
 
 ### Requirement: Fields of a task page
 `TaskPageDto` SHALL carry `tasks`, `daemon_id`, `next_cursor` and `total`, the
@@ -802,9 +733,11 @@ Each entry of `tasks` SHALL be a `TaskRowDto`, the short row of a task, with
 these fields:
 
 ```
-id, goal_id, title, status, step, stalled, running, reason, branch, pr_url,
-operation, depends_on, stacked_on, usage, created_at, updated_at, last_activity_at, host,
-host_daemon_id, host_unreachable, host_pending, execution_context
+id, parent_id, parent_step, title, status, step, wait, members, steps,
+subtasks, landing, stalled, running, reason, branch, pr_url, operation,
+depends_on, stacked_on, usage, tree_usage, created_at, updated_at,
+last_activity_at, host, host_daemon_id, host_unreachable, host_pending,
+execution_context
 ```
 
 #### Scenario: A row of a list
@@ -840,19 +773,11 @@ an ordinary task has no such field.
 
 ### Requirement: Execution context of a task row
 The `execution_context` of a task row SHALL hold only the execution owner, the
-source goal and the source daemon.
+source parent and the source daemon.
 
 #### Scenario: A row of a remote task
 - **WHEN** a list has a remote task
 - **THEN** its execution context has those three values alone
-
-### Requirement: Columns of a task row with no goal
-The row of a task with no goal on this daemon SHALL also carry `steps`: the id,
-the title and the shared `session` of each column.
-
-#### Scenario: A task with no goal
-- **WHEN** a list has a task with a workflow and no goal on this daemon
-- **THEN** its row carries `steps`
 
 ### Requirement: Agent of a task row with no workflow
 The row of a task with no workflow SHALL carry `agent` in place of `steps`: the
@@ -915,7 +840,7 @@ exist.
 - **THEN** the daemon refuses it
 
 ### Requirement: Removal of unowned sessions
-A database migration SHALL delete the sessions with no goal, task or seat.
+A database migration SHALL delete the sessions with no task, request or seat.
 
 #### Scenario: An upgrade with unowned sessions
 - **WHEN** a database with unowned sessions is upgraded
@@ -934,7 +859,7 @@ The migration that deletes unowned sessions SHALL drop their stored title column
 - **THEN** its sessions have no title column
 
 ### Requirement: Data of owned sessions
-Goal, task and PR review sessions SHALL keep their data.
+Task and PR review sessions SHALL keep their data.
 
 #### Scenario: An upgrade with seated sessions
 - **WHEN** a database with seated sessions is upgraded
@@ -1063,19 +988,6 @@ A permission reply SHALL hand control back to the agent and take the wait down.
 #### Scenario: An answered ask
 - **WHEN** a permission reply is ingested
 - **THEN** the session no longer waits, and the agent has control
-
-### Requirement: Attention only on an awaited agent
-Attention SHALL be raised only on an agent that somebody still waits on: the agent
-of a column that the task left, and an orchestrator of a finished goal, raise
-none.
-
-#### Scenario: A column that the task left
-- **WHEN** an event of the agent of a left column asks for attention
-- **THEN** no attention is raised
-
-#### Scenario: An orchestrator of a finished goal
-- **WHEN** an event of an orchestrator of a finished goal asks for attention
-- **THEN** no attention is raised
 
 ### Requirement: Events of an agent that nobody awaits
 The events of an agent that nobody waits on SHALL be recorded, and the status
@@ -1264,17 +1176,6 @@ A source SHALL replace its own totals, and SHALL NOT add to them.
 - **WHEN** a source reports again
 - **THEN** its totals are those of the last report
 
-### Requirement: Usage of a task and a goal
-Usage SHALL roll up to the task and the goal.
-
-#### Scenario: Reported usage
-- **WHEN** a session of a task reports usage
-- **THEN** the task and the goal have it, and the goal counts its orchestrator
-
-#### Scenario: Many goals in one batch
-- **WHEN** many goals are read in one batch
-- **THEN** each reads what it reads alone
-
 ### Requirement: Usage of a column agent
 Every session of one column agent SHALL group together.
 
@@ -1305,7 +1206,8 @@ an ACP `usage_update`. Both stay null when no update arrived.
 - **THEN** the session DTO changes before the end of the turn
 
 ### Requirement: Fields of a usage
-The `usage` of each session, task and goal SHALL have the fields of this table:
+The `usage` of each session and task, and the `tree_usage` of each task, SHALL
+have the fields of this table:
 
 ```
 | Field                      | What it holds                                    |
@@ -1333,8 +1235,8 @@ two cache counters, so no token is counted two times.
 
 #### Scenario: A claude request
 - **WHEN** a new claude session and its subagent run
-- **THEN** each request costs at the price of its own model, and the task and the
-  goal have the sum
+- **THEN** each request costs at the price of its own model, and the task has
+  the sum
 
 #### Scenario: A codex rollout
 - **WHEN** a new codex session runs
@@ -1590,13 +1492,6 @@ the session.
 - **WHEN** the model of a past session is an alias
 - **THEN** its usage takes the price of what the alias runs
 
-### Requirement: Mark of a backfilled cost
-The backfill SHALL set `cost_estimated`.
-
-#### Scenario: A task and a goal with past usage
-- **WHEN** a task and a goal hold past usage
-- **THEN** their cost is estimated
-
 ### Requirement: Backfill of a model with no price
 A source whose model has no price SHALL keep an empty cost in the backfill.
 
@@ -1697,16 +1592,6 @@ A reported cost SHALL replace the estimate of its launch.
 #### Scenario: A report after the upgrade
 - **WHEN** a launch with an estimate reports a cost
 - **THEN** the reported cost replaces the estimate
-
-### Requirement: Batched read of goals
-A goal DTO, alone or in `GET /v1/goals`, SHALL be built from one batched read of
-every goal of the answer: its repository, columns, seat usage and each task's
-agents, skills and usage. The number of queries is fixed, whatever the number of
-goals, tasks and agents.
-
-#### Scenario: A list of many goals
-- **WHEN** a client reads `GET /v1/goals`
-- **THEN** each goal reads what it reads alone
 
 ### Requirement: Batched read of tasks
 A task DTO, and the rows of a page of `GET /v1/tasks`, SHALL be built in the same
@@ -2185,8 +2070,9 @@ store that it is read from, and its snapshot and stream routes.
 `doctor` SHALL report the environment that the daemon runs in: its own paths,
 every installed and configured agent with what discovery made of it, each agent
 that is pinned and not installed (`agent-install`, "Doctor on pinned agents"),
-the tools that a session and a published task need (`git`, `gh`), and a worktree
-root that it cannot write.
+the tools that a session and a published task need (`git`, `gh`, `node` and
+`npx`, `specification-tools`, "Node check of doctor"), and a worktree root that
+it cannot write.
 
 #### Scenario: A report of the agents
 - **WHEN** a user runs `doctor`
@@ -2387,29 +2273,21 @@ A descending page SHALL go on from the id of its own last row.
 - **THEN** the walk goes further back
 
 ### Requirement: Filters of the event listing
-The event listing SHALL narrow by `session`, by `task` and by `goal`.
+The event listing SHALL narrow by `session`, by `task` and by `tree`.
 
 #### Scenario: A session filter
 - **WHEN** a client filters by `session`
 - **THEN** the page has only the events of that session
 
-### Requirement: Events of a goal
-A goal SHALL reach an event through the goal of the session that reported it, or
-through the goal of the task that it was on: an event that nothing reported
-carries a task and no session, and is still of its goal.
+### Requirement: Events of a tree
+A tree SHALL reach an event through the task of the session that reported it, or
+through the task that it was on: an event that nothing reported carries a task
+and no session, and is still of the tree of that task.
 
 #### Scenario: An event with no session
-- **WHEN** a goal has events of its sessions and its tasks, one with no session
-- **THEN** the goal filter gives all of them
-
-### Requirement: Removal of events
-An event SHALL go with what it was reported against: a deleted session takes its
-events, a deleted task takes its own, and a deleted goal therefore leaves none of
-either.
-
-#### Scenario: A deleted goal
-- **WHEN** a goal is deleted
-- **THEN** no event of its sessions or its tasks stays
+- **WHEN** a task and its subtasks have events of their sessions, and one with
+  no session
+- **THEN** the `tree` filter gives all of them
 
 ### Requirement: Packed payload
 A payload SHALL be stored packed, under a codec that its own row names
@@ -2444,25 +2322,6 @@ waits behind that lock.
 #### Scenario: A written event
 - **WHEN** an event is written
 - **THEN** one statement writes it and reads it back
-
-### Requirement: Events of a far task
-On a source daemon, `session=far~TASK_ID~WORKER_SESSION_ID`, or a `task` that
-names a far task with no `session`, SHALL be read from the worker (`hosts`,
-"Events of a far session").
-
-#### Scenario: A far session and a far task
-- **WHEN** a client reads the events of a far session or a far task
-- **THEN** they come from the worker, and keep the scope of the source task and
-  goal
-
-#### Scenario: Events of another task, goal or session
-- **WHEN** a far read asks for events of another task, goal or session, or names
-  a worker session of another task
-- **THEN** the answer is empty
-
-#### Scenario: A different or unreachable worker
-- **WHEN** a far read names a different worker or an unreachable one
-- **THEN** the answer is an error that names it
 
 ### Requirement: Session ids of far events
 Each `session_id` of an event of a far task SHALL answer under its `far~` id.
@@ -2503,14 +2362,6 @@ row, because the state is what the gateway lists at that moment.
 #### Scenario: A change of the settings
 - **WHEN** a user turns on the model
 - **THEN** the change reaches the stream
-
-### Requirement: Scope of the AI permission event
-The `ai_permissions_updated` event SHALL belong to no goal or task, so a filtered
-stream carries none.
-
-#### Scenario: A stream of one goal
-- **WHEN** a client filters the stream by a goal
-- **THEN** it gets no `ai_permissions_updated` event
 
 ### Requirement: Routes of the learned permissions
 Learned permissions (`acp-runtime`, "Learned permission row") SHALL be exposed
@@ -2822,13 +2673,6 @@ NOT store them.
 - **WHEN** a client gets `pull_requests_changed`
 - **THEN** it reads the requests again
 
-### Requirement: Scope of the pull request event
-`pull_requests_changed` SHALL have no goal or task routing scope.
-
-#### Scenario: A stream of one goal
-- **WHEN** a client filters the stream by a goal
-- **THEN** it gets no `pull_requests_changed`
-
 ### Requirement: Event of the forge settings
 `forge_settings_updated` SHALL carry the complete `ForgeTunnelDto`: the tunnel
 switch, its state, URL, bound listener address, `since` and `error`
@@ -2846,13 +2690,6 @@ tunnel state change.
 - **WHEN** the state of the tunnel changes
 - **THEN** the daemon publishes the event
 
-### Requirement: Scope of the forge settings event
-`forge_settings_updated` SHALL have no goal or task routing scope.
-
-#### Scenario: A stream of one goal
-- **WHEN** a client filters the stream by a goal
-- **THEN** it gets no `forge_settings_updated`
-
 ### Requirement: Event of a host
 `host_updated` SHALL carry the complete `HostDto`: `name`, `kind`, `endpoint`,
 `status`, `error` and `remote` (`hosts`).
@@ -2868,13 +2705,6 @@ of a host changes.
 #### Scenario: A host that becomes ready
 - **WHEN** the status of a host changes
 - **THEN** the daemon publishes the event
-
-### Requirement: Scope of the host event
-`host_updated` SHALL have no goal or task routing scope.
-
-#### Scenario: A stream of one goal
-- **WHEN** a client filters the stream by a goal
-- **THEN** it gets no `host_updated`
 
 ### Requirement: Host listing
 `GET /v1/hosts` SHALL list the hosts.
@@ -2905,13 +2735,6 @@ changed gateway, with `api_key_set` (`ai-gateways`).
 - **WHEN** a gateway is removed
 - **THEN** the event carries its DTO
 
-### Requirement: Scope of the AI gateway events
-The AI gateway events SHALL have no goal or task routing scope.
-
-#### Scenario: A stream of one goal
-- **WHEN** a client filters the stream by a goal
-- **THEN** it gets no AI gateway event
-
 ### Requirement: Event of an explanation
 `explanation_updated` SHALL carry the complete `ExplanationDto`, with its
 `steps` once it is `done` (`explanations`).
@@ -2932,35 +2755,6 @@ kept start").
 #### Scenario: A start on a kept key
 - **WHEN** a start answers a kept explanation
 - **THEN** the daemon publishes the event
-
-### Requirement: Scope of a task explanation event
-The explanation event of a task SHALL have the scope of the task and its goal.
-
-#### Scenario: A stream of the goal of the task
-- **WHEN** a client filters the stream by that goal
-- **THEN** it gets the event
-
-### Requirement: Scope of a pull request explanation event
-The explanation event of a pull request SHALL have no goal or task scope.
-
-#### Scenario: A stream of one goal
-- **WHEN** a client filters the stream by a goal
-- **THEN** it gets no explanation event of a pull request
-
-### Requirement: Event of a plan document
-`plan_document_updated` SHALL carry the complete `PlanDocumentDto` of the
-revision that was saved or approved (`plan-documents`).
-
-#### Scenario: A saved revision
-- **WHEN** a revision is saved
-- **THEN** the event carries that revision
-
-### Requirement: Scope of the plan document event in the stream
-`plan_document_updated` SHALL have the scope of its goal.
-
-#### Scenario: A stream of the goal
-- **WHEN** a client filters the stream by the goal
-- **THEN** it gets the event
 
 ### Requirement: Event of changed issues
 `issues_changed` SHALL carry `{repository_id}`: the repository whose open issues
@@ -2984,13 +2778,6 @@ The daemon SHALL NOT store the issues.
 - **WHEN** a client gets `issues_changed`
 - **THEN** it reads the issues again
 
-### Requirement: Scope of the issue event
-`issues_changed` SHALL have no goal or task routing scope.
-
-#### Scenario: A stream of one goal
-- **WHEN** a client filters the stream by a goal
-- **THEN** it gets no `issues_changed`
-
 ### Requirement: Remote task protocol route
 `GET /v1/remote-tasks/protocol` SHALL return `{protocol: "remote-tasks-v1",
 daemon_id}` (`hosts`, "Remote task protocol").
@@ -3010,23 +2797,6 @@ supplies the stable task ID and the worker repository ID.
 #### Scenario: A source that sends a draft
 - **WHEN** a source puts a draft with its task ID
 - **THEN** the worker creates the task under that ID
-
-### Requirement: Fields of a remote draft
-The request of a remote draft SHALL have these fields:
-
-```
-source_goal   for goal tasks: `daemon_id`, `goal_id`, `title`, `description`
-workflow      `name` and the ordered `WorkflowStepDto` columns
-agents        `AgentAssignment`
-title         the title of the task
-description   the description of the task
-base_branch   the named base of the task, left out where it has none (`hosts`,
-              "Named base in a worker draft")
-```
-
-#### Scenario: A draft of a goal task
-- **WHEN** a source sends the draft of a goal task
-- **THEN** the request carries its source goal, workflow and agents
 
 ### Requirement: Answer of a new remote draft
 A new draft SHALL return 201.
@@ -3090,12 +2860,14 @@ return null.
 - **THEN** its `execution_context` is null
 
 ### Requirement: Execution context of a remote task
-A remote task SHALL return `source_goal`, `execution_owner`, `workflow`,
-`revision`, `authorized` and `authorized_revision` in its context.
+A remote task SHALL return `source_daemon_id`, `source_parent`,
+`execution_owner`, `workflow`, `revision`, `authorized` and
+`authorized_revision` in its context.
 
 #### Scenario: A remote task
 - **WHEN** a client reads a remote task
-- **THEN** its context has those six values
+- **THEN** its context has those values, with a null `source_parent` for a task
+  with no parent
 
 ### Requirement: Execution owner
 `execution_owner` SHALL be the durable daemon ID of the worker.
@@ -3119,18 +2891,13 @@ A remote task SHALL return `source_goal`, `execution_owner`, `workflow`,
 - **THEN** `authorized_revision` stays the revision that the source authorized
 
 ### Requirement: Meanings of the task fields
-The existing task fields SHALL keep their meanings on a remote task.
+Each field of a task, with its parent, its landing, its wait and its members,
+SHALL have the same meaning on a remote task as on a local one.
 
 #### Scenario: A remote task read
-- **WHEN** a client reads a remote task
-- **THEN** its existing fields mean what they mean on a local task
-
-### Requirement: Goal id of a remote task
-The `goal_id` of a remote task SHALL name the source goal.
-
-#### Scenario: A remote goal task
-- **WHEN** a client reads a remote goal task
-- **THEN** `goal_id` is the goal of the source daemon
+- **WHEN** a client reads a remote task that waits for its approval
+- **THEN** its fields mean what they mean on a local task
+- **AND** its `wait` is `approval`
 
 ### Requirement: Later execution changes
 The existing task timestamps and events SHALL expose later execution changes.
@@ -3138,14 +2905,6 @@ The existing task timestamps and events SHALL expose later execution changes.
 #### Scenario: A change after authorization
 - **WHEN** the execution of a remote task changes
 - **THEN** its timestamps and its events show it
-
-### Requirement: No worker goal
-Reads, transitions, usage, sessions and diffs of a remote task SHALL NOT require
-a goal on the worker.
-
-#### Scenario: A worker with no goal
-- **WHEN** a worker has a remote task and no goal for it
-- **THEN** its reads, transitions, usage, sessions and diffs work
 
 ### Requirement: Dependency control capability
 `RemoteTaskProtocol.capabilities` SHALL advertise
@@ -3303,7 +3062,7 @@ Source routes SHALL project new remote tasks through references (`hosts`,
 "Protocol of new remote tasks", "Conditions of an authorization", "Failure
 request for a failed dependency", "Referenced tasks in source views", "Worker
 resolution by daemon ID", "Freshness of references", "No stored agent messages",
-"Cancel intent", "Usage of referenced tasks").
+"Cancel intent", "Usage of far subtasks").
 
 #### Scenario: A new remote task on the source
 - **WHEN** a client reads a new remote task on the source
@@ -3367,7 +3126,7 @@ Each task read route SHALL read a head commit against a base.
 
 ### Requirement: Range of an unmerged task
 Before the merge, the head SHALL be the task branch, and the base the base of
-"Gate and diff of a linked task" in `goal-and-task-lifecycle`.
+"Base of the comparison of a linked task" in `goal-and-task-lifecycle`.
 
 #### Scenario: An open task
 - **WHEN** a client reads a task before its merge
@@ -3595,7 +3354,7 @@ The check of a `path` query (see "Refused path") SHALL apply to the unquoted pat
 - **THEN** the answer is 400
 
 ### Requirement: Optional title of a creation
-`POST /v1/goals` and `POST /v1/tasks` MAY carry a `title`, and a caller SHALL NOT
+`POST /v1/tasks` with no `parent_id` MAY carry a `title`, and a caller SHALL NOT
 be required to send one.
 
 #### Scenario: A creation with no title
@@ -3604,14 +3363,14 @@ be required to send one.
 
 #### Scenario: The request types in OpenAPI
 - **WHEN** a client reads the OpenAPI document
-- **THEN** the create titles are optional, and the two title routes are there
+- **THEN** the title of the create is optional, and the title route is there
 
 ### Requirement: Title of a creation response
 The response of a creation SHALL always have `title`. The rules for a missing
 title are in `goal-and-task-lifecycle`.
 
 #### Scenario: A response
-- **WHEN** a goal or a task is created
+- **WHEN** a task is created
 - **THEN** the response has a `title`
 
 ### Requirement: Source of a title
@@ -3622,21 +3381,21 @@ title, and `agent` after its replacement.
 - **WHEN** an agent replaces a provisional title
 - **THEN** `title_source` is `agent`
 
-### Requirement: Title replacement routes
-`PUT /v1/goals/{id}/title` and `PUT /v1/tasks/{id}/title` SHALL take
-`{ "title": string }` and return `GoalDto` or `TaskDto`.
+### Requirement: Title replacement route
+`PUT /v1/tasks/{id}/title` SHALL take `{ "title": string }` and return
+`TaskDto`.
 
 #### Scenario: A worker agent
 - **WHEN** a worker agent replaces the title of its task
 - **THEN** the title reaches both daemons and the branch does not change
 
 ### Requirement: Callers of a title replacement
-Only the live orchestrator of the goal, or the live agent of the standalone task
-on its execution daemon, SHALL be able to call its title route. A different
-caller, or a task in a goal, gets 403.
+Only the live agent of a task with no parent, on its execution daemon, SHALL be
+able to call its title route: the orchestrator of the task, or the agent of its
+current step. A different caller, or a call for a subtask, gets 403.
 
 #### Scenario: The owning orchestrator
-- **WHEN** the live orchestrator of the goal replaces the provisional title
+- **WHEN** the live orchestrator of the task replaces the provisional title
 - **THEN** the replacement is taken once
 
 #### Scenario: Another caller
@@ -3657,18 +3416,6 @@ A blank replacement title SHALL get 400.
 - **WHEN** a replacement title is blank
 - **THEN** the answer is 400
 
-### Requirement: Event of a title replacement
-A replacement SHALL publish the existing `goal_updated` or `task_updated` event
-with the new title.
-
-#### Scenario: A replaced goal title
-- **WHEN** a goal title is replaced
-- **THEN** `goal_updated` carries the new title
-
-#### Scenario: The events of a worker title
-- **WHEN** a worker agent replaces a title
-- **THEN** its events carry the new title
-
 ### Requirement: Batched read of a session page
 The entries of a page of `GET /v1/sessions` SHALL be built from one batched read
 of every session of the page: its title, its usage, the column of its agent and
@@ -3685,13 +3432,13 @@ sessions on the page.
 - **THEN** each entry carries the usage and the `step` of its own session
 
 ### Requirement: Rows behind a session page
-Without `q`, `goal` and `task`, the number of rows that the daemon loads for a
-page of `GET /v1/sessions` SHALL NOT grow with the number of sessions, tasks,
-goals and pull requests that it holds.
+Without `q`, `task` and `tree`, the number of rows that the daemon loads for a
+page of `GET /v1/sessions` SHALL NOT grow with the number of sessions, tasks and
+pull requests that it holds.
 
 #### Scenario: Sessions beyond the page
 - **GIVEN** a page of two sessions
-- **WHEN** the daemon gets twenty older sessions, with their goals and requests,
+- **WHEN** the daemon gets twenty older sessions, with their tasks and requests,
   and a client reads the page again
 - **THEN** the page has the same two sessions and a larger `total`, and the
   daemon loads as many rows as before
@@ -3721,65 +3468,6 @@ A task row SHALL carry `last_activity_at` as RFC 3339 text when a session of tha
 #### Scenario: A refused deletion
 - **WHEN** the deletion is refused
 - **THEN** the answer is 409 with the reason
-
-### Requirement: Event of a deleted task
-The deletion of a task SHALL publish `task_deleted` with the id of the task, in
-the scope of the task and of its goal.
-
-#### Scenario: A stream of one goal
-- **GIVEN** a stream that follows one goal
-- **WHEN** a task of that goal is deleted
-- **THEN** the stream carries `task_deleted` with the id of the task
-
-### Requirement: Repository of a goal request
-`CreateGoalRequest` SHALL take the repository of the goal as `repository_id`, a
-required string with the id of a registered repository. A repeated create of a
-linked goal answers the goal that exists, which keeps its own repository
-(`goal-and-task-lifecycle`, "Repeated create of a linked goal").
-
-#### Scenario: A registered repository
-- **WHEN** `POST /v1/goals` makes a new goal with the `repository_id` of a
-  registered repository
-- **THEN** the new goal has that repository
-
-#### Scenario: A repeated linked create
-- **GIVEN** an `active` linked goal in the repository `widgets`
-- **WHEN** a client repeats its create with the `repository_id` of the registered
-  repository `gadgets`
-- **THEN** the answer is `200` with that goal, and its `repository` is `widgets`
-
-#### Scenario: An unknown repository
-- **WHEN** a client sends `POST /v1/goals` with a `repository_id` that no
-  repository has
-- **THEN** the answer is 404 and names the id
-- **AND** no goal is made
-
-#### Scenario: No repository
-- **WHEN** a client sends `POST /v1/goals` with no `repository_id`
-- **THEN** the daemon refuses it and names `repository_id`
-
-#### Scenario: The list of an older client
-- **WHEN** a client sends `POST /v1/goals` with `repository_ids`
-- **THEN** the daemon refuses it and names `repository_ids`
-
-### Requirement: Repository of a goal answer
-`GoalDto` SHALL carry the repository of the goal as `repository`, one whole
-`RepositoryDto`, as the repository is at the read.
-
-#### Scenario: A goal read
-- **WHEN** a client reads a goal
-- **THEN** `repository` is the `RepositoryDto` of its repository
-- **AND** the answer has no `repos`
-
-#### Scenario: An edited repository
-- **GIVEN** a goal in a repository
-- **WHEN** the base branch of the repository changes and a client reads the goal
-- **THEN** `repository.base_branch` is the new one
-
-#### Scenario: The fields in OpenAPI
-- **WHEN** a client reads the OpenAPI document
-- **THEN** `CreateGoalRequest` requires `repository_id` and `GoalDto` requires
-  `repository`
 
 ### Requirement: Compaction requests of Claude Code
 A Claude Code launch SHALL also count each answered model call in
@@ -3835,23 +3523,10 @@ its other counters, the fallback SHALL add the `thoughtTokens` to the output.
   `thoughtTokens`
 - **THEN** the output is `outputTokens` alone
 
-### Requirement: Base branch of a goal request
-`CreateGoalRequest` SHALL take the named base of the goal as `base_branch`, an
-optional string, and a null one counts as absent (`goal-and-task-lifecycle`,
-"Named base of a goal").
-
-#### Scenario: A named base
-- **WHEN** a client sends `POST /v1/goals` with `base_branch` `feature/search`
-- **THEN** the named base of the new goal is `feature/search`
-
-#### Scenario: A null base
-- **WHEN** a client sends `POST /v1/goals` with a null `base_branch`
-- **THEN** the new goal has no named base
-
-### Requirement: Base branch of a goal-less task request
-`CreateStandaloneTaskRequest`, the body of `POST /v1/tasks`, SHALL take the named
-base of the task as `base_branch`, an optional string, and a null one counts as
-absent (`goal-and-task-lifecycle`, "Named base of a task without a goal").
+### Requirement: Base branch of a task request
+The body of `POST /v1/tasks` with no `parent_id` SHALL take the named base of
+the task as `base_branch`, an optional string, and a null one counts as absent
+(`goal-and-task-lifecycle`, "Named base of a task").
 
 #### Scenario: A named base
 - **WHEN** a client sends `POST /v1/tasks` with `base_branch` `release/2.1`
@@ -3861,34 +3536,646 @@ absent (`goal-and-task-lifecycle`, "Named base of a task without a goal").
 - **WHEN** a client sends `POST /v1/tasks` with a null `base_branch`
 - **THEN** the new task has no named base
 
-### Requirement: Base branch of a goal answer
-`GoalDto.base_branch` SHALL be the base in effect of the goal, and always set.
-`GoalDto.repository.base_branch` stays the base branch of the repository.
+### Requirement: Status of a refused base
+A create SHALL answer 400 for a base name that is not valid, and 409 for a base
+that cannot be looked up, made or pushed (`repositories-branches-and-worktrees`,
+"Check of a named base", "Create with a base that cannot be made").
 
-#### Scenario: A named base
-- **GIVEN** a goal with the named base `feature/search` in a repository on `main`
-- **WHEN** a client reads the goal
-- **THEN** `base_branch` is `feature/search` and `repository.base_branch` is `main`
+#### Scenario: A name that is not valid
+- **WHEN** a client sends `POST /v1/tasks` with `base_branch` `main~1`
+- **THEN** the answer is 400 and names `main~1`
 
-#### Scenario: No named base after an edit of the repository
-- **GIVEN** a goal with no named base in a repository on `main`
-- **WHEN** the base branch of the repository changes to `trunk` and a client reads
-  the goal
-- **THEN** `base_branch` is `trunk`
+#### Scenario: A refused push
+- **WHEN** the remote refuses the push of the new base of a `POST /v1/tasks`
+- **THEN** the answer is 409 and names the branch
 
-### Requirement: Base branch of a task answer
+### Requirement: Parent of a task in a read
+`TaskDto` and `TaskRowDto` SHALL carry `parent_id`, the id of the parent, and
+`parent_step`, the fan-out step that the subtask belongs to
+(`goal-and-task-lifecycle`, "Parent of a task"). Both are null for a task with
+no parent.
+
+#### Scenario: A subtask
+- **WHEN** a client reads a subtask of the step `plan`
+- **THEN** `parent_id` is the id of its parent, and `parent_step` is `plan`
+
+#### Scenario: A subtask of a parent on another daemon
+- **WHEN** a client reads a far subtask on its worker
+- **THEN** `parent_id` is the id of the parent on the source
+
+### Requirement: Landing of a task in a read
+`TaskDto` and `TaskRowDto` SHALL carry `landing`, which is `merge` or `pr`
+(`goal-and-task-lifecycle`, "Landing of a task").
+
+#### Scenario: A task in a repository on pr
+- **WHEN** a client reads a task with no parent that was created in a repository
+  on `pr`
+- **THEN** its `landing` is `pr`
+
+#### Scenario: A subtask of it
+- **WHEN** a client reads a subtask of that task
+- **THEN** its `landing` is `merge`
+
+### Requirement: Wait of a task in a read
+`TaskDto` and `TaskRowDto` SHALL carry `wait`: `approval` while the task waits
+for the approval of its step, `subtasks` while it waits for its subtasks, and
+null otherwise.
+
+#### Scenario: A passed review
+- **WHEN** the agent of a step with the `approved` gate completes it
+- **THEN** the `wait` of the task is `approval`, and its `status` is
+  `in_progress`
+
+#### Scenario: An approval
+- **WHEN** the user approves that step, and the task moves
+- **THEN** its `wait` is null
+
+#### Scenario: A passed plan
+- **WHEN** the agent of a fan-out step completes it while one subtask is not
+  ended
+- **THEN** the `wait` of the task is `subtasks`
+
+### Requirement: Members of a parallel step in a read
+`TaskDto` and `TaskRowDto` SHALL carry `members`: for a task on a parallel step,
+one entry for each member with its `id`, its `title`, its `status` (`running`,
+`completed` or `failed`) and its `report`, and an empty list otherwise. A row
+leaves out each `report`.
+
+#### Scenario: One member completed
+- **GIVEN** a task on a parallel step with two members
+- **WHEN** one member completes, and a client reads the task
+- **THEN** its entry is `completed` with its report, and the other one is
+  `running` with a null report
+
+#### Scenario: A task on another step
+- **WHEN** that task moves to the next step
+- **THEN** its `members` is empty
+
+### Requirement: Count of the subtasks in a read
+`TaskDto` and `TaskRowDto` SHALL carry `subtasks`: one entry for each fan-out
+step of the task, with the id of the `step`, `all`, the number of its subtasks,
+`done`, those that are `finished` or `cancelled`, and `failed`, those that are
+`failed`.
+
+#### Scenario: A task with three subtasks
+- **GIVEN** a task with one `finished`, one `failed` and one `in_progress`
+  subtask of `plan`
+- **WHEN** a client reads the task
+- **THEN** `subtasks` has the entry `plan` with `done` 1, `failed` 1 and `all` 3
+
+#### Scenario: A subtask that changes
+- **WHEN** the last of them finishes
+- **THEN** a `task_updated` event of the parent carries the new counts
+
+#### Scenario: A task with no fan-out step
+- **WHEN** a client reads a task on `develop-review-land`
+- **THEN** its `subtasks` is empty
+
+### Requirement: Create of a subtask
+`POST /v1/tasks` SHALL create a subtask where the request has a `parent_id`,
+with an optional `parent_step` and `depends_on` (`goal-and-task-lifecycle`,
+"Required fields of a subtask create"). The answer is 201 with its `TaskDto`.
+
+#### Scenario: A subtask with no step named
+- **GIVEN** a task on its fan-out step `plan`
+- **WHEN** a client sends the create with its `parent_id`, a title and the
+  agents
+- **THEN** the answer is 201, and the `parent_step` of the new task is `plan`
+
+#### Scenario: A parent on another step
+- **WHEN** the parent is not on the step of the create
+- **THEN** the answer is 409 with the reason
+
+#### Scenario: A field that the parent gives
+- **WHEN** the create has a `workflow`, a `repo_id`, a `base_branch` or an
+  `issue_url` beside `parent_id`
+- **THEN** the answer is 400 and names the field
+
+#### Scenario: An unknown parent
+- **WHEN** no task has the `parent_id`
+- **THEN** the answer is 404 and names the id
+
+### Requirement: Issue of a create
+`POST /v1/tasks` SHALL take the issue of a task with no parent as `issue_url`,
+an optional string, and `TaskDto` gives it back (`issues-and-goals`, "Issue URL
+of a task").
+
+#### Scenario: A task from an issue
+- **WHEN** a client sends the create with an `issue_url`
+- **THEN** the `issue_url` of the new task is that URL
+
+#### Scenario: No issue
+- **WHEN** a client reads a task that came from no issue
+- **THEN** its `issue_url` is null
+
+### Requirement: Approval route
+`POST /v1/tasks/{id}/approve` SHALL approve the step that the task waits on
+(`workflows`, "Approval of a step") and answer 200 with its `TaskDto`. The body
+MAY have a `note`.
+
+#### Scenario: An approval with no note
+- **GIVEN** a task that waits for its approval on `review-spec`
+- **WHEN** the user sends the request with an empty body
+- **THEN** the answer is 200, and the `step` of the task is `plan`
+
+#### Scenario: A task that does not wait
+- **WHEN** the task waits for no approval
+- **THEN** the answer is 409 with the reason
+
+#### Scenario: A second gate that no longer holds
+- **WHEN** the second gate of the step no longer holds
+- **THEN** the answer is 409 with the reason of that gate, and the `wait` is
+  still `approval`
+
+### Requirement: Send-back route
+`POST /v1/tasks/{id}/send-back` SHALL send back the step that the task waits on
+(`workflows`, "Send back of a step") and answer 200 with its `TaskDto`. The body
+MUST have a `note` that is not blank.
+
+#### Scenario: A send back
+- **GIVEN** a task that waits for its approval on `review-spec`
+- **WHEN** the user sends the note `Cover the offline case`
+- **THEN** the answer is 200, and the `step` of the task is `specify`
+
+#### Scenario: A blank note
+- **WHEN** the `note` is absent or blank
+- **THEN** the answer is 400 and names `note`, and the task still waits
+
+#### Scenario: A task that does not wait
+- **WHEN** the task waits for no approval
+- **THEN** the answer is 409 with the reason
+
+### Requirement: Caller of the approval routes
+The approval route and the send-back route SHALL answer 403 to a request of an
+agent session, whatever its seat (`workflows`, "Caller of an approval").
+
+#### Scenario: The orchestrator of a task
+- **WHEN** the agent of the fan-out step sends an approval of its own task or of
+  a subtask
+- **THEN** the answer is 403, and the task still waits
+
+### Requirement: Approval routes of a far task
+For a far task whose host is not `ready`, the approval route and the send-back
+route SHALL answer 409 with the name and the status of the host (`hosts`,
+"Approval while the host is away").
+
+#### Scenario: A host that is down
+- **WHEN** the user approves a far task while its host is `down`
+- **THEN** the answer is 409 and names the host and `down`
+
+#### Scenario: A ready host
+- **WHEN** the user approves a far task while its host is `ready`
+- **THEN** the answer is the `TaskDto` of the source, with the step that the
+  worker moved to
+
+### Requirement: Event of a wait and of a member
+Each start and end of a wait, and each end of a member of a parallel step, SHALL
+publish `task_updated` with the whole task.
+
+#### Scenario: The start of a wait
+- **WHEN** a task starts to wait for its approval
+- **THEN** `task_updated` carries `wait` `approval`
+
+#### Scenario: The end of a member
+- **WHEN** one member of a parallel step completes
+- **THEN** `task_updated` carries `members` with that member `completed`
+
+### Requirement: Events of a subtask
+`task_created`, `task_updated` and `task_deleted` SHALL cover a subtask as each
+other task, and each one carries its `parent_id`.
+
+#### Scenario: A new subtask
+- **WHEN** an orchestrator creates a subtask
+- **THEN** `task_created` carries it with its `parent_id`
+
+#### Scenario: A deleted subtask
+- **WHEN** a deletion of a task takes its subtasks
+- **THEN** one `task_deleted` goes out for each of them
+
+### Requirement: Tree filter
+The filter `tree=<id>` of the task list, the session listing, the event listing
+and the event stream SHALL keep what belongs to that task or to a subtask of it,
+at each depth. `task=<id>` keeps what belongs to that one task.
+
+#### Scenario: A tree of three levels
+- **GIVEN** a task with a subtask that has a subtask of its own
+- **WHEN** a client lists the sessions with `tree` as the id of the first
+- **THEN** the page has the sessions of the three tasks
+
+#### Scenario: One task of it
+- **WHEN** a client lists the sessions with `task` as the id of the first
+- **THEN** the page has the sessions of that task alone
+
+#### Scenario: Both filters
+- **WHEN** a request has `task` and `tree`
+- **THEN** the answer is 400 and names both
+
+### Requirement: Filters of the tree in the task list
+`top=true` SHALL keep the tasks with no parent, and `parent=<id>` the subtasks
+of one task (`goal-and-task-lifecycle`, "List of tasks with no parent").
+
+#### Scenario: The top tasks
+- **WHEN** a client reads `GET /v1/tasks?top=true`
+- **THEN** no entry has a `parent_id`
+
+#### Scenario: The subtasks of one task
+- **WHEN** a client reads `GET /v1/tasks?parent=<id>`
+- **THEN** each entry has that `parent_id`
+
+### Requirement: Usage of a task with its subtasks
+`TaskDto` and `TaskRowDto` SHALL carry `tree_usage`: the sum of the usage of the
+task and of each subtask below it, in the fields of a usage. `usage` stays the
+usage of the task itself.
+
+#### Scenario: A parent with two subtasks
+- **GIVEN** a task and two subtasks, each with usage
+- **WHEN** a client reads the task
+- **THEN** `tree_usage` is the sum of the three, and `usage` is its own
+
+#### Scenario: A task with no subtask
+- **WHEN** a client reads it
+- **THEN** `tree_usage` is equal to the total of its `usage`
+
+#### Scenario: A deep tree
+- **WHEN** a subtask of a subtask reports usage
+- **THEN** the `tree_usage` of the task at the top counts it once
+
+### Requirement: Options of a repository in the API
+`RepositoryDto` SHALL carry `landing` and `specification`, and the requests that
+register, clone and edit a repository take both as optional
+(`repositories-branches-and-worktrees`, "Setting of the two options").
+
+#### Scenario: A create with no option
+- **WHEN** a client registers a repository and names neither
+- **THEN** its `landing` is `merge` and its `specification` is `openspec`
+
+#### Scenario: An edit
+- **WHEN** a client edits the `landing` to `pr`
+- **THEN** the answer and the `repository_updated` event carry `pr`
+
+#### Scenario: A value that is not permitted
+- **WHEN** a client sends the `landing` `rebase`
+- **THEN** the answer is 400 and names `merge` and `pr`
+
+### Requirement: Specification scope of a skill
+The skill routes SHALL take `specification` as one of the scopes of a skill, and
+the shipped `openspec` skill has it (`specification-tools`, "Skill of a
+specification tool").
+
+#### Scenario: The skill list
+- **WHEN** a client reads `GET /v1/skills`
+- **THEN** the entry of `openspec` has the scope `specification`
+
+#### Scenario: A skill of the user
+- **WHEN** a client creates a skill with the scope `specification`
+- **THEN** the daemon accepts it and gives the scope back
+
+### Requirement: Removed routes
+No route SHALL live under `/v1/goals`, and no alias or redirect stands for one.
+
+#### Scenario: A call of an old route
+- **WHEN** a client sends `GET /v1/goals`, or a request to a path below it
+- **THEN** the answer is 404
+
+#### Scenario: The API document
+- **WHEN** a client reads the OpenAPI document
+- **THEN** it has no path under `/v1/goals`, and no schema of a goal or of a
+  plan document
+
+### Requirement: Removed filters
+A request with the filter `goal` or `no_goal` SHALL be refused, so that an older
+client does not read a list as a narrowed one.
+
+#### Scenario: An older client
+- **WHEN** a client sends `GET /v1/tasks?goal=<id>`
+- **THEN** the answer is 400 and names `goal`
+
+### Requirement: Events with no task scope
+These events SHALL belong to no task, so a stream with the filter `task` or
+`tree` carries none of them:
+
+```
+ai_permissions_updated
+pull_requests_changed
+forge_settings_updated
+host_updated
+ai_gateway_updated, ai_gateway_deleted
+issues_changed
+explanation_updated    of a pull request
+```
+
+#### Scenario: A stream of one task
+- **WHEN** a client filters the stream by a task, and one of these events occurs
+- **THEN** the stream does not carry it
+
+#### Scenario: A stream with no filter
+- **WHEN** a client opens the stream with no filter
+- **THEN** it carries each of them
+
+### Requirement: Report of a far task between two releases
+A source SHALL read a report of a worker of the release before, which has no
+`parent_id`, no `wait`, no `members` and no `landing`, and take each one as
+absent (`hosts`, "Work under way between two releases"). A worker SHALL answer a
+source of that release with each field that the release reads.
+
+#### Scenario: A report with no new field
+- **GIVEN** a far task that runs on a worker of the release before
+- **WHEN** the source reads its report
+- **THEN** the read succeeds, and the source keeps the parent and the landing
+  that it has
+
+#### Scenario: A field that this release does not have
+- **WHEN** that report has a field that this release removed
+- **THEN** the source ignores it
+
+#### Scenario: An older source
+- **GIVEN** a worker that was updated, with a far task of a source of the
+  release before
+- **WHEN** that source reads the task
+- **THEN** its status, step, reason, branch, request and merge commit are in the
+  fields that the source knows
+
+### Requirement: Worker sessions in the session listing
+A `task` or `tree` filter SHALL also list the worker sessions of each far task
+in its scope (`hosts`, "Worker sessions in a list of a task").
+
+#### Scenario: A task with a far subtask
+- **WHEN** a client lists the sessions of a far task, or of the tree of a task
+  with a far subtask
+- **THEN** the page has the worker sessions, ended ones too, with their host
+
+#### Scenario: Pages of local and far rows
+- **WHEN** a listing has local rows and far rows
+- **THEN** the pages and `total` cover the merged rows
+
+### Requirement: Query fields of the session listing
+`SessionPageQuery` SHALL keep `agent`, `dir`, `since`, `until`, `q`, `status`,
+`seat`, `task`, `tree`, `pull_request`, `attention`, `all`, `limit` and
+`cursor`.
+
+#### Scenario: The agent filter
+- **WHEN** a client filters by agent
+- **THEN** the page has only the Ariadne work of that agent
+
+#### Scenario: The task filter
+- **WHEN** a client filters by `task`
+- **THEN** the page has the sessions of that one task
+
+#### Scenario: The tree filter
+- **WHEN** a client filters by `tree`
+- **THEN** the page has the sessions of that task and of its subtasks
+
+#### Scenario: The seat filter
+- **WHEN** a client filters by `seat`
+- **THEN** the page has the sessions of that one seat
+
+#### Scenario: The status filter
+- **WHEN** a client filters by `status`
+- **THEN** the page has the sessions of that one status
+
+#### Scenario: The attention filter
+- **WHEN** a client filters by `attention`
+- **THEN** the page has only the sessions that wait on somebody
+
+### Requirement: Live trees filter
+`live=true` SHALL keep each tree whose task with no parent is `pending`, `ready`
+or `in_progress`, with each subtask of it, ended ones too.
+
+#### Scenario: An ended subtask of a live task
+- **GIVEN** an `in_progress` task with a `finished` subtask
+- **WHEN** a client sends `live=true`
+- **THEN** the pages have both
+
+#### Scenario: Work of an ended task
+- **GIVEN** a `finished` task with its subtasks
+- **WHEN** a client sends `live=true`
+- **THEN** no page has one of them
+
+#### Scenario: A failed task with no parent
+- **GIVEN** a `failed` task with no parent
+- **WHEN** a client sends `live=true`
+- **THEN** no page has that task
+
+### Requirement: Steps of a task row
+Each task row SHALL carry `steps`, one short entry for each saved step: its
+`id`, its `title`, its `form`, its `gates`, the shared `session`, and the id and
+the title of each member. It leaves out the description, the skills, the ranks
+and the subflow.
+
+#### Scenario: A task with a workflow
+- **WHEN** a list has a task on `specification`
+- **THEN** its row carries `steps` with five entries, and `review-spec` has the
+  gate `approved`
+
+#### Scenario: A subtask
+- **WHEN** the list has a subtask
+- **THEN** its row carries the steps of the subflow
+
+#### Scenario: A task with no workflow
+- **WHEN** the list has a task with no workflow
+- **THEN** its `steps` is empty
+
+### Requirement: Attention on an awaited agent
+Attention SHALL be raised only on an agent that somebody still waits on: the
+agent of a column that the task left, and the orchestrator of an ended task,
+raise none.
+
+#### Scenario: A column that the task left
+- **WHEN** an event of the agent of a left column asks for attention
+- **THEN** no attention is raised
+
+#### Scenario: A passed fan-out step
+- **GIVEN** a task that waits for its subtasks
+- **WHEN** an event of the agent of its fan-out step asks for attention
+- **THEN** the attention is raised, because that agent still answers for the
+  subtasks
+
+#### Scenario: An orchestrator of a finished task
+- **WHEN** an event of the orchestrator of a finished task asks for attention
+- **THEN** no attention is raised
+
+### Requirement: Usage of a task
+The usage of each session of a task SHALL roll up to the task, the session of
+its orchestrator included.
+
+#### Scenario: Reported usage
+- **WHEN** a session of a task reports usage
+- **THEN** the task has it
+
+#### Scenario: A task with an orchestrator
+- **WHEN** the agent of its fan-out step reports usage
+- **THEN** the task has it, and the split by agent names that step
+
+#### Scenario: Many tasks in one batch
+- **WHEN** many tasks are read in one batch
+- **THEN** each reads what it reads alone
+
+### Requirement: Estimated mark of a backfilled cost
+The backfill SHALL set `cost_estimated`.
+
+#### Scenario: A task with past usage
+- **WHEN** a task holds past usage
+- **THEN** its cost is estimated
+
+#### Scenario: A parent of that task
+- **WHEN** a client reads the `tree_usage` of its parent
+- **THEN** that cost is estimated too
+
+### Requirement: Removal of events with their subject
+An event SHALL go with what it was reported against: a deleted session takes its
+events, and a deleted task takes its own.
+
+#### Scenario: A deleted tree
+- **WHEN** a task is deleted with its subtasks
+- **THEN** no event of its sessions, of its subtasks or of their sessions stays
+
+### Requirement: Events read of a far task
+On a source daemon, `session=far~TASK_ID~WORKER_SESSION_ID`, or a `task` that
+names a far task with no `session`, SHALL be read from the worker (`hosts`,
+"Events of a far session").
+
+#### Scenario: A far session and a far task
+- **WHEN** a client reads the events of a far session or a far task
+- **THEN** they come from the worker, and keep the scope of the source task
+
+#### Scenario: Events of another task or session
+- **WHEN** a far read asks for events of another task or session, or names a
+  worker session of another task
+- **THEN** the answer is empty
+
+#### Scenario: The tree of a local parent
+- **WHEN** a client reads the events of a local task with `tree`, and one of its
+  subtasks is far
+- **THEN** the answer has the events of this daemon, and no worker is read
+  (`hosts`, "Events read of a parent")
+
+#### Scenario: A different or unreachable worker
+- **WHEN** a far read names a different worker or an unreachable one
+- **THEN** the answer is an error that names it
+
+### Requirement: Task scope of an explanation event
+The explanation event of a task SHALL have the scope of that task.
+
+#### Scenario: A stream of the tree of the task
+- **WHEN** a client filters the stream by the task, or by the tree that it is in
+- **THEN** it gets the event
+
+### Requirement: Fields of a worker draft
+The request of a remote draft SHALL have `source_daemon_id`, `workflow` (its
+`name` and its ordered `steps`), `landing`, `agents`, `title` and `description`.
+It has `parent` (the `id`, the `title` and the `step`) for a subtask alone, and
+`issue_url` and `base_branch` only where the task has one. What each one holds
+is in `hosts`, "Content of a worker draft" and "Base of a worker draft".
+
+#### Scenario: A draft of a subtask
+- **WHEN** a source sends the draft of a subtask
+- **THEN** the request carries its parent, its workflow, its landing and its
+  agents
+
+#### Scenario: A draft of a task with no parent
+- **WHEN** a source sends the draft of a task with no parent
+- **THEN** the request has no `parent`
+
+### Requirement: Parent id of a remote task
+The `parent_id` of a remote subtask SHALL name the parent on the source.
+
+#### Scenario: A remote subtask
+- **WHEN** a client reads a remote subtask on its worker
+- **THEN** `parent_id` is the task of the source daemon
+
+### Requirement: Title of the parent of a remote task
+`TaskDto` SHALL carry the optional string `parent_title`. On the worker of a
+subtask of another daemon it is the title of the parent as the source sent it,
+because the worker does not have the parent. It is null for each other task,
+whose parent a client reads by its `parent_id`. A client takes an absent field as
+null, because a daemon of the release before sends none.
+
+#### Scenario: A remote subtask
+- **GIVEN** a draft whose source names the parent "Source parent"
+- **WHEN** a client reads the task on its worker
+- **THEN** `parent_title` is "Source parent"
+
+#### Scenario: A task with no parent
+- **WHEN** a client reads a remote task whose source names no parent
+- **THEN** `parent_title` is null
+
+#### Scenario: A subtask of a parent on this daemon
+- **WHEN** a client reads a subtask on the daemon that has its parent
+- **THEN** `parent_title` is null
+
+### Requirement: No parent on a worker
+Reads, transitions, usage, sessions and diffs of a remote subtask SHALL NOT
+require its parent on the worker.
+
+#### Scenario: A worker with no parent
+- **WHEN** a worker has a remote subtask and no task for its parent
+- **THEN** its reads, transitions, usage, sessions and diffs work
+
+### Requirement: Event of a replaced title
+A replacement SHALL publish the existing `task_updated` event with the new
+title.
+
+#### Scenario: A replaced title
+- **WHEN** the title of a task is replaced
+- **THEN** `task_updated` carries the new title
+
+#### Scenario: The events of a worker title
+- **WHEN** a worker agent replaces a title
+- **THEN** its events carry the new title
+
+### Requirement: Event of a task that is deleted
+The deletion of a task SHALL publish `task_deleted` with the id of the task, in
+the scope of the task and of the tree that it was in.
+
+#### Scenario: A stream of one tree
+- **GIVEN** a stream that follows the tree of one task
+- **WHEN** a subtask in it is deleted
+- **THEN** the stream carries `task_deleted` with the id of the subtask
+
+### Requirement: Repository of a task request
+`POST /v1/tasks` with no `parent_id` SHALL take the repository of the task as
+`repo_id`, a required string with the id of a registered repository.
+
+#### Scenario: A registered repository
+- **WHEN** a client sends the create with the `repo_id` of a registered
+  repository
+- **THEN** the new task has that repository
+
+#### Scenario: An unknown repository
+- **WHEN** the `repo_id` is one that no repository has
+- **THEN** the answer is 404 and names the id
+- **AND** no task is made
+
+#### Scenario: No repository
+- **WHEN** the create has no `repo_id`
+- **THEN** the daemon refuses it and names `repo_id`
+
+### Requirement: Base in effect of a task answer
 `TaskDto.base_branch` SHALL be the base in effect of the task, and always set.
 
-#### Scenario: A task of a goal
-- **GIVEN** a goal with the named base `feature/search`
-- **WHEN** a client reads a task of the goal
+#### Scenario: A task with a named base
+- **GIVEN** a task with no parent and with the named base `feature/search`, in a
+  repository on `main`
+- **WHEN** a client reads the task
 - **THEN** `base_branch` is `feature/search`
+
+#### Scenario: No named base after an edit of the repository
+- **GIVEN** a task with no named base in a repository on `main`
+- **WHEN** the base branch of the repository changes to `trunk` and a client
+  reads the task
+- **THEN** `base_branch` is `trunk`
+
+#### Scenario: A subtask
+- **GIVEN** a task on the branch `add-search-x1`
+- **WHEN** a client reads a subtask of it
+- **THEN** `base_branch` is `add-search-x1`
 
 #### Scenario: A task of a pull request operation
 - **GIVEN** a review task of a request onto `release/2.1`, in a repository on
   `main`
 - **WHEN** a client reads the task
-- **THEN** `base_branch` is `main`, and the base of the request is in the request
+- **THEN** `base_branch` is `main`, and the base of the request is in the
+  request
 
 #### Scenario: A row of a task list
 - **WHEN** a client reads a page of tasks
@@ -3896,33 +4183,13 @@ absent (`goal-and-task-lifecycle`, "Named base of a task without a goal").
 
 #### Scenario: The fields in OpenAPI
 - **WHEN** a client reads the OpenAPI document
-- **THEN** `GoalDto` and `TaskDto` require `base_branch`, and the two create
-  requests have it as optional
+- **THEN** `TaskDto` requires `base_branch`, and the create request has it as
+  optional
 
-### Requirement: Absent base branch of an older daemon
-A reader SHALL accept a goal and a task with no `base_branch`, which an older
-daemon sends. It takes `repository.base_branch` for the goal, and shows no base
-for the task.
-
-#### Scenario: A goal of an older host
-- **GIVEN** a host of an older release with a goal in a repository on `main`
-- **WHEN** the CLI or the app reads the goal
-- **THEN** it shows the base `main`
+### Requirement: Absent base branch in an older answer
+A reader SHALL accept a task with no `base_branch`, which an older daemon sends,
+and shows no base for it.
 
 #### Scenario: A task of an older host
 - **WHEN** the CLI or the app reads a task of that host
 - **THEN** the read is no error, and the base of the task is not shown
-
-### Requirement: Status of a refused base
-A create SHALL answer 400 for a base name that is not valid, and 409 for a base
-that cannot be looked up, made or pushed
-(`repositories-branches-and-worktrees`, "Check of a named base", "Create with a
-base that cannot be made").
-
-#### Scenario: A name that is not valid
-- **WHEN** a client sends `POST /v1/goals` with `base_branch` `main~1`
-- **THEN** the answer is 400 and names `main~1`
-
-#### Scenario: A refused push
-- **WHEN** the remote refuses the push of the new base of a `POST /v1/tasks`
-- **THEN** the answer is 409 and names the branch

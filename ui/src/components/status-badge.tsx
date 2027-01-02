@@ -1,5 +1,5 @@
 /**
- * The pill a goal, task or session status is shown as.
+ * The pill a task or session status is shown as.
  *
  * Colour carries the meaning here, so the badge takes it rather than picking
  * it: each feature's status module owns the tone (and the dot) for its own
@@ -7,7 +7,7 @@
  * pill wherever it appears, and keeps the colours in one file per feature.
  *
  * `box` is the one thing the call sites still differ on, because they always
- * have: the goal and session pills are the bordered badge box (a fixed height,
+ * have: the session pills are the bordered badge box (a fixed height,
  * so the border does not grow them), the board's are plain spans that size
  * themselves. Both are kept as they were rather than picked for them here.
  *

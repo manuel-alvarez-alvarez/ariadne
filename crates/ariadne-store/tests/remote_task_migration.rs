@@ -1,4 +1,5 @@
 //! Remote execution preserves local and linked task records during migration.
+use ariadne_core::{Actor, SessionStatus, TaskStatus};
 use ariadne_store::{SessionFilter, Store};
 
 #[tokio::test]
@@ -44,8 +45,7 @@ async fn remote_execution_migration_keeps_existing_tasks_and_their_children() {
         .execute(&pool).await.unwrap();
     pool.close().await;
     let store = Store::open(&path).await.unwrap();
-    assert_eq!(store.list_goals(&[]).await.unwrap().len(), 2);
-    let goal = store.get_goal("local").await.unwrap();
+    let goal = store.get_task("local").await.unwrap();
     assert_eq!(goal.title, "Local");
     assert_eq!(goal.title_source, None);
     let legacy = store.get_task("local-task").await.unwrap();
@@ -53,7 +53,7 @@ async fn remote_execution_migration_keeps_existing_tasks_and_their_children() {
     assert_eq!(legacy.title_source, None);
     for error in [
         store
-            .set_goal_title("local", "Replacement")
+            .set_task_title("local", "Replacement")
             .await
             .unwrap_err(),
         store
@@ -76,13 +76,11 @@ async fn remote_execution_migration_keeps_existing_tasks_and_their_children() {
             .as_deref(),
         Some("source-task")
     );
-    assert!(
-        store
-            .tasks_without_local_goals(Default::default())
-            .await
-            .unwrap()
-            .is_empty()
-    );
+    // None of them is the copy of a task of another daemon.
+    for id in ["local", "local-task", "linked", "linked-task"] {
+        let context = store.remote_task_context(id).await.unwrap();
+        assert!(context.is_none(), "{id}");
+    }
     assert_eq!(
         store
             .list_sessions(SessionFilter::default())
@@ -103,7 +101,15 @@ async fn remote_execution_migration_keeps_existing_tasks_and_their_children() {
             .len(),
         1
     );
-    store.delete_goal("linked").await.unwrap();
+    store
+        .set_session_status("session", SessionStatus::Exited)
+        .await
+        .unwrap();
+    store
+        .transition_task("linked", TaskStatus::Cancelled, Actor::User, None, None)
+        .await
+        .unwrap();
+    store.delete_task("linked").await.unwrap();
     assert!(store.get_task("linked-task").await.is_err());
     assert!(store.get_session("session").await.is_err());
     assert!(store.get_task("local-task").await.is_ok());

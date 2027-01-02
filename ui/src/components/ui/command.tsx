@@ -52,16 +52,22 @@ function CommandDialog({
   description = "Search for a command to run...",
   children,
   className,
+  finalFocus,
   ...props
 }: Omit<React.ComponentProps<typeof Dialog>, "children"> & {
   title?: string
   description?: string
   className?: string
+  /** Where the focus goes at the close, as the dialog takes it. */
+  finalFocus?: React.ComponentProps<typeof DialogContent>["finalFocus"]
   children: React.ReactNode
 }) {
   return (
     <Dialog {...props}>
-      <DialogContent className={cn("mt-[25vh] overflow-hidden rounded-xl p-0", className)}>
+      <DialogContent
+        finalFocus={finalFocus}
+        className={cn("mt-[25vh] overflow-hidden rounded-xl p-0", className)}
+      >
         <OverlayHeader hidden title={title} description={description} />
         {children}
       </DialogContent>

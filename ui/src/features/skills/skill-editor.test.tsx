@@ -35,7 +35,7 @@ const REWRITTEN: SkillDto = aSkill({
 const ORCHESTRATION: SkillDto = aSkill({
   name: "orchestration",
   seat: "orchestrator",
-  summary: "Plan a goal.",
+  summary: "Plan a task.",
 })
 
 const MINE: SkillDto = aSkill({
@@ -98,9 +98,9 @@ describe("the document", () => {
     expect(screen.getByText("shipped · edited")).toBeDefined()
   })
 
-  it("marks the orchestrator's own playbook as not a task staffing choice", () => {
+  it("marks the orchestrator's own playbook as a choice of a fan-out step alone", () => {
     renderEditor(ORCHESTRATION)
-    expect(screen.getByText("orchestrator only")).toBeDefined()
+    expect(screen.getByText("fan-out step only")).toBeDefined()
   })
 
   it("marks the skill of the explanations as not a task staffing choice", () => {
@@ -111,7 +111,7 @@ describe("the document", () => {
   it("says nothing extra beside a skill that staffs task agents", () => {
     renderEditor(SHIPPED)
     expect(screen.queryByText("explanations only")).toBeNull()
-    expect(screen.queryByText("orchestrator only")).toBeNull()
+    expect(screen.queryByText("fan-out step only")).toBeNull()
   })
 
   it("saves nothing until the text differs, and sends the whole document", async () => {

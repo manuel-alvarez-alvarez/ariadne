@@ -229,7 +229,7 @@ type ConsoleProps = {
   className?: string
   /** The session, for the menu's Switch; without it the menu offers none. */
   session?: SessionDto
-  /** False where the session's goal is cancelled and a switch has nowhere to go. */
+  /** False where the session's task is cancelled and a switch has nowhere to go. */
   canSwitch?: boolean
   onResumed?: (session: SessionDto) => void
   onSwitched?: (session: SessionDto) => void

@@ -3,15 +3,15 @@
  *
  * The table is five data columns wide and the row actions: Repository (the path
  * and, muted below, its base branch), Forge (`owner/name` over a pill for the
- * kind and the webhook pill), Setup (a labelled row each for the workflow and
- * the permission mode), Hosts (a pill per named host) and Description. The facts
+ * kind and the webhook pill), Setup (a labelled row each for the workflow, the
+ * landing, the specification tool and the permission mode), Hosts (a pill per named host) and Description. The facts
  * are the pills of the Forge tables (`fact-pill.tsx`), and a narrow window folds
  * the table as it folds those (`forge-table.tsx`). The rows do not expand:
  * everything a repository is is already in the row, and the edit dialog is where
  * the rest of it happens.
  *
- * Goals reference these live: a goal is created against registered
- * repositories, and an edit here shows up in every goal that works in one.
+ * Tasks reference these live: a task is created against a registered
+ * repository, and an edit here shows up in every task that works in one.
  * Nothing polls — the SSE dispatcher invalidates the list, so a repository
  * registered from the CLI shows up on its own.
  */
@@ -60,6 +60,7 @@ import { NoRepositories as SharedNoRepositories } from "./no-repositories"
 import { permissionModeMark } from "./permission-modes"
 import { repositoriesQueryOptions, tunnelQueryOptions } from "./queries"
 import { RepositoryFormDialog } from "./repository-form-dialog"
+import { LANDING_MARKS, SPECIFICATION_MARKS } from "./repository-options"
 import { WebhookPill } from "./webhook-pill"
 
 const HOSTS_COLUMN = { header: "Hosts" }
@@ -108,7 +109,7 @@ export function RepositoriesPage() {
     <div className="flex flex-col gap-4">
       <PageHeader
         title="Repositories"
-        description="The git checkouts goals are created against. Each row shows the path and the branch task worktrees are cut from, the forge and its webhook, the workflow and how agents' permission requests are answered, the hosts that hold a checkout, and what it is for."
+        description="The git checkouts tasks are created against. Each row shows the path and the branch task worktrees are cut from, the forge and its webhook, the workflow, how work lands, the specification tool and how agents' permission requests are answered, the hosts that hold a checkout, and what it is for."
         actions={
           <Button onClick={openCreate}>
             <PlusIcon />
@@ -222,7 +223,7 @@ function RepositoryRow({
       </TableCell>
       {/* The least width keeps the pills more than their icons in WebKit, which
           would shrink a cell whose content can be cut to nothing. */}
-      <TableCell className={cn(LINE, "@min-[60rem]/table:max-w-56 @min-[60rem]/table:min-w-46")}>
+      <TableCell className={cn(LINE, "@min-[60rem]/table:max-w-56 @min-[60rem]/table:min-w-47")}>
         {/* The words share a column, so the pills align. */}
         <span className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-1.5 gap-y-1 text-xs">
           <PillWord>Workflow</PillWord>
@@ -236,6 +237,10 @@ function RepositoryRow({
             }}
             to={paths.workflow(repository.default_workflow)}
           />
+          <PillWord>Landing</PillWord>
+          <FactPill fact="Landing" mark={LANDING_MARKS[repository.landing]} />
+          <PillWord>Spec</PillWord>
+          <FactPill fact="Specification" mark={SPECIFICATION_MARKS[repository.specification]} />
           <PillWord>Permissions</PillWord>
           <FactPill fact="Permission mode" mark={permissionModeMark(repository.permission_mode)} />
         </span>

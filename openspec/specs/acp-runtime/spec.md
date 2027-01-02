@@ -268,12 +268,12 @@ session.
 
 ### Requirement: Kept options and modes
 The runtime SHALL keep the configuration options and the ACP session modes that
-the answer to the open carries, for the pins (see "Model option") and the plan
-mode (see "Order of the plan mode call").
+the answer to the open carries, for the pins (see "Model option") and the
+default mode (see "Call that sets the default mode").
 
 #### Scenario: Modes in the answer
 - **GIVEN** an agent whose `session/new` answer carries session modes
-- **WHEN** the runtime sets the plan mode
+- **WHEN** the runtime sets the default mode
 - **THEN** it uses the modes of that answer
 
 ### Requirement: Model of a gateway session from its environment
@@ -1466,23 +1466,6 @@ A slash command SHALL carry no cancelled-turn note.
 - **WHEN** the user sends a slash command
 - **THEN** it has no note
 
-### Requirement: Permission mode of a session
-The ACP permission mode SHALL be the repository's
-(`repositories-branches-and-worktrees`), read at launch: a task's sessions take
-its repository's, an orchestrator its goal's repository's, and a PR session
-its request's repository's.
-
-#### Scenario: An orchestrator of a goal
-- **GIVEN** a goal whose repository is set to `ask`
-- **WHEN** its orchestrator launches
-- **THEN** the session runs in `ask`
-
-#### Scenario: An orchestrator of a goal with two repositories
-- **GIVEN** a goal that had two repositories before the upgrade, and the one that
-  it kept is set to `ask`
-- **WHEN** its orchestrator launches
-- **THEN** the session runs in `ask`
-
 ### Requirement: Auto mode
 `auto` SHALL select the first allowing option, then the first option, and cancel
 only an empty list.
@@ -1596,58 +1579,6 @@ The tool name of a permission request SHALL be `toolCall.name`, else
 - **GIVEN** a request with `toolCall.name` `Bash`
 - **WHEN** the runtime records it
 - **THEN** the tool name is `Bash`
-
-### Requirement: Ariadne tool of a planning orchestrator
-While the goal is in `planning`, the daemon SHALL answer the orchestrator's
-permission request for a tool of Ariadne's MCP server with the agent's allowing
-option (the choice of a console answer), in `auto`, `ask`, `learn` and `ai`. In
-plan mode, an Ariadne tool call is such a permission request (`planning-a-goal`,
-"Permission for the Ariadne tools").
-
-#### Scenario: Every permission mode
-- **GIVEN** a planning orchestrator in any permission mode
-- **WHEN** it calls an Ariadne tool
-- **THEN** the call is allowed with no console request
-
-### Requirement: Record of a planning answer
-The daemon SHALL record that answer as it records its answers to `ExitPlanMode`
-(see "Record of a refused ExitPlanMode").
-
-#### Scenario: An allowed Ariadne tool
-- **GIVEN** a planning orchestrator
-- **WHEN** the daemon allows its Ariadne tool
-- **THEN** the request and the reply are recorded
-
-### Requirement: Name of an Ariadne tool
-The tool SHALL be Ariadne's where its name is `mcp__<server>__<tool>`, with
-`<server>` the name of the server the daemon passed at launch and `<tool>`
-holding no `__`.
-
-#### Scenario: A name that only starts like Ariadne's
-- **GIVEN** a tool name that starts like Ariadne's but has another form
-- **WHEN** the daemon reads it
-- **THEN** the tool is not Ariadne's
-
-### Requirement: Permission mode of every other tool
-A tool of a planning orchestrator that is not Ariadne's SHALL keep the
-repository's mode, except `ExitPlanMode` (see "ExitPlanMode of a planning
-orchestrator"), as does every tool of a column's agent, a pull request session
-and an orchestrator out of `planning`.
-
-#### Scenario: Another server
-- **GIVEN** a planning orchestrator
-- **WHEN** it calls a tool of another server
-- **THEN** the permission mode answers it
-
-#### Scenario: A column agent
-- **GIVEN** a column agent
-- **WHEN** it calls an Ariadne tool
-- **THEN** the permission mode answers it
-
-#### Scenario: After the approval
-- **GIVEN** an orchestrator after the approval of its plan
-- **WHEN** it calls an Ariadne tool
-- **THEN** the permission mode answers it
 
 ### Requirement: Learned permission row
 The store SHALL keep one learned permission row per repository, tool name, level
@@ -3385,176 +3316,12 @@ so Codex asks in its default mode too.
 - **WHEN** Codex needs an answer
 - **THEN** it can ask with `request_user_input`
 
-### Requirement: Plan mode of a planning orchestrator
-The orchestrator of a goal in `planning` SHALL run in the plan mode of its
-agent.
-
-#### Scenario: A planning orchestrator
-- **GIVEN** a goal in `planning`
-- **WHEN** its orchestrator launches
-- **THEN** it is put in plan mode
-
-### Requirement: No setting for plan mode
-No setting SHALL turn the plan mode of a planning orchestrator off.
-
-#### Scenario: A configured daemon
-- **GIVEN** each daemon setting
-- **WHEN** a planning orchestrator launches
-- **THEN** it runs in plan mode
-
-### Requirement: Detection of plan mode
-An agent SHALL count as offering plan mode when it offers a session mode with
-the id `plan`. The runtime finds a configuration option of category `mode` with
-the value `plan`, else an ACP session mode with the id `plan`.
-
-#### Scenario: A session mode alone
-- **GIVEN** an agent with no mode option and a `plan` session mode
-- **WHEN** the runtime sets plan mode
-- **THEN** it puts the session in that session mode
-
-### Requirement: Launches with plan mode
-The launch file SHALL carry `planMode`. The launcher sets it for every
-orchestrator launch whose goal is in `planning`: a spawn, a respawn, a resume,
-and a switch to another agent.
-
-#### Scenario: A plan mode launch
-- **WHEN** the launcher makes a launch for a planning orchestrator
-- **THEN** the launch file tells the runtime
-
-#### Scenario: A resume and a switch
-- **GIVEN** a planning orchestrator
-- **WHEN** it resumes, or switches to another agent
-- **THEN** it is put in plan mode again
-
-### Requirement: Launches without plan mode
-The launcher SHALL never set `planMode` for a column's agent, a pull request
-session, or an orchestrator of a goal out of `planning`.
-
-#### Scenario: A column agent
-- **WHEN** a column agent launches
-- **THEN** it gets no `plan` mode call
-
-#### Scenario: An active goal
-- **WHEN** the orchestrator of an active goal launches
-- **THEN** it gets no `plan` mode call
-
-### Requirement: Order of the plan mode call
-With `planMode`, the runtime SHALL set `plan` after the pins (see "Model
-option") and before the first prompt.
-
-#### Scenario: The first prompt
-- **GIVEN** a planning orchestrator with a model pin
-- **WHEN** it launches
-- **THEN** `plan` is set after the pin and before the first prompt
-
-### Requirement: Call that sets plan mode
-The runtime SHALL set plan mode with `session/set_config_option` on the mode
-option, else with `session/set_mode`.
-
-#### Scenario: A mode option
-- **GIVEN** an agent with a mode option
-- **WHEN** plan mode is set
-- **THEN** the call is `session/set_config_option`
-
-### Requirement: Agent without plan mode
-An agent that offers no plan mode, such as Codex, SHALL get no mode call.
-
-#### Scenario: No plan mode
-- **GIVEN** an agent without a plan mode
-- **WHEN** a planning orchestrator launches
-- **THEN** it gets no `plan` mode call
-
-### Requirement: Refused plan mode
-A refused or failed plan mode call SHALL NOT stop the launch: the session runs
-in the agent's own mode.
-
-#### Scenario: A refused call
-- **GIVEN** an agent that refuses `plan`
-- **WHEN** the orchestrator launches
-- **THEN** the session runs in the agent's own mode
-
-### Requirement: Event of a refused plan mode
-For a refused or failed plan mode call, a `session.pin_fallback` event SHALL
-name the option `mode`, the value `plan`, the mode the agent runs in, and the
-reason.
-
-#### Scenario: The record of a refusal
-- **GIVEN** a refused plan mode call
-- **WHEN** the launch goes on
-- **THEN** the event says why
-
-### Requirement: Mode after the approval
-When the user approves the plan document (`plan-documents`, "Approval as the
-only start of a plan"), the daemon SHALL set the live session back to the mode
-it ran in before `plan`. Where that mode is unknown or is `plan`, it uses
-`default`, else the first offered mode that is not `plan`.
-
-#### Scenario: An approval
-- **GIVEN** an orchestrator that was in `code` before `plan`
-- **WHEN** the user approves the plan
-- **THEN** it goes back to `code`
-
-#### Scenario: A session that was already planning
-- **GIVEN** an orchestrator that was already in `plan`
-- **WHEN** the user approves the plan
-- **THEN** it goes back to `default`
-
-#### Scenario: An unknown mode
-- **GIVEN** a mode before `plan` that is unknown
-- **WHEN** the user approves the plan
-- **THEN** it ends in `default`
-
-### Requirement: Mode call of an approval
-The mode call of an approval SHALL go out on its own task, because the session
-can be inside a turn.
-
-#### Scenario: An approval during a turn
-- **GIVEN** an orchestrator inside a turn
-- **WHEN** the user approves
-- **THEN** the approval does not wait for the turn
-
 ### Requirement: Failed mode call of an approval
 A failed mode call of an approval SHALL be logged.
 
 #### Scenario: A failure
 - **WHEN** the mode call of an approval fails
 - **THEN** the failure is logged
-
-### Requirement: Approval during a launch
-A launch of that orchestrator that is under way at the moment of an approval
-SHALL set `plan` and then end it itself.
-
-#### Scenario: An approval during a launch
-- **GIVEN** a planning orchestrator that is launching
-- **WHEN** the user approves the plan
-- **THEN** the launch ends plan mode too
-
-### Requirement: ExitPlanMode of a planning orchestrator
-While the goal is in `planning`, the daemon SHALL answer the orchestrator's
-permission request for `ExitPlanMode` with the agent's rejecting option. This
-applies in `auto`, `ask`, `learn` and `ai`, and before every permission mode.
-
-#### Scenario: Every permission mode
-- **GIVEN** a planning orchestrator in any permission mode
-- **WHEN** it asks for `ExitPlanMode`
-- **THEN** the request is refused
-
-### Requirement: Record of a refused ExitPlanMode
-The request and the reply of a refused `ExitPlanMode` SHALL be recorded as
-`permission_request` and `permission.replied`, with `decided_by` `plan`.
-
-#### Scenario: The record
-- **WHEN** the daemon refuses `ExitPlanMode`
-- **THEN** both events have `decided_by` `plan`
-
-### Requirement: ExitPlanMode out of planning
-Out of `planning`, the permission mode SHALL answer `ExitPlanMode` as any other
-tool.
-
-#### Scenario: An active goal
-- **GIVEN** a session out of planning
-- **WHEN** it asks for `ExitPlanMode`
-- **THEN** the permission mode answers it
 
 ### Requirement: Turn file of an earlier release
 A relay turn file that an earlier release wrote SHALL still load.
@@ -3713,8 +3480,8 @@ has reported none, so a reader tells an empty report from no report.
 
 ### Requirement: Opening state of a launch
 A launch SHALL write the modes and the options that the session opened with,
-after the pins (see "Model option") and the plan mode (see "Order of the plan
-mode call").
+after the pins (see "Model option") and the default mode (see "Call that sets
+the default mode").
 
 #### Scenario: A new launch
 - **WHEN** a launch opens a session
@@ -3821,7 +3588,7 @@ A child's `mode_update` SHALL be stored with its `subagent` field.
 A session of `claude-acp` SHALL run in its agent's `default` mode, whatever mode
 the user's Claude settings name. In `auto`, where Claude's agent starts without
 such a setting, it approves calls itself, and the repository's permission mode
-(see "Permission mode of a session") never sees them.
+(see "Permission mode by repository") never sees them.
 
 #### Scenario: Settings that name auto
 - **GIVEN** Claude settings that name `auto`
@@ -3829,10 +3596,11 @@ such a setting, it approves calls itself, and the repository's permission mode
 - **THEN** it runs in `default`
 
 ### Requirement: Call that sets the default mode
-For `claude-acp`, after the pins and before the plan mode (see "Order of the
-plan mode call"), the runtime SHALL set `default` on a spawn and on a resume,
-where the agent offers it and runs in another mode. It sets it as it sets `plan`
-(see "Call that sets plan mode").
+For `claude-acp`, after the pins (see "Model option") and before the first
+prompt, the runtime SHALL set `default` on a spawn and on a resume, where the
+agent offers it and runs in another mode. It sets it with
+`session/set_config_option` on a configuration option of category `mode`, else
+with `session/set_mode`.
 
 #### Scenario: A launch and a resume
 - **GIVEN** Claude in another mode
@@ -3849,18 +3617,10 @@ where the agent offers it and runs in another mode. It sets it as it sets `plan`
 - **WHEN** it launches
 - **THEN** it gets no mode change
 
-### Requirement: Planning orchestrator after the approval
-A planning Claude orchestrator SHALL go back to `default` when the user approves
-the plan.
-
-#### Scenario: An approval
-- **GIVEN** a planning Claude orchestrator
-- **WHEN** the user approves the plan
-- **THEN** it ends in `default`
-
 ### Requirement: Event of a refused default mode
-A `session.pin_fallback` event SHALL name a refused or failed call that sets
-`default`, as for plan mode (see "Event of a refused plan mode").
+A refused or failed call that sets `default` SHALL NOT stop the launch: the
+session runs in the agent's own mode. A `session.pin_fallback` event names the
+option `mode`, the value `default`, the mode the agent runs in, and the reason.
 
 #### Scenario: A refusal
 - **GIVEN** an agent that refuses `default`
@@ -4274,15 +4034,6 @@ next launch runs on the pin.
 - **GIVEN** a session with a model pin
 - **WHEN** the user chooses another option value
 - **THEN** the pin and the staffing stay
-
-### Requirement: Chosen mode after the approval
-A mode the user chose SHALL stay after the approval (see "Mode after the
-approval").
-
-#### Scenario: A user mode at approval
-- **GIVEN** a planning orchestrator whose mode the user chose
-- **WHEN** the user approves the plan
-- **THEN** the chosen mode stays
 
 ### Requirement: Seat brief for a chosen model
 A new model SHALL read the seat brief again, as after a switch.
@@ -4936,3 +4687,40 @@ The daemon of a session on another host SHALL forward the queue routes.
 #### Scenario: A source
 - **WHEN** a queue route is asked for a worker session
 - **THEN** the source forwards it
+
+### Requirement: Permission mode by repository
+The ACP permission mode SHALL be the repository's
+(`repositories-branches-and-worktrees`), read at launch: each session of a task
+takes the mode of the repository of that task, the session of its orchestrator
+included, and a PR session its request's repository's. The daemon puts no
+session in the plan mode of its agent.
+
+#### Scenario: An orchestrator
+- **GIVEN** a task whose repository is set to `ask`
+- **WHEN** the agent of its fan-out step launches
+- **THEN** the session runs in `ask`
+
+#### Scenario: The agent of specify
+- **GIVEN** a task on `specification` whose repository is set to `auto`
+- **WHEN** the agent of `specify` launches
+- **THEN** the session runs in `auto`, and it gets no `plan` mode call
+
+#### Scenario: A resume and a switch
+- **WHEN** a session of a task resumes, or switches to another agent
+- **THEN** it gets no `plan` mode call
+
+### Requirement: Permission mode of every tool
+Every tool of every session SHALL get the answer of the permission mode of its
+repository: a tool of Ariadne's MCP server, a tool of another server and the
+agent's own `ExitPlanMode` alike. The daemon answers no permission request by
+the step or the status of a task.
+
+#### Scenario: An Ariadne tool
+- **GIVEN** the agent of `specify` in a repository that is set to `ask`
+- **WHEN** it calls an Ariadne tool that asks for a permission
+- **THEN** the permission mode answers it
+
+#### Scenario: ExitPlanMode
+- **WHEN** a session asks for `ExitPlanMode`
+- **THEN** the permission mode answers it as any other tool
+- **AND** no event has `decided_by` `plan`

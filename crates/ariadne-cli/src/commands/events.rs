@@ -4,8 +4,7 @@
 //! the agent events the runtime recorded, which is the only history there is —
 //! the most recent [`SNAPSHOT`] of them, printed oldest first. The
 //! live half is `GET /v1/events/stream`, the daemon's domain events — every
-//! goal, task, session and review as it changes, with the agent
-//! events among them. So `ariadne events` prints what has just happened and
+//! task, session and review as it changes, with the agent events among them. So `ariadne events` prints what has just happened and
 //! `ariadne events -f` goes on printing what happens next, in the same shape
 //! and the same direction: `time · kind · subject · detail`.
 //!
@@ -46,8 +45,9 @@ const DETAIL: usize = 100;
 
 /// What `ariadne events` was asked for.
 pub(crate) struct Filters {
-    pub goal: Option<String>,
     pub task: Option<String>,
+    /// A task and each subtask below it.
+    pub tree: Option<String>,
     pub session: Option<String>,
     pub kinds: Vec<String>,
 }
@@ -56,16 +56,16 @@ impl Filters {
     /// Whether anything was asked for at all — which is what tells an empty
     /// system from a filter nothing matched.
     fn narrowed(&self) -> bool {
-        self.goal.is_some()
-            || self.task.is_some()
+        self.task.is_some()
+            || self.tree.is_some()
             || self.session.is_some()
             || !self.kinds.is_empty()
     }
 
     /// Whether a line passes the filters this command applies itself.
     ///
-    /// `goal` and `task` are parameters of both halves and are left to the
-    /// daemon, which narrows each of them at its source.
+    /// `task` and `tree` are parameters of both halves and are left
+    /// to the daemon, which narrows each of them at its source.
     fn keeps(&self, line: &Line) -> bool {
         let kind = self.kinds.is_empty() || self.kinds.contains(&line.kind);
         let session = self
@@ -94,8 +94,8 @@ struct Line {
     session: Option<String>,
     /// The lifecycle status `detail` ends in `[brackets]` with, for `render`
     /// to paint — set only where `detail` was built from one (`task_line`,
-    /// the goal arm of [`domain_line`], `session_line`), and skipped from
-    /// json since `detail` already spells the same word.
+    /// `session_line`), and skipped from json since `detail` already spells the
+    /// same word.
     #[serde(skip)]
     status: Option<String>,
 }
@@ -133,7 +133,7 @@ impl Line {
     /// and glyph-less, so it is written back exactly as it sat in `detail`.
     ///
     /// The bracket painted is the *last* one that matches, never the first: a
-    /// goal or task title is free text a person wrote, and `titled` appends
+    /// task title is free text a person wrote, and `titled` appends
     /// `[state]` after it rather than escaping what is already there, so a
     /// title that happens to end in the same words in brackets — `Investigate
     /// [in_progress]`, status `in_progress` — must not have its own bracket
@@ -201,15 +201,7 @@ pub(crate) async fn run(
         return Ok(());
     }
 
-    let path = query_path(
-        "/v1/events/stream",
-        &EventStreamQuery {
-            goal: filters.goal.clone(),
-            task: filters.task.clone(),
-            source: None,
-            ..Default::default()
-        },
-    )?;
+    let path = stream_path(&filters)?;
     follow::frames_reconnecting(client, &path, |frame| {
         for line in frame_lines(&frame) {
             if !filters.keeps(&line) {
@@ -223,6 +215,20 @@ pub(crate) async fn run(
         Ok(Next::Go)
     })
     .await
+}
+
+/// The stream that `-f` follows, which the daemon narrows as it narrows the
+/// snapshot.
+fn stream_path(filters: &Filters) -> Result<String> {
+    query_path(
+        "/v1/events/stream",
+        &EventStreamQuery {
+            task: filters.task.clone(),
+            tree: filters.tree.clone(),
+            source: None,
+            ..Default::default()
+        },
+    )
 }
 
 /// One line of JSON per event, which is what `--format json` means for
@@ -243,8 +249,7 @@ struct SnapshotQuery {
 }
 
 /// The one page the snapshot reads: the newest [`SNAPSHOT`] recorded events,
-/// narrowed by the daemon — the goal among them, which it reaches through an
-/// event's session or its task.
+/// narrowed by the daemon.
 fn snapshot_path(filters: &Filters) -> Result<String> {
     query_path(
         "/v1/events",
@@ -252,7 +257,7 @@ fn snapshot_path(filters: &Filters) -> Result<String> {
             filters: EventListQuery {
                 session: filters.session.clone(),
                 task: filters.task.clone(),
-                goal: filters.goal.clone(),
+                tree: filters.tree.clone(),
                 before: None,
                 order: Some(EventOrder::Desc),
             },
@@ -487,14 +492,6 @@ fn domain_line(event: &DomainEvent) -> Line {
             session: None,
             status: None,
         },
-        DomainEvent::GoalCreated(g) | DomainEvent::GoalUpdated(g) => Line {
-            at: g.updated_at.clone(),
-            kind,
-            subject: g.id.clone(),
-            detail: titled(&g.title, g.status.as_str()),
-            session: None,
-            status: Some(g.status.as_str().to_string()),
-        },
         DomainEvent::TaskCreated(t) => task_line(kind, t, t.status.as_str().to_string()),
         DomainEvent::TaskUpdated(TaskUpdatedDto { task, transition }) => task_line(
             kind,
@@ -675,19 +672,6 @@ fn domain_line(event: &DomainEvent) -> Line {
             session: None,
             status: None,
         },
-        DomainEvent::PlanDocumentUpdated(p) => Line {
-            at: now(),
-            kind,
-            subject: p.goal_id.clone(),
-            detail: format!(
-                "plan document revision {}, {} problem{}",
-                p.revision,
-                p.problems.len(),
-                if p.problems.len() == 1 { "" } else { "s" }
-            ),
-            session: None,
-            status: None,
-        },
         DomainEvent::IssuesChanged(i) => Line {
             at: String::new(),
             kind,
@@ -706,8 +690,7 @@ fn domain_line(event: &DomainEvent) -> Line {
             session: None,
             status: None,
         },
-        DomainEvent::GoalDeleted(DeletedDto { id })
-        | DomainEvent::TaskDeleted(DeletedDto { id })
+        DomainEvent::TaskDeleted(ariadne_api::stream::TaskDeletedDto { id, .. })
         | DomainEvent::SkillDeleted(DeletedDto { id })
         | DomainEvent::WorkflowDeleted(DeletedDto { id })
         | DomainEvent::RepositoryDeleted(DeletedDto { id }) => Line {
@@ -767,7 +750,7 @@ fn session_line(kind: String, s: &SessionDto) -> Line {
     }
 }
 
-/// `title [state]`: what a goal or a task is called, and where it now stands.
+/// `title [state]`: what a task is called, and where it now stands.
 fn titled(title: &str, state: &str) -> String {
     format!("{} [{state}]", brief(title))
 }
@@ -805,7 +788,6 @@ fn now() -> String {
 mod tests {
     use super::*;
 
-    use ariadne_api::goals::GoalDto;
     use ariadne_api::permissions::{AiPermissionsState, AiPermissionsStatusDto};
     use ariadne_api::tasks::TaskTransitionDto;
     use ariadne_core::{AttentionReason, SessionStatus, TaskStatus};
@@ -829,20 +811,18 @@ mod tests {
         }
     }
 
-    fn goal() -> GoalDto {
-        GoalDto {
-            issue_url: None,
-            updated_at: AT.into(),
-            ..fixtures::goal("01GOAL", "Ship the board")
-        }
+    /// The line of an event that has one.
+    fn shown(event: &DomainEvent) -> Line {
+        domain_line(event)
     }
 
     fn task() -> TaskDto {
         TaskDto {
+            issue_url: None,
             title: "Wire the screen".into(),
             status: TaskStatus::InProgress,
             updated_at: AT.into(),
-            ..fixtures::task("01TASK", "01GOAL")
+            ..fixtures::task("01TASK")
         }
     }
 
@@ -850,7 +830,7 @@ mod tests {
         SessionDto {
             status: SessionStatus::Running,
             last_activity_at: Some(AT.into()),
-            ..fixtures::session("01SESS", "01GOAL", Some("01TASK"))
+            ..fixtures::session("01SESS", Some("01TASK"))
         }
     }
 
@@ -872,11 +852,7 @@ mod tests {
     #[test]
     fn an_event_reads_as_time_kind_subject_and_detail() {
         assert_eq!(
-            rendered(&domain_line(&DomainEvent::GoalCreated(goal()))),
-            "<time> · goal_created · 01GOAL · Ship the board [active]"
-        );
-        assert_eq!(
-            rendered(&domain_line(&DomainEvent::TaskCreated(task()))),
+            rendered(&shown(&DomainEvent::TaskCreated(task()))),
             "<time> · task_created · 01TASK · Wire the screen [in_progress]"
         );
     }
@@ -884,9 +860,7 @@ mod tests {
     #[test]
     fn an_ai_permissions_event_names_its_subject() {
         assert_eq!(
-            rendered(&domain_line(&DomainEvent::AiPermissionsUpdated(
-                ai_permissions()
-            ))),
+            rendered(&shown(&DomainEvent::AiPermissionsUpdated(ai_permissions()))),
             "<time> · ai_permissions_updated · ai permissions"
         );
     }
@@ -897,7 +871,7 @@ mod tests {
     /// the same plain line every other fixture in this module pins.
     #[test]
     fn a_status_detail_is_painted_only_when_colour_is_on() {
-        let line = domain_line(&DomainEvent::TaskCreated(task()));
+        let line = shown(&DomainEvent::TaskCreated(task()));
         assert_eq!(
             rendered(&line),
             "<time> · task_created · 01TASK · Wire the screen [in_progress]"
@@ -928,10 +902,11 @@ mod tests {
     #[test]
     fn a_title_that_echoes_the_status_does_not_steal_the_paint() {
         let echoing = TaskDto {
+            issue_url: None,
             title: "Investigate [in_progress]".into(),
             ..task()
         };
-        let line = domain_line(&DomainEvent::TaskCreated(echoing));
+        let line = shown(&DomainEvent::TaskCreated(echoing));
         assert_eq!(
             rendered(&line),
             "<time> · task_created · 01TASK · Investigate [in_progress] [in_progress]"
@@ -969,7 +944,7 @@ mod tests {
             }),
         });
         assert_eq!(
-            rendered(&domain_line(&moved)),
+            rendered(&shown(&moved)),
             "<time> · task_updated · 01TASK · Wire the screen [ready → in_progress]"
         );
 
@@ -978,7 +953,7 @@ mod tests {
             transition: None,
         });
         assert_eq!(
-            rendered(&domain_line(&edited)),
+            rendered(&shown(&edited)),
             "<time> · task_updated · 01TASK · Wire the screen [in_progress]"
         );
     }
@@ -988,7 +963,7 @@ mod tests {
     #[test]
     fn a_session_line_carries_its_attention_beside_its_status() {
         assert_eq!(
-            rendered(&domain_line(&DomainEvent::SessionUpdated(session()))),
+            rendered(&shown(&DomainEvent::SessionUpdated(session()))),
             "<time> · session_updated · 01SESS · agent stub [running]"
         );
         let waiting = SessionDto {
@@ -996,7 +971,7 @@ mod tests {
             ..session()
         };
         assert_eq!(
-            rendered(&domain_line(&DomainEvent::SessionUpdated(waiting))),
+            rendered(&shown(&DomainEvent::SessionUpdated(waiting))),
             "<time> · session_updated · 01SESS · agent stub [running] · waiting for input"
         );
     }
@@ -1005,10 +980,22 @@ mod tests {
     /// and a trailing separator would say there was.
     #[test]
     fn a_line_with_nothing_to_add_ends_at_its_subject() {
-        let line = domain_line(&DomainEvent::GoalDeleted(DeletedDto {
-            id: "01GOAL".into(),
+        let line = shown(&DomainEvent::RepositoryDeleted(DeletedDto {
+            id: "01REPO".into(),
         }));
-        assert_eq!(rendered(&line), "<time> · goal_deleted · 01GOAL");
+        assert_eq!(rendered(&line), "<time> · repository_deleted · 01REPO");
+    }
+
+    #[test]
+    fn an_event_line_names_its_task() {
+        let created = frame("task_created", serde_json::to_value(task()).unwrap());
+        assert_eq!(
+            frame_lines(&created)
+                .iter()
+                .map(rendered)
+                .collect::<Vec<_>>(),
+            ["<time> · task_created · 01TASK · Wire the screen [in_progress]"]
+        );
     }
 
     /// A recorded agent event, which the listing answers with its payload,
@@ -1025,8 +1012,8 @@ mod tests {
         }]"#;
         let listed: Vec<AgentEventDto> = serde_json::from_str(listed).unwrap();
         let none = Filters {
-            goal: None,
             task: None,
+            tree: None,
             session: None,
             kinds: vec![],
         };
@@ -1082,8 +1069,8 @@ mod tests {
         ]))
         .unwrap();
         let filters = Filters {
-            goal: None,
             task: None,
+            tree: None,
             session: None,
             kinds: vec![],
         };
@@ -1146,15 +1133,15 @@ mod tests {
     /// dropped rather than half-read.
     #[test]
     fn a_frame_becomes_the_event_its_two_halves_describe() {
-        let created = frame("goal_created", serde_json::to_value(goal()).unwrap());
+        let created = frame("task_created", serde_json::to_value(task()).unwrap());
         assert_eq!(
             frame_lines(&created)
                 .iter()
                 .map(rendered)
                 .collect::<Vec<_>>(),
-            ["<time> · goal_created · 01GOAL · Ship the board [active]"]
+            ["<time> · task_created · 01TASK · Wire the screen [in_progress]"]
         );
-        assert!(frame_lines(&frame("goal_reticulated", serde_json::json!({}))).is_empty());
+        assert!(frame_lines(&frame("task_reticulated", serde_json::json!({}))).is_empty());
     }
 
     #[test]
@@ -1217,8 +1204,8 @@ mod tests {
     #[test]
     fn the_filters_this_command_applies_itself_narrow_and_never_widen() {
         let all = Filters {
-            goal: None,
             task: None,
+            tree: None,
             session: None,
             kinds: vec![],
         };
@@ -1233,14 +1220,14 @@ mod tests {
         assert!(!kinds.keeps(&line("session_updated", None)));
 
         let session = Filters {
-            goal: None,
             task: None,
+            tree: None,
             session: Some("01SESS".into()),
             kinds: vec![],
         };
         assert!(session.keeps(&line("stop", Some("01SESS"))));
         assert!(!session.keeps(&line("stop", Some("01OTHER"))));
-        assert!(!session.keeps(&line("goal_created", None)));
+        assert!(!session.keeps(&line("task_created", None)));
     }
 
     /// One recorded event, dated as the daemon dates it.
@@ -1257,20 +1244,20 @@ mod tests {
     }
 
     /// The snapshot is one page read from the end of the listing: the newest
-    /// 200 events, with the goal narrowed by the daemon rather than here. The
+    /// 200 events, with the tree narrowed by the daemon rather than here. The
     /// page arrives newest first and is printed oldest first, which is the
     /// direction `-f` goes on in.
     #[test]
     fn the_snapshot_asks_for_the_newest_page_and_prints_it_oldest_first() {
         let filters = Filters {
-            goal: Some("01GOAL".into()),
-            task: None,
+            task: Some("01TASK".into()),
+            tree: None,
             session: None,
             kinds: vec![],
         };
         assert_eq!(
             snapshot_path(&filters).unwrap(),
-            "/v1/events?goal=01GOAL&order=desc&limit=200"
+            "/v1/events?task=01TASK&order=desc&limit=200"
         );
 
         let page = [
@@ -1286,14 +1273,35 @@ mod tests {
         );
     }
 
+    /// A tree narrows both halves at the daemon: the snapshot and the stream
+    /// that `-f` follows.
+    #[test]
+    fn a_tree_goes_to_the_snapshot_and_to_the_stream() {
+        let filters = Filters {
+            task: None,
+            tree: Some("01TASK".into()),
+            session: None,
+            kinds: vec![],
+        };
+        assert!(filters.narrowed());
+        assert_eq!(
+            snapshot_path(&filters).unwrap(),
+            "/v1/events?tree=01TASK&order=desc&limit=200"
+        );
+        assert_eq!(
+            stream_path(&filters).unwrap(),
+            "/v1/events/stream?tree=01TASK"
+        );
+    }
+
     /// An empty answer means one thing when nothing was asked for and another
     /// when something was: "no events yet" under a filter would send a reader
     /// looking for events that are right there.
     #[test]
     fn a_filter_is_what_tells_an_empty_answer_from_an_empty_system() {
         let none = Filters {
-            goal: None,
             task: None,
+            tree: None,
             session: None,
             kinds: vec![],
         };
@@ -1303,11 +1311,11 @@ mod tests {
             ..none
         };
         assert!(by_kind.narrowed());
-        let by_goal = Filters {
-            goal: Some("01GOAL".into()),
+        let by_task = Filters {
+            task: Some("01TASK".into()),
             ..by_kind
         };
-        assert!(by_goal.narrowed());
+        assert!(by_task.narrowed());
     }
 
     /// `--format json` is one object per line — a stream has no last event to
@@ -1315,18 +1323,18 @@ mod tests {
     /// with the session behind it where there is one.
     #[test]
     fn json_output_is_one_object_per_event() {
-        let goal = serde_json::to_string(&domain_line(&DomainEvent::GoalCreated(goal()))).unwrap();
-        assert!(!goal.contains('\n'), "{goal}");
+        let line = serde_json::to_string(&shown(&DomainEvent::TaskCreated(task()))).unwrap();
+        assert!(!line.contains('\n'), "{line}");
         assert_eq!(
-            serde_json::from_str::<serde_json::Value>(&goal).unwrap(),
+            serde_json::from_str::<serde_json::Value>(&line).unwrap(),
             serde_json::json!({
                 "at": AT,
-                "kind": "goal_created",
-                "subject": "01GOAL",
-                "detail": "Ship the board [active]",
+                "kind": "task_created",
+                "subject": "01TASK",
+                "detail": "Wire the screen [in_progress]",
             })
         );
-        let live = domain_line(&DomainEvent::SessionUpdated(session()));
+        let live = shown(&DomainEvent::SessionUpdated(session()));
         assert_eq!(
             serde_json::to_value(live).unwrap()["session"],
             serde_json::json!("01SESS")

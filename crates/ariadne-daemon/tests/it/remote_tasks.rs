@@ -1,17 +1,20 @@
-//! Worker tasks retain source context without worker goals.
+//! Worker tasks retain source context without a worker task for its parent.
 use crate::common::{
-    TIMEOUT, as_session, eventually_some, get, harness, patch_json, post_json, put_json, test_pin,
-    with_forge_enabled,
+    TIMEOUT, as_session, eventually, eventually_some, get, harness, patch_json, post_json,
+    put_json, test_pin, with_forge_enabled,
 };
+use ariadne_core::Landing;
 use axum::http::StatusCode;
 use serde_json::{Value, json};
 
 const TASK: &str = "01arz3ndektsv4rrffq69g5fat";
-const GOAL: &str = "01arz3ndektsv4rrffq69g5fav";
+const PARENT: &str = "01arz3ndektsv4rrffq69g5fav";
 
 fn draft(repo: &str) -> Value {
     json!({"repo_id": repo, "title": "Remote work", "description": "Keep source context",
-        "source_goal": {"daemon_id": "source-daemon", "goal_id": GOAL, "title": "Source goal", "description": "Source instructions"},
+        "landing": "merge",
+        "source_daemon_id": "source-daemon",
+        "parent": {"id": PARENT, "title": "Source parent", "step": "plan"},
         "workflow": {"name": "saved-workflow", "steps": [
             {"id":"develop", "title":"Develop", "description":"Build", "skills":["coding"], "ranks":[], "gate":null}]},
         "agents": [{"step":"develop", "model":test_pin().model}]})
@@ -44,8 +47,53 @@ async fn a_remote_task_keeps_the_session_key_of_its_columns() {
     assert_eq!(stored[1].session.as_deref(), Some("develop"));
 }
 
+/// A source of the release before sends one `gate` for each column, and its
+/// stored request has the same form after the upgrade. A repeat of it is the
+/// same request.
 #[tokio::test]
-async fn a_remote_draft_has_context_without_a_worker_goal() {
+async fn a_repeat_of_a_request_of_the_release_before_answers_the_same_task() {
+    use sqlx::Connection;
+    let h = harness().await;
+    let repo = h.repository(&h.at("repo")).await;
+    let path = format!("/v1/remote-tasks/{TASK}");
+    let mut body = draft(&repo.id);
+    body["workflow"]["steps"][0]["gate"] = json!("committed");
+    let created: Value = h
+        .json(put_json(&path, body.clone()), StatusCode::CREATED)
+        .await;
+    assert_eq!(created["steps"][0]["gates"], json!(["committed"]));
+
+    let options = sqlx::sqlite::SqliteConnectOptions::new().filename(h.at("test.db"));
+    let mut db = sqlx::SqliteConnection::connect_with(&options)
+        .await
+        .unwrap();
+    let stored: String =
+        sqlx::query_scalar("SELECT request FROM remote_task_contexts WHERE task_id = ?")
+            .bind(TASK)
+            .fetch_one(&mut db)
+            .await
+            .unwrap();
+    let mut before: Value = serde_json::from_str(&stored).unwrap();
+    let step = before["workflow"]["steps"][0].as_object_mut().unwrap();
+    for field in ["form", "gates", "subflow", "members"] {
+        step.remove(field).unwrap();
+    }
+    step.insert("gate".into(), json!("committed"));
+    sqlx::query("UPDATE remote_task_contexts SET request = ? WHERE task_id = ?")
+        .bind(before.to_string())
+        .bind(TASK)
+        .execute(&mut db)
+        .await
+        .unwrap();
+
+    let repeated: Value = h.json(put_json(&path, body.clone()), StatusCode::OK).await;
+    assert_eq!(repeated["id"], created["id"]);
+    body["workflow"]["steps"][0]["gate"] = json!("merged");
+    h.error(put_json(&path, body), StatusCode::CONFLICT).await;
+}
+
+#[tokio::test]
+async fn a_remote_draft_has_context_without_a_worker_task_for_its_parent() {
     let h = harness().await;
     let repo = h.repository(&h.at("repo")).await;
     let protocol: Value = h.get("/v1/remote-tasks/protocol").await;
@@ -55,10 +103,10 @@ async fn a_remote_draft_has_context_without_a_worker_goal() {
         .json(put_json(&path, draft(&repo.id)), StatusCode::CREATED)
         .await;
     assert_eq!(task["id"], TASK);
-    assert_eq!(task["goal_id"], GOAL);
+    assert_eq!(task["parent_id"], PARENT);
     assert_eq!(
-        task["execution_context"]["source_goal"]["title"],
-        "Source goal"
+        task["execution_context"]["source_parent"]["title"],
+        "Source parent"
     );
     assert_eq!(
         task["execution_context"]["execution_owner"],
@@ -69,9 +117,8 @@ async fn a_remote_draft_has_context_without_a_worker_goal() {
         .json(put_json(&path, draft(&repo.id)), StatusCode::OK)
         .await;
     assert_eq!(task, repeated);
-    h.json::<Value>(get(&format!("/v1/goals/{GOAL}")), StatusCode::NOT_FOUND)
+    h.json::<Value>(get(&format!("/v1/tasks/{PARENT}")), StatusCode::NOT_FOUND)
         .await;
-    assert!(h.store.list_goals(&[]).await.unwrap().is_empty());
     let reopened = ariadne_store::Store::open(h.at("test.db")).await.unwrap();
     assert_eq!(reopened.daemon_id().await.unwrap(), protocol["daemon_id"]);
     assert!(
@@ -83,9 +130,153 @@ async fn a_remote_draft_has_context_without_a_worker_goal() {
             .authorized_revision
             .is_none()
     );
-    assert!(reopened.list_goals(&[]).await.unwrap().is_empty());
     let read: Value = h.get(&format!("/v1/tasks/{TASK}")).await;
     assert_eq!(read["execution_context"]["authorized"], false);
+}
+
+/// The worker has no task for the parent, so the title that the draft named is
+/// the one a reader of this host gets (http-api-event-stream-and-usage, "Title
+/// of the parent of a remote task").
+#[tokio::test]
+async fn a_worker_answers_the_title_of_the_parent_of_a_task() {
+    let h = harness().await;
+    let repo = h.repository(&h.at("theirs")).await;
+    let path = format!("/v1/remote-tasks/{TASK}");
+    let made: Value = h
+        .json(put_json(&path, draft(&repo.id)), StatusCode::CREATED)
+        .await;
+    assert_eq!(made["parent_title"], "Source parent");
+    let read: Value = h.get(&format!("/v1/tasks/{TASK}")).await;
+    assert_eq!(read["parent_title"], "Source parent");
+
+    let mut alone = draft(&repo.id);
+    alone["parent"] = Value::Null;
+    let other = "01arz3ndektsv4rrffq69g5fa1";
+    let made: Value = h
+        .json(
+            put_json(&format!("/v1/remote-tasks/{other}"), alone),
+            StatusCode::CREATED,
+        )
+        .await;
+    assert!(made["parent_title"].is_null(), "{made}");
+
+    // A client reads the parent that is here by its id.
+    let cast = h.cast().await;
+    let here: Value = h.get(&format!("/v1/tasks/{}", cast.task.id)).await;
+    assert_eq!(here["parent_id"], cast.parent.id.as_str());
+    assert!(here["parent_title"].is_null(), "{here}");
+}
+
+/// What a source of the release before reads from the report of a far task.
+#[derive(serde::Deserialize)]
+struct OlderReport {
+    goal_id: Option<String>,
+    status: String,
+    step: Option<String>,
+    reason: Option<String>,
+    branch: String,
+    pr_url: Option<String>,
+    merge_commit: Option<String>,
+    execution_context: OlderContext,
+}
+
+#[derive(serde::Deserialize)]
+struct OlderContext {
+    source_goal: Option<OlderGoal>,
+}
+
+#[derive(serde::Deserialize)]
+struct OlderGoal {
+    daemon_id: String,
+    goal_id: String,
+    title: String,
+    description: String,
+}
+
+/// A far task of a source of the release before runs on after the update of
+/// this worker. That source checks the goal it named on each report
+/// (http-api-event-stream-and-usage, "Report of a far task between two
+/// releases").
+#[tokio::test]
+async fn an_older_source_reads_a_new_report() {
+    use sqlx::Connection;
+    const MERGED: &str = "9fceb02d0ae598e95dc970b74767f19372d61af8";
+
+    let h = harness().await;
+    let repo = h.repository(&h.at("repo")).await;
+    let path = format!("/v1/remote-tasks/{TASK}");
+    let mut body = draft(&repo.id);
+    body.as_object_mut().unwrap().remove("parent");
+    h.json::<Value>(put_json(&path, body), StatusCode::CREATED)
+        .await;
+
+    // The request that the release before stored for this copy.
+    let options = sqlx::sqlite::SqliteConnectOptions::new().filename(h.at("test.db"));
+    let mut db = sqlx::SqliteConnection::connect_with(&options)
+        .await
+        .unwrap();
+    let stored: String =
+        sqlx::query_scalar("SELECT request FROM remote_task_contexts WHERE task_id = ?")
+            .bind(TASK)
+            .fetch_one(&mut db)
+            .await
+            .unwrap();
+    let mut before: Value = serde_json::from_str(&stored).unwrap();
+    let fields = before.as_object_mut().unwrap();
+    for field in ["landing", "source_daemon_id"] {
+        fields.remove(field).unwrap();
+    }
+    fields.insert(
+        "source_goal".into(),
+        json!({"daemon_id": "source-daemon", "goal_id": PARENT, "title": "Source goal",
+               "description": "Source instructions"}),
+    );
+    sqlx::query("UPDATE remote_task_contexts SET request = ? WHERE task_id = ?")
+        .bind(before.to_string())
+        .bind(TASK)
+        .execute(&mut db)
+        .await
+        .unwrap();
+    sqlx::query(
+        "UPDATE tasks SET status = 'failed', step = 'develop',
+                          pr_url = 'https://github.com/acme/widgets/pull/1', merge_commit = ?
+         WHERE id = ?",
+    )
+    .bind(MERGED)
+    .bind(TASK)
+    .execute(&mut db)
+    .await
+    .unwrap();
+    // An end that says why, which is what a report gives as its reason.
+    sqlx::query(
+        "INSERT INTO task_transitions (id, task_id, from_status, to_status, actor, reason, created_at)
+         VALUES ('zz', ?, 'in_progress', 'failed', 'agent', 'It did not build.', '2027-01-01T00:00:00Z')",
+    )
+    .bind(TASK)
+    .execute(&mut db)
+    .await
+    .unwrap();
+
+    let report: OlderReport = h.get(&format!("/v1/tasks/{TASK}")).await;
+    assert_eq!(report.goal_id.as_deref(), Some(PARENT));
+    assert_eq!(report.status, "failed");
+    assert_eq!(report.step.as_deref(), Some("develop"));
+    assert_eq!(report.reason.as_deref(), Some("It did not build."));
+    assert!(!report.branch.is_empty());
+    assert_eq!(
+        report.pr_url.as_deref(),
+        Some("https://github.com/acme/widgets/pull/1")
+    );
+    assert_eq!(report.merge_commit.as_deref(), Some(MERGED));
+    let named = report.execution_context.source_goal.unwrap();
+    assert_eq!(
+        (named.daemon_id.as_str(), named.goal_id.as_str()),
+        ("source-daemon", PARENT)
+    );
+    assert_eq!(
+        (named.title.as_str(), named.description.as_str()),
+        ("Source goal", "Source instructions")
+    );
 }
 
 #[tokio::test]
@@ -117,7 +308,6 @@ async fn authorization_starts_one_saved_workflow_without_a_source_connection() {
     let session = running["agents"][0]["session_id"].as_str().unwrap();
     let observed: Value = h.get(&format!("/v1/sessions/{session}")).await;
     assert_eq!(observed["task_id"], TASK);
-    assert_eq!(observed["goal_id"], GOAL);
     h.store
         .upsert_session_usage(
             session,
@@ -147,7 +337,6 @@ async fn authorization_starts_one_saved_workflow_without_a_source_connection() {
     .await;
     let ended: Value = h.get(&format!("/v1/tasks/{TASK}")).await;
     assert_eq!(ended["status"], "finished");
-    assert!(h.store.list_goals(&[]).await.unwrap().is_empty());
     let history: Vec<Value> = h.get(&format!("/v1/tasks/{TASK}/transitions")).await;
     assert_eq!(
         history
@@ -215,11 +404,7 @@ async fn simultaneous_creation_and_authorization_keep_one_task_and_one_start() {
     let history: Vec<Value> = h.get(&format!("/v1/tasks/{TASK}/transitions")).await;
     assert_eq!(history.len(), 1);
     assert_eq!(
-        h.store
-            .tasks_without_local_goals(Default::default())
-            .await
-            .unwrap()
-            .len(),
+        h.store.list_tasks(Default::default()).await.unwrap().len(),
         1
     );
     let mut conflicting = draft(&repo.id);
@@ -280,18 +465,17 @@ async fn saved_columns_keep_their_gates_and_a_failed_task_can_retry() {
 }
 
 #[tokio::test]
-async fn goal_less_remote_columns_keep_their_gates_and_can_retry() {
+async fn parentless_remote_columns_keep_their_gates_and_can_retry() {
     saved_columns(true).await;
 }
 
-async fn saved_columns(goal_less: bool) {
+async fn saved_columns(parentless: bool) {
     let h = harness().scheduler().await;
     let repo = h.repository(&h.git_repo("repo")).await;
     with_forge_enabled(&h, &repo, false).await;
     let mut body = draft(&repo.id);
-    if goal_less {
-        body["source_goal"] = Value::Null;
-        body["source_daemon_id"] = json!("source-daemon");
+    if parentless {
+        body["parent"] = Value::Null;
     }
 
     body["workflow"]["steps"][0]["gate"] = json!("committed");
@@ -405,11 +589,11 @@ async fn the_remote_protocol_and_context_are_in_the_published_schema() {
     for name in [
         "TaskDto",
         "CreateRemoteTaskRequest",
+        "RemoteTaskParent",
         "AuthorizeRemoteTaskRequest",
         "RemoteTaskProtocol",
         "FailRemoteDependencyRequest",
         "RetryRemoteDependencyRequest",
-        "SourceGoalReference",
         "TaskExecutionContext",
         "TaskWorkflowContext",
     ] {
@@ -655,13 +839,14 @@ async fn a_remote_task_without_a_workflow_finishes_or_fails_at_its_agent_call() 
         let h = harness().scheduler().await;
         let repo = h.repository(&h.git_repo("repo")).await;
         with_forge_enabled(&h, &repo, false).await;
-        let body = json!({"repo_id":repo.id,"title":"Independent work", "source_goal":null,
+        let body = json!({"repo_id":repo.id,"title":"Independent work",
+            "landing":"merge",
             "source_daemon_id":"source-daemon", "workflow":{"name":"","steps":[]},
             "agents":[{"model":test_pin().model}]});
         let path = format!("/v1/remote-tasks/{TASK}");
         let draft: Value = h.json(put_json(&path, body), StatusCode::CREATED).await;
-        assert!(draft["goal_id"].is_null());
-        assert!(draft["execution_context"]["source_goal"].is_null());
+        assert!(draft["parent_id"].is_null());
+        assert!(draft["execution_context"]["source_parent"].is_null());
         assert!(draft["workflow"].is_null());
         h.json::<Value>(
             post_json(&format!("{path}/authorize"), json!({"revision":1})),
@@ -865,7 +1050,7 @@ async fn a_worker_runs_a_task_on_the_named_base() {
 }
 
 #[tokio::test]
-async fn a_goal_less_remote_task_compares_with_the_fetched_base() {
+async fn a_parentless_remote_task_compares_with_the_fetched_base() {
     use crate::common::sh;
 
     let h = harness().scheduler().await;
@@ -882,8 +1067,7 @@ async fn a_goal_less_remote_task_compares_with_the_fetched_base() {
         "git update-ref -d refs/remotes/origin/release/2.1",
     );
     let mut body = draft(&repo.id);
-    body["source_goal"] = Value::Null;
-    body["source_daemon_id"] = json!("source-daemon");
+    body["parent"] = Value::Null;
     body["base_branch"] = json!(BASE);
     body["workflow"]["steps"][0]["gate"] = json!("committed");
     start_named_draft(&h, body).await;
@@ -964,7 +1148,7 @@ async fn a_draft_of_an_older_source_uses_the_repository_base() {
         "git -c user.email=t@t -c user.name=t commit --allow-empty -qm local",
     );
     let mut body = draft(&repo.id);
-    body["source_goal"] = Value::Null;
+    body["parent"] = Value::Null;
     body["source_daemon_id"] = json!("older-source");
     body["workflow"]["steps"][0]["gate"] = json!("committed");
     start_named_draft(&h, body).await;
@@ -991,19 +1175,18 @@ async fn a_draft_of_an_older_source_uses_the_repository_base() {
 
 #[tokio::test]
 async fn a_draft_carries_the_named_base() {
-    use crate::far_tasks::{forge_repository, named_goal, pair_setup, task, task_body};
+    use crate::far_tasks::{forge_repository, named_parent, pair_setup, task, task_body};
 
     let p = pair_setup(false).await;
     let repo = forge_repository(&p.local, "mine", "acme/widgets").await;
     forge_repository(&p.far, "theirs", "acme/widgets").await;
-    let goal = named_goal(&p.local, &repo).await;
-    p.local.takes_tasks(&goal.id).await;
+    let parent = named_parent(&p.local, &repo).await;
     let planned: ariadne_api::tasks::TaskDto = p
         .local
         .json(
             post_json(
-                &format!("/v1/goals/{}/tasks", goal.id),
-                task_body(&goal, "Goal task", &p.model, json!({"host":"far"})),
+                "/v1/tasks",
+                task_body(&parent, "Subtask", &p.model, json!({"host":"far"})),
             ),
             StatusCode::CREATED,
         )
@@ -1015,7 +1198,7 @@ async fn a_draft_carries_the_named_base() {
                 "/v1/tasks",
                 json!({
                     "repo_id":repo.id, "title":"Standalone", "base_branch":"next",
-                    "host":"far", "agents":[{"model":p.model}],
+                    "host":"far", "agents": crate::common::staffed(&p.model),
                 }),
             ),
             StatusCode::CREATED,
@@ -1040,7 +1223,7 @@ async fn a_draft_with_no_named_base_has_no_such_field() {
     p.front.refuse.lock().unwrap().push("create remote task");
     let task: ariadne_api::tasks::TaskDto = p.local.json(
         post_json("/v1/tasks", json!({
-            "repo_id":repo.id, "title":"Standalone", "host":"far", "agents":[{"model":p.model}],
+            "repo_id":repo.id, "title":"Standalone", "host":"far", "agents": crate::common::staffed(&p.model),
         })),
         StatusCode::CREATED,
     ).await;
@@ -1058,25 +1241,24 @@ async fn a_draft_with_no_named_base_has_no_such_field() {
 #[tokio::test]
 async fn a_create_on_a_host_without_named_base_support_is_refused() {
     use crate::far_tasks::{
-        forge_repository, named_goal, pair_setup, task_body, without_named_base_support,
+        forge_repository, named_parent, pair_setup, task_body, without_named_base_support,
     };
 
     let p = pair_setup(false).await;
     without_named_base_support(&p).await;
     let repo = forge_repository(&p.local, "mine", "acme/widgets").await;
     forge_repository(&p.far, "theirs", "acme/widgets").await;
-    let goal = named_goal(&p.local, &repo).await;
-    p.local.takes_tasks(&goal.id).await;
+    let parent = named_parent(&p.local, &repo).await;
     let requests = [
         post_json(
-            &format!("/v1/goals/{}/tasks", goal.id),
-            task_body(&goal, "Goal task", &p.model, json!({"host":"far"})),
+            "/v1/tasks",
+            task_body(&parent, "Subtask", &p.model, json!({"host":"far"})),
         ),
         post_json(
             "/v1/tasks",
             json!({
                 "repo_id":repo.id, "title":"Standalone", "base_branch":"next",
-                "host":"far", "agents":[{"model":p.model}],
+                "host":"far", "agents": crate::common::staffed(&p.model),
             }),
         ),
     ];
@@ -1116,7 +1298,7 @@ async fn a_projection_always_has_a_base() {
                     "/v1/tasks",
                     json!({
                         "repo_id":repo.id, "title":"Standalone", "base_branch":named,
-                        "host":"far", "agents":[{"model":p.model}],
+                        "host":"far", "agents": crate::common::staffed(&p.model),
                     }),
                 ),
                 StatusCode::CREATED,
@@ -1142,4 +1324,335 @@ async fn a_projection_always_has_a_base() {
         }
         assert_eq!(task(&p.local, &created.id).await.base_branch, expected);
     }
+}
+
+/// The draft of a far task names the skill of the tool after the other skills
+/// of an agent of the specification, and adds nothing to another agent
+/// (specification-tools, "Skill of the tool on a worker host"). The worker
+/// staffs the same skills.
+#[tokio::test]
+async fn a_draft_names_the_skill_of_the_tool() {
+    use crate::far_tasks::{forge_repository, pair_setup, task};
+
+    let p = pair_setup(false).await;
+    let repo = forge_repository(&p.local, "mine", "acme/widgets").await;
+    forge_repository(&p.far, "theirs", "acme/widgets").await;
+    p.local
+        .store
+        .create_workflow(ariadne_store::NewWorkflow {
+            name: "specified".into(),
+            document: "name: specified\nsteps:\n  - id: specify\n    title: Specify\n    description: Write it.\n    skills: [spec-writing]\n  - id: build\n    title: Build\n    description: Build it.\n    skills: [coding]\n"
+                .into(),
+        })
+        .await
+        .unwrap();
+    let made: ariadne_api::tasks::TaskDto = p
+        .local
+        .json(
+            post_json(
+                "/v1/tasks",
+                json!({
+                    "repo_id":repo.id, "title":"Specified", "host":"far", "workflow":"specified",
+                    "agents":[{"step":"specify","model":p.model},{"step":"build","model":p.model}],
+                }),
+            ),
+            StatusCode::CREATED,
+        )
+        .await;
+    let context = p.far.store.remote_task_context(&made.id).await.unwrap();
+    let request: Value = serde_json::from_str(&context.unwrap().request).unwrap();
+    assert_eq!(
+        request["agents"][0]["skills"],
+        json!(["spec-writing", "openspec"])
+    );
+    assert_eq!(request["agents"][1]["skills"], json!([]));
+    let far = task(&p.far, &made.id).await;
+    assert_eq!(far.agents[0].skills, ["spec-writing", "openspec"]);
+    assert_eq!(far.agents[1].skills, ["coding"]);
+}
+
+/// The draft of a far task carries the landing that its repository names at
+/// the source. The worker fixes it on the task, whatever its own repository
+/// says, and gives the landing step its skill (hosts, "Content of a worker
+/// draft").
+#[tokio::test]
+async fn a_far_task_lands_as_its_draft_says() {
+    use crate::far_tasks::{forge_repository, pair_setup, task};
+
+    let p = pair_setup(false).await;
+    let repo = forge_repository(&p.local, "mine", "acme/widgets").await;
+    forge_repository(&p.far, "theirs", "acme/widgets").await;
+    p.local.land_by_request(&repo.id).await;
+    let made: ariadne_api::tasks::TaskDto = p
+        .local
+        .json(
+            post_json(
+                "/v1/tasks",
+                json!({
+                    "repo_id":repo.id, "title":"Land it there", "host":"far",
+                    "workflow":"develop-review-land",
+                    "agents":[{"step":"develop","model":p.model},{"step":"review","model":p.model}],
+                }),
+            ),
+            StatusCode::CREATED,
+        )
+        .await;
+    assert_eq!(made.landing, Landing::Pr);
+    let context = p.far.store.remote_task_context(&made.id).await.unwrap();
+    let request: Value = serde_json::from_str(&context.unwrap().request).unwrap();
+    assert_eq!(request["landing"], "pr");
+    assert_eq!(request["workflow"]["steps"][2]["gates"], json!(["landed"]));
+    let far = task(&p.far, &made.id).await;
+    assert_eq!(far.landing, Landing::Pr);
+    assert_eq!(far.agents[0].skills, ["coding", "pr-babysit"]);
+
+    // The worker reads the gate: on the landing step it waits for a request.
+    let row = p.far.store.get_task(&made.id).await.unwrap();
+    let steps = p.far.store.task_steps(&row).await.unwrap();
+    assert!(row.keeps_request(&steps[2]));
+}
+
+/// A create that names a host checks the catalog of that host, for a task and
+/// for a subtask. A refusal makes no task (hosts, "Host check before a far
+/// task").
+#[tokio::test]
+async fn a_create_checks_the_named_host() {
+    let t = crate::far_subtasks::tree().await;
+    crate::subtasks::workflow(&t.p.local, "solo", crate::subtasks::SOLO).await;
+    let agent = |extra: Value| {
+        let mut agent = json!({"step": "build", "model": t.p.model});
+        for (key, value) in extra.as_object().unwrap() {
+            agent[key] = value.clone();
+        }
+        agent
+    };
+    let create = |agent: Value, subtask: bool| {
+        let mut body = json!({"title": "Checked", "host": "far", "agents": [agent]});
+        if subtask {
+            body["parent_id"] = json!(t.parent.id);
+        } else {
+            body["workflow"] = json!("solo");
+            body["repo_id"] = json!(t.repo.id);
+        }
+        post_json("/v1/tasks", body)
+    };
+    let cases = [
+        (json!({"skills": ["juggling"]}), vec!["juggling", "far"]),
+        (json!({"effort": "warp"}), vec!["warp", "far", &t.p.model]),
+        (json!({"model": "stub:absent"}), vec!["stub:absent", "far"]),
+    ];
+    for subtask in [false, true] {
+        for (extra, words) in &cases {
+            let refused =
+                t.p.local
+                    .error(
+                        create(agent(extra.clone()), subtask),
+                        StatusCode::BAD_REQUEST,
+                    )
+                    .await;
+            for word in words {
+                assert!(refused.error.message.contains(word), "{refused:?}");
+            }
+        }
+    }
+    let mut unknown = json!({"title": "Nowhere", "host": "crate", "parent_id": t.parent.id,
+                             "agents": [{"step": "build", "model": t.p.model}]});
+    t.p.local
+        .error(
+            post_json("/v1/tasks", unknown.clone()),
+            StatusCode::BAD_REQUEST,
+        )
+        .await;
+    unknown["host"] = json!("dead");
+    let down =
+        t.p.local
+            .error(post_json("/v1/tasks", unknown), StatusCode::CONFLICT)
+            .await;
+    assert!(down.error.message.contains("dead"), "{down:?}");
+    assert!(t.p.far.tasks("/v1/tasks").await.is_empty());
+    assert_eq!(t.p.local.tasks("/v1/tasks").await.len(), 1, "the parent");
+
+    // A skill that only the host has is enough, for each of the two.
+    let _: Value =
+        t.p.far
+            .json(
+                post_json(
+                    "/v1/skills",
+                    json!({"name": "juggling",
+                           "document": "---\nname: juggling\ndescription: Keeps three balls in the air.\n---\n\nThrow.\n"}),
+                ),
+                StatusCode::CREATED,
+            )
+            .await;
+    for subtask in [false, true] {
+        let juggles = agent(json!({"skills": ["juggling"]}));
+        let made: Value =
+            t.p.local
+                .json(create(juggles, subtask), StatusCode::CREATED)
+                .await;
+        let id = made["id"].as_str().unwrap();
+        let copy = crate::far_tasks::task(&t.p.far, id).await;
+        assert!(copy.agents[0].skills.contains(&"juggling".to_string()));
+    }
+}
+
+/// The draft of a create names its worker. Another one behind the endpoint
+/// refuses it, or has its copy revoked where it takes it (hosts, "Create draft
+/// at another worker", "Create draft that another worker took").
+#[tokio::test]
+async fn a_create_at_another_worker_is_refused() {
+    use crate::far_tasks::{forge_repository, pair};
+    use ariadne_core::TaskStatus;
+
+    let p = pair().await;
+    let repo = forge_repository(&p.local, "mine", "acme/widgets").await;
+    forge_repository(&p.far, "theirs", "acme/widgets").await;
+    let mut protocol: Value = p.far.get("/v1/remote-tasks/protocol").await;
+    protocol["daemon_id"] = json!("worker-a");
+    *p.front.protocol_override.lock().unwrap() = Some(protocol);
+    let create = || {
+        post_json(
+            "/v1/tasks",
+            json!({"repo_id": repo.id, "title": "Standalone", "host": "far",
+                   "agents": crate::common::staffed(&p.model)}),
+        )
+    };
+
+    let refused = p.local.error(create(), StatusCode::CONFLICT).await;
+    for words in ["host far", "worker-a"] {
+        assert!(refused.error.message.contains(words), "{refused:?}");
+    }
+    assert!(p.far.tasks("/v1/tasks").await.is_empty());
+    assert!(p.local.tasks("/v1/tasks").await.is_empty());
+
+    // A worker that does not check the name takes it.
+    p.front
+        .unnamed_worker
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let refused = p.local.error(create(), StatusCode::CONFLICT).await;
+    assert!(refused.error.message.contains("worker-a"), "{refused:?}");
+    assert!(p.local.tasks("/v1/tasks").await.is_empty());
+    *p.front.protocol_override.lock().unwrap() = None;
+    crate::common::eventually(TIMEOUT, "the copy to be revoked", async || {
+        let copies = p.far.tasks("/v1/tasks").await;
+        copies.len() == 1 && copies[0].status == TaskStatus::Cancelled
+    })
+    .await;
+}
+
+/// A worker of the release before reports neither the parent nor the landing
+/// of a task: the source keeps what it has (http-api-event-stream-and-usage,
+/// "Report of a far task between two releases").
+#[tokio::test]
+async fn an_old_report_keeps_the_parent_and_the_landing() {
+    let t = crate::far_subtasks::tree().await;
+    let made = t.far_subtask("Write the index").await;
+    let store = &t.p.local.store;
+    let reference = store
+        .source_task_reference(&made.id)
+        .await
+        .unwrap()
+        .unwrap();
+    let mut old: Value = serde_json::from_str(&reference.cache).unwrap();
+    for field in ["parent_id", "parent_step", "landing"] {
+        old.as_object_mut().unwrap().remove(field);
+    }
+    old["title"] = json!("Write the whole index");
+    store
+        .cache_source_task(&made.id, &reference.worker_id, &old, true)
+        .await
+        .unwrap();
+    let shown = crate::far_tasks::task(&t.p.local, &made.id).await;
+    assert_eq!(shown.title, "Write the whole index");
+    assert_eq!(shown.parent_id.as_deref(), Some(t.parent.id.as_str()));
+    assert_eq!(shown.parent_step.as_deref(), Some("plan"));
+    assert_eq!(shown.landing, Landing::Merge);
+}
+
+/// A far task carries the members of its parallel step in its draft, and the
+/// source shows the state of each one from the report of the worker (hosts,
+/// "Steps of a far task", "Progress of a far task").
+#[tokio::test]
+async fn a_far_parallel_step_reports_its_members() {
+    use crate::far_tasks::{forge_repository, pair, task};
+    use ariadne_core::{Actor, MemberStatus, TaskStatus};
+
+    let p = pair().await;
+    let repo = forge_repository(&p.local, "mine", "acme/widgets").await;
+    forge_repository(&p.far, "theirs", "acme/widgets").await;
+    let _: Value = p
+        .local
+        .json(
+            post_json(
+                "/v1/workflows",
+                json!({"name":"checks", "document":crate::parallel_steps::CHECKS}),
+            ),
+            StatusCode::CREATED,
+        )
+        .await;
+    let agents: Vec<Value> = ["develop", "review-code", "review-security", "land"]
+        .iter()
+        .map(|step| json!({"step":step, "model":p.model}))
+        .collect();
+    let made: ariadne_api::tasks::TaskDto = p
+        .local
+        .json(
+            post_json(
+                "/v1/tasks",
+                json!({"repo_id":repo.id, "title":"Check it there", "host":"far",
+                       "workflow":"checks", "agents":agents}),
+            ),
+            StatusCode::CREATED,
+        )
+        .await;
+    let far = task(&p.far, &made.id).await;
+    assert_eq!(
+        serde_json::to_value(&far.steps).unwrap(),
+        serde_json::to_value(&made.steps).unwrap()
+    );
+    let members = far.steps[1].members.as_ref().expect("the members");
+    assert_eq!(members[0].skills, ["code-review"]);
+
+    eventually(TIMEOUT, "worker authorization", async || {
+        task(&p.far, &made.id).await.status == TaskStatus::Ready
+    })
+    .await;
+    p.far.store.start_first_step(&made.id).await.unwrap();
+    p.far
+        .store
+        .move_step(&made.id, "check", Actor::Agent, "Ready.", None)
+        .await
+        .unwrap();
+    let shown = async |want: [(MemberStatus, Option<&str>); 2]| {
+        eventually(TIMEOUT, "the members on the source", async || {
+            let read = task(&p.local, &made.id).await;
+            let states: Vec<_> = read
+                .members
+                .iter()
+                .map(|member| (member.status, member.report.as_deref()))
+                .collect();
+            read.step.as_deref() == Some("check") && states == want
+        })
+        .await;
+    };
+    shown([(MemberStatus::Running, None), (MemberStatus::Running, None)]).await;
+    let end = async |member: &str, report: &str| {
+        p.far
+            .store
+            .end_member(&made.id, "check", member, MemberStatus::Completed, report)
+            .await
+            .unwrap()
+    };
+    end("review-security", "No finding").await;
+    shown([
+        (MemberStatus::Running, None),
+        (MemberStatus::Completed, Some("No finding")),
+    ])
+    .await;
+    end("review-code", "Two nits").await;
+    eventually(TIMEOUT, "the next step on the source", async || {
+        let read = task(&p.local, &made.id).await;
+        read.step.as_deref() == Some("land") && read.members.is_empty()
+    })
+    .await;
 }

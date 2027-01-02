@@ -28,9 +28,6 @@ pub struct SpawnCtx {
     /// every process started under the row, so that what this agent reports
     /// is told apart from what the agent it replaces is still reporting.
     pub launch_id: String,
-    /// The goal the session works for (becomes ARIADNE_GOAL_ID); None for a
-    /// pull request session, which works for no goal.
-    pub goal_id: Option<String>,
     pub task_id: Option<String>,
     /// The pull request a pull request session watches (becomes
     /// ARIADNE_PULL_REQUEST_ID, pull-requests).
@@ -58,6 +55,14 @@ pub struct SpawnCtx {
     /// puts it between the seat text and the index
     /// (prompts-and-simplified-technical-english). Empty for none.
     pub skill_supplements: String,
+    /// Whether the requester of the session is the user (becomes
+    /// `ARIADNE_REQUESTER=user`): the agent of a task with no parent
+    /// (prompts-and-simplified-technical-english, "Requester by the parent of
+    /// a task").
+    pub user_requester: bool,
+    /// What each specification tool whose skill it loads sets in its
+    /// environment (specification-tools).
+    pub tool_env: Vec<(String, String)>,
     /// Where this agent's skill documents are, one `<name>/SKILL.md` under it.
     /// The launcher links it to the shared home copy ([`link_skills`]) before
     /// the adapter plans anything, so the path the system prompt's index
@@ -66,7 +71,7 @@ pub struct SpawnCtx {
     /// skill or not; `None` is only a hand-built context that names no
     /// directory at all, as a hermetic test does.
     pub skills_dir: Option<PathBuf>,
-    /// Task/goal briefing delivered as the first user prompt.
+    /// Task briefing delivered as the first user prompt.
     pub initial_prompt: String,
     /// The model the session is pinned to, as the agent itself names it —
     /// the bare half of the pin, after the registry id. Always passed on: a
@@ -80,10 +85,6 @@ pub struct SpawnCtx {
     /// session, the MCP server, the system prompt, the model and its effort —
     /// travels in the launch file instead.
     pub extra_flags: Vec<String>,
-    /// Whether this launch runs the agent in its `plan` mode: the
-    /// orchestrator of a goal in planning (acp-runtime, "Launches with plan
-    /// mode").
-    pub plan_mode: bool,
 }
 
 /// Link an agent's run-dir `skills` folder onto the daemon's shared home
@@ -263,8 +264,8 @@ pub async fn sync_skills(store: &Store, skills_dir: &Path, native_home: &Path) -
 ///
 /// A skill with no document, shipped or written, is never linked: a dropped
 /// built-in an old staffing still names keeps its shared folder for that
-/// task's run directory (skills-and-staffed-agents, "Dropped row that an open
-/// goal loads"), but a native tool scanning these directories would offer it as
+/// task's run directory (skills-and-staffed-agents, "Dropped row that an
+/// unfinished task loads"), but a native tool scanning these directories would offer it as
 /// an empty skill. A link it already has is cleared as one for a name the store
 /// no longer has.
 ///
@@ -769,9 +770,6 @@ pub(crate) fn base_env(ctx: &SpawnCtx) -> Vec<(String, String)> {
             ctx.socket_path.display().to_string(),
         ),
     ];
-    if let Some(goal) = &ctx.goal_id {
-        env.push(("ARIADNE_GOAL_ID".into(), goal.clone()));
-    }
     if let Some(task) = &ctx.task_id {
         env.push(("ARIADNE_TASK_ID".into(), task.clone()));
     }
@@ -781,5 +779,9 @@ pub(crate) fn base_env(ctx: &SpawnCtx) -> Vec<(String, String)> {
     if let Some(explanation) = &ctx.explanation_id {
         env.push(("ARIADNE_EXPLANATION_ID".into(), explanation.clone()));
     }
+    if ctx.user_requester {
+        env.push(("ARIADNE_REQUESTER".into(), "user".into()));
+    }
+    env.extend(ctx.tool_env.iter().cloned());
     env
 }

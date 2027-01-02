@@ -404,10 +404,10 @@ async fn queued_input_and_daemon_prompts_never_steer() {
         .acp
         .send_prompt(&held.session.id, "from the scheduler".into())
         .unwrap();
-    let goal = held.session.goal_id.clone().unwrap();
-    let goal = held.h.store.get_goal(&goal).await.unwrap();
-    let orchestrator = held.h.orchestrator_session(&goal).await;
     let task = held.session.task_id.clone().unwrap();
+    let subtask = held.h.store.get_task(&task).await.unwrap();
+    let parent = held.h.store.parent_of(&subtask).await.unwrap().unwrap();
+    let orchestrator = held.h.orchestrator_session(&parent).await;
     let (status, body) = held
         .h
         .send(as_session(

@@ -11,8 +11,8 @@ import { create } from "zustand"
 import { persist } from "zustand/middleware"
 
 import { DEFAULT_BASE_URL, normalizeBaseUrl, setApiBaseUrl } from "@/api"
-import { DEFAULT_GOAL_STATUS_FILTER } from "@/features/goals/filters"
-import type { NewKind, SavedChoices } from "@/features/new/choices"
+import { DEFAULT_TASK_STATUS_FILTER } from "@/features/board/filters"
+import type { SavedChoices } from "@/features/new/choices"
 
 const SETTINGS_STORAGE_KEY = "ariadne.settings"
 
@@ -25,24 +25,24 @@ interface SettingsState {
   diagnosticsEnabled: boolean
   setDiagnosticsEnabled: (enabled: boolean) => void
   /**
-   * The status filter the goals board was last left with, spelled the way its
-   * `?status=` param spells it: `"active,completed"`, or `""` for all statuses.
+   * The status filter the tasks board was last left with, spelled the way its
+   * `?status=` param spells it: `"failed,pending"`, or `""` for all statuses.
    *
    * Kept as the param rather than as a parsed selection so the store stays out
-   * of the goals feature: `readStatusFilter` is what makes sense of the value,
+   * of the board feature: `readStatusFilter` is what makes sense of the value,
    * and one that has aged out of the daemon's statuses is dropped there like
    * any other bad `?status=`. The one thing borrowed from that feature is what
    * a board with nothing remembered opens on, which is the filter's own
    * default and not this store's to invent.
    */
-  goalStatusFilter: string
-  setGoalStatusFilter: (value: string) => void
+  taskStatusFilter: string
+  setTaskStatusFilter: (value: string) => void
   /**
    * The filters the sessions screen was last left with, each spelled the
    * way its own param spells it: `"failed"`, `"live"` or `"attention"` for the
    * status, `"agent"` for the seat, and `""` for no filter at all.
    *
-   * Raw params again, for the same reason `goalStatusFilter` is one: the store
+   * Raw params again, for the same reason `taskStatusFilter` is one: the store
    * has no business knowing what a session status or a seat is, and a value
    * that has aged out of the daemon's vocabulary is dropped where it is read.
    */
@@ -51,18 +51,17 @@ interface SettingsState {
   sessionSeatFilter: string
   setSessionSeatFilter: (value: string) => void
   /**
-   * And the goal or task the screen was narrowed to, as the id its param
-   * carries — the chip above the table. Remembered like the other two, and
+   * And the task the screen was narrowed to, as the id its param carries:
+   * `?task=` for that task alone, `?tree=` with its subtasks. One of the two at
+   * most is set — the chip in the header. Remembered like the other two, and
    * cleared the same way: the screen shows what it was left showing, and the
    * chip is what says so.
    */
-  sessionGoalFilter: string
-  setSessionGoalFilter: (value: string) => void
   sessionTaskFilter: string
   setSessionTaskFilter: (value: string) => void
-  /** The host each of those two ids belongs to; `""` is `local`. */
-  sessionGoalHost: string
-  setSessionGoalHost: (value: string) => void
+  sessionTreeFilter: string
+  setSessionTreeFilter: (value: string) => void
+  /** The host that id belongs to; `""` is `local`. */
   sessionTaskHost: string
   setSessionTaskHost: (value: string) => void
   /**
@@ -92,16 +91,14 @@ interface SettingsState {
   explainModel: string
   explainEffort: string
   setExplainPin: (pin: { model: string; effort: string }) => void
-  /** The kind of the last create of the New dialog, which `N` opens it on. */
-  lastNewKind: NewKind
   /**
-   * What the last create of each kind was made with. The New dialog checks
-   * each value against the live lists before it uses it. See
-   * `features/new/choices.ts`.
+   * What the last create of the New dialog was made with, or null before the
+   * first one. The dialog checks each value against the live lists before it
+   * uses it. See `features/new/choices.ts`.
    */
-  newChoices: Partial<Record<NewKind, SavedChoices>>
+  newChoices: SavedChoices | null
   /** Keep the choices of a create that succeeded. */
-  saveNewChoices: (kind: NewKind, choices: SavedChoices) => void
+  saveNewChoices: (choices: SavedChoices) => void
   /**
    * The host the host picker selected: a host's name from
    * `GET /v1/hosts`, or `""` for All. Read it through `useHostFilter`, which
@@ -109,6 +106,31 @@ interface SettingsState {
    */
   hostFilter: string
   setHostFilter: (host: string) => void
+}
+
+/** The choices of a task as version 2 has them, beside those of the other kinds of work. */
+interface TaskChoicesOfKinds extends Pick<SavedChoices, "host" | "agents"> {
+  repositories: { id: string }[]
+}
+
+/** The last choices of a task of version 2. Those of the other kinds do not count. */
+function taskChoices(task: TaskChoicesOfKinds | undefined): SavedChoices | null {
+  return task
+    ? { host: task.host, repository: task.repositories[0]?.id ?? "", agents: task.agents }
+    : null
+}
+
+/**
+ * The filters of version 3 as version 4 has them. The upgrade of the daemon made
+ * a task of each group of tasks, with the same id, so the sessions of one are
+ * those of a tree. A filter by the statuses of a group says nothing about tasks.
+ */
+function ofTasksAlone(persisted: Record<string, unknown>): Record<string, unknown> {
+  const { goalStatusFilter, sessionGoalFilter, sessionGoalHost, ...rest } = persisted
+  const tree = sessionGoalFilter && !rest.sessionTaskFilter
+  return tree
+    ? { ...rest, sessionTreeFilter: sessionGoalFilter, sessionTaskHost: sessionGoalHost ?? "" }
+    : rest
 }
 
 export const useSettingsStore = create<SettingsState>()(
@@ -119,18 +141,16 @@ export const useSettingsStore = create<SettingsState>()(
       resetBaseUrl: () => set({ baseUrl: DEFAULT_BASE_URL }),
       diagnosticsEnabled: true,
       setDiagnosticsEnabled: (diagnosticsEnabled) => set({ diagnosticsEnabled }),
-      goalStatusFilter: DEFAULT_GOAL_STATUS_FILTER,
-      setGoalStatusFilter: (value) => set({ goalStatusFilter: value }),
+      taskStatusFilter: DEFAULT_TASK_STATUS_FILTER,
+      setTaskStatusFilter: (value) => set({ taskStatusFilter: value }),
       sessionStatusFilter: "",
       setSessionStatusFilter: (value) => set({ sessionStatusFilter: value }),
       sessionSeatFilter: "",
       setSessionSeatFilter: (value) => set({ sessionSeatFilter: value }),
-      sessionGoalFilter: "",
-      setSessionGoalFilter: (value) => set({ sessionGoalFilter: value }),
       sessionTaskFilter: "",
       setSessionTaskFilter: (value) => set({ sessionTaskFilter: value }),
-      sessionGoalHost: "",
-      setSessionGoalHost: (value) => set({ sessionGoalHost: value }),
+      sessionTreeFilter: "",
+      setSessionTreeFilter: (value) => set({ sessionTreeFilter: value }),
       sessionTaskHost: "",
       setSessionTaskHost: (value) => set({ sessionTaskHost: value }),
       panelWidth: 576,
@@ -142,16 +162,11 @@ export const useSettingsStore = create<SettingsState>()(
       explainModel: "",
       explainEffort: "",
       setExplainPin: ({ model, effort }) => set({ explainModel: model, explainEffort: effort }),
-      lastNewKind: "goal",
-      newChoices: {},
-      saveNewChoices: (kind, choices) =>
+      newChoices: null,
+      saveNewChoices: (choices) =>
         set(({ newChoices }) => ({
-          lastNewKind: kind,
-          newChoices: {
-            ...newChoices,
-            // The agent rows of the other workflows stay remembered.
-            [kind]: { ...choices, agents: { ...newChoices[kind]?.agents, ...choices.agents } },
-          },
+          // The agent rows of the other workflows stay remembered.
+          newChoices: { ...choices, agents: { ...newChoices?.agents, ...choices.agents } },
         })),
       hostFilter: "",
       setHostFilter: (hostFilter) => set({ hostFilter }),
@@ -161,32 +176,41 @@ export const useSettingsStore = create<SettingsState>()(
       // Version 0 (the implicit default of the first releases) has
       // `sessionRoleFilter`, which version 1 renamed: without the migration the
       // user loses the seat the sessions screen was filtered to. Version 1 has
-      // `sessionFactsOpen`, the removed fold of the session facts.
-      version: 2,
+      // `sessionFactsOpen`, the removed fold of the session facts. Version 2
+      // has the last choices of the New dialog for each kind of work. Version 3
+      // has the filters of the screens before each piece of work was a task.
+      version: 4,
       migrate: (persisted, version) => {
-        if (version >= 2 || !persisted || typeof persisted !== "object") return persisted
-        const { sessionRoleFilter, sessionFactsOpen, ...rest } = persisted as {
-          sessionRoleFilter?: string
-          sessionFactsOpen?: boolean
-        } & Record<string, unknown>
-        return version < 1 ? { ...rest, sessionSeatFilter: sessionRoleFilter ?? "" } : rest
+        if (version >= 4 || !persisted || typeof persisted !== "object") return persisted
+        const taskOnly = ofTasksAlone(persisted as Record<string, unknown>)
+        if (version >= 3) return taskOnly
+        const { sessionRoleFilter, sessionFactsOpen, lastNewKind, newChoices, ...rest } =
+          taskOnly as {
+            sessionRoleFilter?: string
+            sessionFactsOpen?: boolean
+            lastNewKind?: string
+            newChoices?: { task?: TaskChoicesOfKinds }
+          } & Record<string, unknown>
+        return {
+          ...rest,
+          newChoices: taskChoices(newChoices?.task),
+          ...(version < 1 ? { sessionSeatFilter: sessionRoleFilter ?? "" } : {}),
+        }
       },
       partialize: (state) => ({
         baseUrl: state.baseUrl,
         diagnosticsEnabled: state.diagnosticsEnabled,
-        goalStatusFilter: state.goalStatusFilter,
+        taskStatusFilter: state.taskStatusFilter,
         sessionStatusFilter: state.sessionStatusFilter,
         sessionSeatFilter: state.sessionSeatFilter,
-        sessionGoalFilter: state.sessionGoalFilter,
         sessionTaskFilter: state.sessionTaskFilter,
-        sessionGoalHost: state.sessionGoalHost,
+        sessionTreeFilter: state.sessionTreeFilter,
         sessionTaskHost: state.sessionTaskHost,
         sidebarCollapsed: state.sidebarCollapsed,
         panelWidth: state.panelWidth,
         showDisabledModels: state.showDisabledModels,
         explainModel: state.explainModel,
         explainEffort: state.explainEffort,
-        lastNewKind: state.lastNewKind,
         newChoices: state.newChoices,
         hostFilter: state.hostFilter,
       }),

@@ -14,10 +14,8 @@ use utoipa::{IntoParams, ToSchema};
 use crate::ai_gateways::{AiGatewayDto, DecisionModelDto};
 use crate::dashboards::DashboardDto;
 use crate::events::AgentEventSummaryDto;
-use crate::goals::GoalDto;
 use crate::hosts::HostDto;
 use crate::permissions::{AiPermissionsStatusDto, LearnedPermissionDto};
-use crate::plan_documents::PlanDocumentDto;
 use crate::repositories::RepositoryDto;
 use crate::sessions::SessionDto;
 use crate::skills::SkillDto;
@@ -41,7 +39,6 @@ pub struct TaskUpdatedDto {
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct TaskBranchDto {
     pub task_id: String,
-    pub goal_id: Option<String>,
     /// The task branch whose head moved.
     pub branch: String,
     /// Full sha of the commit the branch points at now.
@@ -52,6 +49,17 @@ pub struct TaskBranchDto {
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct DeletedDto {
     pub id: String,
+}
+
+/// Payload of `task_deleted`: the id of the gone task, and its parent where
+/// it was a subtask.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct TaskDeletedDto {
+    pub id: String,
+    /// The parent of a deleted subtask. Null for a task with no parent.
+    #[serde(default)]
+    #[schema(required = true)]
+    pub parent_id: Option<String>,
 }
 
 /// Payload of the `heartbeat` control event.
@@ -104,18 +112,11 @@ pub struct ResyncDto {
 #[serde(tag = "event", content = "data", rename_all = "snake_case")]
 pub enum DomainEvent {
     AttentionChanged(serde_json::Value),
-    GoalCreated(GoalDto),
-    /// Covers status changes: approval of the plan, cancel, completion.
-    GoalUpdated(GoalDto),
-    /// A terminal goal was deleted, its tasks with it.
-    GoalDeleted(DeletedDto),
-    /// A new revision of a goal's plan document was saved (plan-documents).
-    PlanDocumentUpdated(PlanDocumentDto),
     TaskCreated(TaskDto),
     /// Covers status transitions, edits, stall flags and worktree changes.
     TaskUpdated(TaskUpdatedDto),
     /// A task that ended was deleted, its sessions with it.
-    TaskDeleted(DeletedDto),
+    TaskDeleted(TaskDeletedDto),
     /// Covers commits made in the task's worktree: the branch head moved, so
     /// the task's diff against its base is no longer the one a client holds.
     TaskBranchUpdated(TaskBranchDto),
@@ -189,10 +190,6 @@ impl DomainEvent {
     /// SSE `event:` name.
     pub fn kind(&self) -> &'static str {
         match self {
-            Self::GoalCreated(_) => "goal_created",
-            Self::GoalUpdated(_) => "goal_updated",
-            Self::GoalDeleted(_) => "goal_deleted",
-            Self::PlanDocumentUpdated(_) => "plan_document_updated",
             Self::TaskCreated(_) => "task_created",
             Self::TaskUpdated(_) => "task_updated",
             Self::TaskDeleted(_) => "task_deleted",
@@ -243,9 +240,6 @@ impl DomainEvent {
             Self::ExplanationUpdated(e) => json(e),
             Self::ModelRankingUpdated(r) => json(r),
             Self::AttentionChanged(p) => p.clone(),
-            Self::GoalCreated(g) | Self::GoalUpdated(g) => json(g),
-            Self::GoalDeleted(d) => json(d),
-            Self::PlanDocumentUpdated(p) => json(p),
             Self::TaskCreated(t) => json(t),
             Self::TaskUpdated(t) => json(t),
             Self::TaskDeleted(d) => json(d),
@@ -279,10 +273,12 @@ impl DomainEvent {
 /// Filters of `GET /v1/events/stream`.
 #[derive(Debug, Clone, Default, Deserialize, Serialize, IntoParams)]
 pub struct EventStreamQuery {
-    /// Only events belonging to this goal.
-    pub goal: Option<String>,
     /// Only events belonging to this task.
     pub task: Option<String>,
+    /// Only events belonging to this task or to a subtask below it. Refused
+    /// beside `task`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tree: Option<String>,
     /// The persistent daemon ID of a source daemon that follows this stream.
     /// The stream also carries `source_post` frames (`SourcePostDto`): the
     /// posts of worker agents to the orchestrator of that source.

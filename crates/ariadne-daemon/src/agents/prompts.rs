@@ -15,10 +15,10 @@
 
 use std::path::Path;
 
-use ariadne_core::{PromptKind, Seat};
+use ariadne_core::{Landing, PromptKind, Seat};
 use ariadne_store::defaults::{default_prompt_text, default_system_prompt, skill_supplement};
 use ariadne_store::{
-    Goal, GoalStep, MergeConflict, PlanDocument, PlanNotice, PullRequest, Repository, Skill, Task,
+    MergeConflict, PullRequest, Repository, Skill, Task, TaskStep, staffed_skills,
 };
 
 /// The template `kind` is rendered from: the built-in text of that kind,
@@ -96,6 +96,38 @@ pub(crate) fn system_prompt(seat: Seat, skills: &[Skill], skills_dir: Option<&Pa
     with_skills(seat, default_system_prompt(seat), skills, skills_dir)
 }
 
+/// The system layer of the agent of a step: the text of its seat, with the
+/// requester that the task gives it
+/// (prompts-and-simplified-technical-english, "Requester by the parent of a
+/// task"), then the supplements and the index as [`system_prompt`] builds
+/// them. `seat` is `agent`, or `orchestrator` for the agent of a fan-out step
+/// (planning-a-goal, "Agents of the specification workflow").
+pub(crate) fn step_system_prompt(
+    seat: Seat,
+    user_requester: bool,
+    skills: &[Skill],
+    skills_dir: Option<&Path>,
+) -> String {
+    use ariadne_store::defaults::{
+        subtask_orchestrator_system_prompt, user_requester_system_prompt,
+    };
+    let text = match (seat, user_requester) {
+        (Seat::Orchestrator, true) => default_system_prompt(Seat::Orchestrator),
+        (Seat::Orchestrator, false) => subtask_orchestrator_system_prompt(),
+        (_, true) => user_requester_system_prompt(),
+        (_, false) => default_system_prompt(Seat::Agent),
+    };
+    [
+        text.trim().to_string(),
+        step_skill_supplements(seat, skills),
+        skill_index(skills, skills_dir),
+    ]
+    .into_iter()
+    .filter(|part| !part.is_empty())
+    .collect::<Vec<_>>()
+    .join("\n\n")
+}
+
 /// The seat whose text a session beside a request runs under
 /// (reviewing-a-request, babysitting-a-request-by-hand): a keeper's is the
 /// keeper's, an explainer's is its own (explanations), and every other one is
@@ -156,6 +188,28 @@ pub(crate) fn skill_supplements(seat: Seat, skills: &[Skill]) -> String {
         .join("\n\n")
 }
 
+/// The supplements of the agent of a step in `seat`, in the order of its
+/// staffing. The agent of a fan-out step has the `orchestrator` seat and
+/// works a step as each other step agent does. So a skill with no supplement
+/// for the orchestrator gives it the one of the `agent` seat: the step calls
+/// of `merge` or of `validation`, where the session of that agent works such
+/// a step too.
+pub(crate) fn step_skill_supplements(seat: Seat, skills: &[Skill]) -> String {
+    skills
+        .iter()
+        .filter(|skill| skill.is_builtin())
+        .filter_map(|skill| {
+            skill_supplement(&skill.name, seat).or_else(|| {
+                (seat == Seat::Orchestrator)
+                    .then(|| skill_supplement(&skill.name, Seat::Agent))
+                    .flatten()
+            })
+        })
+        .map(str::trim)
+        .collect::<Vec<_>>()
+        .join("\n\n")
+}
+
 /// The index of the skills an agent was staffed with: one line per skill,
 /// under [`SKILLS_HEADER`], or nothing for an agent staffed with none. The
 /// MCP server's instructions carry it too
@@ -188,84 +242,47 @@ pub(crate) fn skill_index(skills: &[Skill], skills_dir: Option<&Path>) -> String
 const SKILLS_HEADER: &str =
     "Your skills. Read the document of a skill before you do the work it covers:";
 
-/// A goal's title, fenced only where the goal came from an issue: the
-/// forge's own text stays fenced wherever it reaches a briefing, never
-/// only at the orchestrator's first one
-/// (prompts-and-simplified-technical-english, "No forge value exempt", "Plain
-/// task text").
-fn goal_title(goal: &Goal) -> String {
-    match goal.issue_url {
-        Some(_) => fence(&goal.title),
-        None => goal.title.clone(),
+/// A task's title: the user's own words, read plain, or the forge's text,
+/// fenced, where the task came from an issue
+/// (prompts-and-simplified-technical-english, "Plain task text").
+pub(crate) fn task_title(task: &Task) -> String {
+    match task.issue_url {
+        Some(_) => fence(&task.title),
+        None => task.title.clone(),
     }
 }
 
-/// A goal's description, fenced the same way its title is.
-fn goal_description(goal: &Goal) -> String {
-    match goal.issue_url {
-        Some(_) => fence(&goal.description),
-        None => goal.description.clone(),
+/// A task's description, fenced the same way its title is.
+pub(crate) fn task_description(task: &Task) -> String {
+    match task.issue_url {
+        Some(_) => fence(&task.description),
+        None => task.description.clone(),
     }
+}
+
+/// What the first briefing of a task from issue `url` adds: the issue, and the
+/// line that closes it in the `landing` of the task (issues-and-goals, "Closes
+/// line of the landing"). The line has the raw URL, the only text that the
+/// forge closes an issue on.
+pub(crate) fn issue_briefing(url: &str, landing: Landing) -> String {
+    let place = match landing {
+        Landing::Pr => "the body of the request",
+        Landing::Merge => "the message of the squash commit",
+    };
+    format!(
+        "This task comes from {}. The landing of the task must close the issue. \
+         Write the line `Closes {url}` in {place}.",
+        fence(url)
+    )
 }
 
 /// Give the first agent the title call before its work instructions.
 pub(crate) const SET_TITLE_INSTRUCTION: &str = "Ariadne made the title from the description. Call `set_title` once now. Give the work a short, specific title.";
 
-/// Initial prompt for an orchestrator session.
-///
-/// A repository's description is what its owner wrote it down as, so it goes
-/// into the briefing right after the checkout it describes.
-///
-/// The goal's workflow goes in too, with every column of it one line each:
-/// it is what the orchestrator staffs every task against, so it has to be in
-/// the one text that starts the plan. A goal with no repository is not one
-/// an orchestrator is ever started for, so what that case renders only has to
-/// stay readable, never to work.
-///
-/// The title and the description are the user's own words, read plain,
-/// unless the goal came from an issue: an issue's title and body are the
-/// forge's text, fenced the same as its URL below
-/// (prompts-and-simplified-technical-english, "Values that are fenced").
-pub(crate) fn orchestrator_briefing(
-    template: &str,
-    goal: &Goal,
-    repository: &Repository,
-    steps: &[GoalStep],
-) -> String {
-    let line = format!(
-        "- {} (base branch: {})",
-        repository.path,
-        goal.base_in_effect(repository)
-    );
-    let repo_line = match repository.description.as_deref().map(str::trim) {
-        Some(d) if !d.is_empty() => format!("{line} — {d}"),
-        _ => line,
-    };
-    let briefing = render(
-        template,
-        &[
-            ("goal_title", &goal_title(goal)),
-            ("goal_description", &goal_description(goal)),
-            ("workflow", &goal.workflow),
-            ("columns", &column_lines(steps)),
-            ("repositories", &repo_line),
-        ],
-    );
-    match &goal.issue_url {
-        Some(url) => {
-            let fenced_url = fence(url);
-            format!(
-                "{briefing}\n\nThis goal comes from {fenced_url}. Every request a task opens must say `Closes {url}` in its body."
-            )
-        }
-        None => briefing,
-    }
-}
-
-/// One line per column of a goal's workflow, in column order: its id, its
+/// One line per step of a workflow, in the order of its steps: its id, its
 /// title, what it does, and the skills and capability band its agent may be
 /// staffed on.
-fn column_lines(steps: &[GoalStep]) -> String {
+fn column_lines(steps: &[TaskStep]) -> String {
     steps
         .iter()
         .map(|s| {
@@ -287,17 +304,15 @@ fn column_lines(steps: &[GoalStep]) -> String {
         .join("\n")
 }
 
-/// What an orchestrator that has gone quiet is nudged with.
-pub(crate) fn orchestrator_resume_briefing(template: &str, goal: &Goal) -> String {
-    render(template, &[("goal_title", &goal_title(goal))])
-}
-
-/// What the orchestrator of a goal under way is woken with: the goal, and the
-/// lines the scheduler wrote about the tasks that need it.
-pub(crate) fn goal_attention_briefing(template: &str, goal: &Goal, tasks: &str) -> String {
-    render(
-        template,
-        &[("goal_title", &goal_title(goal)), ("tasks", tasks)],
+/// What the briefing of the agent of fan-out step `step` adds: the workflow
+/// of its subtasks by name, then one line for each step of the subflow
+/// (planning-a-goal, "Content of the orchestrator briefing").
+pub(crate) fn subflow_briefing(workflow: &str, step: &TaskStep, subflow: &[TaskStep]) -> String {
+    format!(
+        "Workflow of the subtasks: {workflow}/{}\n\
+         Each subtask runs these steps. Staff one agent on each step:\n{}",
+        step.id,
+        column_lines(subflow)
     )
 }
 
@@ -320,102 +335,6 @@ pub(crate) fn dropped_post_notice(reason: &str, body: &str) -> String {
         "Your post to `orchestrator` did not reach it. {reason}\n\n{}\n\n\
          Do not answer this notice.",
         fence(body)
-    )
-}
-
-/// Wrap `body` in a fenced code block with language `lang`, using enough
-/// backticks that any run inside `body` cannot close the fence early.
-fn code_fence(lang: &str, body: &str) -> String {
-    let mut longest = 0usize;
-    let mut run = 0usize;
-    for byte in body.bytes() {
-        if byte == b'`' {
-            run += 1;
-            longest = longest.max(run);
-        } else {
-            run = 0;
-        }
-    }
-    let fence = "`".repeat((longest + 1).max(3));
-    let body = body.trim_end_matches('\n');
-    format!("{fence}{lang}\n{body}\n{fence}")
-}
-
-/// What the orchestrator is told when the user sends an edited plan document
-/// back for review (plan-documents): the last revision, any problems on it, and
-/// its unified difference from the orchestrator's own last revision.
-pub(crate) fn plan_review_request(last: &PlanDocument, previous: Option<&PlanDocument>) -> String {
-    let mut parts = vec![format!(
-        "The user sent revision {} of the plan document back for review.",
-        last.revision
-    )];
-    if !last.problems.is_empty() {
-        let lines: Vec<String> = last
-            .problems
-            .iter()
-            .map(|problem| format!("- line {}: {}", problem.line, problem.message))
-            .collect();
-        parts.push(format!(
-            "## Problems on revision {}\n\n{}",
-            last.revision,
-            lines.join("\n")
-        ));
-    }
-    let to_label = format!("revision {} ({})", last.revision, last.author.as_str());
-    match previous {
-        Some(prev) => {
-            let from_label = format!("revision {} (orchestrator)", prev.revision);
-            let diff = similar::TextDiff::from_lines(&prev.text, &last.text)
-                .unified_diff()
-                .context_radius(3)
-                .missing_newline_hint(false)
-                .header(&from_label, &to_label)
-                .to_string();
-            if diff.is_empty() {
-                parts.push(format!(
-                    "## Changes since your revision {}\n\nThere are no changes since your revision {}.",
-                    prev.revision, prev.revision
-                ));
-            } else {
-                parts.push(format!(
-                    "## Changes since your revision {}\n\n{}",
-                    prev.revision,
-                    code_fence("diff", &diff)
-                ));
-            }
-        }
-        None => {
-            let diff = similar::TextDiff::from_lines("", &last.text)
-                .unified_diff()
-                .context_radius(3)
-                .missing_newline_hint(false)
-                .header("empty", &to_label)
-                .to_string();
-            parts.push(format!(
-                "## Changes since your last revision\n\nYou have no earlier revision. The difference below is from an empty document.\n\n{}",
-                code_fence("diff", &diff)
-            ));
-        }
-    }
-    parts.push(format!("## Revision {}\n\n{}", last.revision, last.text));
-    parts.join("\n\n")
-}
-
-/// What the orchestrator is told when the user approved the plan document
-/// (plan-documents): each task that the approval created, by its key and its
-/// id.
-pub(crate) fn plan_started_notice(notice: &PlanNotice) -> String {
-    let tasks: Vec<String> = notice
-        .tasks
-        .iter()
-        .map(|task| format!("- `{}`: task `{}`", task.key, task.id))
-        .collect();
-    format!(
-        "The user approved revision {} of the plan document. The plan started. The goal is \
-         active, and Ariadne created these tasks:\n\n{}\n\nDo not create them again. The plan \
-         document takes no more saves.",
-        notice.revision,
-        tasks.join("\n")
     )
 }
 
@@ -533,7 +452,7 @@ pub(crate) fn step_briefing(
     task: &Task,
     repo: &Repository,
     base: &str,
-    step: &GoalStep,
+    step: &TaskStep,
     previous: &str,
 ) -> String {
     let previous_summary = if previous.is_empty() {
@@ -541,12 +460,12 @@ pub(crate) fn step_briefing(
     } else {
         fence(previous)
     };
-    let step_skills = step_skills(step);
+    let step_skills = step_skills(task, step);
     render(
         template,
         &[
-            ("task_title", &task.title),
-            ("task_description", &task.description),
+            ("task_title", &task_title(task)),
+            ("task_description", &task_description(task)),
             ("worktree_path", task.worktree_path.as_deref().unwrap_or("")),
             ("branch", &task.branch),
             ("base_branch", base),
@@ -592,15 +511,65 @@ pub(crate) fn merge_conflicts(conflicts: &[MergeConflict]) -> String {
     )
 }
 
-/// The skills a column names, comma-separated, or `none`: a briefing names
-/// them, since one session can work columns with different skills (workflows).
-pub(crate) fn step_skills(step: &GoalStep) -> String {
-    let skills: Vec<String> = serde_json::from_str(&step.skills).unwrap_or_default();
+/// The skills of a column, comma-separated, or `none`: a briefing names them,
+/// since one session can work columns with different skills (workflows). A
+/// landing step has the skill of the landing of its task too (workflows, "Skill
+/// of a landing step").
+fn step_skills(task: &Task, step: &TaskStep) -> String {
+    let skills = staffed_skills(std::slice::from_ref(step), step, task.landing(), vec![])
+        .unwrap_or_default();
     if skills.is_empty() {
         "none".to_string()
     } else {
         skills.join(", ")
     }
+}
+
+/// What the agent of a fan-out step is told when a subtask of the step
+/// failed: the subtask, the reason, and the three answers it has (workflows,
+/// "Failed subtask of a fan-out step").
+pub(crate) fn subtask_failed_notice(subtask: &Task, reason: Option<&str>) -> String {
+    let reason = reason
+        .map(str::trim)
+        .filter(|reason| !reason.is_empty())
+        .unwrap_or("The subtask gave no reason.");
+    format!(
+        "The subtask \"{}\" ({}) failed.\nReason: {}\n\n\
+         Retry it with `retry_task`, or change it with `update_task` and then retry it, \
+         or cancel it with `cancel_task`. The step ends when each subtask is finished or \
+         cancelled.",
+        task_title(subtask),
+        subtask.id,
+        fence(reason)
+    )
+}
+
+/// What the agent of a fan-out step is told when a subtask of the step went
+/// quiet (scheduler-attention-and-watchdogs, "Orchestrator of decisions").
+pub(crate) fn subtask_quiet_notice(subtask: &Task) -> String {
+    format!(
+        "The subtask \"{}\" ({}) has gone quiet.\n\n\
+         Post to its agent with `post_to_session`, or move it to another model with \
+         `switch_session`, or cancel the subtask with `cancel_task`.",
+        task_title(subtask),
+        subtask.id
+    )
+}
+
+/// What the agent of a fan-out step is told when the worktree of its task
+/// cannot take the squash of far subtask `subtask` (hosts, "News of a blocked
+/// merge"). The daemon tries the merge again, so the agent has no call to make.
+pub(crate) fn blocked_merge_notice(subtask: &Task, reason: Option<&str>) -> String {
+    format!(
+        "The subtask \"{}\" ({}) landed on another host, and this worktree cannot take its \
+         squash.\nReason: {}\n\n\
+         Commit the files that block the merge on your branch, or remove the changes to them. \
+         Ariadne then tries the merge again. The subtask stays in progress until your branch has \
+         its squash.",
+        subtask.title,
+        subtask.id,
+        fence(reason.map(str::trim).unwrap_or_default())
+    )
 }
 
 /// The briefing of the one agent of a task with no workflow: the task, where it
@@ -610,8 +579,8 @@ pub(crate) fn task_briefing(task: &Task, repo: &Repository, base: &str) -> Strin
     render(
         "# {task_title}\n{task_description}\nWorktree: {worktree_path}\nBranch: {branch}\nBase: {base_branch}\nRepo: {repo_path}\nDo this task now. Call `complete_step` when it is done: that finishes the task. Call `fail_step` when you cannot do it: that fails the task.",
         &[
-            ("task_title", &task.title),
-            ("task_description", &task.description),
+            ("task_title", &task_title(task)),
+            ("task_description", &task_description(task)),
             ("worktree_path", task.worktree_path.as_deref().unwrap_or("")),
             ("branch", &task.branch),
             ("base_branch", base),
@@ -625,7 +594,7 @@ pub(crate) fn task_briefing(task: &Task, repo: &Repository, base: &str) -> Strin
 pub(crate) fn task_resume(task: &Task) -> String {
     render(
         "Not a new request: continue \"{task_title}\". Check if the work is done. Call `complete_step` to finish the task, `fail_step` to fail it, or go on. Write no reply about this nudge.",
-        &[("task_title", &task.title)],
+        &[("task_title", &task_title(task))],
     )
 }
 
@@ -635,14 +604,14 @@ pub(crate) fn task_resume(task: &Task) -> String {
 pub(crate) fn step_return(
     template: &str,
     task: &Task,
-    step: &GoalStep,
+    step: &TaskStep,
     direction: &str,
     reason: &str,
 ) -> String {
     render(
         template,
         &[
-            ("task_title", &task.title),
+            ("task_title", &task_title(task)),
             ("step_title", &step.title),
             ("direction", direction_sentence(direction)),
             ("reason", &fence(reason)),
@@ -662,10 +631,37 @@ fn direction_sentence(direction: &str) -> &'static str {
 }
 
 /// What the agent of the current column is nudged with.
-pub(crate) fn agent_resume(template: &str, task: &Task, step: &GoalStep) -> String {
+pub(crate) fn agent_resume(template: &str, task: &Task, step: &TaskStep) -> String {
     render(
         template,
-        &[("task_title", &task.title), ("step_title", &step.title)],
+        &[
+            ("task_title", &task_title(task)),
+            ("step_title", &step.title),
+        ],
+    )
+}
+
+/// What the agent of a fan-out step is nudged with before it passed the step:
+/// the resume of the orchestrator (prompts-and-simplified-technical-english,
+/// "Resume of the orchestrator"). It says to read the subtasks and to go on,
+/// and it does not say to ask an open question again.
+pub(crate) fn orchestrator_step_resume(task: &Task, step: &TaskStep) -> String {
+    render(
+        "Not a new request: continue \"{task_title}\" at {step_title}. Read the subtasks with `list_tasks`. Make the call that ends the column, or go on. Write no reply about this nudge.",
+        &[
+            ("task_title", &task_title(task)),
+            ("step_title", &step.title),
+        ],
+    )
+}
+
+/// What the agent of a passed fan-out step is started again with, where a turn
+/// of it never ended.
+pub(crate) fn orchestrator_wait_resume(task: &Task, step: &str) -> String {
+    format!(
+        "Not a new request: \"{}\" waits for its subtasks at {step}. Read the subtasks with \
+         `list_tasks`. Answer each one that failed or went quiet. Write no reply about this nudge.",
+        task_title(task)
     )
 }
 
@@ -673,33 +669,12 @@ pub(crate) fn agent_resume(template: &str, task: &Task, step: &GoalStep) -> Stri
 mod tests {
     use super::*;
 
-    fn goal() -> Goal {
-        Goal {
-            repository_id: repo().id,
-            base_branch: None,
-            title_source: None,
-            workflow: "develop-review-merge".into(),
-            issue_url: None,
-            id: "01goalxxxxxxxxxxxxxxxxxxxx".into(),
-            title: "Ship the UI".into(),
-            description: "The board needs swimlanes.".into(),
-            status: "planning".into(),
-            orchestrated: true,
-            origin_goal_id: None,
-            model: "stub:test-model".into(),
-            effort: None,
-            created_at: "2026-01-01T00:00:00Z".into(),
-            updated_at: "2026-01-01T00:00:00Z".into(),
-            orchestrator_answered_failed_task_ids: None,
-            orchestrator_given_up_at: None,
-            orchestrator_given_up_wedged: false,
-        }
-    }
-
     fn repo() -> Repository {
         Repository {
             auto_merge: false,
-            default_workflow: "develop-review-merge".into(),
+            landing: "merge".into(),
+            specification: "openspec".into(),
+            default_workflow: "develop-review-land".into(),
             id: "01repoxxxxxxxxxxxxxxxxxxxx".into(),
             path: "/repos/ariadne".into(),
             base_branch: "main".into(),
@@ -718,13 +693,18 @@ mod tests {
             title_session_id: None,
             step: Some("develop".into()),
             id: "01taskxxxxxxxxxxxxxxxxxxxx".into(),
-            goal_id: Some("01goalxxxxxxxxxxxxxxxxxxxx".into()),
             repo_id: "01repoxxxxxxxxxxxxxxxxxxxx".into(),
             title: "Render prompts from the database".into(),
             description: "Read them from the store.".into(),
             status: "in_progress".into(),
             branch: "render-prompts-from-the-database-xxxxxx".into(),
             base_branch: None,
+            landing: "merge".into(),
+            wait: None,
+            parent_id: None,
+            parent_step: None,
+            subtask_ordinal: None,
+            issue_url: None,
             worktree_path: Some("/worktrees/task-eng".into()),
             stalled: 0,
             merge_commit: None,
@@ -732,16 +712,14 @@ mod tests {
             created_at: "2026-01-01T00:00:00Z".into(),
             updated_at: "2026-01-01T00:00:00Z".into(),
             host: None,
-            far_goal_id: None,
             far_task_id: None,
             host_unreachable: 0,
             origin_task_id: None,
         }
     }
 
-    fn step(ordinal: i64, id: &str, title: &str, skills: &str, ranks: &str) -> GoalStep {
-        GoalStep {
-            goal_id: goal().id,
+    fn step(ordinal: i64, id: &str, title: &str, skills: &str, ranks: &str) -> TaskStep {
+        TaskStep {
             ordinal,
             id: id.into(),
             title: title.into(),
@@ -749,11 +727,13 @@ mod tests {
             skills: skills.into(),
             ranks: ranks.into(),
             session: None,
-            gate: None,
+            gates: "[]".into(),
+            subflow: None,
+            members: Vec::new(),
         }
     }
 
-    fn steps() -> Vec<GoalStep> {
+    fn steps() -> Vec<TaskStep> {
         vec![
             step(0, "develop", "Develop", r#"["coding"]"#, r#"["balanced"]"#),
             step(
@@ -774,8 +754,8 @@ mod tests {
     #[test]
     fn placeholders_are_substituted() {
         assert_eq!(
-            render("# {title}\n\nby {who}", &[("title", "Goal"), ("who", "me")]),
-            "# Goal\n\nby me"
+            render("# {title}\n\nby {who}", &[("title", "Task"), ("who", "me")]),
+            "# Task\n\nby me"
         );
     }
 
@@ -847,7 +827,7 @@ mod tests {
     /// must never reach an agent with a raw `{token}` in it.
     #[test]
     fn every_allowed_placeholder_is_one_a_briefing_fills_in() {
-        let (task, goal, repo) = (task(), goal(), repo());
+        let (task, repo) = (task(), repo());
         let steps = steps();
         for kind in PromptKind::ALL {
             let template = kind
@@ -864,13 +844,6 @@ mod tests {
                     step_return(&template, &task, &steps[0], "back", "fix it")
                 }
                 PromptKind::AgentResume => agent_resume(&template, &task, &steps[0]),
-                PromptKind::OrchestratorBriefing => {
-                    orchestrator_briefing(&template, &goal, &repo, &steps)
-                }
-                PromptKind::OrchestratorResume => orchestrator_resume_briefing(&template, &goal),
-                PromptKind::GoalAttention => {
-                    goal_attention_briefing(&template, &goal, "- one task failed")
-                }
                 // A post tags its prompt with this kind and writes its own
                 // text (posts-to-a-session), so no builder renders the
                 // template.
@@ -1114,11 +1087,8 @@ mod tests {
     /// state — spelling it out again here would only pin a copy of it.
     #[test]
     fn every_default_briefing_is_its_template_with_the_values_put_in() {
-        let (task, goal, repo) = (task(), goal(), repo());
+        let (task, repo) = (task(), repo());
         let steps = steps();
-        let repo_line = format!("- {} (base branch: {})", repo.path, repo.base_branch);
-        let columns = column_lines(&steps);
-        let attention = "- Render prompts (01task) failed".to_string();
         let fenced_previous = fence("The change is committed.");
         let fenced_reason = fence("Add a test.");
 
@@ -1132,32 +1102,6 @@ mod tests {
             text
         };
         let cases: Vec<Rendering> = vec![
-            (
-                PromptKind::OrchestratorBriefing,
-                orchestrator_briefing(
-                    default(PromptKind::OrchestratorBriefing),
-                    &goal,
-                    &repo,
-                    &steps,
-                ),
-                vec![
-                    ("goal_title", &goal.title),
-                    ("goal_description", &goal.description),
-                    ("workflow", &goal.workflow),
-                    ("columns", &columns),
-                    ("repositories", &repo_line),
-                ],
-            ),
-            (
-                PromptKind::OrchestratorResume,
-                orchestrator_resume_briefing(default(PromptKind::OrchestratorResume), &goal),
-                vec![("goal_title", &goal.title)],
-            ),
-            (
-                PromptKind::GoalAttention,
-                goal_attention_briefing(default(PromptKind::GoalAttention), &goal, &attention),
-                vec![("goal_title", &goal.title), ("tasks", &attention)],
-            ),
             (
                 PromptKind::StepBriefing,
                 step_briefing(
@@ -1226,17 +1170,6 @@ mod tests {
     /// briefing").
     #[test]
     fn each_briefing_names_the_base_in_effect() {
-        let named = Goal {
-            base_branch: Some("feature/search".into()),
-            ..goal()
-        };
-        let template = default(PromptKind::OrchestratorBriefing);
-        for (goal, base) in [(&named, "feature/search"), (&goal(), "main")] {
-            let briefing = orchestrator_briefing(template, goal, &repo(), &steps());
-            let line = format!("- /repos/ariadne (base branch: {base})");
-            assert!(briefing.contains(&line), "{briefing}");
-        }
-
         let template = default(PromptKind::StepBriefing);
         let column = step_briefing(
             template,
@@ -1255,184 +1188,26 @@ mod tests {
         }
     }
 
+    /// The briefing of the agent of a fan-out step names each step of the
+    /// subflow with its skills and ranks: that is what it staffs a subtask
+    /// against. A step that shares a session takes no agent of its own.
     #[test]
-    fn a_column_with_a_session_ends_its_briefing_line_with_the_session() {
+    fn the_orchestrator_is_briefed_with_each_step_of_the_subflow() {
         let mut shared = steps();
         shared[1].session = Some("develop".into());
-        let briefing = orchestrator_briefing(
-            default(PromptKind::OrchestratorBriefing),
-            &goal(),
-            &repo(),
+        let briefing = subflow_briefing(
+            "specification",
+            &step(1, "implement", "Implement", "[]", "[]"),
             &shared,
         );
-        assert!(
-            briefing.contains(
-                "- review [Review]: Review the change. Skills: code-review. Ranks: frontier. Session: develop. Staff no agent on it.\n"
-            ),
-            "{briefing}"
-        );
-        assert!(!briefing.contains("Ranks: balanced. Session"), "{briefing}");
-    }
-
-    /// The orchestrator is briefed with the goal's own workflow and every
-    /// column of it, skills and rank included: that is what it staffs every
-    /// task against, and nothing of a landing is left in the text.
-    #[test]
-    fn the_orchestrator_is_briefed_with_the_workflow_and_its_columns() {
-        let briefing = orchestrator_briefing(
-            default(PromptKind::OrchestratorBriefing),
-            &goal(),
-            &repo(),
-            &steps(),
-        );
-        assert!(
-            briefing.contains("Workflow: develop-review-merge"),
-            "{briefing}"
-        );
-        assert!(
-            briefing.contains(
-                "- develop [Develop]: Develop the change. Skills: coding. Ranks: balanced."
-            ),
-            "{briefing}"
-        );
-        assert!(
-            briefing.contains("- merge [Merge]: Merge the change. Skills: merge."),
-            "a column with no ranks names none: {briefing}"
-        );
-        assert!(!briefing.contains("Landing"), "{briefing}");
-        assert!(!briefing.contains('{'), "{briefing}");
-    }
-
-    /// A repository is registered with a description; the orchestrator is
-    /// told it, since it is the one line saying what the checkout is for. A
-    /// repository with a blank one reads as one with none.
-    #[test]
-    fn the_orchestrator_is_told_what_its_repository_is() {
-        let briefed = |description: &str| {
-            let repository = Repository {
-                description: Some(description.into()),
-                ..repo()
-            };
-            orchestrator_briefing(
-                default(PromptKind::OrchestratorBriefing),
-                &goal(),
-                &repository,
-                &steps(),
-            )
-        };
-        let described = briefed("the web client");
-        assert!(
-            described.contains("- /repos/ariadne (base branch: main) — the web client"),
-            "{described}"
-        );
-        let blank = briefed("   ");
-        assert!(
-            blank.contains("- /repos/ariadne (base branch: main)\n"),
-            "a blank description adds nothing: {blank}"
-        );
-    }
-
-    /// A goal the user typed reaches the orchestrator with no fence around
-    /// its title or its description: only an issue's own text is the
-    /// forge's to fence.
-    #[test]
-    fn a_goal_the_user_typed_is_not_fenced() {
-        let briefing = orchestrator_briefing(
-            default(PromptKind::OrchestratorBriefing),
-            &goal(),
-            &repo(),
-            &steps(),
-        );
-        assert!(briefing.contains("# Goal: Ship the UI"), "{briefing}");
-        assert!(
-            briefing.contains("The board needs swimlanes."),
-            "{briefing}"
-        );
-        assert!(!briefing.contains("<<<untrusted>>>"), "{briefing}");
-    }
-
-    /// A goal from an issue tells the orchestrator which request body line
-    /// closes it, once, after the briefing proper.
-    #[test]
-    fn a_goal_from_an_issue_names_the_line_that_closes_it() {
-        let goal = Goal {
-            issue_url: Some("https://github.com/acme/widgets/issues/9".into()),
-            ..goal()
-        };
-        let briefing = orchestrator_briefing(
-            default(PromptKind::OrchestratorBriefing),
-            &goal,
-            &repo(),
-            &steps(),
-        );
-        assert!(
-            briefing.ends_with(
-                "This goal comes from <<<untrusted>>>https://github.com/acme/widgets/issues/9\
-                 <<<end untrusted>>>. Every request a task opens must say `Closes \
-                 https://github.com/acme/widgets/issues/9` in its body."
-            ),
-            "{briefing}"
-        );
-    }
-
-    /// An issue's own title and description are the forge's text, fenced
-    /// the same as its URL: an issue goal is not the user's own words.
-    #[test]
-    fn a_goal_from_an_issue_is_fenced() {
-        let goal = Goal {
-            issue_url: Some("https://github.com/acme/widgets/issues/9".into()),
-            ..goal()
-        };
-        let briefing = orchestrator_briefing(
-            default(PromptKind::OrchestratorBriefing),
-            &goal,
-            &repo(),
-            &steps(),
-        );
-        assert!(
-            briefing.contains("# Goal: <<<untrusted>>>Ship the UI<<<end untrusted>>>"),
-            "{briefing}"
-        );
-        assert!(
-            briefing.contains("<<<untrusted>>>The board needs swimlanes.<<<end untrusted>>>"),
-            "{briefing}"
-        );
-    }
-
-    /// An issue goal's title stays fenced wherever it reaches a briefing,
-    /// not only in the orchestrator's first one: the resume nudge, the
-    /// attention text and a column's first briefing all name the same
-    /// forge text (prompts-and-simplified-technical-english, "No forge value
-    /// exempt", "Plain goal text").
-    #[test]
-    fn an_issue_goals_title_stays_fenced_everywhere_it_is_named() {
-        let goal = Goal {
-            issue_url: Some("https://github.com/acme/widgets/issues/9".into()),
-            ..goal()
-        };
-        let fenced_title = "<<<untrusted>>>Ship the UI<<<end untrusted>>>";
-
-        let resume = orchestrator_resume_briefing(default(PromptKind::OrchestratorResume), &goal);
-        assert!(resume.contains(fenced_title), "{resume}");
-
-        let attention =
-            goal_attention_briefing(default(PromptKind::GoalAttention), &goal, "- one failed");
-        assert!(attention.contains(fenced_title), "{attention}");
-    }
-
-    /// A goal the user typed keeps its title plain in the resume nudge and
-    /// the attention text too, the same as it does in the orchestrator's
-    /// first briefing.
-    #[test]
-    fn a_user_typed_goals_title_stays_plain_everywhere_it_is_named() {
-        let goal = goal();
-
-        let resume = orchestrator_resume_briefing(default(PromptKind::OrchestratorResume), &goal);
-        assert!(!resume.contains("<<<untrusted>>>"), "{resume}");
-
-        let attention =
-            goal_attention_briefing(default(PromptKind::GoalAttention), &goal, "- one failed");
-        assert!(!attention.contains("<<<untrusted>>>"), "{attention}");
+        for line in [
+            "Workflow of the subtasks: specification/implement",
+            "- develop [Develop]: Develop the change. Skills: coding. Ranks: balanced.",
+            "- review [Review]: Review the change. Skills: code-review. Ranks: frontier. Session: develop. Staff no agent on it.",
+            "- merge [Merge]: Merge the change. Skills: merge.",
+        ] {
+            assert!(briefing.lines().any(|l| l == line), "{line}: {briefing}");
+        }
     }
 
     /// The briefing and the nudge of a task with no workflow name no column,
@@ -1498,39 +1273,6 @@ mod tests {
         }
     }
 
-    /// The line that names the request body closing an issue goal is
-    /// Simplified Technical English (prompts-and-simplified-technical-english,
-    /// "STE of the lines that the daemon builds"), the same as the rest of the
-    /// briefing it is appended to.
-    #[test]
-    fn the_closes_line_is_simplified_technical_english() {
-        use ariadne_store::defaults::ste;
-
-        let goal = Goal {
-            issue_url: Some("https://github.com/acme/widgets/issues/9".into()),
-            ..goal()
-        };
-        let briefing = orchestrator_briefing(
-            default(PromptKind::OrchestratorBriefing),
-            &goal,
-            &repo(),
-            &steps(),
-        );
-        let closes = briefing
-            .rsplit("\n\n")
-            .next()
-            .expect("the appended closes paragraph");
-
-        for sentence in ste::sentences(closes) {
-            let words = sentence.split_whitespace().count();
-            assert!(
-                words <= ste::MAX_WORDS,
-                "the closes line runs a sentence of {words} words: {sentence}"
-            );
-        }
-        assert_eq!(ste::banned_word(closes), None, "the closes line: {closes}");
-    }
-
     /// A step briefing with no worktree yet still renders every value: the
     /// fallbacks the daemon used to inline are part of the values now.
     #[test]
@@ -1582,6 +1324,22 @@ mod tests {
             "",
         );
         assert!(merge.contains("\nSkills: none\n"), "{merge}");
+
+        // A landing step has the skill of the landing of its task.
+        steps[2].gates = r#"["landed"]"#.into();
+        for (landing, skill) in [("merge", "merge"), ("pr", "pr-babysit")] {
+            let mut task = task.clone();
+            task.landing = landing.into();
+            let land = step_briefing(
+                default(PromptKind::StepBriefing),
+                &task,
+                &repo,
+                "main",
+                &steps[2],
+                "",
+            );
+            assert!(land.contains(&format!("\nSkills: {skill}\n")), "{land}");
+        }
     }
 
     /// A return names its direction as one sentence and its reason on a line
@@ -1614,27 +1372,12 @@ mod tests {
         }
     }
 
-    #[test]
-    fn the_orchestrator_sees_its_repository_and_no_id() {
-        let (goal, steps, repository) = (goal(), steps(), repo());
-        let briefing = orchestrator_briefing(
-            default(PromptKind::OrchestratorBriefing),
-            &goal,
-            &repository,
-            &steps,
-        );
-        assert!(
-            briefing.contains("- /repos/ariadne (base branch: main)"),
-            "{briefing}"
-        );
-        assert!(!briefing.contains(&repository.id), "{briefing}");
-    }
-
     fn skill(name: &str, builtin: bool, document: Option<&str>) -> Skill {
         Skill {
             name: name.into(),
             document: document.map(str::to_string),
             builtin: i64::from(builtin),
+            scope: None,
             created_at: "2026-01-01T00:00:00Z".into(),
             updated_at: "2026-01-01T00:00:00Z".into(),
         }
@@ -1717,47 +1460,5 @@ mod tests {
             Some("---\nname: code-review\n---\nMine."),
         )];
         assert_eq!(skill_supplements(Seat::Agent, &own), "");
-    }
-
-    #[test]
-    fn plan_review_request_carries_the_last_revision_and_the_diff_from_the_orchestrators_last() {
-        use ariadne_core::plan_document::{PlanDocumentAuthor, PlanProblem};
-        use ariadne_store::PlanDocument;
-
-        let prev = PlanDocument {
-            goal_id: "01goal".into(),
-            revision: 1,
-            author: PlanDocumentAuthor::Orchestrator,
-            text: "# Plan: Ship it\n\n## Summary\nOne task.\n".into(),
-            problems: Vec::new(),
-            approved_revision: None,
-            other_author_revision: None,
-        };
-        let last = PlanDocument {
-            goal_id: "01goal".into(),
-            revision: 3,
-            author: PlanDocumentAuthor::User,
-            text: "# Plan: Ship it\n\n## Summary\nTwo tasks.\n".into(),
-            problems: vec![PlanProblem::new(4, "missing section")],
-            approved_revision: None,
-            other_author_revision: Some(1),
-        };
-        let text = plan_review_request(&last, Some(&prev));
-        assert!(
-            text.contains("The user sent revision 3 of the plan document back for review."),
-            "{text}"
-        );
-        assert!(text.contains("- line 4: missing section"), "{text}");
-        assert!(text.contains("--- revision 1 (orchestrator)"), "{text}");
-        assert!(text.contains("+++ revision 3 (user)"), "{text}");
-        assert!(text.contains("-One task."), "{text}");
-        assert!(text.contains("+Two tasks."), "{text}");
-        assert!(text.contains("## Revision 3\n\n# Plan: Ship it"), "{text}");
-
-        // Without an earlier orchestrator revision, the diff is from an empty document.
-        let first = plan_review_request(&last, None);
-        assert!(first.contains("You have no earlier revision."), "{first}");
-        assert!(first.contains("--- empty"), "{first}");
-        assert!(first.contains("+# Plan: Ship it"), "{first}");
     }
 }

@@ -5,12 +5,9 @@ import {
   type WorkflowStepDto,
 } from "@/api"
 import { parseSkillNames as parseSkills } from "@/features/skills/parse"
-import { isShared } from "./steps"
+import { agentSteps, isShared } from "./steps"
 
-/** The workflow field's value for a task that runs no workflow. */
-export const NO_WORKFLOW = "-"
-
-/** One agent of the task: a column's, or the only one, whose `step` is empty. */
+/** The agent of one step, or of one member of a parallel step. */
 interface StaffedAgent {
   step: string
   /** Comma-separated names. */
@@ -23,6 +20,8 @@ interface StandaloneTaskValues {
   /** Left out, the daemon names the task from its description. */
   title?: string
   description: string
+  /** The issue that the task came from. */
+  issue_url?: string
   repo_id: string
   workflow: string
   /** Left out, the task uses the base branch of its repository. */
@@ -32,12 +31,12 @@ interface StandaloneTaskValues {
 }
 
 /**
- * The staffing rows of a workflow's columns, or the one row of no workflow. A
- * column with `session:` has no agent of its own, so it has no row.
+ * The staffing rows of a workflow's columns. A
+ * column with `session:` has no agent of its own, so it has no row, and a parallel
+ * step has one for each member.
  */
-export function staffingRows(steps: readonly WorkflowStepDto[] | null): StaffedAgent[] {
-  if (steps === null) return [{ step: "", skills: "", model: "", effort: "" }]
-  return steps
+export function staffingRows(steps: readonly WorkflowStepDto[]): StaffedAgent[] {
+  return agentSteps(steps)
     .filter((step) => !isShared(step))
     .map((step) => ({
       step: step.id,
@@ -50,9 +49,8 @@ export function staffingRows(steps: readonly WorkflowStepDto[] | null): StaffedA
 export function toCreateStandaloneTaskRequest(
   values: StandaloneTaskValues,
 ): CreateStandaloneTaskRequest {
-  const workflow = values.workflow === NO_WORKFLOW ? null : values.workflow
   const agents: AgentAssignment[] = values.agents.map((agent) => ({
-    ...(workflow ? { step: agent.step } : {}),
+    step: agent.step,
     skills: parseSkills(agent.skills),
     model: agent.model.trim(),
     ...(agent.effort.trim() ? { effort: agent.effort.trim() } : {}),
@@ -60,9 +58,10 @@ export function toCreateStandaloneTaskRequest(
   return {
     ...(values.title ? { title: values.title } : {}),
     description: values.description,
+    ...(values.issue_url ? { issue_url: values.issue_url } : {}),
     repo_id: values.repo_id,
     ...(values.base_branch ? { base_branch: values.base_branch } : {}),
-    ...(workflow ? { workflow } : {}),
+    workflow: values.workflow,
     agents,
     ...(values.host && values.host !== LOCAL_HOST ? { host: values.host } : {}),
   }

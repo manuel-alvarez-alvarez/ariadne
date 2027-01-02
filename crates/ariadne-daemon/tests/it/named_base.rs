@@ -1,11 +1,10 @@
-//! A goal and a goal-less task that name a base branch work on that base and
-//! not on the base branch of their repository (goal-and-task-lifecycle,
+//! A parent and a task with no parent that name a base branch work on that base
+//! and not on the base branch of their repository (goal-and-task-lifecycle,
 //! repositories-branches-and-worktrees, workflows). The toy repository is on
 //! `main`, and its branch `next` is one commit ahead.
 
 use std::path::{Path, PathBuf};
 
-use ariadne_api::goals::GoalDto;
 use ariadne_api::repositories::RepositoryDto;
 use ariadne_api::tasks::{LOCAL_HOST, TaskDto};
 use ariadne_core::TaskStatus;
@@ -22,37 +21,37 @@ use crate::common::{
 use crate::ended_tasks::{branch_exists, ended_task, idle_daemon};
 use crate::far_tasks::{self, Pair, forge_repository, pair, pair_on};
 
-/// The body of a goal create in `repo`, with `base` where it is no `Null`.
-fn goal_body(repo: &Repository, base: Value) -> Value {
-    let mut body = json!({"title": "Ship it", "repository_id": repo.id,
-                          "model": test_pin().model, "workflow": "develop-review-merge"});
+/// The values of a parent in `repo`, with `base` where it is no `Null`.
+fn parent_body(repo: &Repository, base: Value) -> Value {
+    let mut body = json!({"title": "Ship it", "repo_id": repo.id,
+                          "agents": [{"step": "plan", "model": test_pin().model}],
+                          "workflow": "develop-review-land"});
     if !base.is_null() {
         body["base_branch"] = base;
     }
     body
 }
 
-/// The body of a create of a task with no goal and no workflow.
+/// The body of a create of a task on the default workflow.
 fn task_body(repo: &Repository, base: Value) -> Value {
     let mut body = json!({"title": "Alone", "repo_id": repo.id, "host": "local",
-                          "agents": [{"model": test_pin().model}]});
+                          "agents": crate::common::staffed(&test_pin().model)});
     if !base.is_null() {
         body["base_branch"] = base;
     }
     body
 }
 
-/// Both creates that take a base.
+/// A create that names its workflow, and one that takes the default.
 fn creates(repo: &Repository, base: &str) -> [Request<Body>; 2] {
-    [
-        post_json("/v1/goals", goal_body(repo, json!(base))),
-        post_json("/v1/tasks", task_body(repo, json!(base))),
-    ]
+    let mut named = task_body(repo, json!(base));
+    named["workflow"] = json!("develop-review-land");
+    [named, task_body(repo, json!(base))].map(|body| post_json("/v1/tasks", body))
 }
 
-async fn create_goal(h: &Harness, repo: &Repository, base: Value) -> Value {
-    let create = post_json("/v1/goals", goal_body(repo, base));
-    h.json(create, StatusCode::CREATED).await
+/// A parent in `repo`.
+async fn create_parent(h: &Harness, repo: &Repository, base: Value) -> Value {
+    h.create_parent(parent_body(repo, base)).await
 }
 
 async fn create_task(h: &Harness, repo: &Repository, base: Value) -> Value {
@@ -60,29 +59,28 @@ async fn create_task(h: &Harness, repo: &Repository, base: Value) -> Value {
     h.json(create, StatusCode::CREATED).await
 }
 
-/// A pending task of `goal`.
-async fn task_of(h: &Harness, goal: &Value, title: &str) -> Task {
-    let goal = h
+/// A pending subtask of `parent`.
+async fn task_of(h: &Harness, parent: &Value, title: &str) -> Task {
+    let parent = h
         .store
-        .get_goal(goal["id"].as_str().unwrap())
+        .get_task(parent["id"].as_str().unwrap())
         .await
         .unwrap();
-    let repo = h.store.get_goal_repository(&goal.id).await.unwrap();
-    h.task_on(&goal, &repo, title, test_pin()).await
+    let repo = h.store.get_repository(&parent.repo_id).await.unwrap();
+    h.task_on(&parent, &repo, title, test_pin()).await
 }
 
-async fn activate(h: &Harness, goal: &Value) {
-    let goal = h
+async fn activate(h: &Harness, parent: &Value) {
+    let parent = h
         .store
-        .get_goal(goal["id"].as_str().unwrap())
+        .get_task(parent["id"].as_str().unwrap())
         .await
         .unwrap();
-    h.activate(&goal).await;
+    h.activate(&parent).await;
 }
 
-async fn base_of_goal(h: &Harness, goal: &Value) -> Value {
-    let uri = format!("/v1/goals/{}", goal["id"].as_str().unwrap());
-    h.get::<Value>(&uri).await["base_branch"].clone()
+async fn base_of_parent(h: &Harness, parent: &Value) -> Value {
+    base_of_task(h, parent["id"].as_str().unwrap()).await
 }
 
 async fn base_of_task(h: &Harness, id: &str) -> Value {
@@ -97,7 +95,6 @@ async fn move_repository_base(h: &Harness, repo: &Repository, base: &str) {
 }
 
 async fn nothing_was_made(h: &Harness) {
-    assert!(h.store.list_goals(&[]).await.unwrap().is_empty());
     let tasks = h.store.list_tasks(Default::default()).await.unwrap();
     assert!(tasks.is_empty());
 }
@@ -116,17 +113,17 @@ async fn toy_of(h: Harness) -> (Harness, Repository, PathBuf) {
 // -- the create ---------------------------------------------------------------
 
 #[tokio::test]
-async fn a_goal_and_a_standalone_task_take_a_named_base() {
+async fn a_parent_and_a_standalone_task_take_a_named_base() {
     // A create with no host needs a host that lists the model.
     let (h, repo, _) = toy_of(harness().discover_agents().await).await;
 
-    let goal = create_goal(&h, &repo, json!("next")).await;
-    assert_eq!(goal["base_branch"], "next");
+    let parent = create_parent(&h, &repo, json!("next")).await;
+    assert_eq!(parent["base_branch"], "next");
     let plain = create_task(&h, &repo, json!("next")).await;
     assert_eq!(plain["base_branch"], "next");
 
     let mut body = task_body(&repo, json!("next"));
-    body["workflow"] = json!("develop-review-merge");
+    body["workflow"] = json!("develop-review-land");
     let model = "stub:old-model";
     body["agents"] = json!([{"step": "develop", "model": model},
                             {"step": "review", "model": model}]);
@@ -141,43 +138,41 @@ async fn a_goal_and_a_standalone_task_take_a_named_base() {
 #[tokio::test]
 async fn a_null_base_is_no_named_base() {
     let (h, repo, _) = toy().await;
-    let mut body = goal_body(&repo, Value::Null);
+    let mut body = parent_body(&repo, Value::Null);
     body["base_branch"] = Value::Null;
-    let goal: Value = h
-        .json(post_json("/v1/goals", body), StatusCode::CREATED)
-        .await;
+    let parent: Value = h.create_parent(body).await;
     let mut body = task_body(&repo, Value::Null);
     body["base_branch"] = Value::Null;
     let task: Value = h
         .json(post_json("/v1/tasks", body), StatusCode::CREATED)
         .await;
-    assert_eq!(goal["base_branch"], "main");
+    assert_eq!(parent["base_branch"], "main");
     assert_eq!(task["base_branch"], "main");
 
     // Only work with no named base follows the repository.
     move_repository_base(&h, &repo, "next").await;
-    assert_eq!(base_of_goal(&h, &goal).await, "next");
+    assert_eq!(base_of_parent(&h, &parent).await, "next");
     assert_eq!(base_of_task(&h, task["id"].as_str().unwrap()).await, "next");
 }
 
 #[tokio::test]
-async fn a_goal_task_and_a_task_edit_take_no_base() {
+async fn a_subtask_and_a_task_edit_take_no_base() {
     let (h, repo, _) = toy().await;
-    let goal = create_goal(&h, &repo, json!("next")).await;
-    activate(&h, &goal).await;
-    let tasks = format!("/v1/goals/{}/tasks", goal["id"].as_str().unwrap());
-    let create = json!({"title": "Its own base", "base_branch": "main", "host": "local",
+    let parent = create_parent(&h, &repo, json!("next")).await;
+    activate(&h, &parent).await;
+    let create = json!({"title": "Its own base", "parent_id": parent["id"], "base_branch": "main", "host": "local",
         "agents": [{"step": "develop", "model": test_pin().model},
                    {"step": "review", "model": test_pin().model}]});
     let refused = h
-        .error(post_json(&tasks, create), StatusCode::UNPROCESSABLE_ENTITY)
+        .error(post_json("/v1/tasks", create), StatusCode::BAD_REQUEST)
         .await;
     assert!(
         refused.error.message.contains("base_branch"),
         "{}",
         refused.error.message
     );
-    let none = h.store.list_tasks(Default::default()).await.unwrap();
+    let parent = h.store.get_task(parent["id"].as_str().unwrap()).await;
+    let none = h.store.subtasks(&parent.unwrap().id).await.unwrap();
     assert!(none.is_empty());
 
     let task = create_task(&h, &repo, json!("next")).await;
@@ -211,7 +206,7 @@ async fn a_named_base_on_an_older_host_is_refused() {
     let repo = forge_repository(&p.local, "source", "owner/solo").await;
     forge_repository(&p.far, "worker", "owner/solo").await;
     let mut body = json!({"title": "Alone", "repo_id": repo.id, "host": "far",
-                          "agents": [{"model": p.model}], "base_branch": "next"});
+                          "agents": crate::common::staffed(&p.model), "base_branch": "next"});
     let refused = p
         .local
         .error(post_json("/v1/tasks", body.clone()), StatusCode::CONFLICT)
@@ -231,42 +226,39 @@ async fn a_named_base_on_an_older_host_is_refused() {
         .await;
 }
 
-/// `p` with one repository on both hosts, and an active goal on its `next`.
+/// `p` with one repository on both hosts, and a parent on its `next`.
 /// The models of the far host are on `local` too where `shared`.
-async fn on_next(p: &Pair, shared: bool) -> (RepositoryDto, GoalDto) {
+async fn on_next(p: &Pair, shared: bool) -> (RepositoryDto, TaskDto) {
     far_tasks::without_named_base_support(p).await;
     if shared {
         p.local.state.agent_registry.seed_default_stub().await;
     }
     let repo = forge_repository(&p.local, "source", "owner/solo").await;
     forge_repository(&p.far, "worker", "owner/solo").await;
-    let create = json!({"title": "Ship it", "repository_id": repo.id,
-                        "model": test_pin().model, "base_branch": "next"});
-    let goal: GoalDto = p
-        .local
-        .json(post_json("/v1/goals", create), StatusCode::CREATED)
-        .await;
-    p.local.takes_tasks(&goal.id).await;
-    (repo, goal)
+    let create = json!({"title": "Ship it", "repo_id": repo.id,
+                        "agents": [{"step": "plan", "model": test_pin().model}],
+                        "base_branch": "next"});
+    let parent: TaskDto = p.local.create_parent(create).await;
+    (repo, parent)
 }
 
-/// The creates of a task of `goal` and of one without a goal, both on `next`
+/// The creates of a subtask of `parent` and of a task with no parent, both on `next`
 /// and on the model of the pair. `host` is the host they name, if any.
 fn creates_on_next(
     p: &Pair,
     repo: &RepositoryDto,
-    goal: &GoalDto,
+    parent: &TaskDto,
     host: Option<&str>,
 ) -> [Request<Body>; 2] {
-    let mut of_goal = far_tasks::task_body(goal, "Of a goal", &p.model, json!({}));
+    let mut of_parent = far_tasks::task_body(parent, "Of a parent", &p.model, json!({}));
     let mut alone = json!({"title": "Alone", "repo_id": repo.id, "base_branch": "next",
-                           "agents": [{"model": p.model}]});
+                           "agents": crate::common::staffed(&p.model)});
     if let Some(host) = host {
-        of_goal["host"] = json!(host);
+        of_parent["host"] = json!(host);
         alone["host"] = json!(host);
     }
     [
-        post_json(&format!("/v1/goals/{}/tasks", goal.id), of_goal),
+        post_json("/v1/tasks", of_parent),
         post_json("/v1/tasks", alone),
     ]
 }
@@ -284,21 +276,22 @@ async fn the_far_host_has_no_task(p: &Pair) {
     assert!(tasks.is_empty());
 }
 
-/// A task has the base of its goal, so a create of it on an older host is
-/// refused as one of a task without a goal.
+/// A subtask has the base of its parent, so a create of it on an older host is
+/// refused as one of a task with no parent.
 #[tokio::test]
-async fn a_goal_task_with_a_named_base_on_an_older_host_is_refused() {
+async fn a_subtask_with_a_named_base_on_an_older_host_is_refused() {
     let p = pair().await;
-    let (repo, goal) = on_next(&p, true).await;
-    let [of_goal, _] = creates_on_next(&p, &repo, &goal, Some("far"));
-    refused_for_far(&p.local, of_goal).await;
-    nothing_but_the_goal(&p.local).await;
+    let (repo, parent) = on_next(&p, true).await;
+    let [of_parent, _] = creates_on_next(&p, &repo, &parent, Some("far"));
+    refused_for_far(&p.local, of_parent).await;
+    nothing_but_the_parent(&p.local, &parent).await;
     the_far_host_has_no_task(&p).await;
 }
 
-async fn nothing_but_the_goal(h: &Harness) {
+async fn nothing_but_the_parent(h: &Harness, parent: &TaskDto) {
     let tasks = h.store.list_tasks(Default::default()).await.unwrap();
-    assert!(tasks.is_empty());
+    let ids: Vec<_> = tasks.iter().map(|task| task.id.as_str()).collect();
+    assert_eq!(ids, [parent.id.as_str()]);
 }
 
 /// A move that names the other host is refused, and so is one that names none
@@ -306,8 +299,8 @@ async fn nothing_but_the_goal(h: &Harness) {
 #[tokio::test]
 async fn a_move_of_a_named_base_to_an_older_host_is_refused() {
     let p = pair().await;
-    let (repo, goal) = on_next(&p, true).await;
-    for create in creates_on_next(&p, &repo, &goal, Some(LOCAL_HOST)) {
+    let (repo, parent) = on_next(&p, true).await;
+    for create in creates_on_next(&p, &repo, &parent, Some(LOCAL_HOST)) {
         let task: TaskDto = p.local.json(create, StatusCode::CREATED).await;
         for body in [json!({"host": "far"}), json!({})] {
             let uri = format!("/v1/tasks/{}/move", task.id);
@@ -326,9 +319,12 @@ async fn a_move_of_a_named_base_to_an_older_host_is_refused() {
 #[tokio::test]
 async fn a_task_with_a_named_base_and_no_host_is_placed_on_local() {
     let p = pair_on(true).await;
-    let (repo, goal) = on_next(&p, true).await;
-    for create in creates_on_next(&p, &repo, &goal, None) {
+    let (repo, parent) = on_next(&p, true).await;
+    for create in creates_on_next(&p, &repo, &parent, None) {
         let task: TaskDto = p.local.json(create, StatusCode::CREATED).await;
+        if task.parent_id.is_some() {
+            far_tasks::activate(&p.local, &parent).await;
+        }
         let uri = format!("/v1/tasks/{}", task.id);
         let placed = eventually_some(TIMEOUT, "the task has its host", async || {
             let now: TaskDto = p.local.get(&uri).await;
@@ -347,19 +343,19 @@ async fn a_task_with_a_named_base_and_no_host_is_placed_on_local() {
 #[tokio::test]
 async fn a_named_base_on_a_model_that_only_another_host_has_is_refused() {
     let p = pair().await;
-    let (repo, goal) = on_next(&p, false).await;
-    for create in creates_on_next(&p, &repo, &goal, None) {
+    let (repo, parent) = on_next(&p, false).await;
+    for create in creates_on_next(&p, &repo, &parent, None) {
         refused_for_far(&p.local, create).await;
     }
-    nothing_but_the_goal(&p.local).await;
+    nothing_but_the_parent(&p.local, &parent).await;
 }
 
 /// The edit of a task that waits for its host is checked as its create is.
 #[tokio::test]
 async fn an_edit_of_a_named_base_task_to_a_model_of_another_host_is_refused() {
     let p = pair().await;
-    let (repo, goal) = on_next(&p, true).await;
-    for create in creates_on_next(&p, &repo, &goal, None) {
+    let (repo, parent) = on_next(&p, true).await;
+    for create in creates_on_next(&p, &repo, &parent, None) {
         p.local
             .store
             .set_model_enabled(&p.model, true)
@@ -377,10 +373,7 @@ async fn an_edit_of_a_named_base_task_to_a_model_of_another_host_is_refused() {
             .as_array()
             .unwrap()
             .iter()
-            .map(|agent| match task["goal_id"].is_null() {
-                true => json!({"model": p.model}),
-                false => json!({"step": agent["step"], "model": p.model}),
-            })
+            .map(|agent| json!({"step": agent["step"], "model": p.model}))
             .collect();
         refused_for_far(&p.local, patch_json(&uri, json!({"agents": agents}))).await;
     }
@@ -426,12 +419,12 @@ async fn an_existing_base_keeps_its_tip_and_is_not_pushed() {
 // -- the base in effect -------------------------------------------------------
 
 #[tokio::test]
-async fn each_task_of_a_goal_has_the_base_of_its_goal() {
+async fn each_subtask_has_the_base_of_its_parent() {
     let (h, repo, _) = toy().await;
     for (named, base) in [(json!("next"), "next"), (Value::Null, "main")] {
-        let goal = create_goal(&h, &repo, named).await;
+        let parent = create_parent(&h, &repo, named).await;
         for title in ["First", "Second"] {
-            let task = task_of(&h, &goal, title).await;
+            let task = task_of(&h, &parent, title).await;
             assert_eq!(base_of_task(&h, &task.id).await, base);
         }
     }
@@ -446,12 +439,12 @@ async fn an_old_task_in_another_repository_keeps_that_base() {
         ..Default::default()
     };
     h.store.update_repository(&other.id, edit).await.unwrap();
-    let goal = create_goal(&h, &repo, Value::Null).await;
-    let task = task_of(&h, &goal, "Old").await;
+    let parent = create_parent(&h, &repo, Value::Null).await;
+    let task = task_of(&h, &parent, "Old").await;
     h.legacy_task_repository(&task.id, &other.id).await;
 
     assert_eq!(base_of_task(&h, &task.id).await, "next");
-    assert_eq!(base_of_goal(&h, &goal).await, "main");
+    assert_eq!(base_of_parent(&h, &parent).await, "main");
 }
 
 /// The named base stays, also where it has the name of the repository base, and
@@ -459,8 +452,8 @@ async fn an_old_task_in_another_repository_keeps_that_base() {
 #[tokio::test]
 async fn a_repository_edit_leaves_a_named_base() {
     let (h, repo, _) = toy().await;
-    let goal = create_goal(&h, &repo, json!("main")).await;
-    let of_goal = task_of(&h, &goal, "Of the goal").await;
+    let parent = create_parent(&h, &repo, json!("main")).await;
+    let of_parent = task_of(&h, &parent, "Of the parent").await;
     let alone = create_task(&h, &repo, json!("main")).await;
     let alone = alone["id"].as_str().unwrap();
 
@@ -483,8 +476,8 @@ async fn a_repository_edit_leaves_a_named_base() {
         .await;
 
     assert_eq!(retried["base_branch"], "main");
-    assert_eq!(base_of_goal(&h, &goal).await, "main");
-    assert_eq!(base_of_task(&h, &of_goal.id).await, "main");
+    assert_eq!(base_of_parent(&h, &parent).await, "main");
+    assert_eq!(base_of_task(&h, &of_parent.id).await, "main");
 }
 
 /// A task under way with no named base keeps its branch through the edit, and
@@ -523,16 +516,11 @@ async fn work_with_no_named_base_follows_the_repository() {
 // -- the answers --------------------------------------------------------------
 
 #[tokio::test]
-async fn a_goal_and_a_task_read_give_the_base_in_effect() {
+async fn a_read_of_a_parent_and_of_its_subtask_gives_the_base_in_effect() {
     let (h, repo, _) = toy().await;
-    let goal = create_goal(&h, &repo, json!("next")).await;
-    let listed: Vec<Value> = h.get("/v1/goals").await;
-    let uri = format!("/v1/goals/{}", goal["id"].as_str().unwrap());
-    for answer in [&goal, &listed[0], &h.get::<Value>(&uri).await] {
-        assert_eq!(answer["base_branch"], "next");
-        assert_eq!(answer["repository"]["base_branch"], "main");
-    }
-    let task = task_of(&h, &goal, "Of the goal").await;
+    let parent = create_parent(&h, &repo, json!("next")).await;
+    assert_eq!(base_of_parent(&h, &parent).await, "next");
+    let task = task_of(&h, &parent, "Of the parent").await;
     assert_eq!(base_of_task(&h, &task.id).await, "next");
 }
 
@@ -550,12 +538,7 @@ async fn a_task_list_row_has_no_base() {
 async fn the_openapi_schema_requires_the_base_of_an_answer() {
     let h = harness().await;
     let doc: Value = h.get("/api-docs/openapi.json").await;
-    for (schema, required) in [
-        ("GoalDto", true),
-        ("TaskDto", true),
-        ("CreateGoalRequest", false),
-        ("CreateStandaloneTaskRequest", false),
-    ] {
+    for (schema, required) in [("TaskDto", true), ("CreateStandaloneTaskRequest", false)] {
         let schema_of = &doc["components"]["schemas"][schema];
         assert!(
             schema_of["properties"]["base_branch"].is_object(),
@@ -572,9 +555,9 @@ async fn the_openapi_schema_requires_the_base_of_an_answer() {
 #[tokio::test]
 async fn a_task_starts_from_the_named_base() {
     let (h, repo, path) = toy_of(harness().scheduler().await).await;
-    let goal = create_goal(&h, &repo, json!("next")).await;
-    let task = task_of(&h, &goal, "Of the goal").await;
-    activate(&h, &goal).await;
+    let parent = create_parent(&h, &repo, json!("next")).await;
+    let task = task_of(&h, &parent, "Of the parent").await;
+    activate(&h, &parent).await;
     h.notify(&task.id);
     let develop = h.step_session(&task, "develop").await;
     let alone = create_task(&h, &repo, json!("next")).await;
@@ -583,7 +566,7 @@ async fn a_task_starts_from_the_named_base() {
         .get_task(alone["id"].as_str().unwrap())
         .await
         .unwrap();
-    let plain = h.step_session(&alone, "").await;
+    let plain = h.step_session(&alone, "develop").await;
 
     let next = sh(&path, "git rev-parse next");
     for session in [&develop, &plain] {
@@ -599,10 +582,10 @@ async fn a_task_starts_from_the_named_base() {
 async fn a_deleted_base_fails_the_start_and_names_the_branch() {
     let (h, repo, path) = toy_of(harness().scheduler().await).await;
     sh(&path, "git branch feature/search next");
-    let goal = create_goal(&h, &repo, json!("feature/search")).await;
-    let task = task_of(&h, &goal, "Of the goal").await;
+    let parent = create_parent(&h, &repo, json!("feature/search")).await;
+    let task = task_of(&h, &parent, "Of the parent").await;
     sh(&path, "git branch -D feature/search");
-    activate(&h, &goal).await;
+    activate(&h, &parent).await;
     eventually(TIMEOUT, "the start to fail", async || {
         full_pass(&h).await;
         h.status(&task.id).await == TaskStatus::Failed
@@ -643,23 +626,23 @@ fn commit(dir: &Path, file: &str) {
     );
 }
 
-/// The task of a goal on `base`, in the one column of its workflow, whose gate
+/// The subtask of a parent on `base`, in the one column of its workflow, whose gate
 /// is `gate`, with its agent up in the worktree that the daemon cut.
 async fn gated(h: &Harness, repo: &Repository, gate: &str, base: Value) -> (Task, AgentSession) {
     h.store
         .create_workflow(NewWorkflow {
             name: "gated".into(),
-            document: format!("workflow gated\n build[Build]\n gate: {gate}\n"),
+            document: format!(
+                "name: gated\nsteps:\n  - id: build\n    title: Build\n    gate: {gate}\n"
+            ),
         })
         .await
         .unwrap();
-    let mut body = goal_body(repo, base);
+    let mut body = parent_body(repo, base);
     body["workflow"] = json!("gated");
-    let goal: Value = h
-        .json(post_json("/v1/goals", body), StatusCode::CREATED)
-        .await;
-    let task = task_of(h, &goal, "Gated").await;
-    activate(h, &goal).await;
+    let parent: Value = h.create_parent(body).await;
+    let task = task_of(h, &parent, "Gated").await;
+    activate(h, &parent).await;
     let session = h.start_agent(&task, "build").await;
     (task, session)
 }
@@ -763,7 +746,7 @@ async fn the_merged_gate_passes_after_the_first_push_of_the_base() {
 
 // -- the cleanup --------------------------------------------------------------
 
-/// The branch of a finished task stays while a goal or a task that has not
+/// The branch of a finished task stays while a task that has not
 /// ended names it, also through another registration of the checkout. A branch
 /// of the same name in another checkout keeps nothing.
 #[tokio::test]
@@ -773,7 +756,7 @@ async fn the_cleanup_keeps_a_branch_that_is_a_base_of_unfinished_work() {
         .json(
             post_json(
                 "/v1/repositories",
-                json!({"path": path, "base_branch": "next"}),
+                json!({"default_workflow": "develop-review-land", "path": path, "base_branch": "next"}),
             ),
             StatusCode::CREATED,
         )
@@ -785,20 +768,20 @@ async fn the_cleanup_keeps_a_branch_that_is_a_base_of_unfinished_work() {
         .unwrap();
     let elsewhere_path = h.git_repo("elsewhere");
     let elsewhere = h.repository(&elsewhere_path).await;
-    let (of_goal, _) = ended_task(&h, &repo, &path, "goal-base", TaskStatus::Finished).await;
+    let (of_parent, _) = ended_task(&h, &repo, &path, "parent-base", TaskStatus::Finished).await;
     let (of_task, _) = ended_task(&h, &repo, &path, "task-base", TaskStatus::Finished).await;
     let (of_none, _) = ended_task(&h, &repo, &path, "no-base", TaskStatus::Finished).await;
-    create_goal(&h, &second, json!(of_goal.branch)).await;
+    create_parent(&h, &second, json!(of_parent.branch)).await;
     create_task(&h, &repo, json!(of_task.branch)).await;
     sh(
         &elsewhere_path,
         &format!("git branch {} main", of_none.branch),
     );
-    create_goal(&h, &elsewhere, json!(of_none.branch)).await;
+    create_parent(&h, &elsewhere, json!(of_none.branch)).await;
 
     full_pass(&h).await;
 
-    assert!(branch_exists(&path, &of_goal.branch));
+    assert!(branch_exists(&path, &of_parent.branch));
     assert!(branch_exists(&path, &of_task.branch));
     assert!(!branch_exists(&path, &of_none.branch));
 }
@@ -807,10 +790,10 @@ async fn the_cleanup_keeps_a_branch_that_is_a_base_of_unfinished_work() {
 async fn the_cleanup_deletes_a_branch_that_only_ended_work_names() {
     let (h, repo, path) = idle_daemon().await;
     let (task, _) = ended_task(&h, &repo, &path, "old-base", TaskStatus::Finished).await;
-    let goal = create_goal(&h, &repo, json!(task.branch)).await;
+    let parent = create_parent(&h, &repo, json!(task.branch)).await;
     let alone = create_task(&h, &repo, json!(task.branch)).await;
     for uri in [
-        format!("/v1/goals/{}/cancel", goal["id"].as_str().unwrap()),
+        format!("/v1/tasks/{}/cancel", parent["id"].as_str().unwrap()),
         format!("/v1/tasks/{}/cancel", alone["id"].as_str().unwrap()),
     ] {
         let _: Value = h.json(post_json(&uri, json!({})), StatusCode::OK).await;

@@ -2,6 +2,7 @@
 //! task").
 use ariadne_core::TaskStatus;
 
+use crate::subtasks::TREE_IDS;
 use crate::{Change, Result, Store, StoreError, Task};
 
 impl Store {
@@ -36,6 +37,23 @@ impl Store {
                 dependents.join(", ")
             )));
         }
+        // The deletion takes the subtasks, so none of them can be under way
+        // (goal-and-task-lifecycle, "Deletion of a task with subtasks").
+        let open: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+            "SELECT t.title FROM task_index t WHERE t.id IN ({TREE_IDS}) AND t.id <> ?
+                AND t.status IN ('pending', 'ready', 'in_progress')
+              ORDER BY t.id",
+        )))
+        .bind(&task.id)
+        .bind(&task.id)
+        .fetch_all(&mut **tx)
+        .await?;
+        if !open.is_empty() {
+            return Err(StoreError::Conflict(format!(
+                "these subtasks have not ended: {}; cancel them first",
+                open.join(", ")
+            )));
+        }
         Ok(())
     }
 
@@ -47,9 +65,19 @@ impl Store {
         let mut tx = self.w().begin().await?;
         let task: Task = Self::fetch_by_in_tx(&mut tx, "task", "task_index", id).await?;
         Self::task_deletable_in_tx(&mut tx, &task).await?;
-        let live: bool = sqlx::query_scalar(
-            "SELECT EXISTS(SELECT 1 FROM agent_sessions WHERE task_id = ? AND status IN ('starting', 'running', 'idle'))",
-        )
+        // The subtasks go with the task, the deepest first: a subtask names
+        // its parent.
+        let mut tree: Vec<(String, Option<String>)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+            "SELECT t.id, t.parent_id FROM task_index t WHERE t.id IN ({TREE_IDS}) AND t.id <> ?
+              ORDER BY t.id DESC",
+        )))
+        .bind(id)
+        .bind(id)
+        .fetch_all(&mut *tx)
+        .await?;
+        let live: bool = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+            "SELECT EXISTS(SELECT 1 FROM agent_sessions WHERE task_id IN ({TREE_IDS}) AND status IN ('starting', 'running', 'idle'))",
+        )))
         .bind(id)
         .fetch_one(&mut *tx)
         .await?;
@@ -66,9 +94,9 @@ impl Store {
         .bind(id)
         .execute(&mut *tx)
         .await?;
-        let moving: bool = sqlx::query_scalar(
-            "SELECT EXISTS(SELECT 1 FROM source_task_references WHERE id = ? AND moving IS NOT NULL)",
-        )
+        let moving: bool = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+            "SELECT EXISTS(SELECT 1 FROM source_task_references WHERE id IN ({TREE_IDS}) AND moving IS NOT NULL)",
+        )))
         .bind(id)
         .fetch_one(&mut *tx)
         .await?;
@@ -76,6 +104,18 @@ impl Store {
             return Err(StoreError::Conflict(
                 "the task is moving to another host; read it again after the move".into(),
             ));
+        }
+        // A subtask is created after its parent, so the newest id is the
+        // deepest of its branch of the tree.
+        for (subtask, _) in &tree {
+            for table in ["source_task_references", "tasks"] {
+                sqlx::query(sqlx::AssertSqlSafe(format!(
+                    "DELETE FROM {table} WHERE id = ?"
+                )))
+                .bind(subtask)
+                .execute(&mut *tx)
+                .await?;
+            }
         }
         for table in ["source_task_references", "tasks"] {
             sqlx::query(sqlx::AssertSqlSafe(format!(
@@ -86,18 +126,16 @@ impl Store {
             .await?;
         }
         tx.commit().await?;
-        let goal_id = task.goal_id.filter(|goal| !goal.is_empty());
+        for (subtask, parent_id) in tree.drain(..) {
+            self.publish(Change::TaskDeleted {
+                id: subtask,
+                parent_id,
+            });
+        }
         self.publish(Change::TaskDeleted {
             id: id.to_string(),
-            goal_id: goal_id.clone(),
+            parent_id: task.parent_id.clone(),
         });
-        // The goal counts its tasks and their spend. The goal of a worker's
-        // copy is not here.
-        if let Some(goal_id) = goal_id
-            && self.get_goal(&goal_id).await.is_ok()
-        {
-            self.publish_goal_update(&goal_id).await?;
-        }
         Ok(())
     }
 }

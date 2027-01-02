@@ -1,15 +1,15 @@
 /**
- * The header every detail panel opens on: the goal, task and session panels,
- * and the session drill-downs inside the goal's and the task's own — five
+ * The header every detail panel opens on: the task, session and pull request
+ * panels, and the session drill-down inside the task's own —
  * places that used to each lay the same three rows out by hand, and drift
- * apart the way the goal's and the task's already had (a status badge on the
+ * apart the way two of them already had (a status badge on the
  * title row in one and the meta row in the other, a title that wrapped in one
  * and had no tooltip in the other).
  *
  * The rows, top to bottom, every one but the title optional:
  *
- * - a link back to the ancestor this panel is drilled into — a goal, for a
- *   task's or a session's own panel; a task, for one of its sessions. It names
+ * - a link back to the ancestor this panel is drilled into — the parent,
+ *   for a subtask; a task, for one of its sessions. It names
  *   the ancestor alone: the title is on the next line;
  * - the title, which always truncates to one line with the full text as its
  *   `title` attribute, then the one menu with the panel's own actions, then
@@ -41,8 +41,8 @@ export function PanelHeader({
   breadcrumb?: {
     /** What the ancestor is called. */
     label: ReactNode
-    /** Opens the ancestor in this panel's place. */
-    onClick: () => void
+    /** Opens the ancestor in this panel's place. Absent while the ancestor loads: the label is then no button. */
+    onClick?: () => void
   }
   title: string
   /** Keeps the title for a screen reader, while the body says that it loads or failed. */
@@ -68,16 +68,20 @@ export function PanelHeader({
           className="col-span-2 flex min-w-0 items-center gap-1 text-xs text-muted-foreground"
         >
           <ChevronLeftIcon className="size-3 shrink-0" aria-hidden />
-          <button
-            type="button"
-            onClick={breadcrumb.onClick}
-            // The ring every other control in the app wears: this one is the
-            // first thing focused when a deep link opens the panel, and it
-            // was showing the browser's own outline there.
-            className="min-w-0 truncate rounded-xs underline-offset-3 outline-none hover:text-foreground hover:underline focus-visible:ring-3 focus-visible:ring-ring/50"
-          >
-            {breadcrumb.label}
-          </button>
+          {breadcrumb.onClick ? (
+            <button
+              type="button"
+              onClick={breadcrumb.onClick}
+              // The ring every other control in the app wears: this one is the
+              // first thing focused when a deep link opens the panel, and it
+              // was showing the browser's own outline there.
+              className="min-w-0 truncate rounded-xs underline-offset-3 outline-none hover:text-foreground hover:underline focus-visible:ring-3 focus-visible:ring-ring/50"
+            >
+              {breadcrumb.label}
+            </button>
+          ) : (
+            <span className="min-w-0 truncate">{breadcrumb.label}</span>
+          )}
         </nav>
       ) : null}
       <div className="col-start-1 flex min-w-0 items-center gap-2">

@@ -50,11 +50,6 @@ export function useUpdateRepository() {
       unwrap(api("local").PUT("/v1/repositories/{id}", { params: { path: { id } }, body })),
     onSuccess: (repository) => {
       cacheRow(queryClient, qk.repositories, "local", repository)
-      // Goals reference repositories live and carry them inline as
-      // `GoalDto.repository`, so an edit here is stale in every goal that works in
-      // this one until the goals are read again. The dispatcher does the same
-      // for `repository_updated`.
-      void queryClient.invalidateQueries({ queryKey: qk.goals.all("local") })
       // A task with no named base has the base of its repository.
       void queryClient.invalidateQueries({ queryKey: qk.tasks.all("local") })
     },

@@ -38,7 +38,7 @@ function mount(element: React.ReactElement, path = "/boom") {
     {
       path: "/missing",
       loader: () => {
-        throw new Response("no such goal", { status: 404, statusText: "Not Found" })
+        throw new Response("no such task", { status: 404, statusText: "Not Found" })
       },
       element: <div />,
       errorElement: <RouteErrorPage />,
@@ -56,7 +56,7 @@ it("says a crash is a crash, and shows what it said", () => {
   expect(screen.getByRole("heading", { name: "Something went wrong" })).toBeDefined()
   expect(screen.getByText(/Cannot read properties of undefined/)).toBeDefined()
   expect(screen.getByRole("button", { name: "Reload" })).toBeDefined()
-  expect(screen.getByRole("link", { name: "Back to goals" }).getAttribute("href")).toBe("/goals")
+  expect(screen.getByRole("link", { name: "Back to tasks" }).getAttribute("href")).toBe("/tasks")
   error.mockRestore()
 })
 

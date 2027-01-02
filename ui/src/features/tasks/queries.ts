@@ -20,7 +20,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
   api,
   type CreateStandaloneTaskRequest,
-  type CreateTaskRequest,
   cacheRow,
   dropTask,
   type Host,
@@ -43,14 +42,15 @@ import {
 
 /** The filters `GET /v1/tasks` actually supports. */
 interface TaskListFilters {
-  goal?: string
   status?: TaskStatus
   /**
-   * Only the tasks of planning and active goals, ended ones too, and the tasks
-   * with no goal that are pending, ready or in progress. A host with an older
-   * Ariadne does not know it, and lists every task.
+   * Only the trees whose task with no parent is pending, ready or in progress,
+   * with each subtask of it, ended ones too. A host with an older Ariadne does
+   * not know it, and lists every task.
    */
   live?: true
+  /** The subtasks of this task alone. */
+  parent?: string
 }
 
 /** The most `GET /v1/tasks` hands back in one page. */
@@ -69,9 +69,9 @@ export function taskListQueryOptions(host: Host, filters: TaskListFilters = {}) 
           api(host).GET("/v1/tasks", {
             params: {
               query: {
-                goal: filters.goal,
                 status: filters.status,
                 live: filters.live,
+                parent: filters.parent,
                 limit: PAGE_LIMIT,
                 cursor: pageParam ?? undefined,
               },
@@ -195,29 +195,7 @@ export function taskTransitionsQueryOptions(host: Host, taskId: string) {
 }
 
 /**
- * `POST /v1/goals/{goal_id}/tasks` — the create-task form's submit.
- *
- * The daemon owns the validation (profile roles, repo membership, dep cycles,
- * dep cycles), so a failure surfaces as the `ApiError` the form renders. On
- * success the new task is cached and the lists refetched — the `task_created`
- * event will say the same thing, but the stream may be down.
- */
-export function useCreateTask(host: Host, goalId: string) {
-  const queryClient = useQueryClient()
-  return useMutation({
-    mutationFn: (body: CreateTaskRequest) =>
-      unwrap(
-        api(host).POST("/v1/goals/{goal_id}/tasks", {
-          params: { path: { goal_id: goalId } },
-          body,
-        }),
-      ),
-    onSuccess: (task) => cacheRow(queryClient, qk.tasks, host, task),
-  })
-}
-
-/**
- * `POST /v1/tasks` — a task with no goal. The local daemon takes it, runs it
+ * `POST /v1/tasks` — a task with no parent. The local daemon takes it, runs it
  * on the `host` the body names, and owns the validation, so a refusal (a far host it cannot run on yet)
  * surfaces as the `ApiError` the dialog renders.
  */
@@ -227,6 +205,21 @@ export function useCreateStandaloneTask() {
     mutationFn: (body: CreateStandaloneTaskRequest) =>
       unwrap(api(LOCAL_HOST).POST("/v1/tasks", { body })),
     onSuccess: (task) => cacheRow(queryClient, qk.tasks, LOCAL_HOST, task),
+  })
+}
+
+/**
+ * `POST /v1/tasks` with a `parent_id` — the submit of the form of a new
+ * subtask. The subtask stays on the daemon of its parent, so the create goes
+ * to `host`, where the parent is. The daemon refuses one whose parent has left
+ * its fan-out step, and the form shows that refusal.
+ */
+export function useCreateSubtask(host: Host) {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (body: CreateStandaloneTaskRequest) =>
+      unwrap(api(host).POST("/v1/tasks", { body })),
+    onSuccess: (task) => cacheRow(queryClient, qk.tasks, host, task),
   })
 }
 
@@ -276,6 +269,27 @@ export function useRetryTask(host: Host, taskId: string) {
   )
 }
 
+/** The user approves the step that the task waits on: the daemon says where it goes. */
+export function useApproveStep(host: Host, taskId: string) {
+  return useTaskAction(host, taskId, () =>
+    unwrap(
+      api(host).POST("/v1/tasks/{id}/approve", { params: { path: { id: taskId } }, body: {} }),
+    ),
+  )
+}
+
+/** The user sends the step back with a note for the agent that gets the work. */
+export function useSendStepBack(host: Host, taskId: string) {
+  return useTaskAction(host, taskId, (note: string) =>
+    unwrap(
+      api(host).POST("/v1/tasks/{id}/send-back", {
+        params: { path: { id: taskId } },
+        body: { note },
+      }),
+    ),
+  )
+}
+
 /**
  * `DELETE /v1/tasks/{id}` — a task that ended, with its sessions. Not
  * optimistic: the daemon refuses a task that another one waits for. The cache
@@ -316,15 +330,15 @@ export function useMoveTask(host: Host, taskId: string) {
   )
 }
 
-/** Both user actions answer with the updated task and move it between columns. */
-function useTaskAction(
+/** Each user action answers with the updated task and moves it between columns. */
+function useTaskAction<V = void>(
   host: Host,
   taskId: string,
-  mutationFn: () => Promise<TaskDto>,
+  mutationFn: (variables: V) => Promise<TaskDto>,
   /** The status the task lands in, when the client can know it in advance. */
   optimistic?: TaskStatus,
 ) {
-  return useRowAction(qk.tasks, host, taskId, mutationFn, {
+  return useRowAction<TaskDto, V>(qk.tasks, host, taskId, mutationFn, {
     optimistic,
     // A cancel or a retry is a transition, and the history tab shows it.
     alsoInvalidates: (queryClient) =>

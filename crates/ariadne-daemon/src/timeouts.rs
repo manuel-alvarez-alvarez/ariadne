@@ -85,11 +85,11 @@ pub struct Timeouts {
     /// two reads of what the fleet state holds (daemon-link, "One push for each
     /// settle").
     pub fleet_settle: Duration,
-    /// The wait before the goal's daemon opens a lost event stream of a
+    /// The wait before the source opens a lost event stream of a
     /// `ready` host again, or sends again a far task that the host did not
     /// answer (hosts).
     pub far_retry: Duration,
-    /// How long one call of the goal's daemon to a host waits for the headers
+    /// How long one call of the source to a host waits for the headers
     /// of its answer, for far tasks (hosts).
     pub far_call: Duration,
     /// Check whether worker maintenance has drained its admitted tasks.
@@ -229,12 +229,6 @@ pub struct Timeouts {
     /// about what a wake alone does lengthens it, so the tick cannot do the
     /// work the wake is being watched for.
     pub full_reconcile: Duration,
-    /// How long the daemon waits before it sends "Every task is done" to an
-    /// idle orchestrator again, at most three times, while the goal stays
-    /// active (scheduler-attention-and-watchdogs, "Repeat of the done
-    /// message"). One more interval after the third repeat, the goal gets a
-    /// needs-attention item (needs-attention).
-    pub goal_done_repeat: Duration,
     /// How often the write-ahead log is folded back into the database
     /// (`crate::checkpoint`). Nothing waits on it: it is the period of a
     /// clock, and a tick that finds readers in the way costs the next one
@@ -334,7 +328,6 @@ impl Default for Timeouts {
             forge_rate_limit_pause: Duration::from_secs(900),
             forge_poll_backoff_cap: Duration::from_secs(3600),
             forge_wake_debounce: Duration::from_secs(5),
-            goal_done_repeat: Duration::from_secs(600),
             checkpoint: Duration::from_secs(30),
             telemetry_retention: Duration::from_secs(3600),
             dead_launch_patience: Duration::from_secs(30),

@@ -20,7 +20,6 @@ pub(crate) mod events;
 mod explanations;
 mod fleet;
 mod forge;
-mod goals;
 mod hosts;
 mod issues;
 mod logs;
@@ -29,10 +28,10 @@ mod permissions;
 mod pins;
 pub mod placement;
 pub mod placer;
-mod plan_documents;
 mod posts;
 mod prices;
-pub(crate) use posts::agent_sender;
+pub(crate) use posts::{agent_sender, step_orchestrator};
+pub(crate) use source_sessions::FarScope;
 pub(crate) mod pull_requests;
 mod query;
 mod questions;
@@ -42,7 +41,7 @@ mod repositories;
 mod sessions;
 mod skills;
 mod source_sessions;
-mod source_tasks;
+pub(crate) mod source_tasks;
 mod sse;
 mod steps;
 mod stream;
@@ -119,10 +118,6 @@ pub struct AppState {
     /// before the once check through the forge call, so two replies racing for
     /// the same comment cannot both read it unanswered before either is stored.
     pub reply_locks: pull_requests::ReplyLocks,
-    /// One lock per goal, serializing plan document review starts against user
-    /// saves and approval commits (plan-documents, "User save during a review",
-    /// "User approval during a review").
-    pub plan_locks: plan_documents::PlanLocks,
     /// The recent fetches of base branches that the reads of pull requests
     /// share (pull-requests).
     pub base_fetches: crate::base_fetch::BaseFetches,
@@ -173,10 +168,6 @@ impl AppState {
         self.wake(SchedEvent::SessionEvent(session_id.to_string()));
     }
 
-    pub fn notify_scheduler_goal(&self, goal_id: &str) {
-        self.wake(SchedEvent::GoalChanged(goal_id.to_string()));
-    }
-
     pub(crate) fn notify_scheduler_pull_request(&self, pull_request_id: &str) {
         self.wake(SchedEvent::PullRequestChanged(pull_request_id.to_string()));
     }
@@ -219,17 +210,14 @@ impl AppState {
         permissions::list_learned, permissions::get_learned, permissions::delete_learned,
         permissions::update_learned, permissions::record_learned,
         permissions::test,
-        goals::create, goals::set_title, goals::list, goals::get, goals::delete,
-        goals::cancel, goals::complete,
-        plan_documents::get, plan_documents::save, plan_documents::approve, plan_documents::review,
-        tasks::create, tasks::create_standalone, tasks::set_title, tasks::list, tasks::get, tasks::update, tasks::delete,
+        tasks::create_standalone, tasks::set_title, tasks::list, tasks::get, tasks::update, tasks::delete,
         remote_tasks::protocol, remote_tasks::read, remote_tasks::create, remote_tasks::revoke, remote_tasks::delete, remote_tasks::authorize, remote_tasks::dependency_failure, remote_tasks::retry_dependency,
         tasks::transition, tasks::cancel, tasks::retry, moves::move_task, tasks::list_transitions,
         posts::post_to_session, posts::post_from_source, browse::diff, browse::tree, browse::file,
         explanations::start_of_task, explanations::of_task, explanations::start_of_pull_request,
         explanations::of_pull_request, explanations::submit,
         browse::pull_request_tree, browse::pull_request_file,
-        channel::open_pull_request, steps::complete, steps::fail,
+        channel::open_pull_request, steps::complete, steps::fail, steps::approve, steps::send_back,
         sessions::list,
         sessions::get, sessions::kill, sessions::resume, sessions::switch,
         sessions::set_config,
@@ -255,7 +243,7 @@ impl AppState {
         ariadne_api::stream::DomainEvent, ariadne_api::stream::ResyncDto,
         ariadne_api::stream::HeartbeatDto, ariadne_api::stream::LinkDto, ariadne_api::messages::SourcePostDto,
         ariadne_api::fleet::FleetStateDto, ariadne_api::fleet::FleetSourceDto, ariadne_api::fleet::FleetHostDto,
-        ariadne_api::fleet::FleetGoalDto, ariadne_api::fleet::FleetTaskDto, ariadne_api::fleet::ReceivedFleetStateDto,
+        ariadne_api::fleet::FleetTaskDto, ariadne_api::fleet::ReceivedFleetStateDto,
         ariadne_api::fleet::FleetStatesResponse,
         ariadne_api::ai_gateways::AiGatewayDto, ariadne_api::ai_gateways::CreateAiGatewayRequest,
         ariadne_api::ai_gateways::UpdateAiGatewayRequest, ariadne_api::ai_gateways::SetCodingModelsRequest, ariadne_api::ai_gateways::AiGatewayModelDto,
@@ -297,7 +285,6 @@ impl AppState {
         (name = "dashboards", description = "Editable Perses dashboards"),
         (name = "repositories", description = "Git repositories registered with the daemon"),
         (name = "permissions", description = "The AI permission model: the local model the `ai` permission mode answers with"),
-        (name = "goals", description = "Goals and their plans"),
         (name = "pull-requests", description = "The tracked pull request ledger"),
         (name = "issues", description = "Open issues read from enabled forges"),
         (name = "tasks", description = "Tasks, transitions, and what their agents say"),
@@ -536,19 +523,6 @@ pub fn router(state: AppState) -> Router {
                 .put(permissions::update_learned),
         )
         .route("/v1/permissions/ai/test", post(permissions::test))
-        // goals
-        .route("/v1/goals/{id}/title", put(goals::set_title))
-        .route("/v1/goals", post(goals::create).get(goals::list))
-        .route("/v1/goals/{id}", get(goals::get).delete(goals::delete))
-        .route("/v1/goals/{id}/cancel", post(goals::cancel))
-        .route("/v1/goals/{id}/complete", post(goals::complete))
-        .route(
-            "/v1/goals/{id}/plan",
-            get(plan_documents::get).put(plan_documents::save),
-        )
-        .route("/v1/goals/{id}/plan/approve", post(plan_documents::approve))
-        .route("/v1/goals/{id}/plan/review", post(plan_documents::review))
-        .route("/v1/goals/{goal_id}/tasks", post(tasks::create))
         // tasks
         .route("/v1/tasks/{id}/title", put(tasks::set_title))
         .route("/v1/tasks", get(tasks::list).post(tasks::create_standalone))
@@ -595,6 +569,8 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/explanations/{id}", put(explanations::submit))
         .route("/v1/tasks/{id}/step/complete", post(steps::complete))
         .route("/v1/tasks/{id}/step/fail", post(steps::fail))
+        .route("/v1/tasks/{id}/approve", post(steps::approve))
+        .route("/v1/tasks/{id}/send-back", post(steps::send_back))
         .route(
             "/v1/tasks/{id}/pull-request",
             post(channel::open_pull_request),
@@ -669,8 +645,6 @@ pub fn router(state: AppState) -> Router {
         // events
         .route("/v1/events", get(events::list))
         .route("/v1/events/stream", get(stream::stream))
-        // debug spawn (manual agent launch until the scheduler lands)
-        .route("/internal/spawn", post(sessions::debug_spawn))
         // docs (build and serialize the OpenAPI spec lazily on first read so
         // daemon startup and tests that never read `/api-docs/openapi.json` do
         // not pay for constructing the entire schema graph eagerly)
@@ -688,8 +662,27 @@ pub fn router(state: AppState) -> Router {
             end_streams_on_close,
         ))
         .with_state(state)
+        .layer(middleware::from_fn(refuse_removed_filters))
         .layer(compression())
         .layer(middleware::from_fn(record_request_duration))
+}
+
+/// Refuse a filter that an older client still sends, so that it does not read
+/// a list as a narrowed one (http-api-event-stream-and-usage, "Removed
+/// filters").
+async fn refuse_removed_filters(request: Request, next: Next) -> Response {
+    let query = request.uri().query().unwrap_or_default();
+    let named: Vec<(String, String)> = serde_urlencoded::from_str(query).unwrap_or_default();
+    match named
+        .iter()
+        .find(|(key, _)| matches!(key.as_str(), "goal" | "no_goal"))
+    {
+        Some((key, _)) => error::ApiError::bad_request(format!(
+            "the filter `{key}` is not one of this daemon; update the client"
+        ))
+        .into_response(),
+        None => next.run(request).await,
+    }
 }
 
 /// The answer of a request that accepts `gzip`: a JSON body of 1 KiB or

@@ -98,7 +98,7 @@ fn no_skill_names_a_timer_or_a_poll() {
 /// the outside guidance holds a skill to. One number per skill, rather than
 /// a budget per skill, lets a skill grow for a reason of its own without a
 /// change here first. The total still bounds the catalog: 70,000 is
-/// twelve skills at about 5,800 each, so no one skill can take the
+/// fifteen skills at about 4,600 each, so no one skill can take the
 /// whole room. The description cap belongs to the catalog test above.
 #[test]
 fn skill_size_caps_hold() {
@@ -166,13 +166,12 @@ fn no_skill_repeats_what_every_session_is_told_by_the_mcp_server() {
 
 #[test]
 fn every_skill_obeys_the_template() {
-    assert_eq!(BUILTIN_SKILLS.len(), 12);
+    assert_eq!(BUILTIN_SKILLS.len(), 15);
     assert_eq!(
         MERGED_SKILLS,
         [
             ("testing", "coding"),
             ("refactoring", "coding"),
-            ("spec-review", "code-review"),
             ("performance-review", "code-review")
         ]
     );
@@ -339,8 +338,9 @@ fn every_skill_obeys_the_template() {
 #[test]
 fn each_rule_is_stated_in_exactly_one_briefing() {
     // The step calls, the hook rule and the stop rule belong to the
-    // agent seat text. The end of a plan belongs to the orchestrator
-    // seat's orchestration supplement. The worktree scope and the plan-with-the-user rule belong
+    // agent seat text. The pass of a fan-out step belongs to the orchestrator
+    // seat's orchestration supplement. The worktree scope and the rule about
+    // an open point of the specification belong
     // to the agent and orchestrator seat texts: a skill that repeated
     // either, as `merge` and `orchestration` once did, is the mistake
     // this guards against.
@@ -349,9 +349,9 @@ fn each_rule_is_stated_in_exactly_one_briefing() {
         "Call `fail_step` when",
         "Never pass `--no-verify` or `-n` to git",
         "After three failed attempts at one fix, stop.",
-        "Correct each problem that `write_plan` returns.",
+        "Then call `complete_step`, with one line for each subtask",
         "Work only in the task's worktree",
-        "Plan the goal with the user",
+        "Decide no open point of the specification alone",
         "return the work with `fail_step`",
         "The requester is the orchestrator.",
     ] {
@@ -535,6 +535,27 @@ fn merge_and_conflict_resolution_name_no_ariadne_word() {
     }
 }
 
+/// The seat text of an agent of a task with no orchestrator names the user as
+/// the requester and names no orchestrator. It keeps each other line of the
+/// agent seat text (prompts-and-simplified-technical-english, "Requester by
+/// the parent of a task").
+#[test]
+fn the_seat_text_of_a_task_with_no_parent_names_the_user() {
+    let agent = default_system_prompt(ariadne_core::Seat::Agent);
+    let text = crate::defaults::user_requester_system_prompt();
+    assert!(text.contains("The requester is the user."), "{text}");
+    assert!(!text.contains("orchestrator"), "{text}");
+    assert_eq!(text.lines().count(), agent.lines().count());
+    for sentence in [
+        "A stage is a column.",
+        "The report is the column report.",
+        "An update is news.",
+        "- Call `complete_step` when your work is done, to send the report and pass the work.",
+    ] {
+        assert!(text.contains(sentence), "{sentence}");
+    }
+}
+
 /// The agent seat text ties the plain words that the task skills say to
 /// the Ariadne words they stand for, names the orchestrator as the
 /// requester, names `post_to_session` as the way to reach it, ties the two
@@ -622,5 +643,51 @@ fn the_agent_babysit_supplement_names_only_placeholders_the_agent_text_defines()
             defined,
             "the agent babysit supplement names <{name}>, which no text defines"
         );
+    }
+}
+
+/// A skill names the work as a task and a subtask (skills-and-staffed-agents,
+/// "Skills that the flow does not change", "Shipped skill catalog"): no skill
+/// names a goal. `conflict-resolution` says "the goal of the task" for its
+/// purpose, which is no unit of work, and its text does not change.
+#[test]
+fn no_skill_names_a_goal() {
+    for skill in &BUILTIN_SKILLS {
+        let text = unwrapped(skill.document).to_lowercase();
+        let text = match skill.name {
+            "conflict-resolution" => text.replacen("the goal of the task", "", 1),
+            _ => text,
+        };
+        assert!(
+            !text
+                .split(|c: char| !c.is_ascii_alphanumeric())
+                .any(|word| word == "goal" || word == "goals"),
+            "the {} skill names a goal",
+            skill.name
+        );
+    }
+    for name in ["orchestration", "merge"] {
+        let text = unwrapped(default_skill_document(name).unwrap()).to_lowercase();
+        assert!(text.contains("subtask"), "the {name} skill and a subtask");
+    }
+}
+
+/// The specification tool has one seam: no skill of the flow names it, a
+/// command of it or a folder of it (specification-tools, "One entry for each
+/// tool").
+#[test]
+fn no_skill_of_the_flow_names_a_specification_tool() {
+    for name in [
+        "spec-writing",
+        "spec-review",
+        "validation",
+        "orchestration",
+        "coding",
+        "code-review",
+    ] {
+        let text = default_skill_document(name).unwrap().to_lowercase();
+        for tool in ["openspec", "npx", "tasks.md", "archive"] {
+            assert!(!text.contains(tool), "the {name} skill names {tool}");
+        }
     }
 }

@@ -108,9 +108,9 @@ pub struct EventListQuery {
     pub session: Option<String>,
     /// Filter by task id.
     pub task: Option<String>,
-    /// Filter by goal id: every event whose session, or whose task, belongs
-    /// to that goal.
-    pub goal: Option<String>,
+    /// Filter by a task and each subtask below it. Refused beside `task`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tree: Option<String>,
     /// Return events with an id less than this one, which is how a descending
     /// page walks further back.
     pub before: Option<String>,

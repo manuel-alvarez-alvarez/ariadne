@@ -24,9 +24,9 @@
 <h3 align="center">A docker-style orchestrator for AI coding agents.</h3>
 
 <p align="center">
-  You describe a goal. A daemon (<code>ariadned</code>) breaks it into tasks with an <b>orchestrator</b> agent,<br>
-  and steps each task through a <b>workflow</b>: a kanban of columns, one agent per column,<br>
-  that builds, reviews and finishes the change in order.
+  You describe a task. A daemon (<code>ariadned</code>) steps it through a <b>workflow</b>:<br>
+  a kanban of columns, one agent per column, that builds, reviews and finishes the change in order.<br>
+  A column can split the task into <b>subtasks</b>, which an orchestrator agent staffs and attends.
 </p>
 
 <p align="center">
@@ -34,20 +34,20 @@
   agent console at any moment to read events, send a prompt, or answer a permission question.
   Ariadne installs the agents of the ACP registry for you — <b>Claude Code ACP</b>,
   <b>Codex ACP</b>, <b>OpenCode</b>, <b>goose</b> and the rest — and you can add
-  any compatible agent. A goal picks each agent's model and effort.
+  any compatible agent. Each task picks each agent's model and effort.
 </p>
 
 <table>
 <tr>
 <td width="50%" align="center">
-<a href="assets/demo.gif"><img src="assets/demo.gif" alt="Creating a goal and watching its tasks run from the terminal"></a>
+<a href="assets/demo.gif"><img src="assets/demo.gif" alt="Starting a piece of work and watching its tasks run from the terminal"></a>
 <br>
-<sub>Creating a goal and watching its tasks run — from the terminal.</sub>
+<sub>From the terminal — recorded with an earlier release.</sub>
 </td>
 <td width="50%" align="center">
-<a href="assets/demo-ui.gif"><img src="assets/demo-ui.gif" alt="Creating the same goal and opening one of its tasks in Ariadne Desktop"></a>
+<a href="assets/demo-ui.gif"><img src="assets/demo-ui.gif" alt="Starting the same work and opening one of its tasks in Ariadne Desktop"></a>
 <br>
-<sub>The same goal, opened on one of its tasks — in Ariadne Desktop.</sub>
+<sub>The same work in Ariadne Desktop — recorded with an earlier release.</sub>
 </td>
 </tr>
 </table>
@@ -64,28 +64,27 @@ another command in the registry when it meets the protocol contract. A model is 
 reasons.
 </td>
 <td width="50%" valign="top">
-<h4>📝 A plan you agree to</h4>
-The orchestrator asks until nothing about the goal is open, then writes one plan document with
-every task. Read it, edit it, and approve it in the app. Nothing runs until you do.
+<h4>📝 A specification you approve</h4>
+For a change of behavior, an agent asks you each open point and writes the specification. A second
+agent reviews it, and you approve it. No code is written until you do.
 </td>
 </tr>
 <tr>
 <td width="50%" valign="top">
-<h4>✅ A workflow for every goal</h4>
-A task steps through its workflow's columns in order — build, review, finish — failing a step back for changes rather than passing broken work on.
+<h4>✅ A workflow for every task</h4>
+A task steps through its workflow's columns in order — build, review, finish — failing a step back for changes rather than passing broken work on. A column can split the task into subtasks that run side by side.
 </td>
 <td width="50%" valign="top">
 <h4>🚢 Two shipped workflows, and your own</h4>
-<code>develop-review-merge</code> squashes and fast-forwards onto the base branch;
-<code>develop-review-pr</code> opens a request through the forge and keeps it until a human
-merges it. Each shipped workflow runs two agents: the <code>develop</code> agent also lands the task, and the <code>review</code> agent judges it. Write your own in a plain-text document, column by column.
+<code>specification</code> writes a specification that you approve, builds it with subtasks, and validates the result. <code>develop-review-land</code> is for a small change: the <code>develop</code> agent builds and lands the task, and the <code>review</code> agent judges it. Each one lands as the repository says: a squash merge onto
+the base branch, or a request that it keeps until a human merges it. Write your own in a plain-text document, column by column.
 </td>
 </tr>
 <tr>
 <td width="50%" valign="top">
 <h4>🌱 A worktree and a branch per task</h4>
-Tasks run in parallel without touching each other's checkout, and the daemon verifies every merge
-before it accepts the sha.
+Tasks and subtasks run in parallel without touching each other's checkout, and the daemon verifies
+every merge before it accepts the sha.
 </td>
 <td width="50%" valign="top">
 <h4>📚 Skills, not personas</h4>
@@ -120,7 +119,7 @@ automatically.
 <td width="50%" valign="top">
 <h4>🔀 GitHub, hands off</h4>
 Enable a registered repository's forge and Ariadne reads <code>gh</code> for
-you: the agent of a task's <code>pr</code> column keeps the request it opened with
+you: the agent of a task's landing column keeps the request it opened with
 <code>pr-babysit</code>, answering every comment and clearing every check until you merge it, a
 <code>pr-reviewer</code> session posts findings by priority on the ones you are asked to review,
 and none ever approves or merges in your name.
@@ -130,7 +129,7 @@ and none ever approves or merges in your name.
 
 ## Ariadne Desktop
 
-The same daemon, in a window: goals, tasks, diffs, agent consoles and the live
+The same daemon, in a window: tasks, diffs, agent consoles and the live
 event stream. It is a pure REST/SSE client of the daemon's TCP listener — the
 same code runs in a browser tab and in the packaged [Tauri
 2](https://v2.tauri.app) app — and `scripts/install.sh` installs it beside the
@@ -150,12 +149,13 @@ ariadne daemon start                   # unix socket at ~/.ariadne/ariadne.sock
 ariadne models ls                      # choose an available <agent-id>:<model-id>
 
 ariadne repo add ~/projects/api --description "the public API"
-ariadne goal create --title "Add rate limiting" --repo ~/projects/api \
+ariadne task create -d "Add rate limiting" --repo ~/projects/api \
     --model codex-acp:<model-id>
-ariadne goal attach <goal-id>          # answer the orchestrator's questions
+ariadne task attach <task-id>          # answer the questions of its first agent
+ariadne task approve <task-id>         # accept the specification it wrote
 
-ariadne attention                      # what is waiting for you, across every goal
-ariadne task ls --goal <goal-id>       # what is going on
+ariadne attention                      # what is waiting for you, across every task
+ariadne task ls                        # what is going on
 ```
 
 > [!TIP]
@@ -179,8 +179,8 @@ The [manual](docs/README.md) has the rest.
               └──────────────┘   └───────────────────────────┘  · tools via `ariadne mcp serve`
 ```
 
-[How Ariadne works](docs/how-it-works.md) follows one goal from the question
-the orchestrator asks to the last column of its workflow.
+[How Ariadne works](docs/how-it-works.md) follows one task from its description
+to the last column of its workflow.
 
 <details>
 <summary><b>The top-level tree</b></summary>
@@ -211,7 +211,7 @@ ui/              Ariadne Desktop (Tauri 2 + React): a REST/SSE client of the dae
 | [Installing Ariadne](docs/install.md) | `scripts/install.sh`, ACP agents, the release assets, the desktop app, and the daemon service |
 | [Shell completion](docs/shell-completion.md) | dynamic completions for bash, zsh and fish, and the static fallback |
 | [Using the CLI](docs/cli.md) | the command tour, the reference, `ariadne doctor`, and how tables and colour are printed |
-| [Workflows](docs/workflows.md) | the document syntax, the two shipped workflows, every gate, and a repository's default and a goal's override |
+| [Workflows](docs/workflows.md) | the document syntax, the two shipped workflows, every gate, subtasks, and the default of a repository and a task's override |
 | [Following what happens](docs/following-events.md) | `ariadne events`, the log streams and the `--watch` tables |
 | [Configuration](docs/configuration.md) | every key of `~/.ariadne/config.toml`, and the environment that addresses a daemon |
 | [Telemetry](docs/telemetry.md) | the telemetry database, what it keeps and for how long, and reading the daemon's log |
@@ -220,7 +220,7 @@ ui/              Ariadne Desktop (Tauri 2 + React): a REST/SSE client of the dae
 | [Metrics](docs/metrics.md) | daemon metrics, Prometheus names, queries, and the dashboard |
 | [Dashboards](docs/dashboards.md) | the Dashboards screen's Perses dashboard: editing a panel, saving, resetting, and `ariadne dashboard` |
 | [Resuming a session](docs/resuming-sessions.md) | listing every session and continuing one, live, ended, or started outside Ariadne |
-| [How Ariadne works](docs/how-it-works.md) | a goal from planning through its workflow's columns, task lifecycle, and ACP sessions |
+| [How Ariadne works](docs/how-it-works.md) | a task through its workflow's columns, subtasks, task lifecycle, and ACP sessions |
 | [Sending tasks to other hosts](docs/hosts.md) | how the orchestrator picks a host and its models for each task |
 | [The forge integration](docs/forge.md) | enabling GitHub, the pull request and review sessions, webhooks and the tunnel, issues |
 | [Ariadne Desktop](ui/README.md) | running the desktop app |

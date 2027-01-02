@@ -10,6 +10,7 @@ mod acp_registry;
 mod agents;
 mod ai_gateways;
 mod ai_permissions;
+mod approvals;
 mod attention;
 mod auto_retries;
 mod base_branch;
@@ -23,15 +24,14 @@ mod explanations;
 mod far_tasks;
 mod fleet;
 mod forge;
-mod goal_parts;
-mod goals;
+mod goal_conversion;
 mod hosts;
 mod installed_agents;
+mod members;
 mod merge_conflicts;
 mod model_prices;
 mod models;
 mod permissions;
-mod plan_documents;
 mod pr_operations;
 mod pull_request_comments;
 mod pull_requests;
@@ -42,6 +42,7 @@ mod session_page;
 mod sessions;
 mod skills;
 mod source_tasks;
+mod subtasks;
 mod task_agents;
 mod task_cleanups;
 mod task_deletes;
@@ -56,6 +57,7 @@ mod workflows;
 
 pub use ai_gateways::StoredAiGateway;
 pub use ai_permissions::AiPermissionSettingsUpdate;
+pub use approvals::{PassedCompletion, failure_target};
 pub use auto_retries::{RetryNotice, ScheduledRetry};
 pub use change::Change;
 pub use dashboards::NewDashboard;
@@ -69,17 +71,15 @@ pub use explanations::{ExplanationSubject, NewExplanation};
 pub use far_tasks::{FarTaskState, is_final};
 pub use fleet::FleetWork;
 pub use forge::{ForgeWrite, SetForgeIntegration};
-pub use goal_parts::GoalParts;
-pub use goals::NewGoal;
 pub use hosts::StoredHost;
+pub use members::{TaskMember, member_entry};
 pub use merge_conflicts::MergeConflict;
 pub use permissions::NewLearnedPermission;
-pub use plan_documents::{NewPlanRevision, NewPlanTask, PlanApproval, PlanNotice, PlanTaskWork};
 pub use pr_operations::{PrOperationEnd, PrOperationOwner, StartPrOperation, TaskPullRequest};
 pub use pull_request_comments::NewPullRequestComment;
 pub use pull_requests::{NewPullRequest, PullRequestFilter, PullRequestTold};
 pub use remote_tasks::{
-    NewRemoteTask, NewStandaloneTask, RemoteMove, RemoteTaskContext, RevokeOutcome,
+    NewRemoteTask, NewStandaloneTask, RemoteMove, RemoteParent, RemoteTaskContext, RevokeOutcome,
 };
 pub use repositories::{NewRepository, RepositoryUpdate};
 pub use session_page::{
@@ -88,14 +88,15 @@ pub use session_page::{
 pub use sessions::{NewSession, RelayInput, RelayOutput, SessionFilter};
 pub use skills::{NewSkill, skill_name_rejection};
 pub use source_tasks::SourceTaskReference;
+pub use subtasks::{NewSubtask, SubtaskCount, SubtaskFailure};
 pub use task_agents::{NewTaskAgent, no_skill, skill_seat_refusal};
 pub use task_cleanups::TaskCleanup;
 pub use task_moves::{MoveHere, MoveSnapshot, RevokedTaskCopy, TaskMove};
 pub use task_parts::{TaskListParts, TaskParts};
 pub use tasks::branch_name;
 pub use tasks::{
-    NewTask, TaskFilter, TaskUpdate, agent_column, staffable_column, staffed_skills,
-    unstaffed_columns,
+    TaskFilter, TaskUpdate, agent_column, agent_parts, staffable_column, staffed_skills,
+    unstaffed_columns, works_fan_out,
 };
 pub use titles::creation_title;
 pub use usage::{AgentUsage, ModelUsage, ReportedCost, SeatUsage, UsageReport};
@@ -279,7 +280,7 @@ pub struct Store {
     event_order: Arc<tokio::sync::Mutex<()>>,
     attention_order: Arc<tokio::sync::Mutex<()>>,
     /// One lock per request (`repository#number`): what starts, stops and
-    /// reconciles the operation goals of a request holds, so a pass never
+    /// reconciles the operations of a request holds, so a pass never
     /// reads the half of a start the route has not finished
     /// (reviewing-a-request). Shared by every clone.
     pr_locks: Arc<std::sync::Mutex<std::collections::HashMap<String, Arc<pr_operations::PrLock>>>>,
@@ -373,8 +374,10 @@ impl Store {
         // The facts migration 0031 added are filled for the rows before it
         // once, here, before any read leans on them (trajectory).
         store.fill_event_facts().await?;
+        store.convert_workflows().await?;
         store.seed_builtin_skills().await?;
         store.seed_builtin_workflows().await?;
+        store.replace_planned_goals().await?;
         store.seed_builtin_dashboards().await?;
         Ok(store)
     }

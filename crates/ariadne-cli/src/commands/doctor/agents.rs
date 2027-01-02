@@ -10,7 +10,7 @@ use ariadne_api::doctor::DaemonReportDto;
 use ariadne_api::permissions::{AiModelSource, AiPermissionsState, AiPermissionsStatusDto};
 
 use super::Check;
-use super::checks::{THERE, forge_check, required_tool};
+use super::checks::{THERE, forge_check, node_check, required_tool, runs_openspec};
 
 /// The daemon's last probe result for each installed or configured agent,
 /// each agent that work is pinned to and that is not installed — and,
@@ -26,7 +26,7 @@ pub(super) fn acp_agents(agents: &[AcpAgentDto]) -> Vec<Check> {
         .map(|agent| match agent.status {
             AcpAgentStatus::NotInstalled => Check::warn(
                 agent.id.clone(),
-                "not installed, and an unfinished goal or task is pinned to it",
+                "not installed, and an unfinished task is pinned to it",
             )
             .hint(format!("run `ariadne agent install {}`", agent.id)),
             AcpAgentStatus::Rejected => Check::warn(
@@ -125,6 +125,9 @@ pub(super) fn daemon_environment(
     // A forge CLI is judged by the same two questions wherever it is reported
     // from, and neither of them stops a session being spawned.
     checks.extend(daemon.tools.iter().map(|tool| {
+        if runs_openspec(&tool.name) {
+            return node_check(tool, THERE);
+        }
         match tool.authenticated.is_some() || tool.name == "gh" {
             true => forge_check(tool, THERE),
             false => required_tool(tool, THERE),

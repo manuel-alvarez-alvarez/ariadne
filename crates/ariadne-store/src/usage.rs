@@ -1,5 +1,5 @@
-//! Token-usage repository: what each session spent, and the rollups a task
-//! and a goal are read with.
+//! Token-usage repository: what each session spent, and the rollups that a
+//! task is read with.
 //!
 //! One row per `(session_id, source)`, holding that transcript's cumulative
 //! totals — see `migrations/0001_init.sql` for what a source is and why a
@@ -155,9 +155,8 @@ impl Store {
     /// none where it added nothing: below zero where the agent reports less
     /// than was computed, so the steps of a session add up to its cost.
     ///
-    /// A report that does move it is announced three times over — the
-    /// session, the task that owns it where there is one, and the goal —
-    /// since each of those carries the rollup in its own fat event, and a
+    /// A report that does move it is announced two times — the session, and
+    /// the task that owns it where there is one — since each of those carries the rollup in its own fat event, and a
     /// watcher holding a stale task would otherwise never hear that its
     /// figures moved.
     pub async fn upsert_session_usage(
@@ -386,14 +385,6 @@ impl Store {
         if let Some(task_id) = &session.task_id {
             self.publish_task_update(task_id, 1).await?;
         }
-        if let Some(goal_id) = &session.goal_id
-            && match &session.task_id {
-                Some(id) => self.remote_task_context(id).await?.is_none(),
-                None => true,
-            }
-        {
-            self.publish_goal_update(goal_id).await?;
-        }
         Ok(Some(moved))
     }
 
@@ -520,6 +511,67 @@ impl Store {
 impl Store {
     /// [`Store::task_usage`] of each task in `task_ids`, a JSON array, by task
     /// id, in one query.
+    /// What each task in `task_ids` and the subtasks below it spent, at each
+    /// depth, by task id. A task whose tree spent nothing has no entry.
+    pub(crate) async fn usage_of_trees(
+        &self,
+        task_ids: &str,
+    ) -> Result<HashMap<String, TokenUsage>> {
+        #[derive(sqlx::FromRow)]
+        struct TreeRow {
+            task_id: String,
+            #[sqlx(flatten)]
+            usage: UsageRow,
+        }
+        const TREES: &str = "WITH RECURSIVE tree(top, id) AS (
+                 SELECT value, value FROM json_each(?)
+                 UNION ALL
+                 SELECT tree.top, t.id FROM tasks t JOIN tree ON t.parent_id = tree.id
+                 UNION ALL
+                 SELECT tree.top, r.id FROM source_task_references r
+                   JOIN tree ON r.parent_id = tree.id)";
+        let mut rows: Vec<TreeRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+            "{TREES}
+             SELECT tree.top AS task_id, {SUMS}
+               FROM tree
+               JOIN agent_sessions s ON s.task_id = tree.id AND s.task_agent_id IS NOT NULL
+          LEFT JOIN session_usage u ON u.session_id = s.id
+           GROUP BY tree.top"
+        )))
+        .bind(task_ids)
+        .fetch_all(self.r())
+        .await?;
+        // A far task has its usage in the last report of its worker. Each far
+        // task of the tree is a record of its own, so only what the task
+        // itself spent counts (hosts, "Usage of a tree with a far subtask").
+        let far: Vec<TreeRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+            "{TREES}
+             SELECT top AS task_id, {SUMS}
+               FROM (SELECT tree.top,
+                            json_extract(r.cache, '$.usage.total.input_tokens') AS input_tokens,
+                            json_extract(r.cache, '$.usage.total.cached_input_tokens')
+                                AS cached_input_tokens,
+                            json_extract(r.cache, '$.usage.total.cache_write_input_tokens')
+                                AS cache_write_input_tokens,
+                            json_extract(r.cache, '$.usage.total.output_tokens') AS output_tokens,
+                            json_extract(r.cache, '$.usage.total.cost_usd') AS cost_usd,
+                            json_extract(r.cache, '$.usage.total.cost_estimated')
+                                AS cost_estimated
+                       FROM tree JOIN source_task_references r ON r.id = tree.id)
+           GROUP BY top"
+        )))
+        .bind(task_ids)
+        .fetch_all(self.r())
+        .await?;
+        rows.extend(far);
+        let mut spent: HashMap<String, TokenUsage> = HashMap::new();
+        for TreeRow { task_id, usage } in rows {
+            let sum = spent.entry(task_id).or_default();
+            *sum += usage.into();
+        }
+        Ok(spent)
+    }
+
     pub(crate) async fn usage_of_tasks(
         &self,
         task_ids: &str,

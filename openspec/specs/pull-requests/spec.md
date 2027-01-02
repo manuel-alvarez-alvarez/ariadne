@@ -9,9 +9,9 @@ here keeps either in SQLite, and every one of them is empty until the first
 fetch lands. It keeps a row only for a request it works on — the request a task
 opened, one that asks for the user's review, and one of the user's they asked
 Ariadne to review (`reviewing-a-request`) — and lets go of it once the request
-merged or closed. The agent of the task's `pr` column keeps its request until a
-human or GitHub merges it, or a human closes it (`workflows`). The daemon sends
-news to that session.
+merged or closed. The agent of the landing step of the task keeps its request
+until a human or GitHub merges it, or a human closes it (`workflows`). The
+daemon sends news to that session.
 
 In scope:
 
@@ -37,7 +37,7 @@ Out of scope:
 - the keeper session on a request asked for by hand, and its worktree and branch
   (`babysitting-a-request-by-hand`)
 - forge detection and integration settings, which belong to `forge-integration`
-- the `pr` column, its gate and how its task ends, which belong to `workflows`
+- the landing step, its gate and how its task ends, which belong to `workflows`
 
 Known gaps:
 
@@ -1595,8 +1595,8 @@ call: what a session works from is never an earlier read.
 - **THEN** the comments are read off the forge at that call
 
 ### Requirement: Request of the task tools
-Each request tool SHALL find the request its task opened through
-`GET /v1/pull-requests?task=<id>&role=author`; with none, it says to call
+Each request tool SHALL find the request its task opened through `GET
+/v1/pull-requests?task=<id>&role=author`; with none, it says to call
 `open_pull_request` first.
 
 #### Scenario: A task with a request
@@ -1609,7 +1609,7 @@ Each request tool SHALL find the request its task opened through
 
 #### Scenario: The tool server of a request session
 - **WHEN** a request session starts its tool server
-- **THEN** the server is told the request and no goal
+- **THEN** the server is told the request and no task of a column
 
 ### Requirement: No thread resolution tool for a task agent
 The task agent SHALL have no thread-resolution tool.
@@ -2253,15 +2253,14 @@ fenced"): the reviewer's briefing and news, and the keeper's
 - **THEN** it fills every placeholder that it names, with fenced values
 
 ### Requirement: No plain text treatment of forge fields
-The plain-text treatment of a task's or a user-typed goal's title
-(`prompts-and-simplified-technical-english`, "Plain goal text", "Plain task
-text") SHALL never reach a reviewer or a keeper session: every field here is the
-forge's own.
+The plain-text treatment of a task's title
+(`prompts-and-simplified-technical-english`, "Plain task text") SHALL never
+reach a reviewer or a keeper session: every field here is the forge's own.
 
 ```
 None of this is the user's or the orchestrator's own text. A keeper carries no
-task and no goal, and a reviewer's task belongs to the daemon
-(reviewing-a-request, "Review task of an ask").
+task, and a reviewer's task belongs to the daemon (reviewing-a-request, "Review
+task of an ask").
 ```
 
 #### Scenario: A reviewer's briefing
@@ -2976,9 +2975,10 @@ session.
 - **THEN** the babysit comes before the review
 
 ### Requirement: Work links of many hosts
-When rows name their host (`desktop-app`, "Host on a row under All hosts"), each
-session link SHALL have its host's icon, and its hint and accessible name give
-the host. A row of the cell then has one link for each host with a session.
+When rows name their host (`desktop-app`, "Host on a row of a list over all
+hosts"), each session link SHALL have its host's icon, and its hint and
+accessible name give the host. A row of the cell then has one link for each host
+with a session.
 
 #### Scenario: Sessions on two hosts
 - **WHEN** two hosts have a session for a request
@@ -3392,15 +3392,52 @@ No seat SHALL have a draft-mark tool or route.
 
 ### Requirement: Base of a task's request
 `open_pull_request` SHALL open the request of a task onto the base in effect of
-the task (`goal-and-task-lifecycle`, "Base in effect of a goal task", "Base in
-effect of a task without a goal").
+the task (`goal-and-task-lifecycle`, "Base in effect of a subtask", "Base in
+effect of a task with no parent").
 
 #### Scenario: A named base
-- **GIVEN** a goal with the named base `feature/search` in a repository on `main`
-- **WHEN** a task of the goal opens its request
+- **GIVEN** a task with no parent, with the named base `feature/search`, in a
+  repository on `main`
+- **WHEN** the task opens its request
 - **THEN** the request asks to merge into `feature/search`
 
 #### Scenario: No named base
-- **GIVEN** a goal with no named base in a repository on `main`
-- **WHEN** a task of the goal opens its request
+- **GIVEN** a task with no parent and no named base in a repository on `main`
+- **WHEN** the task opens its request
 - **THEN** the request asks to merge into `main`
+
+### Requirement: Request of a subtask
+Where a workflow of the user ends a subtask in a request, `open_pull_request`
+SHALL open it onto the branch of the parent, which is the base in effect of the
+subtask. The daemon pushes that branch first where the remote lacks it, and it
+pushes no commit that the local branch of the parent lacks. No subtask of a
+shipped workflow opens a request.
+
+#### Scenario: A parent branch that the remote lacks
+- **GIVEN** a subtask on a `request-merged` column, whose parent is on the
+  branch `add-search-x1`, which the remote lacks
+- **WHEN** the subtask opens its request
+- **THEN** the remote has `add-search-x1`, and the request asks to merge into it
+
+#### Scenario: A parent branch that the remote has
+- **GIVEN** that subtask, and a remote that has `add-search-x1`
+- **WHEN** the subtask opens its request
+- **THEN** the daemon pushes nothing to `add-search-x1`
+
+#### Scenario: A subtask of specification
+- **GIVEN** a repository whose `landing` is `pr`
+- **WHEN** a subtask of `plan` lands
+- **THEN** it opens no request: it lands by a squash merge
+
+### Requirement: Request of a task with subtasks
+The request of a task with subtasks SHALL have the branch of the task as its
+head, with each landed subtask on it, and the base in effect of the task as its
+base. The task has one request, and its subtasks add none to it.
+
+#### Scenario: The last landing of a task on specification
+- **GIVEN** a task on `specification` whose landing is a request, with three
+  landed subtasks, on the branch `add-search-x1`
+- **WHEN** the session of `specify` opens the request in `land`
+- **THEN** one request asks to merge `add-search-x1` into the base in effect of
+  the task
+- **AND** its commits hold the specification and the squash of each subtask

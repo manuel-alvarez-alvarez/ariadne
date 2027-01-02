@@ -1,11 +1,11 @@
 # Ariadne Desktop
 
 Desktop client for `ariadned`. A [Tauri 2](https://v2.tauri.app) window around a
-Vite + React + TypeScript app. The goals board is one dense table of
+Vite + React + TypeScript app. The tasks board is one dense table of
 tasks, with named columns that hide by the board's own width. Its `Group`
-control puts the rows under their goals, in sections by state, or in one flat
+control puts the subtasks under their task, the rows in sections by state, or in one flat
 list, and its `Tree` switch puts a task under one it depends on. Its
-"New" menu creates a goal or a task with no goal. The Workflows screen edits
+"New" button opens the dialog that creates a task. The Workflows screen edits
 the catalog — shipped and
 your own, each with a document editor and a live kanban preview. The
 Dashboards screen embeds a Perses dashboard, over the daemon's own Prometheus and Loki
@@ -76,8 +76,8 @@ host opens its sync problems in place: failures, warnings, missing
 repositories, skipped agents and skipped permissions, each failure and warning
 with a copy control. The trigger counts the hosts with failures in red, else
 the hosts with warnings or pending work in amber. The footer link "Manage
-hosts" opens the Hosts screen, where a host is managed. The goals board, the
-goal panel, the New dialog, the task panel, the sessions screen, the session
+hosts" opens the Hosts screen, where a host is managed. The tasks board, the
+New dialog, the task panel, the sessions screen, the session
 panel and its console, the Needs attention list and the command palette read
 and write on the host each item belongs to. The agents screen (one tab per agent
 over every picked host; its flags, ranks and switches are written to `local`) and
@@ -87,40 +87,33 @@ repository) read the picked hosts too. The skills, workflows, permissions,
 repositories and AI Gateways screens read and write `local`, and say so. They show no host sync
 state: the hosts drop down is the one place for sync problems. The AI tab also shows each host's own
 device and install. The daemon logs drawer has a
-host select of its own, defaulting to the pick. The dashboards screen follows the pick alone. A goal lives on one host: the
-New dialog names it, and the goal's orchestrator runs there. A change of host keeps the picked repositories, and the dialog
-creates nothing while the host has no checkout of one of them.
+host select of its own, defaulting to the pick. The dashboards screen follows the pick alone. A task is
+created on `local` and runs on the host that the New dialog names. A change of host
+keeps the picked repository and clears the models, and the daemon refuses a host
+with no checkout of the repository.
 
 ## Starting work
 
-Press `N` on any screen to open the New dialog. **New** on the goals board and
+Press `N` on any screen to open the New dialog. **New** on the tasks board and
 the command palette open it too.
 
-1. Pick Session, Task or Goal at the top.
-2. Write what you want in the description. Ariadne names the work from it.
-3. Check the settings under the description.
-4. Press `⌘Enter`.
+1. Write what you want in the description. Ariadne names the task from it.
+2. Pick the repository. The workflow starts at its default, and the picker says
+   what each workflow does.
+3. Choose a model for each step that takes an agent. **Use for all steps** in a
+   row copies its model and its effort to each other step that permits its rank.
+4. Press `⌘Enter`. The panel of the task opens.
 
-- A **session** is one agent in one repository, with no workflow. Its console
-  opens when the agent is up.
-- A **task** runs one agent, or one agent for each column of the workflow you
-  pick. Its panel opens.
-- A **goal** starts an orchestrator, which plans the tasks with you. Its console
-  opens when the orchestrator is up.
+The field `Base branch` is optional. Name there the branch that the work starts
+from and lands on. Leave it empty to use the base branch of the repository, which
+the field shows. The dialog does not save this field.
 
-A goal and a task also have the field `Base branch`. Name there the branch that
-the work starts from and lands on. Leave it empty to use the base branch of the
-repository, which the field shows. The dialog does not save this field.
-
-If the agent does not start in one minute, the app shows the task or the goal
-with its reason.
-
-The dialog opens on the choices of your last session, task or goal, each on its
-own. The app saves them after each successful create and keeps them on this
-machine. With complete choices, a description and `⌘Enter` are enough. A choice
-that is no longer available is empty, or goes back to its default. A host picked
-in Settings wins over the saved host. A change of kind keeps your description
-and the settings that you changed.
+The dialog opens on the repository and the host of your last task, and on the
+agents of your last task on the workflow. The app saves them after each
+successful create and keeps them on this machine. With complete choices, a
+description and `⌘Enter` are enough. A choice that is no longer available is
+empty, or goes back to its default. A host picked in Settings wins over the saved
+host.
 
 ## Connection status
 
@@ -173,13 +166,10 @@ Regenerating the API types after a daemon change is covered in
 |---|---|
 | `⌘K` / `Ctrl+K` | the command palette |
 | `⌘,` / `Ctrl+,` | settings |
-| `N` | new session, task or goal, from any screen |
-| `⌘1` / `Ctrl+1` | Session, in the New dialog |
-| `⌘2` / `Ctrl+2` | Task, in the New dialog |
-| `⌘3` / `Ctrl+3` | Goal, in the New dialog |
+| `N` | new task, from any screen |
 | `⌘Enter` / `Ctrl+Enter` | creates, or saves the open form |
 | `[` | fold the sidebar down to an icon rail, and back |
-| `G` then `G`/`S`/`K`/`A`/`H`/`R` | goals, sessions, skills, agents, hosts, repositories |
+| `G` then `T`/`S`/`K`/`A`/`H`/`R` | tasks, sessions, skills, agents, hosts, repositories |
 | `?` | the cheat sheet: this table, in the app |
 | `Escape` | closes the palette, then the topmost panel |
 | `⌘Esc` / `Ctrl+Esc` | leaves a focused console for the pane or the modal around it |

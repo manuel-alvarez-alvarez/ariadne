@@ -115,7 +115,7 @@ async fn a_post_reaches_the_live_session_as_a_prompt_and_writes_no_row() {
 async fn the_orchestrator_posts_and_is_posted_to() {
     let h = harness().await;
     let cast = h.active_cast().await;
-    let orchestrator = h.orchestrator_session(&cast.goal).await;
+    let orchestrator = h.orchestrator_session(&cast.parent).await;
     h.agent_runs(&orchestrator).await;
     h.set_status(&orchestrator, SessionStatus::Idle).await;
     let author = h.agent_session(&cast, "develop").await;
@@ -184,10 +184,33 @@ async fn a_post_that_cannot_land_is_refused_with_the_reason() {
     let message = refusal(&h, &uri, &author.id, "develop").await;
     assert!(message.contains("your own session"), "{message}");
 
-    let other_goal = h.goal_on(&cast.repo, common::test_pin()).await;
-    let stranger = h.orchestrator_session(&other_goal).await;
+    let unrelated = h.parent_on(&cast.repo, common::test_pin()).await;
+    let stranger = h.orchestrator_session(&unrelated).await;
     let message = refusal(&h, &uri, &stranger.id, "develop").await;
-    assert!(message.contains("another goal"), "{message}");
+    assert!(message.contains("another tree"), "{message}");
+}
+
+/// No refusal of a target names a goal (posts-to-a-session, "Targets that a
+/// post refuses"). The id of a subtask of an upgraded goal is no word of the sentence.
+#[tokio::test]
+async fn a_refused_target_names_no_goal() {
+    let h = harness().await;
+    let cast = h.active_cast().await;
+    let reviewer = h.agent_session(&cast, "review").await;
+    h.advance(&cast.task, TaskStatus::InProgress).await;
+    let other = h.parent_on(&cast.repo, common::test_pin()).await;
+    let stranger = h.orchestrator_session(&other).await;
+    let uri = posts_uri(&cast);
+
+    for (session, to) in [
+        (&stranger.id, "develop"),
+        (&reviewer.id, "deploy"),
+        (&reviewer.id, "review"),
+        (&reviewer.id, "orchestrator"),
+    ] {
+        let message = refusal(&h, &uri, session, to).await;
+        assert!(!message.to_lowercase().contains("goal"), "{to}: {message}");
+    }
 }
 
 /// A current column with no live session is refused, and the refusal names
@@ -196,7 +219,7 @@ async fn a_post_that_cannot_land_is_refused_with_the_reason() {
 async fn a_post_to_a_column_without_a_live_session_names_the_address_that_works() {
     let h = harness().await;
     let cast = h.active_cast().await;
-    let orchestrator = h.orchestrator_session(&cast.goal).await;
+    let orchestrator = h.orchestrator_session(&cast.parent).await;
     h.agent_runs(&orchestrator).await;
     let reviewer = h.agent_session(&cast, "review").await;
     h.advance(&cast.task, TaskStatus::InProgress).await;
@@ -270,60 +293,110 @@ async fn a_post_to_an_agent_in_a_turn_waits_and_arrives_as_the_next_turn() {
     assert_eq!(carrying, 1, "{}", h.prompted(&author));
 }
 
-/// The agent of a legacy mirror task, on the host that runs its linked goal,
-/// cannot post to `orchestrator`, and the refusal says why.
+/// The agent of a legacy mirror task, on the host that runs it, cannot post to
+/// `orchestrator`, and the refusal says why (posts-to-a-session, "Post from a
+/// legacy mirror task").
 #[tokio::test]
 async fn a_post_from_a_legacy_mirror_task_to_its_orchestrator_is_refused() {
     let h = harness().await;
-    let repo = h.repository(&h.at("repo")).await;
-    let goal: ariadne_api::goals::GoalDto = h
-        .json(
-            common::post_json(
-                "/v1/goals",
-                json!({
-                    "title": "Mirrored",
-                    "repository_id": repo.id,
-                    "model": common::test_pin().model,
-                    "linked": {"origin_goal_id": "01arz3ndektsv4rrffq69g5fav"},
-                }),
-            ),
-            StatusCode::CREATED,
-        )
-        .await;
-    let agents: Vec<_> = goal
-        .steps
-        .iter()
-        .filter(|step| step.session.is_none())
-        .map(|step| json!({"step": step.id, "model": common::test_pin().model}))
-        .collect();
-    let task: ariadne_api::tasks::TaskDto = h
-        .json(
-            common::post_json(
-                &format!("/v1/goals/{}/tasks", goal.id),
-                json!({"title": "Mirror", "host": "local", "agents": agents}),
-            ),
-            StatusCode::CREATED,
-        )
-        .await;
-    let goal = h.store.get_goal(&goal.id).await.unwrap();
-    let task = h.store.get_task(&task.id).await.unwrap();
-    let agent = h.store.list_task_agents(&task.id).await.unwrap().remove(0);
-    let author = h
-        .session(&goal, Some(&task), ariadne_core::Seat::Agent, &agent.id)
-        .await;
+    let cast = h.active_cast().await;
+    sqlx::query("UPDATE tasks SET origin_task_id = '01arz3ndektsv4rrffq69g5fav' WHERE id = ?")
+        .bind(&cast.task.id)
+        .execute(&h.db)
+        .await
+        .unwrap();
+    let author = h.agent_session(&cast, "develop").await;
 
-    let message = refusal(
-        &h,
-        &format!("/v1/tasks/{}/posts", task.id),
-        &author.id,
-        "orchestrator",
-    )
-    .await;
+    let message = refusal(&h, &posts_uri(&cast), &author.id, "orchestrator").await;
     assert!(
         message.contains(&format!(
             "task {} is a legacy mirror of a task on another host, and a post does not reach its orchestrator",
-            task.id
+            cast.task.id
         )),
         "{message}"
     );
+}
+
+/// The address `orchestrator` of a subtask is the agent of its fan-out step,
+/// in its parent. That agent posts to a column of its subtask, a sibling
+/// posts to a sibling, and a task of another tree is refused
+/// (posts-to-a-session, "Orchestrator of a post", "Targets that a post
+/// refuses").
+#[tokio::test]
+async fn a_subtask_posts_to_the_agent_of_the_step() {
+    use crate::subtasks::{APPROVED_FAN, fanned, subtask, task_on};
+    use crate::workflow_steps::session_at;
+
+    let h = harness().scheduler().await;
+    let (task, plan) = fanned(&h).await;
+    let first = subtask(&h, &task, &plan, "Write the store").await;
+    let second = subtask(&h, &task, &plan, "Write the route").await;
+    h.complete_step(&task, &plan, "Two subtasks are planned.")
+        .await;
+    let build = session_at(&h, &first, "build").await;
+    let sibling = session_at(&h, &second, "build").await;
+
+    // The subtask reaches the agent of `plan`.
+    let uri = format!("/v1/tasks/{}/posts", first.id);
+    let (status, said) = h
+        .send(as_session(
+            &uri,
+            &build.id,
+            post("orchestrator", "Which table holds the notes?"),
+        ))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&said));
+    eventually(TIMEOUT, "the post to reach the agent of plan", || async {
+        h.prompted(&plan).contains("Which table holds the notes?")
+    })
+    .await;
+
+    // The agent of `plan` reaches a column of its subtask.
+    let (status, said) = h
+        .send(as_session(
+            &uri,
+            &plan.id,
+            post("build", "The table is notes."),
+        ))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&said));
+    eventually(TIMEOUT, "the answer to reach the subtask", || async {
+        h.prompted(&build).contains("The table is notes.")
+    })
+    .await;
+
+    // A sibling is in the same tree.
+    let (status, said) = h
+        .send(as_session(
+            &format!("/v1/tasks/{}/posts", second.id),
+            &build.id,
+            post("build", "I changed the schema."),
+        ))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&said));
+    eventually(TIMEOUT, "the post to reach the sibling", || async {
+        h.prompted(&sibling).contains("I changed the schema.")
+    })
+    .await;
+
+    // A task of another tree is refused, and the refusal says why.
+    let other = task_on(&h, "approved-fan", APPROVED_FAN, &["plan", "validate"]).await;
+    let said = refusal(
+        &h,
+        &format!("/v1/tasks/{}/posts", other.id),
+        &build.id,
+        "plan",
+    )
+    .await;
+    assert!(said.contains("a task of another tree"), "{said}");
+
+    // A task with no parent has no orchestrator to post to.
+    let said = refusal(
+        &h,
+        &format!("/v1/tasks/{}/posts", task.id),
+        &plan.id,
+        "orchestrator",
+    )
+    .await;
+    assert!(!said.is_empty());
 }

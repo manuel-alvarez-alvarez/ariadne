@@ -14,7 +14,8 @@ function remote(status: TaskDto["status"]) {
   return aTask({
     status,
     execution_context: {
-      source_goal: { daemon_id: "source", goal_id: "goal", title: "Source", description: "" },
+      source_parent: null,
+      source_daemon_id: "source",
       execution_owner: "worker",
       workflow: { name: "saved", steps: [] },
       revision: 1,

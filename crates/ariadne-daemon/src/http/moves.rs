@@ -1,6 +1,6 @@
 //! `POST /v1/tasks/{id}/move`: a task with no running agent moves to
 //! another host (hosts). It keeps its id, ticket, branch, agents, dependencies
-//! and goal, and its column starts afresh on the new host.
+//! and parent, and its column starts afresh on the new host.
 //!
 //! The handoff never lets two copies run:
 //! - The draft on a far new host has no authorization, so it cannot start
@@ -19,21 +19,21 @@ use axum::http::HeaderMap;
 
 use ariadne_api::tasks::{
     AgentAssignment, CreateRemoteTaskRequest, LOCAL_HOST, MoveTaskRequest, RemoteTaskMove,
-    RemoteTaskProtocol, RevokeOutcome, SourceGoalReference, TaskDto, TaskWorkflowContext,
+    RemoteTaskParent, RemoteTaskProtocol, RevokeOutcome, TaskDto, TaskWorkflowContext,
 };
 use ariadne_api::workflows::WorkflowStepDto;
 use ariadne_client::Client;
 use ariadne_core::id::new_id;
-use ariadne_core::{Actor, GoalStatus, TaskStatus};
+use ariadne_core::{Actor, TaskStatus};
 use ariadne_store::{
-    Goal, GoalStep, MoveHere, MoveSnapshot, Repository, RevokedTaskCopy, SourceTaskReference, Task,
+    MoveHere, MoveSnapshot, Repository, RevokedTaskCopy, SourceTaskReference, Task,
 };
 
 use super::AppState;
-use super::caller::{call_ctx, ensure_task_scope};
-use super::convert::task_dto_of;
+use super::caller::{ensure_task_scope, task_ctx};
+use super::convert::{saved_steps, task_dto_of};
 use super::error::{ApiError, ApiResult, Json};
-use super::placement::{Needs, place_task};
+use super::placement::{Needs, fans_out, named_base, place_task};
 use super::tasks::{check_host, far_client, far_error, resolve_agents};
 use crate::far::{CopyRevoke, revoke_copy, takes_moves};
 
@@ -66,7 +66,7 @@ async fn run(
     headers: HeaderMap,
     req: MoveTaskRequest,
 ) -> ApiResult<Json<TaskDto>> {
-    let ctx = call_ctx(&state.store, &headers).await?;
+    let ctx = task_ctx(&state.store, &headers, &id).await?;
     if !matches!(ctx.actor, Actor::Orchestrator | Actor::User) {
         return Err(ApiError::forbidden(
             "only the orchestrator or the user may move a task",
@@ -77,31 +77,26 @@ async fn run(
     // under the lock, and the next one sees the task on its new host.
     let _placing = state.placement.clone().lock_owned().await;
     let task = state.store.get_task(&id).await?;
-    if let Some(session) = &ctx.session
-        && session.goal_id != task.goal_id
-    {
-        return Err(ApiError::forbidden("task belongs to another goal"));
-    }
     let reference = state.store.source_task_reference(&id).await?;
+    if reference.is_none() && task.host.is_some() {
+        return Err(ApiError::conflict(
+            "a legacy far task cannot move; cancel it and create it again",
+        ));
+    }
     let dto = task_dto_of(&state.store, task.clone()).await?;
-    let goal = match &task.goal_id {
-        Some(goal) => Some(state.store.get_goal(goal).await?),
-        None => None,
-    };
-    check_movable(&state, &task, &dto, reference.as_ref(), goal.as_ref()).await?;
+    check_movable(&state, &task, &dto, reference.as_ref()).await?;
     let assignments = assignments(&dto, reference.as_ref())?;
-    let base_branch = task
-        .base_branch
-        .as_deref()
-        .or_else(|| goal.as_ref().and_then(|goal| goal.base_branch.as_deref()));
+    let base_branch = named_base(&state.store, &task).await?;
+    let base_branch = base_branch.as_deref();
     let repo = state.store.get_repository(&task.repo_id).await?;
     let models: Vec<String> = assignments.iter().map(|a| a.model.clone()).collect();
     let needs = Needs {
         repo: &repo,
         models: &models,
-        goal_less: goal.is_none(),
         title_source: dto.title_source.as_deref(),
         named_base: base_branch,
+        local_only: fans_out(&state.store, &task).await?,
+        issue: dto.issue_url.is_some(),
     };
     // A task with no host yet is on none, so any host can take it.
     let from = (!dto.host_pending).then_some(dto.host.as_str());
@@ -113,7 +108,7 @@ async fn run(
         }
         Some(LOCAL_HOST) => LOCAL_HOST.to_string(),
         Some(host) => {
-            check_host(&state, host, &repo, &models, ctx.actor != Actor::User).await?;
+            check_host(&state, host, &repo, &assignments, ctx.actor != Actor::User).await?;
             host.to_string()
         }
         None => {
@@ -137,20 +132,12 @@ async fn run(
         None if to == LOCAL_HOST => {
             resolve_agents(&state, &assignments, ctx.actor == Actor::User).await?;
             let snapshot = MoveSnapshot::of(&task);
-            let task = state.store.place_task_here(&id, &snapshot).await?;
+            let task = state.store.place_task_here(&id, &snapshot, &[]).await?;
             state.store.set_task_wait(&id, None).await?;
             task
         }
         None => {
-            let request = remote_request(
-                &state,
-                &dto,
-                goal.as_ref(),
-                base_branch,
-                assignments,
-                &start,
-            )
-            .await?;
+            let request = remote_request(&state, &dto, base_branch, assignments, &start).await?;
             send_local(&state, &task, &to, &repo, request, &start).await?
         }
         Some(reference) => {
@@ -161,6 +148,7 @@ async fn run(
                     title_source: dto.title_source.clone(),
                     title_session_id: dto.title_session_id.clone(),
                     description: dto.description.clone(),
+                    issue_url: dto.issue_url.clone(),
                     branch: start.branch.clone(),
                     agents: agents.iter().map(PlanAgent::of).collect(),
                     workflow: dto.workflow.clone(),
@@ -168,15 +156,8 @@ async fn run(
                 };
                 (target, None)
             } else {
-                let request = remote_request(
-                    &state,
-                    &dto,
-                    goal.as_ref(),
-                    base_branch,
-                    assignments,
-                    &start,
-                )
-                .await?;
+                let request =
+                    remote_request(&state, &dto, base_branch, assignments, &start).await?;
                 let draft = send(
                     &state,
                     &id,
@@ -291,11 +272,7 @@ async fn send_local(
 /// move. The caller holds [`AppState::placement`].
 pub(super) async fn send_unplaced(state: &AppState, task: &Task, to: &str) -> ApiResult<()> {
     let dto = task_dto_of(&state.store, task.clone()).await?;
-    let goal = match &task.goal_id {
-        Some(goal) => Some(state.store.get_goal(goal).await?),
-        None => None,
-    };
-    check_movable(state, task, &dto, None, goal.as_ref()).await?;
+    check_movable(state, task, &dto, None).await?;
     let repo = state.store.get_repository(&task.repo_id).await?;
     let start = Start {
         move_id: new_id(),
@@ -303,13 +280,20 @@ pub(super) async fn send_unplaced(state: &AppState, task: &Task, to: &str) -> Ap
         branch: task.branch.clone(),
     };
     let agents = assignments(&dto, None)?;
-    let base_branch = task
-        .base_branch
-        .as_deref()
-        .or_else(|| goal.as_ref().and_then(|goal| goal.base_branch.as_deref()));
-    let request = remote_request(state, &dto, goal.as_ref(), base_branch, agents, &start).await?;
+    let base_branch = named_base(&state.store, task).await?;
+    let base_branch = base_branch.as_deref();
+    let request = remote_request(state, &dto, base_branch, agents, &start).await?;
     send_local(state, task, to, &repo, request, &start).await?;
     Ok(())
+}
+
+/// Send legacy far task `task`, which its host never got, to that host as a
+/// worker draft (goal-and-task-lifecycle, "Unsent linked task at the upgrade").
+/// The host authorizes nothing yet: its follower does, when the task can start.
+pub(crate) async fn send_legacy(state: &AppState, task: &Task) -> ApiResult<()> {
+    let _placing = state.placement.clone().lock_owned().await;
+    let host = task.host.clone().unwrap_or_default();
+    send_unplaced(state, task, &host).await
 }
 
 /// The error code of a `409` that is no refusal: the old worker may have
@@ -347,25 +331,41 @@ async fn start_step(
 }
 
 /// Refuse a task that cannot move (hosts): one of another daemon, a legacy
-/// far task, the task of a request operation or of a linked goal's origin,
-/// one being cancelled or moved, one that is not pending, ready or failed,
-/// one with a running agent, and one whose goal takes no work.
+/// far task and the task that runs one here, the task of a request operation,
+/// one being cancelled or moved, one that is not pending, ready or failed, and
+/// one with a running agent.
 async fn check_movable(
     state: &AppState,
     task: &Task,
     dto: &TaskDto,
     reference: Option<&SourceTaskReference>,
-    goal: Option<&Goal>,
 ) -> ApiResult<()> {
-    if state.store.remote_task_context(&task.id).await?.is_some() {
+    if super::tasks::sent_here(state, &task.id).await? {
         return Err(ApiError::conflict(
             "another daemon owns this task; move it from that daemon",
         ));
     }
-    if reference.is_none() && task.host.is_some() {
-        return Err(ApiError::conflict(
-            "a far task of a linked goal cannot move; cancel it and create it again",
-        ));
+    if let Some(parent) = state.store.parent_of(task).await? {
+        if let Some(far) = state.store.source_task_reference(&parent.id).await? {
+            return Err(ApiError::conflict(format!(
+                "host {} made this subtask for a task that runs there; it cannot move",
+                far.host
+            )));
+        }
+        if parent.status().is_terminal() {
+            return Err(ApiError::conflict(format!(
+                "the parent of this subtask is {}; the subtask cannot move",
+                parent.status
+            )));
+        }
+    }
+    // A tree stays on the daemon of its top task (hosts, "Other refused
+    // moves").
+    if let Some(subtask) = state.store.subtasks(&task.id).await?.first() {
+        return Err(ApiError::conflict(format!(
+            "the task has a subtask, \"{}\"; a task with a subtask cannot move",
+            subtask.title
+        )));
     }
     if task.origin_task_id.is_some() {
         return Err(ApiError::conflict(
@@ -412,14 +412,6 @@ async fn check_movable(
             }
         )));
     }
-    if let Some(goal) = goal
-        && !matches!(goal.status(), GoalStatus::Planning | GoalStatus::Active)
-    {
-        return Err(ApiError::conflict(format!(
-            "the goal is {}; its tasks cannot move",
-            goal.status
-        )));
-    }
     Ok(())
 }
 
@@ -460,7 +452,7 @@ async fn placed(
     loop {
         match place_task(state, needs, &exclude).await? {
             Ok(host) if host == LOCAL_HOST => return Ok(host),
-            Ok(host) => match target(state, &host, needs.goal_less, current).await {
+            Ok(host) => match target(state, &host, current).await {
                 Ok(_) => return Ok(host),
                 Err(error) => {
                     reasons.push(format!("{host}: {}", error.body.error.message));
@@ -488,11 +480,10 @@ async fn placed(
 async fn target(
     state: &AppState,
     host: &str,
-    goal_less: bool,
     current: Option<&str>,
 ) -> ApiResult<(Client, RemoteTaskProtocol)> {
     let client = far_client(state, host)?;
-    let protocol = super::source_tasks::worker_protocol(state, host, &client, goal_less).await?;
+    let protocol = super::source_tasks::worker_protocol(state, host, &client).await?;
     check_takes_moves(host, &protocol)?;
     if current == Some(protocol.daemon_id.as_str()) {
         return Err(ApiError::conflict(format!(
@@ -518,43 +509,36 @@ pub(super) fn check_takes_moves(host: &str, protocol: &RemoteTaskProtocol) -> Ap
 async fn remote_request(
     state: &AppState,
     dto: &TaskDto,
-    goal: Option<&Goal>,
     base_branch: Option<&str>,
     agents: Vec<AgentAssignment>,
     start: &Start,
 ) -> ApiResult<CreateRemoteTaskRequest> {
     let source_id = state.store.daemon_id().await?;
-    let workflow = match goal {
-        Some(goal) => TaskWorkflowContext {
-            name: goal.workflow.clone(),
-            steps: state
-                .store
-                .goal_steps(&goal.id)
-                .await?
-                .into_iter()
-                .map(super::convert::step_dto)
-                .collect::<Result<Vec<_>, _>>()?,
-        },
-        None => TaskWorkflowContext {
-            name: dto.workflow.clone().unwrap_or_default(),
-            steps: dto.steps.clone(),
-        },
+    let workflow = TaskWorkflowContext {
+        name: dto.workflow.clone().unwrap_or_default(),
+        steps: dto.steps.clone(),
+    };
+    let task = state.store.get_task(&dto.id).await?;
+    let parent = match (state.store.parent_of(&task).await?, task.parent_step) {
+        (Some(parent), Some(step)) => Some(RemoteTaskParent {
+            id: parent.id,
+            title: parent.title,
+            step,
+        }),
+        _ => None,
     };
     Ok(CreateRemoteTaskRequest {
         // The host's id of the repository replaces this in `send`.
         repo_id: dto.repo_id.clone(),
         base_branch: base_branch.map(str::to_owned),
+        landing: Some(dto.landing),
         title: dto.title.clone(),
         title_source: dto.title_source.clone(),
         title_session_id: dto.title_session_id.clone(),
         description: dto.description.clone(),
-        source_goal: goal.map(|goal| SourceGoalReference {
-            daemon_id: source_id.clone(),
-            goal_id: goal.id.clone(),
-            title: goal.title.clone(),
-            description: goal.description.clone(),
-        }),
-        source_daemon_id: goal.is_none().then_some(source_id),
+        issue_url: dto.issue_url.clone(),
+        older_source_goal: None,
+        source_daemon_id: Some(source_id),
         workflow,
         agents,
         moved: Some(RemoteTaskMove {
@@ -564,6 +548,8 @@ async fn remote_request(
             // `send` names the worker it reads at the endpoint.
             worker_id: None,
         }),
+        parent,
+        worker_id: None,
     })
 }
 
@@ -588,9 +574,10 @@ async fn send(
     current: Option<&str>,
     start: &Start,
 ) -> ApiResult<Draft> {
-    let (client, protocol) = target(state, host, request.source_goal.is_none(), current).await?;
+    let (client, protocol) = target(state, host, current).await?;
     super::source_tasks::check_named_base_support(host, &protocol, request.base_branch.is_some())?;
     super::source_tasks::check_title_support(host, &protocol, request.title_source.as_deref())?;
+    super::source_tasks::check_issue_support(host, &protocol, request.issue_url.is_some())?;
     let local = state
         .store
         .list_repositories()
@@ -679,6 +666,8 @@ enum PlanTarget {
         #[serde(default)]
         title_session_id: Option<String>,
         description: String,
+        #[serde(default)]
+        issue_url: Option<String>,
         branch: String,
         agents: Vec<PlanAgent>,
         workflow: Option<String>,
@@ -838,7 +827,7 @@ async fn end(
 }
 
 /// [`finish`], or [`end`] where the swap refuses the task: a cancel, a
-/// deleted goal or another change came first. That refusal holds, so the
+/// deletion or another change came first. That refusal holds, so the
 /// move ends rather than waits.
 async fn finish_or_end(
     store: &ariadne_store::Store,
@@ -883,6 +872,7 @@ async fn finish(
             title_source,
             title_session_id,
             description,
+            issue_url,
             branch,
             agents,
             workflow,
@@ -893,10 +883,11 @@ async fn finish(
                 title_source,
                 title_session_id,
                 description,
+                issue_url,
                 branch,
                 agents: agents.iter().map(PlanAgent::agent).collect(),
                 workflow,
-                steps: goal_steps(&steps),
+                steps: saved_steps(&steps)?,
                 step: plan.start_step,
             };
             store
@@ -1039,9 +1030,9 @@ fn new_reference(
     let ts = chrono::Utc::now().to_rfc3339();
     SourceTaskReference {
         id: task.id.clone(),
-        goal_id: task.goal_id.clone().unwrap_or_default(),
         repo_id: task.repo_id.clone(),
         base_branch,
+        landing: task.landing.clone(),
         host: draft.copy.host.clone(),
         worker_id: draft.copy.worker_id.clone(),
         request: None,
@@ -1062,12 +1053,12 @@ fn new_reference(
         moving: None,
         move_plan: None,
         move_waits: 0,
+        ..Default::default()
     }
 }
 
-/// Give up the draft of a move or of an approval of a plan (plan-documents)
-/// that did not finish: its record makes the host's follower cancel it, and the
-/// cancel is tried at once as well.
+/// Give up the draft of a move that did not finish: its record makes the host's
+/// follower cancel it, and the cancel is tried at once as well.
 pub(super) async fn abandon(state: &AppState, copy: &RevokedTaskCopy) {
     if let Err(error) = state.store.abandon_move_draft(copy).await {
         tracing::warn!(task = %copy.task_id, %error, "cannot give up the draft of a task");
@@ -1110,23 +1101,4 @@ async fn revoke_now(
         state.store.remove_revoked_task_copy(copy).await?;
     }
     Ok(())
-}
-
-/// The columns of a task of no goal, as the store keeps them.
-fn goal_steps(steps: &[WorkflowStepDto]) -> Vec<GoalStep> {
-    steps
-        .iter()
-        .enumerate()
-        .map(|(ordinal, step)| GoalStep {
-            goal_id: String::new(),
-            ordinal: ordinal as i64,
-            id: step.id.clone(),
-            title: step.title.clone(),
-            description: step.description.clone(),
-            skills: serde_json::to_string(&step.skills).expect("skill names serialize"),
-            ranks: serde_json::to_string(&step.ranks).expect("ranks serialize"),
-            session: step.session.clone(),
-            gate: step.gate.map(|gate| gate.as_str().to_string()),
-        })
-        .collect()
 }

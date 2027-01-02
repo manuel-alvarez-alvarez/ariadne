@@ -10,7 +10,6 @@ fn ctx_with_flags(run_dir: PathBuf, extra_flags: Vec<String>) -> SpawnCtx {
     SpawnCtx {
         session_id: "01sessionxxxxxxxxxxxxxxxxx".into(),
         launch_id: "01launchxxxxxxxxxxxxxxxxxx".into(),
-        goal_id: Some("01goalxxxxxxxxxxxxxxxxxxxx".into()),
         task_id: Some("01taskxxxxxxxxxxxxxxxxxxxx".into()),
         pull_request_id: None,
         explanation_id: None,
@@ -22,12 +21,13 @@ fn ctx_with_flags(run_dir: PathBuf, extra_flags: Vec<String>) -> SpawnCtx {
         system_prompt: "SYSTEM PROMPT".into(),
         skill_index: "SKILL INDEX".into(),
         skill_supplements: "SKILL SUPPLEMENTS".into(),
+        user_requester: false,
+        tool_env: Vec::new(),
         skills_dir: None,
         initial_prompt: "DO THE TASK".into(),
         model: "test-model".into(),
         effort: None,
         extra_flags,
-        plan_mode: false,
     }
 }
 
@@ -41,16 +41,14 @@ fn ctx_with_pin(run_dir: PathBuf, model: &str, effort: Option<&str>) -> SpawnCtx
     }
 }
 
-/// A pull request session works for no goal and no task (pull-requests): its
-/// MCP server is told the request it watches, beside the seat, and nothing of a
-/// goal or a task. It is told the session's skill supplements and skill index
+/// A pull request session works for no task (pull-requests): its MCP server is
+/// told the request it watches, beside the seat, and nothing of a task. It is told the session's skill supplements and skill index
 /// too, which it puts in its instructions after the seat text
 /// (prompts-and-simplified-technical-english).
 #[test]
-fn a_pull_request_session_tells_its_mcp_server_the_request_and_no_goal() {
+fn a_pull_request_session_tells_its_mcp_server_the_request_and_no_task() {
     let dir = tempfile::tempdir().unwrap();
     let ctx = SpawnCtx {
-        goal_id: None,
         task_id: None,
         pull_request_id: Some("01prxxxxxxxxxxxxxxxxxxxxxx".into()),
         ..ctx_with_flags(dir.path().into(), Vec::new())
@@ -74,7 +72,6 @@ fn a_pull_request_session_tells_its_mcp_server_the_request_and_no_goal() {
         Some("01prxxxxxxxxxxxxxxxxxxxxxx")
     );
     assert_eq!(named("ARIADNE_SEAT"), Some("agent"));
-    assert_eq!(named("ARIADNE_GOAL_ID"), None);
     assert_eq!(named("ARIADNE_TASK_ID"), None);
     assert_eq!(named("ARIADNE_SKILL_INDEX"), Some("SKILL INDEX"));
     assert_eq!(
@@ -121,32 +118,6 @@ fn a_spawn_plans_a_new_session_briefed_and_pinned() {
     );
 }
 
-/// A launch in plan mode says so in its launch file, for the runtime to
-/// set the mode (acp-runtime, "Plan mode of a planning orchestrator"). A launch
-/// out of plan mode does not.
-#[test]
-fn a_plan_mode_launch_tells_the_runtime() {
-    let dir = tempfile::tempdir().unwrap();
-    let planning = SpawnCtx {
-        seat: Seat::Orchestrator,
-        task_id: None,
-        plan_mode: true,
-        ..ctx_with_flags(dir.path().into(), Vec::new())
-    };
-    plan_resume(&planning, "acp-session-1", "continue").unwrap();
-    assert_eq!(launch_file(dir.path())["planMode"], true);
-
-    let normal = SpawnCtx {
-        plan_mode: false,
-        ..planning
-    };
-    plan_spawn(&normal).unwrap();
-    assert_eq!(launch_file(dir.path())["planMode"], false);
-}
-
-/// A resume names the agent session it continues, and delivers its
-/// instruction once as the next prompt; an empty instruction delivers
-/// nothing.
 #[test]
 fn a_resume_names_its_session_and_delivers_its_instruction_once() {
     let dir = tempfile::tempdir().unwrap();
@@ -183,7 +154,6 @@ fn every_launch_carries_the_session_context() {
     let env: std::collections::HashMap<_, _> = plan.env.into_iter().collect();
     assert_eq!(env["ARIADNE_SESSION_ID"], "01sessionxxxxxxxxxxxxxxxxx");
     assert_eq!(env["ARIADNE_LAUNCH_ID"], "01launchxxxxxxxxxxxxxxxxxx");
-    assert_eq!(env["ARIADNE_GOAL_ID"], "01goalxxxxxxxxxxxxxxxxxxxx");
     assert_eq!(env["ARIADNE_TASK_ID"], "01taskxxxxxxxxxxxxxxxxxxxx");
     assert_eq!(env["ARIADNE_SEAT"], "agent");
     assert_eq!(env["ARIADNE_SOCKET"], "/tmp/ariadne.sock");

@@ -2,11 +2,11 @@
 
 Completions are **dynamic**: what the shell sources is a few lines that call
 `ariadne` back on every TAB, so the candidates are the ones the daemon has
-right now — task, goal and session ids with their status and title beside
+right now — task and session ids with their status and title beside
 them, skill names with the line each one says about itself, and the models an
 agent can be pinned to. They are verb-aware, too: `task retry` offers the failed tasks,
-`session kill` the live sessions, `session resume` the ended ones, `goal rm`
-and `task rm` the goals and tasks they will actually delete, and `session ls --agent` the registry
+`session kill` the live sessions, `session resume` the ended ones, `task rm`
+the tasks it will actually delete, and `session ls --agent` the registry
 agents. On session and task logs, `--kind` completes stored transcript kinds
 and live chunk kinds.
 

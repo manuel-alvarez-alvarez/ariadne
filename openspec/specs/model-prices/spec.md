@@ -14,7 +14,7 @@ In scope:
 
 Out of scope:
 
-- the cost of a session, a task or a goal, and the stored token usage
+- the cost of a session or a task, and the stored token usage
   (`http-api-event-stream-and-usage`)
 - the CLI, the desktop app and the metrics
 - a second price source

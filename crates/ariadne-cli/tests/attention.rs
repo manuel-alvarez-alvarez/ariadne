@@ -34,14 +34,23 @@ fn attention(complete: bool) -> AttentionListDto {
 
 async fn listed(args: &[&str], attention: AttentionListDto) -> Output {
     let failed = TaskDto {
+        issue_url: None,
         base_branch: "main".into(),
+        landing: Default::default(),
+        wait: None,
         title_source: None,
         title_session_id: None,
         workflow: None,
         steps: Vec::new(),
         execution_context: None,
+        older_source_goal: None,
+        parent_title: None,
+        parent_id: None,
+        parent_step: None,
+        subtasks: Vec::new(),
+        members: Vec::new(),
+        tree_usage: Default::default(),
         id: "dismissed-task".into(),
-        goal_id: Some("goal".into()),
         repo_id: "repo".into(),
         title: "Dismissed failure".into(),
         description: String::new(),
@@ -74,7 +83,6 @@ async fn listed(args: &[&str], attention: AttentionListDto) -> Output {
         serde_json::from_value(json!({
             "id": id,
             "agent_id": "stub",
-            "goal_id": "goal",
             "status": status,
             "attention_reason": "waiting_permission",
             "attention_since": "2026-01-01T00:00:00Z",
@@ -93,7 +101,6 @@ async fn listed(args: &[&str], attention: AttentionListDto) -> Output {
         .unwrap(),
     );
     let app = Router::new()
-        .route("/v1/goals", get(async || Json(json!([]))))
         .route(
             "/v1/tasks",
             get(async move || Json(json!({"tasks": [failed], "next_cursor": null, "total": 1}))),
@@ -131,12 +138,20 @@ async fn listed(args: &[&str], attention: AttentionListDto) -> Output {
 }
 
 #[tokio::test]
+async fn the_json_has_no_goals() {
+    let output = listed(&["--format", "json"], attention(true)).await;
+    assert!(output.status.success(), "{:?}", output);
+    let doc: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let keys: Vec<&String> = doc.as_object().expect("an object").keys().collect();
+    assert_eq!(keys, ["count", "recovery", "complete"]);
+}
+
+#[tokio::test]
 async fn incomplete_json_contains_only_daemon_items_and_their_count() {
     let output = listed(&["--format", "json"], attention(false)).await;
     assert!(output.status.success(), "{:?}", output);
     let doc: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(doc["count"], 1);
-    assert_eq!(doc["goals"], json!([]));
     assert_eq!(doc["recovery"], json!(attention(false).items));
     assert_eq!(doc["complete"], false);
 }
@@ -244,7 +259,6 @@ async fn selecting_only_ids_omits_attention_details_and_keeps_partial_warnings()
         id: "affected-task".into(),
         label: "Affected task title".into(),
         task_id: None,
-        goal_id: None,
     }];
     let output = listed(&["--columns", "id"], list).await;
     assert!(output.status.success(), "{:?}", output);
@@ -269,7 +283,6 @@ async fn selected_attention_columns_follow_the_requested_order() {
             id: label.into(),
             label: label.into(),
             task_id: None,
-            goal_id: None,
         })
         .collect();
     let output = listed(&["--columns", "task,reason,title,id"], list).await;
@@ -325,4 +338,42 @@ async fn an_unknown_table_column_still_fails_without_output() {
             .unwrap()
             .contains("no column \"colour\"")
     );
+}
+
+#[tokio::test]
+async fn an_approval_item_names_its_two_commands() {
+    let item = AttentionItemDto {
+        id: "approval:01task".into(),
+        occurrence: "2026-01-01T00:00:00Z".into(),
+        producer: AttentionProducer::Approval,
+        reason: AttentionCause::Unknown,
+        summary: "The specification holds.".into(),
+        required_action: "Approve the step Review the specification, or send it back with a note."
+            .into(),
+        since: "2026-01-01T00:00:00Z".into(),
+        affected: vec![AttentionSubjectDto {
+            kind: AttentionSubjectKind::Task,
+            id: "01task".into(),
+            label: "Add host notes".into(),
+            task_id: None,
+        }],
+        target: AttentionTarget::Task {
+            task_id: "01task".into(),
+        },
+    };
+    let list = AttentionListDto {
+        complete: true,
+        items: vec![item],
+    };
+    let output = listed(&[], list).await;
+    assert!(output.status.success(), "{:?}", output);
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    for part in [
+        "Add host notes",
+        "Review the specification",
+        "ariadne task approve 01task",
+        "ariadne task send-back 01task --note TEXT",
+    ] {
+        assert!(stdout.contains(part), "{part}: {stdout}");
+    }
 }

@@ -3,8 +3,8 @@
  *
  * Every key is `[host, entity, "list" | "detail", ...]`, the host first:
  *
- *     ["local", "goals", "list", filters?]            list of goals
- *     ["local", "goals", "detail", id]                one goal
+ *     ["local", "tasks", "list", filters?]            list of tasks
+ *     ["local", "tasks", "detail", id]                one task
  *     ["box", "tasks", "detail", id, "diff"]          a sub-resource of a task on `box`
  *
  * The host is the name `GET /v1/hosts` gives it, `local` for the settings
@@ -13,13 +13,13 @@
  *
  * Two consequences the SSE dispatcher relies on, so do not deviate:
  *
- * - invalidating `qk.goals.lists(host)` refetches every goal list of that
+ * - invalidating `qk.tasks.lists(host)` refetches every task list of that
  *   host without touching any open detail view or another host's lists;
- * - invalidating `qk.goals.detail(host, id)` also invalidates that goal's
+ * - invalidating `qk.tasks.detail(host, id)` also invalidates that task's
  *   sub-resources, because they are nested under it.
  *
  * Filter objects must be plain and stable — TanStack Query hashes them
- * structurally, so `{ goal: id }` and `{ goal: id, status: undefined }` are the
+ * structurally, so `{ task: id }` and `{ task: id, status: undefined }` are the
  * same key.
  */
 
@@ -33,14 +33,18 @@ interface PageFilters {
 }
 
 interface TaskFilters extends PageFilters {
-  goal?: string
   status?: TaskStatus
   live?: true
+  /** The subtasks of this task. */
+  parent?: string
+  /** This task and each subtask below it. */
+  tree?: string
+  /** The tasks with no parent. */
+  top?: true
 }
 
 interface SessionFilters extends PageFilters {
   attention?: boolean
-  goal?: string
   task?: string
   status?: SessionStatus
 }
@@ -114,18 +118,6 @@ export const qk = {
       [host, "issues", "list", repository, { assigned }] as const,
     /** Both assignment filters of one repository's issues. */
     ofRepository: (host: Host, repository: string) => [host, "issues", "list", repository] as const,
-  },
-  goals: {
-    all: (host: Host) => [host, "goals"] as const,
-    lists: (host: Host) => [host, "goals", "list"] as const,
-    list: (host: Host, filters?: PageFilters) => [host, "goals", "list", filters ?? {}] as const,
-    details: (host: Host) => [host, "goals", "detail"] as const,
-    detail: (host: Host, id: string) => [host, "goals", "detail", id] as const,
-    /** The last revision of the plan document (`GET /v1/goals/{id}/plan`). */
-    plan: (host: Host, id: string) => [host, "goals", "detail", id, "plan"] as const,
-    /** One immutable revision of the plan document (`GET /v1/goals/{id}/plan?revision=`). */
-    planRevision: (host: Host, id: string, revision: number) =>
-      [host, "goals", "detail", id, "plan", { revision }] as const,
   },
   tasks: {
     all: (host: Host) => [host, "tasks"] as const,
@@ -219,7 +211,7 @@ export const qk = {
     parse: (host: Host, document: string) => [host, "workflows", "parse", document] as const,
   },
   /**
-   * The registered checkouts goals are created against
+   * The registered checkouts tasks are created against
    * (`GET /v1/repositories`). One unfiltered list — the daemon takes no
    * filters — so `list()` is always keyed by the empty filter object.
    */

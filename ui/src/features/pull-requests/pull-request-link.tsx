@@ -1,7 +1,7 @@
 /**
  * The pull request a session watches (pull-requests), as its title and a link to the
  * forge: what the sessions table and the session panel show where another
- * session shows its goal and its task.
+ * session shows its task.
  *
  * The session carries only the request's id, so the URL is read off the
  * request's own detail key — the one its panel reads and the dispatcher

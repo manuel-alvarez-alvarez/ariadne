@@ -10,12 +10,11 @@ use axum::http::{Method, Request, StatusCode, header};
 
 use ariadne_api::error::ErrorBody;
 use ariadne_api::events::AgentEventDto;
-use ariadne_api::goals::GoalDto;
 use ariadne_api::sessions::SessionDto;
 use ariadne_api::stream::{DeletedDto, DomainEvent};
 use ariadne_api::tasks::TaskDto;
 use ariadne_api::usage::TokenUsageDto;
-use ariadne_core::{Actor, AttentionReason, GoalStatus, SessionStatus, TaskStatus};
+use ariadne_core::{Actor, AttentionReason, SessionStatus, TaskStatus};
 use ariadne_daemon::bus::{BusEvent, EventBus};
 use ariadne_daemon::http::{self, AppState};
 use ariadne_daemon::scheduler::{self, SchedEvent};
@@ -103,9 +102,11 @@ async fn http_transition_emits_task_updated_with_its_transition() {
         .await;
     assert_eq!(status, StatusCode::OK);
 
-    let event = next_event(&mut rx, |e| e.event.kind() == "task_updated").await;
-    assert_eq!(event.goal_id.as_deref(), Some(cast.goal.id.as_str()));
-    assert_eq!(event.task_id.as_deref(), Some(cast.task.id.as_str()));
+    // The seeding can still tell the parent of its subtask's create.
+    let event = next_event(&mut rx, |e| {
+        e.event.kind() == "task_updated" && e.task_id.as_deref() == Some(&cast.task.id)
+    })
+    .await;
     let DomainEvent::TaskUpdated(updated) = event.event else {
         unreachable!("matched on kind above");
     };
@@ -116,6 +117,49 @@ async fn http_transition_emits_task_updated_with_its_transition() {
     assert_eq!(transition.from_status, "pending");
     assert_eq!(transition.to_status, "cancelled");
     assert_eq!(transition.actor, "user");
+}
+
+/// The life of a task and of its subtask, from the create to the delete, in
+/// events that name no goal and no plan document.
+#[tokio::test]
+async fn no_event_names_a_goal() {
+    let h = harness().await;
+    let mut rx = h.bus.subscribe();
+    let cast = h.active_cast().await;
+    let session = h.agent_session(&cast, "develop").await;
+    h.reports(&session, "user_prompt_submit").await;
+    h.cancel(&cast.parent.id).await;
+    h.store
+        .set_session_status(&session.id, SessionStatus::Exited)
+        .await
+        .unwrap();
+    let uri = format!("/v1/tasks/{}", cast.parent.id);
+    let delete = axum::http::Request::delete(uri)
+        .body(Body::empty())
+        .unwrap();
+    let (status, _) = h.send(delete).await;
+    assert!(status.is_success(), "{status}");
+
+    let mut kinds = std::collections::BTreeSet::new();
+    loop {
+        let sent = next_event(&mut rx, |_| true).await.event;
+        let kind = sent.kind();
+        kinds.insert(kind);
+        let text = format!("{kind} {}", serde_json::to_string(&sent).unwrap());
+        assert!(!text.contains("goal"), "{text}");
+        assert!(!text.contains("plan_document"), "{text}");
+        if kind == "task_deleted" && text.contains(&cast.parent.id) {
+            break;
+        }
+    }
+    for kind in [
+        "task_created",
+        "task_updated",
+        "session_created",
+        "agent_event",
+    ] {
+        assert!(kinds.contains(kind), "{kind} is not in {kinds:?}");
+    }
 }
 
 #[tokio::test]
@@ -173,7 +217,6 @@ async fn sse_stream_opens_with_a_heartbeat() {
         event: DomainEvent::SkillDeleted(DeletedDto {
             id: "skill-gone".into(),
         }),
-        goal_id: None,
         task_id: None,
         recorded: None,
     });
@@ -187,7 +230,7 @@ async fn sse_stream_frames_events_and_honours_its_filters() {
     let cast = h.active_cast().await;
 
     let response = h
-        .response(get(&format!("/v1/events/stream?goal={}", cast.goal.id)))
+        .response(get(&format!("/v1/events/stream?tree={}", cast.parent.id)))
         .await;
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(
@@ -201,7 +244,7 @@ async fn sse_stream_frames_events_and_honours_its_filters() {
     // Every connection opens with a heartbeat; the domain events follow it.
     expect_sse(&mut body, "heartbeat").await;
 
-    // Out of scope for this goal: must not reach the stream.
+    // Out of scope for this tree: must not reach the stream.
     h.store
         .set_skill_document("coding", "---\nname: coding\ndescription: ours\n---\n")
         .await
@@ -212,7 +255,13 @@ async fn sse_stream_frames_events_and_honours_its_filters() {
         .await
         .unwrap();
 
-    let message = next_sse_message(&mut body).await;
+    // The event of the parent is in scope too.
+    let message = loop {
+        let message = next_sse_message(&mut body).await;
+        if message.contains(&format!("\"id\":\"{}\"", cast.task.id)) {
+            break message;
+        }
+    };
     let mut lines = message.trim_end().lines();
     let id = lines.next().unwrap();
     assert!(id.starts_with("id: "), "first line is the event id: {id:?}");
@@ -228,14 +277,14 @@ async fn sse_stream_frames_events_and_honours_its_filters() {
     assert_eq!(payload["task"]["status"], "ready");
     assert_eq!(payload["transition"]["to_status"], "ready");
 
-    // The `task` filter is the narrower one, and a goal-level event carries no
-    // task id at all, so it drops that too.
+    // The `task` filter is the narrower one, and the event of the parent
+    // is of another task, so it drops that too.
     let mut body = h
         .stream(get(&format!("/v1/events/stream?task={}", cast.task.id)))
         .await;
     expect_sse(&mut body, "heartbeat").await;
     h.store
-        .set_goal_status(&cast.goal.id, GoalStatus::Cancelled)
+        .set_task_wait(&cast.parent.id, Some("Waiting: a test"))
         .await
         .unwrap();
     h.store
@@ -246,7 +295,7 @@ async fn sse_stream_frames_events_and_honours_its_filters() {
     let message = next_sse_message(&mut body).await;
     assert!(
         message.contains("event: task_updated"),
-        "goal event must be filtered out, got: {message:?}"
+        "the event of the parent must be filtered out, got: {message:?}"
     );
     let data = message
         .lines()
@@ -281,7 +330,6 @@ async fn sse_stream_signals_resync_and_closes_when_a_client_lags() {
             event: DomainEvent::SkillDeleted(DeletedDto {
                 id: format!("skill-{i}"),
             }),
-            goal_id: None,
             task_id: None,
             recorded: None,
         });
@@ -568,7 +616,7 @@ async fn the_socket_allows_the_app_origin_and_refuses_another() {
 
     let refused = Request::builder()
         .method(Method::POST)
-        .uri("/v1/goals")
+        .uri("/v1/tasks")
         .header(header::HOST, "127.0.0.1:57222")
         .header(header::ORIGIN, "https://evil.example")
         .header(header::CONTENT_TYPE, "text/plain")
@@ -625,7 +673,6 @@ async fn launcher_session_writes_emit_session_events() {
     let session = h.agent_session(&cast, "develop").await;
 
     let event = next_event(&mut rx, |e| e.event.kind() == "session_created").await;
-    assert_eq!(event.goal_id.as_deref(), Some(cast.goal.id.as_str()));
     assert_eq!(event.task_id.as_deref(), Some(cast.task.id.as_str()));
 
     h.set_status(&session, SessionStatus::Exited).await;
@@ -645,7 +692,7 @@ async fn launcher_session_writes_emit_session_events() {
 /// which is the agent running.
 ///
 /// So the dead one's word moves nothing. Believed, its `session_end` retires
-/// a session whose agent is working — and the goal then spends its spawn
+/// a session whose agent is working — and the task then spends its spawn
 /// budget replacing an agent it already has. Its events are recorded all the
 /// same, it is simply no longer news about the agent — all but its end, which
 /// every console closes on while the session has not ended.
@@ -975,23 +1022,22 @@ async fn a_before_page_walks_back_from_the_newest_page() {
     assert_eq!(ids(&older), [recorded[2].clone(), recorded[1].clone()]);
 }
 
-/// An event carries no goal of its own, so `goal` reaches it through the
-/// session that reported it or through the task it was on — either alone is
-/// enough, since an event that nothing reported carries its task and no
-/// session at all.
+/// An event carries no tree of its own, so `tree` reaches it through its
+/// task: that of the session that reported it, or the one it was on where
+/// nothing reported it.
 #[tokio::test]
-async fn a_goals_events_are_what_its_sessions_and_its_tasks_reported() {
+async fn the_events_of_a_tree_are_what_its_sessions_and_its_tasks_reported() {
     let h = harness().await;
     let cast = h.cast().await;
     let session = h.agent_session(&cast, "develop").await;
 
-    let by_session = record(&h, Some(&session.id), None).await;
+    let by_session = record(&h, Some(&session.id), Some(&cast.task.id)).await;
     let by_task = record(&h, None, Some(&cast.task.id)).await;
-    // Another goal's, which this goal's page must not carry.
+    // Another tree's, which the page of this one must not carry.
     let elsewhere = h.lone_session("elsewhere").await;
-    record(&h, Some(&elsewhere.id), None).await;
+    record(&h, Some(&elsewhere.id), elsewhere.task_id.as_deref()).await;
 
-    let page: Vec<AgentEventDto> = h.get(&format!("/v1/events?goal={}", cast.goal.id)).await;
+    let page: Vec<AgentEventDto> = h.get(&format!("/v1/events?tree={}", cast.parent.id)).await;
 
     assert_eq!(ids(&page), [by_session, by_task]);
 }
@@ -1228,25 +1274,30 @@ async fn the_agent_of_a_column_the_task_has_left_raises_no_attention() {
 
 /// Same for an orchestrator: it is the agent the user talks to about work
 /// already running, so a permission it asks for is the user's to answer for
-/// as long as the goal runs, and nobody's afterwards.
+/// as long as its task runs, and nobody's afterwards.
 #[tokio::test]
-async fn an_orchestrator_of_a_finished_goal_raises_no_attention() {
+async fn an_orchestrator_of_a_finished_task_raises_no_attention() {
     let h = harness().await;
-    // `active_cast` ends planning: the goal is already active.
     let cast = h.active_cast().await;
-    let session = h.orchestrator_session(&cast.goal).await;
+    let session = h.orchestrator_session(&cast.parent).await;
 
     h.ingest(&session, "permission_request", permission_request())
         .await;
     assert_eq!(
         h.attention(&session).await,
         Some(AttentionReason::WaitingPermission),
-        "the goal is under way, so its orchestrator is still owed an answer"
+        "the task is under way, so its orchestrator is still owed an answer"
     );
 
     h.store.clear_session_attention(&session.id).await.unwrap();
     h.store
-        .set_goal_status(&cast.goal.id, GoalStatus::Completed)
+        .transition_task(
+            &cast.parent.id,
+            TaskStatus::Finished,
+            Actor::Daemon,
+            None,
+            None,
+        )
         .await
         .unwrap();
     h.ingest(&session, "permission_request", permission_request())
@@ -1254,7 +1305,7 @@ async fn an_orchestrator_of_a_finished_goal_raises_no_attention() {
     assert_eq!(
         h.attention(&session).await,
         None,
-        "the goal is over, so nothing its orchestrator asks for is owed"
+        "the task is over, so nothing its orchestrator asks for is owed"
     );
 }
 
@@ -1282,17 +1333,17 @@ fn reports(source: &str, usage: TokenUsageDto) -> serde_json::Value {
 }
 
 /// Everything an agent reports lands on its own session, rolls up to the task
-/// and to the goal, and every watcher of the three hears it: a report is the
+/// and to the tree of its parent, and every watcher of the three hears it: a report is the
 /// whole of one transcript, so a second one under the same source replaces it
-/// and only a second source adds. On the task and the goal, every agent is
+/// and only a second source adds. On the task, every agent is
 /// named by its column.
 #[tokio::test]
-async fn reported_usage_rolls_up_to_the_task_and_the_goal() {
+async fn reported_usage_rolls_up_to_the_task_and_its_parent() {
     let h = harness().await;
     let cast = h.active_cast().await;
     let develop = h.agent_session(&cast, "develop").await;
     let review = h.agent_session(&cast, "review").await;
-    let orchestrator = h.orchestrator_session(&cast.goal).await;
+    let orchestrator = h.orchestrator_session(&cast.parent).await;
     let mut rx = h.bus.subscribe();
 
     h.ingest(&develop, "stop", reports("/x.jsonl", tokens(100, 80, 10)))
@@ -1311,8 +1362,8 @@ async fn reported_usage_rolls_up_to_the_task_and_the_goal() {
     })
     .await;
     next_event(&mut rx, |e| {
-        matches!(&e.event, DomainEvent::GoalUpdated(g)
-                 if g.id == cast.goal.id && g.usage.total == tokens(100, 80, 10))
+        matches!(&e.event, DomainEvent::TaskUpdated(u)
+                 if u.task.id == cast.parent.id && u.task.tree_usage == tokens(100, 80, 10))
     })
     .await;
 
@@ -1360,21 +1411,21 @@ async fn reported_usage_rolls_up_to_the_task_and_the_goal() {
         "the total is its agents' and nothing else is on the task"
     );
 
-    let goal: GoalDto = h.get(&format!("/v1/goals/{}", cast.goal.id)).await;
-    assert_eq!(goal.usage.orchestrator, tokens(40, 30, 8));
+    let parent: TaskDto = h.get(&format!("/v1/tasks/{}", cast.parent.id)).await;
     assert_eq!(
-        goal.usage.agents, task.usage.agents,
-        "the goal lists every agent of its tasks, as the task does"
+        parent.usage.total,
+        tokens(40, 30, 8),
+        "the figures of the parent are those of its own orchestrator"
     );
     assert_eq!(
-        goal.usage.total,
+        parent.tree_usage,
         tokens(220, 160, 47),
-        "every session of the goal, the orchestrator's included"
+        "every session of the tree, the orchestrator's included"
     );
 }
 
 /// A session nobody has reported for reads as zeros rather than as nothing,
-/// and so do the task and the goal above it.
+/// and so do the task and the tree above it.
 #[tokio::test]
 async fn a_session_that_has_reported_nothing_reads_as_zeros() {
     let h = harness().await;
@@ -1394,8 +1445,8 @@ async fn a_session_that_has_reported_nothing_reads_as_zeros() {
         [(Some("develop"), tokens(0, 0, 0))],
         "an agent with a session that has reported nothing is listed with zeros"
     );
-    let goal: GoalDto = h.get(&format!("/v1/goals/{}", cast.goal.id)).await;
-    assert_eq!(goal.usage.total, tokens(0, 0, 0));
+    let parent: TaskDto = h.get(&format!("/v1/tasks/{}", cast.parent.id)).await;
+    assert_eq!(parent.tree_usage, tokens(0, 0, 0));
 }
 
 /// Figures nobody can read are dropped on their own: the event they came on
@@ -1473,4 +1524,94 @@ async fn stored_tool_progress_and_an_abandoned_call_leave_the_activity_clock() {
     .await;
     let row = h.store.get_session(&session.id).await.unwrap();
     assert!(row.last_activity_at.is_some());
+}
+
+/// The start and the end of a wait each publish the whole task
+/// (http-api-event-stream-and-usage, "Event of a wait and of a member").
+#[tokio::test]
+async fn a_wait_is_in_the_task_event() {
+    let h = harness().await;
+    let (task, agent) = crate::workflow_steps::gated_task(&h, "approved").await;
+    let mut rx = h.bus.subscribe();
+    h.complete_step(&task, &agent, "Ready.").await;
+    // The setup of the task can still be on its way to the bus.
+    let moved_by = |actor: &'static str, reason: &'static str| {
+        move |e: &BusEvent| match &e.event {
+            DomainEvent::TaskUpdated(updated) => updated
+                .transition
+                .as_ref()
+                .is_some_and(|t| t.actor == actor && t.reason.as_deref() == Some(reason)),
+            _ => false,
+        }
+    };
+    let event = next_event(&mut rx, moved_by("agent", "Ready.")).await;
+    let DomainEvent::TaskUpdated(started) = event.event else {
+        unreachable!("matched on kind above");
+    };
+    assert_eq!(started.task.wait, Some(ariadne_core::TaskWait::Approval));
+    assert_eq!(started.task.reason.as_deref(), Some("Ready."));
+
+    crate::approvals::approve(&h, &task, serde_json::json!({})).await;
+    let event = next_event(&mut rx, moved_by("user", "Ready.")).await;
+    let DomainEvent::TaskUpdated(ended) = event.event else {
+        unreachable!("matched on kind above");
+    };
+    assert_eq!(ended.task.wait, None);
+    assert_eq!(ended.task.status, TaskStatus::Finished);
+}
+
+/// A stream with `tree` carries the events of the task and of each subtask,
+/// one created after the stream opened too, and each carries its `parent_id`.
+/// `task` with `tree` is refused (http-api-event-stream-and-usage, "Tree
+/// filter", "Events of a subtask").
+#[tokio::test]
+async fn a_tree_stream_has_its_subtasks() {
+    use crate::subtasks::{APPROVED_FAN, fanned, subtask, task_on};
+
+    let h = harness().scheduler().await;
+    let (task, plan) = fanned(&h).await;
+    let refused = h
+        .error(
+            get(&format!(
+                "/v1/events/stream?task={}&tree={}",
+                task.id, task.id
+            )),
+            StatusCode::BAD_REQUEST,
+        )
+        .await;
+    for filter in ["task", "tree"] {
+        assert!(refused.error.message.contains(filter), "{refused:?}");
+    }
+
+    let mut body = h
+        .stream(get(&format!("/v1/events/stream?tree={}", task.id)))
+        .await;
+    expect_sse(&mut body, "heartbeat").await;
+    // A task of another tree is not in the stream: the next event is the
+    // subtask.
+    task_on(&h, "approved-fan", APPROVED_FAN, &["plan", "validate"]).await;
+    let item = subtask(&h, &task, &plan, "Write the store").await;
+    // The sessions of the tree are in the stream too, so read to the event
+    // of the task.
+    let created = loop {
+        let (name, payload) = common::parse_sse(&next_sse_message(&mut body).await);
+        assert_ne!(name, "task_updated", "an event of a task came first");
+        if name == "task_created" {
+            break payload;
+        }
+    };
+    assert_eq!(created["id"], item.id);
+    assert_eq!(created["parent_id"], task.id);
+    // The parent is told at each change of a subtask.
+    let updated = loop {
+        let (name, payload) = common::parse_sse(&next_sse_message(&mut body).await);
+        assert_ne!(
+            name, "task_created",
+            "a task of another tree is in the stream"
+        );
+        if name == "task_updated" {
+            break payload;
+        }
+    };
+    assert_eq!(updated["task"]["id"], task.id);
 }

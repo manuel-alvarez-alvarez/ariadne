@@ -15,7 +15,8 @@ Use `documentation` for a prose-only task.
 
 1. Read the ticket's Objective, Criteria, Interfaces and Out of scope
    sections by name. Read the named spec and the surrounding code. Match its
-   style, naming and structure.
+   style, naming and structure. Where the ticket names a specification, follow
+   `The specification of the ticket`.
 
    Done when you can name each definition you change and its callers.
 2. Read the repository rules that govern each file you change. Read the
@@ -107,6 +108,16 @@ history.
 Keep the body to three short sentences. Say what changed and why it matters.
 On a return from review, add a new commit on top. Never amend. The merge
 stage squashes.
+
+### The specification of the ticket
+
+Where the ticket names a specification with a work list:
+
+- Build the items of the work list that the ticket names, and no other item.
+- Mark each finished item as done in the work list, in the commit that builds
+  it.
+- Change no requirement of it, also in step 7. Where one is wrong or cannot be
+  built, send the defect to the requester.
 
 ### Tests
 

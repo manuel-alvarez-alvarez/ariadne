@@ -17,11 +17,11 @@ use axum::http::HeaderMap;
 use ariadne_api::messages::{
     PostArrival, PostReceiptDto, PostToSessionRequest, PostWait, RemotePostRequest, SourcePostDto,
 };
-use ariadne_core::Seat;
-use ariadne_store::{AgentSession, SessionFilter, SourceTaskReference, Task};
+use ariadne_core::{Actor, Seat};
+use ariadne_store::{AgentSession, SessionFilter, SourceTaskReference, Store, StoreError, Task};
 
 use super::AppState;
-use super::caller::{call_ctx, ensure_task_scope};
+use super::caller::{call_ctx, ensure_task_scope, task_ctx};
 use super::error::{ApiError, ApiResult, Json};
 use crate::agents::prompts;
 
@@ -56,15 +56,23 @@ pub(super) async fn post_to_session(
         return Err(ApiError::bad_request("a post needs a body"));
     }
     let task = state.store.get_task(&id).await?;
-    if sender.goal_id.as_deref() != task.goal_id.as_deref() {
-        return Err(ApiError::bad_request(format!(
-            "task {id} is a task of another goal, so you cannot post to it"
-        )));
+    // A post goes inside the tree of its sender: the task with no parent above
+    // it, and each task below that one.
+    match &sender.task_id {
+        Some(own) => {
+            if state.store.top_task_id(own).await? != state.store.top_task_id(&id).await? {
+                return Err(ApiError::bad_request(format!(
+                    "task {id} is a task of another tree, so you cannot post to it"
+                )));
+            }
+        }
+        None => ensure_task_scope(&ctx, &id)
+            .map_err(|_| ApiError::bad_request(format!("task {id} is not your own task")))?,
     }
-    ensure_task_scope(&ctx, &id)
-        .map_err(|_| ApiError::bad_request(format!("task {id} is not your own task")))?;
     if let Some(reference) = state.store.source_task_reference(&id).await? {
-        return to_worker(&state, sender, &reference, req.to.trim(), body).await;
+        let orchestrates =
+            task_ctx(&state.store, &headers, &id).await?.actor == Actor::Orchestrator;
+        return to_worker(&state, orchestrates, &reference, req.to.trim(), body).await;
     }
     if task.is_far() {
         return Err(ApiError::bad_request(format!(
@@ -133,7 +141,7 @@ impl Sender<'_> {
 
 /// Where the address `orchestrator` reaches for a task of this daemon.
 enum Orchestrator {
-    /// A live orchestrator session of the goal.
+    /// The live session of the agent of the fan-out step above the task.
     Local(Box<AgentSession>),
     /// The source orchestrator of a worker-protocol task, by the daemon ID
     /// of the source.
@@ -155,46 +163,71 @@ async fn deliver(
     // The addresses that work now: the orchestrator and the agent of the
     // current column, each with a live session that is not the sender's own.
     let orchestrator = match (&source, sender) {
-        _ if task.goal_id.is_none() => None,
-        (_, Sender::Source(_)) => None,
-        (Some(context), _) => state
+        // The orchestrator of a subtask is the agent of its fan-out step, in
+        // its parent. A task with no parent has none.
+        _ if task.is_subtask() => match step_orchestrator(&state.store, task).await? {
+            Some(agent) => live_session(
+                state,
+                SessionFilter {
+                    task_id: task.parent_id.clone(),
+                    live_only: true,
+                    ..Default::default()
+                },
+                |s| s.task_agent_id.as_deref() == Some(agent.as_str()) && !sender.is(s),
+            )
+            .await?
+            .map(|session| Orchestrator::Local(Box::new(session))),
+            None => None,
+        },
+        // The orchestrator of a linked subtask is the agent of the fan-out
+        // step of its parent, on the source.
+        (Some(context), Sender::Session(_)) if context.parent().is_some() => state
             .source_posts
             .is_open(&context.source_daemon_id)
             .then(|| Orchestrator::Source(context.source_daemon_id.clone())),
-        (None, _) => live_session(
-            state,
-            SessionFilter {
-                goal_id: task.goal_id.clone(),
-                live_only: true,
-                ..Default::default()
-            },
-            |s| s.seat() == Some(Seat::Orchestrator) && !sender.is(s),
-        )
-        .await?
-        .map(|session| Orchestrator::Local(Box::new(session))),
+        _ => None,
     };
     // A column with `session:` is worked by the agent of the column it names,
     // and a post to it reaches that agent's session (workflows).
     let steps = state.store.task_steps(task).await?;
     let current_column = task.step.clone().unwrap_or_default();
-    let current_agent = state.store.current_column_agent(task).await?;
-    let current = match &current_agent {
-        Some(agent) => live_session(
+    let current_agents = state.store.current_agents(task).await?;
+    // A parallel step has one address for each member that runs, and each
+    // other step has its own id.
+    let address_of = |agent: &ariadne_store::TaskAgent| {
+        let parallel = steps
+            .iter()
+            .any(|step| step.id == current_column && step.is_parallel());
+        match parallel {
+            true => agent.step.clone(),
+            false => current_column.clone(),
+        }
+    };
+    // A task that waits for the user gives its agent no work.
+    let mut current = Vec::new();
+    for agent in current_agents.iter().filter(|_| !task.waits_for_approval()) {
+        let session = live_session(
             state,
             SessionFilter {
                 task_id: Some(id.clone()),
                 live_only: true,
                 ..Default::default()
             },
-            |s| s.task_agent_id.as_deref() == Some(agent.id.as_str()) && !sender.is(s),
+            // A session that ends with its turn reads no post.
+            |s| {
+                s.task_agent_id.as_deref() == Some(agent.id.as_str())
+                    && !sender.is(s)
+                    && !state.launcher.acp.is_kill_held(&s.id)
+            },
         )
-        .await?
-        .map(|session| (current_column.clone(), session)),
-        None => None,
-    };
+        .await?;
+        if let Some(session) = session {
+            current.push((address_of(agent), session));
+        }
+    }
     let working = working_addresses(
         orchestrator.is_some(),
-        current.as_ref().map(|c| c.0.as_str()),
+        current.iter().map(|(address, _)| address.as_str()),
     );
     // The column a session speaks for: the current column where its agent
     // works it, else the column of its agent.
@@ -205,10 +238,9 @@ async fn deliver(
             .and_then(|agent_id| agents.iter().find(|a| &a.id == agent_id))
             .ok_or_else(|| ApiError::bad_request("your session is staffed on no column"))?;
         Ok::<_, ApiError>(
-            if current_agent.as_ref().is_some_and(|c| c.id == agent.id) {
-                current_column.clone()
-            } else {
-                agent.step.clone()
+            match current_agents.iter().any(|current| current.id == agent.id) {
+                true => address_of(agent),
+                false => agent.step.clone(),
             },
         )
     };
@@ -218,9 +250,7 @@ async fn deliver(
                 "you cannot post to your own session. {working}"
             )));
         };
-        // A worker-protocol task names its source goal as its origin too:
-        // only a linked goal without a source context is a legacy mirror.
-        if source.is_none() && state.store.task_goal(task).await?.origin_goal_id.is_some() {
+        if source.is_none() && task.origin_task_id.is_some() {
             return Err(ApiError::bad_request(format!(
                 "task {id} is a legacy mirror of a task on another host, and a post does not reach its orchestrator."
             )));
@@ -257,6 +287,7 @@ async fn deliver(
     } else {
         let column = steps
             .iter()
+            .chain(steps.iter().flat_map(|step| &step.members))
             .find(|s| s.id.eq_ignore_ascii_case(to))
             .map_or(to, |s| s.id.as_str());
         let owner = ariadne_store::agent_column(&steps, column);
@@ -265,7 +296,7 @@ async fn deliver(
                 "task {id} staffs no column {to}. {working}"
             )));
         };
-        if current_agent.as_ref().map(|c| c.id.as_str()) != Some(agent.id.as_str()) {
+        if !current_agents.iter().any(|current| current.id == agent.id) {
             return Err(ApiError::bad_request(format!(
                 "the {column} column is not the current column of task {id}. {working}"
             )));
@@ -277,9 +308,13 @@ async fn deliver(
                 "you cannot post to your own session. {working}"
             )));
         }
-        current.map(|c| c.1).ok_or_else(|| {
-            ApiError::bad_request(format!("the {column} agent has no live session. {working}"))
-        })?
+        current
+            .into_iter()
+            .map(|(_, session)| session)
+            .find(|session| session.task_agent_id.as_deref() == Some(agent.id.as_str()))
+            .ok_or_else(|| {
+                ApiError::bad_request(format!("the {column} agent has no live session. {working}"))
+            })?
     };
     // Read before the post is queued: a post to a recipient between turns
     // starts its next turn at once.
@@ -300,14 +335,35 @@ async fn deliver(
             "your orchestrator".to_string(),
             "to `orchestrator`".to_string(),
         ),
-        Sender::Session(session) if session.seat() == Some(Seat::Orchestrator) => (
-            "your orchestrator".to_string(),
-            "to `orchestrator`".to_string(),
-        ),
-        Sender::Session(session) => {
-            let column = column_of(session)?;
-            agent_sender(&column, id, &task.title)
+        // The agent of the fan-out step that the task belongs to. On each other task, that agent is the agent of
+        // its column.
+        Sender::Session(session)
+            if session.seat() == Some(Seat::Orchestrator) && session.task_id == task.parent_id =>
+        {
+            (
+                "your orchestrator".to_string(),
+                "to `orchestrator`".to_string(),
+            )
         }
+        // A sender of another task of the tree speaks for its own task, so
+        // the answer goes back to that task.
+        Sender::Session(session) => match session.task_id.as_deref().filter(|own| own != id) {
+            Some(own) => {
+                let own_task = state.store.get_task(own).await?;
+                let agent = state
+                    .store
+                    .list_task_agents(own)
+                    .await?
+                    .into_iter()
+                    .find(|agent| Some(&agent.id) == session.task_agent_id.as_ref())
+                    .ok_or_else(|| ApiError::bad_request("your session is staffed on no column"))?;
+                agent_sender(&agent.step, own, &prompts::task_title(&own_task))
+            }
+            None => {
+                let column = column_of(session)?;
+                agent_sender(&column, id, &prompts::task_title(task))
+            }
+        },
     };
     let text = prompts::post_briefing(&from, body, &answer);
     state
@@ -366,14 +422,14 @@ async fn receipt(state: &AppState, recipient: &AgentSession) -> PostReceiptDto {
 /// the local rules, and its refusal returns with its sentence.
 async fn to_worker(
     state: &AppState,
-    sender: &AgentSession,
+    orchestrates: bool,
     reference: &SourceTaskReference,
     to: &str,
     body: &str,
 ) -> ApiResult<Json<PostReceiptDto>> {
     let id = &reference.id;
     let host = &reference.host;
-    if sender.seat() != Some(Seat::Orchestrator) {
+    if !orchestrates {
         return Err(ApiError::bad_request(format!(
             "task {id} runs on host {host}, and only the orchestrator posts to it"
         )));
@@ -437,15 +493,33 @@ pub(crate) fn agent_sender(column: &str, id: &str, title: &str) -> (String, Stri
     )
 }
 
+/// The id of the agent of the fan-out step that subtask `task` belongs to, in
+/// its parent (goal-and-task-lifecycle, "Orchestrator of a subtask").
+pub(crate) async fn step_orchestrator(
+    store: &Store,
+    task: &Task,
+) -> Result<Option<String>, StoreError> {
+    let (Some(parent), Some(step)) = (&task.parent_id, &task.parent_step) else {
+        return Ok(None);
+    };
+    let parent = store.get_task(parent).await?;
+    let steps = store.task_steps(&parent).await?;
+    let column = ariadne_store::agent_column(&steps, step);
+    Ok(store
+        .list_task_agents(&parent.id)
+        .await?
+        .into_iter()
+        .find(|agent| agent.step == column)
+        .map(|agent| agent.id))
+}
+
 /// The sentence that names each address that works now, or says none does.
-fn working_addresses(orchestrator: bool, column: Option<&str>) -> String {
+fn working_addresses<'a>(orchestrator: bool, columns: impl Iterator<Item = &'a str>) -> String {
     let mut addresses = Vec::new();
     if orchestrator {
         addresses.push("`orchestrator`".to_string());
     }
-    if let Some(column) = column {
-        addresses.push(format!("`{column}`"));
-    }
+    addresses.extend(columns.map(|column| format!("`{column}`")));
     match addresses.is_empty() {
         true => "No address works now: no other session of the task is live.".to_string(),
         false => format!("Say {}.", addresses.join(" or ")),

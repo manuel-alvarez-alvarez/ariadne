@@ -2,17 +2,14 @@
 //!
 //! Both are refused here rather than by the daemon where the answer is already
 //! known: an update with nothing in it, an agent slot that names no column,
-//! one whose model is missing or names no agent, one whose `@` is followed by
-//! no effort, and a `--repo` that differs from the goal's repository.
+//! one whose model is missing or names no agent, and one whose `@` is
+//! followed by no effort.
 
 use anyhow::{Result, bail};
 
-use ariadne_api::goals::GoalDto;
-use ariadne_api::repositories::RepositoryDto;
 use ariadne_api::tasks::{AgentAssignment, UpdateTaskRequest};
-use ariadne_client::Client;
 
-use crate::commands::{parse_effort, parse_model, resolve};
+use crate::commands::{parse_effort, parse_model};
 
 /// One `--agent STEP[:SKILLS]=MODEL[@EFFORT]` argument: the workflow column
 /// this agent staffs, then — after a `:`, optionally — what it knows, then —
@@ -36,22 +33,11 @@ use crate::commands::{parse_effort, parse_model, resolve};
 /// agent default stands in for one — so a column on its own, with or without
 /// an `@EFFORT`, is refused.
 ///
-/// What is after the `=` is the same string `goal create --model` takes, and
+/// What is after the `=` is the same string `task create --model` takes, and
 /// it is refused here in the same words; what is after the `@` is only
 /// checked for being something, since which efforts a model takes is the
 /// daemon's to know.
 pub(crate) fn parse_agent_slot(s: &str) -> Result<AgentAssignment, String> {
-    parse_slot(s, true)
-}
-
-/// The `--agent` of `task create`: [`parse_agent_slot`], except that the
-/// column may be left out (`=MODEL`, `:SKILLS=MODEL@EFFORT`), which is how the
-/// one agent of a task with no workflow is written.
-pub(crate) fn parse_create_agent_slot(s: &str) -> Result<AgentAssignment, String> {
-    parse_slot(s, false)
-}
-
-fn parse_slot(s: &str, step_required: bool) -> Result<AgentAssignment, String> {
     let Some((head, model)) = s.split_once('=') else {
         return Err(format!(
             "no model in \"{s}\" — a model is required, so {}",
@@ -71,7 +57,7 @@ fn parse_slot(s: &str, step_required: bool) -> Result<AgentAssignment, String> {
         ),
         None => (head, Vec::new()),
     };
-    if step.is_empty() && step_required {
+    if step.is_empty() {
         return Err(format!("no column in \"{s}\" — {}", accepted()));
     }
     let effort = match effort {
@@ -86,7 +72,7 @@ fn parse_slot(s: &str, step_required: bool) -> Result<AgentAssignment, String> {
     }
     let model = parse_model(model).map_err(|e| format!("in \"{s}\": {e}"))?;
     Ok(AgentAssignment {
-        step: (!step.is_empty()).then(|| step.to_string()),
+        step: Some(step.to_string()),
         skills,
         model,
         effort,
@@ -170,50 +156,14 @@ pub(crate) fn update_request(edits: Edits) -> Result<UpdateTaskRequest> {
     Ok(req)
 }
 
-/// A `--repo` argument as the repo id the API wants.
-///
-/// The goal's repository answers to its id or to its registered path —
-/// the two spellings `goal inspect` prints — because nobody types a ULID they
-/// have not been given.
-pub(crate) async fn resolve_repo(client: &Client, goal_id: &str, spec: &str) -> Result<String> {
-    let g: GoalDto = client.get_json(&format!("/v1/goals/{goal_id}")).await?;
-    match pick_repo(std::slice::from_ref(&g.repository), spec) {
-        Some(id) => Ok(id),
-        None => bail!(
-            "goal {goal_id} has no repo \"{spec}\" — it has {}",
-            super::super::goal::goal_repo_label(&g)
-        ),
-    }
-}
-
-/// The id of the goal repository a `--repo` argument names: by path, or by
-/// its id in any of the spellings one is shown in — a whole one, the head of
-/// one, or the `…last8` a table prints.
-fn pick_repo(repos: &[RepositoryDto], spec: &str) -> Option<String> {
-    if let Some(repo) = repos.iter().find(|r| r.path == spec) {
-        return Some(repo.id.clone());
-    }
-    resolve::among(
-        resolve::Kind::Repo,
-        repos.iter().map(|r| resolve::row(&r.id, &r.path)),
-    )
-    .pick(spec)
-    .ok()
-    .map(|row| row.id.clone())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    use crate::commands::fixtures::repository;
-
     #[test]
-    fn a_create_agent_may_leave_the_column_out_and_an_update_agent_may_not() {
-        let bare = parse_create_agent_slot("=codex-acp:o3").unwrap();
-        assert_eq!(bare.step, None);
-        let skilled = parse_create_agent_slot(":coding,testing=codex-acp:o3@high").unwrap();
-        assert_eq!(skilled.step, None);
+    fn an_agent_names_its_column() {
+        let skilled = parse_agent_slot("develop:coding,testing=codex-acp:o3@high").unwrap();
+        assert_eq!(skilled.step.as_deref(), Some("develop"));
         assert_eq!(skilled.skills, ["coding", "testing"]);
         assert_eq!(skilled.effort.as_deref(), Some("high"));
         assert!(
@@ -221,22 +171,6 @@ mod tests {
                 .unwrap_err()
                 .contains("no column")
         );
-    }
-
-    #[test]
-    fn a_repo_is_named_by_id_or_by_path() {
-        let repos = [
-            repository("01REPOAPI", "/home/me/api", "main"),
-            repository("01REPOUI", "/home/me/ui", "main"),
-        ];
-        assert_eq!(pick_repo(&repos, "01REPOUI").as_deref(), Some("01REPOUI"));
-        assert_eq!(
-            pick_repo(&repos, "/home/me/api").as_deref(),
-            Some("01REPOAPI")
-        );
-        assert_eq!(pick_repo(&repos, "/home/me/other"), None);
-        // And by the tail of an id, which is all a table of them shows.
-        assert_eq!(pick_repo(&repos, "REPOUI").as_deref(), Some("01REPOUI"));
     }
 
     /// An `--agent` slot names its column, its skills, its model and its

@@ -34,7 +34,7 @@ const OVERLAYS: { name: string; overlay: ReactNode }[] = [
         open
         onClose={noop}
         onConfirm={noop}
-        title="Delete the goal with a title that is too long for one row of a dialog?"
+        title="Delete the task with a title that is too long for one row of a dialog?"
         description="There is no undo."
         confirmLabel="Delete"
       />

@@ -196,9 +196,11 @@ async fn examine(client: &Client) -> Report {
     let config = home.as_deref().map(endpoint::parse_config);
 
     // Probes are processes: run them at once rather than several seconds apart.
-    let (git, gh, ariadned) = tokio::join!(
+    let (git, gh, node, npx, ariadned) = tokio::join!(
         checks::tool("git", "--version", false),
         checks::tool("gh", "--version", true),
+        checks::tool("node", "--version", false),
+        checks::tool("npx", "--version", false),
         checks::ariadned(),
     );
 
@@ -230,7 +232,7 @@ async fn examine(client: &Client) -> Report {
                 "daemon",
                 checks::daemon(client, &health, version, home.as_deref()).await,
             ),
-            Section::new("tools", checks::tools(&[git], &[gh])),
+            Section::new("tools", checks::tools(&[git], &[gh], &[node, npx])),
             Section::new(
                 "agents",
                 daemon
@@ -517,5 +519,32 @@ pub(crate) mod tests {
         assert_eq!(json["sections"][0]["name"], "tools");
         assert_eq!(json["sections"][0]["checks"][0]["status"], "fail");
         assert_eq!(json["sections"][0]["checks"][0]["hint"], "install git");
+    }
+
+    /// A host with no Node has one warning that names it and the pinned
+    /// OpenSpec, for the shell and for the daemon alike, and the exit code of
+    /// a report with no failure.
+    #[test]
+    fn a_node_warning_keeps_the_exit_code() {
+        let checks = checks::tools(
+            &[],
+            &[],
+            &[binary("node", false, None), binary("npx", true, None)],
+        );
+        let node = by_name(&checks, "node");
+        assert_eq!(node.status, Status::Warn);
+        assert!(
+            node.hint
+                .as_deref()
+                .is_some_and(|h| h.contains("pinned OpenSpec")),
+            "{node:?}"
+        );
+        assert_eq!(by_name(&checks, "npx").status, Status::Ok);
+        let there = checks::node_check(&binary("npx", false, None), checks::THERE);
+        assert_eq!(there.status, Status::Warn);
+
+        let report = report(checks);
+        assert_eq!(report.count(Status::Warn), 1);
+        assert_eq!(report.exit_code(), ExitCode::SUCCESS);
     }
 }

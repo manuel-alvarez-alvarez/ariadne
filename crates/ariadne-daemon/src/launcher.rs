@@ -11,11 +11,11 @@ use std::sync::Arc;
 use anyhow::{Context, Result, anyhow};
 
 use ariadne_core::models::agent_of;
-use ariadne_core::{GoalStatus, PromptKind, Seat, SessionStatus, TaskStatus};
+use ariadne_core::{PromptKind, Seat, SessionStatus, SpecificationTool, TaskStatus};
 use ariadne_store::{
-    AgentPin, AgentSession, Explanation, Goal, MergeConflict, NewAgentEvent, NewExplanation,
-    NewSession, PrOperationOwner, PullRequest, Repository, SessionFilter, Store, StoreError, Task,
-    TaskAgent, TaskCleanup, TaskFilter,
+    AgentPin, AgentSession, Explanation, MergeConflict, NewAgentEvent, NewExplanation, NewSession,
+    PrOperationOwner, PullRequest, Repository, SessionFilter, Store, StoreError, Task, TaskAgent,
+    TaskCleanup, TaskFilter,
 };
 
 use crate::acp::{AcpLaunch, AcpRuntime, Setup};
@@ -72,14 +72,13 @@ impl Launcher {
         self.cfg.run_dir.join(session_id)
     }
 
-    /// Refuse to double-spawn: one live session per (goal, task, seat), and
+    /// Refuse to double-spawn: one live session per task and seat, and
     /// per staffed agent where `agent_id` names one.
     ///
     /// This is the last guard before a second agent starts working on
     /// somebody else's task.
     async fn assert_no_live_session(
         &self,
-        goal_id: Option<&str>,
         task_id: Option<&str>,
         seat: Seat,
         agent_id: Option<&str>,
@@ -87,7 +86,6 @@ impl Launcher {
         let live = self
             .store
             .list_sessions(SessionFilter {
-                goal_id: goal_id.map(str::to_string),
                 task_id: task_id.map(str::to_string),
                 live_only: true,
                 ..Default::default()
@@ -140,11 +138,8 @@ impl Launcher {
     /// What this agent knows, read here rather than passed in: one place
     /// decides what a session is briefed with, and the index in the prompt
     /// and the documents on disk are then the same list by construction.
-    /// The orchestrator is staffed by nobody, so its one skill — the
-    /// playbook — is named in code, and an edit to it reaches the next
-    /// launch the way any task agent's skill does. A review session is
-    /// staffed by the daemon, so its skill is named in code too
-    /// (reviewing-a-request). A column's agent loads what it was staffed with,
+    /// A review session is staffed by the daemon, so its skill is named in
+    /// code (reviewing-a-request). A column's agent loads what it was staffed with,
     /// its column's skills where it was staffed with none. An explainer is
     /// staffed by nobody, and its skill is named in code as well
     /// (explanations).
@@ -170,18 +165,9 @@ impl Launcher {
                 _ => self.review_skills(&pull).await,
             };
         }
-        Ok(match seat {
-            Seat::Orchestrator => vec![
-                self.store
-                    .get_skill(ariadne_store::defaults::ORCHESTRATION_SKILL)
-                    .await?,
-            ],
-            Seat::Agent | Seat::Reviewer | Seat::Keeper | Seat::Explainer => {
-                match &session.task_agent_id {
-                    Some(id) => self.store.agent_skills(id).await?,
-                    None => Vec::new(),
-                }
-            }
+        Ok(match &session.task_agent_id {
+            Some(id) => self.store.agent_skills(id).await?,
+            None => Vec::new(),
         })
     }
 
@@ -204,7 +190,7 @@ impl Launcher {
     }
 
     /// What a keeper session loads (babysitting-a-request-by-hand):
-    /// `pr-babysit`, the same playbook the `pr` column of a task stages
+    /// `pr-babysit`, the same playbook the landing step of a task loads
     /// (workflows), and the skills the user picked when asking. A skill deleted
     /// since is passed over rather than failing the launch.
     async fn keeper_skills(&self, pull: &PullRequest) -> Result<Vec<ariadne_store::Skill>> {
@@ -222,6 +208,18 @@ impl Launcher {
     }
 
     /// [`Self::spawn_ctx`] with the skills already decided.
+    /// Whether the requester of `session` is the user: its task has no parent,
+    /// so it has no orchestrator
+    /// (prompts-and-simplified-technical-english, "Requester by the parent of
+    /// a task").
+    async fn user_is_requester(&self, session: &AgentSession) -> Result<bool> {
+        let Some(task_id) = &session.task_id else {
+            return Ok(false);
+        };
+        let task = self.store.get_task(task_id).await?;
+        Ok(!self.store.is_subtask(&task).await?)
+    }
+
     async fn spawn_ctx_with(
         &self,
         session: &AgentSession,
@@ -238,31 +236,34 @@ impl Launcher {
         // still open any skill the link carries, and a resume never keeps a
         // stale link behind an empty staffing.
         let skills_dir = link_skills(&run_dir, &self.cfg.skills_dir)?;
+        // The agent of a step has the texts of its seat: the agent's, or the
+        // orchestrator's for the agent of a fan-out step (planning-a-goal,
+        // "Agents of the specification workflow"). Its requester is a fact
+        // of its task.
+        let step_agent = session.pull_request_id.is_none() && session.is_step_agent();
+        let user_requester = step_agent && self.user_is_requester(session).await?;
         let system_prompt = match session.pull_request_id {
             Some(_) => prompts::pull_request_system_prompt(seat, &skills, Some(&skills_dir)),
+            None if step_agent => {
+                prompts::step_system_prompt(seat, user_requester, &skills, Some(&skills_dir))
+            }
             None => prompts::system_prompt(seat, &skills, Some(&skills_dir)),
         };
         let skill_index = prompts::skill_index(&skills, Some(&skills_dir));
-        let text_seat = match session.pull_request_id {
-            Some(_) => prompts::pull_request_seat(seat),
-            None => seat,
+        let skill_supplements = match session.pull_request_id {
+            Some(_) => prompts::skill_supplements(prompts::pull_request_seat(seat), &skills),
+            None if step_agent => prompts::step_skill_supplements(seat, &skills),
+            None => prompts::skill_supplements(seat, &skills),
         };
-        let skill_supplements = prompts::skill_supplements(text_seat, &skills);
-        if session.goal_id.is_none()
-            && session.pull_request_id.is_none()
-            && session.task_id.is_none()
-        {
-            anyhow::bail!("a staffed session needs a goal, task, or pull request");
+        let tool_env = SpecificationTool::ALL
+            .into_iter()
+            .filter(|tool| skills.iter().any(|skill| skill.name == tool.as_str()))
+            .flat_map(|tool| tool.env())
+            .map(|(name, value)| (name.to_string(), value.to_string()))
+            .collect();
+        if session.pull_request_id.is_none() && session.task_id.is_none() {
+            anyhow::bail!("a staffed session needs a task or a pull request");
         }
-        // The orchestrator plans in its agent's plan mode while its goal is
-        // in planning (acp-runtime, "Launches with plan mode"). No other seat
-        // changes mode.
-        let plan_mode = match (&session.goal_id, &session.pull_request_id) {
-            (Some(goal_id), None) if seat == Seat::Orchestrator => {
-                self.store.get_goal(goal_id).await?.status() == GoalStatus::Planning
-            }
-            _ => false,
-        };
         let explanation_id = match seat {
             Seat::Explainer => self
                 .store
@@ -282,7 +283,6 @@ impl Launcher {
             // Minted here, once per launch: the row is told it in
             // [`Self::launch`], before the agent it belongs to exists.
             launch_id: ariadne_core::id::new_id(),
-            goal_id: session.goal_id.clone(),
             task_id: session.task_id.clone(),
             pull_request_id: session.pull_request_id.clone(),
             explanation_id,
@@ -294,12 +294,13 @@ impl Launcher {
             system_prompt,
             skill_index,
             skill_supplements,
+            user_requester,
+            tool_env,
             skills_dir: Some(skills_dir),
             initial_prompt,
             model,
             effort: session.effort.clone(),
             extra_flags,
-            plan_mode,
         })
     }
 
@@ -334,12 +335,10 @@ impl Launcher {
         // checkout and the session's branch by placeholders: the task's
         // branch for a column's agent, the request's head for a review
         // session.
-        let mut task_branch = None;
-        let repository = match &session.task_id {
+        let (repository_id, branch) = match &session.task_id {
             Some(task_id) => {
                 let task = self.store.get_task(task_id).await?;
-                task_branch = Some(task.branch.clone());
-                Some(self.store.get_repository(&task.repo_id).await?)
+                (task.repo_id, task.branch)
             }
             // A pull request session works in its request's repository, on
             // the request's head branch (pull-requests).
@@ -347,19 +346,14 @@ impl Launcher {
                 let pull = self
                     .pull_view(session.pull_request_id.as_deref().unwrap_or_default())
                     .await?;
-                task_branch = Some(pull.head_branch.clone());
-                Some(self.store.get_repository(&pull.repository_id).await?)
+                (pull.repository_id, pull.head_branch)
             }
-            None if session.goal_id.is_some() => Some(
-                self.store
-                    .get_goal_repository(session.goal_id.as_deref().context("session has no goal")?)
-                    .await?,
-            ),
             None => anyhow::bail!("session has no repository"),
-        }
-        .context("session has no repository")?;
+        };
+        let repository = self.store.get_repository(&repository_id).await?;
+        // A parent of the upgrade has no branch to name.
+        let task_branch = Some(branch).filter(|branch| !branch.is_empty());
         let permission_mode = repository.permission_mode();
-        let repository_id = repository.id;
         let repository_path = repository.path;
         self.acp.set_task_branch(&session.id, task_branch);
         let agent_id = agent_of(&session.model);
@@ -399,10 +393,6 @@ impl Launcher {
                 permission_mode,
                 default_mode: crate::acp::starts_in_default_mode(agent_id),
                 gateway,
-                orchestrated_goal: match (session.seat(), &session.pull_request_id) {
-                    (Some(Seat::Orchestrator), None) => session.goal_id.clone(),
-                    _ => None,
-                },
             })
             .await
             .context("spawning the ACP agent")?;
@@ -486,7 +476,7 @@ impl Launcher {
             })
             .await?;
         for s in sessions.into_iter().rev() {
-            if s.seat() == Some(Seat::Agent)
+            if s.is_step_agent()
                 && s.task_agent_id.as_deref() == Some(agent_id)
                 && let Some(internal) = self.has_conversation(&s).await?
             {
@@ -550,14 +540,13 @@ impl Launcher {
     /// is for the fresh spawn that supersedes a row instead of reviving it.
     ///
     /// "Replaces" is the identity a spawn is refused for: the seat on this
-    /// goal and task, and for a column's agent the staffed agent too, since
+    /// task, and for a column's agent the staffed agent too, since
     /// the agents of a task's columns are siblings that only their agent row
     /// tells apart.
     async fn clear_superseded_attention(&self, session: &AgentSession) {
         let Ok(siblings) = self
             .store
             .list_sessions(SessionFilter {
-                goal_id: session.goal_id.clone(),
                 task_id: session.task_id.clone(),
                 ..Default::default()
             })
@@ -570,8 +559,7 @@ impl Launcher {
                 && previous.task_id == session.task_id
                 && previous.pull_request_id == session.pull_request_id
                 && previous.seat() == session.seat()
-                && (previous.seat() != Some(Seat::Agent)
-                    || previous.task_agent_id == session.task_agent_id)
+                && (!previous.is_step_agent() || previous.task_agent_id == session.task_agent_id)
                 && previous.attention_reason().is_some()
             {
                 tracing::info!(
@@ -584,88 +572,6 @@ impl Launcher {
         }
     }
 
-    /// The briefing an orchestrator starts on, for a spawn and a switch
-    /// alike: the goal, its workflow with every column, and its repository.
-    async fn orchestrator_briefing(
-        &self,
-        goal: &ariadne_store::Goal,
-        repo: &Repository,
-    ) -> Result<String> {
-        let template = prompts::template_for(PromptKind::OrchestratorBriefing);
-        let steps = self.store.goal_steps(&goal.id).await?;
-        Ok(prompts::orchestrator_briefing(template, goal, repo, &steps))
-    }
-
-    /// Spawn the orchestrator in the goal's repository checkout.
-    pub async fn spawn_orchestrator(&self, goal_id: &str) -> Result<AgentSession> {
-        let goal = self.store.get_goal(goal_id).await?;
-        let repo = self.store.get_repository(&goal.repository_id).await?;
-        self.assert_no_live_session(Some(goal_id), None, Seat::Orchestrator, None)
-            .await?;
-
-        let session = self
-            .store
-            .create_session(NewSession {
-                goal_id: Some(goal.id.clone()),
-                task_id: None,
-                seat: Some(Seat::Orchestrator),
-                task_agent_id: None,
-                model: goal.model.clone(),
-                effort: goal.effort.clone(),
-                worktree_path: None,
-                pull_request_id: None,
-            })
-            .await?;
-
-        let briefing = self.orchestrator_briefing(&goal, &repo).await?;
-        self.spawn(&session, PathBuf::from(&repo.path), briefing)
-            .await?;
-        self.store
-            .get_session(&session.id)
-            .await
-            .map_err(Into::into)
-    }
-
-    /// Resume the goal's orchestrator in place — the same row, on the
-    /// conversation it left behind — or spawn a first one where there is
-    /// nothing to resume.
-    ///
-    /// One orchestrator per goal, for the whole goal: it holds the plan and
-    /// what the user agreed with it. An agent process that went away — a
-    /// daemon restart takes every one down — is that same orchestrator put
-    /// back on its feet, not a stranger starting from the briefing.
-    pub(crate) async fn resume_orchestrator(
-        &self,
-        goal_id: &str,
-        instruction: &str,
-    ) -> Result<AgentSession> {
-        let repo = self.store.get_goal_repository(goal_id).await?;
-        let sessions = self
-            .store
-            .list_sessions(SessionFilter {
-                goal_id: Some(goal_id.to_string()),
-                ..Default::default()
-            })
-            .await?;
-        let mut found = None;
-        for s in sessions.into_iter().rev() {
-            if s.seat() == Some(Seat::Orchestrator)
-                && let Some(internal) = self.has_conversation(&s).await?
-            {
-                found = Some((s, internal));
-                break;
-            }
-        }
-        let Some((previous, internal)) = found else {
-            return self.spawn_orchestrator(goal_id).await;
-        };
-        self.assert_no_live_session(Some(goal_id), None, Seat::Orchestrator, None)
-            .await?;
-        let session = self.store.restart_session(&previous.id, None).await?;
-        self.launch_resumed(&session, PathBuf::from(&repo.path), &internal, instruction)
-            .await
-    }
-
     /// Launch one workflow agent on the task's shared branch and worktree:
     /// its earlier conversation resumed where it left one on the pin the
     /// agent still has, a fresh one where it did not, where the last launch
@@ -675,20 +581,18 @@ impl Launcher {
     /// the old one stays as history. The scheduler supplies the durable column
     /// prompt after this launch.
     pub async fn start_step_agent(&self, task: &Task, agent: &TaskAgent) -> Result<AgentSession> {
-        self.assert_no_live_session(
-            task.goal_id.as_deref(),
-            Some(&task.id),
-            Seat::Agent,
-            Some(&agent.id),
-        )
-        .await?;
-        let repo = self.store.get_repository(&task.repo_id).await?;
-        let worktree = self
-            .task_worktree(
-                task,
-                &repo,
-                task.worktree_path.as_deref().map(PathBuf::from),
-            )
+        // The agent of a fan-out step has the orchestrator seat, and each
+        // other step agent the agent seat (workflows, "Subflow of a fan-out
+        // step").
+        let steps = self.store.task_steps(task).await?;
+        let seat = match ariadne_store::works_fan_out(&steps, &agent.step) {
+            true => Seat::Orchestrator,
+            false => Seat::Agent,
+        };
+        self.assert_no_live_session(Some(&task.id), seat, Some(&agent.id))
+            .await?;
+        let (cwd, worktree) = self
+            .agent_place(task, task.worktree_path.as_deref().map(PathBuf::from))
             .await?;
         let previous = self.resumable_session(&task.id, &agent.id).await?;
         let (session, internal) = match previous {
@@ -699,7 +603,7 @@ impl Launcher {
             {
                 (
                     self.store
-                        .restart_session(&previous.id, Some(&worktree.display().to_string()))
+                        .restart_session(&previous.id, worktree.as_deref())
                         .await?,
                     Some(internal),
                 )
@@ -707,20 +611,19 @@ impl Launcher {
             _ => (
                 self.store
                     .create_session(NewSession {
-                        goal_id: task.goal_id.clone(),
                         task_id: Some(task.id.clone()),
-                        seat: Some(Seat::Agent),
+                        seat: Some(seat),
                         task_agent_id: Some(agent.id.clone()),
                         model: agent.model.clone(),
                         effort: agent.effort.clone(),
-                        worktree_path: Some(worktree.display().to_string()),
+                        worktree_path: worktree,
                         pull_request_id: None,
                     })
                     .await?,
                 None,
             ),
         };
-        let ctx = self.spawn_ctx(&session, worktree, String::new()).await?;
+        let ctx = self.spawn_ctx(&session, cwd, String::new()).await?;
         let mut plan = match internal {
             Some(internal) => plan_resume(&ctx, &internal, "")?,
             None => plan_spawn(&ctx)?,
@@ -736,19 +639,67 @@ impl Launcher {
     pub async fn step_first_briefing(
         &self,
         task: &Task,
-        step: &ariadne_store::GoalStep,
+        step: &ariadne_store::TaskStep,
         previous: &str,
     ) -> Result<String> {
         let task = self.store.get_task(&task.id).await?;
-        let repo = self.store.get_repository(&task.repo_id).await?;
-        Ok(prompts::step_briefing(
+        let repo = self.briefed_repository(&task).await?;
+        let briefing = prompts::step_briefing(
             prompts::template_for(PromptKind::StepBriefing),
             &task,
             &repo,
             &self.store.task_base_branch(&task).await?,
             step,
             previous,
+        );
+        let briefing = match &task.issue_url {
+            Some(url) if self.is_first_agent(&task, step).await? => {
+                format!(
+                    "{briefing}\n\n{}",
+                    prompts::issue_briefing(url, task.landing())
+                )
+            }
+            _ => briefing,
+        };
+        // The agent of a fan-out step staffs each subtask on the steps of the
+        // subflow, so its briefing names them (planning-a-goal, "Content of
+        // the orchestrator briefing").
+        let Some(subflow) = &step.subflow else {
+            return Ok(briefing);
+        };
+        let workflow = self
+            .store
+            .task_workflow(&task.id)
+            .await?
+            .unwrap_or_default();
+        Ok(format!(
+            "{briefing}\n\n{}",
+            prompts::subflow_briefing(&workflow, step, subflow)
         ))
+    }
+
+    /// Whether `step` is the work of the first agent of `task`.
+    async fn is_first_agent(&self, task: &Task, step: &ariadne_store::TaskStep) -> Result<bool> {
+        let steps = self.store.task_steps(task).await?;
+        Ok(ariadne_store::agent_parts(&steps)
+            .next()
+            .is_some_and(|first| first.id == step.id))
+    }
+
+    /// The repository of `task` as a briefing names it. The `Repo:` line of a
+    /// subtask is the checkout that holds its base branch: the worktree of
+    /// its parent, where the parent has one, and else the primary checkout
+    /// (prompts-and-simplified-technical-english, "Repo line of a subtask
+    /// briefing").
+    async fn briefed_repository(&self, task: &Task) -> Result<Repository> {
+        let mut repo = self.store.get_repository(&task.repo_id).await?;
+        if let Some(parent) = self.store.parent_of(task).await?
+            && let Some(worktree) = parent.worktree_path
+            && Path::new(&worktree).is_dir()
+        {
+            repo.path = worktree;
+        }
+        Ok(repo)
     }
 
     /// The briefing of the column's entry that `transitions` ends on, and
@@ -764,13 +715,13 @@ impl Launcher {
     pub(crate) async fn column_entry_briefing(
         &self,
         task: &Task,
-        steps: &[ariadne_store::GoalStep],
-        step: &ariadne_store::GoalStep,
+        steps: &[ariadne_store::TaskStep],
+        StepWork { step, part }: StepWork<'_>,
         transitions: &[ariadne_store::TaskTransition],
         fresh: bool,
     ) -> Result<(String, bool)> {
         let (mut briefing, full) = self
-            .entry_briefing(task, steps, step, transitions, fresh)
+            .entry_briefing(task, steps, StepWork { step, part }, transitions, fresh)
             .await?;
         if let Some(conflicts) = self.open_merge_conflicts(task, step).await? {
             briefing.push_str("\n\n");
@@ -783,17 +734,15 @@ impl Launcher {
     async fn entry_briefing(
         &self,
         task: &Task,
-        steps: &[ariadne_store::GoalStep],
-        step: &ariadne_store::GoalStep,
+        steps: &[ariadne_store::TaskStep],
+        StepWork { step, part }: StepWork<'_>,
         transitions: &[ariadne_store::TaskTransition],
         fresh: bool,
     ) -> Result<(String, bool)> {
         let Some((entry, before)) = transitions.split_last() else {
-            return Ok((self.step_first_briefing(task, step, "").await?, true));
+            return Ok((self.step_first_briefing(task, part, "").await?, true));
         };
-        let seen = before
-            .iter()
-            .any(|t| t.to_status == "in_progress" && t.to_step.as_ref() == Some(&step.id));
+        let seen = before.iter().any(|t| t.enters(&step.id));
         let retry = entry.from_status == "ready"
             && transitions
                 .iter()
@@ -814,14 +763,15 @@ impl Launcher {
             })
             .unwrap_or("");
         if !seen {
-            return Ok((self.step_first_briefing(task, step, reason).await?, true));
+            return Ok((self.step_first_briefing(task, part, reason).await?, true));
         }
         let direction = if retry {
             "retry"
         } else if entry.from_step.as_ref().is_some_and(|id| {
+            // The user can send a step back to itself.
             steps
                 .iter()
-                .any(|s| &s.id == id && s.ordinal > step.ordinal)
+                .any(|s| &s.id == id && s.ordinal >= step.ordinal)
         }) {
             "back"
         } else {
@@ -830,7 +780,7 @@ impl Launcher {
         let ret = prompts::step_return(
             prompts::template_for(PromptKind::StepReturn),
             task,
-            step,
+            part,
             direction,
             reason,
         );
@@ -839,7 +789,7 @@ impl Launcher {
         }
         // The return reason is in the return part only.
         let previous = previous_report(transitions, steps, step);
-        let first = self.step_first_briefing(task, step, previous).await?;
+        let first = self.step_first_briefing(task, part, previous).await?;
         Ok((format!("{first}\n\n{ret}"), true))
     }
 
@@ -847,19 +797,46 @@ impl Launcher {
     /// calls that end it.
     pub async fn task_first_briefing(&self, task: &Task) -> Result<String> {
         let task = self.store.get_task(&task.id).await?;
-        let repo = self.store.get_repository(&task.repo_id).await?;
+        let repo = self.briefed_repository(&task).await?;
         let base = self.store.task_base_branch(&task).await?;
         Ok(prompts::task_briefing(&task, &repo, &base))
     }
 
-    /// Legacy linked goals and all worker drafts use the fetched base.
-    pub(crate) async fn uses_worker_base(
+    /// The task that runs a legacy far task and each worker draft use the
+    /// fetched base.
+    pub(crate) async fn uses_worker_base(&self, task: &Task) -> Result<bool, StoreError> {
+        Ok(task.origin_task_id.is_some()
+            || self.store.remote_task_context(&task.id).await?.is_some())
+    }
+
+    /// Whether a create named the base that `task` starts from: that of the
+    /// task, or that of a parent with no branch (goal-and-task-lifecycle,
+    /// "Base in effect of a subtask").
+    pub(crate) async fn names_base(&self, task: &Task) -> Result<bool, StoreError> {
+        Ok(match self.store.parent_of(task).await? {
+            Some(parent) if parent.branch.is_empty() => parent.base_branch.is_some(),
+            _ => task.base_branch.is_some(),
+        })
+    }
+
+    /// Where an agent of `task` works, and the worktree that its session
+    /// records. That is the worktree of the task, and for a parent that the
+    /// upgrade made the primary checkout, which no session records:
+    /// the cleanup of a task removes each worktree of its sessions
+    /// (repositories-branches-and-worktrees, "Place of the agent of a task from
+    /// a goal").
+    async fn agent_place(
         &self,
         task: &Task,
-        goal: &Goal,
-    ) -> Result<bool, StoreError> {
-        Ok(goal.origin_goal_id.is_some()
-            || self.store.remote_task_context(&task.id).await?.is_some())
+        keep: Option<PathBuf>,
+    ) -> Result<(PathBuf, Option<String>)> {
+        let repo = self.store.get_repository(&task.repo_id).await?;
+        if task.branch.is_empty() {
+            return Ok((PathBuf::from(repo.path), None));
+        }
+        let worktree = Box::pin(self.task_worktree(task, &repo, keep)).await?;
+        let recorded = worktree.display().to_string();
+        Ok((worktree, Some(recorded)))
     }
 
     /// The task's one worktree, checked out on its branch: created on the
@@ -877,12 +854,22 @@ impl Launcher {
         repo: &Repository,
         keep: Option<PathBuf>,
     ) -> Result<PathBuf> {
+        // The parent of a subtask of a worker is a task of its source.
+        let parent = match &task.parent_id {
+            Some(parent) => Some(parent.clone()),
+            None => self
+                .store
+                .remote_task_context(&task.id)
+                .await?
+                .and_then(|context| context.parent())
+                .map(|parent| parent.id),
+        };
         let worktree = match keep {
             Some(existing) if existing.is_dir() => existing,
             _ => self
                 .cfg
                 .worktree_root
-                .join(task.goal_id.as_deref().map(tail).unwrap_or("tasks"))
+                .join(parent.as_deref().map(tail).unwrap_or("tasks"))
                 .join(format!("{}-eng", tail(&task.id))),
         };
         // A task that moved here starts its branch afresh, once (hosts): the
@@ -904,11 +891,11 @@ impl Launcher {
                 .await?;
         }
         if !worktree.exists() {
-            let goal = self.store.task_goal(task).await?;
             let base = self.store.task_base_branch(task).await?;
+            let named_base = self.names_base(task).await?;
             let repo_path = Path::new(&repo.path);
             std::fs::create_dir_all(worktree.parent().unwrap())?;
-            if self.uses_worker_base(task, &goal).await? {
+            if self.uses_worker_base(task).await? {
                 let remote = repo.forge.as_ref().map_or("origin", |f| f.remote.as_str());
                 self.git
                     .add_linked_worktree(
@@ -917,7 +904,7 @@ impl Launcher {
                         &task.branch,
                         &base,
                         remote,
-                        goal.base_branch.is_some(),
+                        named_base,
                     )
                     .await?;
             } else {
@@ -925,7 +912,7 @@ impl Launcher {
                 // unborn base of the repository, never on a named base that is
                 // gone (repositories-branches-and-worktrees, "Named base that is
                 // gone at a start").
-                if goal.base_branch.is_some()
+                if named_base
                     && !self
                         .git
                         .has_base(repo_path, &base, &repo.base_branch)
@@ -950,6 +937,30 @@ impl Launcher {
             .await?;
         // There is a tree to commit in now: follow what the branch does.
         self.branches.watch(task, Path::new(&repo.path));
+        Ok(worktree)
+    }
+
+    /// The worktree that has the branch of `parent` checked out, which takes
+    /// the squash of a far subtask (hosts). It is created where it is not on
+    /// disk.
+    pub(crate) async fn parent_worktree(
+        &self,
+        parent: &Task,
+        repo: &Repository,
+    ) -> Result<PathBuf> {
+        let path = Path::new(&repo.path);
+        if let Some(worktree) = self.git.worktree_on(path, &parent.branch).await? {
+            return Ok(worktree);
+        }
+        let keep = parent.worktree_path.as_deref().map(PathBuf::from);
+        let worktree = self.task_worktree(parent, repo, keep).await?;
+        if self.git.worktree_on(path, &parent.branch).await?.is_none() {
+            anyhow::bail!(
+                "the worktree {} is not on the branch {}",
+                worktree.display(),
+                parent.branch
+            );
+        }
         Ok(worktree)
     }
 
@@ -985,7 +996,7 @@ impl Launcher {
     pub(crate) async fn open_merge_conflicts(
         &self,
         task: &Task,
-        step: &ariadne_store::GoalStep,
+        step: &ariadne_store::TaskStep,
     ) -> Result<Option<String>> {
         let recorded = self.store.merge_conflicts(&task.id, &step.id).await?;
         if recorded.is_empty() {
@@ -1060,20 +1071,16 @@ impl Launcher {
             .internal_session_id
             .as_deref()
             .context("session has no internal agent id to resume from")?;
-        let goal = match previous.goal_id.as_deref() {
-            Some(_) => Some(self.store.session_goal(&previous).await?),
-            None => None,
-        };
-        if goal
-            .as_ref()
-            .is_some_and(|goal| goal.status() == ariadne_core::GoalStatus::Cancelled)
-        {
-            anyhow::bail!("cannot revive a session of a cancelled goal");
-        }
         let task = match previous.task_id.as_deref() {
             Some(id) => Some(self.store.get_task(id).await?),
             None => None,
         };
+        if task
+            .as_ref()
+            .is_some_and(|task| task.status() == TaskStatus::Cancelled)
+        {
+            anyhow::bail!("cannot revive a session of a cancelled task");
+        }
         let cwd = match previous.worktree_path.as_deref().map(PathBuf::from) {
             Some(path) if path.is_dir() => path,
             _ => match &task {
@@ -1085,12 +1092,7 @@ impl Launcher {
                         .await?;
                     PathBuf::from(self.store.get_repository(&pull.repository_id).await?.path)
                 }
-                None => match &goal {
-                    Some(goal) => {
-                        PathBuf::from(self.store.get_repository(&goal.repository_id).await?.path)
-                    }
-                    None => anyhow::bail!("session has no goal, task or pull request"),
-                },
+                None => anyhow::bail!("session has no task and no pull request"),
             },
         };
         if !cwd.is_dir() {
@@ -1100,12 +1102,9 @@ impl Launcher {
             );
         }
         // A user can continue the conversation after its scheduled work ended.
-        if goal
+        if task
             .as_ref()
-            .is_some_and(|goal| goal.status().is_terminal())
-            || task
-                .as_ref()
-                .is_some_and(|task| task.status().is_terminal())
+            .is_some_and(|task| task.status().is_terminal())
         {
             self.acp.preserve_user_resume(&previous.id);
         }
@@ -1146,10 +1145,16 @@ impl Launcher {
             old.seat() != Some(Seat::Explainer),
             "an explainer session keeps its model: start a new explanation"
         );
-        if old.goal_id.is_some()
-            && self.store.session_goal(&old).await?.status() == GoalStatus::Cancelled
-        {
-            anyhow::bail!("cannot switch a session of a cancelled goal");
+        if let Some(task_id) = &old.task_id {
+            let task = self.store.get_task(task_id).await?;
+            anyhow::ensure!(
+                task.status() != TaskStatus::Cancelled,
+                "cannot switch a session of a cancelled task"
+            );
+            anyhow::ensure!(
+                !old.is_step_agent() || !task.waits_for_approval(),
+                "the task waits for the approval of the user: switch its agent after the answer"
+            );
         }
         // One successor per session: a switch repeated against the old id
         // would start a second agent on the seat. Two switches that race past
@@ -1215,22 +1220,16 @@ impl Launcher {
         // The old agent is gone, so a live agent on the seat now is another
         // session's: the seat is taken, and this switch starts nothing.
         if let Some(seat) = old.seat()
-            && (old.goal_id.is_some() || old.task_id.is_some())
+            && old.task_id.is_some()
         {
-            self.assert_no_live_session(
-                old.goal_id.as_deref(),
-                old.task_id.as_deref(),
-                seat,
-                old.task_agent_id.as_deref(),
-            )
-            .await?;
+            self.assert_no_live_session(old.task_id.as_deref(), seat, old.task_agent_id.as_deref())
+                .await?;
         }
 
         let plan = match old.seat() {
             None => anyhow::bail!("session has no seat"),
-            Some(Seat::Orchestrator) => self.orchestrator_switch(&old).await?,
             Some(_) if old.pull_request_id.is_some() => self.pull_request_switch(&old).await?,
-            Some(Seat::Agent) => self.agent_switch(&old).await?,
+            Some(Seat::Agent | Seat::Orchestrator) => self.agent_switch(&old).await?,
             Some(Seat::Reviewer | Seat::Keeper | Seat::Explainer) => {
                 anyhow::bail!("a review or keeper session works for a request")
             }
@@ -1251,7 +1250,6 @@ impl Launcher {
             .store
             .create_switched_session(
                 NewSession {
-                    goal_id: old.goal_id.clone(),
                     task_id: old.task_id.clone(),
                     seat: old.seat(),
                     task_agent_id: old.task_agent_id.clone(),
@@ -1291,86 +1289,56 @@ impl Launcher {
     }
 
     /// Move the pin of the seat a switched session sits on, so a later spawn
-    /// or resume of the seat runs on the new one: the goal's for an
-    /// orchestrator, the staffed agent's for a column's agent.
-    /// A review session has no seat pin to move.
+    /// or resume of the seat runs on the new one: that of its staffed agent. A
+    /// review session has no seat pin to move.
     async fn move_seat_pin(&self, old: &AgentSession, pin: &AgentPin) -> Result<()> {
-        match (old.seat(), &old.task_agent_id, &old.goal_id) {
-            (Some(Seat::Orchestrator), _, Some(goal_id)) => {
-                self.store.set_goal_pin(goal_id, pin).await?;
-            }
-            (Some(Seat::Agent), Some(agent_id), _) => {
-                self.store.set_agent_pin(agent_id, pin).await?;
-            }
-            _ => {}
+        if let (Some(Seat::Agent | Seat::Orchestrator), Some(agent_id)) =
+            (old.seat(), &old.task_agent_id)
+        {
+            self.store.set_agent_pin(agent_id, pin).await?;
         }
         Ok(())
     }
 
     /// The nudge that restarts the work of `session`'s seat, with its prompt
-    /// kind: the orchestrator's resume, or the resume of its column. A
-    /// request's session has none: the next news is what it works on.
+    /// kind: the resume of its column. A request's session has none: the next news is what it works on.
     async fn seat_resume(&self, session: &AgentSession) -> Result<Option<(String, PromptKind)>> {
         if session.pull_request_id.is_some() {
             return Ok(None);
         }
         match session.seat() {
-            Some(Seat::Orchestrator) => {
-                let goal = self.store.session_goal(session).await?;
-                let template = prompts::template_for(PromptKind::OrchestratorResume);
-                Ok(Some((
-                    prompts::orchestrator_resume_briefing(template, &goal),
-                    PromptKind::OrchestratorResume,
-                )))
-            }
-            Some(Seat::Agent) => {
+            Some(Seat::Agent | Seat::Orchestrator) => {
                 let Some(task_id) = session.task_id.as_deref() else {
                     return Ok(None);
                 };
                 let task = self.store.get_task(task_id).await?;
                 let steps = self.store.task_steps(&task).await?;
-                if !steps.is_empty() {
+                let text = if steps.is_empty() {
+                    prompts::task_resume(&task)
+                } else {
                     let Some(agent_id) = session.task_agent_id.as_deref() else {
                         return Ok(None);
                     };
-                    let agent = self.store.get_task_agent(agent_id).await?;
-                    // The agent resumes on a column it works: its own, or
-                    // one that runs in its session (workflows).
-                    let column = task.step.as_deref().unwrap_or_default();
-                    if ariadne_store::agent_column(&steps, column) != agent.step {
+                    // The agent resumes on a column it works: its own, one
+                    // that runs in its session, or its member of a parallel
+                    // step while that one runs (workflows).
+                    let current = self.store.current_agents(&task).await?;
+                    let on = steps.iter().find(|s| Some(&s.id) == task.step.as_ref());
+                    let work = current
+                        .iter()
+                        .find(|agent| agent.id == agent_id)
+                        .zip(on)
+                        .and_then(|(agent, step)| StepWork::of(&steps, step, &agent.step));
+                    let Some(work) = work else {
                         return Ok(None);
-                    }
-                }
-                let text = match steps.iter().find(|s| Some(&s.id) == task.step.as_ref()) {
-                    Some(step) => prompts::agent_resume(
-                        prompts::template_for(PromptKind::AgentResume),
-                        &task,
-                        step,
-                    ),
-                    None if steps.is_empty() => prompts::task_resume(&task),
-                    None => return Ok(None),
+                    };
+                    let template = prompts::template_for(PromptKind::AgentResume);
+                    prompts::agent_resume(template, &task, work.part)
                 };
                 Ok(Some((text, PromptKind::AgentResume)))
             }
             _ => Ok(None),
         }
-    }
-
-    /// The orchestrator's switch: the goal's repository and briefing,
-    /// and the nudge a quiet orchestrator gets.
-    async fn orchestrator_switch(&self, old: &AgentSession) -> Result<SwitchPlan> {
-        let goal_id = old.goal_id.as_deref().context("session has no goal")?;
-        let goal = self.store.get_goal(goal_id).await?;
-        let repo = self.store.get_repository(&goal.repository_id).await?;
-        let briefing = self.orchestrator_briefing(&goal, &repo).await?;
-        let template = prompts::template_for(PromptKind::OrchestratorResume);
-        let resume = prompts::orchestrator_resume_briefing(template, &goal);
-        Ok(SwitchPlan {
-            worktree: None,
-            cwd: PathBuf::from(&repo.path),
-            briefing: Some(briefing),
-            resume: Some(resume),
-        })
     }
 
     /// A column agent's switch: the task's one worktree, the briefing a fresh
@@ -1390,42 +1358,41 @@ impl Launcher {
         let steps = self.store.task_steps(&task).await?;
         // A switch while the task is in a column that runs in this agent's
         // session briefs on that column (workflows); else on the agent's own.
-        let current = task
-            .step
-            .as_deref()
-            .filter(|step| ariadne_store::agent_column(&steps, step) == agent.step);
-        let column = current.unwrap_or(agent.step.as_str());
-        let step = steps.iter().find(|s| s.id == column);
-        if step.is_none() && !steps.is_empty() {
+        let work_of = |step| StepWork::of(&steps, step, &agent.step);
+        let work = steps
+            .iter()
+            .find(|step| Some(&step.id) == task.step.as_ref())
+            .and_then(work_of)
+            .or_else(|| {
+                let own = |work: &StepWork<'_>| work.part.id == agent.step;
+                steps.iter().filter_map(work_of).find(own)
+            });
+        if work.is_none() && !steps.is_empty() {
             anyhow::bail!("the agent's column is not one of the task's");
         }
-        let repo = self.store.get_repository(&task.repo_id).await?;
-        let worktree = self
-            .task_worktree(
+        let (cwd, worktree) = self
+            .agent_place(
                 &task,
-                &repo,
                 task.worktree_path
                     .clone()
                     .or_else(|| old.worktree_path.clone())
                     .map(PathBuf::from),
             )
             .await?;
-        let (briefing, resume) = match step {
-            Some(step) => {
+        let (briefing, resume) = match work {
+            Some(work) => {
                 let mut transitions = self.store.list_task_transitions(&task.id).await?;
-                let entry = transitions.iter().rposition(|t| {
-                    t.to_status == "in_progress" && t.to_step.as_ref() == Some(&step.id)
-                });
+                let entry = transitions.iter().rposition(|t| t.enters(&work.step.id));
                 transitions.truncate(entry.map_or(0, |i| i + 1));
                 let (mut briefing, _) = self
-                    .column_entry_briefing(&task, &steps, step, &transitions, true)
+                    .column_entry_briefing(&task, &steps, work, &transitions, true)
                     .await?;
                 if let Some(brief) = &agent.brief {
                     briefing.push_str("\n\n");
                     briefing.push_str(brief);
                 }
                 let template = prompts::template_for(PromptKind::AgentResume);
-                (briefing, prompts::agent_resume(template, &task, step))
+                (briefing, prompts::agent_resume(template, &task, work.part))
             }
             None => (
                 self.task_first_briefing(&task).await?,
@@ -1433,8 +1400,8 @@ impl Launcher {
             ),
         };
         Ok(SwitchPlan {
-            worktree: Some(worktree.display().to_string()),
-            cwd: worktree,
+            worktree,
+            cwd,
             briefing: Some(briefing),
             resume: Some(resume),
         })
@@ -1499,6 +1466,28 @@ impl Launcher {
                 acp.wake_task(&task_id);
             }
         });
+    }
+
+    /// End each agent of a task that waits for the user, once its turn ends
+    /// (scheduler-attention-and-watchdogs, "Quiet wait for an approval"). The
+    /// next work starts it again on its own conversation. A session that the
+    /// user resumed stays, and so does an explainer.
+    pub(crate) async fn end_waiting_agents(&self, task_id: &str) -> Result<()> {
+        let live = self
+            .store
+            .list_sessions(SessionFilter {
+                task_id: Some(task_id.to_string()),
+                live_only: true,
+                ..Default::default()
+            })
+            .await?;
+        for session in live {
+            if !self.acp.is_user_resumed(&session.id) && session.seat() != Some(Seat::Explainer) {
+                self.kill_session_after_turn(&session.id, Some(task_id))
+                    .await;
+            }
+        }
+        Ok(())
     }
 
     /// Follow the branch of every task that already has a worktree.
@@ -1610,8 +1599,7 @@ impl Launcher {
 
         // Tracked so the prune below runs only over a repository this call
         // actually changed: a settled task — its worktrees already gone —
-        // is reconciled again every tick for as long as its goal stays
-        // `cancelled` or `completed`, and a `git worktree prune` spawned on
+        // can be reconciled again on a later tick, and a `git worktree prune` spawned on
         // every one of those ticks forever is a process the repository has
         // nothing new to tell it about.
         let mut removed_a_worktree = false;
@@ -1654,9 +1642,9 @@ impl Launcher {
                     removed_a_worktree = true;
                 }
             }
-            // Cleared only once the directory is actually gone: a goal
-            // settled long ago is reconciled again every tick for as long
-            // as this stays set, which is also what gets a failed removal
+            // Cleared only once the directory is actually gone: an ended
+            // task is reconciled again every tick for as long as this stays
+            // set, which is also what gets a failed removal
             // retried rather than forgotten.
             if !wt.exists() {
                 self.store.set_task_worktree(&task.id, None).await?;
@@ -1673,6 +1661,7 @@ impl Launcher {
         // repository directory is gone went with it.
         if delete_branch
             && task.status() == TaskStatus::Finished
+            && !task.branch.is_empty()
             && task.branch != repo.base_branch
             && repo_path.is_dir()
             && !self
@@ -1734,8 +1723,7 @@ impl Launcher {
         }
     }
 
-    /// Whether the branch of `task` is the named base of a goal or of a task
-    /// that has not ended in the same checkout. One checkout can have two
+    /// Whether the branch of `task` is the named base of another task that has not ended in the same checkout. One checkout can have two
     /// registrations, so the checkouts compare by their Git common directory.
     async fn is_base_of_unfinished_work(&self, repo_path: &Path, task: &Task) -> Result<bool> {
         let paths = self.store.checkouts_based_on(&task.branch).await?;
@@ -1837,8 +1825,8 @@ async fn kill_gated_session(
 
 /// A review session: its worktree detached at the request's head, its row,
 /// and its agent (reviewing-a-request). The daemon staffs it on the pin asked
-/// directly on the row; no goal, task or orchestrator is behind it. A request
-/// of the user's own has none: its task's `pr` column keeps it (workflows),
+/// directly on the row; no task or orchestrator is behind it. A request
+/// of the user's own has none: its task's landing step keeps it (workflows),
 /// unless the user asked Ariadne to keep it by hand instead, on a keeper
 /// session of its own (babysitting-a-request-by-hand).
 impl Launcher {
@@ -2178,7 +2166,7 @@ impl Launcher {
     }
 
     /// Start a fresh review session on a request: its worktree detached at
-    /// the head, a row on the operation's task and agent, with no goal, titled by the
+    /// the head, a row on the operation's task and agent, titled by the
     /// request, and an agent on `pin` that loads `pr-reviewer` and is briefed
     /// on the request.
     pub async fn spawn_pull_request_session(
@@ -2196,7 +2184,6 @@ impl Launcher {
         let session = self
             .store
             .create_session(NewSession {
-                goal_id: None,
                 task_id: owner.map(|o| o.task.id.clone()),
                 seat: Some(seat),
                 task_agent_id: owner.map(|o| o.agent.id.clone()),
@@ -2315,7 +2302,7 @@ impl Launcher {
     /// Start a fresh keeper session on a request asked
     /// for by hand (babysitting-a-request-by-hand): its worktree on a local
     /// branch cut from the fetched head, a row on the operation's task and
-    /// agent, with no goal, titled by the request, and an agent on `pin` that
+    /// agent, titled by the request, and an agent on `pin` that
     /// loads `pr-babysit` and is briefed on the request.
     pub async fn spawn_keeper_session(
         &self,
@@ -2332,7 +2319,6 @@ impl Launcher {
         let session = self
             .store
             .create_session(NewSession {
-                goal_id: None,
                 task_id: owner.map(|o| o.task.id.clone()),
                 seat: Some(seat),
                 task_agent_id: owner.map(|o| o.agent.id.clone()),
@@ -2821,8 +2807,8 @@ const HANDOFF_BUDGET: usize = 240_000;
 /// before it.
 pub(crate) fn previous_report<'a>(
     transitions: &'a [ariadne_store::TaskTransition],
-    steps: &[ariadne_store::GoalStep],
-    step: &ariadne_store::GoalStep,
+    steps: &[ariadne_store::TaskStep],
+    step: &ariadne_store::TaskStep,
 ) -> &'a str {
     transitions[..transitions.len().saturating_sub(1)]
         .iter()
@@ -2838,6 +2824,33 @@ pub(crate) fn previous_report<'a>(
         })
         .and_then(|t| t.reason.as_deref())
         .unwrap_or("")
+}
+
+/// What one agent works: the step that the task is on or enters, and the part
+/// of it that the agent has. The part is a member of a parallel step, and the
+/// step itself elsewhere: the moves of the task name the step, and the texts
+/// for the agent name its part.
+#[derive(Clone, Copy)]
+pub(crate) struct StepWork<'a> {
+    pub(crate) step: &'a ariadne_store::TaskStep,
+    pub(crate) part: &'a ariadne_store::TaskStep,
+}
+
+impl<'a> StepWork<'a> {
+    /// What the agent staffed on `column` has of `step`. None where it works
+    /// no part of it.
+    pub(crate) fn of(
+        steps: &[ariadne_store::TaskStep],
+        step: &'a ariadne_store::TaskStep,
+        column: &str,
+    ) -> Option<Self> {
+        let part = match step.is_parallel() {
+            true => step.members.iter().find(|member| member.id == column)?,
+            false if ariadne_store::agent_column(steps, &step.id) == column => step,
+            false => return None,
+        };
+        Some(Self { step, part })
+    }
 }
 
 struct SwitchPlan {

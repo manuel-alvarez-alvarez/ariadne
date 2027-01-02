@@ -1,0 +1,19 @@
+name: develop-review-land
+description: For a small change that needs no specification. One agent builds it, one agent reviews it, and it lands.
+steps:
+  - id: develop
+    title: Develop
+    description: Build the task on its branch and commit it.
+    skills: [coding]
+    ranks: [fast, balanced, frontier, flagship]
+    gate: committed
+  - id: review
+    title: Review
+    description: Judge the change against the task and the repository rules. Fail the step with the changes to make.
+    skills: [code-review]
+    ranks: [balanced, frontier, flagship]
+  - id: land
+    title: Land
+    description: Land the task on the base branch, as the repository says.
+    session: develop
+    gate: landed

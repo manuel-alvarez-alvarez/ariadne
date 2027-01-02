@@ -1,4 +1,4 @@
-//! A request of mine is kept by the agent of the `pr` column of the task
+//! A request of mine is kept by the agent of the `land` column of the task
 //! that opened it, until a human merges or closes it (workflows,
 //! pull-requests): the detail fetch, the news handed to that agent's own
 //! session, the tools it answers through, and the cleanup once the request
@@ -19,10 +19,9 @@ use crate::common::{
 };
 use ariadne_api::SESSION_HEADER;
 use ariadne_api::tasks::TaskDto;
-use ariadne_core::{SessionStatus, TaskStatus};
+use ariadne_core::{Landing, SessionStatus, TaskStatus};
 use ariadne_daemon::forge::poll::Mode;
 use ariadne_daemon::scheduler::SchedEvent;
-use ariadne_store::defaults::PULL_REQUEST_WORKFLOW;
 use ariadne_store::{AgentSession, NewPullRequest, SessionFilter, Task};
 use tower::ServiceExt;
 
@@ -192,7 +191,7 @@ fn quiet_script() -> Value {
     script("OPEN", &[], json!([]))
 }
 
-/// A task of a `develop-review-pr` goal, walked to its `pr` column, whose
+/// A task that lands by a request, walked to its `land` column, whose
 /// agent opened its request: the request the ledger keeps for it, that
 /// agent's own session, and the checkout with its bare remote.
 struct Kept {
@@ -207,7 +206,7 @@ struct Kept {
     bare: PathBuf,
 }
 
-/// A task of a `develop-review-pr` goal, walked to its `pr` column, its
+/// A task that lands by a request, walked to its `land` column, its
 /// branch pushed: the request is not open yet, so its agent may open one
 /// with any body a test wants.
 struct ReadyToOpen {
@@ -225,13 +224,13 @@ async fn ready_to_open(script: Value) -> ReadyToOpen {
         .forge_cli(&stub)
         .await;
     let path = h.git_repo("repo");
-    let cast = h.active_cast_running(Some(PULL_REQUEST_WORKFLOW)).await;
+    let cast = h.active_cast_landing(Landing::Pr).await;
     with_forge(&h, &cast.repo).await;
     // The base is on the remote, as a forge's is: a merge is fetched from it.
     sh(&path, "git push -q origin main");
     let task = cast.task.clone();
     // The develop column commits the change, the review column passes it on,
-    // and the `pr` column's agent pushes the branch and opens the request.
+    // and the `land` column's agent pushes the branch and opens the request.
     let develop = h.step_session(&task, "develop").await;
     let worktree = PathBuf::from(develop.worktree_path.as_deref().unwrap());
     sh(
@@ -243,7 +242,7 @@ async fn ready_to_open(script: Value) -> ReadyToOpen {
     let review = h.step_session(&task, "review").await;
     h.complete_step(&task, &review, "The change passes review.")
         .await;
-    let agent = h.step_session(&task, "pr").await;
+    let agent = h.step_session(&task, "land").await;
     sh(&worktree, "git push -q origin HEAD");
     ReadyToOpen {
         h,
@@ -255,7 +254,7 @@ async fn ready_to_open(script: Value) -> ReadyToOpen {
 
 /// A kept request for a test that exercises its ledger, forge reads or HTTP
 /// routes but does not need an ACP delivery. The real task is already in its
-/// `pr` column and its branch is really pushed; only the idle agent process
+/// `land` column and its branch is really pushed; only the idle agent process
 /// is omitted. Tests that prove news reaches the keeper use
 /// [`kept_request_running`] instead.
 async fn kept_request(script: Value) -> Kept {
@@ -263,11 +262,10 @@ async fn kept_request(script: Value) -> Kept {
     let h = request_harness().forge_cli(&stub).await;
     let path = h.git_repo("repo");
     let repo_row = h.repository(&path).await;
-    let goal = h
-        .goal_running(&repo_row, test_pin(), Some(PULL_REQUEST_WORKFLOW))
-        .await;
-    let task = h.task_on(&goal, &repo_row, "task", test_pin()).await;
-    h.advance_to(&task, "pr").await;
+    h.land_by_request(&repo_row.id).await;
+    let parent = h.parent_running(&repo_row, test_pin(), None).await;
+    let task = h.task_on(&parent, &repo_row, "task", test_pin()).await;
+    h.advance_to(&task, "land").await;
     let agent_id = h
         .store
         .list_task_agents(&task.id)
@@ -277,9 +275,7 @@ async fn kept_request(script: Value) -> Kept {
         .find(|agent| agent.step == "develop")
         .expect("the request column is staffed")
         .id;
-    let agent = h
-        .session(&goal, Some(&task), ariadne_core::Seat::Agent, &agent_id)
-        .await;
+    let agent = h.session(&task, ariadne_core::Seat::Agent, &agent_id).await;
     sh(
         &path,
         &format!(
@@ -347,15 +343,14 @@ async fn kept_request_running(script: Value) -> Kept {
     // opening route has its own `ready_to_open` coverage; walking develop
     // and review here would only repeat their ACP launches and their git
     // gates before every read, reply and evidence assertion. Move a planning
-    // task to its `pr` column before it becomes active, then let the real
+    // task to its `land` column before it becomes active, then let the real
     // scheduler launch that one keeping agent.
-    let goal = h
-        .goal_running(&repo_row, test_pin(), Some(PULL_REQUEST_WORKFLOW))
-        .await;
-    let task = h.task_on(&goal, &repo_row, "task", test_pin()).await;
-    h.advance_to(&task, "pr").await;
-    h.activate(&goal).await;
-    let agent = h.step_session(&task, "pr").await;
+    h.land_by_request(&repo_row.id).await;
+    let parent = h.parent_running(&repo_row, test_pin(), None).await;
+    let task = h.task_on(&parent, &repo_row, "task", test_pin()).await;
+    h.advance_to(&task, "land").await;
+    h.activate(&parent).await;
+    let agent = h.step_session(&task, "land").await;
     let worktree = PathBuf::from(agent.worktree_path.as_deref().unwrap());
     sh(
         &worktree,
@@ -891,7 +886,6 @@ async fn the_pr_agent_escalates_a_thread_without_a_forge_call_and_no_other_sessi
     let reviewer = h
         .store
         .create_session(ariadne_store::NewSession {
-            goal_id: None,
             task_id: None,
             seat: Some(ariadne_core::Seat::Reviewer),
             task_agent_id: None,
@@ -934,7 +928,6 @@ async fn the_review_session_escalates_only_a_comment_the_review_posted() {
     let reviewer = h
         .store
         .create_session(ariadne_store::NewSession {
-            goal_id: None,
             task_id: None,
             seat: Some(ariadne_core::Seat::Reviewer),
             task_agent_id: None,
@@ -2270,7 +2263,7 @@ async fn a_closed_request_i_review_deletes_no_branch() {
         .json(
             post_json(
                 "/v1/repositories",
-                json!({"path": path, "forge": {"enabled": true}}),
+                json!({"default_workflow": "develop-review-land", "path": path, "forge": {"enabled": true}}),
             ),
             StatusCode::CREATED,
         )

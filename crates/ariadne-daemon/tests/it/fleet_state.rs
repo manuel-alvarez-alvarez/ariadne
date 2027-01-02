@@ -16,7 +16,7 @@ use crate::common::{
 use ariadne_api::fleet::{FleetStateDto, FleetStatesResponse, ReceivedFleetStateDto};
 use ariadne_api::hosts::{HostDto, HostStatus, SyncState};
 use ariadne_api::stream::DomainEvent;
-use ariadne_core::GoalStatus;
+use ariadne_core::TaskStatus;
 use ariadne_daemon::timeouts::Timeouts;
 use ariadne_store::{Store, TaskUpdate};
 use axum::http::StatusCode;
@@ -190,29 +190,30 @@ fn names(keys: &[&str]) -> Vec<String> {
 async fn an_old_host_gets_no_fleet_push() {
     let (_host, source, wire, _dir) = pair().await;
     *wire.capabilities.lock().unwrap() = Some(vec!["goal-less-tasks-v1".into()]);
-    let (_, repo) = source.goal().await;
+    let (_, repo) = source.parent().await;
     source.state.hosts.start();
     // The source asks for the capabilities before it pushes: once it has
     // read them, a push would follow at once.
+    // The host sync reads them too, once.
     eventually(TIMEOUT, "the source to read the capabilities", || async {
-        wire.protocol_reads.load(Ordering::SeqCst) >= 1
+        wire.protocol_reads.load(Ordering::SeqCst) >= 2
     })
     .await;
     assert_quiet(async || assert_eq!(wire.count(), 0)).await;
     // Nor does a later change send one.
-    let _ = source.goal_on(&repo, test_pin()).await;
+    let _ = source.parent_on(&repo, test_pin()).await;
     assert_quiet(async || assert_eq!(wire.count(), 0)).await;
 }
 
 #[tokio::test]
 async fn a_ready_host_gets_the_fleet_state_of_its_source() {
     let (host, source, wire, _dir) = pair().await;
-    let (goal, repo) = source.goal().await;
+    let (parent, repo) = source.parent().await;
     let local_task = source
-        .task_on(&goal, &repo, "Build it here", test_pin())
+        .task_on(&parent, &repo, "Build it here", test_pin())
         .await;
     let far_task = source
-        .task_on(&goal, &repo, "Build it there", test_pin())
+        .task_on(&parent, &repo, "Build it there", test_pin())
         .await;
     source.task_runs_on_host(&far_task, "far").await;
     let changed: HostDto = source
@@ -242,10 +243,6 @@ async fn a_ready_host_gets_the_fleet_state_of_its_source() {
             .collect::<Vec<_>>(),
         ["local", "far"]
     );
-    assert_eq!(state.goals.len(), 1);
-    assert_eq!(state.goals[0].id, goal.id);
-    assert_eq!(state.goals[0].title, "Ship the UI");
-    assert_eq!(state.goals[0].status, GoalStatus::Planning);
     let host_of = |id: &str| {
         state
             .tasks
@@ -257,7 +254,7 @@ async fn a_ready_host_gets_the_fleet_state_of_its_source() {
     };
     assert_eq!(host_of(&local_task.id), "local");
     assert_eq!(host_of(&far_task.id), "far");
-    assert_eq!(state.tasks.len(), 2);
+    assert_eq!(state.tasks.len(), 3, "the parent and its two subtasks");
     assert!(!state.truncated);
     // The host stamps the time of receipt. The source does not send it.
     assert!(chrono::DateTime::parse_from_rfc3339(&kept.received_at).is_ok());
@@ -283,22 +280,14 @@ async fn a_restarted_source_with_an_earlier_clock_sends_a_higher_revision() {
 #[tokio::test]
 async fn the_fleet_state_carries_no_raw_stats_paths_or_session_content() {
     let (host, source, wire, _dir) = pair().await;
-    let (goal, repo) = source.goal().await;
-    let _ = source.task_on(&goal, &repo, "A task", test_pin()).await;
+    let (parent, repo) = source.parent().await;
+    let _ = source.task_on(&parent, &repo, "A task", test_pin()).await;
     source.state.hosts.start();
     let _ = state_of_source(&host).await;
     let body = wire.bodies().pop().unwrap();
     assert_eq!(
         keys(&body),
-        names(&[
-            "goals",
-            "hosts",
-            "revision",
-            "source",
-            "tasks",
-            "truncated",
-            "you"
-        ])
+        names(&["hosts", "revision", "source", "tasks", "truncated", "you"])
     );
     assert_eq!(keys(&body["source"]), names(&["daemon_id", "version"]));
     assert_eq!(
@@ -315,49 +304,81 @@ async fn the_fleet_state_carries_no_raw_stats_paths_or_session_content() {
             "sync_state"
         ])
     );
-    assert_eq!(keys(&body["goals"][0]), names(&["id", "status", "title"]));
     assert_eq!(
         keys(&body["tasks"][0]),
-        names(&["goal_id", "host", "id", "status", "title"])
+        names(&["host", "id", "parent_id", "status", "title"])
     );
 }
 
+/// A parent stays with each subtask below it while it is open, a finished
+/// subtask too, and each one names its parent (daemon-link, "Open tasks of the
+/// fleet state").
 #[tokio::test]
-async fn an_ended_goal_leaves_the_fleet_state_with_its_tasks() {
+async fn the_fleet_state_lists_tasks_with_their_parent() {
     let (host, source, _wire, _dir) = pair().await;
-    let (ended, repo) = source.goal().await;
-    let _ = source
-        .task_on(&ended, &repo, "Ends with its goal", test_pin())
-        .await;
-    let open = source.goal_on(&repo, test_pin()).await;
-    let _ = source.task_on(&open, &repo, "Stays", test_pin()).await;
-    source.state.hosts.start();
-    let first = state_of_source(&host).await.state;
-    assert_eq!(first.goals.len(), 2);
-    assert_eq!(first.tasks.len(), 2);
+    let (parent, repo) = source.parent().await;
+    let open = source.task_on(&parent, &repo, "Open", test_pin()).await;
+    let done = source.task_on(&parent, &repo, "Done", test_pin()).await;
+    source.advance(&done, TaskStatus::InProgress).await;
     source
         .store
-        .set_goal_status(&ended.id, GoalStatus::Cancelled)
+        .transition_task(
+            &done.id,
+            TaskStatus::Finished,
+            ariadne_core::Actor::Daemon,
+            None,
+            None,
+        )
         .await
         .unwrap();
-    let after = eventually_some(TIMEOUT, "the ended goal to leave", || async {
-        let state = state_of_source(&host).await.state;
-        (state.goals.len() == 1).then_some(state)
-    })
-    .await;
-    assert_eq!(after.goals[0].id, open.id);
-    assert_eq!(after.tasks.len(), 1);
-    assert_eq!(after.tasks[0].title, "Stays");
+    source.state.hosts.start();
+    let state = state_of_source(&host).await.state;
+    let mut listed: Vec<_> = state
+        .tasks
+        .iter()
+        .map(|t| (t.title.as_str(), t.status, t.parent_id.as_deref()))
+        .collect();
+    listed.sort_by_key(|(title, ..)| *title);
+    assert_eq!(
+        listed,
+        [
+            ("Done", TaskStatus::Finished, Some(parent.id.as_str())),
+            ("Open", TaskStatus::Pending, Some(parent.id.as_str())),
+            ("Ship the UI", TaskStatus::InProgress, None),
+        ]
+    );
+    assert!(state.tasks.iter().any(|t| t.id == open.id));
 }
 
 #[tokio::test]
-async fn the_fleet_state_keeps_the_latest_goals_and_tasks_and_cuts_titles() {
+async fn an_ended_parent_leaves_the_fleet_state_with_its_subtasks() {
     let (host, source, _wire, _dir) = pair().await;
-    let (first, repo) = source.goal().await;
-    // Rows made by one write each: the goals and the mirrors of far tasks
-    // all come after `first`, so it is the oldest, and `bulk-task-001` the
-    // oldest task. The newest task has a title of 300 characters.
-    source.bulk_goals(100, &repo.id).await;
+    let (ended, repo) = source.parent().await;
+    let _ = source
+        .task_on(&ended, &repo, "Ends with its parent", test_pin())
+        .await;
+    let open = source.parent_on(&repo, test_pin()).await;
+    let _ = source.task_on(&open, &repo, "Stays", test_pin()).await;
+    source.state.hosts.start();
+    let first = state_of_source(&host).await.state;
+    assert_eq!(first.tasks.len(), 4);
+    source.cancel(&ended.id).await;
+    let after = eventually_some(TIMEOUT, "the ended tree to leave", || async {
+        let state = state_of_source(&host).await.state;
+        (state.tasks.len() == 2).then_some(state)
+    })
+    .await;
+    assert!(after.tasks.iter().any(|t| t.id == open.id));
+    assert!(after.tasks.iter().any(|t| t.title == "Stays"));
+}
+
+#[tokio::test]
+async fn the_fleet_state_keeps_the_latest_tasks_and_cuts_titles() {
+    let (host, source, _wire, _dir) = pair().await;
+    let (first, repo) = source.parent().await;
+    // Rows made by one write each: the mirrors of far tasks all come after
+    // `first`, so it is the oldest task. The newest one has a title of 300
+    // characters.
     source.bulk_mirrored_tasks(500, &first.id, &repo.id).await;
     source
         .mirrored_task(
@@ -370,11 +391,10 @@ async fn the_fleet_state_keeps_the_latest_goals_and_tasks_and_cuts_titles() {
         .await;
     source.state.hosts.start();
     let state = state_of_source(&host).await.state;
-    assert_eq!(state.goals.len(), 100);
     assert_eq!(state.tasks.len(), 500);
     assert!(state.truncated);
-    // The goal and the task that changed first are the ones left out.
-    assert!(state.goals.iter().all(|g| g.id != first.id));
+    // The two tasks that changed first are the ones left out.
+    assert!(state.tasks.iter().all(|t| t.id != first.id));
     assert!(state.tasks.iter().all(|t| t.title != "task 001"));
     let cut = state
         .tasks
@@ -387,14 +407,14 @@ async fn the_fleet_state_keeps_the_latest_goals_and_tasks_and_cuts_titles() {
 #[tokio::test]
 async fn a_fleet_change_is_pushed_once_for_each_settle() {
     let (host, source, wire, _dir) = pair().await;
-    let (goal, repo) = source.goal().await;
+    let (parent, repo) = source.parent().await;
     source.state.hosts.start();
     let _ = state_of_source(&host).await;
     let before = wire.count();
     let mut last = String::new();
     for i in 0..8 {
         last = format!("burst {i}");
-        source.task_on(&goal, &repo, &last, test_pin()).await;
+        source.task_on(&parent, &repo, &last, test_pin()).await;
     }
     eventually(TIMEOUT, "the newest content on the host", || async {
         states(&host).await[0]
@@ -422,8 +442,10 @@ async fn a_fleet_change_is_pushed_once_for_each_settle() {
 #[tokio::test]
 async fn a_change_outside_the_fleet_state_sends_no_push() {
     let (host, source, wire, _dir) = pair().await;
-    let (goal, repo) = source.goal().await;
-    let task = source.task_on(&goal, &repo, "Same title", test_pin()).await;
+    let (parent, repo) = source.parent().await;
+    let task = source
+        .task_on(&parent, &repo, "Same title", test_pin())
+        .await;
     source.state.hosts.start();
     // The sync of the host is part of the content: wait for it to settle.
     let first = eventually_some(TIMEOUT, "the host in sync in its fleet state", || async {
@@ -474,7 +496,7 @@ async fn a_change_outside_the_fleet_state_sends_no_push() {
 #[tokio::test]
 async fn a_failed_fleet_push_retries_with_the_newest_content() {
     let (host, source, wire, _dir) = pair().await;
-    let (goal, repo) = source.goal().await;
+    let (parent, repo) = source.parent().await;
     wire.refuse.store(2, Ordering::SeqCst);
     source.state.hosts.start();
     eventually(TIMEOUT, "the first push to be refused", || async {
@@ -482,7 +504,7 @@ async fn a_failed_fleet_push_retries_with_the_newest_content() {
     })
     .await;
     // A newer content, while the failed push waits for its retry.
-    source.task_on(&goal, &repo, "Newest", test_pin()).await;
+    source.task_on(&parent, &repo, "Newest", test_pin()).await;
     let state = eventually_some(TIMEOUT, "the retry to reach the host", || async {
         let state = states(&host).await.into_iter().next()?.state;
         state
@@ -504,11 +526,11 @@ async fn a_failed_fleet_push_retries_with_the_newest_content() {
 #[tokio::test]
 async fn the_fleet_push_works_on_a_host_without_a_link_stream_or_a_digest() {
     let (host, source, wire, _dir) = pair().await;
-    *wire.capabilities.lock().unwrap() = Some(vec!["fleet-state-v1".into()]);
-    let _ = source.goal().await;
+    *wire.capabilities.lock().unwrap() = Some(vec![ariadne_api::fleet::FLEET_STATE.into()]);
+    let _ = source.parent().await;
     source.state.hosts.start();
     let state = state_of_source(&host).await.state;
-    assert_eq!(state.goals.len(), 1);
+    assert_eq!(state.tasks.len(), 1);
 }
 
 #[tokio::test]
@@ -522,12 +544,13 @@ async fn an_older_revision_changes_nothing() {
         revision,
         you: "far".into(),
         hosts: vec![],
-        goals: vec![ariadne_api::fleet::FleetGoalDto {
-            id: "g".into(),
+        tasks: vec![ariadne_api::fleet::FleetTaskDto {
+            id: "t".into(),
             title: title.into(),
-            status: GoalStatus::Active,
+            status: TaskStatus::InProgress,
+            host: "local".into(),
+            parent_id: None,
         }],
-        tasks: vec![],
         truncated: false,
     };
     let put = |s: &FleetStateDto| put_json("/v1/fleet", serde_json::to_value(s).unwrap());
@@ -535,8 +558,8 @@ async fn an_older_revision_changes_nothing() {
     let mut events = host.bus.subscribe();
     let older: ReceivedFleetStateDto = host.json(put(&state(4, "four")), StatusCode::OK).await;
     let equal: ReceivedFleetStateDto = host.json(put(&state(5, "again")), StatusCode::OK).await;
-    assert_eq!(older.state.goals[0].title, "five");
-    assert_eq!(equal.state.goals[0].title, "five");
+    assert_eq!(older.state.tasks[0].title, "five");
+    assert_eq!(equal.state.tasks[0].title, "five");
     // A push of the same revision does not move the time of receipt.
     assert_eq!(equal.received_at, five.received_at);
     assert_eq!(states(&host).await.len(), 1);
@@ -573,7 +596,6 @@ async fn a_restarted_host_keeps_its_fleet_state() {
         revision: 7,
         you: "far".into(),
         hosts: vec![],
-        goals: vec![],
         tasks: vec![],
         truncated: false,
     };
@@ -595,7 +617,7 @@ async fn the_fleet_route_is_read_only_for_agents() {
     let host = harness().await;
     let body = json!({
         "source": {"daemon_id": "s", "version": "1"}, "revision": 1, "you": "far",
-        "hosts": [], "goals": [], "tasks": [], "truncated": false
+        "hosts": [], "tasks": [], "truncated": false
     });
     // A request with a session header is refused.
     let request = axum::http::Request::builder()
@@ -644,7 +666,7 @@ async fn a_changed_fleet_state_publishes_fleet_updated() {
     let mut events = host.bus.subscribe();
     let body = json!({
         "source": {"daemon_id": "s", "version": "1"}, "revision": 1, "you": "far",
-        "hosts": [], "goals": [], "tasks": [], "truncated": false
+        "hosts": [], "tasks": [], "truncated": false
     });
     let _: ReceivedFleetStateDto = host.json(put_json("/v1/fleet", body), StatusCode::OK).await;
     let event = next_event(&mut events, |e| {
@@ -652,7 +674,7 @@ async fn a_changed_fleet_state_publishes_fleet_updated() {
     })
     .await;
     assert_eq!(event.event.kind(), "fleet_updated");
-    assert!(event.goal_id.is_none() && event.task_id.is_none());
+    assert!(event.task_id.is_none());
     let DomainEvent::FleetUpdated(state) = event.event else {
         unreachable!()
     };
@@ -663,7 +685,7 @@ async fn a_changed_fleet_state_publishes_fleet_updated() {
 #[tokio::test]
 async fn a_slow_push_does_not_mark_a_newer_revision_as_sent() {
     let (host, source, wire, _dir) = pair().await;
-    let (goal, repo) = source.goal().await;
+    let (parent, repo) = source.parent().await;
     wire.hold.store(true, Ordering::SeqCst);
     source.state.hosts.start();
     eventually(TIMEOUT, "the first push to wait at the wire", || async {
@@ -672,7 +694,7 @@ async fn a_slow_push_does_not_mark_a_newer_revision_as_sent() {
     .await;
     let carried = wire.bodies()[0]["revision"].as_i64().unwrap();
     // A newer content, read while the first push is still in flight.
-    source.task_on(&goal, &repo, "Newer", test_pin()).await;
+    source.task_on(&parent, &repo, "Newer", test_pin()).await;
     eventually(TIMEOUT, "the source to keep a newer revision", || async {
         source.stored_fleet_revision().await > carried
     })
@@ -693,7 +715,7 @@ async fn a_slow_push_does_not_mark_a_newer_revision_as_sent() {
 #[tokio::test]
 async fn a_host_that_returns_to_ready_gets_a_push_for_that_ready() {
     let (host, source, wire, _dir) = pair().await;
-    let _ = source.goal().await;
+    let _ = source.parent().await;
     source.state.hosts.start();
     let _ = state_of_source(&host).await;
     let before = wire.count();
@@ -723,9 +745,9 @@ async fn a_host_that_returns_to_ready_gets_a_push_for_that_ready() {
 #[tokio::test]
 async fn an_edit_of_a_field_outside_the_state_does_not_reorder_or_push() {
     let (host, source, wire, _dir) = pair().await;
-    let (goal, repo) = source.goal().await;
-    let older = source.task_on(&goal, &repo, "Older", test_pin()).await;
-    let _ = source.task_on(&goal, &repo, "Newer", test_pin()).await;
+    let (parent, repo) = source.parent().await;
+    let older = source.task_on(&parent, &repo, "Older", test_pin()).await;
+    let _ = source.task_on(&parent, &repo, "Newer", test_pin()).await;
     source.state.hosts.start();
     let first = eventually_some(TIMEOUT, "the host in sync in its fleet state", || async {
         let state = states(&host).await.into_iter().next()?.state;
@@ -735,7 +757,7 @@ async fn an_edit_of_a_field_outside_the_state_does_not_reorder_or_push() {
     .await;
     let before = wire.count();
     let task_ids = async || -> Vec<String> {
-        let work = source.store.fleet_work(100, 500).await.unwrap();
+        let work = source.store.fleet_work(500).await.unwrap();
         work.tasks.into_iter().map(|t| t.id).collect()
     };
     let ids_before = task_ids().await;
@@ -754,7 +776,7 @@ async fn an_edit_of_a_field_outside_the_state_does_not_reorder_or_push() {
     // What the state reads is the same, whatever the settle window combines.
     assert_eq!(task_ids().await, ids_before);
     // A change that the state holds proves that the edit was seen.
-    source.task_on(&goal, &repo, "Marker", test_pin()).await;
+    source.task_on(&parent, &repo, "Marker", test_pin()).await;
     let after = eventually_some(TIMEOUT, "the marker on the host", || async {
         let state = states(&host).await.into_iter().next()?.state;
         state
@@ -766,34 +788,47 @@ async fn an_edit_of_a_field_outside_the_state_does_not_reorder_or_push() {
     .await;
     assert_eq!(wire.count(), before + 1);
     let ids = |s: &FleetStateDto| s.tasks.iter().map(|t| t.id.clone()).collect::<Vec<_>>();
-    assert_eq!(ids(&after)[..2], ids(&first)[..]);
+    assert_eq!(ids(&after)[..3], ids(&first)[..]);
 }
 
 #[tokio::test]
-async fn an_edit_of_an_excluded_goal_does_not_move_it_into_the_state() {
+async fn an_edit_of_an_excluded_task_does_not_move_it_into_the_state() {
     let (_host, source, _wire, _dir) = pair().await;
-    let (oldest, repo) = source.goal().await;
+    let (parent, repo) = source.parent().await;
+    let oldest = source.task_on(&parent, &repo, "Oldest", test_pin()).await;
     for _ in 0..100 {
-        source.goal_on(&repo, test_pin()).await;
+        source.parent_on(&repo, test_pin()).await;
     }
     let ids = async || -> Vec<String> {
-        let work = source.store.fleet_work(100, 500).await.unwrap();
-        work.goals.into_iter().map(|g| g.id).collect()
+        let work = source.store.fleet_work(100).await.unwrap();
+        work.tasks.into_iter().map(|t| t.id).collect()
     };
     let before = ids().await;
     assert_eq!(before.len(), 100);
     assert!(!before.contains(&oldest.id));
-    // A model-only edit gives the oldest goal the newest `updated_at`.
-    let pin = ariadne_store::AgentPin {
-        model: "stub:other-model".into(),
-        effort: None,
-    };
-    source.store.set_goal_pin(&oldest.id, &pin).await.unwrap();
+    // A description-only edit gives the oldest task the newest `updated_at`.
+    source
+        .store
+        .update_task(
+            &oldest.id,
+            TaskUpdate {
+                description: Some("edited".into()),
+                ..TaskUpdate::default()
+            },
+        )
+        .await
+        .unwrap();
     assert_eq!(ids().await, before);
     // A move to another status is a change of the state.
     source
         .store
-        .set_goal_status(&oldest.id, GoalStatus::Active)
+        .transition_task(
+            &oldest.id,
+            TaskStatus::Ready,
+            ariadne_core::Actor::Daemon,
+            None,
+            None,
+        )
         .await
         .unwrap();
     assert!(ids().await.contains(&oldest.id));
@@ -802,11 +837,11 @@ async fn an_edit_of_an_excluded_goal_does_not_move_it_into_the_state() {
 #[tokio::test]
 async fn an_edit_of_an_excluded_mirrored_task_does_not_move_it_into_the_state() {
     let (_host, source, _wire, _dir) = pair().await;
-    let (goal, repo) = source.goal().await;
+    let (parent, repo) = source.parent().await;
     source
         .mirrored_task(
             "m1",
-            &goal.id,
+            &parent.id,
             &repo.id,
             "2020-01-01T00:00:00.000Z",
             "in_progress",
@@ -815,7 +850,7 @@ async fn an_edit_of_an_excluded_mirrored_task_does_not_move_it_into_the_state() 
     source
         .mirrored_task(
             "m2",
-            &goal.id,
+            &parent.id,
             &repo.id,
             "2020-01-02T00:00:00.000Z",
             "in_progress",
@@ -824,15 +859,17 @@ async fn an_edit_of_an_excluded_mirrored_task_does_not_move_it_into_the_state() 
     source
         .mirrored_task(
             "m3",
-            &goal.id,
+            &parent.id,
             &repo.id,
             "2020-01-03T00:00:00.000Z",
             "in_progress",
         )
         .await;
     let ids = async || -> Vec<String> {
-        let work = source.store.fleet_work(100, 2).await.unwrap();
-        work.tasks.into_iter().map(|t| t.id).collect()
+        // The parent is the newest of the three that fit.
+        let work = source.store.fleet_work(3).await.unwrap();
+        let ids = work.tasks.into_iter().map(|t| t.id);
+        ids.filter(|id| *id != parent.id).collect()
     };
     let before = ids().await;
     assert_eq!(before, ["m2", "m3"]);
@@ -845,7 +882,7 @@ async fn an_edit_of_an_excluded_mirrored_task_does_not_move_it_into_the_state() 
 #[tokio::test]
 async fn a_dependency_failure_of_an_excluded_mirrored_task_moves_it_into_the_state() {
     let (_host, source, _wire, _dir) = pair().await;
-    let (goal, repo) = source.goal().await;
+    let (parent, repo) = source.parent().await;
     for (id, at, status) in [
         ("dep", "2019-01-01T00:00:00.000Z", "failed"),
         ("m1", "2020-01-01T00:00:00.000Z", "pending"),
@@ -853,13 +890,15 @@ async fn a_dependency_failure_of_an_excluded_mirrored_task_moves_it_into_the_sta
         ("m3", "2020-01-03T00:00:00.000Z", "in_progress"),
     ] {
         source
-            .mirrored_task(id, &goal.id, &repo.id, at, status)
+            .mirrored_task(id, &parent.id, &repo.id, at, status)
             .await;
     }
     source.mirrored_dependency("m1", "dep").await;
     let ids = async || -> Vec<String> {
-        let work = source.store.fleet_work(100, 2).await.unwrap();
-        work.tasks.into_iter().map(|t| t.id).collect()
+        // The parent is the newest of the three that fit.
+        let work = source.store.fleet_work(3).await.unwrap();
+        let ids = work.tasks.into_iter().map(|t| t.id);
+        ids.filter(|id| *id != parent.id).collect()
     };
     assert_eq!(ids().await, ["m2", "m3"]);
     // The task shows as failed now: a change of the state, at its newest.
@@ -874,10 +913,10 @@ async fn a_dependency_failure_of_an_excluded_mirrored_task_moves_it_into_the_sta
 #[tokio::test]
 async fn a_removed_task_leaves_the_fleet_state() {
     let (host, source, _wire, _dir) = pair().await;
-    let (goal, repo) = source.goal().await;
+    let (parent, repo) = source.parent().await;
     let at = "2020-01-01T00:00:00.000Z";
     source
-        .mirrored_task("linked", &goal.id, &repo.id, at, "in_progress")
+        .mirrored_task("linked", &parent.id, &repo.id, at, "in_progress")
         .await;
     source
         .mirrored_task("alone", "", &repo.id, at, "in_progress")
@@ -906,16 +945,16 @@ async fn a_removed_task_leaves_the_fleet_state() {
         .remove_source_task_reference("alone")
         .await
         .unwrap();
-    eventually(TIMEOUT, "the task of no goal to leave", || async {
+    eventually(TIMEOUT, "the task with no parent to leave", || async {
         !has("alone").await
     })
     .await;
 }
 
 #[tokio::test]
-async fn a_reserved_task_of_no_goal_is_pushed_while_its_worker_has_not_answered() {
+async fn a_reserved_task_is_pushed_while_its_worker_has_not_answered() {
     let (host, source, _wire, _dir) = pair().await;
-    let _ = source.goal().await;
+    let _ = source.parent().await;
     source.state.hosts.start();
     let _ = state_of_source(&host).await;
     // The reservation is written before the request to the worker. The
@@ -928,9 +967,9 @@ async fn a_reserved_task_of_no_goal_is_pushed_while_its_worker_has_not_answered(
         .reserve_source_task(
             ariadne_store::SourceTaskReference {
                 id: "reserved".into(),
-                goal_id: String::new(),
                 repo_id: "repo".into(),
                 base_branch: None,
+                landing: "merge".into(),
                 host: "far".into(),
                 worker_id: "w".into(),
                 request: Some("{}".into()),
@@ -951,6 +990,7 @@ async fn a_reserved_task_of_no_goal_is_pushed_while_its_worker_has_not_answered(
                 moving: None,
                 move_plan: None,
                 move_waits: 0,
+                ..Default::default()
             },
             &[],
         )
@@ -970,7 +1010,7 @@ async fn a_reserved_task_of_no_goal_is_pushed_while_its_worker_has_not_answered(
         (task.title.as_str(), task.host.as_str()),
         ("Reserved", "far")
     );
-    assert!(task.goal_id.is_none());
+    assert!(task.parent_id.is_none());
 }
 
 /// A source on a bus that buffers two events, with its host in sync, and
@@ -1015,7 +1055,7 @@ async fn until_in_sync(host: &Harness) {
 #[tokio::test]
 async fn a_lag_with_no_ready_or_content_change_sends_no_push() {
     let (host, source, wire, _dir) = lagging_pair(TIMEOUT).await;
-    let (goal, repo) = source.goal().await;
+    let (parent, repo) = source.parent().await;
     source.state.hosts.start();
     until_in_sync(&host).await;
     make_the_pusher_lag(&source).await;
@@ -1037,7 +1077,7 @@ async fn a_lag_with_no_ready_or_content_change_sends_no_push() {
     let before = wire.count();
     // A change of the content still goes out.
     source
-        .task_on(&goal, &repo, "After the lag", test_pin())
+        .task_on(&parent, &repo, "After the lag", test_pin())
         .await;
     eventually(TIMEOUT, "the change on the host", || async {
         states(&host).await[0]
@@ -1054,13 +1094,18 @@ async fn a_lag_with_no_ready_or_content_change_sends_no_push() {
 async fn a_host_that_stays_unsupported_through_a_lag_is_not_asked_again() {
     let (_host, source, wire, _dir) = lagging_pair(TIMEOUT).await;
     wire.not_found.store(true, Ordering::SeqCst);
-    let _ = source.goal().await;
+    let _ = source.parent().await;
     source.state.hosts.start();
-    eventually(TIMEOUT, "the refused push", || async { wire.count() == 1 }).await;
+    // The fleet push and the host sync each read the protocol once.
+    let reads = || wire.protocol_reads.load(Ordering::SeqCst);
+    eventually(TIMEOUT, "the refused push", || async {
+        wire.count() == 1 && reads() == 2
+    })
+    .await;
     make_the_pusher_lag(&source).await;
     assert_quiet(async || {
         assert_eq!(wire.count(), 1);
-        assert_eq!(wire.protocol_reads.load(Ordering::SeqCst), 1);
+        assert_eq!(reads(), 2);
     })
     .await;
 }
@@ -1068,7 +1113,7 @@ async fn a_host_that_stays_unsupported_through_a_lag_is_not_asked_again() {
 #[tokio::test]
 async fn a_reconnect_that_the_pusher_missed_in_a_lag_gets_a_push() {
     let (host, source, wire, _dir) = lagging_pair(RUNS_OUT / 10).await;
-    let _ = source.goal().await;
+    let _ = source.parent().await;
     source.state.hosts.start();
     until_in_sync(&host).await;
     let before = wire.count();

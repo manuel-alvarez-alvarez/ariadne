@@ -36,7 +36,6 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { PaneBody } from "@/components/ui/docked-pane"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
-import { goalQueryOptions } from "@/features/goals/queries"
 import { sessionQueryOptions } from "@/features/sessions/queries"
 import { SessionDetailView, SessionPanelHeader } from "@/features/sessions/session-detail-view"
 import { SessionsList } from "@/features/sessions/sessions-list"
@@ -44,7 +43,7 @@ import { shortId } from "@/lib/format"
 import { usePanelHost, usePanelSessionTo } from "@/routes/paths"
 
 import { taskQueryOptions } from "./queries"
-import { stepsNeedGoal, taskSteps } from "./steps"
+import { taskSteps } from "./steps"
 
 export function TaskSessions({
   task,
@@ -52,7 +51,7 @@ export function TaskSessions({
   onSelect,
 }: {
   task: TaskDto
-  /** The goal's workflow columns, which name a session's step by title. */
+  /** The columns of its workflow, which name a session's step by title. */
   steps: WorkflowStepDto[]
   /** Selects a session, which opens it over the whole panel. */
   onSelect: (sessionId: string) => void
@@ -74,10 +73,9 @@ export function TaskSessions({
  * The title of the workflow step a session's agent works, found through the
  * task's own `agents` rather than a daemon call: a session names the agent
  * it runs by id (`task_agent_id`), an agent names its column by id (`step`),
- * and the goal's workflow names that column's title.
+ * and the workflow of the task names that column's title.
  *
- * A session with no staffed agent — an orchestrator —
- * has no `task_agent_id`, and so no step. A step id the workflow no longer
+ * A session with no staffed agent has no `task_agent_id`, and so no step. A step id the workflow no longer
  * carries (an edited workflow, or a stale agent) falls back to the id itself
  * rather than showing nothing for a session that plainly has a step.
  */
@@ -94,7 +92,7 @@ function sessionStepTitle(
 /**
  * What a sessions table outside the task panel names the step of a row by:
  * the same title as {@link TaskSessions}, for the sessions of `tasks`, each
- * read on its own host. A Skeleton stands in while the task or its goal
+ * read on its own host. A Skeleton stands in while the task
  * loads, and the session's own step id where the task cannot be read.
  */
 export function useSessionStepTitles(
@@ -103,24 +101,14 @@ export function useSessionStepTitles(
   const reads = useQueries({
     queries: tasks.map(({ host, taskId }) => taskQueryOptions(host, taskId)),
   })
-  const goals = useQueries({
-    queries: tasks.map(({ host }, index) => {
-      const task = reads[index]?.data
-      return {
-        ...goalQueryOptions(host, task?.goal_id ?? ""),
-        enabled: stepsNeedGoal(task),
-      }
-    }),
-  })
   return (session, host) => {
     const index = tasks.findIndex((task) => task.host === host && task.taskId === session.task_id)
     const task = reads[index]
-    const goal = goals[index]
-    if (task?.isPending || (stepsNeedGoal(task?.data) && goal?.isPending)) {
+    if (task?.isPending) {
       return <Skeleton aria-label="Loading step" className="h-4 w-16" />
     }
     if (!task?.data) return session.step
-    return sessionStepTitle(task.data, taskSteps(task.data, goal?.data), session)
+    return sessionStepTitle(task.data, taskSteps(task.data), session)
   }
 }
 
@@ -146,8 +134,7 @@ export function TaskSessionView({
   const host = usePanelHost()
   const session = useQuery(sessionQueryOptions(host, sessionId))
   // `GET /v1/sessions/{id}` is not scoped to a task, so a link can hand this
-  // panel a session of some *other* task (or a goal's orchestrator session, which
-  // is nobody's task). It is not one of this task's, and the panel would
+  // panel a session of some *other* task, or of none. It is not one of this task's, and the panel would
   // present it as if it were — with kill and resume on it.
   const foreign = session.data !== undefined && session.data.task_id !== taskId
   const breadcrumb = {

@@ -101,33 +101,6 @@ export const TASK_STATUS_META: Record<TaskStatus, StatusMeta> = {
 }
 
 /**
- * How loudly each status asks for a person, lowest first.
- *
- * A failure is waiting for a decision, then active workflow work, then tasks
- * that have not started, and finally completed work.
- */
-const ATTENTION_RANK = {
-  failed: 0,
-  in_progress: 1,
-  ready: 2,
-  pending: 3,
-  finished: 4,
-  cancelled: 5,
-} as const satisfies Record<TaskStatus, number>
-
-/**
- * Orders a list of tasks by how much they want to be looked at: what needs the
- * user first, most recently touched first within the same status.
- */
-export function compareByAttention(a: TaskRowDto, b: TaskRowDto): number {
-  // A stalled agent is the one thing that will not resolve itself, whatever
-  // status the task is parked in.
-  if (!!a.stalled !== !!b.stalled) return a.stalled ? -1 : 1
-  const rank = ATTENTION_RANK[a.status] - ATTENTION_RANK[b.status]
-  return rank !== 0 ? rank : Date.parse(b.updated_at) - Date.parse(a.updated_at)
-}
-
-/**
  * Terminal statuses are frozen: nothing, and nobody, moves a task out of them.
  *
  * `failed` is not one of them — the user can retry it, and a task waiting for

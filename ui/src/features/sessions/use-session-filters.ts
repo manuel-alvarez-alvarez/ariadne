@@ -2,7 +2,7 @@
  * The sessions screen's filters: what it is showing, and how to change it.
  *
  * The URL is the source of truth while the user is on the screen — `?status=`,
- * `?seat=`, `?goal=` and `?task=` are what the list reads, what a link can be
+ * `?seat=`, `?task=` and `?tree=` are what the list reads, what a link can be
  * shared as, and what Back walks. But the sidebar entry is a plain `/sessions`,
  * so leaving the screen and coming back would otherwise drop every selection on
  * the floor. They are therefore mirrored into the persisted settings as they
@@ -13,10 +13,9 @@
  * filter does: a filter is not a place, and Back from the screen should leave
  * it rather than step through the URL it corrected itself from.
  *
- * This is the goals board's `use-status-filter.ts`, for four single-select
- * params instead of one multi-select one. Two of them — `?goal=` and `?task=`
- * — are the ones the daemon's own list endpoint takes, and are shown as chips
- * rather than dropdowns: there is no list of every goal worth putting in a
+ * This is the tasks board's `use-status-filter.ts`, for single-select params
+ * instead of one multi-select one. `?task=` and `?tree=` are shown as one chip
+ * rather than a dropdown: there is no list of every task worth putting in a
  * menu, and a scope usually arrives as a link from the work itself.
  */
 
@@ -28,9 +27,7 @@ import { useSettingsStore } from "@/stores/settings"
 
 import {
   type FilterParam,
-  GOAL_PARAM,
-  readScopeFilter,
-  readScopeHost,
+  readScope,
   readSeatFilter,
   readStatusFilter,
   restoreSessionFilters,
@@ -38,7 +35,7 @@ import {
   SEAT_PARAM,
   STATUS_PARAM,
   type StatusValue,
-  TASK_PARAM,
+  type TaskScope,
   withFilter,
 } from "./filters"
 
@@ -47,21 +44,15 @@ interface SessionFiltersState {
   status: StatusValue | null
   /** The seat the screen is narrowed to, or `null` for every seat. */
   seat: Seat | null
-  /** The goal the screen is narrowed to, or `null` for every goal. */
-  goal: string | null
   /** The task the screen is narrowed to, or `null` for every task. */
-  task: string | null
-  /** The host the goal chip's id belongs to. */
-  goalHost: Host
-  /** The host the task chip's id belongs to. */
-  taskHost: Host
+  scope: TaskScope | null
   /**
    * Apply a selection: to the URL, and to what the next visit will restore.
-   * A goal or a task is an id of `host`, `local` when none is given.
+   * A task is an id of `host`, `local` when none is given.
    */
   filterBy: (param: FilterParam, value: string, host?: Host) => void
   /**
-   * Drop the status and the seat, the goal and the task chips, and the other
+   * Drop the status and the seat, the task chip, and the other
    * params named with them, in one step — one navigation, so no one of them is
    * put back by the next.
    */
@@ -72,15 +63,13 @@ export function useSessionFilters(): SessionFiltersState {
   const [search, setSearch] = useSearchParams()
   const rememberedStatus = useSettingsStore((state) => state.sessionStatusFilter)
   const rememberedSeat = useSettingsStore((state) => state.sessionSeatFilter)
-  const rememberedGoal = useSettingsStore((state) => state.sessionGoalFilter)
   const rememberedTask = useSettingsStore((state) => state.sessionTaskFilter)
+  const rememberedTree = useSettingsStore((state) => state.sessionTreeFilter)
   const rememberStatus = useSettingsStore((state) => state.setSessionStatusFilter)
   const rememberSeat = useSettingsStore((state) => state.setSessionSeatFilter)
-  const rememberGoal = useSettingsStore((state) => state.setSessionGoalFilter)
   const rememberTask = useSettingsStore((state) => state.setSessionTaskFilter)
-  const rememberedGoalHost = useSettingsStore((state) => state.sessionGoalHost)
+  const rememberTree = useSettingsStore((state) => state.setSessionTreeFilter)
   const rememberedTaskHost = useSettingsStore((state) => state.sessionTaskHost)
-  const rememberGoalHost = useSettingsStore((state) => state.setSessionGoalHost)
   const rememberTaskHost = useSettingsStore((state) => state.setSessionTaskHost)
 
   // Read the restored params rather than waiting for the effect below to put
@@ -89,18 +78,14 @@ export function useSessionFilters(): SessionFiltersState {
   const restored = restoreSessionFilters(search, {
     status: rememberedStatus,
     seat: rememberedSeat,
-    goal: rememberedGoal,
     task: rememberedTask,
-    goalHost: rememberedGoalHost,
+    tree: rememberedTree,
     taskHost: rememberedTaskHost,
   })
   const params = restored ?? search
   const status = readStatusFilter(params)
   const seat = readSeatFilter(params)
-  const goal = readScopeFilter(params, GOAL_PARAM)
-  const task = readScopeFilter(params, TASK_PARAM)
-  const goalHost = readScopeHost(params, GOAL_PARAM)
-  const taskHost = readScopeHost(params, TASK_PARAM)
+  const scope = readScope(params)
   const restoreTo = restored?.toString() ?? null
 
   useEffect(() => {
@@ -119,30 +104,28 @@ export function useSessionFilters(): SessionFiltersState {
     rememberSeat(seat ?? "")
   }, [seat, rememberSeat])
 
+  const task = scope && !scope.withSubtasks ? scope.id : ""
+  const tree = scope?.withSubtasks ? scope.id : ""
+  const taskHost = scope?.host ?? ""
   useEffect(() => {
-    rememberGoal(goal ?? "")
-    rememberGoalHost(goal ? goalHost : "")
-  }, [goal, goalHost, rememberGoal, rememberGoalHost])
-
-  useEffect(() => {
-    rememberTask(task ?? "")
-    rememberTaskHost(task ? taskHost : "")
-  }, [task, taskHost, rememberTask, rememberTaskHost])
+    rememberTask(task)
+    rememberTree(tree)
+    rememberTaskHost(taskHost)
+  }, [task, tree, taskHost, rememberTask, rememberTree, rememberTaskHost])
 
   function filterBy(param: FilterParam, value: string, host?: Host) {
     const next = withFilter(search, param, value, host)
     // Remembered first, and synchronously: the render this navigation causes
     // asks `restoreSessionFilters` what to do, and a cleared filter would be
     // put straight back if the store still held the old one.
-    const remember = {
-      [STATUS_PARAM]: rememberStatus,
-      [SEAT_PARAM]: rememberSeat,
-      [GOAL_PARAM]: rememberGoal,
-      [TASK_PARAM]: rememberTask,
-    }[param]
-    remember(next.get(param) ?? "")
-    if (param === GOAL_PARAM) rememberGoalHost(readScopeHost(next, param))
-    if (param === TASK_PARAM) rememberTaskHost(readScopeHost(next, param))
+    if (param === STATUS_PARAM) rememberStatus(next.get(param) ?? "")
+    else if (param === SEAT_PARAM) rememberSeat(next.get(param) ?? "")
+    else {
+      const scope = readScope(next)
+      rememberTask(scope && !scope.withSubtasks ? scope.id : "")
+      rememberTree(scope?.withSubtasks ? scope.id : "")
+      rememberTaskHost(scope?.host ?? "")
+    }
     setSearch(next, { replace: true })
   }
 
@@ -153,12 +136,11 @@ export function useSessionFilters(): SessionFiltersState {
     }
     rememberStatus("")
     rememberSeat("")
-    rememberGoal("")
     rememberTask("")
-    rememberGoalHost("")
+    rememberTree("")
     rememberTaskHost("")
     setSearch(next, { replace: true })
   }
 
-  return { status, seat, goal, task, goalHost, taskHost, filterBy, clearFilters }
+  return { status, seat, scope, filterBy, clearFilters }
 }

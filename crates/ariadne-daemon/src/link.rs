@@ -10,13 +10,16 @@
 //! source of the task an event is about, or that it is this daemon's own host.
 //! A session event of a source task is followed by a `task_updated` entry of
 //! that task, as the store holds it then (daemon-link, "Task entry after a
-//! session event"), so the source never reads the task for a session frame.
+//! session event"), so the source never reads the task for a session frame. Each
+//! other task entry is read again too: its event was built before the ring took
+//! it, and can be older than such an entry that the ring already has. An old
+//! entry behind a new one would give the source an agent that ended.
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
 
 use ariadne_api::stream::{DomainEvent, TaskUpdatedDto};
-use ariadne_api::tasks::LOCAL_HOST;
+use ariadne_api::tasks::{LOCAL_HOST, TaskDto};
 use ariadne_core::id::new_id;
 use ariadne_store::Store;
 use tokio::sync::{broadcast, mpsc};
@@ -195,7 +198,7 @@ async fn pump(ring: Ring, store: Store, mut rx: mpsc::UnboundedReceiver<BusEvent
     // The source of a task never changes once it has one.
     let mut sources: HashMap<String, Source> = HashMap::new();
     loop {
-        let Some(event) = rx.recv().await else {
+        let Some(mut event) = rx.recv().await else {
             return;
         };
         let session = matches!(
@@ -226,15 +229,22 @@ async fn pump(ring: Ring, store: Store, mut rx: mpsc::UnboundedReceiver<BusEvent
             }
             _ => None,
         };
+        if matches!(&scope, Scope::Task(source) if *source != Source::None)
+            && let DomainEvent::TaskCreated(task)
+            | DomainEvent::TaskUpdated(TaskUpdatedDto { task, .. }) = &mut event.event
+        {
+            match task_now(&store, &task.id).await {
+                Ok(now) => *task = now,
+                // Deleted since: its last state is the one of the event.
+                Err(ariadne_store::StoreError::NotFound { .. }) => {}
+                Err(error) => warn!(task = %task.id, %error, "cannot read the task of a frame"),
+            }
+        }
         ring.push(event.event, scope);
         // `daemon-link`, "Task entry after a session event": the task as the
         // store holds it now, after its session.
         if let Some((id, source)) = follow {
-            let task = match store.get_task(&id).await {
-                Ok(task) => task_dto_of(&store, task).await,
-                Err(error) => Err(error),
-            };
-            match task {
+            match task_now(&store, &id).await {
                 Ok(task) => ring.push(
                     DomainEvent::TaskUpdated(TaskUpdatedDto {
                         task,
@@ -248,12 +258,20 @@ async fn pump(ring: Ring, store: Store, mut rx: mpsc::UnboundedReceiver<BusEvent
     }
 }
 
+/// Task `id` as the store holds it now.
+async fn task_now(store: &Store, id: &str) -> Result<TaskDto, ariadne_store::StoreError> {
+    let task = store.get_task(id).await?;
+    task_dto_of(store, task).await
+}
+
 /// The source of task `id` (daemon-link, "Source task").
 async fn source_of(store: &Store, sources: &mut HashMap<String, Source>, id: &str) -> Source {
     if let Some(source) = sources.get(id) {
         return source.clone();
     }
-    let source = match store.remote_task_context(id).await {
+    // A subtask that this daemon made has the source of the task above it.
+    let top = store.top_task_id(id).await.unwrap_or_else(|_| id.into());
+    let source = match store.remote_task_context(&top).await {
         Ok(Some(context)) => Source::Daemon(context.source_daemon_id),
         _ => match store.get_task(id).await {
             Ok(task) if task.origin_task_id.is_some() => Source::Legacy,

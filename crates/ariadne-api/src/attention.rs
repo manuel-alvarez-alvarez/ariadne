@@ -40,7 +40,6 @@ pub enum AttentionCause {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum AttentionSubjectKind {
-    Goal,
     Task,
     Session,
     Repository,
@@ -63,6 +62,9 @@ pub enum AttentionProducer {
     /// `crate::attention::pull_requests` (`ariadne-daemon`): a review
     /// request nobody is assigned to, or a review thread an agent escalated.
     PullRequest,
+    /// `crate::attention::approvals` (`ariadne-daemon`): a task that waits for
+    /// the user to approve its step or to send it back.
+    Approval,
 }
 
 /// One entity an item's blocker affects.
@@ -76,9 +78,6 @@ pub struct AttentionSubjectDto {
     /// The task a session subject works on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub task_id: Option<String>,
-    /// The goal of a session subject that works on no task.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub goal_id: Option<String>,
 }
 
 /// Where opening an item takes a client. Opening a target never resolves
@@ -90,8 +89,6 @@ pub enum AttentionTarget {
     Console { session_id: String },
     /// The named task.
     Task { task_id: String },
-    /// The active goal responsible for recovery.
-    Goal { goal_id: String },
     /// The named pull request.
     PullRequest { pull_request_id: String },
     /// A settings section, named for the client's own routing.

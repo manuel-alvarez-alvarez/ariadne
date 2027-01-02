@@ -1057,21 +1057,10 @@ impl GitManager {
         if !self.is_ancestor(repo, &tip, to).await? {
             bail!("{branch} has commits that {to} lacks: it cannot be fast-forwarded");
         }
-        let listed = self.git(repo, &["worktree", "list", "--porcelain"]).await?;
-        let wanted = format!("branch refs/heads/{branch}");
-        let mut path = None;
-        let mut checked_out = None;
-        for line in listed.lines() {
-            if let Some(at) = line.strip_prefix("worktree ") {
-                path = Some(at.to_string());
-            } else if line == wanted {
-                checked_out = path.clone();
-            }
-        }
-        match checked_out {
+        match self.worktree_on(repo, branch).await? {
             Some(worktree) => {
                 self.git(
-                    Path::new(&worktree),
+                    &worktree,
                     &["merge", "--ff-only", "--quiet", "--end-of-options", to],
                 )
                 .await?;
@@ -1104,6 +1093,85 @@ impl GitManager {
     ) -> Result<String> {
         let range = format!("{since}..{head}");
         self.view_diff(worktree, &[&range], view).await
+    }
+
+    /// The worktree that has the local `branch` checked out, if one has.
+    pub(crate) async fn worktree_on(&self, repo: &Path, branch: &str) -> Result<Option<PathBuf>> {
+        let listed = self.git(repo, &["worktree", "list", "--porcelain"]).await?;
+        let wanted = format!("branch refs/heads/{branch}");
+        let mut path = None;
+        for line in listed.lines() {
+            if let Some(at) = line.strip_prefix("worktree ") {
+                path = Some(PathBuf::from(at));
+            } else if line == wanted {
+                return Ok(path);
+            }
+        }
+        Ok(None)
+    }
+
+    /// Bring `remote`'s `branch` into the local one, which `worktree` has
+    /// checked out: a fast-forward where one is possible, else a merge commit
+    /// (hosts, "Squash of a far subtask in the worktree of its parent"). The
+    /// caller fetched the remote branch. An uncommitted change to a file that
+    /// the merge does not touch stays. Answers the paths that block the merge,
+    /// none where the local branch holds the remote one: a blocked merge leaves
+    /// the branch and the files as they were.
+    pub(crate) async fn take_remote_branch(
+        &self,
+        worktree: &Path,
+        remote: &str,
+        branch: &str,
+    ) -> Result<Vec<String>> {
+        let theirs = format!("refs/remotes/{remote}/{branch}");
+        if self.is_ancestor(worktree, &theirs, "HEAD").await? {
+            return Ok(Vec::new());
+        }
+        // A merge that an agent left open is its work: nothing ends it here.
+        if self
+            .git(
+                worktree,
+                &["rev-parse", "--verify", "--quiet", "MERGE_HEAD"],
+            )
+            .await
+            .is_ok()
+        {
+            bail!("a merge is open in {}", worktree.display());
+        }
+        let merged = self
+            .git(
+                worktree,
+                &["merge", "--no-edit", "--quiet", "--end-of-options", &theirs],
+            )
+            .await;
+        let Err(error) = merged else {
+            return Ok(Vec::new());
+        };
+        let listed = async |args: &[&str]| -> Result<Vec<String>> {
+            Ok(paths(&self.git_bytes(worktree, args).await?))
+        };
+        let conflicts = listed(&["diff", "--name-only", "--diff-filter=U", "-z"]).await?;
+        if !conflicts.is_empty() {
+            self.git(worktree, &["merge", "--abort"]).await?;
+            return Ok(conflicts);
+        }
+        // Git did not start the merge: it would write over a change that no
+        // commit has, or the index holds one.
+        let changed = listed(&["diff", "--name-only", "-z", &format!("HEAD...{theirs}")]).await?;
+        let staged = listed(&["diff", "--cached", "--name-only", "-z"]).await?;
+        let mut open = listed(&["diff", "--name-only", "-z"]).await?;
+        open.extend(listed(&["ls-files", "--others", "--exclude-standard", "-z"]).await?);
+        open.extend(staged.iter().cloned());
+        open.sort();
+        open.dedup();
+        open.retain(|path| changed.contains(path));
+        if open.is_empty() {
+            open = staged;
+        }
+        if open.is_empty() {
+            return Err(error);
+        }
+        Ok(open)
     }
 
     /// Merge `branch` into the branch `worktree` has checked out, with a
@@ -1243,6 +1311,15 @@ impl GitManager {
             .next()
             .and_then(|line| line.split_whitespace().next())
             .is_some_and(|sha| sha == local))
+    }
+
+    /// Push the local `branch` to `remote` under its own name. It pushes what
+    /// the local branch holds, and no other commit.
+    pub(crate) async fn push_branch(&self, repo: &Path, remote: &str, branch: &str) -> Result<()> {
+        let refspec = format!("refs/heads/{branch}:refs/heads/{branch}");
+        self.git(repo, &["push", "--end-of-options", remote, &refspec])
+            .await?;
+        Ok(())
     }
 
     /// The tip `remote` has for `branch`, read with `git ls-remote` rather

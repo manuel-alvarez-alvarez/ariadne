@@ -2,7 +2,7 @@
 
 Ariadne works with a repository's forge — GitHub, through `gh` — once you
 enable it. Enabled, a request a
-task's `pr` column opens is kept by that column's agent until a human or GitHub
+task's landing column opens is kept by that column's agent until a human or GitHub
 merges it, a request asking for your review is yours to start Ariadne's
 review of, by hand, whenever you choose, and a request of your own that no
 task opened is yours to ask Ariadne to keep by hand too; no agent runs a
@@ -56,8 +56,7 @@ login beside it.
 The same checkout — the same host, owner and repository name — can only be
 enabled on one registered repository row at a time, even registered twice
 under two base branches. To work on another base, do not register the checkout
-again. [Name the base](how-it-works.md#name-a-base-branch) on the goal or the
-task.
+again. [Name the base](how-it-works.md#name-a-base-branch) on the task.
 
 ## Every review starts manually
 
@@ -82,12 +81,13 @@ itself: the briefing that opens a request names no forge command, and the
 agent keeping its request, or a `pr-reviewer` session, reaches the forge
 only through the tools its session lists — never a shell.
 
-## How the `pr` column keeps its request
+## How a landing column keeps its request
 
-A task whose workflow gates its last column on `request-merged` —
-`develop-review-pr`'s `pr` column — does not finish when its request opens.
+A task that lands by a request does not finish when its request opens. Its
+landing column is gated on `landed`, with the [landing](workflows.md#the-develop-review-land-workflow)
+`pr`, or on `request-merged` in a workflow of your own.
 That column's agent keeps the request until a human or GitHub merges it, or a human closes it,
-with the `pr-babysit` skill the column stages. Opening it needs the
+with the `pr-babysit` skill. Opening it needs the
 integration on: with it off, `open_pull_request` is refused with 409
 `forge_disabled`, since nothing would read the request for the agent.
 Every request this column opens starts as a draft. Replies and inline
@@ -122,8 +122,7 @@ not accept keeps the code, with a reply that says why. It **resolves no
 thread**: resolving a thread, once its reply satisfies you, is yours to
 do. A failed check it fixes only where the request's own change causes
 it; a failure from the base branch, a flaky test or the forge goes to
-the orchestrator — or, for a keeper, to you — and it changes nothing for
-it. It never pushes to another branch. Before it runs the checks of the
+you, and it changes nothing for it. It never pushes to another branch. Before it runs the checks of the
 files a fix changed, it integrates a moved base branch
 inside a fix batch, for confirmed conflicts or when news says the forge requires it.
 Confirmed conflicts wake the babysitter even with pending checks and no reviewer comment.
@@ -193,10 +192,10 @@ setting to fall back to. The session starts rounds under the rules above.
 It posts its review as a comment on your own request, since no forge takes a change
 request from a request's own author. Starting it closes the dialog and,
 once the daemon has the agent up, opens that session's console in the
-panel. **Stop review**, in the same menu, takes it down. Starting a review makes one task with
-no goal, on one fixed `review` column, and that task's agent is that session:
+panel. **Stop review**, in the same menu, takes it down. Starting a review makes one task,
+on one fixed `review` column, and that task's agent is that session:
 the panel links it as **Review task**, and it shows on the board like any
-other task without a goal. It finishes when the request merges. A close
+other task. It finishes when the request merges. A close
 without merging fails it. **Stop review**, or cancelling the task, cancels it; see [Pull request reviews and babysits](workflows.md#pull-request-reviews-and-babysits).
 The model must have a rank that column allows. The panel's Sessions tab lists the
 review session, and the task's keeping agent where a task opened the
@@ -265,14 +264,14 @@ session's console in the panel, the same way starting a review does. An
 **Ariadne babysitting** pill marks the panel while one runs, beside
 Ariadne reviewing, and the row shows a **Babysit** row whose pill links to
 the keeper session. **Stop babysit**, in the same menu, takes it down. Starting makes one
-task with no goal, on one fixed `babysit` column, and that task's agent is
+task, on one fixed `babysit` column, and that task's agent is
 the keeper session: the panel links it as **Babysit task**, and it shows on
-the board like any other task without a goal. A merge finishes it. A close
+the board like any other task. A merge finishes it. A close
 without merging fails it. **Stop babysit**, or cancelling the task, cancels it. The panel's Sessions tab lists the keeper
 session beside a review's.
 
-The keeper session loads `pr-babysit` — the same skill a task's `pr`
-column stages — and any other skill you pick. Its worktree is a local
+The keeper session loads `pr-babysit` — the same skill the agent of a
+landing column holds — and any other skill you pick. Its worktree is a local
 branch of its own, `ariadne/keep-<id>`, cut from the request's head, never
 a detached checkout: the keeper commits a fix there and pushes it onto the
 request's own head branch. The same refusal a reviewer's own spawn makes
@@ -540,7 +539,7 @@ room. The sessions that ran on it stay, with their history and spend.
 Nothing adds or removes a request by hand, in the desktop app or the CLI:
 it all happens on its own.
 
-## The issues screen and `goal create --from-issue`
+## The issues screen and `task create --from-issue`
 
 ```sh
 ariadne issue ls --repo <repo-id>
@@ -554,26 +553,28 @@ with a repository filter, an "Assigned to me" toggle on by default, a text
 box over the title and description. Its rows have the look of the Pull
 requests rows: the title links to the issue, with its number and repository
 under it, then the labels as plain text, the assignees, the age and **Create
-goal**. On a narrow window, or beside a pinned panel, the rows of both tabs
+task**. On a narrow window, or beside a pinned panel, the rows of both tabs
 fold into lines rather than scroll sideways. It reads the issues again on
 its own when a fetch finds they moved, and offers **Refresh** only while a
 repository in view polls or its webhook is down.
 
 ```sh
-ariadne goal create --from-issue https://github.com/owner/repo/issues/7 \
+ariadne task create --from-issue https://github.com/owner/repo/issues/7 \
     --model claude-acp:<model-id>
 ```
 
 reads the issue and uses its title and body where `--title` and `-d` are
-not given, and keeps the issue's URL on the goal: the orchestrator is
-briefed to require every author's request body to say `Closes <url>`, so
-merging the request closes the issue with it. A merge into a
+not given, and keeps the issue's URL on the task. The agent that opens the
+request is told to say `Closes <url>` in its body, so merging the request
+closes the issue with it. A merge into a
 [named base](how-it-works.md#the-first-landing-on-it) other than the default
-branch does not close the issue. `ariadne goal inspect` and the
-goal panel both link the issue. In the desktop app, **Create goal** on an
-Issues row opens the New dialog on Goal, with the description, repository and
-host of the issue. The goal takes the title of the issue. The model starts at
-the model of your last goal, where that host has it.
+branch does not close the issue. `ariadne task inspect` and the
+task panel both give the issue. In the desktop app, **Create task** on an
+Issues row opens the New dialog with the description, the repository and the
+host of the issue. The task takes the title of the issue, and the default
+workflow of the repository. Each model starts at the one of your last task on
+that workflow, where that host has it. `local` creates each task, so **Create
+task** is disabled where `local` has no checkout of the repository.
 
 ## Troubleshooting
 
@@ -631,7 +632,7 @@ The same checkout's remote — the same host, owner and name — is already
 enabled on that repository row, commonly the same checkout registered a
 second time under another base branch. One forge repository is enabled on one
 row at a time. Work from that row. For another base branch,
-[name the base](how-it-works.md#name-a-base-branch) on the goal or the task. To
+[name the base](how-it-works.md#name-a-base-branch) on the task. To
 use the new row instead, disable the integration on the other row first.
 
 For Ariadne, only main requires linear history. Merge main into published PR branches and push normally.

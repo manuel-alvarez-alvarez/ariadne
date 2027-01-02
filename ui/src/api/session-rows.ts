@@ -5,8 +5,9 @@ import type { Seat, SessionDto, SessionRowDto, SessionStatus } from "./types"
 
 /** The filters of a paged sessions list: each one goes to `GET /v1/sessions`. */
 export interface SessionPageFilters {
-  goal?: string
   task?: string
+  /** The task with this id and each subtask below it. */
+  tree?: string
   pull_request?: string
   status?: SessionStatus
   /** Only the sessions with a live agent: starting, running or idle. */
@@ -102,19 +103,28 @@ const LIVE: readonly SessionStatus[] = ["starting", "running", "idle"]
 
 /**
  * Whether the daemon lists a session under these filters. A far session is in
- * a list of its goal or its task alone (`hosts`, "Worker sessions in a filtered
- * list").
+ * a list of its task or of a task above it alone (`hosts`, "Worker sessions in a
+ * list of a task"). `inTree` is the answer for the `tree` filter, which no
+ * field of a session gives.
  */
-export function sessionBelongs(session: SessionRowDto, filters: SessionPageFilters): boolean {
+export function sessionBelongs(
+  session: SessionRowDto,
+  filters: SessionPageFilters,
+  inTree = false,
+): boolean {
   const far = session.id.startsWith("far~")
-  if (far && (filters.pull_request || !(filters.goal || filters.task))) return false
-  return sessionMatches(session, filters)
+  if (far && (filters.pull_request || !(filters.task || filters.tree))) return false
+  return sessionMatches(session, filters, inTree)
 }
 
 /** Whether a row passes the filters. One with no known title matches no search. */
-export function sessionMatches(session: SessionRowDto, filters: SessionPageFilters): boolean {
+export function sessionMatches(
+  session: SessionRowDto,
+  filters: SessionPageFilters,
+  inTree = false,
+): boolean {
   return (
-    (!filters.goal || session.goal_id === filters.goal) &&
+    (!filters.tree || inTree) &&
     (!filters.task || session.task_id === filters.task) &&
     (!filters.pull_request || session.pull_request_id === filters.pull_request) &&
     (!filters.status || session.status === filters.status) &&

@@ -21,13 +21,14 @@ export function forgeKey(repository: RepositoryDto): string | null {
  * host, and `known`: those of every reachable host. A repository filter names
  * a repository of whichever host it was picked on, so what it stands for is
  * read from `known`, and stays the same when the selected hosts change.
+ * `knownPending` and `knownErrors` name the hosts that `known` lacks.
  */
 export function useHostRepositories(hosts: readonly Host[]) {
   const { hosts: listed } = useHosts()
   const reachable = listed.filter((host) => host.url !== null).map((host) => host.name)
   const known = useHostLists(reachable, repositoriesQueryOptions)
   const selected = useHostLists(hosts, repositoriesQueryOptions)
-  return { ...selected, known: known.rows }
+  return { ...selected, known: known.rows, knownPending: known.pending, knownErrors: known.errors }
 }
 
 /**

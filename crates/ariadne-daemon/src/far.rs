@@ -1,12 +1,11 @@
 //! Far tasks (hosts): tasks that the orchestrator creates on another host.
 //!
-//! The goal's daemon keeps each far task in its own task list. A far task
-//! stays `pending` here until every task it depends on has merged, on any
-//! host. Then the daemon sends it to its host: the linked goal of the goal on
-//! that host, and the task in it. The host answers both requests again with
-//! what it made, so a send whose answer was lost is safe to repeat. From then
-//! on the daemon mirrors the far task's status, step, branch, request URL and
-//! merge commit from the host's event stream, until its state is final here.
+//! The source keeps a reference of each task that it created on a host, and
+//! sends the host what the task is due: its draft, its start, a cancel, a
+//! retry. A legacy far task, from before the worker draft protocol, is in the
+//! task list of the source. The source mirrors its status, step, branch,
+//! request URL and merge commit from the host's event stream, until its state
+//! is final here. One that its host never got goes there as a worker draft.
 //!
 //! One worker per host does all of this. It follows the host's status from
 //! the `host_updated` events of this daemon. While the host is not `ready`,
@@ -21,6 +20,7 @@
 //! due.
 
 mod link;
+pub(crate) mod parent;
 mod posts;
 
 use std::collections::{HashMap, HashSet};
@@ -28,12 +28,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use ariadne_api::explanations::{ExplanationDto, ExplanationSubjectKind};
-use ariadne_api::goals::{CreateGoalRequest, GoalDto, LinkedGoalDto};
 use ariadne_api::hosts::HostDto;
 use ariadne_api::stream::{DomainEvent, TaskUpdatedDto};
-use ariadne_api::tasks::{AgentAssignment, CreateTaskRequest, LOCAL_HOST, TaskDto};
+use ariadne_api::tasks::{LOCAL_HOST, TaskDto};
 use ariadne_client::{Client, ClientError, SseEvent};
-use ariadne_core::{Actor, GoalStatus, TaskStatus};
+use ariadne_core::{Actor, TaskStatus};
 use ariadne_store::{FarTaskState, Repository, Store, Task};
 use axum::http::StatusCode;
 use tokio::sync::broadcast::{self, error::RecvError};
@@ -43,22 +42,21 @@ use tokio::time::{Instant, sleep_until};
 use tracing::{info, warn};
 
 use crate::bus::BusEvent;
-use crate::hosts::{Hosts, client_for, host_repositories, ready_endpoint};
+use crate::hosts::{Hosts, client_for, ready_endpoint};
 use crate::http::AppState;
-use crate::http::convert::{repository_dto, task_dto_of};
 use crate::scheduler::SchedEvent;
 use crate::timeouts::Timeouts;
 
 /// The far task workers of this daemon. Cheap to clone: every clone is the
 /// same.
 #[derive(Clone)]
-pub struct FarTasks(Arc<Mutex<Option<JoinHandle<()>>>>);
+pub struct FarTasks(Arc<Mutex<Vec<JoinHandle<()>>>>);
 
 impl FarTasks {
     /// Stop every worker: the daemon is stopping.
     pub async fn shutdown(&self) {
-        let task = self.0.lock().unwrap().take();
-        if let Some(task) = task {
+        let tasks = std::mem::take(&mut *self.0.lock().unwrap());
+        for task in tasks {
             task.abort();
             let _ = task.await;
         }
@@ -71,23 +69,26 @@ pub fn start(state: &AppState, timeouts: Timeouts) -> FarTasks {
     // Subscribed here, not in the task: a change made after `start` returns
     // is on the receiver, however late the task runs.
     let events = state.events.subscribe();
+    let landings = state.events.subscribe();
     let ctx = Ctx {
         hosts: state.hosts.clone(),
         cursors: Arc::default(),
-        ended: Arc::default(),
         sending: Arc::default(),
         holds: Arc::default(),
         reopen: Arc::default(),
         store: state.store.clone(),
+        state: state.clone(),
         events: state.events.clone(),
         sched: state.sched_tx.clone(),
         launcher: state.launcher.clone(),
         timeouts,
+        pushes: Arc::default(),
     };
     let hosts = state.hosts.clone();
-    FarTasks(Arc::new(Mutex::new(Some(tokio::spawn(supervise(
-        ctx, hosts, events,
-    ))))))
+    FarTasks(Arc::new(Mutex::new(vec![
+        tokio::spawn(parent::take_landings(ctx.clone(), landings)),
+        tokio::spawn(supervise(ctx, hosts, events)),
+    ])))
 }
 
 /// A host name and the id of a task: of the source, or of the host.
@@ -154,30 +155,32 @@ struct Ctx {
     /// The cursor of the link stream of each host, by host name (daemon-link,
     /// "Cursor of the source"): a new worker of the same host uses it.
     cursors: Arc<Mutex<HashMap<String, String>>>,
-    /// The legacy linked goals, by host and id, whose end the host took
-    /// (daemon-link, "End of a legacy linked goal").
-    ended: Arc<Mutex<HashSet<(String, String)>>>,
     /// The sends of legacy far tasks, by host and task id, that went out and
-    /// whose answer this daemon has not recorded, with the linked goal where
-    /// its answer came (daemon-link, "End of a legacy linked goal", "Retry of
-    /// an unanswered request").
-    sending: Arc<Mutex<HashMap<HostTask, Option<String>>>>,
+    /// whose answer this daemon has not recorded (daemon-link, "Request with
+    /// no answer").
+    sending: Arc<Mutex<HashSet<HostTask>>>,
     /// For each host, the first frame that the link stream could not write
     /// while sends to the host were under way, and the sends that may have
     /// made its task: the cursor stays before the frame (daemon-link, "Send
-    /// under way at a failed resume").
+    /// under way when a stream does not resume").
     holds: Arc<Mutex<HashMap<String, Hold>>>,
     /// The hosts whose link stream opens again: the sends of a hold are
     /// over, and the replay brings the held frames to the tasks they made
     /// (daemon-link, "Ring positions", "Replay after a resume").
     reopen: Arc<Mutex<HashSet<String>>>,
     store: Store,
+    /// What the send of a legacy far task as a worker draft needs.
+    state: AppState,
     events: crate::bus::EventBus,
     sched: Option<mpsc::UnboundedSender<SchedEvent>>,
     /// Where a worker agent's post reaches the orchestrator session
     /// (posts-to-a-session).
     launcher: Arc<crate::launcher::Launcher>,
     timeouts: Timeouts,
+    /// When the branch of a parent is pushed again, by the id of the far
+    /// subtask that waits for it: git can word one failure in many ways, so an
+    /// event of the wait must not start the next push.
+    pushes: Arc<Mutex<HashMap<String, Instant>>>,
 }
 
 impl Ctx {
@@ -213,10 +216,7 @@ enum Kick {
     /// A local task changed: act on it, and on each task of the host that
     /// depends on it (daemon-link, "Dispatch of a task event").
     Task(String),
-    /// A local goal changed: act on its far tasks and source references on
-    /// the host, and on its linked goal there.
-    Goal(String),
-    /// A reservation of no goal was made: send each request of the host
+    /// A reservation was made: send each request of the host
     /// that no answer has cleared. Reads the local store only.
     Reserved,
 }
@@ -259,11 +259,9 @@ async fn supervise(ctx: Ctx, hosts: Hosts, mut events: broadcast::Receiver<BusEv
                 DomainEvent::TaskUpdated(update) => {
                     route_task(&ctx, &workers, &update.task.id, &update.task.host).await;
                 }
-                DomainEvent::GoalUpdated(goal) => route_goal(&ctx, &workers, &goal.id).await,
-                DomainEvent::GoalDeleted(goal) => route_goal(&ctx, &workers, &goal.id).await,
-                // A reservation of no goal publishes only this event
-                // (daemon-link, "Retry of an unanswered request"): its worker
-                // sends the request, and tries again.
+                // A reservation publishes only this event (daemon-link,
+                // "Request with no answer"): its worker sends the request,
+                // and tries again.
                 DomainEvent::AttentionChanged(_) => {
                     for worker in workers.values() {
                         worker.kick(if worker.linked() {
@@ -310,25 +308,12 @@ async fn route_task(ctx: &Ctx, workers: &HashMap<String, Worker>, id: &str, host
                 return;
             }
         }
-    }
-    for (name, worker) in workers {
-        if !worker.linked() {
-            worker.kick(Kick::All);
-        } else if to.contains(name) {
-            worker.kick(Kick::Task(id.to_string()));
-        }
-    }
-}
-
-/// Send a local goal event to the worker of each host with a far task or a
-/// source reference in the goal (daemon-link, "Dispatch of a goal event").
-async fn route_goal(ctx: &Ctx, workers: &HashMap<String, Worker>, id: &str) {
-    let mut to: HashSet<String> = HashSet::new();
-    if workers.values().any(Worker::linked) {
-        match ctx.store.far_hosts_of_goal(id).await {
-            Ok(hosts) => to.extend(hosts),
+        // The pass of the fan-out step starts the far subtasks of the task
+        // (daemon-link, "Dispatch of an event of a parent").
+        match ctx.store.far_subtask_hosts(id).await {
+            Ok(subtasks) => to.extend(subtasks.into_iter().map(|(_, host)| host)),
             Err(error) => {
-                warn!(goal = id, %error, "cannot read the hosts of a goal");
+                warn!(task = id, %error, "cannot read the far subtasks of a task");
                 workers.values().for_each(|worker| worker.kick(Kick::All));
                 return;
             }
@@ -338,7 +323,7 @@ async fn route_goal(ctx: &Ctx, workers: &HashMap<String, Worker>, id: &str) {
         if !worker.linked() {
             worker.kick(Kick::All);
         } else if to.contains(name) {
-            worker.kick(Kick::Goal(id.to_string()));
+            worker.kick(Kick::Task(id.to_string()));
         }
     }
 }
@@ -551,17 +536,6 @@ impl Follower<'_> {
             _ = link.wait_for(|link| link.epoch != epoch) => return None,
         };
         self.current().then_some(answer)
-    }
-
-    fn check_named_base(&self, named_base: bool) -> Result<(), Unsent> {
-        if named_base && !self.named_base {
-            return Err(Unsent::Refused(format!(
-                "upgrade Ariadne on host {}: {} is required",
-                self.host,
-                ariadne_api::tasks::NAMED_BASE,
-            )));
-        }
-        Ok(())
     }
 
     /// Read `GET /v1/remote-tasks/protocol` once for this `ready` (daemon-link,
@@ -798,7 +772,6 @@ impl Follower<'_> {
                         DomainEvent::SessionUpdated(session)
                     };
                     self.ctx.events.publish(BusEvent {
-                        goal_id: (!reference.goal_id.is_empty()).then_some(reference.goal_id),
                         task_id: Some(reference.id),
                         recorded: None,
                         event,
@@ -818,7 +791,6 @@ impl Follower<'_> {
                     && self.current()
                 {
                     self.ctx.events.publish(BusEvent {
-                        goal_id: (!reference.goal_id.is_empty()).then_some(reference.goal_id),
                         task_id: Some(reference.id),
                         recorded: None,
                         event: DomainEvent::TaskBranchUpdated(branch),
@@ -854,7 +826,6 @@ impl Follower<'_> {
         {
             explanation.session_id = format!("far~{}~{}", reference.id, explanation.session_id);
             self.ctx.events.publish(BusEvent {
-                goal_id: (!reference.goal_id.is_empty()).then_some(reference.goal_id),
                 task_id: Some(reference.id),
                 recorded: None,
                 event: DomainEvent::ExplanationUpdated(explanation),
@@ -932,12 +903,18 @@ impl Follower<'_> {
             }
         };
         let source_retry = self.source_references().await.is_err();
-        let mut retry = if self.close_goals().await && !source_retry {
-            None
-        } else {
-            Some(Instant::now() + self.ctx.timeouts.far_retry)
-        };
+        let mut retry = source_retry.then(|| Instant::now() + self.ctx.timeouts.far_retry);
         for task in tasks {
+            if task.status() == TaskStatus::Cancelled
+                && let Some(far_id) = &task.far_task_id
+            {
+                match self.owes_cancel(&task, far_id).await {
+                    Ok(()) => {}
+                    Err(Unsent::Left) => return None,
+                    Err(_) => retry = Some(Instant::now() + self.ctx.timeouts.far_retry),
+                }
+                continue;
+            }
             match self.free(&task).await {
                 Ok(true) => {}
                 Ok(false) => continue,
@@ -959,61 +936,29 @@ impl Follower<'_> {
         retry
     }
 
-    async fn close_goals(&self) -> bool {
-        // Older hosts answer without the current repository field.
-        #[derive(serde::Deserialize)]
-        struct LinkedGoal {
-            id: String,
-            status: GoalStatus,
-            linked: Option<LinkedGoalDto>,
+    /// Cancel legacy far task `task`, cancelled here, on its host, which knows
+    /// it as `far_id`, unless the host ended it already.
+    async fn owes_cancel(&self, task: &Task, far_id: &str) -> Result<(), Unsent> {
+        let status = self.ctx.store.far_task_host_status(&task.id).await?;
+        if status.is_some_and(|status| status.is_terminal()) {
+            return Ok(());
         }
-
-        let goals: Vec<LinkedGoal> = match self.fenced(self.client.get_json("/v1/goals")).await {
-            Some(Ok(goals)) => goals,
-            _ => return false,
-        };
-        for far in goals {
-            let Some(link) = &far.linked else { continue };
-            let goal = match self.ctx.store.get_goal(&link.origin_goal_id).await {
-                Ok(goal) => goal,
-                Err(ariadne_store::StoreError::NotFound { .. }) => continue,
-                Err(_) => return false,
-            };
-            let action = match goal.status() {
-                GoalStatus::Completed => "complete",
-                GoalStatus::Cancelled => "cancel",
-                _ => continue,
-            };
-            if far.status.is_terminal() {
-                continue;
-            }
-            let path = format!("/v1/goals/{}", far.id);
-            let result: Option<Result<LinkedGoal, ClientError>> = self
-                .fenced(
-                    self.client
-                        .post_json(&format!("{path}/{action}"), &serde_json::json!({})),
-                )
-                .await;
-            if !matches!(result, Some(Ok(_))) {
-                return false;
-            }
-        }
-        true
+        self.cancel_far(&task.id, far_id).await
     }
 
-    /// Whether a far task is free to start: not yet sent, `pending` in an
-    /// `active` goal, and every task it depends on merged, on any host.
+    /// Whether a far task is free to start: not yet sent, `pending` under a
+    /// parent that waits for its subtasks, and every task it depends on
+    /// merged, on any host.
     async fn free(&self, task: &Task) -> ariadne_store::Result<bool> {
         if task.far_task_id.is_some() || task.status() != TaskStatus::Pending {
             return Ok(false);
         }
-        let goal = self
-            .ctx
-            .store
-            .get_goal(task.goal_id.as_deref().unwrap_or_default())
-            .await?;
-        Ok(goal.status() == GoalStatus::Active
-            && self.ctx.store.task_dependencies_merged(&task.id).await?)
+        let store = &self.ctx.store;
+        let starts = store
+            .parent_of(task)
+            .await?
+            .is_some_and(|parent| parent.waits_for_subtasks() && parent.step == task.parent_step);
+        Ok(starts && store.task_dependencies_merged(&task.id).await?)
     }
 
     async fn refused(&self, task: &Task, reason: &str) {
@@ -1039,33 +984,21 @@ impl Follower<'_> {
         }
     }
 
-    /// Create the task on the host, in the linked goal of its goal there.
+    /// Send the task to the host as a worker draft, unless the host made it
+    /// from a send of the release before.
     async fn dispatch(&self, task: &Task) -> Result<(), Unsent> {
-        let store = &self.ctx.store;
-        let goal = store
-            .get_goal(task.goal_id.as_deref().unwrap_or_default())
-            .await?;
-        let local = store
-            .list_repositories()
-            .await?
-            .into_iter()
-            .map(repository_dto)
-            .collect();
         // The send is under way from its first request: a frame of a task
         // that the host made before, which comes while an answer is on its
         // way, is held for this send; and a send that recovers what the host
-        // made needs to know (daemon-link, "Send under way at a failed
-        // resume").
-        let sending = (self.host.to_string(), task.id.clone());
+        // made needs to know (daemon-link, "Send under way when a stream does
+        // not resume").
         self.ctx
             .sending
             .lock()
             .unwrap()
-            .entry(sending.clone())
-            .or_insert(None);
-        // What the host already made of this task, in whatever goal and
-        // status: a send whose answer was lost, even where the linked goal
-        // ended since, finds it and makes nothing again.
+            .insert((self.host.to_string(), task.id.clone()));
+        // What the host already made of this task, in whatever status: a send
+        // whose answer was lost finds it and makes nothing again.
         let made = self
             .fenced(task_made_of(&self.client, &task.id))
             .await
@@ -1073,97 +1006,36 @@ impl Follower<'_> {
         if let Some(far) = made {
             return self.remember(task, &far).await;
         }
-        self.check_named_base(goal.base_branch.is_some())?;
-        let paired = self
-            .fenced(host_repositories(local, &self.client))
+        self.send_draft(task).await
+    }
+
+    /// Send legacy far task `task`, which the host never got, as a worker draft
+    /// (goal-and-task-lifecycle, "Unsent linked task at the upgrade"). The send
+    /// runs to its end also where the host leaves `ready` meanwhile: it records
+    /// the draft first, and gives up one that it cannot finish.
+    async fn send_draft(&self, task: &Task) -> Result<(), Unsent> {
+        let (state, legacy) = (self.ctx.state.clone(), task.clone());
+        let send =
+            tokio::spawn(async move { crate::http::moves::send_legacy(&state, &legacy).await });
+        let sent = self
+            .fenced(send)
             .await
-            .ok_or(Unsent::Left)??;
-        let Some(far_repo) = paired.get(&task.repo_id).cloned() else {
-            let repo = store.get_repository(&task.repo_id).await?;
-            return Err(Unsent::Refused(lacks_repository(self.host, &repo)));
-        };
-        let dto = task_dto_of(store, task.clone()).await?;
-        let agents: Vec<AgentAssignment> = dto
-            .agents
-            .iter()
-            .map(|agent| AgentAssignment {
-                step: Some(agent.step.clone()).filter(|step| !step.is_empty()),
-                skills: agent.skills.clone(),
-                model: agent.model.clone(),
-                effort: agent.effort.clone(),
-                brief: agent.brief.clone(),
-            })
-            .collect();
-        // A linked goal is shared by the origin goal's tasks. Send the
-        // checkout of this task so the host can create the goal if needed.
-        let model = agents
-            .first()
-            .map(|agent| agent.model.clone())
-            .unwrap_or_else(|| goal.model.clone());
-        let goal_request = CreateGoalRequest {
-            base_branch: goal.base_branch.clone(),
-            linked: Some(LinkedGoalDto {
-                origin_goal_id: goal.id.clone(),
-            }),
-            workflow: Some(goal.workflow.clone()),
-            title: Some(goal.title.clone()),
-            description: goal.description.clone(),
-            issue_url: goal.issue_url.clone(),
-            repository_id: far_repo.clone(),
-            model,
-            effort: None,
-        };
-        let linked: GoalDto = self
-            .fenced(self.client.post_json("/v1/goals", &goal_request))
-            .await
-            .ok_or(Unsent::Left)??;
-        self.ctx
-            .sending
-            .lock()
-            .unwrap()
-            .insert(sending, Some(linked.id.clone()));
-        let task_request = CreateTaskRequest {
-            title: task.title.clone(),
-            description: task.description.clone(),
-            repo_id: Some(far_repo),
-            agents,
-            depends_on: Vec::new(),
-            host: None,
-            origin_task_id: Some(task.id.clone()),
-        };
-        let far: TaskDto = self
-            .fenced(
-                self.client
-                    .post_json(&format!("/v1/goals/{}/tasks", linked.id), &task_request),
-            )
-            .await
-            .ok_or(Unsent::Left)??;
-        // The goal of the task the host answers: a repeated create answers
-        // the task it already holds, in the goal it is in.
-        self.remember(task, &far).await
+            .ok_or(Unsent::Left)?
+            .map_err(|error| Unsent::Unanswered(error.to_string()))?;
+        if let Err(error) = sent {
+            let message = error.body.error.message;
+            return Err(match error.status.is_client_error() {
+                true => Unsent::Refused(message),
+                false => Unsent::Unanswered(message),
+            });
+        }
+        self.send_ended(&task.id, true).await;
+        Ok(())
     }
 
     async fn remember(&self, task: &Task, far: &TaskDto) -> Result<(), Unsent> {
         if !self.current() {
             return Err(Unsent::Left);
-        }
-        // A host without part A: the send of `hosts` ends here.
-        if self.worker_id.is_none() {
-            self.ctx
-                .store
-                .set_far_task(
-                    &task.id,
-                    far.goal_id.as_deref().unwrap_or_default(),
-                    &far.id,
-                )
-                .await?;
-            self.ctx
-                .sending
-                .lock()
-                .unwrap()
-                .remove(&(self.host.to_string(), task.id.clone()));
-            self.mirror(&task.id, far).await;
-            return Ok(());
         }
         self.record_answer(&task.id, far).await?;
         // A cancel made here while the send was under way goes to the task
@@ -1202,13 +1074,7 @@ impl Follower<'_> {
         if self
             .ctx
             .store
-            .record_far_task(
-                task_id,
-                far.goal_id.as_deref().unwrap_or_default(),
-                &far.id,
-                &state,
-                &far.updated_at,
-            )
+            .record_far_task(task_id, &far.id, &state, &far.updated_at)
             .await?
         {
             self.ctx.wake(task_id);
@@ -1371,6 +1237,7 @@ impl Follower<'_> {
             .fenced(self.client.get_json("/v1/remote-tasks/protocol"))
             .await
             .ok_or(Unsent::Left)??;
+        let mut unpushed = false;
         for reference in references {
             // A task that moved to another host meanwhile is that host's,
             // and a move under way decides first.
@@ -1421,12 +1288,7 @@ impl Follower<'_> {
             let Some(current_reference) = store.source_task_reference(&reference.id).await? else {
                 continue;
             };
-            let goal = store.get_goal(&reference.goal_id).await;
-            let cancel = (!reference.goal_id.is_empty() && goal.is_err())
-                || current_reference.cancel_requested != 0
-                || goal
-                    .as_ref()
-                    .is_ok_and(|g| g.status() == GoalStatus::Cancelled);
+            let cancel = current_reference.cancel_requested != 0;
             if cancel && !far.status.is_terminal() {
                 // Completion can win this race. Read the authoritative outcome after a conflict.
                 match self
@@ -1502,14 +1364,21 @@ impl Follower<'_> {
                     .ok_or(Unsent::Left)??
                 };
             } else if !cancel
-                && (reference.goal_id.is_empty()
-                    || goal
-                        .as_ref()
-                        .is_ok_and(|g| g.status() == GoalStatus::Active))
                 && current_reference.dependency_failure.is_none()
                 && !far.execution_context.as_ref().is_some_and(|c| c.authorized)
+                // The worker starts a subtask that it made.
+                && !crate::http::source_tasks::made_by_worker(&far, &reference)
                 && far.status == TaskStatus::Pending
                 && store.task_dependencies_merged(&reference.id).await?
+                && match self.parent_lets_start(&current_reference).await {
+                    Ok(lets_start) => lets_start,
+                    // The push goes again at the next pass.
+                    Err(Unsent::Unanswered(_)) => {
+                        unpushed = true;
+                        false
+                    }
+                    Err(error) => return Err(error),
+                }
             {
                 let revision = far
                     .execution_context
@@ -1537,9 +1406,11 @@ impl Follower<'_> {
                     .ok_or(Unsent::Left)??;
             }
             self.cache_reference(&reference, &far).await?;
-            if !reference.goal_id.is_empty() && goal.is_err() && far.status.is_terminal() {
-                store.remove_source_task_reference(&reference.id).await?;
-            }
+        }
+        if unpushed {
+            return Err(Unsent::Unanswered(
+                "the branch of a parent is not on the remote".into(),
+            ));
         }
         waits()
     }
@@ -1680,13 +1551,6 @@ impl Follower<'_> {
                 error => Unsent::from(error),
             })?;
         self.ctx.wake(&reference.id);
-        // A goal-less task (hosts, "No goal wake") has no goal to reconcile:
-        // waking one for the empty id fails on every refresh of its cache.
-        if let Some(sched) = &self.ctx.sched
-            && !reference.goal_id.is_empty()
-        {
-            let _ = sched.send(SchedEvent::GoalChanged(reference.goal_id.clone()));
-        }
         Ok(())
     }
 }
@@ -1802,7 +1666,7 @@ mod tests {
     /// The task that a host whose list answer is `list` made of `origin`.
     async fn made(list: Value) -> Option<TaskDto> {
         let far = json!({
-            "id": "far", "goal_id": "goal", "repo_id": "repo", "title": "t",
+            "id": "far", "repo_id": "repo", "title": "t",
             "description": "whole", "status": "pending", "branch": "b",
             "worktree_path": null, "step": null, "stalled": false, "agents": [],
             "depends_on": [], "merge_commit": null, "pr_url": null, "reason": null,

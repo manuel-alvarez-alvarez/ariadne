@@ -332,7 +332,7 @@ async fn enable(h: &Harness) -> String {
         .json(
             post_json(
                 "/v1/repositories",
-                json!({"path": path, "forge": {"enabled": true}}),
+                json!({"default_workflow": "develop-review-land", "path": path, "forge": {"enabled": true}}),
             ),
             StatusCode::CREATED,
         )
@@ -345,7 +345,10 @@ async fn other_repository(h: &Harness) -> String {
     let path = h.git_repo("other");
     let repo: Value = h
         .json(
-            post_json("/v1/repositories", json!({"path": path})),
+            post_json(
+                "/v1/repositories",
+                json!({"default_workflow": "develop-review-land", "path": path}),
+            ),
             StatusCode::CREATED,
         )
         .await;
@@ -898,7 +901,10 @@ async fn a_public_url_or_no_enabled_integration_opens_no_tunnel() {
     let path = h.git_repo("plain");
     let _: Value = h
         .json(
-            post_json("/v1/repositories", json!({"path": path})),
+            post_json(
+                "/v1/repositories",
+                json!({"default_workflow": "develop-review-land", "path": path}),
+            ),
             StatusCode::CREATED,
         )
         .await;

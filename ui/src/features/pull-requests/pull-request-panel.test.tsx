@@ -13,9 +13,9 @@ import { expect, it } from "vitest"
 
 import type { AttentionItemDto, PullRequestDto, RepositoryDto } from "@/api"
 import { dispatchDomainEvent } from "@/events/dispatch"
-import { type AttentionItem, attentionTarget } from "@/features/goals/attention"
+import { type AttentionItem, attentionTarget } from "@/features/board/attention"
 import { factLabels, factsOf, isWide } from "@/test/facts"
-import { aGoal, aModel, aSession, aSessionPage, aTask } from "@/test/fixtures"
+import { aModel, aSession, aSessionPage, aStep, aTask } from "@/test/fixtures"
 import { daemonFetch, jsonResponse, renderScreen } from "@/test/harness"
 import { headerMenuItem } from "@/test/header-menu"
 import { pull } from "@/test/pull-request"
@@ -78,8 +78,6 @@ it("opens the request named by an attention link", async () => {
   const item: AttentionItem = {
     host: "local",
     id: "ready",
-    goalId: "",
-    goal: undefined,
     at: "2026-01-01T00:00:00Z",
     taskId: null,
     task: undefined,
@@ -88,7 +86,7 @@ it("opens the request named by an attention link", async () => {
     sessionReason: null,
     recovery,
   }
-  const target = attentionTarget(item, new URLSearchParams(), "/goals")
+  const target = attentionTarget(item, new URLSearchParams(), "/tasks")
   const id = new URLSearchParams(target.search).get("pr") ?? ""
   renderScreen(<PullRequestPanel id={id} onClose={() => {}} />)
   expect(await screen.findByText("#42 Fix widgets")).toBeTruthy()
@@ -209,7 +207,6 @@ it("starts and stops a review of a Dependabot request without a review assignmen
   const review = aSession({
     id: "01JSESS0000000000000REVIEW",
     seat: "reviewer",
-    goal_id: null,
     task_id: null,
     pull_request_id: "pull-42",
   })
@@ -330,7 +327,6 @@ it("opens the console of a review resumed on the same session", async () => {
     id: "01JSESS000000000000ENDED1",
     seat: "reviewer",
     status: "exited",
-    goal_id: null,
     task_id: null,
     pull_request_id: "pull-42",
   })
@@ -362,7 +358,6 @@ it("starts and stops babysitting a Dependabot request without a review assignmen
   const keeper = aSession({
     id: "01JSESS0000000000000KEEPER",
     seat: "keeper",
-    goal_id: null,
     task_id: null,
     pull_request_id: "pull-42",
   })
@@ -713,18 +708,22 @@ it("reads the change again when its tab opens again", async () => {
   await waitFor(() => expect(changes.reads()).toEqual({ tree: 2, stat: 2, diff: 2, files: 0 }))
 })
 
-/** A request that a task of a goal keeps, with one session on each of its two columns. */
-function keptByTask(goal: () => Response | Promise<Response>) {
-  const step = (id: string, title: string) => ({
-    id,
-    title,
-    description: "",
-    skills: [],
-    ranks: [],
-  })
+/**
+ * A request that a task keeps, with one session on each of its two columns. The
+ * test answers the read of the task with the response that `hold` makes of it.
+ */
+function keptByTask(hold: (task: Response) => Response | Promise<Response>) {
+  const step = (id: string, title: string) =>
+    aStep({
+      id,
+      title,
+      description: "",
+      skills: [],
+      ranks: [],
+    })
   const task = aTask({
     id: "task-1",
-    goal_id: "goal-1",
+    steps: [step("develop", "Write the code"), step("review", "Check the code")],
     agents: ["develop", "review"].map((id) => ({
       id: `agent-${id}`,
       step: id,
@@ -739,8 +738,7 @@ function keptByTask(goal: () => Response | Promise<Response>) {
   const answer = daemonFetch.getMockImplementation()
   daemonFetch.mockImplementation(async (input) => {
     const url = new URL((input as Request).url)
-    if (url.pathname === "/v1/tasks/task-1") return jsonResponse(task)
-    if (url.pathname === "/v1/goals/goal-1") return goal()
+    if (url.pathname === "/v1/tasks/task-1") return hold(jsonResponse(task))
     if (url.pathname === "/v1/sessions" && url.searchParams.get("task") === "task-1") {
       return jsonResponse(aSessionPage(sessions))
     }
@@ -749,25 +747,21 @@ function keptByTask(goal: () => Response | Promise<Response>) {
   renderScreen(<PullRequestPanel id="repo:42" onClose={() => {}} />, {
     route: "/forge/pull-requests?pr=repo%3A42&tab=sessions",
   })
-  return aGoal({
-    id: "goal-1",
-    steps: [step("develop", "Write the code"), step("review", "Check the code")],
-  })
 }
 
 it("names each task workflow session by the title of its agent's workflow step", async () => {
-  let answer: (response: Response) => void = () => {}
-  const goal = keptByTask(
-    () =>
+  let answer: () => void = () => {}
+  keptByTask(
+    (task) =>
       new Promise((resolve) => {
-        answer = resolve
+        answer = () => resolve(task)
       }),
   )
 
-  // No step is named, not even by its id, before the goal answers.
+  // No step is named, not even by its id, before the task answers.
   expect(await screen.findAllByLabelText("Loading step")).toHaveLength(2)
   expect(screen.queryByText("develop")).toBeNull()
-  answer(jsonResponse(goal))
+  answer()
 
   const develop = (await screen.findByText("Write the code")).closest("tr") as HTMLElement
   const review = screen.getByText("Check the code").closest("tr") as HTMLElement

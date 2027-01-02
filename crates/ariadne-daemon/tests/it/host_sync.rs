@@ -24,7 +24,7 @@ use ariadne_api::repositories::RepositoryDto;
 use ariadne_api::skills::SkillDto;
 use ariadne_api::stream::DomainEvent;
 use ariadne_api::workflows::WorkflowDto;
-use ariadne_core::PermissionMode;
+use ariadne_core::{Landing, PermissionMode, SpecificationTool};
 use ariadne_daemon::bus::BusEvent;
 use ariadne_daemon::timeouts::Timeouts;
 use ariadne_store::NewLearnedPermission;
@@ -34,8 +34,7 @@ use serde_json::json;
 use tokio::sync::Semaphore;
 use tokio::sync::broadcast::Receiver;
 
-const WORKFLOW: &str =
-    "workflow shared-flow\n  build[Build]\n    Do the work.\n    skills: coding\n";
+const WORKFLOW: &str = "name: shared-flow\nsteps:\n  - id: build\n    title: Build\n    description: Do the work.\n    skills: [coding]\n";
 
 /// A skill document named `name` whose summary is `summary`.
 fn skill(name: &str, summary: &str) -> String {
@@ -1132,7 +1131,7 @@ async fn a_refused_push_holds_back_no_later_change() {
     until_in_sync(&local).await;
     // A workflow only the host has names the skill, so the host refuses to
     // delete it.
-    let far_flow = "workflow far-flow\n  build[Build]\n    Do the work.\n    skills: shared\n";
+    let far_flow = "name: far-flow\nsteps:\n  - id: build\n    title: Build\n    description: Do the work.\n    skills: [shared]\n";
     let _: WorkflowDto = far
         .json(
             post_json(
@@ -1210,7 +1209,7 @@ async fn a_newer_push_of_an_item_ends_its_older_failed_push() {
     until_in_sync(&local).await;
     // A workflow only the host has names the skill, so the host refuses to
     // delete it.
-    let far_flow = "workflow far-flow\n  build[Build]\n    Do the work.\n    skills: shared\n";
+    let far_flow = "name: far-flow\nsteps:\n  - id: build\n    title: Build\n    description: Do the work.\n    skills: [shared]\n";
     let _: WorkflowDto = far
         .json(
             post_json(
@@ -3457,7 +3456,9 @@ async fn workflow_on(h: &Harness, name: &str) -> Option<WorkflowDto> {
 
 /// A workflow document named `name`, whose one column says `words`.
 fn flow(name: &str, words: &str) -> String {
-    format!("workflow {name}\n  build[Build]\n    {words}\n    skills: coding\n")
+    format!(
+        "name: {name}\nsteps:\n  - id: build\n    title: Build\n    description: {words}\n    skills: [coding]\n"
+    )
 }
 
 async fn create_workflow(h: &Harness, name: &str, words: &str) {
@@ -3565,7 +3566,7 @@ async fn a_host_with_a_digest_that_predates_the_default_reaches_in_sync() {
 
 #[tokio::test]
 async fn an_unknown_digest_format_falls_back_to_the_full_push() {
-    let (far, spy, local, _dir) = spied(Digest::Format(3), RUNS_OUT / 10).await;
+    let (far, spy, local, _dir) = spied(Digest::Format(4), RUNS_OUT / 10).await;
     for h in [&far, &local] {
         create_workflow(h, "same-flow", "same").await;
     }
@@ -3583,7 +3584,7 @@ async fn an_unknown_digest_format_falls_back_to_the_full_push() {
 /// format 1 digest is not compared with this one.
 #[tokio::test]
 async fn a_previous_digest_format_falls_back_to_the_full_push() {
-    let (far, spy, local, _dir) = spied(Digest::Format(1), RUNS_OUT / 10).await;
+    let (far, spy, local, _dir) = spied(Digest::Format(2), RUNS_OUT / 10).await;
     for h in [&far, &local] {
         create_workflow(h, "same-flow", "same").await;
     }
@@ -4029,7 +4030,7 @@ async fn the_digest_covers_each_synced_item_and_answers_304_unchanged() {
     let (status, headers, body) = raw(&far, "/v1/sync/digest", &[]).await;
     assert_eq!(status, StatusCode::OK);
     let digest: serde_json::Value = serde_json::from_slice(&body).unwrap();
-    assert_eq!(digest["format"], 2);
+    assert_eq!(digest["format"], 3);
     let whole = digest["digest"].as_str().unwrap();
     assert_eq!(whole.len(), 64);
     assert_eq!(headers["etag"], format!("\"{whole}\""));
@@ -4764,7 +4765,7 @@ async fn a_deletion_retry_after_the_item_is_made_again_writes_the_item() {
         .json(
             put_json(
                 &format!("/v1/repositories/{}", users[1].id),
-                json!({"default_workflow": "develop-review-merge"}),
+                json!({"default_workflow": "develop-review-land"}),
             ),
             StatusCode::OK,
         )
@@ -5018,8 +5019,9 @@ async fn an_agent_only_a_ready_host_lists_takes_flags() {
 /// Make the host refuse to delete the skill `name`: a workflow that only the
 /// host has names it.
 async fn refuse_deletion_of(far: &Harness, name: &str) {
-    let document =
-        format!("workflow far-{name}\n  build[Build]\n    Do the work.\n    skills: {name}\n");
+    let document = format!(
+        "name: far-{name}\nsteps:\n  - id: build\n    title: Build\n    description: Do the work.\n    skills: [{name}]\n"
+    );
     let _: WorkflowDto = far
         .json(
             post_json(
@@ -5609,4 +5611,340 @@ async fn the_default_reaches_the_host_and_the_digest_repairs_its_drift() {
     })
     .await;
     local.state.hosts.shutdown().await;
+}
+
+/// `GET /v1/repositories/{id}` of `h`.
+async fn repository_of(h: &Harness, id: &str) -> RepositoryDto {
+    h.get(&format!("/v1/repositories/{id}")).await
+}
+
+#[tokio::test]
+async fn the_two_repository_options_reach_the_host() {
+    let (far, local, _dir) = far_and_local().await;
+    let mine = forge_repository(
+        &local,
+        "widgets-here",
+        "acme/widgets",
+        json!({"landing": "pr"}),
+    )
+    .await;
+    let theirs = forge_repository(&far, "widgets-there", "acme/widgets", json!({})).await;
+    assert_eq!(theirs.landing, Landing::Merge);
+    local.state.hosts.start();
+    until_in_sync(&local).await;
+    let synced = repository_of(&far, &theirs.id).await;
+    assert_eq!(synced.landing, Landing::Pr);
+    assert_eq!(synced.specification, SpecificationTool::Openspec);
+
+    let _: RepositoryDto = local
+        .json(
+            put_json(
+                &format!("/v1/repositories/{}", mine.id),
+                json!({"landing": "merge"}),
+            ),
+            StatusCode::OK,
+        )
+        .await;
+    eventually(TIMEOUT, "the changed landing on the host", || async {
+        repository_of(&far, &theirs.id).await.landing == Landing::Merge
+    })
+    .await;
+
+    // The digest covers the option: a change made on the host is repaired.
+    let _: RepositoryDto = far
+        .json(
+            put_json(
+                &format!("/v1/repositories/{}", theirs.id),
+                json!({"landing": "pr"}),
+            ),
+            StatusCode::OK,
+        )
+        .await;
+    eventually(TIMEOUT, "the host edit repaired", || async {
+        repository_of(&far, &theirs.id).await.landing == Landing::Merge
+    })
+    .await;
+    local.state.hosts.shutdown().await;
+}
+
+/// Every request but a `GET` that the far daemon takes, as `METHOD path` with
+/// its body.
+type Writes = Arc<Mutex<Vec<(String, serde_json::Value)>>>;
+
+/// `router`, writing down each request that is no `GET` into `writes`.
+fn recording_writes(router: axum::Router, writes: Writes) -> axum::Router {
+    router.layer(axum::middleware::from_fn(
+        move |request: axum::extract::Request, next: axum::middleware::Next| {
+            let writes = writes.clone();
+            async move {
+                if request.method() == axum::http::Method::GET {
+                    return next.run(request).await;
+                }
+                let what = format!("{} {}", request.method(), request.uri().path());
+                let (parts, body) = request.into_parts();
+                let body = axum::body::to_bytes(body, usize::MAX).await.unwrap();
+                let sent = serde_json::from_slice(&body).unwrap_or_default();
+                writes.lock().unwrap().push((what, sent));
+                next.run(axum::extract::Request::from_parts(
+                    parts,
+                    axum::body::Body::from(body),
+                ))
+                .await
+            }
+        },
+    ))
+}
+
+#[tokio::test]
+async fn a_host_of_the_release_before_gets_no_option_and_one_problem() {
+    let far = harness().await;
+    let before = Arc::new(AtomicBool::new(true));
+    let writes = Writes::default();
+    let router = recording_writes(
+        crate::common::of_the_release_before(far.router.clone(), before.clone()),
+        writes.clone(),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    let (local, _dir) = local_with_host(&endpoint).await;
+
+    let settings = json!({
+        "landing": "pr", "default_workflow": "first-flow",
+        "description": "mine", "permission_mode": "ask",
+    });
+    for name in ["first-flow", "second-flow", "third-flow"] {
+        create_workflow(&local, name, "mine").await;
+    }
+    forge_repository(&local, "widgets-here", "acme/widgets", settings).await;
+    let theirs = forge_repository(&far, "widgets-there", "acme/widgets", json!({})).await;
+    local.state.hosts.start();
+
+    // Each other setting goes there as before.
+    eventually(TIMEOUT, "the other settings on the host", || async {
+        let sync = sync_of(&local).await;
+        repository_of(&far, &theirs.id).await.description.as_deref() == Some("mine")
+            && sync.state == SyncState::Failed
+    })
+    .await;
+    // A later change of a workflow goes nowhere. The skill that follows it
+    // shows that its push has run.
+    create_workflow(&local, "later-flow", "mine").await;
+    let _: SkillDto = local
+        .json(
+            post_json(
+                "/v1/skills",
+                json!({"name": "later", "document": skill("later", "after the workflow")}),
+            ),
+            StatusCode::CREATED,
+        )
+        .await;
+    eventually(TIMEOUT, "the later skill on the host", || async {
+        skill_on(&far, "later").await.is_some()
+    })
+    .await;
+
+    let sync = sync_of(&local).await;
+    assert_eq!(sync.problems.len(), 1, "{:?}", sync.problems);
+    assert_eq!(sync.problems[0].item, "workflows");
+    assert_eq!(sync.problems[0].kind, SyncProblemKind::Failure);
+    assert!(
+        sync.problems[0]
+            .message
+            .contains("update Ariadne on host far"),
+        "{}",
+        sync.problems[0].message
+    );
+    let kept = repository_of(&far, &theirs.id).await;
+    assert_eq!(kept.permission_mode, PermissionMode::Ask);
+    assert_eq!(kept.default_workflow, "specification");
+    assert_eq!(kept.landing, Landing::Merge);
+    assert!(workflow_on(&far, "first-flow").await.is_none());
+    let seen = writes.lock().unwrap().clone();
+    assert!(
+        seen.iter().all(|(what, _)| !what.contains("/v1/workflows")),
+        "{seen:?}"
+    );
+    let put = format!("PUT /v1/repositories/{}", theirs.id);
+    let sent: Vec<_> = seen.iter().filter(|(what, _)| *what == put).collect();
+    assert!(!sent.is_empty(), "{seen:?}");
+    for (_, body) in sent {
+        // A daemon of the release before refuses a field it does not know.
+        assert!(body.get("landing").is_none(), "{body}");
+        assert!(body.get("specification").is_none(), "{body}");
+        assert!(body["default_workflow"].is_null(), "{body}");
+    }
+
+    // The host is updated.
+    before.store(false, Ordering::SeqCst);
+    until_in_sync(&local).await;
+    assert_eq!(sync_of(&local).await.problems, Vec::new());
+    assert!(workflow_on(&far, "later-flow").await.is_some());
+    let updated = repository_of(&far, &theirs.id).await;
+    assert_eq!(updated.landing, Landing::Pr);
+    assert_eq!(updated.default_workflow, "first-flow");
+    local.state.hosts.shutdown().await;
+}
+
+/// A workflow document `name` with one include of `included`.
+fn including(name: &str, included: &str) -> String {
+    format!("name: {name}\nsteps:\n  - include: {included}\n")
+}
+
+async fn create_document(h: &Harness, name: &str, document: &str) {
+    let _: WorkflowDto = h
+        .json(
+            post_json("/v1/workflows", json!({"name": name, "document": document})),
+            StatusCode::CREATED,
+        )
+        .await;
+}
+
+/// `a-ship` is the first name, and it includes `z-finish`. The host refuses an
+/// include that it does not have, so the full push sends `z-finish` first.
+#[tokio::test]
+async fn an_included_workflow_is_pushed_first() {
+    let far = harness().await;
+    let writes = Writes::default();
+    let router = recording_writes(far.router.clone(), writes.clone());
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    let (local, _dir) = local_with_host(&endpoint).await;
+    create_document(&local, "z-finish", &flow("z-finish", "land it")).await;
+    create_document(&local, "a-ship", &including("a-ship", "z-finish")).await;
+    local.state.hosts.start();
+
+    until_in_sync(&local).await;
+    assert_eq!(sync_of(&local).await.problems, Vec::new());
+    let order: Vec<String> = writes
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(what, _)| what == "POST /v1/workflows")
+        .map(|(_, body)| body["name"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(order, ["z-finish", "a-ship"]);
+    assert_eq!(
+        workflow_on(&far, "a-ship").await.unwrap().document,
+        including("a-ship", "z-finish")
+    );
+    local.state.hosts.shutdown().await;
+}
+
+/// A workflow that only the host has includes the pushed one, and the new text
+/// would break it: the host keeps its document, and says so once.
+#[tokio::test]
+async fn a_workflow_that_the_host_refuses_is_one_problem() {
+    let far = harness().await;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = format!("http://{}", listener.local_addr().unwrap());
+    serve(&far, listener);
+    let before = flow("finish", "as before").replace("id: build", "id: land");
+    create_document(&far, "finish", &before).await;
+    create_document(
+        &far,
+        "far-ship",
+        &format!("{}  - include: finish\n", flow("far-ship", "build it")),
+    )
+    .await;
+    let (local, _dir) = local_with_host(&endpoint).await;
+    create_document(&local, "finish", &flow("finish", "with a build")).await;
+    local.state.hosts.start();
+
+    eventually(TIMEOUT, "the refused push", || async {
+        sync_of(&local).await.state == SyncState::Failed
+    })
+    .await;
+    let sync = sync_of(&local).await;
+    assert_eq!(sync.problems.len(), 1, "{:?}", sync.problems);
+    assert_eq!(sync.problems[0].item, "workflow finish");
+    assert_eq!(sync.problems[0].kind, SyncProblemKind::Failure);
+    assert!(
+        sync.problems[0]
+            .message
+            .contains("workflow far-ship includes finish"),
+        "{}",
+        sync.problems[0].message
+    );
+    assert_eq!(workflow_on(&far, "finish").await.unwrap().document, before);
+    local.state.hosts.shutdown().await;
+}
+
+/// A host without `task-tree-v1` reads the text form alone, so a full push and
+/// a later change send it no workflow.
+#[tokio::test]
+async fn a_host_of_the_release_before_gets_no_workflow() {
+    let far = harness().await;
+    let writes = Writes::default();
+    let router = recording_writes(
+        crate::common::of_the_release_before(far.router.clone(), Arc::new(AtomicBool::new(true))),
+        writes.clone(),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    let (local, _dir) = local_with_host(&endpoint).await;
+    create_document(&local, "finish", &flow("finish", "land it")).await;
+    create_document(&local, "ship", &including("ship", "finish")).await;
+    local.state.hosts.start();
+    eventually(TIMEOUT, "the full push", || async {
+        sync_of(&local).await.state == SyncState::Failed
+    })
+    .await;
+
+    // The skill that follows the later change shows that its push has run.
+    create_document(&local, "later", &flow("later", "after the push")).await;
+    let _: SkillDto = local
+        .json(
+            post_json(
+                "/v1/skills",
+                json!({"name": "later", "document": skill("later", "after the workflow")}),
+            ),
+            StatusCode::CREATED,
+        )
+        .await;
+    eventually(TIMEOUT, "the later skill on the host", || async {
+        skill_on(&far, "later").await.is_some()
+    })
+    .await;
+
+    let seen = writes.lock().unwrap().clone();
+    assert!(
+        seen.iter().all(|(what, _)| !what.contains("/v1/workflows")),
+        "{seen:?}"
+    );
+    let sync = sync_of(&local).await;
+    let items: Vec<&str> = sync.problems.iter().map(|p| p.item.as_str()).collect();
+    assert_eq!(items, ["workflows"], "{:?}", sync.problems);
+    local.state.hosts.shutdown().await;
+}
+
+/// A source of the release before pushes the text form. The words of the
+/// refusal are all that it can show, so they say to update the source.
+#[tokio::test]
+async fn a_text_form_workflow_of_an_old_source_is_refused() {
+    let far = harness().await;
+    let documents = async || -> Vec<(String, String)> {
+        let listed: Vec<WorkflowDto> = far.get("/v1/workflows").await;
+        listed.into_iter().map(|w| (w.name, w.document)).collect()
+    };
+    let before = documents().await;
+    let text = |name: &str| format!("workflow {name}\n  solo[Solo]\n    skills: coding\n");
+    for request in [
+        put_json(
+            "/v1/workflows/develop-review-land",
+            json!({"document": text("develop-review-land")}),
+        ),
+        post_json(
+            "/v1/workflows",
+            json!({"name": "old-flow", "document": text("old-flow")}),
+        ),
+    ] {
+        let refusal = far.error(request, StatusCode::BAD_REQUEST).await;
+        let message = refusal.error.message;
+        assert!(message.contains("line 1"), "{message}");
+        assert!(message.contains("update that daemon"), "{message}");
+    }
+    assert_eq!(documents().await, before);
 }

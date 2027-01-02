@@ -6,13 +6,15 @@ use std::collections::HashMap;
 
 use ariadne_api::hosts::{HostDto, HostKind, HostStatus, PressureLevel};
 use ariadne_api::tasks::LOCAL_HOST;
-use ariadne_store::{Repository, StoreError};
+use ariadne_store::{Repository, Store, StoreError, Task, TaskStep};
 use futures_util::future::join_all;
 
 use super::AppState;
 use super::error::ApiError;
-use super::source_tasks::{check_named_base_support, check_title_support, worker_protocol};
-use super::tasks::{check_host, far_client};
+use super::source_tasks::{
+    check_issue_support, check_named_base_support, check_title_support, worker_protocol,
+};
+use super::tasks::{check_host_models, far_client};
 
 /// `refusals` as one text: each host with its reason. A reason that a host
 /// gave in its own words may name no host.
@@ -38,12 +40,41 @@ pub struct Needs<'a> {
     pub repo: &'a Repository,
     /// The models it staffs.
     pub models: &'a [String],
-    /// It has no goal.
-    pub goal_less: bool,
     /// A task with a title of the daemon needs a far host that takes it.
     pub title_source: Option<&'a str>,
-    /// The base branch that the task or its goal names.
+    /// The base branch that the task names, or the branch of the parent of a
+    /// subtask.
     pub named_base: Option<&'a str>,
+    /// It has a fan-out step, so this daemon alone can take it: each of its
+    /// subtasks can then go to each host (hosts, "Task with a fan-out step
+    /// and no host").
+    pub local_only: bool,
+    /// It came from an issue, which the host must tell its first agent.
+    pub issue: bool,
+}
+
+/// The base that a draft of a subtask of `parent` names: the branch of the
+/// parent, or the named base of a parent with none (hosts, "Base of a worker
+/// draft").
+pub(super) fn subtask_base(parent: &Task) -> Option<String> {
+    match parent.branch.is_empty() {
+        true => parent.base_branch.clone(),
+        false => Some(parent.branch.clone()),
+    }
+}
+
+/// The base that a draft of `task` names, and none where none is named.
+pub(super) async fn named_base(store: &Store, task: &Task) -> Result<Option<String>, StoreError> {
+    if let Some(parent) = store.parent_of(task).await? {
+        return Ok(subtask_base(&parent));
+    }
+    Ok(task.base_branch.clone())
+}
+
+/// Whether the saved steps of `task` hold a fan-out step.
+pub(super) async fn fans_out(store: &Store, task: &Task) -> Result<bool, StoreError> {
+    let steps = store.task_steps(task).await?;
+    Ok(steps.iter().any(TaskStep::fans_out))
 }
 
 /// Whether some host can run a task with `needs`, now or once its hold lifts:
@@ -137,7 +168,7 @@ async fn local_catalog(state: &AppState) -> Result<HashMap<String, bool>, StoreE
 /// Whether `host` can take the task: it is `ready`, it is not held, it holds
 /// a checkout of the repository, it lists each model, turned on, and a far
 /// one speaks the protocol of far tasks, takes moved ones and takes the
-/// `title_source` and the named base of the task.
+/// `title_source`, the named base and the issue of the task.
 async fn eligible(
     state: &AppState,
     host: &HostDto,
@@ -173,13 +204,20 @@ fn local_capable(catalog: &HashMap<String, bool>, models: &[String]) -> Result<(
 
 /// [`eligible`] for far host `name`, whatever its hold.
 async fn far_capable(state: &AppState, name: &str, needs: Needs<'_>) -> Result<(), String> {
+    if needs.local_only {
+        return Err(format!(
+            "a task with a fan-out step runs on a far host only where its create names one, \
+             as `{name}`"
+        ));
+    }
     let far = async {
-        check_host(state, name, needs.repo, needs.models, true).await?;
+        check_host_models(state, name, needs.repo, needs.models, true).await?;
         let client = far_client(state, name)?;
-        let protocol = worker_protocol(state, name, &client, needs.goal_less).await?;
+        let protocol = worker_protocol(state, name, &client).await?;
         super::moves::check_takes_moves(name, &protocol)?;
         check_named_base_support(name, &protocol, needs.named_base.is_some())?;
-        check_title_support(name, &protocol, needs.title_source)
+        check_title_support(name, &protocol, needs.title_source)?;
+        check_issue_support(name, &protocol, needs.issue)
     };
     far.await
         .map_err(|error: ApiError| error.body.error.message)

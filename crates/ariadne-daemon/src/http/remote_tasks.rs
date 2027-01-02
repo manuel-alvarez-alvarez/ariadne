@@ -8,7 +8,7 @@ use ariadne_api::tasks::{
     AuthorizeRemoteTaskRequest, CreateRemoteTaskRequest, READ_BATCH, ReadRemoteTasksRequest,
     ReadRemoteTasksResponse, RemoteTaskProtocol, TaskDto,
 };
-use ariadne_store::{GoalStep, NewRemoteTask};
+use ariadne_store::NewRemoteTask;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 
@@ -32,6 +32,7 @@ pub(super) async fn protocol(State(state): State<AppState>) -> ApiResult<Json<Re
             ariadne_api::tasks::TASK_MOVES.into(),
             ariadne_api::tasks::NAMED_BASE.into(),
             ariadne_api::tasks::TASK_TITLES.into(),
+            ariadne_api::tasks::TASK_TREE.into(),
             "sync-digest-v1".into(),
             ariadne_api::fleet::FLEET_STATE.into(),
         ],
@@ -60,10 +61,27 @@ pub(super) async fn read(
     }
     let mut tasks = Vec::with_capacity(req.ids.len());
     let mut missing = Vec::new();
+    let asked: std::collections::HashSet<String> = req.ids.iter().cloned().collect();
+    let mut below = Vec::new();
     for id in req.ids {
+        for subtask in state.store.tree_task_ids(&id).await? {
+            if !asked.contains(&subtask) && !below.contains(&subtask) {
+                below.push(subtask);
+            }
+        }
         match state.store.get_task(&id).await {
             Ok(task) => tasks.push(task_dto_of(&state.store, task).await?),
             Err(ariadne_store::StoreError::NotFound { .. }) => missing.push(id),
+            Err(error) => return Err(error.into()),
+        }
+    }
+    // Each subtask that this daemon made for one of them, the parent before
+    // its subtasks: the source may not know it (daemon-link, "Subtasks in the
+    // batched read").
+    for id in below {
+        match state.store.get_task(&id).await {
+            Ok(task) => tasks.push(task_dto_of(&state.store, task).await?),
+            Err(ariadne_store::StoreError::NotFound { .. }) => {}
             Err(error) => return Err(error.into()),
         }
     }
@@ -80,19 +98,19 @@ pub(super) async fn create(
     Json(req): Json<CreateRemoteTaskRequest>,
 ) -> ApiResult<(StatusCode, Json<TaskDto>)> {
     source_only(&headers)?;
-    let source = req.source_goal.clone();
-    let source_daemon = source
-        .as_ref()
-        .map(|s| s.daemon_id.clone())
-        .or(req.source_daemon_id.clone())
-        .unwrap_or_default();
+    // A source of the release before names itself beside what it sends of its
+    // own records, and its repeated create still reads.
+    let older = req.older_source_goal.as_ref();
+    let source_daemon = older
+        .and_then(|named| named.get("daemon_id")?.as_str())
+        .or(req.source_daemon_id.as_deref())
+        .unwrap_or_default()
+        .to_string();
     if id.is_empty()
         || !id.bytes().all(|b| b.is_ascii_alphanumeric())
         || id.len() > 128
         || req.title.trim().is_empty()
         || source_daemon.trim().is_empty()
-        || source.as_ref().is_some_and(|s| s.goal_id.trim().is_empty())
-        || (source.is_some() && req.workflow.steps.is_empty())
         || (req.workflow.name.is_empty() != req.workflow.steps.is_empty())
     {
         return Err(ApiError::bad_request(
@@ -102,7 +120,7 @@ pub(super) async fn create(
     if req
         .title_source
         .as_deref()
-        .is_some_and(|origin| source.is_some() || !matches!(origin, "daemon" | "agent"))
+        .is_some_and(|origin| !matches!(origin, "daemon" | "agent"))
     {
         return Err(ApiError::bad_request(
             "invalid title source for the remote task",
@@ -119,19 +137,41 @@ pub(super) async fn create(
         ));
     }
     let mut seen = std::collections::HashSet::new();
-    for step in &req.workflow.steps {
-        if step.id.is_empty() || !seen.insert(&step.id) {
+    let ids = req.workflow.steps.iter().flat_map(|step| {
+        let members = step.members.iter().flatten().map(|member| &member.id);
+        std::iter::once(&step.id).chain(members)
+    });
+    for id in ids {
+        if id.is_empty() || !seen.insert(id) {
             return Err(ApiError::bad_request(
                 "workflow columns need unique nonempty IDs",
             ));
         }
     }
-    if let Some(expected) = req.moved.as_ref().and_then(|m| m.worker_id.as_ref()) {
+    if req
+        .parent
+        .as_ref()
+        .is_some_and(|parent| parent.id.trim().is_empty() || parent.step.trim().is_empty())
+    {
+        return Err(ApiError::bad_request(
+            "the parent of a subtask has an id, a title and a step",
+        ));
+    }
+    let named_worker = match &req.moved {
+        Some(moved) => moved.worker_id.as_ref(),
+        None => req.worker_id.as_ref(),
+    };
+    if let Some(expected) = named_worker {
         let worker_id = state.store.daemon_id().await?;
         if *expected != worker_id {
-            return Err(ApiError::conflict(format!(
-                "this is worker {worker_id}, not worker {expected}; it makes no copy of the task"
-            )));
+            return Err(ApiError::new(
+                StatusCode::CONFLICT,
+                ariadne_api::tasks::ANOTHER_WORKER,
+                format!(
+                    "this is worker {worker_id}, not worker {expected}; it makes no copy of the \
+                     task"
+                ),
+            ));
         }
     }
     if let Some(moved) = &req.moved
@@ -150,7 +190,12 @@ pub(super) async fn create(
     if let Some(prior) = state.store.remote_task_context(&id).await?
         && req.moved.is_none()
     {
-        if prior.request != request {
+        // A request that the release before stored reads the same and is
+        // written in another way, so it is compared as this release writes it.
+        let prior_request = serde_json::from_str::<CreateRemoteTaskRequest>(&prior.request)
+            .and_then(|prior| serde_json::to_string(&prior))
+            .unwrap_or(prior.request);
+        if prior_request != request {
             return Err(ApiError::conflict(
                 "the task ID already has another creation request; edit the task instead",
             ));
@@ -160,55 +205,34 @@ pub(super) async fn create(
             Json(task_dto_of(&state.store, state.store.get_task(&id).await?).await?),
         ));
     }
+    // A source of the release before sends neither a landing nor the steps of
+    // this release (hosts, "Draft of a source of an older release").
+    let Some(landing) = req.landing else {
+        return Err(ApiError::conflict(
+            "the draft names no landing, so its source runs an older release; update Ariadne \
+             on the source, and send the task again",
+        ));
+    };
     if let Some(base) = &req.base_branch {
         let repo = state.store.get_repository(&req.repo_id).await?;
         super::repositories::valid_base(&state, &repo, base).await?;
     }
     let agents = super::tasks::resolve_agents(&state, &req.agents, false).await?;
     let moved = req.moved.clone();
-    let steps = req
-        .workflow
-        .steps
-        .iter()
-        .enumerate()
-        .map(|(ordinal, step)| GoalStep {
-            goal_id: source
-                .as_ref()
-                .map(|s| s.goal_id.clone())
-                .unwrap_or_default(),
-            ordinal: ordinal as i64,
-            id: step.id.clone(),
-            title: step.title.clone(),
-            description: step.description.clone(),
-            skills: serde_json::to_string(&step.skills).expect("skill names serialize"),
-            ranks: serde_json::to_string(&step.ranks).expect("ranks serialize"),
-            session: step.session.clone(),
-            gate: step.gate.map(|gate| gate.as_str().to_string()),
-        })
-        .collect();
+    let steps = super::convert::saved_steps(&req.workflow.steps)?;
     let (task, created) = state
         .store
         .create_remote_task(NewRemoteTask {
             id,
             repo_id: req.repo_id,
             base_branch: req.base_branch,
-            title: req.title.clone(),
+            landing,
+            title: req.title,
             title_source: req.title_source,
             title_session_id: req.title_session_id,
-            description: req.description.clone(),
+            description: req.description,
+            issue_url: req.issue_url,
             source_daemon_id: source_daemon,
-            source_goal_id: source
-                .as_ref()
-                .map(|s| s.goal_id.clone())
-                .unwrap_or_default(),
-            source_title: source
-                .as_ref()
-                .map(|s| s.title.clone())
-                .unwrap_or_else(|| req.title.clone()),
-            source_description: source
-                .as_ref()
-                .map(|s| s.description.clone())
-                .unwrap_or_else(|| req.description.clone()),
             workflow: req.workflow.name,
             steps,
             agents,
@@ -217,6 +241,11 @@ pub(super) async fn create(
                 id: moved.id,
                 step: moved.step,
                 branch: moved.branch,
+            }),
+            parent: req.parent.map(|parent| ariadne_store::RemoteParent {
+                id: parent.id,
+                title: parent.title,
+                step: parent.step,
             }),
         })
         .await?;
@@ -294,7 +323,7 @@ pub(super) async fn delete(
 ) -> ApiResult<StatusCode> {
     source_only(&headers)?;
     let task = state.store.get_task(&id).await?;
-    if state.store.remote_task_context(&id).await?.is_none() {
+    if !super::tasks::sent_here(&state, &id).await? {
         return Err(ApiError::conflict("the task is no copy of a source's task"));
     }
     state.store.check_task_deletable(&task).await?;

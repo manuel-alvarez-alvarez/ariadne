@@ -3,7 +3,7 @@
 //! The worker follows one filtered stream that resumes from its cursor, and
 //! reads the open tasks of the host in one batched request where the stream
 //! cannot resume. It writes each task from its frame and reads nothing for
-//! one. A local event reaches it only for its own tasks and goals, and it
+//! one. A local event reaches it only for its own tasks, and it
 //! sends a request only where an action is due.
 //!
 //! Two loops share the follower: the reader takes every frame of the stream
@@ -14,13 +14,12 @@
 
 use std::collections::HashMap;
 
-use ariadne_api::goals::GoalDto;
 use ariadne_api::hosts::HostDto;
 use ariadne_api::sessions::SessionDto;
 use ariadne_api::stream::{DomainEvent, HeartbeatDto, LinkDto, TaskBranchDto, TaskUpdatedDto};
 use ariadne_api::tasks::{READ_BATCH, ReadRemoteTasksRequest, ReadRemoteTasksResponse, TaskDto};
 use ariadne_client::{ClientError, SseEvent, SseStream};
-use ariadne_core::{GoalStatus, TaskStatus};
+use ariadne_core::TaskStatus;
 use ariadne_store::{SourceTaskReference, Task};
 use axum::http::StatusCode;
 use tokio::sync::{mpsc, oneshot, watch};
@@ -33,8 +32,7 @@ use crate::hosts::LinkGuard;
 use crate::link::parse;
 
 /// What a worker acts on, and what a request that was not answered is tried
-/// again for: its own task or goal alone (daemon-link, "Retry of an unanswered
-/// request").
+/// again for: its own task alone (daemon-link, "Request with no answer").
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 enum Target {
     /// A local event of a task: the task and its dependents (daemon-link,
@@ -42,7 +40,6 @@ enum Target {
     Task(String),
     /// The task alone: a request of its own to try again.
     Only(String),
-    Goal(String),
     /// Each unsent reservation of the host.
     Reserved,
     /// Every far task and source reference of the host. Tried again only
@@ -55,7 +52,6 @@ impl From<Kick> for Target {
         match kick {
             Kick::All => Self::All,
             Kick::Task(id) => Self::Task(id),
-            Kick::Goal(id) => Self::Goal(id),
             Kick::Reserved => Self::Reserved,
         }
     }
@@ -68,7 +64,6 @@ struct Left;
 #[derive(Clone, Copy)]
 enum Sends<'a> {
     All,
-    Goal(&'a str),
     Task(&'a str),
 }
 
@@ -222,13 +217,14 @@ impl Follower<'_> {
         // and with none left it goes. The replay wrote the held frames to the
         // tasks those sends recorded, or the batched read read them. The
         // sends still under way keep their tasks stale until they end
-        // (daemon-link, "Send under way at a failed resume").
+        // (daemon-link, "Send under way when a stream does
+        // not resume").
         {
             let sending = self.ctx.sending.lock().unwrap();
             let mut holds = self.ctx.holds.lock().unwrap();
             if let Some(hold) = holds.get_mut(self.host) {
                 hold.tasks
-                    .retain(|task| sending.contains_key(&(self.host.to_string(), task.clone())));
+                    .retain(|task| sending.contains(&(self.host.to_string(), task.clone())));
                 hold.replay = false;
                 if hold.tasks.is_empty() {
                     holds.remove(self.host);
@@ -353,6 +349,24 @@ impl Follower<'_> {
             self.write(&id, far, fresh).await.map_err(local_store)?;
             return Ok(());
         }
+        // A subtask that the host made for a far task of this daemon
+        // (daemon-link, "First frame of a subtask that the host made").
+        if let Some(parent) = &far.parent_id
+            && let Some(parent) = store
+                .source_task_reference(parent)
+                .await
+                .map_err(local_store)?
+        {
+            if parent.host == self.host && self.current() {
+                let cache = serde_json::to_value(far)?;
+                store
+                    .record_far_subtask(&parent, &parent.worker_id, &cache)
+                    .await
+                    .map_err(local_store)?;
+                self.ctx.wake(&far.id);
+            }
+            return Ok(());
+        }
         let Some(position) = position else {
             return Ok(());
         };
@@ -361,7 +375,7 @@ impl Follower<'_> {
         {
             let sending = self.ctx.sending.lock().unwrap();
             let sends: Vec<String> = sending
-                .keys()
+                .iter()
                 .filter(|(host, _)| host == self.host)
                 .map(|(_, task)| task.clone())
                 .collect();
@@ -435,7 +449,6 @@ impl Follower<'_> {
             DomainEvent::SessionUpdated(session)
         };
         self.ctx.events.publish(BusEvent {
-            goal_id: (!reference.goal_id.is_empty()).then_some(reference.goal_id),
             task_id: Some(reference.id),
             recorded: None,
             event,
@@ -454,7 +467,6 @@ impl Follower<'_> {
             && self.current()
         {
             self.ctx.events.publish(BusEvent {
-                goal_id: (!reference.goal_id.is_empty()).then_some(reference.goal_id),
                 task_id: Some(reference.id),
                 recorded: None,
                 event: DomainEvent::TaskBranchUpdated(branch),
@@ -478,10 +490,7 @@ impl Follower<'_> {
             let Some(far_id) = task.far_task_id.clone() else {
                 continue;
             };
-            let goal = store
-                .get_goal(task.goal_id.as_deref().unwrap_or_default())
-                .await;
-            if goal.is_ok_and(|goal| ariadne_store::is_final(&task, &goal)) {
+            if ariadne_store::is_final(&task) {
                 continue;
             }
             ids.push(far_id);
@@ -621,20 +630,20 @@ impl Follower<'_> {
         self.ctx.reopen.lock().unwrap().remove(self.host)
     }
 
-    /// Do what is due for `target`, and keep each task or goal whose request
-    /// the host did not answer for a try after `far_retry`.
+    /// Do what is due for `target`, and keep each task whose request the
+    /// host did not answer for a try after `far_retry`.
     async fn run(&self, target: Target, retry: &mut HashMap<Target, Instant>) -> Result<(), Left> {
         let mut again = Again::new();
         match &target {
             Target::All => self.pass(&mut again).await?,
             Target::Task(id) => self.act_on_task(id, &mut again).await?,
             Target::Only(id) => self.act_on_one(id, &mut again).await?,
-            Target::Goal(id) => self.act_on_goal(id, &mut again).await?,
             Target::Reserved => self.act_on_reserved(&mut again).await?,
         }
         let at = Instant::now() + self.ctx.timeouts.far_retry;
         for target in again {
-            retry.insert(target, at);
+            // Keep an earlier time: an event never puts a retry off.
+            retry.entry(target).or_insert(at);
         }
         Ok(())
     }
@@ -643,12 +652,11 @@ impl Follower<'_> {
     /// (daemon-link, "Pass at each open of the link stream").
     async fn pass(&self, again: &mut Again) -> Result<(), Left> {
         let store = &self.ctx.store;
-        let (tasks, references, sent) = match (
+        let (tasks, references) = match (
             store.list_far_tasks(self.host).await,
             store.source_task_references(self.host).await,
-            store.list_sent_far_tasks(self.host).await,
         ) {
-            (Ok(tasks), Ok(references), Ok(sent)) => (tasks, references, sent),
+            (Ok(tasks), Ok(references)) => (tasks, references),
             _ => {
                 again.push(Target::All);
                 return Ok(());
@@ -670,14 +678,7 @@ impl Follower<'_> {
         for reference in references {
             self.act_on_reference(&reference, again).await?;
         }
-        self.recover_sends(Sends::All, again).await?;
-        let mut goals: Vec<String> = sent.into_iter().filter_map(|task| task.goal_id).collect();
-        goals.sort();
-        goals.dedup();
-        for goal in goals {
-            self.end_linked_goals(&goal, again).await?;
-        }
-        Ok(())
+        self.recover_sends(Sends::All, again).await
     }
 
     /// Revoke the copies that the source does not own on this host (hosts).
@@ -724,6 +725,15 @@ impl Follower<'_> {
                 self.act_on_one(&dependent, again).await?;
             }
         }
+        let Ok(subtasks) = self.ctx.store.far_subtask_hosts(id).await else {
+            again.push(Target::Task(id.to_string()));
+            return Ok(());
+        };
+        for (subtask, host) in subtasks {
+            if host == self.host {
+                self.act_on_one(&subtask, again).await?;
+            }
+        }
         Ok(())
     }
 
@@ -762,7 +772,7 @@ impl Follower<'_> {
                         .sending
                         .lock()
                         .unwrap()
-                        .contains_key(&(self.host.to_string(), id.to_string()));
+                        .contains(&(self.host.to_string(), id.to_string()));
                     if sending {
                         self.send_ended(id, true).await;
                     }
@@ -774,52 +784,15 @@ impl Follower<'_> {
         Ok(())
     }
 
-    /// A local goal changed: act on its far tasks and source references on
-    /// this host, and end its linked goal there where it ended here.
-    async fn act_on_goal(&self, id: &str, again: &mut Again) -> Result<(), Left> {
-        let store = &self.ctx.store;
-        let (tasks, references) = match (
-            store.list_far_tasks(self.host).await,
-            store.source_task_references(self.host).await,
-        ) {
-            (Ok(tasks), Ok(references)) => (tasks, references),
-            _ => {
-                again.push(Target::Goal(id.to_string()));
-                return Ok(());
-            }
-        };
-        for task in tasks
-            .iter()
-            .filter(|task| task.goal_id.as_deref() == Some(id))
-        {
-            self.act_on_far_task(task, again).await?;
-        }
-        for reference in references.iter().filter(|r| r.goal_id == id) {
-            self.act_on_reference(reference, again).await?;
-        }
-        self.recover_sends(Sends::Goal(id), again).await?;
-        self.end_linked_goals(id, again).await
-    }
-
-    /// Send a legacy far task that is free to start (hosts, "Free legacy far
-    /// task").
+    /// Send a legacy far task that is free to start (goal-and-task-lifecycle,
+    /// "Unsent linked task at the upgrade").
     async fn act_on_far_task(&self, task: &Task, again: &mut Again) -> Result<(), Left> {
         // Cancelled here, while the host's own status has not ended: the
         // cancel is due, also one made here while the send was under way.
         if task.status() == TaskStatus::Cancelled
             && let Some(far_id) = &task.far_task_id
         {
-            let host_status = match self.ctx.store.far_task_host_status(&task.id).await {
-                Ok(status) => status,
-                Err(_) => {
-                    again.push(Target::Only(task.id.clone()));
-                    return Ok(());
-                }
-            };
-            if host_status.is_some_and(|status| status.is_terminal()) {
-                return Ok(());
-            }
-            match self.cancel_far(&task.id, far_id).await {
+            match self.owes_cancel(task, far_id).await {
                 Ok(()) => {}
                 Err(Unsent::Left) => return Err(Left),
                 Err(_) => again.push(Target::Only(task.id.clone())),
@@ -852,37 +825,31 @@ impl Follower<'_> {
     }
 
     /// Record what the host made of each send whose answer was lost, where
-    /// the far task will not be sent again: its goal ended here, or the task
-    /// was cancelled here. The task is found by its own id. A cancelled task
-    /// gets its cancel, and its linked goal and the other tasks stay. A
-    /// linked goal of an ended goal with no task is ended by the id its
-    /// answer gave (daemon-link, "End of a legacy linked goal", "Ended linked
-    /// goal and its end action").
+    /// the far task will not be sent again: it ended here. The task is found by
+    /// its own id. A cancelled task gets its cancel.
     async fn recover_sends(&self, sends: Sends<'_>, again: &mut Again) -> Result<(), Left> {
         let store = &self.ctx.store;
-        let sending: Vec<(String, Option<String>)> = self
+        let sending: Vec<String> = self
             .ctx
             .sending
             .lock()
             .unwrap()
             .iter()
-            .filter(|((host, _), _)| host == self.host)
-            .map(|((_, task), linked)| (task.clone(), linked.clone()))
+            .filter(|(host, _)| host == self.host)
+            .map(|(_, task)| task.clone())
             .collect();
-        for (task_id, linked) in sending {
+        for task_id in sending {
             let task = match store.get_task(&task_id).await {
                 Ok(task) => task,
-                // Deleted here, with its goal: no send of it comes again.
+                // Deleted here: no send of it comes again.
                 Err(ariadne_store::StoreError::NotFound { .. }) => {
                     self.send_ended(&task_id, true).await;
                     continue;
                 }
                 Err(_) => continue,
             };
-            let goal_id = task.goal_id.clone().unwrap_or_default();
             let ours = match sends {
                 Sends::All => true,
-                Sends::Goal(goal) => goal == goal_id,
                 Sends::Task(id) => id == task_id,
             };
             if !ours {
@@ -894,18 +861,13 @@ impl Follower<'_> {
                 self.send_ended(&task_id, true).await;
                 continue;
             }
-            let end = match store.get_goal(&goal_id).await.map(|goal| goal.status()) {
-                Ok(GoalStatus::Completed) => Some("complete"),
-                Ok(GoalStatus::Cancelled) | Err(_) => Some("cancel"),
-                Ok(_) => None,
-            };
             // Cancelled here, or failed: the host refused the send, or a
             // dependency ended unmerged. No send of it comes again.
             let over = matches!(
                 task.status(),
                 TaskStatus::Cancelled | TaskStatus::Failed | TaskStatus::Finished
             );
-            if end.is_none() && !over {
+            if !over {
                 // The far task may still be sent: the send recovers it.
                 continue;
             }
@@ -936,103 +898,14 @@ impl Follower<'_> {
                             Err(_) => again.push(retry),
                         }
                     }
-                    // An ended goal: the end of its linked goals takes the
-                    // recorded id.
-                    if end.is_some() {
-                        again.push(Target::Goal(goal_id));
-                    }
                 }
                 None => {
-                    if let (Some(action), Some(linked)) = (end, linked)
-                        && !self.end_goal_on_host(&linked, action).await?
-                    {
-                        again.push(retry);
-                        continue;
-                    }
                     // The host made no task of it.
                     self.send_ended(&task_id, true).await;
                 }
             }
         }
         Ok(())
-    }
-
-    /// End each linked goal of local goal `goal_id` on the host, where the
-    /// local goal ended (daemon-link, "End of a legacy linked goal", "Ended
-    /// linked goal and its end action").
-    async fn end_linked_goals(&self, goal_id: &str, again: &mut Again) -> Result<(), Left> {
-        let store = &self.ctx.store;
-        let retry = |again: &mut Again| again.push(Target::Goal(goal_id.to_string()));
-        let action = match store.get_goal(goal_id).await {
-            Ok(goal) => match goal.status() {
-                GoalStatus::Completed => "complete",
-                GoalStatus::Cancelled => "cancel",
-                _ => return Ok(()),
-            },
-            Err(ariadne_store::StoreError::NotFound { .. }) => return Ok(()),
-            Err(_) => {
-                retry(again);
-                return Ok(());
-            }
-        };
-        let Ok(sent) = store.list_sent_far_tasks(self.host).await else {
-            retry(again);
-            return Ok(());
-        };
-        let mut linked: Vec<String> = sent
-            .into_iter()
-            .filter(|task| task.goal_id.as_deref() == Some(goal_id))
-            .filter_map(|task| task.far_goal_id)
-            .filter(|id| !id.is_empty())
-            .collect();
-        linked.sort();
-        linked.dedup();
-        for far in linked {
-            if !self.end_goal_on_host(&far, action).await? {
-                retry(again);
-            }
-        }
-        Ok(())
-    }
-
-    /// End linked goal `far` on the host with `action`, once. `false` where
-    /// the host did not answer.
-    async fn end_goal_on_host(&self, far: &str, action: &str) -> Result<bool, Left> {
-        let key = (self.host.to_string(), far.to_string());
-        if self.ctx.ended.lock().unwrap().contains(&key) {
-            return Ok(true);
-        }
-        let path = format!("/v1/goals/{far}");
-        let ended = match self
-            .fenced(
-                self.client
-                    .post_json::<GoalDto, _>(&format!("{path}/{action}"), &serde_json::json!({})),
-            )
-            .await
-            .ok_or(Left)?
-        {
-            Ok(_) => true,
-            // `daemon-link`, "Conflict reads one object": the goal alone, by
-            // its id. An answer that was lost ended it all the same.
-            Err(ClientError::Api { status, .. }) if status == StatusCode::CONFLICT => {
-                match self
-                    .fenced(self.client.get_json::<GoalDto>(&path))
-                    .await
-                    .ok_or(Left)?
-                {
-                    Ok(goal) => {
-                        matches!(goal.status, GoalStatus::Completed | GoalStatus::Cancelled)
-                    }
-                    Err(_) => return Ok(false),
-                }
-            }
-            Err(ClientError::Api { status, .. }) if status == StatusCode::NOT_FOUND => true,
-            Err(_) => return Ok(false),
-        };
-        if ended {
-            self.ctx.ended.lock().unwrap().insert(key);
-        }
-        Ok(ended)
     }
 
     /// Do what is due for one source reference, decided from the store and
@@ -1081,6 +954,48 @@ impl Follower<'_> {
         }
     }
 
+    /// Whether the parent of `reference` lets it start, with its branch on the
+    /// remote (hosts, "Conditions of an authorization"). A task with no parent
+    /// has neither condition. A push that fails makes the subtask wait with the
+    /// reason, and comes again after `far_retry`.
+    pub(super) async fn parent_lets_start(
+        &self,
+        reference: &SourceTaskReference,
+    ) -> Result<bool, Unsent> {
+        let Some(parent) = &reference.parent_id else {
+            return Ok(true);
+        };
+        let store = &self.ctx.store;
+        let id = reference.id.as_str();
+        let parent = store.get_task(parent).await?;
+        if parent.status() != TaskStatus::InProgress
+            || !parent.waits_for_subtasks()
+            || parent.step != reference.parent_step
+        {
+            return Ok(false);
+        }
+        let waits = || Unsent::Unanswered("the branch of its parent is not on the remote".into());
+        let due = self.ctx.pushes.lock().unwrap().get(id).copied();
+        if due.is_some_and(|due| Instant::now() < due) {
+            return Err(waits());
+        }
+        match super::parent::push(&self.ctx.launcher, store, &parent).await {
+            Ok(()) => {
+                self.ctx.pushes.lock().unwrap().remove(id);
+                store.set_task_wait(id, None).await?;
+                Ok(true)
+            }
+            Err(reason) => {
+                let due = Instant::now() + self.ctx.timeouts.far_retry;
+                self.ctx.pushes.lock().unwrap().insert(id.to_string(), due);
+                store
+                    .set_task_wait(id, Some(&format!("Waiting: {reason}")))
+                    .await?;
+                Err(waits())
+            }
+        }
+    }
+
     async fn reference_action(&self, reference: &SourceTaskReference) -> Result<(), Unsent> {
         let store = &self.ctx.store;
         // A task that moved to another host meanwhile is that host's, and a
@@ -1102,28 +1017,35 @@ impl Follower<'_> {
         let id = reference.id.as_str();
         // A reservation whose create was not answered: the send is due.
         if let Some(request) = &reference.request {
-            self.check_named_base(reference.base_branch.is_some())?;
-            let request: serde_json::Value =
+            if reference.base_branch.is_some() && !self.named_base {
+                return Err(Unsent::Refused(format!(
+                    "upgrade Ariadne on host {}: {} is required",
+                    self.host,
+                    ariadne_api::tasks::NAMED_BASE,
+                )));
+            }
+            let mut request: serde_json::Value =
                 serde_json::from_str(request).map_err(|e| Unsent::Refused(e.to_string()))?;
-            let far: TaskDto = self
-                .fenced(
-                    self.client
-                        .put_json(&format!("/v1/remote-tasks/{id}"), &request),
-                )
-                .await
-                .ok_or(Unsent::Left)??;
+            let path = format!("/v1/remote-tasks/{id}");
+            let mut sent = self.fenced(self.client.put_json(&path, &request)).await;
+            // The release before stored a draft with no landing. A worker that
+            // has the draft answers for it, and one that does not wants the
+            // landing (hosts, "Work under way between two releases").
+            if request["landing"].is_null()
+                && matches!(&sent, Some(Err(ClientError::Api { status, .. }))
+                    if *status == StatusCode::CONFLICT)
+            {
+                request["landing"] = reference.landing.as_str().into();
+                sent = self.fenced(self.client.put_json(&path, &request)).await;
+            }
+            let far: TaskDto = sent.ok_or(Unsent::Left)??;
             self.cache_reference(&reference, &far).await?;
             return Ok(());
         }
         let Some(far) = cached(&reference) else {
             return Ok(());
         };
-        let goal = store.get_goal(&reference.goal_id).await;
-        let cancel = (!reference.goal_id.is_empty() && goal.is_err())
-            || reference.cancel_requested != 0
-            || goal
-                .as_ref()
-                .is_ok_and(|g| g.status() == GoalStatus::Cancelled);
+        let cancel = reference.cancel_requested != 0;
         let path = |action: &str| format!("/v1/remote-tasks/{id}/{action}");
         let answer: Option<TaskDto> = if cancel && !far.status.is_terminal() {
             let sent = self
@@ -1178,14 +1100,13 @@ impl Follower<'_> {
             };
             Some(self.answer_of(id, sent).await?)
         } else if !cancel
-            && (reference.goal_id.is_empty()
-                || goal
-                    .as_ref()
-                    .is_ok_and(|g| g.status() == GoalStatus::Active))
             && reference.dependency_failure.is_none()
             && !far.execution_context.as_ref().is_some_and(|c| c.authorized)
+            // The worker starts a subtask that it made.
+            && !crate::http::source_tasks::made_by_worker(&far, &reference)
             && far.status == TaskStatus::Pending
             && store.task_dependencies_merged(id).await?
+            && self.parent_lets_start(&reference).await?
         {
             let revision = far
                 .execution_context
@@ -1213,15 +1134,8 @@ impl Follower<'_> {
         } else {
             None
         };
-        let far = match answer {
-            Some(answer) => {
-                self.cache_reference(&reference, &answer).await?;
-                answer
-            }
-            None => far,
-        };
-        if !reference.goal_id.is_empty() && goal.is_err() && far.status.is_terminal() {
-            store.remove_source_task_reference(id).await?;
+        if let Some(answer) = answer {
+            self.cache_reference(&reference, &answer).await?;
         }
         Ok(())
     }

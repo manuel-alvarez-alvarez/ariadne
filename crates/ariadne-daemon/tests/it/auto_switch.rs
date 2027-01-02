@@ -109,8 +109,8 @@ async fn world_with_prompt(prompt: Value, auto_switch: bool, agents: &[&str]) ->
     }
     h.git_repo("repo");
     let repo = h.repository(&h.at("repo")).await;
-    let goal = h
-        .goal_on(
+    let parent = h
+        .parent_on(
             &repo,
             AgentPin {
                 model: "control:old-model".into(),
@@ -120,7 +120,7 @@ async fn world_with_prompt(prompt: Value, auto_switch: bool, agents: &[&str]) ->
         .await;
     let task = h
         .task_on(
-            &goal,
+            &parent,
             &repo,
             "task",
             AgentPin {
@@ -129,9 +129,9 @@ async fn world_with_prompt(prompt: Value, auto_switch: bool, agents: &[&str]) ->
             },
         )
         .await;
-    let goal = h.activate(&goal).await;
+    let parent = h.activate(&parent).await;
     h.advance(&task, ariadne_core::TaskStatus::InProgress).await;
-    let orchestrator = h.launcher.spawn_orchestrator(&goal.id).await.unwrap();
+    let orchestrator = h.start_orchestrator(&parent).await.unwrap();
     eventually(TIMEOUT, "the orchestrator to become idle", || async {
         h.session_status(&orchestrator).await == SessionStatus::Idle
     })

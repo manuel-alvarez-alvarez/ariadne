@@ -47,7 +47,7 @@ export function useDaemonIdentities(enabled: boolean): Map<Host, string | undefi
 }
 
 /** Find a configured connection by its persistent daemon identity. */
-export function useSourceHost(daemonId: string | undefined): {
+export function useSourceHost(daemonId: string | null | undefined): {
   host: Host | undefined
   isPending: boolean
 } {
@@ -68,8 +68,7 @@ export function withoutWorkerCopies<T extends HostRow<TaskRowDto>>(
   rows: readonly T[],
   daemonIds: ReadonlyMap<Host, string | undefined>,
 ): T[] {
-  const sourceDaemonOf = (task: T) =>
-    task.execution_context?.source_goal?.daemon_id ?? task.execution_context?.source_daemon_id
+  const sourceDaemonOf = (task: T) => task.execution_context?.source_daemon_id
   const isSourceCopy = (task: T) =>
     !!task.execution_context && daemonIds.get(task.host) === sourceDaemonOf(task)
   const listedSources = new Set(

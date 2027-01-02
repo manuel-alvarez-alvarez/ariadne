@@ -15,6 +15,8 @@
 use std::ffi::OsStr;
 use std::path::Path;
 
+use ariadne_core::SkillScope;
+
 use crate::defaults::{BUILTIN_SKILLS, EXPLAINER_SKILL, MERGED_SKILLS};
 use crate::query::Filtered;
 use crate::{Change, Result, Skill, Store, StoreError, now};
@@ -27,6 +29,8 @@ pub struct NewSkill {
     pub name: String,
     /// The whole `SKILL.md`, frontmatter included.
     pub document: String,
+    /// What the skill is for, where the user says it.
+    pub scope: Option<SkillScope>,
 }
 
 /// Whether `name` is shaped as a skill name: 1 to 64 characters of ASCII
@@ -162,7 +166,6 @@ impl Store {
             .execute(&mut *tx)
             .await?;
         for (table, column) in [
-            ("goal_steps", "skills"),
             ("remote_task_steps", "skills"),
             ("pull_requests", "review_skills"),
             ("pull_requests", "babysit_skills"),
@@ -212,31 +215,38 @@ impl Store {
                 .execute(&mut *tx)
                 .await?;
         }
-        self.apply_skill_merges_to_documents(tx).await
+        self.rename_skills_in_workflows(tx, absorbing_name).await?;
+        self.apply_skill_merges_to_task_steps(tx).await
     }
 
-    /// Rewrite the skill names that workflow documents and goal columns hold
-    /// to the names that do their work now. Both are read before the prune,
-    /// so a workflow or an active goal never names a skill the prune deletes.
-    async fn apply_skill_merges_to_documents(&self, tx: &mut sqlx::SqliteConnection) -> Result<()> {
-        self.rename_skills_in_workflows(tx, absorbing_name).await?;
-
-        let steps: Vec<(String, i64, String)> =
-            sqlx::query_as("SELECT goal_id, ordinal, skills FROM goal_steps")
+    /// Rewrite the skill names that the saved steps of a task hold to the
+    /// names that do their work now. They are read before the prune, so an
+    /// open task never staffs a subtask from a skill that the prune deletes.
+    async fn apply_skill_merges_to_task_steps(
+        &self,
+        tx: &mut sqlx::SqliteConnection,
+    ) -> Result<()> {
+        let steps: Vec<(i64, String)> =
+            sqlx::query_as("SELECT rowid, skills FROM remote_task_steps WHERE skills <> '[]'")
                 .fetch_all(&mut *tx)
                 .await?;
-        for (goal_id, ordinal, skills) in steps {
+        for (row, skills) in steps {
             let Ok(names) = serde_json::from_str::<Vec<String>>(&skills) else {
                 continue;
             };
-            if names.iter().all(|n| absorbing_name(n) == *n) {
+            // A step that named both skills names the absorbing one once.
+            let mut absorbed: Vec<String> = Vec::new();
+            for name in names.iter().map(|name| absorbing_name(name)) {
+                if !absorbed.contains(&name) {
+                    absorbed.push(name);
+                }
+            }
+            if absorbed == names {
                 continue;
             }
-            let absorbed = renamed_skills(names.iter().map(String::as_str), absorbing_name);
-            sqlx::query("UPDATE goal_steps SET skills = ? WHERE goal_id = ? AND ordinal = ?")
+            sqlx::query("UPDATE remote_task_steps SET skills = ? WHERE rowid = ?")
                 .bind(serde_json::to_string(&absorbed).expect("skills serialize"))
-                .bind(goal_id)
-                .bind(ordinal)
+                .bind(row)
                 .execute(&mut *tx)
                 .await?;
         }
@@ -255,7 +265,7 @@ impl Store {
                 .fetch_all(&mut *tx)
                 .await?;
         for (name, document) in workflows {
-            if let Some(renamed) = renamed_workflow_skills(&document, &rename) {
+            if let Some(renamed) = ariadne_core::workflow::rename_skills(&document, &rename) {
                 sqlx::query("UPDATE workflows SET document = ? WHERE name = ?")
                     .bind(renamed)
                     .bind(name)
@@ -274,12 +284,12 @@ impl Store {
     /// stays and becomes a skill of their own: theirs to edit and theirs to
     /// delete, with nothing shipped behind it to reset to.
     ///
-    /// The one row that stays a built-in is the one an agent of a goal still
-    /// open loads, which the foreign key holds so that its task still reads
+    /// The one row that stays a built-in is the one an agent of an unfinished
+    /// task loads, which the foreign key holds so that the task still reads
     /// as the skills it runs on. It has no text left behind it and
     /// [`crate::Skill::document_text`] reads it as empty; the first open
-    /// after the last such goal ends takes it out. An ended goal's staffing
-    /// on it is dropped first, since nothing staffs off that goal again.
+    /// after the last such task ends takes it out. An ended task's staffing
+    /// on it is dropped first, since nothing staffs from that task again.
     async fn prune_dropped_builtins(
         &self,
         tx: &mut sqlx::SqliteConnection,
@@ -297,11 +307,11 @@ impl Store {
         }
         adopted.execute(&mut *tx).await?;
 
-        // A task whose goal ended never staffs again
-        // (skills-and-staffed-agents, "Staffing of an ended goal on a dropped
-        // skill"), so its staffing on a dropped skill holds the row for a
-        // record alone, and lets it go here rather than keep it, and its shared
-        // folder, for good. A goal still open keeps its staffing until it ends.
+        // A task that ended never staffs again (skills-and-staffed-agents,
+        // "Staffing of an ended task on a dropped skill"), so its staffing on a
+        // dropped skill holds the row for a record alone, and lets it go here
+        // rather than keep it, and its shared folder, for good. An unfinished
+        // task keeps its staffing until it ends.
         let mut ended = sqlx::query(sqlx::AssertSqlSafe(format!(
             "DELETE FROM task_agent_skills
              WHERE skill_name IN (
@@ -310,8 +320,7 @@ impl Store {
                AND agent_id IN (
                      SELECT ta.id FROM task_agents ta
                        JOIN tasks t ON t.id = ta.task_id
-                       JOIN goals g ON g.id = t.goal_id
-                      WHERE g.status IN ('completed', 'cancelled'))"
+                      WHERE t.status IN ('finished', 'cancelled'))"
         )));
         for builtin in &BUILTIN_SKILLS {
             ended = ended.bind(builtin.name);
@@ -370,11 +379,12 @@ impl Store {
             )));
         }
         sqlx::query(
-            "INSERT INTO skills (name, document, builtin, created_at, updated_at)
-             VALUES (?, ?, 0, ?, ?)",
+            "INSERT INTO skills (name, document, scope, builtin, created_at, updated_at)
+             VALUES (?, ?, ?, 0, ?, ?)",
         )
         .bind(&new.name)
         .bind(&new.document)
+        .bind(new.scope.map(|scope| scope.as_str()))
         .bind(&ts)
         .bind(&ts)
         .execute(&mut *tx)
@@ -433,20 +443,14 @@ impl Store {
         Ok(skill)
     }
 
-    /// Delete a skill; refused while any staffed agent of a nonterminal goal
-    /// still loads it, any goal's snapshot of its columns still names it
-    /// while that goal has not yet ended, any workflow's columns still name
-    /// it, and refused for a built-in, which is reset rather than removed.
+    /// Delete a skill; refused while any staffed agent of a task that has not
+    /// ended still loads it, while the saved steps of such a task or the
+    /// columns of any workflow still name it, and refused for a built-in,
+    /// which is reset rather than removed.
     ///
     /// A workflow document is checked for a skill at save time, but that
-    /// proves nothing of a skill deleted afterward: a goal staffs a task
-    /// from its own snapshot of the columns it started with, not the
-    /// catalog's document, so even editing every workflow clean would not
-    /// reach a goal already running on the deleted skill. That snapshot, and
-    /// the agents staffed from it, stop mattering once the goal they belong
-    /// to is `completed` or `cancelled`: nothing more will staff from it, so
-    /// a skill named only by terminal goals is free to delete. A workflow
-    /// column names a skill unconditionally, with no goal to go terminal.
+    /// proves nothing of a skill deleted afterward: a task staffs a subtask
+    /// from the steps it saved, not from the document of the catalog.
     pub async fn delete_skill(&self, name: &str) -> Result<()> {
         let skill = self.get_skill(name).await?;
         if skill.is_builtin() {
@@ -463,8 +467,8 @@ impl Store {
             "SELECT COUNT(*) FROM task_agent_skills tas
              JOIN task_agents ta ON ta.id = tas.agent_id
              JOIN tasks t ON t.id = ta.task_id
-             JOIN goals g ON g.id = t.goal_id
-             WHERE tas.skill_name = ? AND g.status NOT IN ('completed', 'cancelled')",
+             WHERE tas.skill_name = ?
+               AND t.status NOT IN ('finished', 'cancelled')",
         )
         .bind(name)
         .fetch_one(&mut *tx)
@@ -475,28 +479,30 @@ impl Store {
                 "skill {name} is still loaded by {agents} {plural}"
             )));
         }
-        let goals: i64 = sqlx::query_scalar(
-            "SELECT COUNT(DISTINCT gs.goal_id) FROM goal_steps gs
-             JOIN goals g ON g.id = gs.goal_id
-             WHERE EXISTS (SELECT 1 FROM json_each(gs.skills) WHERE value = ?)
-             AND g.status NOT IN ('completed', 'cancelled')",
+        // The saved steps of a task name the skills of its subtasks to come.
+        let tasks: i64 = sqlx::query_scalar(
+            "SELECT COUNT(DISTINCT s.task_id) FROM remote_task_steps s
+             JOIN tasks t ON t.id = s.task_id
+             WHERE EXISTS (SELECT 1 FROM json_each(s.skills) WHERE value = ?)
+               AND t.status NOT IN ('finished', 'cancelled')",
         )
         .bind(name)
         .fetch_one(&mut *tx)
         .await?;
-        if goals > 0 {
-            let plural = if goals == 1 { "goal" } else { "goals" };
+        if tasks > 0 {
+            let plural = if tasks == 1 { "task" } else { "tasks" };
             return Err(StoreError::Conflict(format!(
-                "skill {name} is still named by the columns of {goals} {plural}"
+                "skill {name} is still named by the saved steps of {tasks} {plural}"
             )));
         }
         let workflows: Vec<crate::Workflow> = sqlx::query_as("SELECT * FROM workflows")
             .fetch_all(&mut *tx)
             .await?;
-        if let Some(workflow) = workflows
-            .iter()
-            .find(|w| w.steps().iter().any(|s| s.skills.iter().any(|s| s == name)))
-        {
+        if let Some(workflow) = workflows.iter().find(|workflow| {
+            workflow
+                .parsed()
+                .is_ok_and(|parsed| parsed.skills().iter().any(|named| named.skill == name))
+        }) {
             return Err(StoreError::Conflict(format!(
                 "skill {name} is still named by a column of workflow {}",
                 workflow.name
@@ -554,55 +560,7 @@ fn renamed_document(document: &str, old: &str, new: &str) -> String {
         .join("\n")
 }
 
-/// The skill names of a list, each brought to the name `rename` gives it. A
-/// name the list already holds is dropped, so a column that named both a
-/// merged skill and its absorbing one names the absorbing one once.
-fn renamed_skills<'a>(
-    names: impl IntoIterator<Item = &'a str>,
-    rename: impl Fn(&str) -> String,
-) -> Vec<String> {
-    let mut out: Vec<String> = Vec::new();
-    for name in names {
-        let name = rename(name);
-        if !out.contains(&name) {
-            out.push(name);
-        }
-    }
-    out
-}
-
-/// A workflow document with each `skills:` line brought to the names
-/// `rename` gives, or `None` where no name of it moves. Every other line
-/// stays as it was, indentation included.
-fn renamed_workflow_skills(document: &str, rename: impl Fn(&str) -> String) -> Option<String> {
-    let mut changed = false;
-    let lines: Vec<String> = document
-        .split('\n')
-        .map(|line| {
-            let indent = line.len() - line.trim_start().len();
-            let Some(value) = line.trim_start().strip_prefix("skills:") else {
-                return line.to_string();
-            };
-            let names: Vec<&str> = value
-                .split(',')
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .collect();
-            if names.iter().all(|n| rename(n) == *n) {
-                return line.to_string();
-            }
-            changed = true;
-            format!(
-                "{}skills: {}",
-                &line[..indent],
-                renamed_skills(names, &rename).join(", ")
-            )
-        })
-        .collect();
-    changed.then(|| lines.join("\n"))
-}
-
-/// "2 goals, 1 agent session": the non-zero holders, counted and named. What
+/// "2 tasks, 1 agent session": the non-zero holders, counted and named. What
 /// a repository's delete refusal is built from.
 pub(crate) fn plural_list(holders: &[(i64, &str, &str)]) -> String {
     holders
@@ -620,9 +578,9 @@ mod tests {
     #[test]
     fn only_the_holders_that_exist_are_named() {
         assert_eq!(
-            plural_list(&[(2, "goal", "goals"), (0, "task", "tasks"), (1, "x", "xs")]),
-            "2 goals, 1 x"
+            plural_list(&[(2, "task", "tasks"), (0, "y", "ys"), (1, "x", "xs")]),
+            "2 tasks, 1 x"
         );
-        assert_eq!(plural_list(&[(0, "goal", "goals")]), "");
+        assert_eq!(plural_list(&[(0, "task", "tasks")]), "");
     }
 }

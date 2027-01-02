@@ -1,7 +1,7 @@
 //! Placement of a task that names no host (hosts): the daemon picks the best
 //! eligible host when the task can start.
 //!
-//! The goal's daemon of each test samples no machine, so `local` has no
+//! The daemon of the parent in each test samples no machine, so `local` has no
 //! stats, and the harness's far daemon does only where a test says so.
 
 use ariadne_api::hosts::{HostLimitsDto, HostStatsDto, PressureLevel};
@@ -18,20 +18,20 @@ use crate::common::{
     Harness, QUIET, TIMEOUT, eventually, eventually_some, patch_json, post, post_json,
 };
 use crate::far_tasks::{
-    Pair, activate, forge_repository, goal_on, held_body, host, pair, pair_limited, pair_on,
-    pair_timed, pair_timeouts, task, task_body,
+    Pair, activate, forge_repository, host, pair, pair_limited, pair_on, pair_timed, pair_timeouts,
+    parent_in, task, task_body,
 };
-use ariadne_api::goals::GoalDto;
 use ariadne_api::repositories::RepositoryDto;
 
-/// What a task of a goal on `repo` needs, with `models` and no named base.
+/// What a task on `repo` needs, with `models` and no named base.
 fn needs<'a>(repo: &'a ariadne_store::Repository, models: &'a [String]) -> Needs<'a> {
     Needs {
         repo,
         models,
-        goal_less: false,
         title_source: None,
         named_base: None,
+        local_only: false,
+        issue: false,
     }
 }
 
@@ -39,66 +39,62 @@ fn needs<'a>(repo: &'a ariadne_store::Repository, models: &'a [String]) -> Needs
 const WARN: &str = "cpu_percent = {}\nload_per_core = {}\nmemory_percent = { warn = 0 }\n\
                     swap_used_gb = {}\ndisk_free_gb = {}\n";
 
-/// `p`, with the goal's daemon listing the models of the far one, and a
-/// goal on a repository that both hold.
-async fn both(p: &Pair) -> (RepositoryDto, GoalDto) {
+/// `p`, with the local daemon listing the models of the far one, and a
+/// parent on a repository that both hold.
+async fn both(p: &Pair) -> (RepositoryDto, TaskDto) {
     p.local.state.agent_registry.discover().await;
     let repo = forge_repository(&p.local, "mine", "acme/widgets").await;
     forge_repository(&p.far, "theirs", "acme/widgets").await;
-    let goal = goal_on(&p.local, &repo).await;
-    (repo, goal)
+    let parent = parent_in(&p.local, &repo).await;
+    (repo, parent)
 }
 
-/// [`both`] on a pair whose goal's daemon runs its scheduler, with the goal
-/// active: each task gets its host once it can start.
-async fn running() -> (Pair, RepositoryDto, GoalDto) {
+/// [`both`] on a pair whose local daemon runs its scheduler, with the plan of
+/// the parent made: each task gets its host once it can start.
+async fn running() -> (Pair, RepositoryDto, TaskDto) {
     let p = pair_on(true).await;
-    let (repo, goal) = both(&p).await;
-    activate(&p.local, &goal).await;
-    (p, repo, goal)
+    let (repo, parent) = both(&p).await;
+    activate(&p.local, &parent).await;
+    (p, repo, parent)
 }
 
-/// Create a task in `goal` on the model of the pair, with `extra` fields.
-async fn create(p: &Pair, goal: &GoalDto, title: &str, extra: Value) -> TaskDto {
-    let extra = held_body(&p.local, goal, extra).await;
+/// Create a subtask of `parent` on the model of the pair, with `extra` fields.
+async fn create(p: &Pair, parent: &TaskDto, title: &str, extra: Value) -> TaskDto {
     p.local
         .json(
-            post_json(
-                &format!("/v1/goals/{}/tasks", goal.id),
-                task_body(goal, title, &p.model, extra),
-            ),
+            post_json("/v1/tasks", task_body(parent, title, &p.model, extra)),
             StatusCode::CREATED,
         )
         .await
 }
 
-/// A task with no host of a goal in planning, as the approval of its plan
-/// writes one just before the goal is active.
-async fn planned(p: &Pair, goal: &GoalDto, title: &str) -> TaskDto {
-    let columns = goal.steps.iter().filter(|step| step.session.is_none());
-    let new = ariadne_store::NewTask {
-        goal_id: goal.id.clone(),
-        repo_id: goal.repository.id.clone(),
+/// A subtask with no host of a parent that plans still.
+async fn planned(p: &Pair, parent: &TaskDto, title: &str) -> TaskDto {
+    let new = ariadne_store::NewSubtask {
+        parent_id: parent.id.clone(),
+        parent_step: None,
+        unplaced: true,
         title: title.into(),
         description: String::new(),
-        agents: columns
+        agents: ["develop", "review"]
             .map(|step| {
                 let pin = ariadne_store::AgentPin {
                     model: p.model.clone(),
                     effort: None,
                 };
-                ariadne_store::NewTaskAgent::new(step.id.clone(), Vec::<String>::new(), pin)
+                ariadne_store::NewTaskAgent::new(step, Vec::<String>::new(), pin)
             })
-            .collect(),
+            .into(),
         depends_on: vec![],
     };
-    let new = p.local.store.create_unplaced_task(new).await.unwrap();
+    let new = p.local.store.create_subtask(new).await.unwrap();
     task(&p.local, &new.id).await
 }
 
-/// Create a task with no goal and no host.
+/// Create a task with no parent and no host.
 async fn create_loose(p: &Pair, repo: &RepositoryDto, title: &str) -> TaskDto {
-    let body = json!({"repo_id": repo.id, "title": title, "agents": [{"model": p.model}]});
+    let body =
+        json!({"repo_id": repo.id, "title": title, "agents": crate::common::staffed(&p.model)});
     p.local
         .json(post_json("/v1/tasks", body), StatusCode::CREATED)
         .await
@@ -114,8 +110,8 @@ async fn placed(p: &Pair, task: &TaskDto) -> String {
 }
 
 /// [`create`] with no host, and the host the daemon then chooses.
-async fn create_placed(p: &Pair, goal: &GoalDto, title: &str) -> String {
-    let task = create(p, goal, title, json!({})).await;
+async fn create_placed(p: &Pair, parent: &TaskDto, title: &str) -> String {
+    let task = create(p, parent, title, json!({})).await;
     assert!(task.host_pending, "the create chooses no host");
     placed(p, &task).await
 }
@@ -139,7 +135,7 @@ fn sample(h: &Harness, percent: f64, at: Instant) {
     h.launcher.cfg.load.record(stats, &limits, settle, at);
 }
 
-/// Wait until the goal's daemon reads host `far` as held, or not.
+/// Wait until the local daemon reads host `far` as held, or not.
 async fn far_held(p: &Pair, held: bool) {
     eventually(TIMEOUT, "the hold of far", async || {
         let _: Value = p
@@ -157,7 +153,7 @@ async fn far_held(p: &Pair, held: bool) {
 #[tokio::test]
 async fn a_batch_made_while_a_host_settles_spreads_once_both_are_free() {
     let p = pair_on(true).await;
-    let (_, goal) = both(&p).await;
+    let (_, parent) = both(&p).await;
     let settle = p.far.timeouts.host_hold_settle;
     let start = Instant::now();
     sample(&p.far, 95.0, start);
@@ -166,15 +162,15 @@ async fn a_batch_made_while_a_host_settles_spreads_once_both_are_free() {
 
     let mut batch = Vec::new();
     for n in 0..6 {
-        batch.push(planned(&p, &goal, &format!("Batch {n}")).await);
+        batch.push(planned(&p, &parent, &format!("Batch {n}")).await);
     }
     assert!(batch.iter().all(|task| task.host_pending));
     assert!(host(&p.local, "far").await.held, "far still settles");
 
     sample(&p.far, 1.0, start + settle * 2);
     far_held(&p, false).await;
-    activate(&p.local, &goal).await;
-    p.local.state.notify_scheduler_goal(&goal.id);
+    activate(&p.local, &parent).await;
+    p.local.notify(&parent.id);
     let hosts = join_all(batch.iter().map(|task| placed(&p, task))).await;
     let far = hosts.iter().filter(|host| *host == "far").count();
     assert_eq!(far, 3, "six tasks over two free hosts: {hosts:?}");
@@ -184,13 +180,13 @@ async fn a_batch_made_while_a_host_settles_spreads_once_both_are_free() {
 /// reason. The first host that is free gets it.
 #[tokio::test]
 async fn a_task_waits_with_a_reason_while_every_host_is_held() {
-    let (p, _, goal) = running().await;
+    let (p, _, parent) = running().await;
     let start = Instant::now();
     sample(&p.local, 95.0, start);
     sample(&p.far, 95.0, start);
     far_held(&p, true).await;
 
-    let task = create(&p, &goal, "Waits", json!({})).await;
+    let task = create(&p, &parent, "Waits", json!({})).await;
     let reason = eventually_some(TIMEOUT, "the reason of the wait", async || {
         self::task(&p.local, &task.id).await.reason
     })
@@ -217,9 +213,9 @@ async fn a_task_waits_with_a_reason_while_every_host_is_held() {
 /// that moment: `far` was the best one at the create, and is held by then.
 #[tokio::test]
 async fn a_task_gets_its_host_when_its_dependencies_finish() {
-    let (p, _, goal) = running().await;
-    let upstream = create(&p, &goal, "Upstream", json!({"host": "far"})).await;
-    let task = create(&p, &goal, "After", json!({"depends_on": [upstream.id]})).await;
+    let (p, _, parent) = running().await;
+    let upstream = create(&p, &parent, "Upstream", json!({"host": "far"})).await;
+    let task = create(&p, &parent, "After", json!({"depends_on": [upstream.id]})).await;
     eventually(TIMEOUT, "the upstream can start on far", async || {
         self::task(&p.far, &upstream.id).await.status == TaskStatus::Ready
     })
@@ -238,38 +234,34 @@ async fn a_task_gets_its_host_when_its_dependencies_finish() {
 /// A task that waits for its dependencies is no work of its host yet.
 #[tokio::test]
 async fn a_task_that_waits_for_dependencies_does_not_count_on_its_host() {
-    let (p, _, goal) = running().await;
-    let upstream = create(&p, &goal, "Upstream", json!({"host": LOCAL_HOST})).await;
+    let (p, _, parent) = running().await;
+    let upstream = create(&p, &parent, "Upstream", json!({"host": LOCAL_HOST})).await;
     for n in 0..2 {
         let extra = json!({"host": "far", "depends_on": [upstream.id]});
-        create(&p, &goal, &format!("Later {n}"), extra).await;
+        create(&p, &parent, &format!("Later {n}"), extra).await;
     }
     // One task runs on `local`, and none on `far`.
-    assert_eq!(create_placed(&p, &goal, "Now").await, "far");
+    assert_eq!(create_placed(&p, &parent, "Now").await, "far");
 }
 
-/// A goal of `p` whose tasks start on the branches of upstreams that keep a
+/// A parent of `p` whose subtasks start on the branches of upstreams that keep a
 /// request.
-async fn stacked_goal(p: &Pair) -> GoalDto {
+async fn stacked_parent(p: &Pair) -> TaskDto {
     let (repo, _) = both(p).await;
+    p.local.land_by_request(&repo.id).await;
     p.local
-        .json(
-            post_json(
-                "/v1/goals",
-                json!({
-                    "title": "Stacked", "description": "On a branch.",
-                    "repository_id": repo.id, "model": p.model,
-                    "workflow": "develop-review-pr",
-                }),
-            ),
-            StatusCode::CREATED,
-        )
+        .create_parent(json!({
+            "title": "Stacked", "description": "On a branch.", "repo_id": repo.id,
+            "agents": [{"step": "plan", "model": p.model}],
+            "workflow": "develop-review-land",
+        }))
         .await
 }
 
 /// Move `upstream` to its request column: it passed its review.
-async fn pass_review(p: &Pair, goal: &GoalDto, upstream: &TaskDto) {
-    for step in &goal.steps[1..] {
+async fn pass_review(p: &Pair, upstream: &TaskDto) {
+    p.local.task_lands_by_request(&upstream.id).await;
+    for step in &upstream.steps[1..] {
         p.local
             .store
             .move_step(&upstream.id, &step.id, Actor::Daemon, "done", None)
@@ -283,16 +275,16 @@ async fn pass_review(p: &Pair, goal: &GoalDto, upstream: &TaskDto) {
 #[tokio::test]
 async fn a_task_that_starts_on_an_upstream_branch_runs_where_the_branch_is() {
     let p = pair_on(true).await;
-    let goal = stacked_goal(&p).await;
-    activate(&p.local, &goal).await;
-    let upstream = create(&p, &goal, "Upstream", json!({"host": LOCAL_HOST})).await;
-    let task = create(&p, &goal, "Stacked", json!({"depends_on": [upstream.id]})).await;
+    let parent = stacked_parent(&p).await;
+    activate(&p.local, &parent).await;
+    let upstream = create(&p, &parent, "Upstream", json!({"host": LOCAL_HOST})).await;
+    let task = create(&p, &parent, "Stacked", json!({"depends_on": [upstream.id]})).await;
     eventually(TIMEOUT, "the upstream runs", async || {
         self::task(&p.local, &upstream.id).await.status == TaskStatus::InProgress
     })
     .await;
     assert!(self::task(&p.local, &task.id).await.host_pending);
-    pass_review(&p, &goal, &upstream).await;
+    pass_review(&p, &upstream).await;
     p.local.notify(&upstream.id);
     assert_eq!(placed(&p, &task).await, LOCAL_HOST);
 }
@@ -300,23 +292,23 @@ async fn a_task_that_starts_on_an_upstream_branch_runs_where_the_branch_is() {
 /// A pair, an upstream in its request column, and a task that is ready to
 /// start on the upstream's branch but waits, since `local` turned its model
 /// off. Only an event wakes the scheduler: its own pass comes too late.
-async fn stacked_and_waiting() -> (Pair, GoalDto, TaskDto, TaskDto) {
+async fn stacked_and_waiting() -> (Pair, TaskDto, TaskDto, TaskDto) {
     let timeouts = Timeouts {
         full_reconcile: TIMEOUT * 4,
         ..pair_timeouts()
     };
     let p = pair_timed(true, None, timeouts).await;
-    let goal = stacked_goal(&p).await;
-    activate(&p.local, &goal).await;
-    let upstream = create(&p, &goal, "Upstream", json!({"host": LOCAL_HOST})).await;
+    let parent = stacked_parent(&p).await;
+    activate(&p.local, &parent).await;
+    let upstream = create(&p, &parent, "Upstream", json!({"host": LOCAL_HOST})).await;
     p.local.notify(&upstream.id);
     eventually(TIMEOUT, "the upstream runs", async || {
         self::task(&p.local, &upstream.id).await.status == TaskStatus::InProgress
     })
     .await;
-    let task = create(&p, &goal, "Stacked", json!({"depends_on": [upstream.id]})).await;
+    let task = create(&p, &parent, "Stacked", json!({"depends_on": [upstream.id]})).await;
     local_model(&p, false).await;
-    pass_review(&p, &goal, &upstream).await;
+    pass_review(&p, &upstream).await;
     p.local.notify(&upstream.id);
     eventually(TIMEOUT, "the task waits for local", async || {
         let now = self::task(&p.local, &task.id).await;
@@ -327,10 +319,10 @@ async fn stacked_and_waiting() -> (Pair, GoalDto, TaskDto, TaskDto) {
                 .is_some_and(|reason| reason.starts_with("Waiting:"))
     })
     .await;
-    (p, goal, upstream, task)
+    (p, parent, upstream, task)
 }
 
-/// Turn the model of the pair on or off on the goal's daemon.
+/// Turn the model of the pair on or off on the local daemon.
 async fn local_model(p: &Pair, enabled: bool) {
     p.local
         .store
@@ -381,12 +373,12 @@ async fn a_task_that_waits_for_its_host_looks_again_when_its_upstream_finishes()
 /// it: a host that is free then does not get the task.
 #[tokio::test]
 async fn a_task_whose_upstream_went_back_waits_again_and_gets_no_host() {
-    let (p, goal, upstream, task) = stacked_and_waiting().await;
+    let (p, _, upstream, task) = stacked_and_waiting().await;
     p.local
         .store
         .move_step(
             &upstream.id,
-            &goal.steps[goal.steps.len() - 2].id,
+            &upstream.steps[upstream.steps.len() - 2].id,
             Actor::Daemon,
             "again",
             None,
@@ -407,9 +399,9 @@ async fn a_task_whose_upstream_went_back_waits_again_and_gets_no_host() {
 #[tokio::test]
 async fn a_move_gives_a_task_with_no_host_the_host_it_names() {
     let p = pair().await;
-    let (_, goal) = both(&p).await;
+    let (_, parent) = both(&p).await;
     for to in [LOCAL_HOST, "far"] {
-        let task = create(&p, &goal, &format!("To {to}"), json!({})).await;
+        let task = create(&p, &parent, &format!("To {to}"), json!({})).await;
         assert!(task.host_pending);
         let moved: TaskDto = p
             .local
@@ -427,10 +419,10 @@ async fn a_move_gives_a_task_with_no_host_the_host_it_names() {
 #[tokio::test]
 async fn an_edit_to_a_model_that_no_host_runs_is_refused_before_the_task_has_a_host() {
     let p = pair().await;
-    let (_, goal) = both(&p).await;
-    let task = create(&p, &goal, "Edited", json!({})).await;
+    let (_, parent) = both(&p).await;
+    let task = create(&p, &parent, "Edited", json!({})).await;
     let edit = |model: &str| {
-        let agents = task_body(&goal, "", model, json!({}))["agents"].clone();
+        let agents = task_body(&parent, "", model, json!({}))["agents"].clone();
         patch_json(&format!("/v1/tasks/{}", task.id), json!({"agents": agents}))
     };
     p.local
@@ -450,9 +442,9 @@ async fn an_edit_to_a_model_that_no_host_runs_is_refused_before_the_task_has_a_h
 #[tokio::test]
 async fn an_edit_that_meets_the_send_of_its_task_never_changes_one_copy_alone() {
     let p = pair().await;
-    let (_, goal) = both(&p).await;
-    let task = create(&p, &goal, "Before", json!({})).await;
-    let agents = task_body(&goal, "", &p.model, json!({}))["agents"].clone();
+    let (_, parent) = both(&p).await;
+    let task = create(&p, &parent, "Before", json!({})).await;
+    let agents = task_body(&parent, "", &p.model, json!({}))["agents"].clone();
     let path = format!("/v1/tasks/{}", task.id);
 
     // The send is first in line for the placement, and the edit is after it.
@@ -490,8 +482,8 @@ async fn an_edit_of_a_task_that_waits_for_a_host_looks_at_the_hosts_again() {
         ..pair_timeouts()
     };
     let p = pair_timed(true, None, timeouts).await;
-    let (_, goal) = both(&p).await;
-    let task = planned(&p, &goal, "Waits").await;
+    let (_, parent) = both(&p).await;
+    let task = planned(&p, &parent, "Waits").await;
     // The news of a held host wakes no placement, so only the edit does.
     sample(&p.far, 95.0, Instant::now());
     far_held(&p, true).await;
@@ -500,7 +492,7 @@ async fn an_edit_of_a_task_that_waits_for_a_host_looks_at_the_hosts_again() {
         .set_model_enabled(&p.model, false)
         .await
         .unwrap();
-    activate(&p.local, &goal).await;
+    activate(&p.local, &parent).await;
     p.local.notify(&task.id);
     eventually(TIMEOUT, "the task waits for a host", async || {
         self::task(&p.local, &task.id).await.reason.is_some()
@@ -521,9 +513,9 @@ async fn an_edit_of_a_task_that_waits_for_a_host_looks_at_the_hosts_again() {
 /// makes `local` first. A task that has ended counts no more.
 #[tokio::test]
 async fn a_task_with_no_host_goes_to_the_host_with_the_fewest_active_tasks() {
-    let (p, _, goal) = running().await;
-    assert_eq!(create_placed(&p, &goal, "First").await, "far");
-    let second = create(&p, &goal, "Second", json!({})).await;
+    let (p, _, parent) = running().await;
+    assert_eq!(create_placed(&p, &parent, "First").await, "far");
+    let second = create(&p, &parent, "Second", json!({})).await;
     assert_eq!(placed(&p, &second).await, LOCAL_HOST);
     let _: TaskDto = p
         .local
@@ -532,19 +524,19 @@ async fn a_task_with_no_host_goes_to_the_host_with_the_fewest_active_tasks() {
             StatusCode::OK,
         )
         .await;
-    let third = create_placed(&p, &goal, "Third").await;
+    let third = create_placed(&p, &parent, "Third").await;
     assert_eq!(third, LOCAL_HOST, "far holds one task, local none");
 }
 
 #[tokio::test]
 async fn a_named_host_pins_the_task() {
     let p = pair().await;
-    let (_, goal) = both(&p).await;
-    let local = create(&p, &goal, "Here", json!({"host": LOCAL_HOST})).await;
+    let (_, parent) = both(&p).await;
+    let local = create(&p, &parent, "Here", json!({"host": LOCAL_HOST})).await;
     assert_eq!(local.host, LOCAL_HOST);
-    let again = create(&p, &goal, "Here again", json!({"host": LOCAL_HOST})).await;
+    let again = create(&p, &parent, "Here again", json!({"host": LOCAL_HOST})).await;
     assert_eq!(again.host, LOCAL_HOST);
-    let there = create(&p, &goal, "There", json!({"host": "far"})).await;
+    let there = create(&p, &parent, "There", json!({"host": "far"})).await;
     assert_eq!(there.host, "far");
 }
 
@@ -556,20 +548,20 @@ async fn a_host_with_no_checkout_of_the_repository_gets_no_task() {
     let path = p.local.git_repo("alone");
     let repo = p.local.repository(&path).await;
     let repo: RepositoryDto = p.local.get(&format!("/v1/repositories/{}", repo.id)).await;
-    let goal = goal_on(&p.local, &repo).await;
-    activate(&p.local, &goal).await;
-    assert_eq!(create_placed(&p, &goal, "Alone").await, LOCAL_HOST);
+    let parent = parent_in(&p.local, &repo).await;
+    activate(&p.local, &parent).await;
+    assert_eq!(create_placed(&p, &parent, "Alone").await, LOCAL_HOST);
 }
 
 #[tokio::test]
 async fn a_host_that_turned_a_staffed_model_off_gets_no_task() {
-    let (p, _, goal) = running().await;
+    let (p, _, parent) = running().await;
     p.far
         .store
         .set_model_enabled(&p.model, false)
         .await
         .unwrap();
-    assert_eq!(create_placed(&p, &goal, "Off").await, LOCAL_HOST);
+    assert_eq!(create_placed(&p, &parent, "Off").await, LOCAL_HOST);
 }
 
 /// `far` warns and holds nothing, so it stays eligible. The first task goes
@@ -585,8 +577,8 @@ async fn a_host_under_pressure_still_gets_a_task_with_fewer_per_core() {
             .is_some_and(|pressure| pressure.level == PressureLevel::Warn)
     })
     .await;
-    let (repo, goal) = both(&p).await;
-    activate(&p.local, &goal).await;
+    let (repo, parent) = both(&p).await;
+    activate(&p.local, &parent).await;
     let repo = p.local.store.get_repository(&repo.id).await.unwrap();
     let models = [p.model.clone()];
     let best = async || {
@@ -596,16 +588,16 @@ async fn a_host_under_pressure_still_gets_a_task_with_fewer_per_core() {
             .unwrap()
     };
     assert_eq!(best().await, LOCAL_HOST);
-    create(&p, &goal, "First", json!({"host": LOCAL_HOST})).await;
+    create(&p, &parent, "First", json!({"host": LOCAL_HOST})).await;
     assert_eq!(best().await, "far");
 }
 
 #[tokio::test]
 async fn a_held_host_gets_no_task() {
-    let (p, _, goal) = running().await;
+    let (p, _, parent) = running().await;
     sample(&p.far, 95.0, Instant::now());
     far_held(&p, true).await;
-    assert_eq!(create_placed(&p, &goal, "Held").await, LOCAL_HOST);
+    assert_eq!(create_placed(&p, &parent, "Held").await, LOCAL_HOST);
 }
 
 /// With no eligible host the create is refused, and the refusal names each
@@ -617,19 +609,18 @@ async fn a_task_that_no_host_can_run_is_refused_with_each_reason() {
     let path = p.local.git_repo("alone");
     let repo = p.local.repository(&path).await;
     let repo: RepositoryDto = p.local.get(&format!("/v1/repositories/{}", repo.id)).await;
-    let goal = goal_on(&p.local, &repo).await;
+    let parent = parent_in(&p.local, &repo).await;
     p.local
         .store
         .set_model_enabled(&p.model, false)
         .await
         .unwrap();
-    p.local.takes_tasks(&goal.id).await;
     let refused = p
         .local
         .error(
             post_json(
-                &format!("/v1/goals/{}/tasks", goal.id),
-                task_body(&goal, "Nowhere", &p.model, json!({})),
+                "/v1/tasks",
+                task_body(&parent, "Nowhere", &p.model, json!({})),
             ),
             StatusCode::CONFLICT,
         )
@@ -643,61 +634,32 @@ async fn a_task_that_no_host_can_run_is_refused_with_each_reason() {
     ] {
         assert!(refused.contains(&reason), "{reason}: {refused}");
     }
-    let tasks = p.local.tasks(&format!("/v1/tasks?goal={}", goal.id)).await;
+    let tasks = p
+        .local
+        .tasks(&format!("/v1/tasks?parent={}", parent.id))
+        .await;
     assert!(tasks.is_empty());
 }
 
 #[tokio::test]
-async fn a_task_with_no_goal_and_no_host_is_placed_too() {
+async fn a_task_with_no_parent_and_no_host_is_placed_too() {
     let (p, repo, _) = running().await;
     let task = create_loose(&p, &repo, "Loose").await;
     assert!(task.host_pending);
     assert_eq!(placed(&p, &task).await, "far");
 }
 
-/// A task of a linked goal is placed as any other. One that runs the far task
-/// of another daemon stays here, since only this daemon holds its replay key.
-#[tokio::test]
-async fn a_linked_goal_places_each_task_but_the_one_with_an_origin_task() {
-    let (p, repo, goal) = running().await;
-    let linked: GoalDto = p
-        .local
-        .json(
-            post_json(
-                "/v1/goals",
-                json!({
-                    "title": "Linked", "description": "From elsewhere.",
-                    "repository_id": repo.id, "model": p.model,
-                    "workflow": goal.workflow,
-                    "linked": {"origin_goal_id": "origin"},
-                }),
-            ),
-            StatusCode::CREATED,
-        )
-        .await;
-    let sent = create(
-        &p,
-        &linked,
-        "Sent here",
-        json!({"origin_task_id": "far-task"}),
-    )
-    .await;
-    assert!(!sent.host_pending);
-    assert_eq!(sent.host, LOCAL_HOST);
-    assert_eq!(create_placed(&p, &linked, "Its own").await, "far");
-}
-
 /// Creates that arrive together each see the tasks placed before them, so
 /// they spread over the hosts.
 #[tokio::test]
 async fn creates_that_arrive_together_spread_over_the_hosts() {
-    let (p, repo, goal) = running().await;
-    let (p, goal, repo) = (&p, &goal, &repo);
-    let in_goal =
-        (0..3).map(|n| async move { create(p, goal, &format!("Burst {n}"), json!({})).await });
+    let (p, repo, parent) = running().await;
+    let (p, parent, repo) = (&p, &parent, &repo);
+    let in_tree =
+        (0..3).map(|n| async move { create(p, parent, &format!("Burst {n}"), json!({})).await });
     let loose = (0..3).map(|n| async move { create_loose(p, repo, &format!("Loose {n}")).await });
-    let (in_goal, loose) = tokio::join!(join_all(in_goal), join_all(loose));
-    let hosts = join_all(in_goal.iter().chain(&loose).map(|task| placed(p, task))).await;
+    let (in_tree, loose) = tokio::join!(join_all(in_tree), join_all(loose));
+    let hosts = join_all(in_tree.iter().chain(&loose).map(|task| placed(p, task))).await;
     let far = hosts.iter().filter(|host| *host == "far").count();
     assert_eq!(far, 3, "six tasks over two equal hosts");
 }
@@ -706,21 +668,20 @@ async fn creates_that_arrive_together_spread_over_the_hosts() {
 /// next best one gets it.
 #[tokio::test]
 async fn a_host_without_the_remote_task_protocol_gets_no_task() {
-    let (p, _, goal) = running().await;
+    let (p, _, parent) = running().await;
     p.front.absent.lock().unwrap().push("protocol");
-    assert_eq!(create_placed(&p, &goal, "Old worker").await, LOCAL_HOST);
+    assert_eq!(create_placed(&p, &parent, "Old worker").await, LOCAL_HOST);
     p.local
         .store
         .set_model_enabled(&p.model, false)
         .await
         .unwrap();
-    p.local.takes_tasks(&goal.id).await;
     let refused = p
         .local
         .error(
             post_json(
-                &format!("/v1/goals/{}/tasks", goal.id),
-                task_body(&goal, "Nowhere", &p.model, json!({})),
+                "/v1/tasks",
+                task_body(&parent, "Nowhere", &p.model, json!({})),
             ),
             StatusCode::CONFLICT,
         )
@@ -737,20 +698,19 @@ async fn a_host_without_the_remote_task_protocol_gets_no_task() {
 #[tokio::test]
 async fn a_refusal_names_the_host_whose_own_error_does_not() {
     let p = pair().await;
-    let (_, goal) = both(&p).await;
+    let (_, parent) = both(&p).await;
     p.front.broken.lock().unwrap().push("protocol");
     p.local
         .store
         .set_model_enabled(&p.model, false)
         .await
         .unwrap();
-    p.local.takes_tasks(&goal.id).await;
     let refused = p
         .local
         .error(
             post_json(
-                &format!("/v1/goals/{}/tasks", goal.id),
-                task_body(&goal, "Broken", &p.model, json!({})),
+                "/v1/tasks",
+                task_body(&parent, "Broken", &p.model, json!({})),
             ),
             StatusCode::CONFLICT,
         )
@@ -761,21 +721,6 @@ async fn a_refusal_names_the_host_whose_own_error_does_not() {
         refused.contains("far: internal database error"),
         "{refused}"
     );
-}
-
-/// Only a task with no goal needs a host that takes goal-less tasks.
-#[tokio::test]
-async fn a_host_that_takes_no_goal_less_task_gets_only_tasks_of_a_goal() {
-    let (p, repo, goal) = running().await;
-    let mut protocol: Value = p.far.get("/v1/remote-tasks/protocol").await;
-    protocol["capabilities"]
-        .as_array_mut()
-        .unwrap()
-        .retain(|capability| capability != "goal-less-tasks-v1");
-    *p.front.protocol_override.lock().unwrap() = Some(protocol);
-    let loose = create_loose(&p, &repo, "Loose").await;
-    assert_eq!(placed(&p, &loose).await, LOCAL_HOST);
-    assert_eq!(create_placed(&p, &goal, "Planned").await, "far");
 }
 
 /// Only a task whose title the daemon made needs a host that takes such
@@ -790,7 +735,7 @@ async fn a_host_that_takes_no_daemon_title_gets_only_titled_tasks() {
         .retain(|capability| capability != ariadne_api::tasks::TASK_TITLES);
     *p.front.protocol_override.lock().unwrap() = Some(protocol);
     let untitled = json!({
-        "repo_id": repo.id, "description": "Name me", "agents": [{"model": p.model}],
+        "repo_id": repo.id, "description": "Name me", "agents": crate::common::staffed(&p.model),
     });
     let task: TaskDto = p
         .local
@@ -852,7 +797,7 @@ async fn a_named_base_goes_to_no_host_without_support() {
     crate::far_tasks::without_named_base_support(&p).await;
     let body = json!({
         "repo_id":repo.id, "title":"Named base", "base_branch":"next",
-        "agents":[{"model":p.model}],
+        "agents": crate::common::staffed(&p.model),
     });
     let task: TaskDto = p
         .local
@@ -888,4 +833,106 @@ async fn a_task_with_no_named_base_still_goes_to_an_older_host() {
         .unwrap();
     let task = create_loose(&p, &repo, "Repository base").await;
     assert_eq!(placed(&p, &task).await, "far");
+}
+
+/// Each subtask that names no host gets one of its own when it can start, as
+/// each other task (hosts, "Placement of a subtask").
+#[tokio::test]
+async fn a_free_subtask_goes_to_a_free_host() {
+    let t = crate::far_subtasks::tree().await;
+    let first = t.subtask("Write the index", json!({})).await;
+    let second = t.subtask("Write the route", json!({})).await;
+    assert!(first.host_pending && second.host_pending);
+    assert!(task(&t.p.local, &first.id).await.host_pending);
+    t.pass().await;
+
+    let mut hosts = Vec::new();
+    for made in [&first, &second] {
+        hosts.push(placed(&t.p, made).await);
+    }
+    hosts.sort();
+    assert_eq!(hosts, ["far", LOCAL_HOST]);
+}
+
+/// A parent that waits runs no agent, so it takes no room on its host
+/// (hosts, "Tasks that are not active").
+#[tokio::test]
+async fn a_waiting_parent_does_not_count_on_its_host() {
+    let t = crate::far_subtasks::tree().await;
+    let active = async |host: &str| {
+        let active = t.p.local.store.active_tasks_by_host().await.unwrap();
+        active.get(host).copied().unwrap_or(0)
+    };
+    assert_eq!(active(LOCAL_HOST).await, 1, "the agent of plan works");
+    let far = t.far_subtask("Write the index").await;
+    assert_eq!(active("far").await, 0, "no pass lets the subtask start");
+    t.pass().await;
+    assert_eq!(active(LOCAL_HOST).await, 0);
+    assert_eq!(active("far").await, 1);
+    // The worker counts no task of another daemon.
+    let _ = t.on_far(&far.id, "build").await;
+    let there = t.p.far.store.active_tasks_by_host().await.unwrap();
+    assert!(there.values().all(|count| *count == 0), "{there:?}");
+
+    // A wait for the approval of the user is no work either.
+    let h = crate::common::harness().scheduler().await;
+    let steps = ["plan", "validate"];
+    let fan = crate::subtasks::APPROVED_FAN;
+    let approved = crate::subtasks::task_on(&h, "approved-fan", fan, &steps).await;
+    let plan = crate::workflow_steps::session_at(&h, &approved, "plan").await;
+    let waits = h.complete_step(&approved, &plan, "It is planned.").await;
+    assert_eq!(waits["wait"], "approval");
+    let active = h.store.active_tasks_by_host().await.unwrap();
+    assert_eq!(active.get(LOCAL_HOST).copied().unwrap_or(0), 0);
+}
+
+/// A task with a fan-out step that names no host stays on this daemon, so that
+/// each of its subtasks can go to each host (hosts, "Task with a fan-out step
+/// and no host").
+#[tokio::test]
+async fn a_task_with_a_fan_out_step_and_no_host_runs_here() {
+    use crate::subtasks::{FAN, workflow};
+
+    let (p, repo, _) = crate::far_tasks::pair_with_remote().await;
+    workflow(&p.local, "fan", FAN).await;
+    let create = |model: &str| {
+        let agents: Vec<Value> = ["specify", "plan", "validate"]
+            .iter()
+            .map(|step| json!({"step": step, "model": model}))
+            .collect();
+        post_json(
+            "/v1/tasks",
+            json!({"title": "Add the search", "repo_id": repo.id, "workflow": "fan",
+                   "agents": agents}),
+        )
+    };
+    let refused = p
+        .local
+        .error(create("stub:no-such-model"), StatusCode::CONFLICT)
+        .await;
+    for words in [
+        "host local does not list",
+        "only where its create names one",
+    ] {
+        assert!(refused.error.message.contains(words), "{refused:?}");
+    }
+
+    // A hold of this daemon makes it wait, with a far host that is free.
+    let start = Instant::now();
+    sample(&p.local, 95.0, start);
+    eventually(TIMEOUT, "the hold of local", async || {
+        host(&p.local, LOCAL_HOST).await.held
+    })
+    .await;
+    let made: TaskDto = p.local.json(create(&p.model), StatusCode::CREATED).await;
+    let reason = eventually_some(TIMEOUT, "the reason of the wait", async || {
+        task(&p.local, &made.id).await.reason
+    })
+    .await;
+    assert!(reason.contains("host local is held"), "{reason}");
+
+    let settle = p.local.timeouts.host_hold_settle;
+    sample(&p.local, 1.0, start + settle / 60);
+    sample(&p.local, 1.0, start + settle * 2);
+    assert_eq!(placed(&p, &made).await, LOCAL_HOST);
 }

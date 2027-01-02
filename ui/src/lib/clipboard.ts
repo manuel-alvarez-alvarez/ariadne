@@ -1,14 +1,14 @@
 /**
- * What there is to copy about a goal, a task or a session, and how it gets on
+ * What there is to copy about a task or a session, and how it gets on
  * the clipboard.
  *
  * An id is almost never wanted for its own sake: it is on its way into a
  * terminal, as the argument of one of a handful of `ariadne` commands. Those
- * command lines are spelled out here, once, so that the goal panel, the task
+ * command lines are spelled out here, once, so that the task
  * panel and the sessions tables agree on them — and so
  * that a change to the CLI's surface is a change to one file. Only commands
- * that take *this* id are listed; `ariadne attach` is the one that takes all
- * three kinds, which is why each of the three offers a console action.
+ * that take *this* id are listed; `ariadne attach` is the one that takes
+ * both kinds, which is why each offers a console action.
  *
  * Getting the text there has two routes. `navigator.clipboard` is the modern
  * one and the only one worth using in a browser tab, but it exists solely in a
@@ -68,7 +68,7 @@ import { LOCAL_HOST } from "@/api/client"
  * the console ones open a terminal, so the menu runs an action and not only a
  * piece of text.
  */
-export type MenuEntry = {
+type MenuEntry = {
   /** What the menu item reads, imperatively: "Copy session ID". */
   label: string
   /** What a pick does. */
@@ -93,7 +93,7 @@ function copyEntry(label: string, text: string): MenuEntry {
 }
 
 /**
- * `ariadne attach <id>` — the one command that takes a goal, a task or a
+ * `ariadne attach <id>` — the one command that takes a task or a
  * session id. The desktop app runs it in a terminal; a browser tab cannot, so
  * it hands the line over.
  */
@@ -143,14 +143,6 @@ function consoleEntries(id: string, host: string, web: WebConsole): MenuEntry[] 
     { label: "Open console", run: () => openConsole(id, host) },
     { label: "Open web console", run: () => web?.open(), disabled: web === null },
   ]
-}
-
-export function goalMenuEntries(
-  goalId: string,
-  host: string = LOCAL_HOST,
-  web: WebConsole = null,
-): MenuEntry[] {
-  return [copyEntry("Copy goal ID", goalId), ...consoleEntries(goalId, host, web)]
 }
 
 export function sessionMenuEntries(

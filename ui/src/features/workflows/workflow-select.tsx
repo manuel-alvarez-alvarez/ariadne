@@ -1,9 +1,8 @@
 /**
  * A form's workflow picker: every workflow in the catalog, by name.
  *
- * Every repository runs a workflow, so its form offers real names only. The
- * New dialog has a picker of its own, where a goal can leave the choice to its
- * repository and a task can run no workflow.
+ * The New dialog has a picker of its own, which says what each workflow does
+ * (`workflow-picker.tsx`).
  */
 
 import { useQuery } from "@tanstack/react-query"

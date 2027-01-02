@@ -30,15 +30,13 @@
  * reconnect and on every `resync`, for that stream's host.
  */
 
-import type { Query, QueryClient, QueryKey } from "@tanstack/react-query"
+import type { Query, QueryClient } from "@tanstack/react-query"
 
 import {
   type AcpAgentDto,
   cacheExplanation,
-  cachePlanDocument,
   type DomainEvent,
   dropTask,
-  type GoalDto,
   type Host,
   type HostDto,
   hasEnded,
@@ -61,8 +59,9 @@ import {
   sessionTotal,
   type TaskDto,
   type TaskPages,
+  type TaskRowDto,
+  type TaskStatus,
   taskRow,
-  taskRows,
   totalAfterRead,
 } from "@/api"
 
@@ -100,42 +99,6 @@ export function dispatchDomainEvent(
       void queryClient.invalidateQueries({ queryKey: qk.attention.lists(host) })
       break
     }
-    case "goal_created": {
-      queryClient.setQueryData(qk.goals.detail(host, event.data.id), event.data)
-      void queryClient.invalidateQueries({ queryKey: qk.goals.lists(host) })
-      break
-    }
-    case "goal_updated": {
-      queryClient.setQueryData(qk.goals.detail(host, event.data.id), event.data)
-      void queryClient.invalidateQueries({ queryKey: qk.goals.lists(host) })
-      // The `live` task lists leave out the tasks of an ended goal, and a task
-      // row does not say that its goal ended: their pages are read again.
-      if (event.data.status === "completed" || event.data.status === "cancelled") {
-        void queryClient.invalidateQueries({ queryKey: qk.tasks.list(host, { live: true }) })
-      }
-      // The orchestrator's own confirmed-turn and give-up evidence rides on
-      // this same event (`Goal::orchestrator_answered_failed_task_ids`,
-      // `Goal::orchestrator_given_up_at`) — both a failed task's own item
-      // and the taskless orchestrator's own item can turn on it.
-      void queryClient.invalidateQueries({ queryKey: qk.attention.lists(host) })
-      break
-    }
-    case "goal_deleted": {
-      // The goal and everything under it are gone in one write, so its own
-      // caches go with it; tasks and sessions are listed goal-first, so those
-      // lists are refetched rather than pruned entry by entry.
-      queryClient.removeQueries({ queryKey: qk.goals.detail(host, event.data.id) })
-      void queryClient.invalidateQueries({ queryKey: qk.goals.lists(host) })
-      void queryClient.invalidateQueries({ queryKey: qk.tasks.all(host) })
-      void queryClient.invalidateQueries({ queryKey: qk.sessions.all(host) })
-      // A deleted goal can take a recovery item's affected task with it.
-      void queryClient.invalidateQueries({ queryKey: qk.attention.lists(host) })
-      break
-    }
-    case "plan_document_updated": {
-      cachePlanDocument(queryClient, host, event.data)
-      break
-    }
     case "task_created": {
       queryClient.setQueryData(qk.tasks.detail(host, event.data.id), event.data)
       void queryClient.invalidateQueries({ queryKey: qk.tasks.lists(host) })
@@ -143,12 +106,10 @@ export function dispatchDomainEvent(
     }
     case "task_updated": {
       const { task, transition } = event.data
+      const before = queryClient.getQueryData<TaskDto>(qk.tasks.detail(host, task.id))
       queryClient.setQueryData(qk.tasks.detail(host, task.id), task)
-      patchTaskLists(queryClient, host, task)
-      if (task.execution_context && task.goal_id) {
-        void queryClient.invalidateQueries({ queryKey: qk.goals.detail(host, task.goal_id) })
-        void queryClient.invalidateQueries({ queryKey: qk.goals.lists(host) })
-      }
+      patchTaskLists(queryClient, host, task, turnsTree(task, transition, before))
+      if (task.execution_context) readUsageAbove(queryClient, host, task)
       if (transition) {
         void queryClient.invalidateQueries({ queryKey: qk.tasks.transitions(host, task.id) })
         // Landing the task is a transition too, and the diff endpoint answers
@@ -230,11 +191,6 @@ export function dispatchDomainEvent(
     case "repository_updated": {
       queryClient.setQueryData(qk.repositories.detail(host, event.data.id), event.data)
       void queryClient.invalidateQueries({ queryKey: qk.repositories.lists(host) })
-      // Goals reference repositories live and carry them inline as
-      // `GoalDto.repository`, so an edited path or base branch is stale in every
-      // goal that works in it until the goals are read again. This is the one
-      // case that reaches outside its own entity, and the reason it has to.
-      void queryClient.invalidateQueries({ queryKey: qk.goals.all(host) })
       // A task with no named base has the base of its repository, and its diff
       // is read against it.
       void queryClient.invalidateQueries({ queryKey: qk.tasks.all(host) })
@@ -471,21 +427,108 @@ function invalidateWatchedPullRequest(
 
 /** The daemon-side filters a task list key carries (`TaskListFilters`). */
 interface TaskListKeyFilters {
-  goal?: string
   status?: string
   live?: true
+  parent?: string
+  tree?: string
+  top?: true
+}
+
+/** What the cache holds of a task: the whole task, or its row in a list. */
+type KnownTask = Pick<TaskRowDto, "id" | "title" | "parent_id" | "status">
+
+/** What the cache holds of a task: its detail, else its row in a cached list. */
+function knownTask(queryClient: QueryClient, host: Host, id: string): KnownTask | undefined {
+  const whole = queryClient.getQueryData<TaskDto>(qk.tasks.detail(host, id))
+  if (whole) return whole
+  const lists = queryClient.getQueriesData<TaskPages>({ queryKey: qk.tasks.lists(host) })
+  for (const [, list] of lists) {
+    for (const page of list?.pages ?? []) {
+      const row = page.tasks.find((one) => one.id === id)
+      if (row) return row
+    }
+  }
+  return undefined
+}
+
+/** The tasks above a task in its tree. */
+interface Lineage {
+  /** Their ids, the parent first, as far as the cache knows the way up. */
+  ids: string[]
+  /** The task with no parent. Undefined where the cache does not hold a task on the way to it. */
+  top: KnownTask | undefined
 }
 
 /**
- * Whether the daemon's `live` list holds a task. The row of a task does not say
- * whether its goal ended, so the cached goal says it: the tasks of a cancelled
- * goal still move after the event of the goal. A task of a goal that is not in
- * the cache counts as live.
+ * The tree of a task, from its `parent_id` and that of each task above it. The
+ * parent of a subtask gets an event at each change of the subtask, so the
+ * cache holds it but for a short time.
  */
-function isLive(queryClient: QueryClient, host: Host, task: TaskDto): boolean {
-  if (!task.goal_id) return !hasEnded(task.status)
-  const goal = queryClient.getQueryData<GoalDto>(qk.goals.detail(host, task.goal_id))
-  return goal?.status !== "completed" && goal?.status !== "cancelled"
+function lineage(queryClient: QueryClient, host: Host, task: KnownTask | undefined): Lineage {
+  const ids: string[] = []
+  let at: KnownTask | undefined = task
+  while (at?.parent_id && !ids.includes(at.parent_id)) {
+    ids.push(at.parent_id)
+    at = knownTask(queryClient, host, at.parent_id)
+  }
+  return { ids, top: at && !at.parent_id ? at : undefined }
+}
+
+/**
+ * Whether the daemon's `live` list holds a task. Undefined where the cache
+ * cannot say: the list then keeps the task that it has, and takes no other.
+ *
+ * A subtask is live while the task with no parent of its tree is, ended
+ * subtasks too.
+ */
+function isLive(task: TaskDto, top: KnownTask | undefined): boolean | undefined {
+  if (task.parent_id) return top && !hasEnded(top.status)
+  return !hasEnded(task.status)
+}
+
+/**
+ * Whether an event ends the tree of a task with no parent, or starts a tree
+ * with subtasks again (a retry). The `live` lists leave out an ended task with
+ * each subtask of it, and no row of a subtask says that its tree ended. So
+ * those lists are read again.
+ *
+ * The transition of the event says what the task was. With none, the cache
+ * says it, and a task that the cache does not hold counts as not ended.
+ */
+function turnsTree(
+  task: TaskDto,
+  transition: { from_status: string } | null | undefined,
+  before: TaskDto | undefined,
+): boolean {
+  if (task.parent_id) return false
+  const was = transition ? (transition.from_status as TaskStatus) : before?.status
+  const wasEnded = was !== undefined && hasEnded(was)
+  if (hasEnded(task.status)) return !wasEnded
+  return wasEnded && task.subtasks.some((count) => count.all > 0)
+}
+
+/**
+ * Read again each task above a far subtask, and each list that shows one: the
+ * worker reports what the subtask spent, and no event of a task above it has to
+ * follow. Such a task counts that in its `tree_usage`. A read under way goes on,
+ * so the events of a busy worker cannot keep it from landing.
+ */
+function readUsageAbove(queryClient: QueryClient, host: Host, task: TaskDto): void {
+  const { ids } = lineage(queryClient, host, task)
+  if (ids.length === 0) return
+  const again = { cancelRefetch: false }
+  for (const id of ids)
+    void queryClient.invalidateQueries({ queryKey: qk.tasks.detail(host, id), exact: true }, again)
+  void queryClient.invalidateQueries(
+    {
+      queryKey: qk.tasks.lists(host),
+      predicate: ({ state }) =>
+        !!(state.data as TaskPages | undefined)?.pages.some((page) =>
+          page.tasks.some((row) => ids.includes(row.id)),
+        ),
+    },
+    again,
+  )
 }
 
 /**
@@ -497,6 +540,14 @@ function isLive(queryClient: QueryClient, host: Host, task: TaskDto): boolean {
  * it, in the daemon's order (newest first), and leaves each list whose filter
  * it left. A task on a page that is not loaded changes nothing.
  *
+ * A `tree` list and a `live` list hold a subtask by the tasks above it. Where
+ * the cache does not hold one of them, the list keeps the subtask that it has
+ * and takes no other.
+ *
+ * `turned` says that the event ended the tree of the task, or started it
+ * again: each `live` list takes the patch and is then read again, for the
+ * subtasks of the task.
+ *
  * Two lists are read again, not patched:
  *
  * - A list in a read, because that read can land after the patch with the
@@ -506,7 +557,17 @@ function isLive(queryClient: QueryClient, host: Host, task: TaskDto): boolean {
  * - A list marked stale (a gap in the stream, a failed read), because a patch
  *   would clear the mark and keep what the list misses.
  */
-function patchTaskLists(queryClient: QueryClient, host: Host, task: TaskDto): void {
+function patchTaskLists(
+  queryClient: QueryClient,
+  host: Host,
+  task: TaskDto,
+  turned: boolean,
+): void {
+  let above: Lineage | undefined
+  const tree = () => {
+    above ??= lineage(queryClient, host, task)
+    return above
+  }
   for (const query of queryClient.getQueryCache().findAll({ queryKey: qk.tasks.lists(host) })) {
     const { fetchStatus, isInvalidated } = query.state
     const list = query.state.data as TaskPages | undefined
@@ -527,12 +588,18 @@ function patchTaskLists(queryClient: QueryClient, host: Host, task: TaskDto): vo
     }
     if (!list) continue
     const filters = (query.queryKey[3] ?? {}) as TaskListKeyFilters
+    const held = list.pages.some((page) => page.tasks.some((one) => one.id === task.id))
+    const inTree = (id: string) =>
+      task.id === id || tree().ids.includes(id) || (tree().top ? false : held)
     const belongs =
-      (!filters.goal || task.goal_id === filters.goal) &&
       (!filters.status || task.status === filters.status) &&
-      (!filters.live || isLive(queryClient, host, task))
+      (!filters.parent || task.parent_id === filters.parent) &&
+      (!filters.top || !task.parent_id) &&
+      (!filters.tree || inTree(filters.tree)) &&
+      (!filters.live || (isLive(task, tree().top) ?? held))
     const next = patchTaskPages(list, taskRow(task), belongs)
     if (next !== list) queryClient.setQueryData(query.queryKey, next)
+    if (turned && filters.live) void queryClient.invalidateQueries(key)
   }
 }
 
@@ -604,6 +671,17 @@ interface SessionChange {
   session: SessionRowDto
   created: boolean
   before: SessionRowDto | undefined
+  /** The tasks above the task of the session, for the `tree` filter. */
+  above: Lineage
+}
+
+/**
+ * Whether a session is in the tree that a list is narrowed to, as far as the
+ * cache knows the way up from its task. Where it does not, `held` decides.
+ */
+function inTree({ session, above }: SessionChange, tree: string | undefined, held: boolean) {
+  if (!tree || !session.task_id) return false
+  return session.task_id === tree || above.ids.includes(tree) || (!above.top && held)
 }
 
 /**
@@ -628,7 +706,9 @@ function patchSessionLists(
   if (queries.length === 0) return
   const title = cachedRow(queries, event.id)?.title ?? workTitle(queryClient, host, event)
   const { created = false, before = knownSession(queryClient, host, event.id) } = known
-  const change = titled({ session: event, created, before }, title)
+  const task = event.task_id ? knownTask(queryClient, host, event.task_id) : undefined
+  const above = lineage(queryClient, host, task)
+  const change = titled({ session: event, created, before, above }, title)
   for (const query of queries) {
     if (query.state.fetchStatus === "fetching") afterSessionRead(queryClient, host, query, change)
     else patchSessionList(query, change)
@@ -662,14 +742,15 @@ type SessionList = SessionRowDto[] | SessionPages | undefined
 function isCounted(
   list: SessionPages,
   held: boolean,
-  { session, created, before }: SessionChange,
+  change: SessionChange,
   filters: SessionPageFilters,
 ): boolean {
+  const { session, created, before } = change
   if (held) return true
   // With no page left, the total has the loaded sessions alone.
   if (created || !list.pages.at(-1)?.next_cursor) return false
   // A session that nothing knew was in the list if it is now.
-  return sessionBelongs(before ?? session, filters)
+  return sessionBelongs(before ?? session, filters, inTree(change, filters.tree, held))
 }
 
 /**
@@ -684,10 +765,13 @@ function patchSessionList(query: Query, change: SessionChange, total?: number): 
   let next: SessionList
   if (Array.isArray(list)) {
     // The board also reads the far sessions of a whole list from their events.
-    next = patchWholeList(list, session, sessionMatches(session, filters))
+    const held = !!filters.tree && !!heldRow(list, session.id)
+    const belongs = sessionMatches(session, filters, inTree(change, filters.tree, held))
+    next = patchWholeList(list, session, belongs)
   } else {
-    const belongs = sessionBelongs(session, filters)
-    const counted = isCounted(list, !!heldRow(list, session.id), change, filters)
+    const held = !!heldRow(list, session.id)
+    const belongs = sessionBelongs(session, filters, inTree(change, filters.tree, held))
+    const counted = isCounted(list, held, change, filters)
     next = patchSessionPages(list, session, {
       belongs,
       total: total ?? sessionTotal(list) + Number(belongs) - Number(counted),
@@ -769,8 +853,9 @@ function moved(
   const filters = (query.queryKey[3] ?? {}) as SessionPageFilters
   const count = { joined: 0, left: 0 }
   for (const one of events) {
-    const belongs = sessionBelongs(one.session, filters)
-    const counted = isCounted(list, held.has(one.session.id), one, filters)
+    const isHeld = held.has(one.session.id)
+    const belongs = sessionBelongs(one.session, filters, inTree(one, filters.tree, isHeld))
+    const counted = isCounted(list, isHeld, one, filters)
     if (belongs && !counted) count.joined += 1
     if (!belongs && counted) count.left += 1
   }
@@ -783,7 +868,8 @@ function moved(
  */
 function reread(query: Query, change: SessionChange): SessionChange {
   const filters = (query.queryKey[3] ?? {}) as SessionPageFilters
-  return sessionBelongs(change.session, filters) ? change : { ...change, before: change.session }
+  const belongs = sessionBelongs(change.session, filters, inTree(change, filters.tree, false))
+  return belongs ? change : { ...change, before: change.session }
 }
 
 /** The row that the cached lists hold for a session: one with a title where there is one. */
@@ -800,21 +886,13 @@ function cachedRow(queries: Query[], id: string): SessionRowDto | undefined {
 
 /**
  * The title that `GET /v1/sessions` gives a session that no list holds: that of
- * its task, goal or pull request, where the cache holds it.
+ * its task or its pull request, where the cache holds it.
  */
 function workTitle(queryClient: QueryClient, host: Host, session: SessionDto): string | undefined {
-  type Titled = { id: string; title: string }
-  const titleIn = (detail: QueryKey, lists: QueryKey, id: string): string | undefined =>
-    queryClient.getQueryData<Titled>(detail)?.title ??
-    queryClient
-      .getQueriesData<Titled[] | TaskPages>({ queryKey: lists })
-      .flatMap(([, list]) => (Array.isArray(list) ? list : (taskRows(list) as Titled[])))
-      .find((row) => row.id === id)?.title
-  const { task_id: task, goal_id: goal, pull_request_id: pull } = session
-  if (task) return titleIn(qk.tasks.detail(host, task), qk.tasks.lists(host), task)
-  if (goal) return titleIn(qk.goals.detail(host, goal), qk.goals.lists(host), goal)
+  const { task_id: task, pull_request_id: pull } = session
+  if (task) return knownTask(queryClient, host, task)?.title
   return pull
-    ? queryClient.getQueryData<Titled>(qk.pullRequests.detail(host, pull))?.title
+    ? queryClient.getQueryData<{ title: string }>(qk.pullRequests.detail(host, pull))?.title
     : undefined
 }
 

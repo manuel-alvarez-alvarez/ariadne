@@ -3,9 +3,9 @@
 ## Purpose
 
 The loop that keeps the world matching the plan, and the one clock that decides
-an agent has stopped working. A task runs through the columns of its goal's
-workflow (`workflows`): what the scheduler wants for a task is the agent of its
-current column.
+an agent has stopped working. A task runs through its saved steps (`workflows`):
+what the scheduler wants for a task is the agent of its current step, and for a
+task on a fan-out step, its orchestrator.
 
 In scope:
 
@@ -14,6 +14,7 @@ In scope:
 - how the scheduler hands an agent a prompt
 - the quiet watchdog and its timeline
 - attention reasons
+- the quiet wait for an approval, and the orchestrator that the daemon gave up
 - the sweeps over every session
 - what a launch that dies on arrival costs
 
@@ -62,22 +63,6 @@ never a replay of what it missed.
 - **WHEN** a pass runs late after several changes
 - **THEN** it acts on the current state only
 
-### Requirement: One orchestrator for a goal
-A goal SHALL want one live orchestrator for its whole life, `planning` and
-`active` alike.
-
-#### Scenario: A goal under way
-- **WHEN** an active goal runs for a long time
-- **THEN** its idle orchestrator stays up
-
-### Requirement: Approval of the plan and the orchestrator
-The approval of the plan SHALL be a hand-off, not an ending, for the
-orchestrator.
-
-#### Scenario: An approved plan
-- **WHEN** the user approves the plan
-- **THEN** the orchestrator stays live
-
 ### Requirement: Resume of an orchestrator
 An orchestrator whose agent went away SHALL be resumed in its own row, on the
 conversation that it left behind.
@@ -122,18 +107,20 @@ that holds the work.
 - **THEN** it reopens the session that holds the work
 
 ### Requirement: Orchestrator of decisions
-The orchestrator SHALL be the agent that the daemon tells when a task needs a
-decision: a task that failed or went quiet, or a goal with nothing left running.
+The orchestrator SHALL be the agent that the daemon tells when a subtask needs a
+decision: a subtask that failed or went quiet. The daemon tells it nothing when
+each subtask ended (`workflows`, "End of a fan-out step").
 
 #### Scenario: A failed task
 - **GIVEN** a live idle orchestrator
-- **WHEN** a task fails
+- **WHEN** a subtask fails
 - **THEN** the daemon wakes the orchestrator
 
 #### Scenario: Nothing left running
 - **GIVEN** a live idle orchestrator
-- **WHEN** all tasks of a goal have landed
-- **THEN** the daemon wakes the orchestrator
+- **WHEN** all subtasks of its task have landed
+- **THEN** the daemon moves the task to its next step, and sends the
+  orchestrator no prompt
 
 ### Requirement: Once for each situation
 The orchestrator SHALL be told once per situation.
@@ -154,7 +141,7 @@ The orchestrator SHALL NOT be woken for running work, which is what it
 delegated.
 
 #### Scenario: Tasks that run
-- **WHEN** the tasks of a goal are running
+- **WHEN** the subtasks of a task are running
 - **THEN** the daemon leaves the orchestrator alone
 
 ### Requirement: Held message
@@ -213,9 +200,9 @@ since the current column's agent may still post to it (`posts-to-a-session`).
 - **THEN** that agent is there to take it
 
 ### Requirement: Delivery of a prompt
-Everything that the scheduler says to an agent, a nudge, a step briefing or a
-goal's attention, SHALL be handed to the session's ACP agent as a
-`session/prompt` (`acp-runtime`).
+Everything that the scheduler says to an agent, a nudge, a step briefing or the
+attention prompt of an orchestrator, SHALL be handed to the session's ACP agent
+as a `session/prompt` (`acp-runtime`).
 
 #### Scenario: A nudge
 - **WHEN** the scheduler nudges an idle agent
@@ -232,16 +219,25 @@ behind a running turn.
 ### Requirement: Delivery mark of a step entry
 A step entry SHALL be handed the same way: the transition that moved the task
 owns its delivery mark, and the runtime claims it right before the prompt is
-written (`workflows`).
+written (`workflows`). The entry into a parallel step has one mark for each
+member, and the delivery to each member claims its own (`workflows`, "Delivery
+mark of an entry").
 
 #### Scenario: A step entry
 - **WHEN** a task enters a column
 - **THEN** the entry is delivered once, by its mark
 
+#### Scenario: A parallel step
+- **GIVEN** a parallel step with the members `review-code` and `review-security`
+- **WHEN** a task enters it, and the hand-off to `review-security` fails one
+  time
+- **THEN** `review-code` gets its briefing once
+- **AND** `review-security` gets its briefing once, at the next pass
+
 ### Requirement: Wording of a nudge
 The wording of a nudge SHALL be that of the template of a nudge alone
 (`prompts-and-simplified-technical-english`, "Quiet nudge of a column agent",
-"Nudge of the orchestrator"): a turn that a nudge buys for narration is a turn
+"Resume of the orchestrator"): a turn that a nudge buys for narration is a turn
 the task did not need.
 
 #### Scenario: The nudge text
@@ -416,14 +412,6 @@ while the work that the session was started for is still its own to do.
 - **WHEN** the work of a blocked session moves on
 - **THEN** the sweep lets go of it
 
-### Requirement: Agents that nobody waits on
-The agent of a column that is not current, and an orchestrator of a finished
-goal, SHALL raise no attention: nobody is waiting on them.
-
-#### Scenario: A finished goal
-- **WHEN** an orchestrator of a finished goal goes silent
-- **THEN** it raises no attention
-
 ### Requirement: Session that waits on a person
 A session that waits on a person SHALL never be nudged and never relaunched: the
 quiet is the point. An agent between turns with a pending question is one (see
@@ -499,13 +487,13 @@ status (`acp-runtime`, "Replayed effect on the session").
 
 ```
 An orchestrator that was idle before the restart is idle after it, and it hears
-the goal's next situation (see "Orchestrator of decisions").
+the next situation of its subtasks (see "Orchestrator of decisions").
 ```
 
 #### Scenario: An idle orchestrator over a restart
 - **GIVEN** an idle orchestrator in a relay
-- **WHEN** the daemon restarts and the last task then ends
-- **THEN** the orchestrator stays idle and hears that every task is done
+- **WHEN** the daemon restarts and a subtask then fails
+- **THEN** the orchestrator stays idle until then, and it hears of that failure
 
 #### Scenario: A replayed effect
 - **WHEN** the daemon replays a relay effect
@@ -656,7 +644,8 @@ spawn-retry budget.
 - **THEN** the task fails and carries the reason
 
 ### Requirement: Orchestrator that can never start
-An orchestrator that can never be started SHALL give up with exactly one alarm.
+An orchestrator that can never be started SHALL give up with exactly one alarm
+(see "Given-up orchestrator of a waiting task").
 
 #### Scenario: Every start fails
 - **WHEN** an orchestrator never starts
@@ -737,7 +726,7 @@ of the task keeps failing.
 - **THEN** the reports do not give back the failed attempts
 
 ### Requirement: Orchestrator that dies on arrival
-A goal whose orchestrator dies on arrival every time SHALL be left with one
+A task whose orchestrator dies on arrival every time SHALL be left with one
 alarm and nothing started again.
 
 #### Scenario: A dying orchestrator
@@ -770,7 +759,7 @@ seen a moment earlier rather than news of its own.
 
 #### Scenario: A lagging retirement
 - **WHEN** a sweep raises `disconnected` before the runtime retires the row
-- **THEN** the goal still has one alarm
+- **THEN** the task still has one alarm
 
 ### Requirement: Rows of a held-off pass
 Every pass that finds the daemon holding off SHALL leave one row that carries
@@ -791,22 +780,6 @@ own.
 - **WHEN** a session that reported loses its agent during a give-up
 - **THEN** it keeps its alarm
 
-### Requirement: Goal with all tasks landed
-A goal whose tasks have all landed SHALL wake its orchestrator, which decides
-whether the goal is met.
-
-#### Scenario: The last task lands
-- **GIVEN** a live idle orchestrator
-- **WHEN** the last task of a goal finishes
-- **THEN** the orchestrator is woken
-
-### Requirement: Session after its completed goal
-A session that outlived its completed goal SHALL be killed on every pass.
-
-#### Scenario: A completed goal
-- **WHEN** a session of a completed goal still runs
-- **THEN** a pass kills it
-
 ### Requirement: Situation counted as told
 A situation SHALL be counted as told only once the prompt has actually gone out.
 
@@ -819,79 +792,6 @@ would never be said again.
 #### Scenario: A refused hand-off
 - **WHEN** the hand-off of a situation fails
 - **THEN** the next pass that can hear it tells it
-
-### Requirement: Repeat of the done message
-While the goal is active and every task is finished or cancelled, the daemon
-SHALL send the same message again after each goal-done repeat interval of 10
-minutes, at most three times after the first.
-
-#### Scenario: A goal left open
-- **GIVEN** a live idle orchestrator
-- **WHEN** the goal stays open with every task done
-- **THEN** the message comes again, three times at most
-
-### Requirement: Repeat and a busy orchestrator
-A repeat of the done message SHALL go only to an idle orchestrator and never
-interrupt a turn.
-
-#### Scenario: A running orchestrator
-- **WHEN** a repeat is due while a turn runs
-- **THEN** no repeat goes out
-
-### Requirement: Item after the third repeat
-One more interval after the third repeat, the goal SHALL have the
-needs-attention item of "Goal-done item" in `needs-attention`, whatever the
-orchestrator is doing then.
-
-#### Scenario: One interval after the third repeat
-- **WHEN** that interval passes while the orchestrator runs
-- **THEN** the goal is listed
-
-### Requirement: No completion by the daemon
-The daemon SHALL never complete the goal itself.
-
-#### Scenario: A goal with every task done
-- **WHEN** the repeats end
-- **THEN** the goal stays active
-
-### Requirement: Failed and quiet tasks
-Failed tasks and quiet tasks SHALL keep their own rules.
-
-#### Scenario: A failed task
-- **WHEN** a task of the goal is failed
-- **THEN** its own rules apply
-
-### Requirement: Idle planning orchestrator
-An idle planning orchestrator SHALL never be nudged or flagged stalled.
-
-#### Scenario: A long wait for the user
-- **WHEN** a planning orchestrator sits idle for long
-- **THEN** it is never nudged or flagged stalled
-
-### Requirement: Items of a planning turn
-A normal turn after the planning orchestrator wrote a plan document with no
-problems SHALL raise the plan-ready item, and any other normal turn without an
-opened question raises the console-input item (`needs-attention`, "Plan-ready
-item", "Planning-input item").
-
-#### Scenario: A turn without a question
-- **WHEN** a planning turn ends normally with no question and no good plan
-- **THEN** the list asks for console input
-
-### Requirement: Cancelled and failed planning turns
-Cancelled and failed turns SHALL raise no planning item.
-
-#### Scenario: A failed turn
-- **WHEN** a planning turn fails
-- **THEN** no planning item is raised
-
-### Requirement: Planning turn that never ends
-A turn of a planning orchestrator that never ends SHALL remain subject to the
-watchdogs.
-
-#### Scenario: A stuck turn
-- **WHEN** a planning turn never ends
-- **THEN** the watchdogs act on it
 
 ### Requirement: Folding of session wakes
 The wakes that the events of an agent send SHALL be folded per session over a
@@ -1100,9 +1000,9 @@ models.
 
 ### Requirement: Idle review session
 A review session (`reviewing-a-request`) idle between turns is waiting on the
-forge, as an idle planning orchestrator waits on the user (see "Idle planning
-orchestrator"): it SHALL never be nudged, never flagged stalled and never
-relaunched for sitting idle.
+forge, as the orchestrator of a waiting task waits on its subtasks (see "Agent
+of a passed fan-out step"): it SHALL never be nudged, never flagged stalled and
+never relaunched for sitting idle.
 
 #### Scenario: A long idle review
 - **WHEN** an idle review session passes the nudge threshold
@@ -1435,19 +1335,12 @@ scheduled retry and its count.
 - **THEN** no automatic retry remains
 
 ### Requirement: Silence during a scheduled retry
-While a retry is scheduled, the task SHALL NOT be in a goal attention prompt nor
-in a recovery item of Needs Attention.
+While a retry is scheduled, the task SHALL NOT be in an attention prompt of its
+orchestrator nor in a recovery item of Needs Attention.
 
 #### Scenario: A scheduled retry
 - **WHEN** the list is read while a retry waits
 - **THEN** the task has no recovery item
-
-### Requirement: Retry of an ended goal
-A goal that ends SHALL keep no retry, and a retry never runs for an ended goal.
-
-#### Scenario: A cancelled goal
-- **WHEN** a goal with a scheduled retry is cancelled
-- **THEN** the retry is gone
 
 ### Requirement: Exhausted flag at the failure
 The exhausted flag of the failed session SHALL be cleared with the failure.
@@ -1733,14 +1626,20 @@ periodic tick.
 - **THEN** the next task starts
 
 ### Requirement: Queue of an ended task
-A full pass SHALL queue an ended task without a local goal only while it has
-work left: a live session, or a cleanup (`workflows`) that the daemon has not
-recorded as complete. So a pass after that cleanup starts no `git` process and
-reads no task list for the task.
+A full pass SHALL queue an ended task, with a parent or with none, only while it
+has work left: a live session, or a cleanup (`workflows`) that the daemon has
+not recorded as complete. So a pass after that cleanup starts no `git` process
+and reads no task list for the task.
 
 #### Scenario: After the cleanup
 - **WHEN** a pass runs after the cleanup of an ended task
 - **THEN** it starts no `git` and reads no task list
+
+#### Scenario: An ended subtask
+- **GIVEN** a parent that waits for its subtasks, and a `finished` subtask whose
+  cleanup is recorded
+- **WHEN** a full pass runs
+- **THEN** the subtask is not queued
 
 ### Requirement: Complete cleanup
 A cleanup SHALL be complete when everything that it was asked to take down is
@@ -1867,3 +1766,78 @@ of every task.
 #### Scenario: The dependents
 - **WHEN** the daemon looks for the dependents of an ended task
 - **THEN** it reads its dependencies and no full task list
+
+### Requirement: Agent of a passed fan-out step
+While a task waits for its subtasks, the session of its orchestrator SHALL be
+kept. It is resumed to deliver the news of a subtask, and it is never nudged,
+never flagged stalled and never relaunched for sitting idle.
+
+#### Scenario: A long wait
+- **GIVEN** a task that waits for its subtasks, whose orchestrator is idle
+- **WHEN** the orchestrator passes the nudge threshold
+- **THEN** it is not nudged, not flagged stalled and not relaunched
+
+#### Scenario: A failed subtask and a dead session
+- **GIVEN** a task that waits for its subtasks, whose orchestrator session is
+  gone
+- **WHEN** a subtask fails
+- **THEN** the daemon resumes the orchestrator in its own row, and tells it the
+  failure
+
+#### Scenario: A failure that the orchestrator leaves
+- **GIVEN** an orchestrator that ended its turn on a failed subtask and did
+  nothing
+- **WHEN** a client reads the attention list
+- **THEN** the failed subtask has its item, and the orchestrator gets no nudge
+
+### Requirement: Given-up orchestrator of a waiting task
+Where the orchestrator of a task that waits for its subtasks cannot be started,
+the daemon SHALL keep the wait of the task and start that orchestrator no more.
+Each subtask runs on, and one item tells the user (`needs-attention`, "Item for
+a given-up orchestrator of a waiting task"). Before the pass of its step, the
+task fails instead, as for each other step agent.
+
+#### Scenario: After the pass
+- **GIVEN** a task that waits for two `in_progress` subtasks
+- **WHEN** its orchestrator cannot start, until the spawn-retry budget runs out
+- **THEN** the task still waits, and the two subtasks still run
+- **AND** the step ends when both subtasks finish
+
+#### Scenario: Before the pass
+- **GIVEN** a task on `plan` whose orchestrator has not passed the step
+- **WHEN** its orchestrator cannot start, until the spawn-retry budget runs out
+- **THEN** the task is `failed`
+
+### Requirement: Quiet wait for an approval
+While a task waits for its approval, no agent of it SHALL be nudged, flagged
+stalled or relaunched, and the task is not told to an orchestrator as quiet: it
+waits on the user (`workflows`, "Wait for the approval").
+
+#### Scenario: A long wait for the user
+- **GIVEN** a task that waits on `review-spec` for its approval
+- **WHEN** a day passes
+- **THEN** no agent of it is nudged or relaunched, and no stall is raised
+
+### Requirement: Agents that nobody waits for
+The agent of a column that is not current, and an orchestrator of a task that is
+`finished`, `cancelled` or `failed`, SHALL raise no attention: nobody is waiting
+on them. A pass ends a session that outlived such a task.
+
+#### Scenario: A finished task
+- **WHEN** an orchestrator of a finished task goes silent
+- **THEN** it raises no attention
+
+#### Scenario: A session of a cancelled task
+- **WHEN** a session of the orchestrator of a cancelled task still runs
+- **THEN** a pass ends it
+
+### Requirement: Retry of an ended task
+A task that is `finished` or `cancelled` SHALL keep no retry, and a retry never
+runs for one. The cancellation of a task takes the scheduled retry of each of
+its subtasks with it (`goal-and-task-lifecycle`, "Cancellation of a task with
+subtasks").
+
+#### Scenario: A cancelled parent
+- **GIVEN** a subtask with a scheduled retry
+- **WHEN** its parent is cancelled
+- **THEN** the retry is gone, and the subtask is `cancelled`

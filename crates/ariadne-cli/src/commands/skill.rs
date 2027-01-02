@@ -15,6 +15,7 @@ use serde_json::json;
 
 use ariadne_api::skills::{CreateSkillRequest, SkillDto, SkillSeat, UpdateSkillRequest};
 use ariadne_client::Client;
+use ariadne_core::SkillScope;
 
 use super::{Subject, confirm, path_segment};
 use crate::output::listing::Listing;
@@ -61,6 +62,9 @@ pub(crate) enum SkillCommand {
         /// Read the document from this file (default: stdin)
         #[arg(long)]
         file: Option<PathBuf>,
+        /// What the skill is for (default: no scope)
+        #[arg(long)]
+        scope: Option<SkillScope>,
     },
     /// Replace a skill's document
     Set {
@@ -102,7 +106,7 @@ pub(crate) async fn ls(client: &Client) -> Result<Listing> {
             vec![
                 s.name.clone(),
                 s.summary.clone(),
-                seat_label(s),
+                scope_label(s),
                 source_label(s),
                 age(&s.created_at, now),
             ]
@@ -120,7 +124,7 @@ pub(crate) async fn run(client: &Client, cmd: SkillCommand, format: Format) -> R
                 print_kv(&[
                     ("name", Kv::title(s.name.clone())),
                     ("summary", s.summary.clone().into()),
-                    ("scope", seat_label(&s).into()),
+                    ("scope", scope_label(&s).into()),
                     ("source", source_label(&s).into()),
                     ("created", Kv::meta(moment(&s.created_at))),
                     ("document", format!("\n---\n{}", s.document).into()),
@@ -134,7 +138,7 @@ pub(crate) async fn run(client: &Client, cmd: SkillCommand, format: Format) -> R
             // round-trip.
             print(format, &skill, || out!("{}", skill.document))?;
         }
-        SkillCommand::Create { name, file } => {
+        SkillCommand::Create { name, file, scope } => {
             // Read before anything is sent: a line naming an unreadable file
             // asks the daemon for nothing at all.
             let document = read_document(file)?;
@@ -144,6 +148,7 @@ pub(crate) async fn run(client: &Client, cmd: SkillCommand, format: Format) -> R
                     &CreateSkillRequest {
                         name: name.clone(),
                         document,
+                        scope,
                     },
                 )
                 .await?;
@@ -220,6 +225,14 @@ fn source_label(s: &SkillDto) -> String {
         (true, true) => "shipped".into(),
         (true, false) => "shipped (edited)".into(),
         (false, _) => "yours".into(),
+    }
+}
+
+/// What a skill is for, and who can load it.
+fn scope_label(s: &SkillDto) -> String {
+    match s.scope {
+        Some(scope) => format!("{}, {}", scope.as_str(), seat_label(s)),
+        None => seat_label(s),
     }
 }
 
@@ -319,6 +332,16 @@ mod tests {
         assert_eq!(seat_label(&explainer), "explanations only");
         assert_eq!(seat_label(&skill("coding", true, true)), "task agents");
         assert_eq!(seat_label(&skill("pr-babysit", true, true)), "task agents");
+    }
+
+    /// The scope is named before the seat, and a skill with none shows its
+    /// seat alone.
+    #[test]
+    fn a_listing_names_the_scope_of_a_skill() {
+        let mut openspec = skill("openspec", true, true);
+        openspec.scope = Some(SkillScope::Specification);
+        assert_eq!(scope_label(&openspec), "specification, task agents");
+        assert_eq!(scope_label(&skill("ours", false, false)), "task agents");
     }
 
     /// Both questions name the skill: the last thing between the caller and a

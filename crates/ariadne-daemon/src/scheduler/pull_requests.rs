@@ -1,7 +1,7 @@
 //! What a pull request wants of the scheduler.
 //!
 //! A request of mine is the request a task opened, and the agent of that
-//! task's `pr` column keeps it until a human merges or closes it (workflows):
+//! task's landing step keeps it until a human merges or closes it (workflows):
 //! the news of the request is handed to that agent's session, once. It gets no
 //! session of its own. The task's own pass starts, resumes and watches the
 //! agent; an idle agent on an open request waits on the forge
@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 use anyhow::Context;
 use tracing::{info, warn};
 
-use ariadne_core::workflow::{PrOperation, StepGate};
+use ariadne_core::workflow::PrOperation;
 use ariadne_core::{Actor, Seat, SessionStatus, TaskStatus};
 use ariadne_store::{
     AgentPin, AgentSession, PrOperationEnd, PrOperationOwner, PullRequest, PullRequestAsks,
@@ -115,7 +115,7 @@ impl super::Scheduler {
 
     /// One request reconciled, with nowhere to hand an error but the log.
     async fn reconcile_pull_request_at(&mut self, id: &str, tick_now: Option<Instant>) {
-        if let Err(e) = self.pull_request_pass(id, tick_now).await {
+        if let Err(e) = Box::pin(self.pull_request_pass(id, tick_now)).await {
             warn!(pull_request = %id, error = %format!("{e:#}"), "pull request reconciliation failed");
         }
     }
@@ -324,10 +324,10 @@ impl super::Scheduler {
             return Ok(());
         }
         let columns = self.store.task_steps(&task).await?;
-        if !columns.iter().any(|column| {
-            Some(&column.id) == task.step.as_ref()
-                && column.gate.as_deref() == Some(StepGate::RequestMerged.as_str())
-        }) || !self.store.claim_auto_merge(&row.id).await?
+        if !columns
+            .iter()
+            .any(|column| Some(&column.id) == task.step.as_ref() && task.keeps_request(column))
+            || !self.store.claim_auto_merge(&row.id).await?
         {
             return Ok(());
         }
@@ -484,7 +484,7 @@ impl super::Scheduler {
         Ok(())
     }
 
-    /// A request of mine: its news handed to the agent of the `pr` column
+    /// A request of mine: its news handed to the agent of the landing step
     /// of the task that opened it, and what is left of it taken down once it
     /// ended and its task is over (workflows). One opened by hand has nobody to
     /// keep it.
@@ -629,7 +629,7 @@ impl super::Scheduler {
         let Some(at) = columns.iter().position(|column| column.id == step) else {
             return Ok(());
         };
-        if columns[at].gate.as_deref() != Some(StepGate::RequestMerged.as_str()) {
+        if !task.keeps_request(&columns[at]) {
             return Ok(());
         }
         let next_step = columns.get(at + 1).map(|column| column.id.clone());

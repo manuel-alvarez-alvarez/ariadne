@@ -67,7 +67,8 @@ The model is then in the catalog of Claude Code as
 
 ```sh
 ariadne models ls
-ariadne task update <task-id> --model claude-acp:omlx/qwen3-coder
+ariadne task create -d "Add rate limiting" --repo ~/projects/api \
+    --model claude-acp:omlx/qwen3-coder
 ```
 
 `ariadne agent refresh` reads the gateways again. A gateway that does not

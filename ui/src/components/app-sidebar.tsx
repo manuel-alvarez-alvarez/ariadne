@@ -4,11 +4,11 @@
  * agents run as, how the agents themselves are launched, how their permission
  * requests are judged, and the checkouts they work in.
  *
- * What is *stuck* has no entry of its own — it is a strip on the goals board,
- * above the lanes it is about (see `features/goals/attention-strip.tsx`), and a
- * count on the Goals entry here, which is what says an agent is waiting while
+ * What is *stuck* has no entry of its own — it is a strip on the tasks board,
+ * above the lanes it is about (see `features/board/attention-strip.tsx`), and a
+ * count on the Tasks entry here, which is what says an agent is waiting while
  * the user is on one of the other five screens. "Sessions" is
- * the agents that are running, across every goal; "Agents" is the CLIs, their flags
+ * the agents that are running, across every task; "Agents" is the CLIs, their flags
  * and the models they can be staffed on, not what is running on them. A single session still has no entry
  * of its own: it opens as a panel over whichever list picked it (see
  * `features/sessions/session-panel.tsx`).
@@ -42,7 +42,6 @@ import {
   NetworkIcon,
   ServerIcon,
   ShieldIcon,
-  TargetIcon,
   WorkflowIcon,
 } from "lucide-react"
 import { useContext } from "react"
@@ -50,7 +49,7 @@ import { NavLink, useLocation } from "react-router-dom"
 
 import { InspectorLayoutContext } from "@/components/inspector-layout-context"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
-import { AttentionBadge } from "@/features/goals/attention-alerts"
+import { AttentionBadge } from "@/features/board/attention-alerts"
 import { cn } from "@/lib/format"
 import { TAB_ICONS } from "@/lib/tab-icons"
 import { carriedPanelSearch, paths } from "@/routes/paths"
@@ -68,7 +67,7 @@ interface NavItem {
 }
 
 const NAV_ITEMS: NavItem[] = [
-  { to: paths.goals(), label: "Goals", icon: TargetIcon, counts: true },
+  { to: paths.tasks(), label: "Tasks", icon: TAB_ICONS.tasks, counts: true },
   { to: paths.sessions(), label: "Sessions", icon: TAB_ICONS.sessions },
   { to: paths.forge(), label: "Forge", icon: TAB_ICONS.pullRequests },
   { to: paths.repositories(), label: "Repositories", icon: FolderGit2Icon },

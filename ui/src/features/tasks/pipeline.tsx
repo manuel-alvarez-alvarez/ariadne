@@ -1,5 +1,5 @@
 /**
- * A task's workflow as a mini pipeline, for a row of the goals board: one
+ * A task's workflow as a mini pipeline, for a row of the tasks board: one
  * small mark for each step, joined by a line, then the name of the step the
  * task is in. A check is a step the task has been through, a filled mark the
  * one it is in, a ring one still ahead. Every step has its mark, however long
@@ -8,7 +8,13 @@
  *
  * A task with no workflow has no step to mark: the cell names the model of its
  * one agent instead. A review or babysit is named by its operation beside the
- * mark of its one column, at every width and in every state.
+ * mark of its one column, at every width and in every state. A fan-out step
+ * has the count of its subtasks beside its mark, `<done>/<all>`, once it has
+ * one (desktop-app, "Mark of a fan-out step").
+ *
+ * A parallel step is one mark as wide as the others, which stacks one small
+ * mark for each member with its own state (desktop-app, "Mark of a parallel
+ * step").
  *
  * Each mark's tooltip says what the step is and who works it, which only the
  * whole task has (`useLookedAtTask`). The marks sit inside the row's link, so
@@ -21,20 +27,32 @@ import { type CSSProperties, Fragment } from "react"
 import type { Host, TaskRowDto } from "@/api"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { cn } from "@/lib/format"
-import { AgentLines, type LookedAtTask } from "./step-track"
-import { describedSteps, soloAgent, type TrackStep } from "./steps"
-import { type StepState, stepState } from "./workflow-steps"
+import { APPROVAL_META, needsApproval, waitsForYou } from "./approval"
+import { AgentLines, type LookedAtTask, WorkerLines } from "./step-track"
+import {
+  describedSteps,
+  type MemberState,
+  memberState,
+  type StepState,
+  soloAgent,
+  stepState,
+  type TrackStep,
+} from "./steps"
 
 const NOT_A_STOP = -1
 
 const OPERATION_NAMES = { review: "Review", babysit: "Babysit" } as const
 
-const MARK: Record<StepState, string> = {
+const MARK: Record<MemberState, string> = {
   // A ring inside the mark, not a border, which would keep a small mark at 2 px.
   done: "bg-status-done text-background",
   current: "bg-status-active",
   ahead: "bg-background inset-ring inset-ring-muted-foreground/50",
+  failed: "bg-status-danger",
 }
+
+/** The most small marks in one stack; a step with more members has more stacks. */
+const STACK = 4
 
 /** One mark at its full size, in rem. */
 const MARK_REM = 0.75
@@ -70,6 +88,26 @@ function marksLayout(count: number) {
   return { ...best, mark: MARK_REM / full }
 }
 
+/** The subtasks of one fan-out step, counted by the daemon. */
+type SubtaskCount = NonNullable<TaskRowDto["subtasks"]>[number]
+
+/** The subtasks of each fan-out step that has one, by the id of the step. */
+export function stepCounts(task: Pick<TaskRowDto, "subtasks">): Map<string, SubtaskCount> {
+  return new Map(
+    (task.subtasks ?? []).filter((count) => count.all > 0).map((count) => [count.step, count]),
+  )
+}
+
+/** A count as its mark shows it: a finished or cancelled subtask is done. */
+const countText = (count: SubtaskCount) => `${count.done}/${count.all}`
+/** What a count takes beside its mark, in rem: its figures of 10 px and the space before them. */
+const countRem = (count: SubtaskCount) => countText(count).length * 0.375 + 0.125
+
+/** The width, in rem, that the subtask counts of a task take beside its marks. */
+export function countsWidth(task: Pick<TaskRowDto, "subtasks">): number {
+  return [...stepCounts(task).values()].reduce((width, count) => width + countRem(count), 0)
+}
+
 /** The width, in rem, that the marks of a workflow of `count` steps take at their full size. */
 export function pipelineWidth(count: number): number {
   if (count === 0) return 0
@@ -77,16 +115,29 @@ export function pipelineWidth(count: number): number {
   return perLine * rem
 }
 
-/** The grid of the marks and the lines between them; `--room` is the width they may take. */
-function marksStyle(count: number): CSSProperties {
+/** The width of one mark, from the unit of its grid. */
+const dotWidth = (mark: number) => `calc(var(--unit) * ${mark})`
+
+/**
+ * The grid of the marks and the lines between them; `--room` is the width they
+ * may take, less `--counts`. `beside` is the width of the count that stands
+ * beside each mark, in rem: the column of that mark is as much wider.
+ */
+function marksStyle(count: number, beside: readonly number[], counts: number): CSSProperties {
   const { lines, perLine, rem, mark } = marksLayout(count)
   const link = `calc(var(--unit) * ${1 - mark})`
-  const dot = `calc(var(--unit) * ${mark})`
+  const dot = dotWidth(mark)
   const tracks = (marks: number) =>
     marks > 1 ? `${dot} repeat(${marks - 1}, ${link} ${dot})` : dot
+  const column = (index: number) => (beside[index] ? `calc(${dot} + ${beside[index]}rem)` : dot)
   return {
     "--unit": `min(var(--room) / ${perLine}, ${rem}rem)`,
-    gridTemplateColumns: tracks(perLine),
+    "--counts": `${counts}rem`,
+    gridTemplateColumns: beside.some(Boolean)
+      ? Array.from({ length: perLine }, (_, index) =>
+          index > 0 ? `${link} ${column(index)}` : column(index),
+        ).join(" ")
+      : tracks(perLine),
     gridTemplateRows: tracks(lines),
   } as CSSProperties
 }
@@ -110,6 +161,69 @@ function markPlace(index: number, perLine: number) {
       ? { gridColumn: column, gridRow: row - 1 }
       : { gridColumn: back ? column + 1 : column - 1, gridRow: row },
   }
+}
+
+/** The sign of the `approved` gate: a small dot on the corner of the step's mark. */
+function GateSign() {
+  return (
+    <span
+      data-gate-sign
+      aria-hidden
+      className="absolute -top-px -right-px size-2/5 rounded-full bg-foreground ring-1 ring-background"
+    />
+  )
+}
+
+/** The small marks of a parallel step, one for each member, inside its one mark. */
+function MemberMarks({
+  task,
+  members,
+  state,
+  mark,
+}: {
+  task: TaskRowDto
+  members: NonNullable<TrackStep["members"]>
+  /** The state of the step itself. */
+  state: StepState
+  /** The part of a unit of the grid that one mark takes. */
+  mark: number
+}) {
+  const rows = Math.min(members.length, STACK)
+  return (
+    <span
+      aria-hidden
+      className="grid size-full grid-flow-col"
+      style={{
+        gridTemplateRows: `repeat(${rows}, minmax(0, 1fr))`,
+        gridAutoColumns: "minmax(0, 1fr)",
+        gap: `calc(var(--unit) * ${mark * 0.1})`,
+      }}
+    >
+      {members.map((member) => {
+        const own = memberState(task, member.id, state)
+        return (
+          <span
+            key={member.id}
+            data-member-state={own}
+            className={cn("min-h-0 min-w-0 rounded-full", MARK[own])}
+          />
+        )
+      })}
+    </span>
+  )
+}
+
+/** The count of the subtasks of a fan-out step: those that ended of all of them. */
+function StepCount({ step, count }: { step: string; count: SubtaskCount }) {
+  return (
+    <span
+      data-step-count={step}
+      style={{ width: `${countRem(count)}rem` }}
+      className="shrink-0 pl-0.5 text-[0.625rem] leading-none whitespace-nowrap text-foreground tabular-nums"
+    >
+      {countText(count)}
+    </span>
+  )
 }
 
 /** The one agent of a task with no workflow works no column: its step is empty. */
@@ -147,22 +261,39 @@ export function Pipeline({
   const steps = describedSteps(columns, looked.task)
   const current = steps.findIndex((step) => step.id === task.step)
   const operation = task.operation ? OPERATION_NAMES[task.operation] : undefined
-  const name = operation ?? steps[current]?.title
-  const { perLine } = marksLayout(steps.length)
+  const waiting = waitsForYou(task)
+  const name = operation ?? (waiting ? APPROVAL_META.label.toLowerCase() : steps[current]?.title)
+  const { lines, perLine, mark } = marksLayout(steps.length)
+  const counts = stepCounts(task)
+  const widths = steps.map((step) => {
+    const count = counts.get(step.id)
+    return count ? countRem(count) : 0
+  })
+  // Marks on several lines share their columns, so no count has room beside
+  // its mark: the counts then stand after the marks.
+  const inline = lines === 1
+  const beside = inline ? widths : []
   return (
     <>
       <ol
         aria-label="Workflow steps"
-        style={marksStyle(steps.length)}
+        style={marksStyle(
+          steps.length,
+          beside,
+          widths.reduce((all, width) => all + width, 0),
+        )}
         className={cn(
-          "grid shrink-0 items-center [--room:100cqw]",
+          "grid shrink-0 items-center [--room:calc(100cqw_-_var(--counts))]",
           // From this width on the name of the step stands beside the marks.
-          !operation && current >= 0 && "@min-[60rem]/board:[--room:calc(100cqw-4rem)]",
+          !operation &&
+            current >= 0 &&
+            "@min-[60rem]/board:[--room:calc(100cqw_-_4rem_-_var(--counts))]",
         )}
       >
         {steps.map((step, index) => {
           const state = stepState(task, index, current)
           const place = markPlace(index, perLine)
+          const count = counts.get(step.id)
           return (
             <Fragment key={step.id}>
               {index > 0 && (
@@ -180,7 +311,7 @@ export function Pipeline({
                 aria-current={state === "current" ? "step" : undefined}
                 data-step-state={state}
                 style={place.mark}
-                className="flex min-w-0"
+                className={cn("flex min-w-0", beside[index] && "items-center")}
               >
                 <Tooltip>
                   <TooltipTrigger
@@ -188,26 +319,60 @@ export function Pipeline({
                     aria-label={step.title}
                     render={
                       <span
+                        // Beside a count, the mark keeps the width of the others.
+                        style={beside[index] ? { width: dotWidth(mark) } : undefined}
                         className={cn(
-                          "flex aspect-square min-h-0 w-full items-center justify-center rounded-full",
-                          MARK[state],
+                          "flex aspect-square min-h-0 items-center justify-center rounded-full",
+                          beside[index] ? "shrink-0" : "w-full",
+                          "relative",
+                          // The small marks of a parallel step have the colours.
+                          step.members
+                            ? undefined
+                            : state === "current" && waiting
+                              ? "bg-status-warn"
+                              : MARK[state],
                         )}
                       />
                     }
                   >
-                    {state === "done" ? <CheckIcon className="size-2/3" strokeWidth={4} /> : null}
+                    {step.members ? (
+                      <MemberMarks task={task} members={step.members} state={state} mark={mark} />
+                    ) : state === "done" ? (
+                      <CheckIcon className="size-2/3" strokeWidth={4} />
+                    ) : null}
+                    {needsApproval(step) ? <GateSign /> : null}
                   </TooltipTrigger>
                   <TooltipContent className="max-w-64 flex-col items-start gap-0.5">
                     <span className="font-medium">{step.title}</span>
                     {step.description ? <span>{step.description}</span> : null}
-                    <AgentLines looked={looked} host={host} step={step} steps={steps} />
+                    {needsApproval(step) ? <span>Needs your approval</span> : null}
+                    {count ? (
+                      <span>
+                        Subtasks: {count.done} of {count.all} done, {count.failed} failed
+                      </span>
+                    ) : null}
+                    <WorkerLines
+                      task={task}
+                      state={state}
+                      looked={looked}
+                      host={host}
+                      step={step}
+                      steps={steps}
+                    />
                   </TooltipContent>
                 </Tooltip>
+                {count && inline ? <StepCount step={step.id} count={count} /> : null}
               </li>
             </Fragment>
           )
         })}
       </ol>
+      {inline
+        ? null
+        : steps.map((step) => {
+            const count = counts.get(step.id)
+            return count ? <StepCount key={step.id} step={step.id} count={count} /> : null
+          })}
       {name !== undefined && (
         <span
           data-step-name

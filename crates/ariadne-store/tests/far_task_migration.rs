@@ -1,5 +1,5 @@
 //! Upgrade a database from before far tasks (hosts) with what its routes let
-//! it hold.
+//! it hold: each goal is a task after the upgrade.
 
 /// A database at migration 0018 that holds two active linked goals of one
 /// origin goal: the linked goal route of 0018 made a new goal on each create.
@@ -65,42 +65,11 @@ async fn an_upgrade_keeps_two_active_linked_goals_of_one_origin() {
     let path = before_far_tasks(dir.path()).await;
 
     let store = ariadne_store::Store::open(&path).await.unwrap();
-    for id in ["01first", "01second"] {
-        let goal = store.get_goal(id).await.unwrap();
-        assert_eq!(goal.origin_goal_id.as_deref(), Some("origin"));
-        assert_eq!(goal.status, "active");
+    for (id, title) in [("01first", "Fed"), ("01second", "Fed again")] {
+        let task = store.get_task(id).await.unwrap();
+        assert_eq!(task.title, title);
+        assert_eq!(task.repo_id, "original");
+        assert_eq!(task.parent_id, None);
+        assert_eq!(task.status, "in_progress");
     }
-    // The oldest one answers a create for the origin goal, and makes none.
-    let repo = store
-        .create_repository(ariadne_store::NewRepository {
-            auto_merge: None,
-            default_workflow: None,
-            path: dir.path().join("repo").display().to_string(),
-            base_branch: "main".into(),
-            description: None,
-            permission_mode: None,
-        })
-        .await
-        .unwrap();
-    let (answered, created) = store
-        .create_linked_goal(
-            ariadne_store::NewGoal {
-                base_branch: None,
-                workflow: None,
-                title: "Fed once more".into(),
-                description: String::new(),
-                issue_url: None,
-                repository_id: repo.id.clone(),
-                pin: ariadne_store::AgentPin {
-                    model: "stub:model".into(),
-                    effort: None,
-                },
-            },
-            "origin",
-        )
-        .await
-        .unwrap();
-    assert_eq!(answered.id, "01first");
-    assert!(!created);
-    assert_eq!(answered.repository_id, "original");
 }

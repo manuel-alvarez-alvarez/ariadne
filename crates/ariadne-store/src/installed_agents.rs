@@ -68,17 +68,13 @@ impl Store {
         Ok(())
     }
 
-    /// The agent that each unfinished goal and task pins. A failed task can
-    /// be retried, so it is unfinished while its goal is.
+    /// The agent that each unfinished task pins. A failed task can be
+    /// retried, so it is unfinished.
     pub async fn pinned_agents(&self) -> Result<HashSet<String>> {
         let models: Vec<String> = sqlx::query_scalar(
-            "SELECT model FROM goals WHERE status IN ('planning', 'active')
-             UNION
-             SELECT a.model FROM task_agents a
+            "SELECT DISTINCT a.model FROM task_agents a
                JOIN tasks t ON t.id = a.task_id
-               LEFT JOIN goals g ON g.id = t.goal_id
-              WHERE t.status NOT IN ('finished', 'cancelled')
-                AND (g.id IS NULL OR g.status IN ('planning', 'active'))",
+              WHERE t.status NOT IN ('finished', 'cancelled')",
         )
         .fetch_all(self.r())
         .await?;

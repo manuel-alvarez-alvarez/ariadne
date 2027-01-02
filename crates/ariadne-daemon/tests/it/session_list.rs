@@ -38,30 +38,34 @@ fn slug(title: &str) -> String {
     title.replace(' ', "-")
 }
 
-/// One Ariadne session of its own, on a goal titled `title` and a model of
-/// `agent`: the row the listing reads a goal, an agent, a title and a
+/// One Ariadne session of its own, on a task titled `title` and a model of
+/// `agent`: the row the listing reads a task, an agent, a title and a
 /// directory off. Its worktree is `slug(title)` under the harness.
 async fn ariadne_session(h: &Harness, title: &str, agent: &str) -> ariadne_store::AgentSession {
     let repo = h.repository(&h.at(&format!("repo-{}", slug(title)))).await;
-    let goal = h
+    let task = h
         .store
-        .create_goal(ariadne_store::NewGoal {
-            base_branch: None,
-            workflow: None,
-            issue_url: None,
+        .create_standalone_task(ariadne_store::NewStandaloneTask {
+            repo_id: repo.id,
             title: title.into(),
             description: "desc".into(),
-            repository_id: repo.id.clone(),
-            pin: common::test_pin(),
+            workflow: None,
+            agents: vec![ariadne_store::NewTaskAgent::new(
+                "",
+                Vec::<String>::new(),
+                common::test_pin(),
+            )],
+            base_branch: None,
+            issue_url: None,
         })
         .await
         .unwrap();
+    let agents = h.store.list_task_agents(&task.id).await.unwrap();
     h.store
         .create_session(NewSession {
-            goal_id: Some(goal.id.clone()),
-            task_id: None,
-            seat: Some(Seat::Orchestrator),
-            task_agent_id: None,
+            task_id: Some(task.id),
+            seat: Some(Seat::Agent),
+            task_agent_id: Some(agents[0].id.clone()),
             model: format!("{agent}:test-model"),
             effort: None,
             worktree_path: Some(h.at(&slug(title)).display().to_string()),
@@ -87,7 +91,7 @@ async fn task_narrows_the_listing_to_one_tasks_sessions() {
     let h = harness().await;
     let cast = h.cast().await;
     let agent = h.agent_session(&cast, "develop").await;
-    h.orchestrator_session(&cast.goal).await;
+    h.orchestrator_session(&cast.parent).await;
 
     let page = listing(&h, &format!("task={}", cast.task.id)).await;
 
@@ -101,7 +105,7 @@ async fn seat_narrows_the_listing_to_one_seat() {
     let h = harness().await;
     let cast = h.cast().await;
     let agent = h.agent_session(&cast, "develop").await;
-    h.orchestrator_session(&cast.goal).await;
+    h.orchestrator_session(&cast.parent).await;
 
     let page = listing(&h, "seat=agent").await;
 
@@ -192,7 +196,6 @@ async fn the_query_and_the_page_are_in_the_openapi_document() {
             "attention",
             "cursor",
             "dir",
-            "goal",
             "limit",
             "pull_request",
             "q",
@@ -200,6 +203,7 @@ async fn the_query_and_the_page_are_in_the_openapi_document() {
             "since",
             "status",
             "task",
+            "tree",
             "until"
         ]
     );
@@ -270,14 +274,14 @@ async fn five_sessions_at_limit_two_are_three_pages_newest_first() {
 }
 
 #[tokio::test]
-async fn agent_goal_directory_and_title_narrow_ariadne_sessions() {
+async fn agent_task_directory_and_title_narrow_ariadne_sessions() {
     let h = harness().await;
     let wanted = ariadne_session(&h, "Fix Login", "one").await;
     ariadne_session(&h, "Ship docs", "two").await;
     for query in [
         "agent=one".to_string(),
         "q=LOGIN".to_string(),
-        format!("goal={}", wanted.goal_id.as_deref().unwrap()),
+        format!("task={}", wanted.task_id.as_deref().unwrap()),
         format!("dir={}", wanted.worktree_path.as_deref().unwrap()),
     ] {
         let page = listing(&h, &query).await;
@@ -322,8 +326,8 @@ async fn cursor_preserves_precision_and_breaks_ties_by_agent_then_session() {
         ("a", "a", "2026-01-01T00:00:00.001500Z", "/work/alpha"),
         ("older", "a", "2026-01-01T00:00:00.001200Z", "/work/alpha"),
     ] {
-        sqlx::query("INSERT INTO agent_sessions (id, goal_id, seat, model, status, created_at, last_activity_at, worktree_path) VALUES (?, ?, 'orchestrator', ?, 'idle', ?, ?, ?)")
-            .bind(id).bind(&cast.goal.id).bind(format!("{agent}:model")).bind(at).bind(at).bind(dir).execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO agent_sessions (id, task_id, seat, model, status, created_at, last_activity_at, worktree_path) VALUES (?, ?, 'orchestrator', ?, 'idle', ?, ?, ?)")
+            .bind(id).bind(&cast.parent.id).bind(format!("{agent}:model")).bind(at).bind(at).bind(dir).execute(&db).await.unwrap();
     }
     db.close().await;
     let mut actual = Vec::new();
@@ -361,14 +365,14 @@ async fn walk(h: &Harness, query: &str) -> (Vec<String>, Vec<usize>) {
 }
 
 /// An idle session row as it stands in the database, whatever its values.
-async fn raw_session(h: &Harness, goal: &str, id: &str, activity: Option<&str>, created: &str) {
+async fn raw_session(h: &Harness, parent: &str, id: &str, activity: Option<&str>, created: &str) {
     sqlx::query(
-        "INSERT INTO agent_sessions (id, goal_id, seat, model, status, created_at,
+        "INSERT INTO agent_sessions (id, task_id, seat, model, status, created_at,
                                      last_activity_at, worktree_path)
          VALUES (?, ?, 'orchestrator', 'stub:model', 'idle', ?, ?, ?)",
     )
     .bind(id)
-    .bind(goal)
+    .bind(parent)
     .bind(created)
     .bind(activity)
     .bind(format!("/work/{id}"))
@@ -383,7 +387,7 @@ async fn raw_session(h: &Harness, goal: &str, id: &str, activity: Option<&str>, 
 #[tokio::test]
 async fn the_moment_of_the_activity_orders_the_rows_whatever_its_text() {
     let h = harness().await;
-    let goal = h.cast().await.goal.id;
+    let parent = h.cast().await.parent.id;
     for (id, activity, created) in [
         (
             "whole",
@@ -414,7 +418,7 @@ async fn the_moment_of_the_activity_orders_the_rows_whatever_its_text() {
         ("unread-b", Some("yesterday"), "2027-01-01T00:00:00Z"),
         ("unread-a", Some("2026-01-01"), "2027-01-01T00:00:00Z"),
     ] {
-        raw_session(&h, &goal, id, activity, created).await;
+        raw_session(&h, &parent, id, activity, created).await;
     }
 
     let (walked, totals) = walk(&h, "all=true&limit=1").await;
@@ -445,7 +449,7 @@ async fn the_moment_of_the_activity_orders_the_rows_whatever_its_text() {
 #[tokio::test]
 async fn every_form_of_a_time_places_its_row_by_its_moment() {
     let h = harness().await;
-    let goal = h.cast().await.goal.id;
+    let parent = h.cast().await.parent.id;
     // Newest first. Rows of one moment stand together, by their id.
     let ordered = [
         ("far-zone", "2026-01-01T00:00:00-23:59"),
@@ -468,7 +472,7 @@ async fn every_form_of_a_time_places_its_row_by_its_moment() {
         ("bad-zone", "2026-03-01T00:00:00+24:00"),
     ];
     for (id, at) in ordered {
-        raw_session(&h, &goal, id, Some(at), "2020-01-01T00:00:00Z").await;
+        raw_session(&h, &parent, id, Some(at), "2020-01-01T00:00:00Z").await;
     }
     let expected = ordered.map(|(id, _)| id);
 
@@ -502,9 +506,9 @@ async fn listing_ids(h: &Harness, query: String) -> Vec<String> {
 #[tokio::test]
 async fn dir_matches_whole_path_parts_however_either_side_is_written() {
     let h = harness().await;
-    let goal = h.cast().await.goal.id;
+    let parent = h.cast().await.parent.id;
     for id in ["a", "a/deep", "a-b", "A", "a//b/./c", "."] {
-        raw_session(&h, &goal, id, None, "2026-01-01T00:00:00.000Z").await;
+        raw_session(&h, &parent, id, None, "2026-01-01T00:00:00.000Z").await;
     }
 
     for dir in ["/work/a", "/work/a/", "/work//a", "/work/./a/."] {
@@ -519,7 +523,7 @@ async fn dir_matches_whole_path_parts_however_either_side_is_written() {
         "a./b/c",
         "a/../b/c",
     ] {
-        raw_session(&h, &goal, id, None, "2026-01-01T00:00:00.000Z").await;
+        raw_session(&h, &parent, id, None, "2026-01-01T00:00:00.000Z").await;
     }
     let nested = listing_ids(&h, "all=true&dir=/work/a/b/c".into()).await;
     assert_eq!(
@@ -575,7 +579,6 @@ async fn pull_request_session(
     }
     h.store
         .create_session(NewSession {
-            goal_id: None,
             task_id: None,
             seat: Some(Seat::Reviewer),
             task_agent_id: None,
@@ -589,14 +592,14 @@ async fn pull_request_session(
         .id
 }
 
-/// `q` matches the title that the row shows: the task's before the goal's,
-/// and the request's, in any case of any letter.
+/// `q` matches the title that the row shows: the task's or the
+/// request's, in any case of any letter.
 #[tokio::test]
-async fn q_matches_the_title_of_the_task_the_goal_or_the_request() {
+async fn q_matches_the_title_of_the_task_or_the_request() {
     let h = harness().await;
     let cast = h.cast().await;
     let of_task = h.agent_session(&cast, "develop").await.id;
-    let of_goal = ariadne_session(&h, "L'ÉTÉ 100%", "stub").await.id;
+    let of_summer = ariadne_session(&h, "L'ÉTÉ 100%", "stub").await.id;
     let of_pull = pull_request_session(&h, &cast.repo.id, 1, Some("Été in the request")).await;
     let unread = pull_request_session(&h, &cast.repo.id, 2, None).await;
 
@@ -606,25 +609,25 @@ async fn q_matches_the_title_of_the_task_the_goal_or_the_request() {
         row.title.clone()
     };
     assert_eq!(title(&of_task).as_deref(), Some(cast.task.title.as_str()));
-    assert_eq!(title(&of_goal).as_deref(), Some("L'ÉTÉ 100%"));
+    assert_eq!(title(&of_summer).as_deref(), Some("L'ÉTÉ 100%"));
     assert_eq!(title(&of_pull).as_deref(), Some("Été in the request"));
     assert_eq!(title(&unread), None);
 
     let (mut summer, totals) = walk(&h, "limit=1&q=%C3%A9T%C3%A9").await;
     summer.sort();
-    let mut expected = vec![of_goal.clone(), of_pull.clone()];
+    let mut expected = vec![of_summer.clone(), of_pull.clone()];
     expected.sort();
     assert_eq!(summer, expected);
     assert_eq!(totals, [2, 2]);
-    assert_eq!(listing_ids(&h, "q=0%25".into()).await, [of_goal]);
+    assert_eq!(listing_ids(&h, "q=0%25".into()).await, [of_summer]);
     assert_eq!(listing_ids(&h, "q=REQUEST".into()).await, [of_pull]);
-    // The session of a task shows the title of the task, so the title of the
-    // goal behind it matches nothing.
-    assert_ne!(cast.goal.title, cast.task.title);
+    // The session of a subtask shows the title of the subtask, so the title of
+    // its parent matches nothing.
+    assert_ne!(cast.parent.title, cast.task.title);
     let by_task = listing_ids(&h, format!("q={}", cast.task.title)).await;
     assert_eq!(by_task, [of_task]);
-    let by_goal = listing_ids(&h, format!("q={}", cast.goal.title.replace(' ', "%20"))).await;
-    assert!(by_goal.is_empty(), "{by_goal:?}");
+    let by_parent = listing_ids(&h, format!("q={}", cast.parent.title.replace(' ', "%20"))).await;
+    assert!(by_parent.is_empty(), "{by_parent:?}");
 }
 
 /// A row that `q` kept shows the title that `q` matched, also while the work
@@ -643,13 +646,11 @@ async fn a_row_that_q_kept_shows_the_title_that_it_matched() {
     let mut renames = tokio::task::JoinSet::new();
     renames.spawn(async move {
         for title in ["Winter", "Summer"].into_iter().cycle() {
-            for table in ["tasks", "goals"] {
-                sqlx::query(sqlx::AssertSqlSafe(format!("UPDATE {table} SET title = ?")))
-                    .bind(title)
-                    .execute(&db)
-                    .await
-                    .unwrap();
-            }
+            sqlx::query("UPDATE tasks SET title = ?")
+                .bind(title)
+                .execute(&db)
+                .await
+                .unwrap();
             let mut renamed = read.clone();
             renamed.pull.title = title.into();
             live.set(&request, renamed);
@@ -672,7 +673,7 @@ async fn each_row_of_a_page_has_its_own_usage_and_step() {
     let h = harness().await;
     let cast = h.cast().await;
     let agent = h.agent_session(&cast, "develop").await.id;
-    let orchestrator = h.orchestrator_session(&cast.goal).await.id;
+    let orchestrator = h.orchestrator_session(&cast.parent).await.id;
     for (id, source, input) in [
         (&agent, "one", 10),
         (&agent, "two", 5),
@@ -695,7 +696,7 @@ async fn each_row_of_a_page_has_its_own_usage_and_step() {
         (row.usage.unwrap().input_tokens, row.step.clone())
     };
     assert_eq!(row(&agent), (15, Some("develop".into())));
-    assert_eq!(row(&orchestrator), (700, None));
+    assert_eq!(row(&orchestrator), (700, Some("plan".into())));
 }
 
 /// The statements that run inside the span `list_read`, and the rows that
@@ -769,7 +770,7 @@ async fn a_page_runs_as_many_queries_for_many_sessions_as_for_few() {
     let repo = &cast.repo.id;
     h.agent_session(&cast, "develop").await;
     pull_request_session(&h, repo, 1, Some("Request 1")).await;
-    ariadne_session(&h, "Goal 1", "stub").await;
+    ariadne_session(&h, "Task 1", "stub").await;
     // The first read of a new database also writes the daemon's identity.
     listing(&h, "").await;
 
@@ -777,7 +778,7 @@ async fn a_page_runs_as_many_queries_for_many_sessions_as_for_few() {
     for number in 2..6 {
         h.agent_session(&cast, "develop").await;
         pull_request_session(&h, repo, number, Some("Another request")).await;
-        ariadne_session(&h, &format!("Goal {number}"), "stub").await;
+        ariadne_session(&h, &format!("Task {number}"), "stub").await;
     }
     let (many, of_many) = cost_of(&h, "").await;
 
@@ -786,7 +787,7 @@ async fn a_page_runs_as_many_queries_for_many_sessions_as_for_few() {
     assert_eq!(of_many.statements, of_few.statements);
 }
 
-/// The sessions, tasks, goals and requests that are on no row of the page
+/// The sessions, tasks and requests that are on no row of the page
 /// cost it nothing.
 #[tokio::test]
 async fn a_page_loads_as_many_rows_whatever_the_daemon_holds() {
@@ -820,7 +821,7 @@ async fn a_page_loads_as_many_rows_whatever_the_daemon_holds() {
 #[tokio::test]
 async fn the_agent_is_what_the_model_names_before_its_first_colon() {
     let h = harness().await;
-    let goal = h.cast().await.goal.id;
+    let parent = h.cast().await.parent.id;
     for (id, model) in [
         ("a", "two:x"),
         ("b", "one:x:y"),
@@ -828,7 +829,7 @@ async fn the_agent_is_what_the_model_names_before_its_first_colon() {
         ("d", "one-more:x"),
         ("e", "one\0:x"),
     ] {
-        raw_session(&h, &goal, id, None, "2026-01-01T00:00:00Z").await;
+        raw_session(&h, &parent, id, None, "2026-01-01T00:00:00Z").await;
         sqlx::query("UPDATE agent_sessions SET model = ? WHERE id = ?")
             .bind(model)
             .bind(id)

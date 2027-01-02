@@ -15,7 +15,7 @@ import { anAiPermissionsStatus, aSession, aSessionPage, aTaskPage } from "@/test
 import { errorResponse, renderScreen } from "@/test/harness"
 import { BOX, forgetHosts, LOCAL, stubHosts } from "@/test/hosts"
 import { byContent } from "@/test/text-content"
-import { GoalsListPage } from "./goals/goals-list-page"
+import { TasksPage } from "./board/tasks-page"
 import { PermissionsPage } from "./permissions/permissions-page"
 import { SessionsPage } from "./sessions/sessions-page"
 
@@ -26,7 +26,7 @@ const REASON = "ssh: connection refused"
 
 beforeEach(() => {
   localStorage.clear()
-  useSettingsStore.setState({ hostFilter: "", goalStatusFilter: "" })
+  useSettingsStore.setState({ hostFilter: "", taskStatusFilter: "" })
 })
 afterEach(() => {
   forgetHosts()
@@ -46,13 +46,13 @@ it("shows the reason of an unreachable host on the AI tab, with no skeleton", as
   expect(document.body.querySelector('[data-slot="skeleton"]')).toBeNull()
 })
 
-it("shows an error state, with the host's reason and no URL hint, when a named host's goals fail", async () => {
+it("shows an error state, with the host's reason and no URL hint, when a named host's tasks fail", async () => {
   useSettingsStore.setState({ hostFilter: "box" })
   const failing = () => errorResponse(500, "boom", "box is broken")
-  stubHosts({ local: {}, box: { "/v1/goals": failing, "/v1/tasks": aTaskPage([]) } })
-  renderScreen(<GoalsListPage />, { route: "/goals" })
+  stubHosts({ local: {}, box: { "/v1/tasks": failing } })
+  renderScreen(<TasksPage />, { route: "/tasks" })
 
-  await screen.findByText(byContent("Could not load goals on box"))
+  await screen.findByText(byContent("Could not load tasks on box"))
   expect(screen.getByText(/box is broken/)).toBeTruthy()
   expect(screen.queryByText(/Check the URL in settings/)).toBeNull()
 })
@@ -62,10 +62,9 @@ it("warns, not errors, when only one of two hosts fails to list sessions", async
   stubHosts({
     local: {
       "/v1/sessions": aSessionPage([aSession()]),
-      "/v1/goals": [],
       "/v1/tasks": aTaskPage([]),
     },
-    box: { "/v1/sessions": failing, "/v1/goals": [], "/v1/tasks": aTaskPage([]) },
+    box: { "/v1/sessions": failing, "/v1/tasks": aTaskPage([]) },
   })
   renderScreen(<SessionsPage />, { route: "/sessions" })
 
@@ -78,8 +77,8 @@ it("warns, not errors, when only one of two hosts fails to list sessions", async
 it("shows an error state for each host when every host fails to list sessions", async () => {
   const failing = () => errorResponse(500, "boom", "it is broken")
   stubHosts({
-    local: { "/v1/sessions": failing, "/v1/goals": [], "/v1/tasks": aTaskPage([]) },
-    box: { "/v1/sessions": failing, "/v1/goals": [], "/v1/tasks": aTaskPage([]) },
+    local: { "/v1/sessions": failing, "/v1/tasks": aTaskPage([]) },
+    box: { "/v1/sessions": failing, "/v1/tasks": aTaskPage([]) },
   })
   renderScreen(<SessionsPage />, { route: "/sessions" })
 
@@ -94,13 +93,11 @@ it("lists the agents of each selected host in the sessions Agent filter", async 
   stubHosts({
     local: {
       "/v1/sessions": aSessionPage([]),
-      "/v1/goals": [],
       "/v1/tasks": aTaskPage([]),
       "/v1/acp-agents": [agent("agent-on-local")],
     },
     box: {
       "/v1/sessions": aSessionPage([]),
-      "/v1/goals": [],
       "/v1/tasks": aTaskPage([]),
       "/v1/acp-agents": [agent("agent-on-box")],
     },

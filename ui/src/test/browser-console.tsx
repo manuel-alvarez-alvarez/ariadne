@@ -214,7 +214,7 @@ export function mountDocked(snapshot: TrajectorySnapshotDto, status: "running" |
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false, gcTime: 0 }, mutations: { retry: false } },
   })
-  const session = aSession({ id: SESSION_ID, status, goal_id: null, task_id: null })
+  const session = aSession({ id: SESSION_ID, status, task_id: null })
   render(
     <QueryClientProvider client={queryClient}>
       <TooltipProvider delay={0}>

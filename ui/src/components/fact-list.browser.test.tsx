@@ -14,11 +14,10 @@ import { useSettingsStore } from "@/stores/settings"
 import { frames } from "@/test/browser-frames"
 import { daemonFetch } from "@/test/browser-setup"
 import { stubEventSource } from "@/test/event-source"
-import { aGoal, aSessionPage, aTask, aTaskPage } from "@/test/fixtures"
+import { aSessionPage, aTask, aTaskPage } from "@/test/fixtures"
 
 const task = aTask({
   id: "t1",
-  goal_id: "g1",
   worktree_path: `/home/me/.ariadne/worktrees/${"a-long-folder-name/".repeat(8)}`,
   merge_commit: "0123456789abcdef0123456789abcdef01234567",
   pr_url: "https://github.com/acme/widgets/pull/42",
@@ -30,7 +29,6 @@ beforeEach(() => {
   daemonFetch.mockImplementation(async (input) => {
     const { pathname } = new URL(input instanceof Request ? input.url : String(input))
     const answers: Record<string, unknown> = {
-      "/v1/goals/g1": aGoal({ id: "g1" }),
       "/v1/tasks/t1": task,
       "/v1/tasks": aTaskPage([]),
       "/v1/sessions": aSessionPage([]),
@@ -116,7 +114,7 @@ it.each([
     render(
       <QueryClientProvider client={queryClient}>
         <TooltipProvider>
-          <MemoryRouter initialEntries={["/goals?task=t1"]}>
+          <MemoryRouter initialEntries={["/tasks?task=t1"]}>
             <DetailPanels />
           </MemoryRouter>
         </TooltipProvider>

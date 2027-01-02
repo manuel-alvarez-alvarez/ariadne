@@ -1,8 +1,8 @@
 //! The upgrade turns each pull request operation goal into its goal-less
-//! task (reviewing-a-request, babysitting-a-request-by-hand) and leaves every
-//! ordinary goal as it was.
+//! task (reviewing-a-request, babysitting-a-request-by-hand) and makes no
+//! task from the goal itself, as it does from every ordinary goal.
 use ariadne_core::workflow::PrOperation;
-use ariadne_store::{SessionFilter, Store};
+use ariadne_store::{SessionFilter, Store, TaskFilter};
 
 #[tokio::test]
 async fn the_upgrade_turns_operation_goals_into_goal_less_tasks() {
@@ -51,26 +51,28 @@ async fn the_upgrade_turns_operation_goals_into_goal_less_tasks() {
     pool.close().await;
 
     let store = Store::open(&path).await.unwrap();
-    let goals: Vec<String> = store
-        .list_goals(&[])
+    let tasks: Vec<String> = store
+        .list_tasks(TaskFilter::default())
         .await
         .unwrap()
         .into_iter()
-        .map(|goal| goal.id)
+        .map(|task| task.id)
         .collect();
-    assert_eq!(goals, ["ordinary"]);
+    for operation_goal in ["open-review", "done-babysit"] {
+        assert!(!tasks.iter().any(|id| id == operation_goal), "{tasks:?}");
+    }
     assert_eq!(
         store
             .get_task("ordinary-task")
             .await
             .unwrap()
-            .goal_id
+            .parent_id
             .as_deref(),
         Some("ordinary")
     );
 
     let review = store.get_task("review-task").await.unwrap();
-    assert_eq!(review.goal_id, None);
+    assert_eq!(review.parent_id, None);
     assert_eq!(review.step.as_deref(), Some("review"));
     let open = store
         .active_pr_task("repo", 7, PrOperation::Review)
@@ -86,7 +88,6 @@ async fn the_upgrade_turns_operation_goals_into_goal_less_tasks() {
     assert_eq!(steps.len(), 1);
     assert_eq!(steps[0].id, "review");
     let session = store.get_session("session").await.unwrap();
-    assert_eq!(session.goal_id, None);
     assert_eq!(session.task_id.as_deref(), Some("review-task"));
     assert_eq!(
         store
