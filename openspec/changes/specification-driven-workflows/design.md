@@ -1096,6 +1096,10 @@ the old body is no longer true:
 | `repositories-branches-and-worktrees` | Base branch at the cleanup of a task | A goal on the branch of a task | The goal is a task from a goal |
 | `repositories-branches-and-worktrees` | Place of the agent of a task from a goal | An orchestrator | The orchestrator of a new task works in the worktree of its task |
 | `repositories-branches-and-worktrees` | Default workflow of a new repository | Another default | `workflows` states what a create does with the default |
+| `desktop-app` | Refused line in the workflow editor | An unknown rank on line 2 | A YAML document has no rank on its line 2. The name stays, because a MODIFIED block keeps it, and the body names line 5 |
+| `desktop-app` | Each requirement of the workflow help and of the preview | Each one that shows a line of the text form | Its body shows the same case in YAML |
+| `desktop-app` | Clear filters on the sessions screen | Both chips | The screen has one chip for a task and its subtasks, so no second chip stands beside it |
+| `desktop-app` | Settings row of the New dialog | Row of each kind | The dialog has one form, so the body has one row |
 
 The titles "Gate line", "Session line", "Skills line", "Ranks line", "Keys of a
 column" and their like keep the words "line" and "column". A key of a YAML step
@@ -1401,6 +1405,144 @@ A worker with no Node gets a warning in the inspection of the host setup and in
 agents of `specify`, `review-spec`, `plan` and `validate` hold `openspec`, and
 with Decision 26 they run on a worker only where a create names it.
 
+### 32. The fields of a task in the API
+
+`TaskDto` and `TaskRowDto` say the whole state of a task in the tree, so that no
+client derives it from a second read:
+
+| Field | Value |
+| --- | --- |
+| `parent_id`, `parent_step` | The parent and its fan-out step, or null |
+| `landing` | `merge` or `pr`, from the creation of the task. `merge` on a subtask |
+| `wait` | `approval`, `subtasks` or null |
+| `members` | For the current parallel step: the id, the title, the status (`running`, `completed` or `failed`) and the report of each member. A row leaves out the reports |
+| `subtasks` | For each fan-out step: the count of the ended, of all and of the failed subtasks |
+| `tree_usage` | The usage of the task with each of its subtasks |
+| `steps` | The saved steps, with their form, on each row too |
+| `issue_url` | The issue of a task with no parent, in `TaskDto` |
+
+`goal_id` goes, and `goal_steps` of a workflow answer is `steps`. A step has a
+`form` (`agent`, `parallel` or `include`), a list `gates` in the place of `gate`,
+and its `subflow` or its `members`. A fan-out step is an agent step with a
+`subflow`. A workflow also has its `description`, and `invalid` with the refusal of
+a stored document that the conversion could not read.
+
+The wait and the members go in the present task events. A new event type for each
+would make each client join two streams of facts about one task.
+
+*Alternative:* a status `waiting` of a task. Rejected: Decision 7 keeps the task
+`in_progress`, and each present rule of a task that is under way stays true.
+
+### 33. The filters of the tree
+
+`task=<id>` names one task, and `tree=<id>` names a task with each of its subtasks,
+in the lists of tasks, sessions, events and usage. The task list also takes
+`parent=<id>` and `top=true`. `live=true` gives each tree whose top task is
+`pending`, `ready` or `in_progress`, with its ended subtasks, because the count of a
+fan-out step is wrong without them.
+
+The filters `goal` and `no_goal` answer 400. A server that ignored them would give an
+older client the whole list as a narrowed one. The `/v1/goals` routes and the
+`ariadne goal` commands go with no alias: a goal has no meaning left that an alias
+could keep.
+
+### 34. The approval in each client
+
+The two routes are `POST /v1/tasks/{id}/approve`, with an optional `note`, and
+`POST /v1/tasks/{id}/send-back`, with a required one. No agent session can call them.
+The CLI has the same two commands and asks for no confirmation.
+
+In the desktop app, one place approves: the block at the top of the task panel. It has
+the report of the step, `Approve`, `Send back` with its note, and a link to the
+changes. The attention item and the board row open that panel. So the user never
+approves a step from a row that does not show what the step made.
+
+The attention item has the producer `approval` and the target `task`. The item of a
+given-up orchestrator has the producer `recovery` and the same target, because its
+task still runs and its session does not.
+
+### 35. The New dialog
+
+The dialog has one form, and it makes a task. The repository starts on the last one,
+and the workflow starts on the default of that repository. The dialog shows one agent
+row for each step and each member that takes an agent. A step of a subflow has none:
+the agent of the fan-out step staffs each subtask.
+A row starts on the values of the last create on the same workflow, else on the
+skills of the step with no model. `Use for all steps` copies one model and effort to
+each row whose ranks permit it. A create with a row that has no model is refused and
+names the steps. `--agent STEP=MODEL[@EFFORT]` and `--model` of the CLI do the same.
+
+The dialog sends each create to the settings daemon, with the `host` where it is not
+`local`, because a task that names a host is a far task of this daemon. So the
+repositories and the workflows are those of `local`. The New dialog then opens the panel
+of the task, and the starting state of today goes.
+
+A task from an issue takes its title and its `issue_url`. The `Closes` line goes in
+the body of the request, or in the squash commit of a merge landing. `Create task` is
+disabled where `local` has no checkout of the repository.
+
+### 36. The board, its groups and its links
+
+The screen is `Tasks`, at `#/tasks`. An old `#/goals` link opens it, and `?goal=`
+becomes `?task=`, because the converted task has the id of its goal. This one redirect
+stays: a saved link is outside the reach of an upgrade.
+
+- The Group control has `Subtasks under their task`, which is the first form, then
+  `Group by status` and `No group`. The last two show a `Parent` column.
+- The Active view has the live trees. The Finished view has the top tasks that are
+  `finished`, `cancelled` or `failed`, with their subtasks.
+- A parent is a usual row with a chevron. It shows `tree_usage` and the count of its
+  fan-out step. A subtask whose parent is not loaded stands alone, with a link to it.
+- A search shows each match with its parents, so that a match has its place.
+- The Sessions screen has one chip for a task. Its control `With subtasks` changes
+  `?task=` to `?tree=`.
+- The goal panel goes. A task panel opens over each screen, and the breadcrumb of a
+  subtask names its parent. `New subtask` is on the panel of a parent, only while it
+  is on its fan-out step.
+
+### 37. The workflow editor and the Skills screen
+
+The editor keeps its parts: help, completion, marks and preview. Each one reads YAML
+now. The preview draws a subflow inside its step, the members side by side, and an
+include as a card that opens its steps. A document that the conversion could not read
+shows its refusal and its text, and no preview. The Skills screen shows `openspec` with
+the scope `Specification`, and marks `orchestration` as a skill of a fan-out step.
+
+### 38. The work list, and the host work
+
+`tasks.md` has one group for each build task of the goal, in the order of their
+dependencies. `far-subtasks` builds the far subtasks, the far tree and the far tasks
+between two releases. Each other item that `spec-hosts` stated is in the group that
+builds the same part: host sync of the two options in `repo-options`, the workflow push
+in `workflow-language`, the far approval in `human-step`, the members of a far task in
+`parallel-steps`, the warning about Node in `openspec-tool`, the linked work in
+`convert-goals`, and the fleet state and the removal of the linked path in
+`remove-goal-engine`.
+
+Some work changes hands between two groups:
+
+- `repo-options` lists `task-tree-v1`, because it is the first group that must know a
+  host of the release before. Ariadne has no release between the groups, so a daemon
+  that lists it has the whole tree.
+- `landed-gate` removes the two old workflows before `specification` exists. It
+  moves each default to `develop-review-land`, and `specification-workflow` changes
+  the target of that same step to `specification`. So no released upgrade moves a
+  default to `develop-review-land`.
+- `fan-out` keeps each subtask on the daemon of its parent, and refuses a host for
+  it. `far-subtasks` removes that refusal.
+- `workflow-skills` changes the skill `orchestration`, and `specification-workflow`
+  changes the seat text and the supplement of the orchestrator. From there until
+  `convert-goals`, the orchestrator of a goal reads the texts of a fan-out step. No
+  release has that state.
+- `workflow-language` parses and shows each form. It refuses a task on a form that no
+  engine runs yet, and `fan-out`, `human-step` and `parallel-steps` each remove their
+  part of that refusal.
+- A goal keeps its work until `convert-goals`, and no surface creates one after
+  `one-creation`.
+
+No client shows the fleet state of a source, as today. It loses its goals, and no
+screen and no command changes.
+
 ## Risks / Trade-offs
 
 - **A workflow file in the old form outside the catalog is refused.** A user can
@@ -1684,11 +1826,31 @@ Six decisions of that task from the present rules, which the orchestrator kept:
 | Task from a goal | Its subtasks have no parent branch. Each keeps its present base, with no push and no merge by the daemon |
 | Fleet state | The list of work that each host shows of the source has tasks only, and a subtask names its parent |
 
+The answers to points 46 to 59, which the task of the surfaces sent. The user told the
+orchestrator to take the recommended option of each one:
+
+| Point | Answer |
+| --- | --- |
+| 46. Name and route of the board | The screen is `Tasks`, at `#/tasks`. An old `#/goals` link opens it |
+| 47. Kinds of the New dialog | One form with no kinds. It creates a task, and its workflow starts on the default of the repository. `Session` and `Goal` go, with their chords. This replaces a first answer, one dialog with a session and a task, whose question had a wrong premise: it said that a session with no task exists, and that session is a task with one agent |
+| 48. Agents in the New dialog | One row for each step that takes an agent, filled from the last create on the same workflow, else with the skills of the step and no model. `Use for all steps` copies one model and effort to each row whose ranks permit it |
+| 49. Agents in the CLI | `--agent STEP=MODEL[@EFFORT]` for a step, and `--model` with `--effort` for each step that no `--agent` names. A missing model is refused, with the names of the steps |
+| 50. Approval routes and commands | `POST /v1/tasks/{id}/approve` with an optional `note`, and `POST /v1/tasks/{id}/send-back` with a required one. `ariadne task approve` and `ariadne task send-back` |
+| 51. Place of the approval | A block in the task panel, with the report, `Approve`, and `Send back` with its note. The attention item and the board row open that panel |
+| 52. Create of a subtask | `POST /v1/tasks` with `parent_id` and an optional `parent_step`, `ariadne task create --parent <id>`, and `New subtask` on the parent |
+| 53. Filters of the tree | `task=<id>` for one task, and `tree=<id>` for a task with its subtasks. The task list also has `parent=<id>` and `top=true`. The CLI has `--tree`, `--parent` and `--top` |
+| 54. Live trees | `live=true` keeps each tree whose top task is `pending`, `ready` or `in_progress`, with its ended subtasks |
+| 55. Group control | `Subtasks under their task`, which is first, `Group by status` and `No group` |
+| 56. Attach | `ariadne task attach <id> [--step ID]`. With no `--step`, it opens the agent of the current step |
+| 57. Fields | `goal_id` goes, and `goal_steps` is `steps`, also in the agent tools. `parent_id`, `parent_step`, `landing`, `wait` and `members` are new, and the present task events carry them |
+| 58. Metrics | The goal metrics go. The task metrics have the attribute `kind`, which is `task` or `subtask` |
+| 59. Removed surfaces | Each `ariadne goal` command and each `/v1/goals` route goes, with no alias |
+
 ## Open points
 
-No point is open. Each point that the tasks of the model, of the flow and of the
-hosts sent has its answer in "Answers of the user", and the text is written to those
-answers.
+No point is open. Each point that the tasks of the model, of the flow, of the hosts
+and of the surfaces sent has its answer in "Answers of the user", and the text is
+written to those answers.
 
 ## Requirements left to the later tasks of this change
 
@@ -1711,60 +1873,16 @@ as they are, because each is still true of the new flow:
   "the orchestrator" is the agent of a fan-out step (`planning-a-goal`, "Agents
   of the specification workflow").
 
-**`spec-surfaces`** (the routes, the fields, the commands and the screens):
+**`spec-surfaces`** changed or removed each requirement of its list, and added the new
+surfaces that the model, the flow and the hosts needed (Decisions 32 to 38). It left
+these as they are, because each is still true:
 
-- `workflows`: "Snapshot in the goal DTO", "Goal usage split", "Workflow fields
-  of a goal-less task", "Workflow fields of a goal task", "Optional step of an
-  agent".
-- `goal-and-task-lifecycle`: "Required fields of a task without a goal", "Null
-  goal ID", "List of tasks without a goal", "Fields of a task with no workflow".
-- `desktop-app`, where the workflow editor reads the text form: "Refused line in
-  the workflow editor", "Syntax of the workflow editor", "Help while a workflow
-  is typed", "Scope of the workflow help", "Workflow header after blank lines",
-  "No workflow help up to the header", "Case of the workflow keys", "Completion
-  of a workflow key", "Values of a workflow key that is not offered", "Completion
-  of a rank", "Completion of a gate", "Completion of a session", "Completion of a
-  skill", "Explanation of a workflow key or value", "Explanation of the session
-  key", "Steps of the workflow preview", "Card of a workflow step", "Refused line
-  in a new workflow", "Skill help in a new workflow" and "Template of a new
-  workflow".
-- `command-line-interface`: "Document of a workflow write" and "Workflow check"
-  send the text whole and need no change. The examples of the manual do, and
-  the manual says that `ariadne workflow show` prints the converted text of a
-  stored workflow.
-- `needs-attention`: "Attention count in the header", "Attention blocks on the
-  Goals board", "Fields of an attention item", "Events that invalidate the
-  list", "Source of the client items", "Raw statuses and flags", "JSON output of
-  the CLI", "Rows of a missing read", "Targets of recovery rows" and "Work of an
-  affected session". The flow adds the item of a task that waits for its
-  approval and the item of a given-up orchestrator of a waiting task: their
-  kind, their fields and their target in each client are a surface.
-- `mcp-tool-surface`: "Compact results" and "Result fields of reads", which
-  name `goal_steps` and `GET /v1/tasks?goal=`. `list_tasks` of an orchestrator
-  gives the subtasks of its own task.
-- `command-line-interface`: "Tool checks of doctor" gets the check of `node`
-  and `npx` (`specification-tools`, "Node check of doctor"). The command that
-  attaches the user to the session of an agent that asks takes the place of
-  `ariadne goal attach` (`planning-a-goal`, "Answer in the terminal").
-- `sessions-terminals-and-logs`: "No revive for a cancelled goal", which
-  `agent-launch`, "No revive for a cancelled task" now states for a task.
-- `desktop-app`: the Plan tab goes with the plan document. "Plan tab of an
-  orchestrator session", "Height of the Plan tab" and "New task only on an
-  active goal" cite removed requirements (see the citations below).
-- New surfaces that the flow needs: the default agents of the four steps of
-  `specification` in a create, and their models; the creation of a task from an
-  issue, whose `Closes` line the first agent gets
-  (`prompts-and-simplified-technical-english`, "Closes line of a task from an
-  issue"); the scope `specification` of the `openspec` skill in the skill
-  routes and on the Skills screen.
-- New surfaces that the model needs: the parent and the fan-out step in a create of
-  a subtask, the approval and the send back of a step, the wait of a task (for
-  its approval or for its subtasks) and the state of each member of a parallel
-  step in a read of a task, the gates, the members, the includes and the subflow
-  of a fan-out step in a read of a workflow and of a task, the description of a
-  workflow in a listing and in the workflow picker, the two
-  options of a repository, and what a read gives for a stored document that the
-  conversion could not read.
+- `command-line-interface`: "Document of a workflow write" and "Workflow check" send
+  the text whole. "Forms in the workflow list and the check" states what the check
+  prints.
+- `hosts`, "Work under way between two releases", which states the rule for a report
+  between two releases. `http-api-event-stream-and-usage`, "Report of a far task
+  between two releases" states its fields.
 
 **`spec-hosts`** changed or removed each requirement of its list, and added the new
 text that the model and the flow needed from the hosts (Decisions 26 to 31). It
@@ -1790,52 +1908,20 @@ left these as they are, because each names no goal and is still true:
 - `hosts`, "Named base capability" and the requirements that read it: a worker of
   this release still lists `named-base-v1`.
 
-It leaves these to **`spec-surfaces`**:
-
-- The fields of a draft, of a far task and of its wait, and the routes of a far
-  approval and of a far create of a subtask: `http-api-event-stream-and-usage`,
-  "Fields of a remote draft", "Goal id of a remote task", "No worker goal",
-  "Execution context of a task row" and "Meanings of the task fields".
-- A report of a worker of this release that a source of the release before can
-  still read, and the other way round (`hosts`, "Work under way between two
-  releases").
-- The narrowing of a session list, of an events read and of a usage read to a
-  task with its subtasks, which `hosts` states with no parameter name.
-- The goals of the received fleet state in each client, and the one problem of a
-  host of the release before in the CLI and on the desktop.
-- The warning about Node in the inspection, in each client.
-
 **History, which stays as written.** Each states what an earlier upgrade did:
 `workflows` "No picks or goal branches", "Earlier upgrade of the operation gate",
 "Completed snapshots at the gate upgrade"; `goal-and-task-lifecycle` "Upgrade
 that accepts a null goal", "Repository of a goal at an upgrade", "Named base at
 an upgrade", "Linked goals at an upgrade", "Existing tasks and linked goals".
 
-## Citations that the later tasks change
+## Texts that the build tasks change by hand
 
-These texts cite a requirement that the task of the model, of the flow or of the
-hosts removed or renamed. Each is in a capability of a later task, which changes the
-citation with its own delta. The task of the flow changed the citations in
-`prompts-and-simplified-technical-english`, "Base in a briefing" and in
-`pull-requests`, "Base of a task's request", and each citation in its own
-capabilities. The task of the hosts changed the citations in `hosts`, "Final far
-task", and removed `hosts`, "Draft record of a plan approval".
+No requirement cites a title that this change removes. Each citation that the model,
+the flow and the hosts left for a later task is in a delta of the surfaces.
 
-| Text | Cites | Title that takes its place |
-| --- | --- | --- |
-| `http-api-event-stream-and-usage`, "Base branch of a goal request" | "Named base of a goal" | "Named base of a task" |
-| `http-api-event-stream-and-usage`, "Base branch of a goal-less task request" | "Named base of a task without a goal" | "Named base of a task" |
-| `desktop-app`, "Plan tab of an orchestrator session" and "Height of the Plan tab" | Thirteen requirements of `plan-documents`, from "Plan tab of the orchestrator session" to "Changes view" | None: the Plan tab goes |
-| `desktop-app`, "New task only on an active goal" | `planning-a-goal`, "No task on a goal in planning" | `goal-and-task-lifecycle`, "Creation of a subtask" |
-| `http-api-event-stream-and-usage`, "Far sessions in the session listing" | `hosts`, "Worker sessions in a filtered list" | "Worker sessions in a list of a task" |
-| `http-api-event-stream-and-usage`, "Fields of a remote draft" | `hosts`, "Named base in a worker draft" | "Base of a worker draft", and "Content of a worker draft" |
-| `http-api-event-stream-and-usage`, "References of remote tasks" | `hosts`, "Usage of referenced tasks" | "Usage of far subtasks" |
-| `http-api-event-stream-and-usage`, "Range of an unmerged task" | `goal-and-task-lifecycle`, "Gate and diff of a linked task" | "Base of the comparison of a linked task" |
-| `http-api-event-stream-and-usage`, "Repository of a goal request" | `goal-and-task-lifecycle`, "Repeated create of a linked goal" | None: no create of a linked goal exists |
+### Comments in the code
 
-`mcp-tool-surface` and `prompts-and-simplified-technical-english` cite "Optional
-workflow" of `goal-and-task-lifecycle`, which keeps its title and now gives the
-default workflow. Comments in `crates/ariadne-store/src/goals.rs`,
+Comments in `crates/ariadne-store/src/goals.rs`,
 `crates/ariadne-store/src/base_branch.rs`,
 `crates/ariadne-daemon/src/scheduler/goals.rs` and
 `crates/ariadne-daemon/tests/it/task_branches.rs` name a removed title, and the
@@ -1848,12 +1934,22 @@ The same holds for the titles that the flow removed: comments in
 `crates/ariadne-store/src/goals.rs`, and the tests `adapters.rs`,
 `plan_mode.rs` and `prompts.rs` of the daemon and `store.rs` of the store.
 
-The archive does not change the `## Purpose` of a capability. The last task
-edits by hand each one that names a goal, a plan document or the orchestrator of
-a goal: `planning-a-goal`, `skills-and-staffed-agents`, `needs-attention`,
-`scheduler-attention-and-watchdogs`, `models-effort-and-pins`,
-`mcp-tool-surface` and `prompts-and-simplified-technical-english` among them.
-The task of the hosts adds three: `hosts` gets the task tree on another host, the
-branch of a parent and the two releases in its scope; `daemon-link` has no goal
-in its fleet state; and `posts-to-a-session` cites `hosts`, "Free legacy far
-task", which is gone.
+### Purposes that the archive does not change
+
+The archive does not change the `## Purpose` of a capability. The last task edits each
+of these by hand:
+
+| Capability | What its Purpose says today that is not true after the change |
+| --- | --- |
+| `workflows` | A goal and its snapshot, and the workflow as a linear kanban. It cites "Delete of a skill in use", which is "Delete of a skill that a task names" now. It gets the YAML form, the forms of a step and the approval in its scope |
+| `goal-and-task-lifecycle` | A goal, its statuses, its named base and its deletion. It gets the task tree and the upgrade of a goal |
+| `repositories-branches-and-worktrees` | Nothing. It gets the two options of a repository in its scope |
+| `planning-a-goal` | The goal, the plan and its document. It states the flow of `specification` now |
+| `plan-documents` | The whole capability goes, with `retire_capabilities: true` |
+| `skills-and-staffed-agents` and `models-effort-and-pins` | The orchestrator of a goal, and the workflow of a goal |
+| `needs-attention` and `scheduler-attention-and-watchdogs` | The columns of the workflow of a goal. They get the approval and the given-up orchestrator in their scope |
+| `hosts` | It cites titles of `desktop-app` that name the goals board. It gets the task tree on another host, the branch of a parent and the two releases in its scope |
+| `the-ai-permission-mode` | It cites `acp-runtime`, "Permission mode of a session", which is "Permission mode by repository" now |
+| `posts-to-a-session` | It cites `hosts`, "Free legacy far task", which is gone |
+| `desktop-app` | The goals board, the goal panel and the goal actions. It cites "Columns that hide on a narrow board", which is "Widths at which a board column hides" now |
+| `http-api-event-stream-and-usage`, `issues-and-goals`, `reviewing-a-request` and `model-prices` | One line with the word goal each, or two |

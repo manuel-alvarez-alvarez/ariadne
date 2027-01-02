@@ -26,6 +26,12 @@
 - FROM: `### Requirement: Goal ID of a draft`
 - TO: `### Requirement: Parent of a draft`
 
+- FROM: `### Requirement: Required fields of a task without a goal`
+- TO: `### Requirement: Required fields of a create`
+
+- FROM: `### Requirement: Null goal ID`
+- TO: `### Requirement: Null parent ID`
+
 ## ADDED Requirements
 
 ### Requirement: Parent of a task
@@ -714,6 +720,44 @@ that task itself.
 - **WHEN** a client reads that parent on the worker
 - **THEN** it answers `404`
 
+### Requirement: Required fields of a subtask create
+The request of `POST /v1/tasks` with a `parent_id` MUST have a title and
+complete staffing of the subflow of its fan-out step. It MAY name that step as
+`parent_step`, its `depends_on` and a `host`. A `repo_id`, a `workflow`, a
+`base_branch` or an `issue_url` in it is refused, because the parent gives each
+one.
+
+#### Scenario: A subtask with no step named
+- **GIVEN** a task on its fan-out step `plan`
+- **WHEN** the user creates a subtask with its `parent_id`, a title and the
+  agents
+- **THEN** the subtask belongs to `plan`
+
+#### Scenario: A step that is not the current one
+- **WHEN** a create names a `parent_step` that the parent is not on
+- **THEN** it is refused, and the refusal names the step that the parent is on
+
+#### Scenario: A base in the create
+- **WHEN** a create of a subtask has a `base_branch`
+- **THEN** it is refused, and the refusal names the field
+
+#### Scenario: An unknown parent
+- **WHEN** a create names a `parent_id` that no task has
+- **THEN** it is refused as not found
+
+### Requirement: List of tasks with no parent
+`GET /v1/tasks?top=true` SHALL list only the tasks with no parent, and
+`parent=<id>` only the subtasks of that task.
+
+#### Scenario: The top tasks
+- **WHEN** a client lists tasks with `top=true`
+- **THEN** only tasks with no parent are listed
+
+#### Scenario: The subtasks of one task
+- **GIVEN** a task with two subtasks, one of which has a subtask of its own
+- **WHEN** a client lists tasks with `parent` as the id of the first
+- **THEN** the list has its two subtasks, and not the one below them
+
 ## MODIFIED Requirements
 
 ### Requirement: Status of a task on its columns
@@ -1242,6 +1286,39 @@ a failed dependency").
 - **THEN** it is `failed`, and no agent of it starts on its host (`hosts`,
   "Failure request for a failed dependency")
 
+### Requirement: Required fields of a create
+The request of `POST /v1/tasks` with no `parent_id` MUST have a registered
+`repo_id`, a known workflow or none (see "Optional workflow"), and complete
+staffing.
+
+#### Scenario: Missing context
+- **WHEN** a create lacks a registered `repo_id`, a known workflow or staffing
+- **THEN** it is refused
+
+#### Scenario: A reserved workflow
+- **WHEN** a create names `pr-review` or `pr-babysit`
+- **THEN** it is refused as a pull request operation
+
+### Requirement: Null parent ID
+The `parent_id` and the `parent_step` of a task with no parent SHALL be null in
+storage, task responses and events.
+
+#### Scenario: Every place
+- **WHEN** a task with no parent runs
+- **THEN** its `parent_id` is null in storage, responses and events
+
+### Requirement: Fields of a task with no workflow
+A task with no workflow SHALL have no column: `TaskDto.workflow` is null,
+`TaskDto.steps` is empty and `TaskDto.step` stays null.
+
+#### Scenario: A read
+- **WHEN** a client reads a task with no workflow
+- **THEN** `workflow` and `step` are null and `steps` is empty
+
+#### Scenario: The schema
+- **WHEN** a client reads the OpenAPI document
+- **THEN** it describes the creation of a task and the task columns
+
 ## REMOVED Requirements
 
 ### Requirement: No numbers about the plan
@@ -1519,3 +1596,8 @@ on a named host".
 ### Requirement: Placement of a task without a goal
 **Reason**: The store holds no goal: one rule covers each task.
 **Migration**: See "Task with no host".
+
+### Requirement: List of tasks without a goal
+**Reason**: No goal exists. The rule stays for a task and its subtasks.
+
+**Migration**: See "List of tasks with no parent".

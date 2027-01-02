@@ -5,6 +5,9 @@
 - FROM: `### Requirement: Claim of a goal attention delivery`
 - TO: `### Requirement: Claim of an attention delivery`
 
+- FROM: `### Requirement: Attention blocks on the Goals board`
+- TO: `### Requirement: Attention blocks on the Tasks board`
+
 ## ADDED Requirements
 
 ### Requirement: Item for a task that waits for its approval
@@ -144,6 +147,102 @@ same empty list of failed tasks, or the same task that stalls again.
 - **GIVEN** a task whose first stall cleared
 - **WHEN** the task stalls again
 - **THEN** the orchestrator is told again
+
+### Requirement: Action of an approval item
+The item of a task that waits for its approval SHALL have the `producer`
+`approval`, the `reason` `unknown`, the task alone in `affected`, and a target
+of the kind `task`. Its `required_action` says to approve the step or to send it
+back.
+
+#### Scenario: A read of the item
+- **GIVEN** a task that waits for its approval on `review-spec`
+- **WHEN** a client reads the list
+- **THEN** the item has the producer `approval`, and its target is that task
+
+#### Scenario: A client opens the target
+- **WHEN** the user opens the item on Desktop
+- **THEN** the panel of the task opens, with the approval in it (`desktop-app`,
+  "Approval block of the task panel")
+
+#### Scenario: The CLI
+- **WHEN** the user runs `ariadne attention`
+- **THEN** the row names the task and its step, and the two commands that answer
+  it
+
+### Requirement: Fields of a give-up item
+The item of a given-up orchestrator SHALL have the `producer` `recovery`, the
+`reason` `unknown`, the task that waits and its orchestrator session in
+`affected`, and a target of the kind `task`.
+
+#### Scenario: A read of the item
+- **GIVEN** a task that waits for its subtasks, whose orchestrator was given up
+  on
+- **WHEN** a client reads the list
+- **THEN** the item has the producer `recovery`, and its target is that task
+
+#### Scenario: A client opens the target
+- **WHEN** the user opens the item on Desktop
+- **THEN** the panel of the task opens, and its menu can start the session again
+
+### Requirement: Events that refresh the list
+A client SHALL read this list live: it invalidates it on the same SSE events
+that already carry its evidence, rather than on a dedicated event. A fresh `GET
+/v1/attention` on each is simpler than a patch of a derived list by hand.
+
+```
+session_updated
+task_updated           its status, its wait, and the confirmed-turn and
+                       give-up marks of its orchestrator
+task_deleted
+repository_updated
+repository_deleted
+pull_requests_changed  the reviewer's give-up mark
+```
+
+#### Scenario: Evidence of a wait
+- **WHEN** a `task_updated` event says that a task waits for its approval
+- **THEN** Desktop reads the attention list again
+
+#### Scenario: Evidence of a reviewer
+- **WHEN** a `pull_requests_changed` event comes
+- **THEN** Desktop reads the attention list again
+- **AND** `--watch` of the CLI draws the list again on a `task_updated` or a
+  `pull_requests_changed` event
+
+#### Scenario: A deleted failed task
+- **GIVEN** a failed task with an item
+- **WHEN** a `task_deleted` event names the task
+- **THEN** Desktop reads the attention list again, and the item is gone
+
+### Requirement: Source of the items of each client
+The lists and counts of the CLI (`ariadne attention`) and Desktop SHALL follow
+only the items that `GET /v1/attention` supplies, also during incomplete reads.
+
+#### Scenario: An incomplete read with no items
+- **GIVEN** an incomplete read with no items
+- **WHEN** the CLI shows the list
+- **THEN** it warns, and restores no rows from raw statuses
+
+#### Scenario: A grouped quota item on Desktop
+- **GIVEN** an exhausted session that recovery has not given up on
+- **WHEN** Desktop shows the list
+- **THEN** it has no row for that session
+- **AND** it has a row once a `quota` item names the session
+
+#### Scenario: An item with no task or session
+- **GIVEN** a `resource` or `configuration` item that names no task or session
+- **WHEN** Desktop counts the list
+- **THEN** it counts that item
+
+#### Scenario: A task that recovery already names
+- **GIVEN** a task that a recovery item already names
+- **WHEN** Desktop counts the list
+- **THEN** it does not also count a row for the task
+
+#### Scenario: A grouped quota item opens settings
+- **WHEN** the user opens a grouped `quota` item on Desktop
+- **THEN** Desktop opens the agent settings
+- **AND** it gives no links to dead sessions
 
 ## MODIFIED Requirements
 
@@ -302,6 +401,111 @@ question").
 - **AND** each seat is told when to ask by its session rules
   (`mcp-tool-surface`, "Question rule by seat")
 
+### Requirement: Attention count in the header
+The shared app header SHALL show the live attention count while any attention
+read is pending, unavailable, or partial.
+
+#### Scenario: A read that is partial
+- **GIVEN** an attention read that is partial
+- **WHEN** the user looks at the header of a route outside Tasks
+- **THEN** the header shows the live attention count
+
+### Requirement: Attention blocks on the Tasks board
+The Tasks board SHALL draw the shared items as blocks (`desktop-app`, "Attention
+blocks of a task row").
+
+#### Scenario: Items on the board
+- **GIVEN** a list with items on a task and on a subtask of it
+- **WHEN** the user opens the Tasks board
+- **THEN** each block stands under its own row with its content
+
+#### Scenario: A single-select question on the board
+- **GIVEN** a waiting item whose question block has one question with a single
+  choice
+- **WHEN** the user opens the Tasks board
+- **THEN** the block offers that single-select answer
+
+#### Scenario: An incomplete read on the board
+- **GIVEN** an attention read that is incomplete
+- **WHEN** the user opens the Tasks board
+- **THEN** the blocks show the incomplete read
+
+### Requirement: Fields of an attention item
+An item (`AttentionItemDto`) SHALL carry these fields:
+
+```
+id               a stable identifier
+producer         which producer raised it: `recovery`, `agent_request`,
+                 `pull_request` or `approval` (see "Registration of a
+                 producer")
+reason           the shared contract's `reason`, why this blocker exists:
+                 `access`, `quota`, `configuration`, `resource` or `unknown`
+summary          a one-line summary
+required_action  the one action that clears the item
+since            RFC 3339, first observed
+affected         every affected subject: `task`, `session`, `repository` or
+                 `pull_request`, with an id and a label that identifies it on
+                 its own
+target           a typed target that a client opens the item onto: `console`,
+                 `task`, `pull_request` or `settings`
+```
+
+#### Scenario: An item of a waiting session
+- **GIVEN** a session that waits for a human permission
+- **WHEN** a client reads the list
+- **THEN** the item has an `id`, a `producer`, a `reason`, a `summary`, a
+  `required_action`, a `since`, its `affected` subjects and a `target`
+
+### Requirement: Raw statuses and flags
+Raw task statuses and session flags SHALL never reconstruct dismissed items or
+dead-session actions.
+
+#### Scenario: A failed task with no item
+- **GIVEN** a `failed` task and a complete recovery read that says nothing about
+  it
+- **WHEN** Desktop shows the list
+- **THEN** it has no row for the task
+
+#### Scenario: A flagged session with no item
+- **GIVEN** a stalled or disconnected session, with or without a task
+- **WHEN** Desktop shows the list
+- **THEN** it has no row of its own for the session
+- **AND** an orchestrator gets a row only once a give-up item names its task
+
+### Requirement: JSON output of the CLI
+CLI JSON SHALL have `count` as the number of daemon items, `recovery` as those
+items, and `complete` as the daemon's completeness value.
+
+#### Scenario: An incomplete read
+- **GIVEN** an incomplete read with two items
+- **WHEN** the user runs `ariadne attention --format json`
+- **THEN** `count` is 2 and `recovery` has the two items
+- **AND** `complete` is false
+
+### Requirement: Rows of a missing read
+A missing or failed read SHALL supply no additional rows or board badges.
+
+#### Scenario: A failed read
+- **WHEN** the attention read fails
+- **THEN** Desktop adds no row and no badge
+- **AND** dismissed items stay absent, also from task badges
+- **AND** items that a read returned stay, with the warning
+
+### Requirement: Targets of recovery rows
+Recovery SHALL remain visible with task, pull request or settings targets.
+
+#### Scenario: Recovery of a dead orchestrator
+- **GIVEN** a task whose orchestrator was given up on, with no alarm session
+- **WHEN** a client reads the item
+- **THEN** its target is the task
+
+### Requirement: Work of an affected session
+A session subject of an attention item SHALL identify its task with `task_id`.
+
+#### Scenario: An agent asks a question about a task
+- **WHEN** the attention item for the question names the session
+- **THEN** the affected session carries the ID of its task
+
 ## REMOVED Requirements
 
 ### Requirement: Item after a planning turn
@@ -427,3 +631,14 @@ subtasks, for its orchestrator.
 **Reason**: No goal exists. The item belongs to a task that waits for its
 subtasks.
 **Migration**: See "Item for a given-up orchestrator of a waiting task".
+
+### Requirement: Events that invalidate the list
+**Reason**: No goal exists, so no goal event carries evidence. The marks of an
+orchestrator are on its task.
+
+**Migration**: See "Events that refresh the list".
+
+### Requirement: Source of the client items
+**Reason**: No goal exists. The rule stays for a task and its subtasks.
+
+**Migration**: See "Source of the items of each client".

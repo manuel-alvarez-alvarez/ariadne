@@ -75,9 +75,10 @@ workflow, and the default workflow is specification-first.
   of its subtasks. **BREAKING**: a host of the release before gets no new task and
   no workflow until its update, and the path of linked goals goes.
 - **The surfaces.** The API, the CLI, the agent tools and the desktop app name
-  tasks and subtasks only. The desktop app has one New dialog, a board that shows
-  the tree, the approval of a step, and a workflow editor for YAML and the new
-  parts.
+  tasks and subtasks only. The desktop app has one New dialog with one form, a Tasks
+  board that shows the tree, the approval of a step in the task panel, and a
+  workflow editor for YAML and the new parts. **BREAKING**: each `/v1/goals` route,
+  each `ariadne goal` command and the filters `goal` and `no_goal` go, with no alias.
 
 Pull request reviews and babysits do not change.
 

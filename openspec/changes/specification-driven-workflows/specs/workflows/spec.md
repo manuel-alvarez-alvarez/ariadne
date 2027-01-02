@@ -1961,6 +1961,99 @@ record of its parent (`goal-and-task-lifecycle`, "Linked task").
 - **WHEN** a worker takes a draft of a subtask with its staffing
 - **THEN** it keeps the staffing, and it holds no task for the parent
 
+### Requirement: Description in a workflow listing
+Each entry of `GET /v1/workflows`, and the read of one workflow, SHALL carry the
+`description` of the workflow, or null where its document has none.
+
+#### Scenario: The shipped workflows
+- **WHEN** a client sends `GET /v1/workflows`
+- **THEN** `specification` and `develop-review-land` each have the description
+  of their document
+
+#### Scenario: A converted document
+- **GIVEN** a workflow whose document has no top `description`
+- **WHEN** a client reads it
+- **THEN** its `description` is null
+
+### Requirement: Steps in a workflow read
+A read, a listing and a parse of a workflow SHALL give `steps` with each entry
+of the document in order, and the `form` of each entry: `agent`, `parallel` or
+`include`.
+
+#### Scenario: An agent step
+- **WHEN** a client reads `develop-review-land`
+- **THEN** each step has the form `agent`, with its `id`, `title`,
+  `description`, `skills`, `ranks`, `session` and `gates`
+
+#### Scenario: A parallel step
+- **WHEN** a client reads a workflow with a parallel step of two members
+- **THEN** the step has the form `parallel`, and its `members` has the two
+  members in order, each with its `id`, `title`, `description`, `skills` and
+  `ranks`
+
+#### Scenario: An include
+- **WHEN** a client parses a document with `include: develop-review-land`
+- **THEN** that entry has the form `include` and the `workflow`
+  `develop-review-land`, with no id and no steps of that workflow
+
+### Requirement: Gates in a step read
+Each step of a workflow read and of a task read SHALL give its gates as `gates`:
+a list of none, one or two, in the order of the document.
+
+#### Scenario: No gate
+- **WHEN** a client reads a step with no `gate` key
+- **THEN** its `gates` is an empty list
+
+#### Scenario: Two gates
+- **WHEN** a client reads a step with `gate: [committed, approved]`
+- **THEN** its `gates` is `committed` and then `approved`
+
+### Requirement: Subflow in a step read
+A fan-out step of a workflow read and of a task read SHALL give its `subflow`:
+the steps of it, each with the fields of a step. Each other step has null.
+
+#### Scenario: The plan step
+- **WHEN** a client reads `specification`
+- **THEN** the step `plan` has a `subflow` with `develop`, `review` and `land`
+
+#### Scenario: A nested subflow
+- **WHEN** a client reads a workflow whose subflow has a fan-out step
+- **THEN** that inner step has a `subflow` of its own
+
+### Requirement: Read of a document that the conversion cannot read
+A read and a listing of a workflow whose stored document the conversion could
+not read (see "Stored document that the conversion cannot read") SHALL give its
+name, its text, no steps, and the refusal of the parser with its line in
+`invalid`. For each other workflow `invalid` is null.
+
+#### Scenario: A broken document
+- **GIVEN** that workflow in the catalog
+- **WHEN** a client sends `GET /v1/workflows`
+- **THEN** the listing succeeds, and the entry has its text, an empty `steps`
+  and the line of the refusal
+
+#### Scenario: A good document
+- **WHEN** a client reads `specification`
+- **THEN** its `invalid` is null
+
+### Requirement: Saved steps in a task read
+A read of a task SHALL carry its workflow name in `workflow` and its saved steps
+in `steps`, a subtask and a task with no parent alike (see "Saved steps of a
+task").
+
+#### Scenario: A task with no parent
+- **WHEN** a client reads a task on `specification`
+- **THEN** `workflow` is `specification`, and `steps` has its five steps
+
+#### Scenario: A subtask
+- **WHEN** a client reads a subtask of its step `plan`
+- **THEN** `workflow` is `specification/plan`, and `steps` has `develop`,
+  `review` and `land`
+
+#### Scenario: The API document
+- **WHEN** a client reads the OpenAPI document
+- **THEN** it describes these fields
+
 ## MODIFIED Requirements
 
 ### Requirement: Gate line
@@ -2775,6 +2868,49 @@ worker task, or the steps of its subflow.
   created there
 - **THEN** the subtask has the steps that the draft carried
 
+### Requirement: Parse route
+`POST /v1/workflows/parse` SHALL parse a document without saving it anywhere:
+200 with its name, description and steps, or 400 `workflow_invalid` with
+`details.line` and the message.
+
+#### Scenario: A good document
+- **WHEN** a client sends a good document
+- **THEN** the daemon answers 200 with its name, description and steps
+
+#### Scenario: A bad document
+- **WHEN** a client sends a bad document
+- **THEN** the daemon answers 400 `workflow_invalid` with the line
+
+#### Scenario: A bad session key
+- **WHEN** a client sends a document with a bad `session:` key
+- **THEN** the refusal names its line
+
+### Requirement: Workflow routes
+The daemon SHALL expose the catalog at `/v1/workflows`, mirroring the skill
+routes (`skills-and-staffed-agents`) and their error codes.
+
+#### Scenario: A round trip
+- **WHEN** a client uses every route of the catalog that has a skill counterpart
+- **THEN** each one answers as that skill route does
+
+#### Scenario: The OpenAPI document
+- **WHEN** a client reads the OpenAPI document
+- **THEN** it has both step routes, their responses and every workflow field
+- **AND** `WorkflowStepDto.ranks` is an array of `ModelRank`,
+  `WorkflowStepDto.gates` is an array, and there is no `rank` field and no
+  `gate` field
+- **AND** `WorkflowDto` and `WorkflowStepDto` have no field for a landing, and the
+  document has no field for an author, a reviewer or a pick
+
+### Requirement: Optional step of an agent
+`agents[].step` SHALL be optional in the request, because a task with no workflow
+from an earlier release has no step. A create, and an edit of a task with a
+workflow, refuse an agent that names no step.
+
+#### Scenario: An agent with no step on a workflow task
+- **WHEN** a create has an agent with no step
+- **THEN** it is refused
+
 ## REMOVED Requirements
 
 ### Requirement: First line of a workflow document
@@ -2918,3 +3054,26 @@ A runnable task with an unstaffed column still fails before it starts (see
 ### Requirement: Staffing of a worker task
 **Reason**: The store holds no goal: its scenario named one.
 **Migration**: See "Staffing of a linked task".
+
+### Requirement: Snapshot in the goal DTO
+**Reason**: No goal holds a snapshot. Each task has its saved steps.
+
+**Migration**: See "Saved steps in a task read".
+
+### Requirement: Workflow fields of a goal-less task
+**Reason**: No goal exists, so one rule covers each task.
+
+**Migration**: See "Saved steps in a task read".
+
+### Requirement: Workflow fields of a goal task
+**Reason**: No goal exists. A subtask has its own saved steps, and its read
+gives them.
+
+**Migration**: See "Saved steps in a task read".
+
+### Requirement: Goal usage split
+**Reason**: No goal exists. The agents of a task split its usage, and the
+orchestrator is one of them.
+
+**Migration**: See `http-api-event-stream-and-usage`, "Usage of a task with its
+subtasks".

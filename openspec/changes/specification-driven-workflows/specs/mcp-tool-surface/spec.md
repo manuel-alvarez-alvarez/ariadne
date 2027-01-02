@@ -215,7 +215,7 @@ context (`http-api-event-stream-and-usage`), and requires no read of its parent.
 
 #### Scenario: A remote task
 - **WHEN** a remote task is read
-- **THEN** its saved steps are `goal_steps`, with no fetch of the parent
+- **THEN** its saved steps are `steps`, with no fetch of the parent
 
 ### Requirement: Host of create_task
 `create_task` SHALL take an optional `host`: `local` or the `name` of a `ready`
@@ -269,6 +269,38 @@ hosts, "Protocol of new remote tasks", "Conditions of an authorization",
 #### Scenario: A source tool
 - **WHEN** the source uses a task tool on a remote task
 - **THEN** it works through the reference
+
+### Requirement: Compact results
+Every tool result SHALL be compact JSON on one line.
+
+#### Scenario: A result
+- **WHEN** a tool answers
+- **THEN** the JSON is one compact line
+
+#### Scenario: A read of a task
+- **WHEN** `get_task` answers
+- **THEN** it has `steps` and no `usage`, `created_at` or `updated_at`
+
+### Requirement: Result fields of reads
+`get_task`, `list_tasks`, `get_pull_request` and `list_comments` SHALL name the
+fields of their result.
+
+#### Scenario: list_tasks
+- **WHEN** the description of `list_tasks` is read
+- **THEN** it says "as a summary"
+
+#### Scenario: A task list
+- **WHEN** `list_tasks` answers
+- **THEN** it reads every page of `GET /v1/tasks?parent=<task id>` with the id
+  of its own task, then each subtask on `GET /v1/tasks/{id}`, and returns
+  `steps`, the subflow of its step, once and the subtasks, oldest first, each
+  with `id`, `title`, `status`, `step`, `depends_on`, `branch`, `pr_url`,
+  `reason`, `stalled` and `agents`, with each agent as `get_task` gives it
+
+#### Scenario: Fields a task list leaves out
+- **WHEN** `list_tasks` answers
+- **THEN** it holds no `description`, `usage`, timestamps or steps of each
+  subtask
 
 ## REMOVED Requirements
 

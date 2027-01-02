@@ -87,3 +87,13 @@ task of an ask").
 #### Scenario: A reviewer's briefing
 - **WHEN** the briefing of a reviewer is built
 - **THEN** the forge's fields are fenced, not treated as plain text
+
+### Requirement: Work links of many hosts
+When rows name their host (`desktop-app`, "Host on a row of a list over all
+hosts"), each session link SHALL have its host's icon, and its hint and
+accessible name give the host. A row of the cell then has one link for each host
+with a session.
+
+#### Scenario: Sessions on two hosts
+- **WHEN** two hosts have a session for a request
+- **THEN** each link names its host by its dot, its hint and its name
