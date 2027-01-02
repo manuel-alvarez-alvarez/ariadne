@@ -9,8 +9,8 @@
  * were thought of.
  */
 
-import { Children, isValidElement, type ReactNode } from "react"
-import ReactMarkdown from "react-markdown"
+import { Children, createContext, isValidElement, type ReactNode, useContext } from "react"
+import ReactMarkdown, { type Components } from "react-markdown"
 import remarkGfm from "remark-gfm"
 import remarkParse from "remark-parse"
 import { unified } from "unified"
@@ -220,6 +220,66 @@ function fence(children: ReactNode): { code: string; language: string | undefine
   return { code, language: /language-([\w+#-]+)/.exec(child.props.className ?? "")?.[1] }
 }
 
+/** What the elements of one text need from it: where a reference goes, and what each fence copies. */
+const SourceContext = createContext<{
+  references: References | undefined
+  /** The whole code of each fenced block, by its offset in the source. */
+  copies: ReadonlyMap<number, string>
+}>({ references: undefined, copies: new Map() })
+
+/**
+ * The elements drawn by components of the app. They are made once: a new function
+ * on each render is a new component to React, which then rebuilds each mark, link
+ * and block. That drops the reader's selection in them, and the rows that go
+ * for a moment move a transcript that scrolls.
+ */
+const COMPONENTS: Components = {
+  // Only a reference is a button: raw HTML stays off, and GFM draws none.
+  button: function Reference({ children: content, node }) {
+    const { references } = useContext(SourceContext)
+    return (
+      <button
+        type="button"
+        className="cursor-pointer text-primary underline underline-offset-3"
+        onClick={() =>
+          references?.open(
+            String(node?.properties.dataPath),
+            Number(node?.properties.dataStart),
+            Number(node?.properties.dataEnd),
+          )
+        }
+      >
+        {content}
+      </button>
+    )
+  },
+  mark: ({ children: content, className }) => (
+    <UntrustedMark block={className?.includes("untrusted-block")}>{content}</UntrustedMark>
+  ),
+  // A fenced block is code: highlighted where the language is known,
+  // with its Copy control, and never a scroll area of its own.
+  pre: function Fence({ children: content, node }) {
+    const { copies } = useContext(SourceContext)
+    const block = fence(content)
+    return block ? (
+      <CodeBlock
+        code={block.code}
+        copy={copies.get(node?.position?.start.offset ?? -1) ?? block.code}
+        language={block.language}
+      />
+    ) : (
+      <pre className="whitespace-pre-wrap break-words">{content}</pre>
+    )
+  },
+  // Anything an agent links to is outside the app; keep the webview on
+  // the app and hand the URL to the browser instead.
+  a: ({ children: content, ...props }) => (
+    <a {...props} target="_blank" rel="noreferrer noopener">
+      {content}
+    </a>
+  ),
+}
+
 export function Markdown({
   children,
   className,
@@ -245,58 +305,19 @@ export function Markdown({
   }
   return (
     <div className={cn(PROSE, className)}>
-      <ReactMarkdown
-        remarkPlugins={[
-          remarkGfm,
-          remarkKbd,
-          remarkUntrusted,
-          ...(references ? [remarkReferences(references.known)] : []),
-        ]}
-        components={{
-          // Only a reference is a button: raw HTML stays off, and GFM draws none.
-          button: ({ children: content, node }) => (
-            <button
-              type="button"
-              className="cursor-pointer text-primary underline underline-offset-3"
-              onClick={() =>
-                references?.open(
-                  String(node?.properties.dataPath),
-                  Number(node?.properties.dataStart),
-                  Number(node?.properties.dataEnd),
-                )
-              }
-            >
-              {content}
-            </button>
-          ),
-          mark: ({ children: content, className }) => (
-            <UntrustedMark block={className?.includes("untrusted-block")}>{content}</UntrustedMark>
-          ),
-          // A fenced block is code: highlighted where the language is known,
-          // with its Copy control, and never a scroll area of its own.
-          pre: ({ children: content, node }) => {
-            const block = fence(content)
-            return block ? (
-              <CodeBlock
-                code={block.code}
-                copy={copies.get(node?.position?.start.offset ?? -1) ?? block.code}
-                language={block.language}
-              />
-            ) : (
-              <pre className="whitespace-pre-wrap break-words">{content}</pre>
-            )
-          },
-          // Anything an agent links to is outside the app; keep the webview on
-          // the app and hand the URL to the browser instead.
-          a: ({ children: content, ...props }) => (
-            <a {...props} target="_blank" rel="noreferrer noopener">
-              {content}
-            </a>
-          ),
-        }}
-      >
-        {children}
-      </ReactMarkdown>
+      <SourceContext value={{ references, copies }}>
+        <ReactMarkdown
+          remarkPlugins={[
+            remarkGfm,
+            remarkKbd,
+            remarkUntrusted,
+            ...(references ? [remarkReferences(references.known)] : []),
+          ]}
+          components={COMPONENTS}
+        >
+          {children}
+        </ReactMarkdown>
+      </SourceContext>
     </div>
   )
 }
