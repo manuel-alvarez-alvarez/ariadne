@@ -96,6 +96,26 @@ export function placeShown(
   return sortPlaces(result)
 }
 
+/** Notices, oldest first, with ties by step id. */
+export function inTime<T extends StepDto>(notices: readonly T[]): T[] {
+  return [...notices].sort(
+    (a, b) =>
+      Date.parse(a.created_at) - Date.parse(b.created_at) ||
+      (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
+  )
+}
+
+/**
+ * The id of the run that a notice came in: the last run that began no later
+ * than the notice, else the first. A closed run has no steps to look in, so its
+ * start decides. None where the turn has no run.
+ */
+export function runOfNotice(notice: StepDto, segments: TurnDto["segments"]): string | undefined {
+  const at = Date.parse(notice.created_at)
+  const runs = segments.filter((segment): segment is Run => segment.type === "run")
+  return (runs.findLast((run) => Date.parse(run.started_at) <= at) ?? runs[0])?.id
+}
+
 /** Old hosts retain the order of their lists. */
 function sortPlaces(steps: StepDto[]): StepDto[] {
   return steps.every((step) => step.place != null)

@@ -645,6 +645,7 @@ impl App {
             turn.notices = turn
                 .steps
                 .iter()
+                .rev()
                 .filter(|step| {
                     matches!(
                         step,
@@ -2330,6 +2331,7 @@ impl App {
                         older.shown = steps.clone();
                         older.notices = steps
                             .iter()
+                            .rev()
                             .filter(|step| {
                                 matches!(
                                     step,
@@ -2351,6 +2353,11 @@ impl App {
                         self.segment_entries(&older, width, rows, true);
                     } else {
                         self.run_rows(turn, run, width, rows, loaded);
+                        for notice in turn.notices.iter().rev() {
+                            if run_of_notice(turn, notice) == Some(run.id.as_str()) {
+                                self.turn_notice_rows(turn, notice, width, rows);
+                            }
+                        }
                     }
                 }
             }
@@ -2360,17 +2367,7 @@ impl App {
                 .iter()
                 .filter(|step| matches!(step, StepDto::Error(_) | StepDto::Permission(_))),
         ) {
-            let item = Item::Step {
-                turn: turn.id.clone(),
-                step: crate::trajectory::step_id(step).to_string(),
-            };
-            if !rows
-                .iter()
-                .any(|row| row.head && row.item.as_ref() == Some(&item))
-            {
-                gap(rows);
-                self.push_step_rows(&turn.id, step, 0, width, false, &mut false, rows);
-            }
+            self.turn_notice_rows(turn, step, width, rows);
         }
         if turn.notices_more > 0 {
             gap(rows);
@@ -2384,6 +2381,22 @@ impl App {
                 ),
                 None,
             ));
+        }
+    }
+
+    /// The row of a notice or an attention step of `turn`, where `rows` has
+    /// none for it yet.
+    fn turn_notice_rows(&self, turn: &TurnDto, step: &StepDto, width: usize, rows: &mut Vec<Row>) {
+        let item = Item::Step {
+            turn: turn.id.clone(),
+            step: crate::trajectory::step_id(step).to_string(),
+        };
+        if !rows
+            .iter()
+            .any(|row| row.head && row.item.as_ref() == Some(&item))
+        {
+            gap(rows);
+            self.push_step_rows(&turn.id, step, 0, width, false, &mut false, rows);
         }
     }
 
@@ -2428,19 +2441,24 @@ impl App {
                 )),
             }
         }
-        let noticed = |step: &&StepDto| {
-            turn.notices
-                .iter()
-                .chain(
-                    turn.attention
-                        .iter()
-                        .filter(|step| matches!(step, StepDto::Error(_))),
-                )
-                .any(|notice| {
-                    crate::trajectory::step_id(notice) == crate::trajectory::step_id(step)
+        // An error shows at the end of the turn. A notice shows here, between the
+        // steps it came between.
+        let shown: Vec<&StepDto> = steps
+            .into_iter()
+            .filter(|step| {
+                !turn.attention.iter().any(|error| {
+                    matches!(error, StepDto::Error(_))
+                        && crate::trajectory::step_id(error) == crate::trajectory::step_id(step)
                 })
-        };
-        let shown: Vec<&StepDto> = steps.into_iter().filter(|step| !noticed(step)).collect();
+            })
+            .map(|step| {
+                // The turn's own copy of a notice is the newest one.
+                turn.notices
+                    .iter()
+                    .find(|own| crate::trajectory::step_id(own) == crate::trajectory::step_id(step))
+                    .unwrap_or(step)
+            })
+            .collect();
         // A closed run shows only its handle: every call, one that waits on a
         // person too, is in its fold.
         if open {
@@ -2977,6 +2995,25 @@ fn clip_line(spans: Vec<Span<'static>>, room: usize) -> Vec<Span<'static>> {
         break;
     }
     kept
+}
+
+/// The run of `turn` that `notice` came in: the last one that began no later
+/// than the notice, else the first. A closed run has no steps to look in, so
+/// its start decides.
+fn run_of_notice<'a>(turn: &'a TurnDto, notice: &StepDto) -> Option<&'a str> {
+    use ariadne_api::trajectory::TurnSegmentDto;
+    let time = |at: &str| chrono::DateTime::parse_from_rfc3339(at).ok();
+    let at = time(crate::trajectory::step_at(notice));
+    let runs = || {
+        turn.segments.iter().filter_map(|segment| match segment {
+            TurnSegmentDto::Run(run) => Some(run),
+            _ => None,
+        })
+    };
+    runs()
+        .rfind(|run| time(&run.started_at) <= at)
+        .or_else(|| runs().next())
+        .map(|run| run.id.as_str())
 }
 
 /// Split a fully read lane at each message and question.

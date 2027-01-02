@@ -1522,9 +1522,10 @@ it("gives each item of the transcript one stable key in the DOM, which a stream 
     `brief:${turn.id}`,
     `prompt:${turn.id}`,
     `run:${tool.id}`,
+    // It came at 10:00:10, after the call and before the message.
+    `notice:${warning.id}`,
     `message:${message.id}`,
     `question:${question.id}`,
-    `notice:${warning.id}`,
   ])
   expect(new Set(first).size).toBe(first.length)
 

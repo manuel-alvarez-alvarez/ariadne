@@ -7339,6 +7339,80 @@ fn a_segment_run_keeps_notices_outside_its_fold_and_groups_reads_inside() {
     assert_eq!(open.matches("context compacted").count(), 1);
 }
 
+/// A turn of two runs with a message between them, and a compaction and a
+/// warning that came in the first run, between its two calls.
+fn two_runs_and_their_notices() -> Value {
+    let compaction = step(
+        "compaction",
+        "p1",
+        "t1",
+        json!({"created_at":"2026-11-27T10:00:02Z"}),
+    );
+    let warning = step(
+        "note",
+        "n1",
+        "t1",
+        json!({"severity":"warning","text":"Rate limited","created_at":"2026-11-27T10:00:03Z"}),
+    );
+    let message = step(
+        "message",
+        "m1",
+        "t1",
+        json!({"created_at":"2026-11-27T10:00:05Z","content":[{"type":"text","text":"Between the runs"}]}),
+    );
+    let mut first = one_run();
+    first["before"] = json!("m1");
+    first["steps"] = json!(4);
+    first["completed"] = json!(2);
+    let mut second = one_run();
+    second["id"] = json!("c3");
+    second["started_at"] = json!("2026-11-27T10:00:06Z");
+    turn(
+        "t1",
+        "running",
+        json!({
+            "segments":[first,{"type":"message","id":"m1"},second],
+            "shown":[message.clone()],
+            "notices":[warning.clone(),compaction.clone()],
+            "steps":[
+                call("c1","t1","First command","completed"), compaction, warning,
+                call("c2","t1","Second command","completed"), message,
+                call("c3","t1","Third command","completed"),
+            ],
+        }),
+    )
+}
+
+#[test]
+fn a_notice_shows_under_the_closed_run_it_came_in() {
+    let mut value = two_runs_and_their_notices();
+    // A closed turn of a snapshot holds no step of the run.
+    value["state"] = json!("completed");
+    value["steps"] = json!([]);
+    let app = app_with(vec![value]);
+    let screen = draw(&app, 100, 35);
+    let at = |text: &str| row_of(&screen, text);
+    assert!(at("2 tools") < at("context compacted"), "{screen:#?}");
+    assert!(at("context compacted") < at("Rate limited"), "{screen:#?}");
+    assert!(at("Rate limited") < at("Between the runs"), "{screen:#?}");
+    assert!(at("Between the runs") < at("1 tool "), "{screen:#?}");
+}
+
+#[test]
+fn a_notice_shows_between_the_steps_of_an_open_run() {
+    let mut app = app_with(vec![two_runs_and_their_notices()]);
+    let handle = row_of(&draw(&app, 100, 35), "Ran 2 commands");
+    pressed(&mut app, vec![click(handle)]);
+    let screen = draw(&app, 100, 35);
+    let at = |text: &str| row_of(&screen, text);
+    assert!(at("First command") < at("context compacted"), "{screen:#?}");
+    assert!(at("Rate limited") < at("Second command"), "{screen:#?}");
+    assert!(at("Second command") < at("Between the runs"), "{screen:#?}");
+    for notice in ["context compacted", "Rate limited"] {
+        assert_eq!(screen.join("\n").matches(notice).count(), 1);
+    }
+}
+
 #[test]
 fn a_completed_turn_keeps_a_message_received_before_its_header() {
     let message = step(

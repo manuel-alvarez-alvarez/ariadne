@@ -303,6 +303,79 @@ it("keeps errors, warnings and compactions visible when a run closes", async () 
   screen.getByText("Compacted the context")
 })
 
+/** Two runs with a message between them, and a compaction between the two calls of the first. */
+function aCompactedTurn() {
+  const turn = aTurn()
+  const at = (second: number) => `2026-11-14T10:00:${String(second).padStart(2, "0")}Z`
+  const first = aToolStep(turn.id, { title: "Run first", created_at: at(1), started_at: at(1) })
+  const compaction: StepDto = {
+    type: "compaction",
+    id: anId(),
+    turn_id: turn.id,
+    lane: "main",
+    created_at: at(2),
+    status: "completed",
+    compaction_id: "compact",
+    summary: [],
+  }
+  const second = aToolStep(turn.id, { title: "Run second", created_at: at(3), started_at: at(3) })
+  const message = aMessageStep(turn.id, { content: text("Between the runs"), created_at: at(4) })
+  const third = aToolStep(turn.id, { title: "Run third", created_at: at(5), started_at: at(5) })
+  turn.segments = [
+    { ...run(first.id, message.id), steps: 3, started_at: at(1) },
+    { type: "message", id: message.id },
+    { ...run(third.id), started_at: at(5) },
+  ]
+  turn.shown = [message]
+  turn.notices = [compaction]
+  return { turn, first, compaction, second, third }
+}
+
+/** Whether each element comes before the next one in the document. */
+function inOrder(...elements: (Element | null)[]) {
+  return elements.every((element, at) => {
+    const next = elements[at + 1]
+    if (!element) return false
+    return (
+      at === elements.length - 1 ||
+      Boolean(next && element.compareDocumentPosition(next) & Node.DOCUMENT_POSITION_FOLLOWING)
+    )
+  })
+}
+
+it("shows a compaction under the closed run it came in, before the message after it", () => {
+  const { turn, first, third } = aCompactedTurn()
+  const { container } = renderTurn(turn)
+  expect(
+    inOrder(
+      container.querySelector(`[data-run-id="${first.id}"] [data-run-handle]`),
+      screen.getByText("Compacted the context"),
+      screen.getByText("Between the runs"),
+      container.querySelector(`[data-run-id="${third.id}"]`),
+    ),
+  ).toBe(true)
+  expect(daemonFetch).not.toHaveBeenCalled()
+})
+
+it("shows a compaction between the steps of an open run, once", async () => {
+  const { turn, first, compaction, second } = aCompactedTurn()
+  daemonFetch.mockResolvedValue(
+    Response.json({ steps: [first, compaction, second], earlier_steps: 0 }),
+  )
+  const { container } = renderTurn(turn, { folds: { [first.id]: true } })
+  await waitFor(() =>
+    expect(container.querySelector(`[data-step-id="${second.id}"]`)).not.toBeNull(),
+  )
+  expect(
+    inOrder(
+      container.querySelector(`[data-step-id="${first.id}"]`),
+      screen.getByText("Compacted the context"),
+      container.querySelector(`[data-step-id="${second.id}"]`),
+      screen.getByText("Between the runs"),
+    ),
+  ).toBe(true)
+})
+
 // A message step id is `<id>:output:<n>`: it sorts by text against no other step id.
 const LATE_RUN = "01m8j2773fb0ft5khqytg9sa79"
 const EARLY_MESSAGE = "01m8j275d71p1zbxwyatjdch3h:output:79"

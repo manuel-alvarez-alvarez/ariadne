@@ -1,8 +1,8 @@
 /**
  * The notices of a turn, and the mark of an answered permission.
  *
- * A warning note and a compaction always show in their turn, as a line of
- * their own, whatever the fold: the console takes them from the `notices`
+ * A warning note and a compaction always show where they came in their turn, as
+ * a line of their own, whatever the fold: the console takes them from the `notices`
  * of the turn, and where `notices_more` counts others, one row opens the
  * steps of the turn. It reads no page of steps to find them. An info note is a row of the open
  * activity fold alone. An error is a step of the turn's `attention`, which
@@ -22,10 +22,11 @@ import { contentText } from "./store"
 type NoteStep = Extract<StepDto, { type: "note" }>
 type CompactionStep = Extract<StepDto, { type: "compaction" }>
 export type PermissionStep = Extract<StepDto, { type: "permission" }>
+export type Notice = NoteStep | CompactionStep
 type ToolStep = Extract<StepDto, { type: "tool_call" }>
 
 /** A step that shows as a line of its turn whatever the fold: a warning or a compaction. */
-export function isNotice(step: StepDto): step is NoteStep | CompactionStep {
+export function isNotice(step: StepDto): step is Notice {
   return (step.type === "note" && step.severity === "warning") || step.type === "compaction"
 }
 
@@ -41,7 +42,7 @@ export function hasSummary(step: CompactionStep): boolean {
   )
 }
 
-export function NoticeLine({ step }: { step: NoteStep | CompactionStep }) {
+export function NoticeLine({ step }: { step: Notice }) {
   if (step.type === "note")
     return (
       <div

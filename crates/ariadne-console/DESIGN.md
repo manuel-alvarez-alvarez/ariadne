@@ -451,7 +451,7 @@ Requirements: "Notice rows of a turn", "Context meter".
 | Compact | `context 42%` in row 1 where row 2 does not show; yellow from 80%, red from 95% |
 | Detailed | row 2: a bar of 8 cells, `42% 84k/200k`, then `↑1.2M 89.1% ↓45k`; without the bar, `ctx 42%` |
 | Unknown | not shown; never `0%` |
-| Compaction | a notice row of its turn, whatever the fold; Enter opens its summary |
+| Compaction | a notice row where it came in its turn: under its closed run, between the steps of an open one; Enter opens its summary |
 
 ### Status line
 
