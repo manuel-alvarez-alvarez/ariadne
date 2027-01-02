@@ -213,6 +213,26 @@ it("keeps a failed call in the fold, and reads no step of a closed run that hold
   expect(daemonFetch).not.toHaveBeenCalled()
 })
 
+it("says that a command is being written until it arrives", async () => {
+  const turn = aTurn({ state: "running", ended_at: null })
+  const tool = aToolStep(turn.id, {
+    status: "running",
+    title: "Terminal",
+    subject: null,
+    ended_at: null,
+    writing_command: true,
+  })
+  turn.steps = [tool]
+  turn.segments = [{ ...run(tool.id), steps: 1, completed: 0, failed: 0, running: 1 }]
+  daemonFetch.mockImplementation(async () => Response.json({ steps: [tool], earlier_steps: 0 }))
+  const view = renderTurn(turn, { folds: { [tool.id]: true } })
+  await screen.findByRole("button", { name: /^pending execute Writing the command…/ })
+  const written = { ...tool, title: "npm test", subject: "npm test", writing_command: false }
+  view.update({ turn: { ...turn, steps: [written] } })
+  screen.getByRole("button", { name: /^running execute npm test/ })
+  expect(screen.queryByText("Writing the command…")).toBeNull()
+})
+
 it("reads nothing more, with no loading line, once every step before a run is read", async () => {
   const turn = aTurn()
   const leading = { ...run("first", "end"), messages: 1 }

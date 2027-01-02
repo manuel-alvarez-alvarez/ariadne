@@ -209,6 +209,7 @@ pub(super) fn new_call(
         title: UNNAMED_TOOL.into(),
         kind: None,
         status: ToolCallStatus::Pending,
+        writing_command: false,
         subject: None,
         locations: Vec::new(),
         preview: None,
@@ -282,6 +283,7 @@ pub(super) fn merge_call(call: &mut ToolCallStepDto, event: &AgentEventDto) {
             _ => None,
         },
     };
+    set_writing(call, input, status);
     if let Some(status) = status {
         call.status = status;
     }
@@ -328,11 +330,27 @@ pub(super) fn merge_call_facts(call: &mut ToolCallStepDto, facts: &EventFacts, c
     } else if call.subject.is_none() && !call.locations.is_empty() {
         call.subject = subject_of(call.kind.as_deref(), &Value::Null, &call.locations);
     }
-    if let Some(status) = facts.status.as_deref().and_then(status_of) {
+    let status = facts.status.as_deref().and_then(status_of);
+    set_writing(call, facts.input.as_ref(), status);
+    if let Some(status) = status {
         call.status = status;
     }
     if is_terminal(call.status) && call.ended_at.is_none() {
         call.ended_at = Some(created_at.to_string());
+    }
+}
+
+/// Whether the agent still writes the command of a call: it opened the call as
+/// pending, with an input that has no command yet. An agent that sends no input
+/// says nothing of its command, so its call never reads so.
+fn set_writing(call: &mut ToolCallStepDto, input: Option<&Value>, status: Option<ToolCallStatus>) {
+    if call.kind.as_deref() != Some("execute")
+        || input.is_some_and(|input| input.get("command").is_some())
+        || status.is_some_and(|status| status != ToolCallStatus::Pending)
+    {
+        call.writing_command = false;
+    } else if status == Some(ToolCallStatus::Pending) && input.is_some_and(Value::is_object) {
+        call.writing_command = true;
     }
 }
 

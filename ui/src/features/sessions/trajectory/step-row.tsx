@@ -38,6 +38,14 @@ function stepFacts(
 } {
   switch (step.type) {
     case "tool_call":
+      // The command does not run yet: the agent still writes it.
+      if (step.writing_command && step.status === "running")
+        return {
+          kind: step.kind ?? "tool",
+          status: "pending",
+          title: "Writing the command…",
+          duration: elapsed(step.started_at, now),
+        }
       return {
         kind: step.kind ?? "tool",
         status: step.status,

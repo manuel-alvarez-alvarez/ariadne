@@ -18952,6 +18952,10 @@
           },
           "turn_id": {
             "type": "string"
+          },
+          "writing_command": {
+            "type": "boolean",
+            "description": "The agent still writes the command of this call (trajectory, \"Command\nthat the agent still writes\")."
           }
         }
       },

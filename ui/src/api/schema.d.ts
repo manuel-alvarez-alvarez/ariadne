@@ -8221,6 +8221,11 @@ export interface components {
             title: string;
             tool_call_id: string;
             turn_id: string;
+            /**
+             * @description The agent still writes the command of this call (trajectory, "Command
+             *     that the agent still writes").
+             */
+            writing_command?: boolean;
         };
         /** @description The detail of a call by its kind, tagged by `type`. */
         ToolDetailDto: (components["schemas"]["CommandDetailDto"] & {
