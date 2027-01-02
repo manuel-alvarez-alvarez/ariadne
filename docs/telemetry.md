@@ -1,11 +1,11 @@
 # Telemetry
 
 Ariadne keeps the daemon's own observability data — its logs and its
-metrics — apart from the orchestration database. `ariadne.db` holds goals,
-tasks, sessions and everything else a goal moves through; `telemetry.db`
+metrics — apart from the orchestration database. `ariadne.db` holds tasks,
+sessions and everything else a task moves through; `telemetry.db`
 holds what the daemon itself said and measured while it did that work. The
 two are separate SQLite files so that a chatty daemon never grows the file
-every task, goal and session query reads.
+every task and session query reads.
 
 ## What is stored
 

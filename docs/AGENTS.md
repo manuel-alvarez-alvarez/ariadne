@@ -6,7 +6,7 @@ the root [`AGENTS.md`](../AGENTS.md).
 ## What is here
 
 The user-facing manual lives under `docs/`: installing, configuring and
-running Ariadne, and how a goal becomes a landed change. Every page a user
+running Ariadne, and how a task becomes a landed change. Every page a user
 reads lives here; nothing outside `docs/` is a page of the manual.
 [`README.md`](README.md) indexes every page.
 

@@ -24,12 +24,12 @@ Out of scope:
 
 ## Requirements
 
-### Requirement: Goal and seat of a staffed session
-A staffed session SHALL belong to a goal and seat.
+### Requirement: Task and seat of a staffed session
+A staffed session SHALL belong to a task and a seat.
 
 #### Scenario: A staffed session
 - **WHEN** a session is staffed
-- **THEN** it has a goal and a seat
+- **THEN** it has a task and a seat
 
 ### Requirement: Task of a column session
 A column session SHALL also belong to its task.
@@ -66,11 +66,12 @@ A task SHALL reuse one session for each column agent.
 - **WHEN** its agent runs again
 - **THEN** it runs in the same session
 
-### Requirement: One orchestrator session for each goal
-A goal SHALL reuse one orchestrator session.
+### Requirement: One orchestrator session for each fan-out step
+A task SHALL reuse one orchestrator session for one fan-out step, also at a
+later entry into that step.
 
 #### Scenario: A later turn of the orchestrator
-- **GIVEN** a goal with an orchestrator session
+- **GIVEN** a task with the session of the agent of its fan-out step
 - **WHEN** the orchestrator runs again
 - **THEN** it runs in that session
 
@@ -153,14 +154,6 @@ A session without an agent conversation SHALL NOT resume.
 
 #### Scenario: No conversation
 - **GIVEN** a session with no agent session id
-- **WHEN** a resume is asked
-- **THEN** it is refused
-
-### Requirement: No revive for a cancelled goal
-A session of a cancelled goal SHALL NOT revive.
-
-#### Scenario: A cancelled goal
-- **GIVEN** a session of a cancelled goal
 - **WHEN** a resume is asked
 - **THEN** it is refused
 
@@ -726,7 +719,7 @@ leave the old session exited (`ai-gateways`, "Switch of a gateway model").
 - **THEN** a new conversation starts
 
 ### Requirement: No start during a switch
-No scheduler pass SHALL start an agent on the seats of the request, task or goal
+No scheduler pass SHALL start an agent on the seats of the request or the task
 until a cross-agent or gateway-model switch ends.
 
 #### Scenario: A pass during a switch
@@ -743,8 +736,8 @@ The end of a cross-agent or gateway-model switch SHALL wake a scheduler pass.
 - **THEN** a pass runs
 
 ### Requirement: Refused session switch
-A cancelled-goal session, a model turned off, or an already switched session
-SHALL refuse switching.
+A session of a cancelled task, a model turned off, or an already switched
+session SHALL refuse switching.
 
 #### Scenario: A second switch
 - **GIVEN** a session that was switched
@@ -4021,20 +4014,24 @@ The console SHALL set the window title back when the user leaves.
 - **WHEN** the user leaves
 - **THEN** the old title is back
 
-### Requirement: Title in the session name
+### Requirement: Title for the session name
 The title in the session name SHALL be the one the listing shows: the pull
 request's title with its URL beside it, `Fix the lint
 (https://forge.test/r/pull/7)`, for a session that has a pull request the daemon
-can read; else the title of its task; else of its goal; else the title the agent
-gave the session.
+can read; else the title of its task; else the title the agent gave the session.
 
 #### Scenario: A pull request session
 - **WHEN** its name is made
 - **THEN** it has the pull request title and URL
 
+#### Scenario: A session of a task
+- **GIVEN** a session of a task with no pull request
+- **WHEN** its name is made
+- **THEN** it has the title of the task
+
 #### Scenario: A lost task
 - **WHEN** the task is gone
-- **THEN** the goal's title is used
+- **THEN** the title that the agent gave the session is used
 
 ### Requirement: No key hints in the rows
 The status rows SHALL show no key-hint string for a zone.

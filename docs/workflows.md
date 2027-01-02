@@ -1,9 +1,10 @@
 # Workflows
 
-A workflow is a linear kanban of columns. Every goal runs on one: each task
-of the goal is staffed one agent per column, except a column that runs in
-another column's session, and it walks the columns on one
-branch, in one worktree, until the last column's gate lets it finish.
+A workflow is a linear kanban of columns. Every task runs on one: the task is
+staffed one agent per column, except a column that runs in another column's
+session, and it walks the columns on one branch, in one worktree, until the last
+column's gate lets it finish. A column can also split its task into
+[subtasks](#a-step-with-subtasks), each on a branch of its own.
 
 Ariadne ships two workflows. [`specification`](#the-specification-workflow) is
 for a change of behavior, and
@@ -229,12 +230,6 @@ A save is refused where the included workflow does not exist, where includes
 lead back to the document, and where the change breaks a workflow that
 includes this one. An included workflow cannot be deleted.
 
-### What a goal does not run
-
-A task runs each form above. A goal runs no `subflow`, no `parallel` list and no
-`include`. A create of a goal on such a workflow is refused, and the refusal
-names the part. Create a task on the workflow.
-
 ### A document of an earlier release
 
 Earlier releases had a text form that started with `workflow <name>`. The
@@ -243,7 +238,7 @@ text form is refused after that.
 
 A stored document that broke the rules of the text form stays as it is.
 `ariadne workflow ls` and the Workflows screen mark it and show its refusal.
-No goal and no task runs on it until you save a YAML document over it.
+No task runs on it until you save a YAML document over it.
 
 A [host](hosts.md) of an earlier release gets no workflow from this one.
 Update Ariadne on that host.
@@ -270,12 +265,10 @@ the [specification tool](configuration.md#options-of-a-repository) to each
 agent that reads or writes the specification, and the skill of the landing to
 the agent of `specify`.
 
-No agent of this workflow is in plan mode, and none writes a plan document. The
-specification is the plan, and you approve it at `review-spec`.
-
-A goal cannot run on `specification`, as
-[What a goal does not run](#what-a-goal-does-not-run) says. Name
-`develop-review-land` for a goal, or set it as the default of the repository.
+The specification is the plan of the task, and you approve it at `review-spec`.
+No agent of this workflow is in the plan mode of its client.
+[How Ariadne works](how-it-works.md#from-task-to-change-with-a-specification)
+follows one task through the five steps.
 
 ## The develop-review-land workflow
 
@@ -314,8 +307,8 @@ on them.
 A review or a babysit of one pull request runs on no workflow of the
 catalog. When you press **Start review** or **Start babysit** on a request,
 or run `ariadne pr review` or `ariadne pr babysit`, Ariadne makes one task
-for it. The task belongs to no goal and has no orchestrator. It has one
-agent, on one column that Ariadne fixes:
+for it. The task has no subtask and no orchestrator. It has one agent, on one
+column that Ariadne fixes:
 
 | Operation | Column | Skill | Ranks | Gate |
 | --- | --- | --- | --- | --- |
@@ -326,7 +319,7 @@ The review agent reviews the request and each later push. The babysit agent
 keeps the request open: it answers comments and fixes checks in its own
 worktree, and pushes to the request's own head branch. Each agent works until
 the request merges or closes. You see the task on the board like any other
-task without a goal, with its session, history and usage. The task records
+task, with its session, history and usage. The task records
 `pr-review` or `pr-babysit` as its workflow name, and no workflow of your
 own can take either name.
 
@@ -345,10 +338,6 @@ babysit**, or cancelling the task, cancels it, and the next ask makes a new
 task. A babysit of a request that a task already keeps is refused with a
 409, so one request never has two keepers. A review and a babysit of the
 same request are independent, and each has a task of its own.
-
-Earlier releases made a goal for each review and babysit. The upgrade turns
-each of those goals into its task: the task keeps its column, sessions,
-history and usage, and the goal goes.
 
 Ariadne before this release shipped a `pr-review` and a `pr-babysit`
 workflow that you could edit. The upgrade removes both, with any edits you
@@ -417,13 +406,13 @@ A column's `ranks` says how capable a model its agent may run on: `fast` is
 quick and cheap, `balanced` is an everyday model, `frontier` is a highly
 capable one for hard work, `flagship` is a vendor's most capable and most
 costly model, for the hardest work only, and `local` runs on your own machine. A column may name more
-than one, and planning may staff it on any rank it names — `ranks: [balanced,
+than one, and the step takes a model of any rank it names — `ranks: [balanced,
 frontier]` lets either answer. `ariadne models rank` sets which model answers
 to each rank — see [Using the CLI](cli.md#work-with-tasks). A column with no
 `ranks` is staffed on whichever model the task's creator or the orchestrator
-picks. Planning assesses every task case by case, uses the smallest capable
-eligible model, and uses a more powerful eligible model only where the task
-demands justify it.
+picks. The orchestrator assesses each subtask case by case. It uses the
+smallest capable eligible model, and a more powerful one only where the work
+justifies it.
 
 ## The catalog
 
@@ -445,7 +434,7 @@ prints the document whole. Resetting puts a shipped workflow back on its
 shipped text; deleting removes one of your own. Neither verb works on the
 other kind: a shipped workflow refuses delete, and one of your own refuses
 reset. A workflow that a repository or an include still names refuses delete
-too. A goal or a task does not block the delete, because it saved its columns.
+too. A task does not block the delete, because it saved its columns.
 
 In the desktop app, the Workflows screen lists shipped and your own
 workflows in two groups, each opening a document editor with a parsed

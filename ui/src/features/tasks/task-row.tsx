@@ -51,7 +51,7 @@ const NOT_A_STOP = -1
 
 /**
  * Whether a row names its host: where the screen shows hosts (desktop-app,
- * "Host on a row under All hosts"), and for an unknown one.
+ * "Host on a row of a list over all hosts"), and for an unknown one.
  */
 export function rowNamesHost(task: TaskRowDto, showHost: boolean): boolean {
   return showHost || task.host === UNKNOWN_HOST

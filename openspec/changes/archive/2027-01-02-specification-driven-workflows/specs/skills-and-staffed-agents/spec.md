@@ -116,7 +116,7 @@ question, and such tasks are chained with dependencies.
 
 #### Scenario: The excuses
 - **WHEN** a reader checks the "Do not tell yourself" section of `spec-writing`
-- **THEN** it answers "The goal is clear enough" and "Two short questions fit in
+- **THEN** it answers "The task is clear enough" and "Two short questions fit in
   one call" with the rule to ask, one question at a time
 - **AND** it answers the two excuses about an agreement with the rule that the
   user approves after the review
@@ -316,18 +316,24 @@ findings.
 `merge` SHALL have a rule for a fast-forward that a file of the checkout of the
 base blocks: it sends the blocking paths to the requester, lands nothing more,
 changes no file there, and fast-forwards again after an update says that the
-paths are clear (`workflows`, "Blocked fast-forward of a landing"). Each other
-step and rule of `merge` stays as it is.
+paths are clear (`workflows`, "Blocked fast-forward of a landing"). "Names" in
+`merge` SHALL say that the base of a subtask is the branch of its parent, and that
+its checkout is the one that holds that branch. Each other step and rule of `merge`
+stays as it is.
 
 #### Scenario: The rule
 - **WHEN** a reader checks the failure rules of `merge`
 - **THEN** a blocked fast-forward goes to the requester, and it is not a moved
   base
 
+#### Scenario: The checkout of a parent
+- **WHEN** a reader checks "Names" in `merge`
+- **THEN** it says that for a subtask the base is the branch of its parent, and
+  that the checkout is the one that holds that branch
+
 #### Scenario: The steps
 - **WHEN** a reader compares `merge` with the release before
-- **THEN** its steps are the same: the checkout that it fast-forwards is the one
-  that its instructions name
+- **THEN** its steps are the same
 
 ### Requirement: Request of a parent in pr-babysit
 `pr-babysit` SHALL keep the request of a task with subtasks as it keeps each

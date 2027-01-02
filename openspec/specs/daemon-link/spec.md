@@ -141,12 +141,12 @@ a host that has part A.
 - **THEN** `capabilities` has `link-stream-v1`
 
 ### Requirement: Only additions of part A to the capabilities
-Part A SHALL be the only part that adds to this list, except `fleet-state-v1`
+Part A SHALL be the only part that adds to this list, except `fleet-state-v2`
 (see "Capability of part C").
 
 #### Scenario: The list
 - **WHEN** a client reads the capabilities of a host
-- **THEN** the link adds only `link-stream-v1` and `fleet-state-v1`
+- **THEN** the link adds only `link-stream-v1` and `fleet-state-v2`
 
 ### Requirement: One read of the protocol for each ready
 The source SHALL read the protocol route once for each `ready`.
@@ -209,12 +209,19 @@ link (see "Replay after a resume")
 
 ### Requirement: Source task
 A source task SHALL be a task whose remote execution context names the daemon ID
-of the source (`source_goal.daemon_id`, else `source_daemon_id`), or a legacy
-mirror task, which has an `origin_task_id`.
+of the source (`source_daemon_id`), a subtask that the host made for such a task
+(`hosts`, "Subtasks of a far task"), or a legacy mirror task, which has an
+`origin_task_id`.
 
 #### Scenario: A task of this source
 - **WHEN** the context of a task names the source
 - **THEN** it is a source task
+
+#### Scenario: A subtask made on the host
+- **GIVEN** a source task on the host
+- **WHEN** its agent creates a subtask there
+- **THEN** the subtask is a source task of the same source, at each depth of the
+  tree
 
 ### Requirement: Legacy task on every link stream
 A legacy task records no source, so it SHALL go on every link stream.
@@ -224,9 +231,9 @@ A legacy task records no source, so it SHALL go on every link stream.
 - **THEN** both streams send its events
 
 ### Requirement: Events that a link stream does not send
-A link stream SHALL send no `agent_event`, no goal event, no catalog,
-repository, permission, forge, issue, request, dashboard or attention event, and
-no `host_updated` of another host.
+A link stream SHALL send no `agent_event`, no catalog, repository, permission,
+forge, issue, request, dashboard or attention event, and no `host_updated` of
+another host.
 
 #### Scenario: A repository event
 - **WHEN** the host publishes a repository event
@@ -574,22 +581,6 @@ replay.
 - **WHEN** a held task is deleted
 - **THEN** its hold is released
 
-### Requirement: Send under way at a failed resume
-A send still under way SHALL stay stale until its recovery records the current
-task of the host.
-
-#### Scenario: A send under way
-- **WHEN** the stream does not resume during a send
-- **THEN** the task stays stale until the recovery
-
-#### Scenario: A refused send with an active goal
-- **WHEN** a send is refused while the goal is active
-- **THEN** it holds nothing back
-
-#### Scenario: A held frame
-- **WHEN** a frame of a task is held
-- **THEN** the cursor holds and the task stays stale until the replay
-
 ### Requirement: Obsolete wait at a recovery
 An obsolete wait with the same `updated_at` SHALL NOT reject that recovery.
 
@@ -729,41 +720,35 @@ the worker of the host of each task that depends on it.
 - **WHEN** a dependency merges
 - **THEN** the worker of the waiting task gets it
 
-### Requirement: Dispatch of a goal event
-A local event of a goal SHALL go to the worker of each host that has a far task
-or a source reference in that goal.
-
-#### Scenario: A goal change
-- **WHEN** a goal with far tasks on two hosts changes
-- **THEN** both workers get it
-
 ### Requirement: No other worker of an event
-No other worker SHALL get a local task or goal event.
+No other worker SHALL get a local task event.
 
 #### Scenario: An unrelated host
 - **WHEN** a host has no task or reference of the change
 - **THEN** its worker does not get the event
 
 ### Requirement: Worker acts on one object
-A worker that gets an event SHALL act on that task or goal alone.
+A worker that gets an event SHALL act on that task alone, and for an event of a
+parent on the far subtasks of it on its own host.
 
 #### Scenario: One event
 - **WHEN** a worker gets an event of one task
 - **THEN** it acts on that task only
 
 ### Requirement: No list read on an event
-A worker SHALL read no list from the host on an event: no `GET /v1/goals`, and
-no read of other far tasks or references.
+A worker SHALL read no list from the host on an event: no list of tasks, and no
+read of other far tasks or references.
 
 #### Scenario: A task change
 - **WHEN** a local task changes
 - **THEN** the worker sends no list read
 
 ### Requirement: Requests only for due actions
-A worker SHALL send a request to the host only when an action is due: a send of
-a free far task (`hosts`, "Free legacy far task"), a cancel, an authorization, a
-dependency failure, a dependency retry, a retry, or the end of a legacy linked
-goal.
+A worker SHALL send a request to the host only when an action is due: the send
+of a draft that the host did not acknowledge (`hosts`, "Replay of a lost
+creation response"), a cancel, an authorization, a dependency failure, a
+dependency retry, a retry, or a revoke of a draft (`hosts`, "Revoke by the
+follower").
 
 #### Scenario: A routed event with nothing due
 - **WHEN** an event needs no action
@@ -800,19 +785,6 @@ The worker SHALL send no read to decide.
 - **WHEN** a worker checks for a due action
 - **THEN** it sends no read
 
-### Requirement: End of a legacy linked goal
-A legacy linked goal SHALL end with `POST /v1/goals/{id}/complete` or `/cancel`
-on the linked goal id that the source recorded on its far tasks (`hosts`,
-"Stored fields of a legacy far task").
-
-#### Scenario: A completed goal
-- **WHEN** a source goal with a legacy linked goal completes
-- **THEN** the source posts to the recorded id
-
-#### Scenario: A lost send of an ended goal
-- **WHEN** the send answer of an ended goal is lost
-- **THEN** the task is recorded and its goal ended
-
 ### Requirement: No request for a mirrored write
 A write that a worker makes from a host frame SHALL cause no request to that
 host, unless a due action is found (see "Requests only for due actions").
@@ -822,20 +794,12 @@ host, unless a due action is found (see "Requests only for due actions").
 - **THEN** it sends nothing back to the host
 
 ### Requirement: Conflict reads one object
-An action that answers `409` SHALL read its one object by its id, and no list: a
-task with `GET /v1/tasks/{id}`, a linked goal with `GET /v1/goals/{id}`.
+An action that answers `409` SHALL read its one task by its id, with `GET
+/v1/tasks/{id}`, and no list.
 
 #### Scenario: A conflict
 - **WHEN** an action gets `409`
-- **THEN** the worker reads that one task or goal
-
-### Requirement: Ended linked goal and its end action
-A linked goal that is `completed` or `cancelled` SHALL end the action of a
-linked goal end, also where the answer of the first request was lost.
-
-#### Scenario: A lost goal end
-- **WHEN** the answer of the end was lost
-- **THEN** the read by id confirms the end
+- **THEN** the worker reads that one task
 
 ### Requirement: Snapshot of a conflict read
 A task read after a conflict SHALL write the snapshot as a task frame does (see
@@ -854,18 +818,6 @@ object").
 #### Scenario: An open
 - **WHEN** the link stream opens
 - **THEN** the worker makes one pass
-
-### Requirement: Retry of an unanswered request
-A request that is not answered SHALL be tried again after the far retry delay,
-for its own task or goal alone.
-
-#### Scenario: A reservation without a goal
-- **WHEN** a request for it is not answered
-- **THEN** only that item is tried again after the far retry delay
-
-#### Scenario: A reservation with no goal
-- **WHEN** a reservation of a task with no goal gets no answer
-- **THEN** it is tried again
 
 ### Requirement: Part A alone
 Part A SHALL need no other part.
@@ -1214,21 +1166,31 @@ of a default built-in skill").
 - **THEN** the digest differs and a reset repairs it
 
 ### Requirement: Digest of a workflow
-The `workflow:<name>` item SHALL cover the document.
+The `workflow:<name>` item SHALL cover the YAML document as its text.
 
 #### Scenario: A changed workflow
 - **WHEN** the document changes
 - **THEN** the digest changes
 
+#### Scenario: A changed comment
+- **WHEN** only a comment of a document changes here
+- **THEN** the digest changes, and the document is pushed
+
 ### Requirement: Digest of a repository
 The `repository:<host repository id>` item SHALL cover `default_workflow`,
-`description`, `permission_mode`, `base_branch`, `forge.enabled`,
-`forge.webhook_enabled` and `forge.poll_interval_minutes` (`hosts`, "Settings of
-a matched repository", "Webhook settings of a matched repository").
+`description`, `permission_mode`, `landing`, `specification`, `base_branch`,
+`forge.enabled`, `forge.webhook_enabled` and `forge.poll_interval_minutes`
+(`hosts`, "Settings of a matched repository", "Webhook settings of a matched
+repository").
 
 #### Scenario: A changed permission mode
 - **WHEN** the permission mode changes
 - **THEN** the digest changes
+
+#### Scenario: A landing that the host changed
+- **GIVEN** a matched repository on `merge` here
+- **WHEN** its `landing` on the host is `pr`
+- **THEN** the digest differs, and the push sets `merge` on the host
 
 ### Requirement: Digest of a learned permission
 The `learned:<host repository id>:<tool name>:<level>:<key>` item SHALL cover
@@ -1678,12 +1640,18 @@ SHALL be pushed again (see "Push of a differing item").
 - **THEN** the source pushes it again
 
 ### Requirement: Capability of part C
-A host with part C SHALL list `fleet-state-v1` in `capabilities` of `GET
+A host with part C SHALL list `fleet-state-v2` in `capabilities` of `GET
 /v1/remote-tasks/protocol`.
 
 #### Scenario: A protocol read
 - **WHEN** a client reads the protocol
-- **THEN** it lists `fleet-state-v1`
+- **THEN** it lists `fleet-state-v2`
+
+#### Scenario: A daemon of the release before
+- **GIVEN** two daemons on two releases, one of which lists `fleet-state-v1` and
+  knows the goals of a fleet state
+- **WHEN** the link between them is up
+- **THEN** no fleet state is pushed, and every other part of the link works
 
 ### Requirement: Capability read before a fleet push
 The source SHALL read the protocol route before it pushes.
@@ -1769,26 +1737,23 @@ it.
 - **WHEN** a host reads the fleet state
 - **THEN** one entry is named `local`
 
-### Requirement: Goal entries of the fleet state
-`goals` SHALL have one entry for each goal of the fleet (see "Goals of the fleet
-state"), with `id`, `title` and `status`.
-
-#### Scenario: One goal
-- **WHEN** the source has an active goal
-- **THEN** it has one entry
-
 ### Requirement: Task entries of the fleet state
-`tasks` SHALL have one entry for each task of the fleet, with `id`, `goal_id`
-(null for a task with no goal), `title`, `status` and `host`, the host that runs
-the task as the source names it (`local` for the source).
+`tasks` SHALL have one entry for each task of the fleet, with `id`, `parent_id`
+(null for a task with no parent), `title`, `status` and `host`, the host that
+runs the task as the source names it (`local` for the source).
 
 #### Scenario: A far task
 - **WHEN** a task runs on `box`
 - **THEN** its entry has the host `box`
 
+#### Scenario: A subtask
+- **GIVEN** a parent on this daemon with a subtask on `box`
+- **WHEN** a host reads the fleet state
+- **THEN** the entry of the subtask has the id of the parent, and the host `box`
+
 ### Requirement: Truncated flag
-`truncated` SHALL be true where a size limit left out a goal or a task (see
-"Goal limit of the fleet state", "Task limit of the fleet state").
+`truncated` SHALL be true where the size limit left out a task (see "Task limit
+of the fleet state").
 
 #### Scenario: More than the limit
 - **WHEN** the source has more than 500 tasks
@@ -1805,40 +1770,6 @@ session content.
 - **WHEN** the source builds a fleet state
 - **THEN** it carries no raw stats, path or session content
 
-### Requirement: Goals of the fleet state
-The goals of the fleet state SHALL be the goals of the source whose status is
-`planning` or `active`.
-
-#### Scenario: An active goal
-- **WHEN** the source has an active goal
-- **THEN** the fleet state has it
-
-### Requirement: Tasks of the fleet state
-The tasks of the fleet state SHALL be each task of those goals, and each task
-with no goal whose status is not final.
-
-#### Scenario: A task with no goal
-- **WHEN** a worker has not answered for a task with no goal
-- **THEN** the fleet state still has it
-
-#### Scenario: A removed task
-- **WHEN** a task is removed
-- **THEN** it leaves the fleet state
-
-### Requirement: Ended goal in the fleet state
-A `completed` or `cancelled` goal SHALL leave the fleet state, with its tasks.
-
-#### Scenario: An ended goal
-- **WHEN** a goal completes
-- **THEN** it leaves with its tasks
-
-### Requirement: Goal limit of the fleet state
-The fleet state SHALL have 100 goals at most: the goals that changed last.
-
-#### Scenario: Many goals
-- **WHEN** the source has more than 100 open goals
-- **THEN** the latest changed ones stay
-
 ### Requirement: Task limit of the fleet state
 The fleet state SHALL have 500 tasks at most: the tasks that changed last. An
 entry is about 200 B, against 4.4 KB for a whole task (measured), so a push
@@ -1847,19 +1778,6 @@ stays near 120 KB at most.
 #### Scenario: Many tasks
 - **WHEN** the source has more than 500 open tasks
 - **THEN** the latest changed ones stay
-
-### Requirement: Change that orders the fleet state
-A goal or a task (a mirror of a far task too) SHALL have changed when it was
-created or moved to another status (a dependency failure is one), so an edit of
-a field that the state does not hold never moves it in or out.
-
-#### Scenario: An edit of an excluded goal
-- **WHEN** an excluded goal is edited
-- **THEN** it stays out
-
-#### Scenario: A dependency failure of an excluded mirror
-- **WHEN** an excluded mirrored task fails for a dependency
-- **THEN** it moves into the state
 
 ### Requirement: Sort of the fleet lists
 The lists of the fleet state SHALL be sorted by ID.
@@ -1920,8 +1838,8 @@ with the newest content.
 - **GIVEN** the store of this daemon shows 447 task status changes in 9.5 days,
   12 in its busiest minute
 - **WHEN** that minute runs at the size limit of the fleet state
-- **THEN** it costs about 24 KB/s for each host, and a state with one active
-  goal is about 2 KB
+- **THEN** it costs about 24 KB/s for each host, and a state with one parent and
+  nine subtasks is about 2 KB
 
 ### Requirement: Retry of a failed fleet push
 A fleet push that fails SHALL be tried again after the sync retry delay, doubled
@@ -1972,7 +1890,7 @@ The part C pusher SHALL follow the local bus for the changes of the fleet
 content.
 
 #### Scenario: A local change
-- **WHEN** a goal changes
+- **WHEN** a task changes
 - **THEN** the fleet pusher sees it
 
 ### Requirement: One fleet state for each source
@@ -2052,11 +1970,11 @@ A changed fleet state SHALL publish `fleet_updated` with the `FleetStateDto`.
 - **THEN** `fleet_updated` is published
 
 ### Requirement: Scope of fleet_updated
-`fleet_updated` SHALL have no goal or task scope.
+`fleet_updated` SHALL have no task scope.
 
 #### Scenario: A scoped client
-- **WHEN** a client filters by a goal
-- **THEN** the event has no goal scope
+- **WHEN** a client filters by a task
+- **THEN** the event has no scope
 
 ### Requirement: No fleet event on the link stream
 The link stream SHALL NOT send `fleet_updated` (see "Events that a link stream
@@ -2104,3 +2022,131 @@ A push of the same revision SHALL NOT move `received_at`.
 #### Scenario: The same revision
 - **WHEN** the source sends the same revision
 - **THEN** `received_at` does not move
+
+### Requirement: First frame of a subtask that the host made
+Where a frame names a task that the source does not know, and its parent is a
+far task of the source on that host, the source SHALL record it as a far task
+under that parent, and then write it from the frame (`hosts`, "Subtasks of a far
+task in source views").
+
+#### Scenario: A new subtask
+- **GIVEN** a far task on `box`
+- **WHEN** the frame of a new subtask of it arrives
+- **THEN** the source records the subtask under that task, and no request goes
+  to `box`
+
+#### Scenario: A parent of another host
+- **GIVEN** a far task on `box`
+- **WHEN** a frame of `crate` names a subtask of it
+- **THEN** the source writes nothing
+
+### Requirement: Subtasks in the batched read
+The answer of the batched read SHALL also hold, for each task that it names,
+each subtask that the host made for it, at each depth. So a subtask that was
+made while the link was down reaches the source (see "Answer of the batched
+read").
+
+#### Scenario: A subtask made while the link was down
+- **GIVEN** a far task on `box`, and a stream that did not resume
+- **WHEN** the source reads the task in the batched read
+- **THEN** the answer has the subtask that `box` made in between, and the source
+  records it
+
+### Requirement: Send under way when a stream does not resume
+A send still under way SHALL stay stale until its recovery records the current
+task of the host. A refused send holds nothing back.
+
+#### Scenario: A send under way
+- **WHEN** the stream does not resume during a send
+- **THEN** the task stays stale until the recovery
+
+#### Scenario: A refused send
+- **WHEN** a send is refused while its parent lets the task start
+- **THEN** it holds nothing back
+
+#### Scenario: A held frame
+- **WHEN** a frame of a task is held
+- **THEN** the cursor holds and the task stays stale until the replay
+
+### Requirement: Dispatch of an event of a parent
+A local event of a task SHALL also go to the worker of each host that has a far
+subtask of it.
+
+#### Scenario: A parent with far subtasks
+- **GIVEN** a parent with far subtasks on two hosts
+- **WHEN** the parent passes its fan-out step
+- **THEN** the workers of both hosts get the event
+
+#### Scenario: A cancelled parent
+- **WHEN** that parent is cancelled
+- **THEN** both workers get the event, and each one asks its host to cancel the
+  subtask there
+
+### Requirement: Request with no answer
+A request that is not answered SHALL be tried again after the far retry delay,
+for its own task alone.
+
+#### Scenario: A subtask
+- **WHEN** a request for a far subtask gets no answer
+- **THEN** only that request is tried again after the far retry delay
+
+#### Scenario: A task with no parent
+- **WHEN** the reservation of a task with no parent gets no answer
+- **THEN** it is tried again
+
+### Requirement: Digest format with the repository options
+A host whose repository digest covers the `landing` and the `specification`
+SHALL answer another digest `format` than a host of the release before. So each
+of two daemons on two releases falls back to the full push (see "Unknown digest
+format").
+
+#### Scenario: An older host
+- **GIVEN** a source of this release, and a host of the release before
+- **WHEN** the source reads the digest of the host
+- **THEN** the full push runs, by the rules of `hosts`, "Workflows and options
+  of a host of the release before"
+
+#### Scenario: An older source
+- **GIVEN** a source of the release before, and a host of this release
+- **WHEN** the source reads the digest
+- **THEN** its full push runs, and the host refuses each document in the text
+  form
+
+### Requirement: Open tasks of the fleet state
+The tasks of the fleet state SHALL be each task with no parent that is not
+`finished` or `cancelled`, and each subtask below one of them, whatever the
+status of that subtask.
+
+#### Scenario: A finished subtask
+- **GIVEN** a parent that waits for its subtasks, with one `finished` subtask
+- **WHEN** a host reads the fleet state
+- **THEN** it has the parent and the subtask
+
+#### Scenario: A task that no worker answered for
+- **WHEN** a worker has not answered for a task with no parent
+- **THEN** the fleet state still has it
+
+#### Scenario: A removed task
+- **WHEN** a task is removed
+- **THEN** it leaves the fleet state
+
+### Requirement: Ended tree in the fleet state
+A `finished` or `cancelled` task with no parent SHALL leave the fleet state,
+with each subtask below it.
+
+#### Scenario: An ended parent
+- **WHEN** a parent finishes
+- **THEN** it leaves with its subtasks
+
+### Requirement: Change that orders the tasks of the fleet state
+A task (a far one too) SHALL have changed when it was created or moved to
+another status, of which a dependency failure is one. So an edit of a field that
+the state does not hold never moves it in or out.
+
+#### Scenario: An edit of an excluded task
+- **WHEN** an excluded task is edited
+- **THEN** it stays out
+
+#### Scenario: A dependency failure of an excluded far task
+- **WHEN** an excluded far task fails for a dependency
+- **THEN** it moves into the state

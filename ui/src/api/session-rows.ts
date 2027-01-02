@@ -103,8 +103,8 @@ const LIVE: readonly SessionStatus[] = ["starting", "running", "idle"]
 
 /**
  * Whether the daemon lists a session under these filters. A far session is in
- * a list of its task or of a task above it alone (`hosts`, "Worker sessions in
- * a filtered list"). `inTree` is the answer for the `tree` filter, which no
+ * a list of its task or of a task above it alone (`hosts`, "Worker sessions in a
+ * list of a task"). `inTree` is the answer for the `tree` filter, which no
  * field of a session gives.
  */
 export function sessionBelongs(

@@ -1,7 +1,7 @@
 # Sending tasks to other hosts
 
-A host is another machine that runs its own Ariadne daemon. A goal can send
-some of its tasks to a host. That host runs the agents of the task with its own
+A host is another machine that runs its own Ariadne daemon. A task or a subtask
+can run on a host. That host runs the agents of the task with its own
 repositories, its own agents and its own models.
 
 Add and set up a host first. See [Using the CLI](cli.md) for `ariadne host`.
@@ -41,15 +41,16 @@ When a host cannot be reached, the desktop marks its cached task progress as
 potentially stale. A worker task panel shows the saved source title and workflow.
 For a standalone task created without a title, a title set by its agent
 appears on both the source and the worker.
-A source goal link uses the configured host whose daemon identity matches the
-saved source. If none matches, the panel shows the source identity as unavailable.
+A link from a worker task to its parent uses the configured host whose daemon
+identity matches the saved source. If none matches, the panel shows the source
+identity as unavailable.
 The desktop resolves the execution worker by daemon identity as well. It labels
 a worker that has no matching configured host as unconfigured. Cancellation and
 retry feedback follows the status returned by the daemon.
 
 ## How the orchestrator chooses
 
-While it plans, the orchestrator does these steps:
+Before it creates the subtasks, the orchestrator of a task does these steps:
 
 1. It calls `list_hosts`. Each host has a `name`, a `status`, a `sync.state`
    and the `sync.missing_repositories` of the host. Each host also has its
@@ -62,11 +63,10 @@ While it plans, the orchestrator does these steps:
 
 ## How the daemon places a task
 
-The daemon picks the host of a task that names no host. This applies to a task
-of a goal and to a task with no goal. It happens when the task can start: the
-goal runs and the dependencies of the task are done. So the choice uses the
-load of that moment, not of the plan. A host that you or the orchestrator name
-stays fixed.
+The daemon picks the host of a task or a subtask that names no host. It happens
+when the task can start. A subtask can start when its parent passed the step and
+its dependencies are done. So the choice uses the load of that moment. A host
+that you or the orchestrator name stays fixed.
 
 A host is eligible only when all of these are true:
 
@@ -201,7 +201,7 @@ one. A refused move changes nothing.
 
 A move works from this daemon to a host, from a host to this daemon, and from
 one host to another. The task keeps its id, title, description, branch, agents,
-dependencies and goal. The agent conversation does not move. A task that moves
+dependencies and parent. The agent conversation does not move. A task that moves
 off this daemon loses its local sessions and posts.
 
 On the new host, the task waits for its dependencies again and then starts on
@@ -241,7 +241,7 @@ the host must answer. If you removed the host, only the record here goes.
 
 ## A named base on another host
 
-A goal or a task with no goal can [name its base branch](how-it-works.md#name-a-base-branch).
+A task can [name its base branch](how-it-works.md#name-a-base-branch).
 This machine sends that name to the host with the task. The host starts the task
 branch at the named base of its remote, also when its own repository is on
 another base.
@@ -336,14 +336,14 @@ daemon that sends tasks to it (the source). The copy lists:
 
 - the hosts of the source, with their status, colour, load level and sync
   state;
-- each goal of the source that is `planning` or `active`;
-- each task of those goals, and each task with no goal that has not ended,
-  with the host that runs it.
+- each task of the source that has no parent and has not ended, with the host
+  that runs it;
+- each subtask of such a task, with its parent and its host.
 
 The copy has no raw load figure, no description, no path, no repository and no
-session content. It keeps at most 100 goals and 500 tasks, the ones that
-changed last, and cuts a title at 120 characters. A goal that ended leaves the
-copy with its tasks.
+session content. It keeps at most 500 tasks, the ones that changed last, and
+cuts a title at 120 characters. A task with no parent that ended leaves the copy
+with its subtasks.
 
 The source sends the copy when the host becomes `ready`, and after each change
 of what it lists. It sends one copy each second at most. A failed send is
@@ -361,7 +361,7 @@ The rules are in [`daemon-link`](../openspec/specs/daemon-link/spec.md).
 
 ## What you do
 
-- Check that each host is `ready` in `ariadne host ls` before you start a goal.
+- Check that each host is `ready` in `ariadne host ls` before you create a task.
 - In the desktop app, open the hosts drop down to read the sync state and the
   sync problems of each host. The drop down is the one place for sync problems.
 - Wait until `sync.state` is `in_sync`, or the host can lack a skill or a setting.

@@ -543,27 +543,34 @@ Both the model and the effort SHALL come off the session row, so no launch of a
 session moves either.
 
 #### Scenario: A relaunch
-- **GIVEN** a changed goal pin
+- **GIVEN** a staffed agent whose pin changed after its session started
 - **WHEN** a session relaunches
 - **THEN** it keeps its started model and effort
 
 ### Requirement: Session context in the environment
 A staffed launch SHALL carry the session context in its environment —
-`ARIADNE_SESSION_ID`, `ARIADNE_LAUNCH_ID`, `ARIADNE_GOAL_ID`, `ARIADNE_SEAT`,
-`ARIADNE_SOCKET`, and `ARIADNE_TASK_ID` for a task seat. A pull-request session
-is the exception for the goal id (see "Context of a pull-request session").
+`ARIADNE_SESSION_ID`, `ARIADNE_LAUNCH_ID`, `ARIADNE_SEAT`, `ARIADNE_SOCKET`, and
+`ARIADNE_TASK_ID` for a task seat, the orchestrator seat included. A
+pull-request session carries the id of its request (see "Context of a
+pull-request session").
 
 #### Scenario: Every launch
 - **WHEN** a session launches
 - **THEN** the agent and the MCP server get the context
 
+#### Scenario: An orchestrator
+- **WHEN** the agent of a fan-out step launches
+- **THEN** its environment has `ARIADNE_TASK_ID` with the id of its task, and
+  the seat `orchestrator`
+
 ### Requirement: Working directory of a launch
-A staffed launch SHALL run in the seat's worktree, or the repository for the
-orchestrator.
+A staffed launch SHALL run in the worktree of its task, the orchestrator
+included. The orchestrator of a task with no worktree runs in the repository
+(`repositories-branches-and-worktrees`).
 
 #### Scenario: An orchestrator
-- **WHEN** an orchestrator launches
-- **THEN** it runs in the repository
+- **WHEN** the orchestrator of a task on `specification` launches
+- **THEN** it runs in the worktree of that task
 
 ### Requirement: Codex full-access mode
 Every `codex-acp` process SHALL carry `INITIAL_AGENT_MODE` set to
@@ -640,11 +647,11 @@ OpenCode configuration.
 - **THEN** the user's configuration is unchanged
 
 ### Requirement: Context of a pull-request session
-A pull-request session SHALL carry `ARIADNE_PULL_REQUEST_ID` and no goal id.
+A pull-request session SHALL carry `ARIADNE_PULL_REQUEST_ID` in its environment.
 
 #### Scenario: A pull-request session
 - **WHEN** it launches
-- **THEN** it has the request id and no `ARIADNE_GOAL_ID`
+- **THEN** it has the request id
 
 ### Requirement: Fresh launch id for each process
 The launch id SHALL be fresh for every process started under a session row. That
@@ -705,7 +712,8 @@ The OpenCode process setting SHALL derive from the launch record.
 - **THEN** it comes from the launch file's record
 
 ### Requirement: First prompt of an orchestrator spawn
-Orchestrator spawns SHALL carry their briefing as the first prompt.
+Orchestrator spawns SHALL carry their briefing as the first prompt, as the spawn
+of each other step agent does.
 
 #### Scenario: An orchestrator
 - **WHEN** it spawns
@@ -860,21 +868,6 @@ fresh spawn.
 - **WHEN** its seat runs again
 - **THEN** a fresh agent is spawned
 
-### Requirement: No revive for a cancelled goal
-A session of a cancelled goal SHALL NOT be revived.
-
-#### Scenario: A cancelled goal
-- **WHEN** a revive is asked
-- **THEN** it is refused
-
-### Requirement: Revive for a completed goal
-A completed goal SHALL permit revival without changing the goal
-(`sessions-terminals-and-logs`).
-
-#### Scenario: A completed goal
-- **WHEN** its session is revived
-- **THEN** it runs and the goal stays completed
-
 ### Requirement: Revive of the same row
 A revive SHALL bring back the very row it names, on the same agent and model.
 
@@ -910,3 +903,20 @@ Discovery SHALL also run once when the daemon starts.
 #### Scenario: A daemon start
 - **WHEN** the daemon starts
 - **THEN** discovery runs once
+
+### Requirement: No revive for a cancelled task
+A session of a cancelled task SHALL NOT be revived.
+
+#### Scenario: A cancelled task
+- **GIVEN** a session of the orchestrator of a cancelled task
+- **WHEN** a revive is asked
+- **THEN** it is refused
+
+### Requirement: Revive for a finished task
+The session of the orchestrator of a `finished` task SHALL permit revival
+without changing the task (`sessions-terminals-and-logs`, "Resume without a
+worktree").
+
+#### Scenario: A finished task
+- **WHEN** the session of its orchestrator is revived
+- **THEN** it runs, and the task stays `finished`

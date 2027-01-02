@@ -5,12 +5,12 @@
 In scope:
 
 - reading issues from enabled forge repositories
-- creating a goal from an issue
+- creating a task from an issue
 
 Out of scope:
 
 - forge detection and enablement (`forge-integration`)
-- goal planning (`planning-a-goal`)
+- the flow of a task on `specification` (`planning-a-goal`)
 - the landing procedure
 - the CLI and desktop conventions (`command-line-interface`, `desktop-app`)
 
@@ -91,59 +91,12 @@ One issue SHALL be read from `.../issues/<number>`.
 - **WHEN** one issue is read
 - **THEN** the call is on `.../issues/<number>`
 
-### Requirement: Issue URL of a goal
-A goal MAY store an `issue_url`, and SHALL NOT be required to have one.
-
-#### Scenario: A goal with no issue
-- **WHEN** a goal is created with no `issue_url`
-- **THEN** it is no error
-
-### Requirement: Issue URL in the goal answer
-The answer of a goal SHALL carry its `issue_url`.
-
-#### Scenario: A goal from an issue
-- **WHEN** a goal with an `issue_url` is read
-- **THEN** the answer has the URL
-
-### Requirement: Issue in the orchestrator briefing
-An orchestrator briefing for a goal with an issue URL SHALL name the issue.
-
-#### Scenario: The briefing
-- **WHEN** the orchestrator of an issue goal is briefed
-- **THEN** the briefing names the issue
-
-### Requirement: Closes line of each request
-That briefing SHALL require every author request body to say `Closes <url>`.
-
-#### Scenario: The briefing
-- **WHEN** the orchestrator of an issue goal is briefed
-- **THEN** the briefing states the `Closes` line
-
 ### Requirement: Issue list command
 `ariadne issue ls --repo <id|path> [--all]` SHALL read the issue list.
 
 #### Scenario: A repository and a filter
 - **WHEN** `ariadne issue ls` runs with `--repo` and `--all`
 - **THEN** it reads that repository's issues with that filter
-
-### Requirement: Goal from an issue on the command line
-`ariadne goal create --from-issue <url> --model ...` SHALL read the issue detail
-and use its title and body when `--title` and `-d` are absent.
-
-#### Scenario: A goal with no title
-- **WHEN** `goal create --from-issue` runs with no `--title` and no `-d`
-- **THEN** the goal takes the issue's title and body through the route
-
-#### Scenario: The flags
-- **WHEN** `goal create` and `issue ls` get their issue flags
-- **THEN** the CLI accepts them
-
-### Requirement: Issue URL of an inspect
-`ariadne goal inspect` SHALL print the issue URL.
-
-#### Scenario: An issue goal
-- **WHEN** `goal inspect` runs on a goal from an issue
-- **THEN** it prints the issue URL
 
 ### Requirement: Issues tab of the Forge screen
 The Issues tab of the Forge screen, at `#/forge/issues`, SHALL list issues from
@@ -182,12 +135,12 @@ filters.
 ### Requirement: Order of an issue row
 A row SHALL read in one order: Issue, Labels, Assignees, Updated, then the
 shared row menu (`desktop-app`, "Row menu of an application table"), which
-offers Create goal.
+offers Create task.
 
 #### Scenario: A wide row
 - **WHEN** a wide issue row renders, in Chromium and in WebKit
-- **THEN** its columns are left to right in this order, with nothing scrolled and
-  every part inside its cell
+- **THEN** its columns are left to right in this order, with nothing scrolled
+  and every part inside its cell
 
 #### Scenario: The keyboard
 - **WHEN** the keyboard moves through a row
@@ -196,7 +149,7 @@ offers Create goal.
 ### Requirement: Issue cell
 Issue SHALL show the title, a link to the issue named by its number and title.
 Under it, one muted line shows the number, the repository and the dot of each
-host that lists it (`desktop-app`, "Host on a row under All hosts").
+host that lists it (`desktop-app`, "Host on a row of a list over all hosts").
 
 #### Scenario: An issue on two hosts
 - **WHEN** two hosts list one issue
@@ -336,14 +289,14 @@ Refresh SHALL read the issues from the forge again.
 - **WHEN** Refresh is clicked
 - **THEN** the issues are read again
 
-### Requirement: Create goal from an issue
-Create goal in an issue's row menu SHALL open the New dialog on Goal
-(`desktop-app`, "Kinds of the New dialog", "Title and URL of an issue in a
-create") with the issue's body, repository and host.
+### Requirement: Create task from an issue
+Create task in an issue's row menu SHALL open the New dialog (`desktop-app`,
+"Issue in the create of the New dialog") with the issue's body, repository and
+host.
 
 #### Scenario: A chosen issue
-- **WHEN** Create goal is chosen on an issue
-- **THEN** the goal dialog opens filled from it
+- **WHEN** Create task is chosen on an issue
+- **THEN** the New dialog opens filled from it
 
 ### Requirement: Issue line of the description
 The description SHALL end with a blank line and `Issue: <url>`.
@@ -352,35 +305,116 @@ The description SHALL end with a blank line and `Issue: <url>`.
 - **WHEN** the dialog is filled from an issue
 - **THEN** the description ends with the issue line
 
-### Requirement: No title field for an issue goal
-The dialog SHALL show no title field.
-
-#### Scenario: A goal from an issue
-- **WHEN** the dialog is filled from an issue
-- **THEN** it has no title field
-
 ### Requirement: Title and URL of the create
 The create SHALL send the issue's title and URL.
 
 #### Scenario: A send
-- **WHEN** a goal from an issue is created
+- **WHEN** a task from an issue is created
 - **THEN** the request has the issue's title and URL
 
-### Requirement: Model of an issue goal
-The model and its effort SHALL come from the choices of the last goal, where the
-host of the issue has them.
+### Requirement: Agents of a task from an issue
+The agents of a task from an issue SHALL come from the choices of the last
+create on the same workflow, where the host of the issue has their models
+(`desktop-app`, "Agent rows of the New dialog").
 
 #### Scenario: A saved model
-- **WHEN** a goal is filled from an issue and the host has the saved model
-- **THEN** it takes only the model and its effort from the saved choices
+- **WHEN** a task is filled from an issue, and the host has the saved models
+- **THEN** each row has its saved model and effort
 
 #### Scenario: A host with no saved model
-- **WHEN** the issue's host does not have the saved model
-- **THEN** the model is left empty
+- **WHEN** the issue's host does not have the saved model of a row
+- **THEN** the model of that row is empty
 
-### Requirement: Link of the goal panel
-The goal panel SHALL link to the issue.
+### Requirement: Issue URL of a task
+A task with no parent MAY store an `issue_url`, and SHALL NOT be required to
+have one. A create of a subtask with an `issue_url` is refused: the issue
+belongs to the task at the top of its tree.
 
-#### Scenario: A goal from an issue
-- **WHEN** the panel of an issue goal is open
+#### Scenario: A task with no issue
+- **WHEN** a task is created with no `issue_url`
+- **THEN** it is no error
+
+#### Scenario: A task from an issue
+- **WHEN** a task with no parent is created with an `issue_url`
+- **THEN** the task stores it
+
+#### Scenario: A subtask
+- **WHEN** a create of a subtask has an `issue_url`
+- **THEN** it is refused
+
+### Requirement: Issue URL in the task answer
+The answer of a task SHALL carry its `issue_url`, or null where it has none.
+
+#### Scenario: A task from an issue
+- **WHEN** a task with an `issue_url` is read
+- **THEN** the answer has the URL
+
+### Requirement: Issue in the first briefing
+The briefing of the first agent of a task with an `issue_url` SHALL name the
+issue.
+
+#### Scenario: A task on the specification workflow
+- **GIVEN** a task from an issue on `specification`
+- **WHEN** the agent of `specify` is briefed
+- **THEN** the briefing names the issue
+
+#### Scenario: A later step
+- **WHEN** the agent of a later step of that task is briefed
+- **THEN** its briefing has no issue line of its own
+
+### Requirement: Closes line of the landing
+The first briefing of a task from an issue SHALL require the line `Closes <url>`
+in the landing of the task: in the body of its request, or in the message of its
+squash commit where the task lands by a merge.
+
+#### Scenario: A landing by a request
+- **GIVEN** a task from an issue in a repository whose `landing` is `pr`
+- **WHEN** its first agent is briefed
+- **THEN** the briefing asks for the `Closes` line in the body of the request
+
+#### Scenario: A landing by a merge
+- **GIVEN** a task from an issue in a repository whose `landing` is `merge`
+- **WHEN** its first agent is briefed
+- **THEN** the briefing asks for the `Closes` line in the message of the squash
+  commit
+
+#### Scenario: A request of a subtask
+- **WHEN** a subtask of that task lands on the branch of its parent
+- **THEN** no `Closes` line is asked of it
+
+### Requirement: Task from an issue on the command line
+`ariadne task create --from-issue <url>` SHALL read the issue detail and use its
+title and body when `--title` and `-d` are absent.
+
+#### Scenario: A task with no title
+- **WHEN** `task create --from-issue` runs with no `--title` and no `-d`
+- **THEN** the task takes the issue's title and body through the route
+
+#### Scenario: The flags
+- **WHEN** `task create` and `issue ls` get their issue flags
+- **THEN** the CLI accepts them
+
+#### Scenario: A subtask
+- **WHEN** a user gives `--from-issue` and `--parent`
+- **THEN** it is a usage error, and nothing is sent
+
+### Requirement: Issue URL of a task inspect
+`ariadne task inspect` SHALL print the issue URL of a task that has one.
+
+#### Scenario: A task from an issue
+- **WHEN** `task inspect` runs on a task from an issue
+- **THEN** it prints the issue URL
+
+### Requirement: No title field for an issue
+The New dialog SHALL show no title field for an issue.
+
+#### Scenario: A task from an issue
+- **WHEN** the dialog is filled from an issue
+- **THEN** it has no title field
+
+### Requirement: Issue link of the task panel
+The task panel SHALL link to the issue of the task.
+
+#### Scenario: A task from an issue
+- **WHEN** the panel of a task from an issue is open
 - **THEN** it links to the issue

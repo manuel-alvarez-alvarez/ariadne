@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 
 /**
- * The `Group` control of the tasks board (desktop-app, "Place of the Group control"): the same
- * tasks
- * under their parents, in sections by state, or as one flat list.
+ * The `Group` control of the tasks board (desktop-app, "Group control in the
+ * header"): the same tasks under their parents, in sections by state, or as one
+ * flat list.
  */
 
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react"

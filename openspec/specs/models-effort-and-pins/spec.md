@@ -11,8 +11,8 @@ In scope:
 - the model catalog, and which of it the user allows
 - the `<agent>:<model>` spelling
 - effort levels
-- where a pin may be set: the orchestrator of the goal, and each agent that a
-  task staffs
+- where a pin may be set: each agent that a task staffs, the orchestrator of a
+  fan-out step included
 - how a running session keeps what it started on
 
 Out of scope:
@@ -94,22 +94,6 @@ A pin SHALL be stored whole, as typed, as the model of its row.
 - **WHEN** the database schema is read
 - **THEN** it names agents by registry id alone
 
-### Requirement: Split at launch
-The launch SHALL split the pin again at the first `:`, and hand the agent the model
-half.
-
-#### Scenario: A launch
-- **WHEN** an agent is launched on a pin
-- **THEN** it gets the model half
-
-#### Scenario: A discovered id
-- **WHEN** a discovered catalog id pins agents through the API
-- **THEN** it reaches the command of the registry
-
-#### Scenario: A goal with a model
-- **WHEN** a goal is created with a model
-- **THEN** it plans on it
-
 ### Requirement: Effort belongs to its model
 An effort SHALL say how deeply a model reasons, and belong to the model that it runs
 at.
@@ -187,11 +171,12 @@ the model left behind does not travel with it.
 - **THEN** the old effort does not stay
 
 ### Requirement: Pin of the orchestrator
-A goal SHALL carry the pin of the orchestrator.
+The pin of an orchestrator SHALL be the pin of its staffed agent, the agent of
+the fan-out step of its task, as for each other step agent.
 
 #### Scenario: An orchestrator respawn
 - **WHEN** the orchestrator is launched again
-- **THEN** it stays on the pin of the goal
+- **THEN** it stays on the pin of its staffed agent
 
 ### Requirement: Pins of the staffed agents
 Every other pin SHALL sit on the agent that the task staffs
@@ -235,8 +220,8 @@ on the old pin stays as history (`workflows`).
 - **THEN** a new session starts on the new pin
 
 ### Requirement: Switch moves the pin
-A switch SHALL move the pin of the seat: the pin of the staffed agent for a column
-agent, the pin of the goal for an orchestrator.
+A switch SHALL move the pin of the seat, which is the pin of the staffed agent
+for a column agent and for an orchestrator alike.
 
 #### Scenario: A column agent
 - **WHEN** a column agent is switched
@@ -244,7 +229,7 @@ agent, the pin of the goal for an orchestrator.
 
 #### Scenario: An orchestrator
 - **WHEN** the orchestrator is switched
-- **THEN** the pin of the goal moves
+- **THEN** the pin of its staffed agent moves
 
 ### Requirement: Switch with a gateway model
 A switch to or from a gateway model SHALL be a cross-agent switch
@@ -1147,3 +1132,19 @@ the model settings to the hosts at once (`hosts`, "Model push at once").
 #### Scenario: A write
 - **WHEN** a write succeeds
 - **THEN** the settings are pushed
+
+### Requirement: Split of a pin at launch
+The launch SHALL split the pin again at the first `:`, and hand the agent the
+model half.
+
+#### Scenario: A launch
+- **WHEN** an agent is launched on a pin
+- **THEN** it gets the model half
+
+#### Scenario: A discovered id
+- **WHEN** a discovered catalog id pins agents through the API
+- **THEN** it reaches the command of the registry
+
+#### Scenario: A task with a model for its first step
+- **WHEN** a task is created with a model for the agent of `specify`
+- **THEN** that agent writes the specification on it

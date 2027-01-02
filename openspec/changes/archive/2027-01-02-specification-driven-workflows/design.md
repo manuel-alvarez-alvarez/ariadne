@@ -26,8 +26,8 @@ What exists, and what shapes the approach:
   columns as a list: a completion goes to index + 1, and a failure to index - 1.
   `scheduler/pull_requests.rs` and `ariadne-store/src/tasks.rs` make the same
   assumption.
-- **The store** holds two kinds of work. `goals` has a status, a workflow (a
-  foreign key into `workflows`) and its saved columns in `goal_steps`. `tasks` has
+- **The store** holds two kinds of work. `goals` has a status, the name of a
+  workflow and its saved columns in `goal_steps`. `tasks` has
   a nullable `goal_id`, one `step`, a branch and a worktree path. A task without
   a goal saves its own columns in `remote_task_steps`, and its workflow name in
   `task_workflows`, which has no foreign key. An orchestrator session names a goal
@@ -1660,10 +1660,10 @@ screen and no command changes.
   path.
 - **A host of the release before is `failed` in the sync until its update.** → One
   problem says it, and its work under way goes on.
-- **Between two tasks of this goal, the tree holds a part of the model.** The
-  foreign key from a goal to its workflow blocks the removal of the two old
-  workflows before the goals are converted. → See the order below. The change is
-  archived once, by the last task.
+- **Between two tasks of this goal, the tree holds a part of the model.** A goal
+  names a removed workflow until the goals are converted. It runs on its saved
+  columns, and needs only the name. → See the order below. The change is archived
+  once, by the last task.
 
 ## Migration Plan
 
@@ -1676,8 +1676,8 @@ database of a user sees is one upgrade, in this order:
 2. The new columns of a task and of its saved steps.
 3. The rename of a workflow of the user under the name `plan-build`, and then
    the conversion of each goal, each task of a goal and each session, event and
-   usage row. After it, no row names a goal, and no foreign key points from work
-   to a workflow. The migration records each goal in planning.
+   usage row. After it, no row names a goal. The migration records each goal in
+   planning.
 4. At the open, after the migrations, in one transaction:
    1. the conversion of each stored document to YAML;
    2. the seeding of `specification` and `develop-review-land`;
@@ -1696,8 +1696,9 @@ On the feature branch:
   forms. `develop-review-merge` and `develop-review-pr` are shipped in YAML from
   that change until the task that removes them.
 - `landed-gate` lands before `convert-goals`. Until the conversion, a goal still
-  names its workflow, so `landed-gate` drops that foreign key in its own
-  migration: a goal has its saved columns and needs only the name.
+  names its workflow. The schema has no foreign key from a goal to its workflow,
+  so `landed-gate` removes the two old workflows and changes no goal: a goal has
+  its saved columns and needs only the name.
 
 There is no way back. A database that the new release opened does not open in
 the release before, as for each other migration.

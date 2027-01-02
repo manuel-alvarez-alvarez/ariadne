@@ -56,8 +56,7 @@ login beside it.
 The same checkout — the same host, owner and repository name — can only be
 enabled on one registered repository row at a time, even registered twice
 under two base branches. To work on another base, do not register the checkout
-again. [Name the base](how-it-works.md#name-a-base-branch) on the goal or the
-task.
+again. [Name the base](how-it-works.md#name-a-base-branch) on the task.
 
 ## Every review starts manually
 
@@ -123,8 +122,7 @@ not accept keeps the code, with a reply that says why. It **resolves no
 thread**: resolving a thread, once its reply satisfies you, is yours to
 do. A failed check it fixes only where the request's own change causes
 it; a failure from the base branch, a flaky test or the forge goes to
-the orchestrator — or, for a keeper, to you — and it changes nothing for
-it. It never pushes to another branch. Before it runs the checks of the
+you, and it changes nothing for it. It never pushes to another branch. Before it runs the checks of the
 files a fix changed, it integrates a moved base branch
 inside a fix batch, for confirmed conflicts or when news says the forge requires it.
 Confirmed conflicts wake the babysitter even with pending checks and no reviewer comment.
@@ -194,10 +192,10 @@ setting to fall back to. The session starts rounds under the rules above.
 It posts its review as a comment on your own request, since no forge takes a change
 request from a request's own author. Starting it closes the dialog and,
 once the daemon has the agent up, opens that session's console in the
-panel. **Stop review**, in the same menu, takes it down. Starting a review makes one task with
-no goal, on one fixed `review` column, and that task's agent is that session:
+panel. **Stop review**, in the same menu, takes it down. Starting a review makes one task,
+on one fixed `review` column, and that task's agent is that session:
 the panel links it as **Review task**, and it shows on the board like any
-other task without a goal. It finishes when the request merges. A close
+other task. It finishes when the request merges. A close
 without merging fails it. **Stop review**, or cancelling the task, cancels it; see [Pull request reviews and babysits](workflows.md#pull-request-reviews-and-babysits).
 The model must have a rank that column allows. The panel's Sessions tab lists the
 review session, and the task's keeping agent where a task opened the
@@ -266,14 +264,14 @@ session's console in the panel, the same way starting a review does. An
 **Ariadne babysitting** pill marks the panel while one runs, beside
 Ariadne reviewing, and the row shows a **Babysit** row whose pill links to
 the keeper session. **Stop babysit**, in the same menu, takes it down. Starting makes one
-task with no goal, on one fixed `babysit` column, and that task's agent is
+task, on one fixed `babysit` column, and that task's agent is
 the keeper session: the panel links it as **Babysit task**, and it shows on
-the board like any other task without a goal. A merge finishes it. A close
+the board like any other task. A merge finishes it. A close
 without merging fails it. **Stop babysit**, or cancelling the task, cancels it. The panel's Sessions tab lists the keeper
 session beside a review's.
 
-The keeper session loads `pr-babysit` — the same skill a task's `pr`
-column stages — and any other skill you pick. Its worktree is a local
+The keeper session loads `pr-babysit` — the same skill the agent of a
+landing column holds — and any other skill you pick. Its worktree is a local
 branch of its own, `ariadne/keep-<id>`, cut from the request's head, never
 a detached checkout: the keeper commits a fix there and pushes it onto the
 request's own head branch. The same refusal a reviewer's own spawn makes
@@ -634,7 +632,7 @@ The same checkout's remote — the same host, owner and name — is already
 enabled on that repository row, commonly the same checkout registered a
 second time under another base branch. One forge repository is enabled on one
 row at a time. Work from that row. For another base branch,
-[name the base](how-it-works.md#name-a-base-branch) on the goal or the task. To
+[name the base](how-it-works.md#name-a-base-branch) on the task. To
 use the new row instead, disable the integration on the other row first.
 
 For Ariadne, only main requires linear history. Merge main into published PR branches and push normally.

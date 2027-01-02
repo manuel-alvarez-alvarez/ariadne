@@ -183,13 +183,19 @@ orchestrator", "Questions of a column agent").
   cannot go on, and no other seat is told to ask
 
 ### Requirement: Owner of the planning rules
-The three rules of the orchestrator seat text (see "Orchestrator seat text")
-SHALL be in that text alone; the `orchestration` skill states its phases, never
-these three.
+Of the three rules of the orchestrator seat text (see "Orchestrator seat text"),
+the rule that no code is written and no file is changed SHALL be in that text
+alone. The `orchestration` skill SHALL state its phases and the two other rules:
+no open point of the specification is decided alone, and the user is asked only
+when a subtask cannot go on (`skills-and-staffed-agents`, "Questions in
+orchestration").
 
 #### Scenario: The orchestration skill
 - **WHEN** the skill is read
-- **THEN** it has none of the three rules
+- **THEN** it says to ask the user only when a subtask cannot go on, and to
+  decide no point of a wrong specification
+- **AND** it does not have the rule that no code is written and no file is
+  changed
 
 ### Requirement: Calls of the orchestration phases
 The calls of each `orchestration` phase and the model rules SHALL be in the

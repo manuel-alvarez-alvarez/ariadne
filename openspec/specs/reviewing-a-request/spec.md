@@ -4,8 +4,7 @@
 
 Any open request, regardless of its author or assigned reviewers, gets a review
 session once the user asks Ariadne for one — never on its own. The ask makes one
-staffed task with no goal, and the review session is that task's agent. The
-daemon starts rounds on a new head, a reply or an ask. The forge approval stays
+staffed task, and the review session is that task's agent. The daemon starts rounds on a new head, a reply or an ask. The forge approval stays
 the user's. Ariadne gives no forge approval of its own for a request.
 
 In scope:
@@ -717,12 +716,12 @@ The panel SHALL show the daemon's refusal text of a new review turn.
 - **THEN** the panel shows its text
 
 ### Requirement: Review task of an ask
-A review ask SHALL make one task of the review operation, with no goal, and a stop
-or an end finishes it.
+A review ask SHALL make one task of the review operation, with no parent, and a
+stop or an end finishes it.
 
 #### Scenario: A first ask
 - **WHEN** the user asks for a review
-- **THEN** one task with no goal and no orchestrator is made
+- **THEN** one task with no parent and no orchestrator is made
 - **AND** the task and the request name each other
 
 ### Requirement: Shared lifecycle of PR operations
@@ -753,13 +752,13 @@ stays it until a stop or the next ask.
 - **THEN** it stays the open one until the next start
 
 ### Requirement: Column of a review task
-The task SHALL belong to no goal, with the fixed `review` column (`workflows`,
-"Column of a review operation") as its one column, snapshotted as a goal-less
-task's columns are, and `pr-review` as its workflow name.
+The task SHALL have no parent, with the fixed `review` column (`workflows`,
+"Column of a review operation") as its one column, saved as the steps of each
+other task are, and `pr-review` as its workflow name.
 
 #### Scenario: The task of a review
 - **WHEN** a review task is read
-- **THEN** it has no goal, the column `review` and the workflow `pr-review`
+- **THEN** it has no parent, the column `review` and the workflow `pr-review`
 
 ### Requirement: Agent of a review task
 The task SHALL be `in_progress` on that column at once, with one agent: the pin of
@@ -779,12 +778,12 @@ session").
 - **THEN** the request's pass starts and watches the session
 
 ### Requirement: Session of a review task
-The session SHALL carry the task and the agent, so the board, the task panel, the
-session panel, its history and its usage read it as any goal-less task's.
+The session SHALL carry the task and the agent, so the board, the task panel,
+the session panel, its history and its usage read it as any other task's.
 
 #### Scenario: The board
 - **WHEN** the board shows a review task
-- **THEN** it reads the session as that of any goal-less task
+- **THEN** it reads the session as that of any other task
 
 ### Requirement: Repeated ask keeps the task
 A repeated ask SHALL keep the open task and its agent, and move the pin and skills
@@ -909,17 +908,6 @@ The desktop's request panel SHALL link the task, and `pr show` prints it.
 #### Scenario: A reviewed request
 - **WHEN** the panel shows a reviewed request
 - **THEN** it links the task
-
-### Requirement: Upgrade of operation goals
-The upgrade to this shape SHALL turn each review or babysit goal from before into
-its task: the task keeps its column, workflow name, sessions and history, loses its
-goal, and is the open one where the goal was still active; the goals and
-the pull request fields of a goal go.
-
-#### Scenario: An upgrade with operation goals
-- **WHEN** the database is upgraded
-- **THEN** each review and babysit goal is its goal-less task, and ordinary goals
-  stay as they were
 
 ### Requirement: Tools of the reviewer seat
 The reviewer PR seat SHALL list `get_pull_request`, `get_diff`, `list_comments`,

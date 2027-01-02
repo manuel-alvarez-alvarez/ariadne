@@ -828,10 +828,12 @@ The orchestrator reads this meaning with each model when it lists them, and
 staffs the lowest rank that covers the task. Give `flagship` to one model of a
 vendor at most: only you can set it, as only you can set `local`. A [model of an AI
 gateway](ai-gateways.md#run-claude-code-on-a-model) always has the rank `local`,
-and refuses another one. A task can change its model before it starts:
+and refuses another one. A task can change its models before it starts.
+`--agent` replaces the whole staffing, so name each step that takes an agent:
 
 ```sh
-ariadne task update <task-id> --model codex-acp:<model-id> --effort high
+ariadne task update <task-id> --agent develop=codex-acp:<model-id>@high \
+    --agent review=claude-acp:<model-id>
 ```
 
 `task update` applies only while a task is pending or ready. How agents'
@@ -971,8 +973,7 @@ S]... [--attach]` asks Ariadne to review a request of your own
 `--model` is required with neither `--stop` nor `--again`, since there is no repository
 setting to fall back to, and the model must be ranked `balanced`,
 `frontier` or `flagship`, the band of the [fixed `review` column](workflows.md#pull-request-reviews-and-babysits).
-The ask makes one task with no goal; `pr inspect` prints its id as `review
-task`. `--skill` loads another skill beside `pr-reviewer`, which
+The ask makes one task; `pr inspect` prints its id as `review task`. `--skill` loads another skill beside `pr-reviewer`, which
 every review loads anyway; repeat it for more than one. `--attach` waits for
 the review session to start and opens its console, with `ariadne attach`. `ariadne pr review <repo> <number> --stop` stops Ariadne's
 review and cannot be combined with `--model`, `--effort`, `--skill` or
@@ -988,8 +989,8 @@ no task opened
 ([`babysitting-a-request-by-hand`](../openspec/specs/babysitting-a-request-by-hand/spec.md)), the same way `pr review` asks for a review:
 `--model` is required with neither `--stop` nor `--again`, and the model must be ranked `balanced`,
 `frontier` or `flagship`, the band of the [fixed `babysit`
-column](workflows.md#pull-request-reviews-and-babysits). The ask makes one task with
-no goal; `pr inspect` prints its id as `babysit task`. `--skill` loads another
+column](workflows.md#pull-request-reviews-and-babysits). The ask makes one task;
+`pr inspect` prints its id as `babysit task`. `--skill` loads another
 skill beside `pr-babysit`, which every keeper session loads anyway. `--attach`
 waits for the keeper session to start and opens its console. `ariadne pr
 babysit <repo> <number> --stop` stops it, and cannot be combined with
@@ -1109,7 +1110,7 @@ ariadne workflow rm my-workflow
 
 `create` and `update` read the document from `--file`, or from stdin where
 none is named or where `-` names it. `check` parses a draft without saving it anywhere: it prints
-the document's columns, or the line a syntax rule broke on. `show` prints
+the steps, the subflows and the members of the document, or the line a syntax rule broke on. `show` prints
 the document whole, through `$PAGER`; `--format json` prints the DTO.
 
 ### Create a task
@@ -1139,7 +1140,8 @@ has no model, the command fails and names it:
 ariadne task create -d "Add the rate limiter" --repo ~/projects/api \
     --workflow develop-review-land --model codex-acp:<model-id> \
     --agent review:code-review=claude-acp:<model-id>@high
-ariadne task update <task-id> --agent develop=codex-acp:<other-model-id>
+ariadne task update <task-id> --agent develop=codex-acp:<other-model-id> \
+    --agent review=claude-acp:<model-id>
 ```
 
 Leaving the `:SKILLS` half out stages the column's own skills. `task update
@@ -1165,19 +1167,16 @@ task. See [`goal-and-task-lifecycle`](../openspec/specs/goal-and-task-lifecycle/
 the subtasks of a task, and `--tree <task-id>` lists the task and each subtask
 below it.
 
-New tasks assigned to a remote host start as blocked worker drafts.
-The source goal keeps their references and cached progress. The worker owns their execution and staffing.
-Execution starts after the approval of the plan and dependency completion across hosts.
-Both daemons use the same task ID. The worker needs no corresponding goal.
-Older remote mirrors and linked goals keep their existing lifecycle.
-
+A task that you create on a remote host starts there as a worker draft, which the
+source authorizes at the create. The source keeps a reference to the task and its
+cached progress. The host owns its execution and its staffing. Both daemons use
+the same task ID.
 Use the task commands of the source to inspect and control this work.
 Disconnected tasks retain acknowledged progress and show `(unreachable)`.
 Cancellation remains pending until the worker confirms its outcome. A completion that wins cancellation stays finished.
 The worker records dependency failures. An explicit source retry restores a blocked draft on the same task ID.
-Execution still waits for source approval and completed dependencies.
-The source retains cancellation coordination after goal deletion until the worker answers.
-Workers need `remote-tasks-v1` and the `source-dependency-controls-v1` capability.
+Workers need `remote-tasks-v1` and the capabilities `source-dependency-controls-v1`
+and `task-tree-v1`.
 An incompatible worker produces an upgrade instruction before task creation.
 
 `task ls` shows each task's current column in a `step` column, and `--step
@@ -1189,7 +1188,7 @@ column. `task inspect` prints the workflow, the landing, the current
 column, and one line per column — its skills, its pin, and its session.
 For a task with subtasks, its `tokens` block also has a `with subtasks` line:
 the spend of the task and of each subtask below it.
-On a worker, inspection uses the task’s saved workflow without a worker goal.
+On a worker, inspection uses the saved workflow of the task.
 With `--host all`, a source projection and worker response appear once.
 `task history` paints the column a move left and the one it entered beside
 the statuses. `workflow show` prints the columns of a workflow, each with

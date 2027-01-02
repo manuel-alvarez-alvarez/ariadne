@@ -26,14 +26,14 @@ log_filter = "info,ariadne_daemon=debug"
 cli_bin = "/usr/local/bin/ariadne" # runs the Ariadne MCP server for ACP sessions
                                    # (default: sibling of ariadned, else
                                    # `ariadne` on the daemon's own PATH)
-delete_merged_worktrees = true     # remove task worktrees after merge, and every
-                                   # task's worktree once its goal is cancelled or
-                                   # completed (default); false keeps them all for
-                                   # inspecting the work
+delete_merged_worktrees = true     # remove task worktrees after merge, and the
+                                   # worktree of each subtask once its parent is
+                                   # finished or cancelled (default); false keeps
+                                   # them all for inspecting the work
 delete_merged_branches = true      # only applies to a merged task's branch, when
                                    # worktrees are deleted too: a kept task worktree
-                                   # pins its branch, and cancelling or completing a
-                                   # goal never deletes a branch
+                                   # pins its branch, and the end of a parent never
+                                   # deletes the branch of a subtask
                                    # another worktree on the branch goes too when it
                                    # is under ~/.ariadne/worktrees and has nothing to
                                    # lose; any other keeps the branch
@@ -595,7 +595,7 @@ has, and tries again one day later. To stop the download, set
 `GET /v1/prices` gives the table, in USD for each million tokens. See
 [`model-prices`](../openspec/specs/model-prices/spec.md).
 
-The API gives the cost of each session, task and goal as `usage.cost_usd`. It is
+The API gives the cost of each session and task as `usage.cost_usd`. It is
 the cost that the agent reports, or a cost from the tokens and these prices. A
 later price does not change a stored cost. See
 [`http-api-event-stream-and-usage`](../openspec/specs/http-api-event-stream-and-usage/spec.md).
@@ -608,8 +608,8 @@ Ariadne shows the cost in USD beside the tokens, such as `$1.42`:
 - in the usage block of `ariadne task inspect` and
   `session inspect`, whose JSON output carries `usage.cost_usd`;
 - in the status row of the console;
-- on the goal line, the task row, the task card, the goal and task panels and
-  the sessions of the desktop app;
+- on the task row, the task card, the task panel and the sessions of the
+  desktop app;
 - in the cost panels of the [dashboard](metrics.md#the-dashboard).
 
 A cost below one cent reads `<$0.01`, a cost from $1000 reads as `$1.2k`, and a
@@ -681,8 +681,8 @@ session, so that session's tool calls scope themselves to the right task
 without asking. `ARIADNE_SESSION_ID` names the session. `ARIADNE_SEAT` is
 `orchestrator`, `agent`, `explainer`, or — beside a pull request session —
 `reviewer` or `keeper`.
-An orchestrator's session gets `ARIADNE_GOAL_ID` alone; a task's column
-agent gets `ARIADNE_GOAL_ID` and `ARIADNE_TASK_ID` both.
+A session of a task, the session of its orchestrator included, gets
+`ARIADNE_TASK_ID`.
 `ARIADNE_PULL_REQUEST_ID` is set instead, on a session reviewing or keeping a
 pull request. `ARIADNE_EXPLANATION_ID` names the explanation of an
 `explainer` session. `ARIADNE_STEP` is the odd one out: the MCP server reads it as the

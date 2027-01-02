@@ -192,6 +192,60 @@ Its TCP connection is off by default; set `tcp_listen` in
 
 Desktop Settings shows the saved daemon address and the live connection state. Saving an address starts a connection attempt. If it fails, start the daemon, check `tcp_listen`, and select Retry connection. The connection status opens daemon logs. See "Live connection status in Settings" in [`desktop-app`](../openspec/specs/desktop-app/spec.md).
 
+## What the upgrade from a release with goals changes
+
+The first start of the new daemon converts your data, and you run no command for
+it. Back up `~/.ariadne` first: an earlier release cannot open the converted
+database. The `ariadne goal` commands are gone. Use `ariadne task`.
+
+**Goals.** Each goal becomes a task with the same id, title, repository, named
+base, sessions, events and usage. Its tasks become its
+[subtasks](workflows.md#a-step-with-subtasks). They keep their status, branches,
+agents and columns, and they end on those columns.
+
+| The goal was | The task is |
+| --- | --- |
+| active | in progress |
+| completed | finished |
+| cancelled | cancelled |
+| in planning | cancelled, with each of its open tasks |
+
+For a goal in planning, Ariadne also creates a new task on
+[`specification`](workflows.md#the-specification-workflow). It has the title,
+the repository and the named base of the goal, and its agents take the model and
+the effort of the orchestrator of the goal. The new task starts with no approval.
+
+A task that comes from a goal records `plan-build` as its workflow. No workflow
+of yours can take that name. A workflow of yours under it gets the name
+`plan-build-2`, or the next free number.
+
+A review or a babysit that an earlier release ran as a goal is one task.
+
+**Plan documents.** They are gone. The description of the task of a goal holds
+the description of the goal, then the text of its plan document: the approved
+revision, else the last one.
+
+**Workflow documents.** Each stored workflow file in the old text form, which
+starts with `workflow <name>`, is written again in YAML with the same columns.
+One that the old rules refuse stays as it is, and `ariadne workflow ls` marks
+it. No task runs on it until you save a YAML document over it. Convert your own
+files before you use them with `ariadne workflow create --file`. See
+[Workflows](workflows.md#a-document-of-an-earlier-release).
+
+The upgrade removes `develop-review-merge` and `develop-review-pr` where you did
+not change them. One that you changed stays as your own workflow.
+
+**Repositories.** Each repository gets the two
+[options](configuration.md#options-of-a-repository). The landing is `pr` where
+the default workflow was `develop-review-pr`, and `merge` for each other one.
+The specification tool is `openspec`. A repository whose default workflow the
+upgrade removes gets `specification`.
+
+**Hosts.** Update each host to the same release. An older host gets no new task,
+no moved task, no workflow and no repository option from this machine. The work
+that it has goes on to its end. See
+[Work between two releases](hosts.md#work-between-two-releases).
+
 ## Removing Ariadne
 
 The uninstaller reads `~/.ariadne/install.env` as fixed `KEY=value` data; it

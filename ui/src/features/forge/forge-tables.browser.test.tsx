@@ -45,7 +45,8 @@ const LOCAL = {
 }
 /**
  * A named worker with a long name, so every row names its host (desktop-app,
- * "Host on a row under All hosts"). It answers at its own path of the stubbed daemon.
+ * "Host on a row of a list over all hosts"). It answers at its own path of the
+ * stubbed daemon.
  */
 const WORKER = {
   ...LOCAL,

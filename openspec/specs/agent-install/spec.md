@@ -1108,7 +1108,7 @@ capability, no degradation and a null `rejection_reason`.
 | `index_version` | the version of the index, or null |
 | `install` | null, or `{version, kind, installed_at}` of the record |
 | `upgrade_version` | the version of the index where it is newer than the installed one, else null |
-| `pinned` | true when an unfinished goal or task pins a model of the agent |
+| `pinned` | true when an unfinished task pins a model of the agent |
 | `operation` | null, or the `AgentOperationDto` that runs or that failed last |
 ```
 

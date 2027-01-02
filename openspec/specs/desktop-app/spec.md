@@ -20,9 +20,8 @@ Out of scope:
 
 Known gaps:
 
-- The goal panel, the session panel, the session detail view, the task card, the
-  goal actions and the attention list have no test file of their own. Only the
-  tests that mount the screens around them exercise what they draw.
+- The session panel has no test file of its own. Only the tests that mount the
+  screens around it exercise what it draws.
 - An event of a session that the app never read cannot say whether the total of a
   paged sessions list had it (see "Total of a cached sessions list"). The total
   stays, and the next page that the app reads corrects it.
@@ -52,8 +51,7 @@ Known gaps:
   status row 2 drops its facts"). The jsdom tests give the widths. The browser
   test only shows that both status rows stay whole and in order from 560 to 240
   CSS pixels.
-- The jsdom test of the columns of the goals board (see "Columns that hide on a
-  narrow board") reads the classes that set the floor and the hide widths, and
+- The jsdom test of the columns of the tasks board (see "Widths at which a board column hides") reads the classes that set the floor and the hide widths, and
   not the drawn widths. The browser test proves the fit at 33.9rem, but no test
   proves the width at which each column hides.
 
@@ -117,68 +115,24 @@ The shell SHALL have a sidebar that ends in the connection status of the daemon.
 - **THEN** the rail shows the mark alone in the place of the wordmark
 - **AND** the tooltip of the mark says `Ariadne`
 
-### Requirement: Height of the screen header
-The shell SHALL have one screen header, 3rem high.
-
-#### Scenario: The header of the Goals screen
-- **WHEN** the Goals screen is open in a window 1400 CSS pixels wide
-- **THEN** its screen header is 48 CSS pixels high
-
-### Requirement: Screen name as the only level-one heading
-The screen header SHALL have the name of the screen as its only `h1`.
-
-#### Scenario: The name of the Goals screen
-- **WHEN** the Goals screen is open
-- **THEN** the page has one `h1`, with the text `Goals`
-
-#### Scenario: The description of a screen
-- **GIVEN** a screen with a description
-- **WHEN** the pointer is over the name of the screen in the header
-- **THEN** a tooltip shows the description
-
 ### Requirement: Controls that a screen gives to the header
 The current screen SHALL supply its filters, view controls, pickers and actions
 to the screen header. Another requirement states the tabs, the count and the
 actions that a screen adds (see "One layout and action model for each header").
 
 #### Scenario: An action of a screen
-- **GIVEN** a screen with the action **New goal**
+- **GIVEN** a screen with the action **New**
 - **WHEN** the screen is open in the shell
-- **THEN** **New goal** shows at the end of the screen header, before
-  **Settings**
+- **THEN** **New** shows at the end of the screen header, before **Settings**
 
 ### Requirement: Measure of the header space
 The screen header SHALL measure the widths of the controls and the space that is
 available after the fixed actions.
 
 #### Scenario: A window that becomes wider
-- **GIVEN** a Goals screen 900 CSS pixels wide with folded controls
+- **GIVEN** a Tasks screen 900 CSS pixels wide with folded controls
 - **WHEN** the window becomes 1400 CSS pixels wide
 - **THEN** the header measures again and has no **Filters** button
-
-### Requirement: Inline controls of the screen header
-The screen header SHALL show all controls inline if they fit.
-
-#### Scenario: A wide Goals screen
-- **WHEN** the Goals screen is open in a window 1400 CSS pixels wide
-- **THEN** the header shows `Group` and `Tree` inline
-- **AND** it has no **Filters** button
-
-### Requirement: Filters button of the screen header
-If the controls do not all fit, the screen header SHALL reserve room for one
-**Filters** button and put the controls that do not fit, in order, in the
-popover of that button.
-
-#### Scenario: A narrow Goals screen
-- **GIVEN** the Goals screen in a window 900 CSS pixels wide
-- **WHEN** the user clicks **Filters**
-- **THEN** the popover shows `Tree`
-
-#### Scenario: A folded filter of the Sessions screen
-- **GIVEN** the route `#/sessions?q=build` in a window 900 CSS pixels wide
-- **WHEN** the user picks **Last 7 days** in the activity filter of the popover
-- **THEN** the URL has `?since=`
-- **AND** the URL keeps `?q=build`
 
 ### Requirement: Count on the Filters button
 The **Filters** button SHALL count the folded filters that have a value other
@@ -203,20 +157,6 @@ A control of the screen header SHALL NOT move while its own popup is open.
 - **THEN** the filter stays in its place while the popup is open
 - **AND** the filter folds after the popup closes
 
-### Requirement: Icons of the fixed header controls
-Below 72rem, the fixed controls of the screen header, which are the status tabs
-of the goals and the attention control, SHALL show icons without labels.
-
-#### Scenario: A Goals header of 60rem
-- **WHEN** the header of the Goals screen is 60rem wide
-- **THEN** the status tabs show their icons without labels
-- **AND** the attention control shows its icon without a label
-
-#### Scenario: Fixed controls that fit
-- **WHEN** the window of the Goals screen has a width from 920 to 1280 CSS
-  pixels
-- **THEN** the title and the fixed controls fit in the header
-
 ### Requirement: Gaps of a narrow screen header
 Below 48rem, the gaps of the screen header SHALL be tighter.
 
@@ -238,7 +178,7 @@ narrowest header.
 
 #### Scenario: The narrowest header with a two-digit count
 - **GIVEN** 12 items that need attention
-- **WHEN** the header of the Goals screen or of the Agents screen is 36rem wide
+- **WHEN** the header of the Tasks screen or of the Agents screen is 36rem wide
 - **THEN** the header shows the whole title
 
 ### Requirement: Primary buttons in the screen header
@@ -246,21 +186,8 @@ Primary buttons, such as **New** and **Add machine**, SHALL stay inline in the
 screen header.
 
 #### Scenario: New beside the Filters button
-- **WHEN** the Goals screen is 900 CSS pixels wide and shows **Filters**
+- **WHEN** the Tasks screen is 900 CSS pixels wide and shows **Filters**
 - **THEN** **New** shows inline in the header
-
-### Requirement: One row in the screen header
-The screen header SHALL stay one row high at every window width, also with a
-pinned inspector.
-
-#### Scenario: A pinned inspector beside the Goals screen
-- **GIVEN** a window 1152 CSS pixels wide with a pinned inspector
-- **WHEN** the header of the Goals screen is 576 CSS pixels wide
-- **THEN** the header is 48 CSS pixels high
-
-#### Scenario: A narrow window
-- **WHEN** the window becomes 900 CSS pixels wide
-- **THEN** the height of the header does not change
 
 ### Requirement: What a control keeps in the screen header
 Each control in the screen header SHALL keep its accessible name, its behavior,
@@ -279,8 +206,8 @@ its URL state, and its loading Skeleton where it has one.
 Without the shell, a screen SHALL show its controls in place.
 
 #### Scenario: A screen with an action and no shell
-- **WHEN** a screen with the action **New goal** shows without the shell
-- **THEN** the screen shows **New goal** in place, and no heading
+- **WHEN** a screen with the action **New** shows without the shell
+- **THEN** the screen shows **New** in place, and no heading
 
 #### Scenario: A screen with a filter and no shell
 - **WHEN** a screen with the filter `Tree` shows without the shell
@@ -305,15 +232,15 @@ A select in the screen header SHALL name what it holds in its own text, such as
 A toggle in the screen header SHALL be one button with its text inside.
 
 #### Scenario: The Tree toggle
-- **WHEN** the Goals screen shows its header
+- **WHEN** the Tasks screen shows its header
 - **THEN** `Tree` is one button with the text `Tree` inside it
 
-### Requirement: Controls of the Goals header
-The Goals screen SHALL show `Group`, `Tree` and the task count in the screen
+### Requirement: Controls of the Tasks header
+The Tasks screen SHALL show `Group`, `Tree` and the task count in the screen
 header.
 
 #### Scenario: A board without view controls
-- **WHEN** the Goals screen is open in a window 1400 CSS pixels wide
+- **WHEN** the Tasks screen is open in a window 1400 CSS pixels wide
 - **THEN** the header has `Group`, `Tree` and the count of the tasks
 - **AND** the board has no `Group` and no `Tree`
 
@@ -401,30 +328,6 @@ in the screen header.
 - **WHEN** the user changes the document of a workflow
 - **THEN** the screen header shows **Save** and **Discard**
 
-### Requirement: Detail pane
-The details of a goal, a task, a session and a pull request (`pull-requests`)
-SHALL occupy one pane that floats over the screen at its right edge.
-
-#### Scenario: An open goal
-- **WHEN** the user opens `#/goals?goal=g1`
-- **THEN** a pane with the goal floats over the board
-- **AND** the pane is not a modal dialog
-
-### Requirement: Contents of the pane from the URL
-The URL SHALL select the contents of the pane.
-
-#### Scenario: Another goal in the URL
-- **GIVEN** a pane that shows the goal of `?goal=g1`
-- **WHEN** the URL changes to `?goal=g2`
-- **THEN** the same one pane shows the goal `g2`
-
-### Requirement: Screen behind the pane
-The screen SHALL keep its full width and its layout behind the pane.
-
-#### Scenario: The board behind an open goal
-- **WHEN** a goal is open over the board
-- **THEN** the board is alone in its row of the shell, at its full width
-
 ### Requirement: Scrim of the pane
 The pane SHALL have a scrim under it, over the screen, with the same style token
 as the scrim of a dialog.
@@ -432,19 +335,6 @@ as the scrim of a dialog.
 #### Scenario: The look of the scrim
 - **WHEN** a pane is open over a screen
 - **THEN** the scrim darkens the screen as the scrim of a dialog does
-
-### Requirement: Click on the scrim
-A click on the scrim SHALL close the pane, the same as the close button.
-
-#### Scenario: A click beside an open goal
-- **GIVEN** the URL `#/goals?goal=g1`
-- **WHEN** the user clicks the scrim
-- **THEN** the pane closes and the URL is `#/goals`
-
-#### Scenario: The scrim of an expanded pane
-- **GIVEN** a pane that is expanded
-- **WHEN** the user clicks the scrim
-- **THEN** the pane closes
 
 ### Requirement: Tab inside the pane
 Tab SHALL stay inside the pane while the pane is open.
@@ -484,20 +374,6 @@ The scrim SHALL fade in, unless the system asks for reduced motion.
 - **GIVEN** a system that asks for reduced motion
 - **WHEN** a pane opens
 - **THEN** its scrim does not fade in
-
-### Requirement: First focus of the pane
-The pane SHALL open on the first control of its panel, and not on a control of
-the frame.
-
-#### Scenario: A panel with a button
-- **GIVEN** a panel whose first control is a button below its header
-- **WHEN** its pane opens
-- **THEN** that button has the focus, and Pin, Expand and Close do not
-
-#### Scenario: A task with a goal
-- **WHEN** the pane of a task opens and the task names its goal
-- **THEN** the breadcrumb to the goal has the focus
-- **AND** it shows the same focus ring as the other controls of the app
 
 ### Requirement: Expanded pane
 A toggle beside the close button SHALL expand the pane to near-fullscreen,
@@ -583,124 +459,35 @@ Below `md`, the pane SHALL cover the screen at full width.
 - **WHEN** a pane is open in a window narrower than `md`
 - **THEN** the pane is as wide as the window
 
-### Requirement: One panel in the pane
-The pane SHALL hold one panel at a time. A task opened from a goal replaces the
-panel of the goal and does not stack on it.
-
-#### Scenario: A task from the session view of a goal
-- **GIVEN** a pane that shows a session of a goal
-- **WHEN** the user opens a task of that goal
-- **THEN** the pane has the panel of the task alone
-- **AND** the session view of the goal is not in the page
-
-### Requirement: Breadcrumb from a task to its goal
-A task that replaced a goal in the pane SHALL have a breadcrumb back, which
-reopens the goal in the place of the task.
-
-#### Scenario: Back to the goal
-- **GIVEN** a task that the user opened from the goal `Ship the widget`
-- **WHEN** the user clicks the breadcrumb `Ship the widget`
-- **THEN** the pane shows the goal in the place of the task
-
-### Requirement: Session drill-downs in the pane
-A session drill-down SHALL use the same pane.
-
-#### Scenario: A session of a goal
-- **WHEN** the user opens `#/goals?goal=g1&tab=sessions&session=s1`
-- **THEN** the one pane shows the session `s1`
-
-### Requirement: Close of the pane outright
-Escape inside the pane, or the close control of the pane, SHALL close the pane
-outright. It never goes back to a goal that a task replaced, also not from a URL
-that names both.
-
-#### Scenario: Escape on a task from a goal
-- **GIVEN** a task that replaced its goal in the pane
-- **WHEN** the user presses Escape in the pane
-- **THEN** the pane is closed, and the goal does not come back
-
-#### Scenario: A URL with a goal and a task
-- **GIVEN** the first page of the app, `#/goals?goal=g1&task=t1`
-- **WHEN** the user closes the pane
-- **THEN** the URL has no `?goal=` and no `?task=`
-
-#### Scenario: Escape in an expanded pane
-- **WHEN** the user presses Escape in an expanded pane
-- **THEN** the pane closes
-
-#### Scenario: Escape outside the pane
-- **WHEN** the user presses Escape while a control of the board has the focus
-- **THEN** the pane stays open
-
 ### Requirement: History after a close of the pane
 A close of the pane SHALL preserve the existing history.
 
 #### Scenario: Back after a close
-- **GIVEN** a goal that the user opened from the board and then closed
+- **GIVEN** a task that the user opened from the board and then closed
 - **WHEN** the user goes back
-- **THEN** the goal does not open again
-
-### Requirement: Focus after a close of the pane
-A close of the pane SHALL return the focus to the control that opened it, where
-that control is still on the screen.
-
-#### Scenario: A goal opened from the board
-- **GIVEN** a goal that the user opened by its link on the board
-- **WHEN** the pane closes
-- **THEN** that link has the focus
-
-#### Scenario: An expanded pane
-- **GIVEN** a goal that the user opened by its link on the board and expanded
-- **WHEN** the pane closes
-- **THEN** that link has the focus
-
-### Requirement: Focus in a replacement panel
-A panel that replaces another one SHALL keep the focus inside the new pane.
-
-#### Scenario: A task opened from a goal
-- **GIVEN** a goal that the user opened from the board
-- **WHEN** the user opens one of its tasks
-- **THEN** the focus is in the pane of the task
+- **THEN** the task does not open again
 
 ### Requirement: Opener of a replacement panel
 An old panel SHALL give the first opener to the panel that replaces it. The
 close of the final pane returns the focus to that opener if it remains mounted.
 
 #### Scenario: A close of the replacement task
-- **GIVEN** a goal that the user opened by its link on the board, and a task
+- **GIVEN** a task that the user opened by its link on the board, and a subtask
   that replaced it
-- **WHEN** the user closes the task
-- **THEN** the link of the goal on the board has the focus
+- **WHEN** the user closes the subtask
+- **THEN** the link of the task on the board has the focus
 
 #### Scenario: A close after the breadcrumb
-- **GIVEN** a goal opened from the board, a task that replaced it, and the
-  breadcrumb back to the goal
-- **WHEN** the user closes the goal
-- **THEN** the link of the goal on the board has the focus
-
-### Requirement: Focused control that disappears
-If a focused control disappears, the focus SHALL return to the pane itself,
-unless another control already has the focus. This includes the controls inside
-the modal portals of the pane: a cancel of a goal or a task, a retry of a task,
-and a collapse of the expanded console or diff.
-
-#### Scenario: A canceled goal or task
-- **WHEN** the user confirms **Cancel goal** or **Cancel task** in its dialog
-- **THEN** the focus is in the pane
-
-#### Scenario: A retried task
-- **WHEN** the user picks **Retry task** in the menu of the panel
-- **THEN** the focus is in the pane
-
-#### Scenario: A collapsed console or diff
-- **WHEN** the user collapses the expanded console or the expanded diff
-- **THEN** the focus is in the pane
+- **GIVEN** a task opened from the board, a subtask that replaced it, and the
+  breadcrumb back to the task
+- **WHEN** the user closes the task
+- **THEN** the link of the task on the board has the focus
 
 ### Requirement: Focus of an open dialog over the pane
 An open dialog SHALL retain its own focus.
 
 #### Scenario: A confirmation over a pane
-- **WHEN** the user picks **Cancel goal** and its confirmation opens
+- **WHEN** the user picks **Cancel task** and its confirmation opens
 - **THEN** the focus is in the confirmation, and not in the pane
 
 ### Requirement: Header of the pane
@@ -709,18 +496,6 @@ The header of the pane SHALL NOT shrink.
 #### Scenario: A panel with a long body
 - **WHEN** the body of a panel is longer than the window
 - **THEN** the header of the pane keeps its full height
-
-### Requirement: Body of the pane
-The body of the pane SHALL scroll within the height that remains, with one
-full-height child for the session view.
-
-#### Scenario: A long goal
-- **WHEN** the contents of a goal are higher than the space below the header
-- **THEN** the body of the pane scrolls
-
-#### Scenario: A session in the pane
-- **WHEN** the pane shows a session
-- **THEN** the session view fills the height of the body
 
 ### Requirement: Pin inspector control
 In the shell, **Pin inspector** SHALL appear from a window width of 72rem.
@@ -770,14 +545,6 @@ A pinned inspector SHALL NOT keep Tab inside it.
 #### Scenario: Tab from the last stop of a pinned inspector
 - **WHEN** the user presses Tab on the last stop of a pinned inspector
 - **THEN** the focus does not go back to the first stop of the inspector
-
-### Requirement: Region of the pinned inspector
-The pinned inspector SHALL remain a named nonmodal region.
-
-#### Scenario: A pinned goal
-- **WHEN** the user pins the pane of the goal `Ship the widget`
-- **THEN** the pane is a region with the name `Ship the widget`, and no modal
-  dialog
 
 ### Requirement: Dialogs of the pinned inspector
 A nested dialog of a pinned inspector SHALL retain its modal semantics, its
@@ -845,31 +612,16 @@ the drafts, the position in the transcript and the original focus-return target.
 A mode change of the pane SHALL write no URL and no history entry.
 
 #### Scenario: An unpin on the Skills screen
-- **GIVEN** a pinned pane at `#/skills?goal=g1`
+- **GIVEN** a pinned pane at `#/skills?task=t1`
 - **WHEN** the user unpins it
-- **THEN** the URL is still `#/skills?goal=g1`
-
-### Requirement: Pin across panels
-The pin SHALL be a lasting preference of the reader. It stays when one panel
-replaces another in the open pane: a task replaces its goal, the breadcrumb
-brings the goal back, or one row replaces another.
-
-#### Scenario: From a goal to its task and back
-- **GIVEN** a pinned goal panel
-- **WHEN** the user opens one of its tasks and then clicks the breadcrumb
-- **THEN** the pane is pinned with the task, and then with the goal
-
-#### Scenario: From row to row
-- **GIVEN** a pinned task panel beside the board
-- **WHEN** the user opens the row of another task
-- **THEN** the pane shows that task and is pinned
+- **THEN** the URL is still `#/skills?task=t1`
 
 ### Requirement: Pin after a close
 A close of the pane SHALL keep the pin.
 
 #### Scenario: A close and a new open
 - **GIVEN** a pinned pane that the user closed
-- **WHEN** the user opens a goal from the board
+- **WHEN** the user opens a task from the board
 - **THEN** the pane is pinned
 
 ### Requirement: Pin after a restart
@@ -877,12 +629,12 @@ An app restart SHALL keep the pin, which the app holds in `localStorage`.
 
 #### Scenario: A pin across a restart
 - **GIVEN** a pinned pane
-- **WHEN** the app restarts and the user opens a goal
+- **WHEN** the app restarts and the user opens a task
 - **THEN** the pane is pinned
 
 #### Scenario: An unpin across a restart
 - **GIVEN** a pane that the user unpinned
-- **WHEN** the app restarts and the user opens a goal
+- **WHEN** the app restarts and the user opens a task
 - **THEN** the pane is an overlay
 
 ### Requirement: Pinned open of the next pane
@@ -906,22 +658,13 @@ Only **Unpin inspector** SHALL clear the pin.
 - **WHEN** the user expands it, collapses it and closes it, and opens a new pane
 - **THEN** the new pane is pinned
 
-### Requirement: Next pane after an unpin
-After **Unpin inspector**, the next pane SHALL open as an overlay.
-
-#### Scenario: A goal after an unpin
-- **GIVEN** a pane that the user unpinned and closed
-- **WHEN** the user opens a goal
-- **THEN** its pane is not pinned
-- **AND** its header has **Pin inspector** with `aria-pressed` at `false`
-
 ### Requirement: Opener of a narrow pane with the pin on
 A pane that opens in a window narrower than 72rem with the pin on SHALL keep its
 opener as the focus-return target.
 
 #### Scenario: A close in a narrow window
 - **GIVEN** the pin on and a window 1000 CSS pixels wide
-- **WHEN** the user opens a goal from a control and closes its pane
+- **WHEN** the user opens a task from a control and closes its pane
 - **THEN** that control has the focus
 
 ### Requirement: Pinned pane and the sidebar
@@ -929,17 +672,16 @@ A pinned pane SHALL follow the left sidebar: an entry of the sidebar opens its
 screen with the same panel open and pinned.
 
 #### Scenario: Each entry of the sidebar
-- **GIVEN** a pinned goal panel
+- **GIVEN** a pinned task panel
 - **WHEN** the user clicks each entry of the sidebar in turn
 - **THEN** each screen opens with that panel open and pinned
 
 ### Requirement: Params of a carried panel
 The link of a sidebar entry SHALL take the params of the pinned panel itself:
-`?pr=`, `?task=`, `?goal=` or `?session=`, with `?tab=`, `?session=` and
-`?host=`.
+`?pr=`, `?task=` or `?session=`, with `?tab=`, `?session=` and `?host=`.
 
 #### Scenario: A task on its History tab
-- **GIVEN** a pinned pane at `#/goals?task=t1&tab=history&host=local`
+- **GIVEN** a pinned pane at `#/tasks?task=t1&tab=history&host=local`
 - **WHEN** the user clicks **Skills**
 - **THEN** the URL is `#/skills?task=t1&tab=history&host=local`
 
@@ -949,19 +691,11 @@ The link of a sidebar entry SHALL take the params of the pinned panel itself:
 - **THEN** the URL is `#/skills?pr=p1&tab=sessions&session=s1`
 
 #### Scenario: A panel tab and the tab of the Permissions screen
-- **GIVEN** a pinned goal panel with `?tab=description` on the Permissions
+- **GIVEN** a pinned task panel with `?tab=description` on the Permissions
   screen
 - **WHEN** the user picks the AI tab of the screen
-- **THEN** the URL is `#/permissions?goal=g1&tab=description&section=ai`
+- **THEN** the URL is `#/permissions?task=t1&tab=description&section=ai`
 - **AND** the panel stays on its Description tab
-
-### Requirement: Filters of the screen that a carried panel leaves
-The link of a sidebar entry SHALL take no filter of the screen that it leaves.
-
-#### Scenario: A search on the Goals screen
-- **GIVEN** a pinned task panel at `#/goals?task=t1&q=x&status=all`
-- **WHEN** the user clicks **Hosts**
-- **THEN** the URL has `?task=t1`, and no `?q=` and no `?status=`
 
 ### Requirement: Carried panel of the same entity
 A carried panel of the same entity SHALL stay mounted, with its drafts, its
@@ -992,7 +726,7 @@ An unpinned pane SHALL NOT follow the sidebar: the sidebar link opens the bare
 screen.
 
 #### Scenario: An unpinned task panel
-- **GIVEN** an unpinned pane at `#/goals?task=t1`
+- **GIVEN** an unpinned pane at `#/tasks?task=t1`
 - **WHEN** the user clicks **Skills**
 - **THEN** the URL is `#/skills` and no pane is open
 
@@ -1006,137 +740,20 @@ screen.
 - **THEN** the URL is `#/skills` and later `#/forge/issues`
 - **AND** no pane opens
 
-### Requirement: Pinned goal panel on every screen
-A pinned goal panel SHALL stay open on every screen.
-
-#### Scenario: A pinned goal on the Skills screen
-- **GIVEN** a pinned goal panel on the board
-- **WHEN** the user clicks **Skills**
-- **THEN** the URL is `#/skills?goal=g1` and the goal panel is open
-
-### Requirement: Unpin of a goal panel on another screen
-An unpin of a goal panel on another screen SHALL leave the panel on that screen
+### Requirement: Unpin of a task panel on another screen
+An unpin of a task panel on another screen SHALL leave the panel on that screen
 as an overlay.
 
 #### Scenario: An unpin on the Skills screen
-- **GIVEN** a pinned goal panel at `#/skills?goal=g1`
+- **GIVEN** a pinned task panel at `#/skills?task=t1`
 - **WHEN** the user clicks **Unpin inspector**
 - **THEN** the panel is still open on the Skills screen, with its scrim
-
-### Requirement: Unpinned goal link from another screen
-An unpinned `?goal=` link from another screen SHALL go to the goals board.
-
-#### Scenario: A goal link on the Skills screen
-- **GIVEN** the pin off
-- **WHEN** the user follows a link to `#/skills?goal=g1`
-- **THEN** the app goes to `#/goals?goal=g1`
-
-### Requirement: Goal link with the pin on
-With the pin on, a `?goal=` link from another screen SHALL also go to the goals
-board, unless a goal pane is open. This includes a link beside a pinned task or
-session pane, and the breadcrumb of such a task pane.
-
-#### Scenario: No open pane
-- **GIVEN** the pin on, no open pane and the Skills screen
-- **WHEN** the user follows a link to `?goal=g1`
-- **THEN** the app goes to `#/goals?goal=g1` and the pane is pinned
-
-#### Scenario: A link beside a pinned task or session
-- **GIVEN** a pinned task or session pane on the Skills screen
-- **WHEN** the user follows a link to `?goal=g1`
-- **THEN** the app goes to `#/goals?goal=g1` and the pane is pinned
-
-#### Scenario: The breadcrumb of a pinned task
-- **GIVEN** a pinned task pane on the Skills screen
-- **WHEN** the user clicks its breadcrumb to the goal
-- **THEN** the app goes to the goals board with the goal open
-
-### Requirement: Params of a carried panel on the Sessions screen
-On the Sessions screen, `?panel_goal=` and `?panel_task=` SHALL name a carried
-goal panel or task panel.
-
-#### Scenario: A carried goal panel
-- **GIVEN** a pinned pane at `#/goals?goal=g1&tab=description`
-- **WHEN** the user clicks **Sessions**
-- **THEN** the URL is `#/sessions?panel_goal=g1&tab=description`
-- **AND** the goal panel is open and pinned
-
-#### Scenario: From the Sessions screen to another one
-- **GIVEN** a pinned pane at `#/sessions?panel_goal=g1&goal=g2&task=t2`
-- **WHEN** the user clicks **Skills**
-- **THEN** the URL is `#/skills?goal=g1`
-
-### Requirement: Carried panel and the session list
-`?panel_goal=` and `?panel_task=` SHALL filter nothing.
-
-#### Scenario: The list beside a carried goal
-- **WHEN** the user opens `#/sessions?panel_goal=g1`
-- **THEN** the list does not ask the daemon for the sessions of one goal
-- **AND** the header has no scope chip for a goal
-
-### Requirement: Goal and task filters of the Sessions screen
-On the Sessions screen, `?goal=` and `?task=` SHALL stay the filters of the
-list.
-
-#### Scenario: A link with a goal filter
-- **WHEN** the user opens `#/sessions?goal=g1`
-- **THEN** the list shows the sessions of the goal `g1`
-- **AND** no pane opens
-
-#### Scenario: A remembered filter beside a carried task
-- **GIVEN** a Sessions screen that remembers the goal filter `g9`, and a pinned
-  task panel on the board
-- **WHEN** the user clicks **Sessions**
-- **THEN** the URL is `#/sessions?panel_task=t1&goal=g9`
-- **AND** the list shows the sessions of the goal `g9`
-
-#### Scenario: A close beside a filter
-- **GIVEN** the URL `#/sessions?panel_task=t1&goal=g9`
-- **WHEN** the user closes the pane
-- **THEN** the URL is `#/sessions?goal=g9`
-
-### Requirement: Session picked beside a carried panel
-A session that the user picks from the list SHALL replace the carried panel.
-
-#### Scenario: A session row beside a carried goal
-- **GIVEN** a pinned pane at `#/sessions?panel_goal=g1`
-- **WHEN** the user picks the row of the session `s1`
-- **THEN** the URL is `#/sessions?session=s1` and the pane is pinned
-
-### Requirement: Task picked in a carried goal panel
-A task that the user picks inside a carried goal panel on the Sessions screen
-SHALL open on the goals board.
-
-#### Scenario: A new task in a carried goal panel
-- **GIVEN** the URL `#/sessions?panel_goal=g1`
-- **WHEN** the user makes the task `t9` in the goal panel
-- **THEN** the URL is `#/goals?task=t9`, with no filter of a list
-
-### Requirement: History entry of a task from a carried goal panel
-A task that the user picks inside a carried goal panel on the Sessions screen
-SHALL take the history entry of that panel.
-
-#### Scenario: A task in the place of the panel entry
-- **GIVEN** a goal panel at `#/sessions?panel_goal=g1`
-- **WHEN** the user opens the task `t1` from that panel
-- **THEN** the task takes the history entry of the goal panel, and adds no entry
-
-### Requirement: Command palette and a carried panel
-The command palette SHALL act on the goal or the task of a carried panel.
-
-#### Scenario: A carried goal
-- **WHEN** the user opens the palette at `#/sessions?panel_goal=g1`
-- **THEN** the palette offers **New task in this goal**
-
-#### Scenario: A carried task
-- **WHEN** the user opens the palette at `#/sessions?panel_task=t1`
-- **THEN** the palette offers **Open console** and **Open web console**
 
 ### Requirement: Close of a pinned pane
 Close SHALL close a pinned pane outright.
 
 #### Scenario: A carried panel on the Skills screen
-- **GIVEN** a pinned goal panel at `#/skills?goal=g1`
+- **GIVEN** a pinned task panel at `#/skills?task=t1`
 - **WHEN** the user clicks **Close**
 - **THEN** no pane is open and the URL is `#/skills`
 
@@ -1145,23 +762,22 @@ A sidebar link or a row beside the pinned pane can push a history entry over it.
 Close SHALL rewrite such an entry and not step back to the earlier panel.
 
 #### Scenario: A row beside a pinned pane
-- **GIVEN** a pinned goal, and a task that the user opened from its row on the
-  board
+- **GIVEN** the pinned task `t1`, and the task `t2` that the user opened from
+  its row on the board
 - **WHEN** the user clicks **Close**
-- **THEN** no pane is open, the goal does not come back, and the URL is
-  `#/goals`
+- **THEN** no pane is open, `t1` does not come back, and the URL is `#/tasks`
 
 #### Scenario: A panel on the Sessions screen
-- **GIVEN** the URL `#/sessions?panel_goal=g1&goal=g2&task=t2&tab=sessions`
+- **GIVEN** the URL `#/sessions?panel_task=t1&task=t2&tab=sessions`
 - **WHEN** the user clicks **Close**
-- **THEN** the URL is `#/sessions?goal=g2&task=t2`
+- **THEN** the URL is `#/sessions?task=t2`
 
 ### Requirement: Close of a carried entry after an unpin
 An entry that a sidebar link or a row pushed over a pinned pane SHALL still
 close in place after the pin is off.
 
 #### Scenario: An unpin before the close
-- **GIVEN** a goal panel that the sidebar carried to `#/skills?goal=g1` and that
+- **GIVEN** a task panel that the sidebar carried to `#/skills?task=t1` and that
   the user then unpinned
 - **WHEN** the user clicks **Close**
 - **THEN** no pane is open and the URL is `#/skills`
@@ -1194,8 +810,8 @@ macOS SHALL keep its overlay scrollbars.
 ### Requirement: Screens of the app
 The app SHALL have these screens and views:
 
-- the goals board, one list of task rows
-- the task panel, with facts, diff and history
+- the tasks board, one list of task rows with each subtask under its parent
+- the task panel, with facts, subtasks, diff and history
 - Sessions, with the sessions of Ariadne itself, each shown in its console
 - Skills
 - Repositories
@@ -1207,7 +823,7 @@ The app SHALL have these screens and views:
 
 #### Scenario: The order of the sidebar
 - **WHEN** the user looks at the sidebar
-- **THEN** it lists these screens in this order: Goals, Sessions, Forge,
+- **THEN** it lists these screens in this order: Tasks, Sessions, Forge,
   Repositories, Workflows, Agents, Skills, Permissions, Dashboards
 
 #### Scenario: The repositories screen
@@ -1239,21 +855,14 @@ is behind the permission mode `ai` (`the-ai-permission-mode`).
 - **WHEN** the user opens the AI tab of the Permissions screen
 - **THEN** the tab shows the settings of the AI permission model
 
-### Requirement: Status tabs of the goals board
-The goals board SHALL have the status tabs Active, All and Finished (see "Status
-filter of the goals board as tabs").
+### Requirement: Status tabs of the tasks board
+The tasks board SHALL have the status tabs Active, All and Finished (see "Status
+filter of the tasks board as tabs"). Finished holds the statuses `finished`,
+`cancelled` and `failed`.
 
 #### Scenario: A pick of a status tab
-- **WHEN** the user picks **Finished** on the goals board
-- **THEN** the URL is `#/goals?status=completed%2Ccancelled`
-
-### Requirement: Custom status selection of the goals board
-The icon of a status menu SHALL hold a custom selection of goal statuses.
-
-#### Scenario: Completed and active goals
-- **WHEN** the user opens `#/goals?status=completed,active`
-- **THEN** the button `Filter by status` has `aria-pressed` at `true`
-- **AND** none of the three status tabs is selected
+- **WHEN** the user picks **Finished** on the tasks board
+- **THEN** the URL is `#/tasks?status=finished%2Ccancelled%2Cfailed`
 
 ### Requirement: Document picker of the Skills and Workflows screens
 The Skills screen and the Workflows screen SHALL each put a filterable combobox
@@ -1268,8 +877,8 @@ in the screen header.
 The trigger of the combobox SHALL read as the selected row, or as a placeholder.
 
 #### Scenario: A selected workflow
-- **WHEN** the user picks the workflow `develop-review-merge`
-- **THEN** the trigger says `develop-review-merge`
+- **WHEN** the user picks the workflow `develop-review-land`
+- **THEN** the trigger says `develop-review-land`
 
 #### Scenario: No selected workflow
 - **WHEN** the Workflows screen opens with no workflow in its URL
@@ -1286,13 +895,19 @@ the rows "Yours".
 - **AND** `api-design` is in the group `Yours`
 
 ### Requirement: Row of the document picker
-A row of the combobox SHALL show its name, and under it the step titles of a
-workflow, joined by ` · `, or the summary line of a skill.
+A row of the combobox SHALL show its name, and under it the description of a
+workflow, or its step titles joined by ` · ` where it has none, or the summary
+line of a skill.
 
 #### Scenario: A workflow with two steps
-- **GIVEN** the workflow `release` with the steps `Ship it` and `Notify team`
+- **GIVEN** the workflow `release` with no description and the steps `Ship it`
+  and `Notify team`
 - **WHEN** the user opens the combobox of the Workflows screen
 - **THEN** its row shows `release` with `Ship it · Notify team` under it
+
+#### Scenario: A workflow with a description
+- **WHEN** the user opens the combobox of the Workflows screen
+- **THEN** the row of `specification` shows its description under the name
 
 #### Scenario: A skill
 - **WHEN** the user opens the combobox of the Skills screen
@@ -1305,11 +920,11 @@ the name.
 #### Scenario: A word of a step title
 - **GIVEN** the workflow `release` with the step `Ship it`
 - **WHEN** the user types `Ship`
-- **THEN** the popup shows `release`, and not `develop-review-merge`
+- **THEN** the popup shows `release`, and not `develop-review-land`
 
 #### Scenario: A word of a name
-- **WHEN** the user types `develop-review-merge`
-- **THEN** the popup shows `develop-review-merge`, and not `release`
+- **WHEN** the user types `develop-review-land`
+- **THEN** the popup shows `develop-review-land`, and not `release`
 
 ### Requirement: Picked document in the URL
 A pick of a row, with the keyboard or the pointer alike, SHALL put its name in
@@ -1325,8 +940,8 @@ the URL.
 - **THEN** the URL is `#/skills?skill=api-design`
 
 #### Scenario: A picked workflow
-- **WHEN** the user picks `develop-review-merge` on the Workflows screen
-- **THEN** the URL is `#/workflows?workflow=develop-review-merge`
+- **WHEN** the user picks `develop-review-land` on the Workflows screen
+- **THEN** the URL is `#/workflows?workflow=develop-review-land`
 
 ### Requirement: Editor of the picked document
 A pick of a row, with the keyboard or the pointer alike, SHALL open its editor
@@ -1406,13 +1021,13 @@ user (`skills-and-staffed-agents`).
 - **THEN** the menu has **Delete** and no **Reset**
 
 ### Requirement: Marks of the skills that staff no task
-The skill editor SHALL mark the playbook of the orchestrator and the skill
-`explainer`, beside the mark of a shipped skill, as no choice for the staffing
-of a task.
+The skill editor SHALL mark each skill that not every step can name, beside the
+mark of a shipped skill: `orchestration`, which only a fan-out step can name,
+and `explainer`, which staffs no task.
 
 #### Scenario: The playbook of the orchestrator
 - **WHEN** the user opens the skill `orchestration`
-- **THEN** the editor shows the mark `orchestrator only`
+- **THEN** the editor shows the mark `fan-out step only`
 
 #### Scenario: The skill of the explanations
 - **WHEN** the user opens the skill `explainer`
@@ -1465,221 +1080,248 @@ columns.
 A refusal of the parser SHALL mark its source line in the editor.
 
 #### Scenario: An unknown rank on line 2
-- **WHEN** the parser refuses a draft with `Unknown rank` on line 2
-- **THEN** the editor marks line 2
+- **GIVEN** a draft in YAML whose first step has `ranks: [quick]` on line 5
+- **WHEN** the parser refuses it with `Unknown rank` on line 5
+- **THEN** the editor marks line 5
 
 ### Requirement: Syntax of the workflow editor
-The workflow editor SHALL classify the workflow name, the columns, the metadata
-and the descriptions of the document as different kinds of text.
+The workflow editor SHALL show the document as YAML, and classify the workflow
+name, the ids of the steps, the keys, the values of a list and the descriptions
+as different kinds of text.
 
 #### Scenario: A column with a description and keys
-- **GIVEN** the column line `develop[Develop]`, the description
-  `Build the task.` and the line `ranks: balanced`
+- **GIVEN** the lines `- id: develop`, `description: Build the task.` and
+  `ranks: [balanced]`
 - **WHEN** the editor shows the document
-- **THEN** `develop` is a column name, `Build the task.` is a description, and
+- **THEN** `develop` is a step id, `Build the task.` is a description, and
   `ranks:` is a key
+
+#### Scenario: A comment
+- **WHEN** the document has a line `# For the release`
+- **THEN** the editor shows it as a comment
 
 ### Requirement: Help while a workflow is typed
 The workflow editor SHALL also complete and explain the document as the user
 types it.
 
 #### Scenario: A part of a key
-- **WHEN** the user types `ra` at the start of a body line
+- **WHEN** the user types `ra` at the start of a line of a step
 - **THEN** the editor offers `ranks:`
 
 #### Scenario: The pointer on a key
-- **WHEN** the pointer is over `ranks` in the line `ranks: balanced`
+- **WHEN** the pointer is over `ranks` in the line `ranks: [balanced]`
 - **THEN** the editor shows what the key means
 
 ### Requirement: Scope of the workflow help
-The help of the workflow editor SHALL read the whole document, as the parser
-does.
+The help of the workflow editor SHALL read the whole document, and take each
+list of steps as a scope of its own, as the parser does: the top `steps`, each
+`subflow` and each `parallel`.
 
 #### Scenario: Keys in other columns
-- **GIVEN** a first column with `ranks: fast`, and a second column with no key
-- **WHEN** the cursor is at the start of a body line of the second column
-- **THEN** the editor offers `ranks:`, because only the keys of the current
-  column count
+- **GIVEN** a first step with `ranks: [fast]`, and a second step with no key but
+  its `id`
+- **WHEN** the cursor is at the start of a line of the second step
+- **THEN** the editor offers `ranks:`, because only the keys of the current step
+  count
 
-### Requirement: Workflow header after blank lines
-The help of the workflow editor SHALL find the `workflow` header after leading
-blank lines.
-
-#### Scenario: Two blank lines before the header
-- **GIVEN** a document with two blank lines before `workflow demo`
-- **WHEN** the cursor is at the start of a body line of its first column
-- **THEN** the editor offers the keys of a column
-
-### Requirement: No workflow help up to the header
-The workflow editor SHALL offer and explain nothing on the `workflow` header or
-before it.
-
-#### Scenario: The cursor on the header
-- **WHEN** the cursor is after `workflow ` on the header line
-- **THEN** the editor offers nothing
-
-#### Scenario: The pointer on a header after blank lines
-- **WHEN** the pointer is over the header `workflow demo` below two blank lines
-- **THEN** the editor shows no explanation
+#### Scenario: A step of a subflow
+- **GIVEN** a fan-out step with the top step `specify` above it, and the step
+  `develop` in its subflow
+- **WHEN** the cursor is after `session: ` in a later step of the subflow
+- **THEN** the editor offers `develop`, and not `specify`
 
 ### Requirement: Case of the workflow keys
 The help of the workflow editor SHALL match keys with case.
 
 #### Scenario: A key with an uppercase letter
-- **WHEN** the user types `Ra` at the start of a body line, or a value after
-  `Skills: `
+- **WHEN** the user types `Ra` at the start of a line of a step, or a value
+  after `Skills: [`
 - **THEN** the editor offers nothing
 
 ### Requirement: Completion of a workflow key
-At the start of a body line of a column, the workflow editor SHALL offer
-`skills:`, `ranks:`, `session:` and `gate:`, except:
+At the start of a line of a step, the workflow editor SHALL offer `title:`,
+`description:`, `skills:`, `ranks:`, `session:`, `gate:`, `subflow:` and
+`parallel:`, except:
 
-- a key that the column already has
-- `ranks:` in a column with `session:`
-- `session:` in a column with `ranks:`
-- `session:` where no earlier column can be named
+- a key that the step already has
+- `ranks:` in a step with `session:`, and `session:` in a step with `ranks:`
+- `session:` where no earlier step of the same list can be named
+- each key that the form of the step does not take (`workflows`, "Keys of a
+  parallel step", "Keys of a member")
 
 #### Scenario: A second column with no keys
-- **GIVEN** a document with the columns `develop` and `review`
-- **WHEN** the cursor is at the start of a body line of `review`
-- **THEN** the editor offers `skills:`, `ranks:`, `session:` and `gate:`
+- **GIVEN** a document with the steps `develop` and `review`, where `review` has
+  its `id` alone
+- **WHEN** the cursor is at the start of a line of `review`
+- **THEN** the editor offers each of these keys
 
 #### Scenario: Keys that the column has
-- **GIVEN** a second column with `skills:` above the cursor and `gate:` below it
-- **WHEN** the cursor is at the start of a body line of that column
-- **THEN** the editor offers `ranks:` and `session:` alone
+- **GIVEN** a second step with `skills:` above the cursor and `gate:` below it
+- **WHEN** the cursor is at the start of a line of that step
+- **THEN** the editor offers neither `skills:` nor `gate:`
 
 #### Scenario: A column with a session or with ranks
-- **GIVEN** a second column with `session:`, or one with `ranks:`
-- **WHEN** the cursor is at the start of a body line of that column
-- **THEN** the editor offers `skills:` and `gate:` alone
+- **GIVEN** a second step with `session:`, or one with `ranks:`
+- **WHEN** the cursor is at the start of a line of that step
+- **THEN** the editor offers neither `ranks:` nor `session:`
 
 #### Scenario: The first column
-- **WHEN** the cursor is at the start of a body line of the first column
-- **THEN** the editor offers `skills:`, `ranks:` and `gate:`, and no `session:`
+- **WHEN** the cursor is at the start of a line of the first step
+- **THEN** the editor offers no `session:`
+
+#### Scenario: A parallel step and a member
+- **GIVEN** a step with `parallel:`, and a member of it
+- **WHEN** the cursor is at the start of a line of each one
+- **THEN** the step gets `title:` and `description:` alone
+- **AND** the member gets `title:`, `description:`, `skills:` and `ranks:`
 
 ### Requirement: Values of a workflow key that is not offered
 The workflow editor SHALL offer no value on a line of a key that it would not
 offer.
 
 #### Scenario: A key that the column already has
-- **GIVEN** a column with `gate: committed`
-- **WHEN** the cursor is after a second `gate: ` in that column
+- **GIVEN** a step with `gate: committed`
+- **WHEN** the cursor is after a second `gate: ` in that step
 - **THEN** the editor offers nothing
 
 #### Scenario: Ranks beside a session
-- **GIVEN** a column with `session: develop`
-- **WHEN** the cursor is after `ranks: ` in that column
+- **GIVEN** a step with `session: develop`
+- **WHEN** the cursor is after `ranks: [` in that step
 - **THEN** the editor offers nothing
 
 #### Scenario: A session beside ranks
-- **GIVEN** a column with `ranks: fast`
-- **WHEN** the cursor is after `session: ` in that column
+- **GIVEN** a step with `ranks: [fast]`
+- **WHEN** the cursor is after `session: ` in that step
+- **THEN** the editor offers nothing
+
+#### Scenario: A gate of a member
+- **GIVEN** a member of a parallel step
+- **WHEN** the cursor is after `gate: ` in that member
 - **THEN** the editor offers nothing
 
 ### Requirement: Completion of a rank
-After `ranks:`, or after a comma in its capability band, the workflow editor
-SHALL offer each eligible rank of `fast`, `balanced`, `frontier`, `flagship` and
-`local` that the line does not already name. A capability band has no preference
-order.
+In the list of `ranks:`, the workflow editor SHALL offer each rank of `fast`,
+`balanced`, `frontier`, `flagship` and `local` that the list does not already
+name. A capability band has no preference order.
 
 #### Scenario: An empty band
-- **WHEN** the cursor is after `ranks: `
+- **WHEN** the cursor is in `ranks: []`
 - **THEN** the editor offers `fast`, `balanced`, `frontier`, `flagship` and
   `local`
 
 #### Scenario: A rank before the cursor
-- **WHEN** the cursor is after `ranks: balanced, `
+- **WHEN** the cursor is after `ranks: [balanced, `
 - **THEN** the editor offers `frontier`, and not `balanced`
 
 #### Scenario: A rank after the cursor
-- **WHEN** the cursor is between `ranks: ` and `, balanced`
+- **WHEN** the cursor is between `ranks: [` and `, balanced]`
 - **THEN** the editor offers `frontier`, and not `balanced`
 
 #### Scenario: A cursor inside a rank
-- **GIVEN** the line `ranks: balanced, frontier, local`
+- **GIVEN** the line `ranks: [balanced, frontier, local]`
 - **WHEN** the cursor is after `fr` in `frontier`, and the user takes the offer
   `frontier`
 - **THEN** the offer replaces the whole word, and the line does not change
 
+#### Scenario: A list with one line for each rank
+- **GIVEN** `ranks:` with the line `- balanced` below it
+- **WHEN** the cursor is after `- ` on the next line
+- **THEN** the editor offers `frontier`, and not `balanced`
+
 ### Requirement: Completion of a gate
-After `gate:`, the workflow editor SHALL offer `committed`, `pushed`, `merged`
-and `request-merged`.
+After `gate:`, the workflow editor SHALL offer `committed`, `pushed`, `merged`,
+`request-merged`, `landed` and `approved`. In a list, it offers only what can
+stand beside the other gate (`workflows`, "Gate list"). A fan-out step gets
+`committed`, `pushed` and `approved` alone.
 
 #### Scenario: An empty gate
-- **WHEN** the cursor is after `gate: `
-- **THEN** the editor offers those four values
+- **WHEN** the cursor is after `gate: ` in an agent step with no `subflow`
+- **THEN** the editor offers those six values
+
+#### Scenario: A second gate
+- **WHEN** the cursor is in `gate: [committed, ]` after the comma
+- **THEN** the editor offers `approved` alone
 
 ### Requirement: Completion of a session
-After `session:`, the workflow editor SHALL offer the id of each earlier column
-that has a kebab-case id and no `session:` of its own, one time, with the title
-of the column as the detail. It never offers the id of the column itself, of a
-later column, or of a column with `session:`.
+After `session:`, the workflow editor SHALL offer the id of each earlier agent
+step of the same list that has a kebab-case id and no `session:` of its own, one
+time, with its title as the detail. It never offers the id of the step itself,
+of a later step, of a step with `session:`, of a parallel step or of a member.
 
 #### Scenario: Earlier and later columns
-- **GIVEN** the columns `a[Alpha]`, `b[Beta]` with `session: a`, `c[Gamma]`,
-  `d[Delta]` and `e[Echo]`
-- **WHEN** the cursor is after `session: ` in the column `d`
+- **GIVEN** the steps `a` (Alpha), `b` (Beta) with `session: a`, `c` (Gamma),
+  `d` (Delta) and `e` (Echo)
+- **WHEN** the cursor is after `session: ` in the step `d`
 - **THEN** the editor offers `a` with the detail `Alpha`, and `c` with the
   detail `Gamma`
 - **AND** it does not offer `b`, `d` or `e`
 
 #### Scenario: An id in another form and a repeated id
-- **GIVEN** the columns `Develop`, `a`, `a` and `b` before the column `c`
-- **WHEN** the cursor is after `session: ` in the column `c`
+- **GIVEN** the steps `Develop`, `a`, `a` and `b` before the step `c`
+- **WHEN** the cursor is after `session: ` in the step `c`
 - **THEN** the editor offers `a` one time, and `b`
 
 #### Scenario: The first column
-- **WHEN** the cursor is after `session: ` in the first column
+- **WHEN** the cursor is after `session: ` in the first step
 - **THEN** the editor offers nothing
 
 ### Requirement: Completion of a skill
-After `skills:`, or after a comma in its list, the workflow editor SHALL offer
-the names of the skill catalog, each with its summary as the detail. It leaves
-out `orchestration`, `pr-reviewer`, `explainer`, and a skill named anywhere else
-on the same line, on either side of the cursor.
+In the list of `skills:`, the workflow editor SHALL offer the names of the skill
+catalog, each with its summary as the detail. It leaves out `pr-reviewer`,
+`explainer`, a skill that the list already names, and `orchestration` where the
+step has no `subflow`.
 
 #### Scenario: An empty list
 - **GIVEN** a catalog with `coding`, `merge`, `orchestration`, `pr-reviewer` and
   `explainer`
-- **WHEN** the cursor is after `skills: `
+- **WHEN** the cursor is in `skills: []` of a step with no `subflow`
 - **THEN** the editor offers `coding` and `merge` alone, each with its summary
 
 #### Scenario: Skills on both sides of the cursor
 - **GIVEN** a catalog with `coding`, `code-review` and `merge`
-- **WHEN** the cursor is between `skills: coding, ` and `, merge`
+- **WHEN** the cursor is between `skills: [coding, ` and `, merge]`
 - **THEN** the editor offers `code-review` alone
+
+#### Scenario: A fan-out step
+- **GIVEN** the same catalog as in the first case
+- **WHEN** the cursor is in `skills: []` of a step with a `subflow`
+- **THEN** the editor also offers `orchestration`
 
 ### Requirement: Explanation of a workflow key or value
 A pointer over a key, or over a rank or a gate value, SHALL show one sentence on
-what it means. The key answers up to the character before the value starts, also
-with no space after the colon.
+what it means. It answers for each key and value that the editor offers.
 
 #### Scenario: Each key
-- **WHEN** the pointer is over `skills`, `ranks` or `gate`
+- **WHEN** the pointer is over `skills`, `ranks`, `gate`, `subflow`, `parallel`
+  or `include`
 - **THEN** the editor shows the sentence of that key
 
 #### Scenario: A rank value
-- **WHEN** the pointer is over `frontier` in `ranks: balanced, frontier`
-- **THEN** the editor shows
-  `Frontier means a highly capable model, for hard work.`
+- **WHEN** the pointer is over `frontier` in `ranks: [balanced, frontier]`
+- **THEN** the editor shows `Frontier means a highly capable model, for hard
+  work.`
 
 #### Scenario: A gate value
 - **WHEN** the pointer is over `pushed` in `gate: pushed`
 - **THEN** the editor shows `Pushed means the remote holds the branch tip.`
 
+#### Scenario: The approved gate
+- **WHEN** the pointer is over `approved`
+- **THEN** the sentence says that the task waits until the user approves the
+  step
+
 #### Scenario: A value with no space before it
-- **WHEN** the pointer is over `fast` in `ranks:fast`
-- **THEN** the editor shows
-  `Fast means the cheapest model that still earns a task.`
+- **WHEN** the pointer is over `fast` in `ranks: [balanced,fast]`
+- **THEN** the editor shows `Fast means the cheapest model that still earns a
+  task.`
 
 ### Requirement: Explanation of the session key
-The sentence of `session:` SHALL say that the column runs in the session of the
-named column.
+The sentence of `session:` SHALL say that the step runs in the session of the
+named step.
 
 #### Scenario: The pointer on session
 - **WHEN** the pointer is over `session` in `session: develop`
-- **THEN** the sentence says that the column runs in the session of that column
+- **THEN** the sentence says that the step runs in the session of that step
 
 ### Requirement: Explanation of a skill name
 A pointer over a skill name SHALL show the summary of the skill, or that the
@@ -1698,11 +1340,11 @@ catalog has no skill by that name.
 - **THEN** the editor shows `No skill is called made-up`
 
 ### Requirement: Steps of the workflow preview
-The preview SHALL draw each column of the workflow as a numbered step on a
+The preview SHALL draw each step of the parsed workflow as a numbered step on a
 vertical rail.
 
 #### Scenario: A workflow with two columns
-- **WHEN** the preview shows a workflow with the columns Develop and Review
+- **WHEN** the preview shows a workflow with the steps Develop and Review
 - **THEN** Develop is the step `1` and Review is the step `2` below it
 
 #### Scenario: A refused draft
@@ -1723,10 +1365,9 @@ and every eligible rank in its capability band, in that order.
   `balanced`, in that order
 
 #### Scenario: A band with two ranks
-- **WHEN** the preview shows a step with `ranks: balanced, frontier`
+- **WHEN** the preview shows a step with `ranks: [balanced, frontier]`
 - **THEN** its card has a badge for `balanced` and a badge for `frontier`
-- **AND** each badge says that the column may be staffed on that model
-  capability
+- **AND** each badge says that the step may be staffed on that model capability
 
 ### Requirement: End of the workflow preview
 The rail of the preview SHALL end with a marker for the end of the task.
@@ -1736,12 +1377,17 @@ The rail of the preview SHALL end with a marker for the end of the task.
 - **THEN** the row after the last step says `End of task`
 
 ### Requirement: Gate in the workflow preview
-The gate of a step SHALL show as a labeled chip on the connector below the step.
+Each gate of a step SHALL show as a labeled chip on the connector below the
+step, in the order of the document.
 
 #### Scenario: A step with a gate
 - **WHEN** the preview shows a step with `gate: committed`
 - **THEN** the connector below its card has the chip `Gate: committed`
 - **AND** the card has no such chip
+
+#### Scenario: A step with two gates
+- **WHEN** the preview shows a step with `gate: [committed, approved]`
+- **THEN** the connector has the chips `Gate: committed` and `Gate: approved`
 
 ### Requirement: Workflow step without a gate
 A step with no gate SHALL leave the connector below it bare.
@@ -1768,10 +1414,10 @@ A refusal of the parser SHALL mark its line in the editor of the New workflow
 dialog in the same way.
 
 #### Scenario: An unknown rank in the dialog
-- **WHEN** the parser refuses the document of the dialog with `Unknown rank` on
-  line 2
-- **THEN** the editor marks line 2
-- **AND** the preview says `Line 2: Unknown rank`
+- **WHEN** the parser refuses the YAML document of the dialog with `Unknown rank`
+  on line 5
+- **THEN** the editor marks line 5
+- **AND** the preview says `Line 5: Unknown rank`
 
 ### Requirement: Skill help in a new workflow
 The editor of the New workflow dialog SHALL offer the same skill autocomplete
@@ -1779,30 +1425,35 @@ and hover help.
 
 #### Scenario: A skill after the colon
 - **GIVEN** a catalog with the skill `my-skill`
-- **WHEN** the user types `skills:` in the dialog
+- **WHEN** the user types `skills: [` in the dialog
 - **THEN** the editor offers `my-skill` with its summary
 
 #### Scenario: The pointer on a skill
-- **WHEN** the pointer is over `my-skill` on a `skills:` line in the dialog
+- **WHEN** the pointer is over `my-skill` in a `skills:` list in the dialog
 - **THEN** the editor shows the summary of `my-skill`
 
 ### Requirement: Template of a new workflow
-The document of the New workflow dialog SHALL open on the template with the name
-of the name field, and SHALL follow that field until the user edits the
-document. After such an edit, the name no longer rewrites the document.
+The document of the New workflow dialog SHALL open on a YAML template with the
+name of the name field, a `description` and two steps, and SHALL follow that
+field until the user edits the document. After such an edit, the name no longer
+rewrites the document.
 
 #### Scenario: An empty name field
 - **WHEN** the dialog opens with the placeholder `my-workflow` in its name field
-- **THEN** the document has the line `workflow my-workflow`
+- **THEN** the document has the line `name: my-workflow`
 
 #### Scenario: A name before an edit
 - **WHEN** the user types the name `release-flow`
-- **THEN** the document has the line `workflow release-flow`
+- **THEN** the document has the line `name: release-flow`
 
 #### Scenario: A name after an edit
 - **GIVEN** a document that the user edited
 - **WHEN** the user types the name `release-flow`
-- **THEN** the document still has the line `workflow my-workflow`
+- **THEN** the document still has the line `name: my-workflow`
+
+#### Scenario: The template is a good document
+- **WHEN** the dialog sends the template to the parser
+- **THEN** the parser accepts it
 
 ### Requirement: Unsaved changes of a new workflow
 The guard of the New workflow dialog against a close with changes SHALL answer
@@ -1833,7 +1484,7 @@ One SSE connection SHALL serve the whole app, with a dispatcher behind it.
 
 #### Scenario: Two views that follow events
 - **GIVEN** an app with only the `local` host
-- **WHEN** the goals board and a task panel are open
+- **WHEN** the tasks board and a task panel are open
 - **THEN** one connection gives the events to the two views
 
 ### Requirement: Reconnection of the event stream
@@ -1886,7 +1537,7 @@ diagnostics.
 
 #### Scenario: An error and a navigation with the switch off
 - **GIVEN** **Send app diagnostics to the daemon** is off
-- **WHEN** the app logs an error and opens the `/goals` route
+- **WHEN** the app logs an error and opens the `/tasks` route
 - **THEN** the app sends no request to the OTLP routes
 
 ### Requirement: API duration metric
@@ -1909,7 +1560,7 @@ The app diagnostics SHALL count the reconnects of the event stream.
 The app diagnostics SHALL count the route navigations.
 
 #### Scenario: The user opens a different screen
-- **WHEN** the user goes from the goals board to the Sessions screen
+- **WHEN** the user goes from the tasks board to the Sessions screen
 - **THEN** the count of the navigations increases by one
 
 ### Requirement: Log records of the browser
@@ -2528,19 +2179,10 @@ A contributor SHALL check the app with `npm test`, `npm run typecheck`,
 - **WHEN** no other file imports a source file
 - **THEN** `npm run check:unused` fails
 
-### Requirement: Model of a goal before the submit
-A goal SHALL name a concrete `<agent>:<model>` before its form can submit, where
-`<agent>` is a registry agent id (`models-effort-and-pins`).
-
-#### Scenario: A goal with no model
-- **GIVEN** a goal form with no model
-- **WHEN** the user tries to submit it
-- **THEN** the form does not submit
-
-### Requirement: Model of each staffing row before the submit
-On a task of a goal that a workflow runs, the staffing row of each column SHALL
-name a concrete `<agent>:<model>` before the form can submit, where `<agent>` is
-a registry agent id (`models-effort-and-pins`).
+### Requirement: Model of each agent row before the submit
+In the New dialog and in the task form, the row of each step or member that
+takes an agent SHALL name a concrete `<agent>:<model>` before the form can
+submit, where `<agent>` is a registry agent id (`models-effort-and-pins`).
 
 #### Scenario: One row with no model
 - **GIVEN** a task form with a row for `Build` that has a model, and a row for
@@ -2549,10 +2191,10 @@ a registry agent id (`models-effort-and-pins`).
 - **THEN** the form does not submit
 
 ### Requirement: Empty effort in a form
-An empty effort SHALL stay valid in the goal form and in a staffing row.
+An empty effort SHALL stay valid in the task form and in a staffing row.
 
 #### Scenario: A model with no effort
-- **GIVEN** a goal form with a model and an empty effort
+- **GIVEN** a task form with a model and an empty effort
 - **WHEN** the user submits it
 - **THEN** the form submits
 
@@ -2938,15 +2580,19 @@ the daemon takes any effort that is not blank for such a model
 - **THEN** the effort of the pin is `reasoning-high`
 
 ### Requirement: Skill suggestions of the task form
-The skill boxes of the task form SHALL suggest only skills that can staff a task
-agent. The playbook of the orchestrator is not among them, for the agent of any
-column.
+The skill boxes of the New dialog and of the task form SHALL suggest only skills
+that can staff the agent of their step. They suggest the playbook of the
+orchestrator for a fan-out step alone.
 
 #### Scenario: The playbook of the orchestrator
 - **GIVEN** the skills `coding` and `orchestration`, where `orchestration` is
   the playbook of the orchestrator
-- **WHEN** the user opens the skill box of a column
+- **WHEN** the user opens the skill box of a step with no subflow
 - **THEN** it suggests `coding` and not `orchestration`
+
+#### Scenario: A fan-out step
+- **WHEN** the user opens the skill box of a step with a subflow
+- **THEN** it suggests `orchestration` too
 
 ### Requirement: Mark of the orchestrator playbook
 The Skills screen SHALL mark the playbook of the orchestrator beside its
@@ -2954,11 +2600,11 @@ built-in mark.
 
 #### Scenario: The document of the playbook
 - **WHEN** the user opens the playbook of the orchestrator on the Skills screen
-- **THEN** the mark `orchestrator only` is beside the mark `shipped`
+- **THEN** the mark `fan-out step only` is beside the mark `shipped`
 
 #### Scenario: A skill that staffs a task agent
 - **WHEN** the user opens the skill `coding` on the Skills screen
-- **THEN** it has no mark `orchestrator only`
+- **THEN** it has no mark `fan-out step only`
 
 ### Requirement: Edit and reset of the orchestrator playbook
 The playbook of the orchestrator SHALL stay editable and resettable on the
@@ -3136,22 +2782,12 @@ agent, the age and the tokens of each session.
 
 ### Requirement: Work column of the Sessions screen
 The work of a session SHALL be one column with the seat that the session holds
-as a badge, the goal that it is under and the task under that goal.
+as a badge, and the task that it is under.
 
 #### Scenario: The work of a task session
-- **GIVEN** a session of a task under the goal `Ship the widget`
+- **GIVEN** a session of the task `Ship the widget`
 - **WHEN** the user opens the Sessions screen
-- **THEN** its work shows the badge of the seat, the goal and the task in one
-  cell
-
-### Requirement: Pick in the work column
-When the user picks the seat, the goal or the task in the work column, the table
-SHALL narrow to the sessions of that seat, goal or task.
-
-#### Scenario: The user picks a goal
-- **GIVEN** the sessions of two goals in the table
-- **WHEN** the user picks the first goal in the work column
-- **THEN** the table shows only the sessions of that goal
+- **THEN** its work shows the badge of the seat and the task in one cell
 
 ### Requirement: Read of the Sessions screen
 The Sessions screen SHALL open on one page of `GET /v1/sessions` from each host
@@ -3215,14 +2851,6 @@ The header of the Sessions screen SHALL have a search over the titles.
 - **WHEN** the search is `PARSER`
 - **THEN** the table shows only `Build the parser`
 
-### Requirement: Scope chips of the Sessions header
-The header of the Sessions screen SHALL have a chip for each `?goal=` and
-`?task=` scope.
-
-#### Scenario: A goal in the URL
-- **WHEN** the URL of the Sessions screen has `?goal=` with the id of a goal
-- **THEN** the header shows a chip for that goal
-
 ### Requirement: Order of the Sessions controls
 In the header of the Sessions screen, the search SHALL come first and the count
 last.
@@ -3281,11 +2909,10 @@ that WebKit puts in an empty date field.
 - **THEN** the two day fields read `Any day`
 
 ### Requirement: Clear filters on the Sessions screen
-**Clear filters** SHALL drop all the list filters and the scope chips in one
-step.
+**Clear filters** SHALL drop all the list filters and the task chip in one step.
 
 #### Scenario: A filter and a chip
-- **GIVEN** the URL `/sessions?agent=codex-acp&goal=<id>`
+- **GIVEN** the URL `/sessions?agent=codex-acp&tree=<id>`
 - **WHEN** the user selects **Clear filters**
 - **THEN** the URL has no filter and no scope
 - **AND** the table shows all the sessions
@@ -3321,7 +2948,7 @@ of the day as `since`, and its finest last moment as `until`
 
 ### Requirement: Sessions filters of the daemon
 Each filter of the Sessions screen SHALL reach `GET /v1/sessions`: the status,
-the seat, the goal, the task, the agent, the directory, the since day, the until
+the seat, the task, the tree, the agent, the directory, the since day, the until
 day and the search.
 
 #### Scenario: A seat filter
@@ -3343,7 +2970,7 @@ The Sessions screen SHALL remember `status` and `seat` between visits.
 
 #### Scenario: A visit to another screen
 - **GIVEN** the Sessions screen with a status and a seat selected
-- **WHEN** the user goes to the goals board and then back by the sidebar
+- **WHEN** the user goes to the tasks board and then back by the sidebar
 - **THEN** the screen has the same status and seat
 
 ### Requirement: Sessions filters that are not remembered
@@ -3352,7 +2979,7 @@ The Sessions screen SHALL NOT remember the filters other than `status` and
 
 #### Scenario: A search before a visit to another screen
 - **GIVEN** the Sessions screen with the search `parser`
-- **WHEN** the user goes to the goals board and then back by the sidebar
+- **WHEN** the user goes to the tasks board and then back by the sidebar
 - **THEN** the search is empty
 
 ### Requirement: Count line of the Sessions screen
@@ -3380,38 +3007,11 @@ A pick of a row on the Sessions screen SHALL open the panel of that session
 - **AND** the URL has `?session=` with its id
 
 ### Requirement: No new session on the Sessions screen
-No control on the Sessions screen SHALL start a session without a goal or a
-task.
+No control on the Sessions screen SHALL start a session without a task.
 
 #### Scenario: The buttons of the screen
 - **WHEN** the user opens the Sessions screen
 - **THEN** it has no button for a new session
-
-### Requirement: Shared header of the panels
-The goal, task and session panels, and the session drill-downs in the goal panel
-and in the task panel, SHALL share one header component. It has an optional
-breadcrumb row, the title row and a dense meta row, in this order. The title row
-has the title first, and then its controls (see "Title row of a panel").
-
-#### Scenario: A task under a goal
-- **WHEN** the user opens a task from the panel of its goal
-- **THEN** the header has the breadcrumb of the goal, then the title of the
-  task, then its meta row
-
-### Requirement: Breadcrumb of a panel header
-The breadcrumb of a panel SHALL lead back to the entity that the panel is
-drilled into: a goal for the panel of a task or of a session, and a task for one
-of its sessions.
-
-#### Scenario: Back to the goal
-- **GIVEN** the panel of a task that the user opened from its goal
-- **WHEN** the user selects the breadcrumb
-- **THEN** the panel of the goal opens
-
-#### Scenario: Back to the task
-- **GIVEN** a session that the user opened in the panel of its task
-- **WHEN** the user selects the breadcrumb
-- **THEN** the panel shows the task
 
 ### Requirement: Text of a breadcrumb
 The breadcrumb of a panel SHALL name the ancestor alone.
@@ -3449,26 +3049,6 @@ when it was made and when it last moved.
 - **THEN** the meta row has the status badge, the id, the time of the creation
   and the time of the last move, in this order
 
-### Requirement: Panel with no breadcrumb
-A panel SHALL carry no breadcrumb when the user opens a goal straight from the
-board, or a session on its own.
-
-#### Scenario: A goal from the board
-- **WHEN** the user opens a goal from the board
-- **THEN** its header has no breadcrumb
-
-#### Scenario: A session on its own
-- **WHEN** the user opens a session on its own
-- **THEN** its header has no breadcrumb
-
-### Requirement: No Back button in a session drill-down
-A session drill-down SHALL have its breadcrumb in the place of a "Back to …"
-button.
-
-#### Scenario: A session of a goal
-- **WHEN** the user opens a session in the panel of its goal
-- **THEN** the header has the breadcrumb of the goal, and no `Back to …` button
-
 ### Requirement: Place of the loading and error states of a panel
 A panel SHALL render its loading state and its error state inside its scrolling
 body.
@@ -3482,95 +3062,9 @@ While a panel loads or shows an error, its header SHALL name the entity only
 where the data of the entity already has the name.
 
 #### Scenario: A first load
-- **GIVEN** a goal that is not in the cache
+- **GIVEN** a task that is not in the cache
 - **WHEN** its panel loads
-- **THEN** the header shows no name of the goal
-
-### Requirement: Failed refetch of a cached panel
-A failed refetch of a goal that is already cached SHALL show that goal, under
-its one title, with one inline notice above it. It does not show a second title,
-and the panel is not lost.
-
-#### Scenario: A goal panel whose daemon is busy
-- **GIVEN** an open panel of a cached goal
-- **WHEN** a refetch of the goal fails
-- **THEN** the panel shows the goal with one title
-- **AND** one notice is above its content
-
-### Requirement: Cached content after a failed refresh
-Every read that has content cached SHALL keep that content on the screen when a
-refresh fails. This holds for the shared tables, the goals board, the task list
-of a goal, and a task panel with its history.
-
-#### Scenario: The goals board
-- **GIVEN** the goals board with a cached goal
-- **WHEN** a refresh of the goals fails
-- **THEN** the board still shows that goal
-
-#### Scenario: An empty task list
-- **GIVEN** a goal whose cached task list is empty
-- **WHEN** a refresh of the tasks fails
-- **THEN** the panel still shows `No tasks yet`
-
-#### Scenario: A task with an empty history
-- **GIVEN** an open task panel on its history, which is empty
-- **WHEN** a refresh of the task and its history fails
-- **THEN** the panel still shows the task and `The task has not moved yet`
-
-#### Scenario: A table with rows
-- **GIVEN** a table with the cached row `alpha`
-- **WHEN** a refresh of the table fails
-- **THEN** the table still shows `alpha`
-
-### Requirement: Refresh warning
-Content whose refresh failed SHALL be under one warning, "Could not refresh …",
-which marks the content as possibly outdated and has a **Retry** for that read
-alone.
-
-#### Scenario: The task list of a goal
-- **WHEN** a refresh of a cached task list fails
-- **THEN** the warning `Could not refresh tasks` is above the list, with
-  **Retry**
-- **AND** it says that the content may be outdated
-
-#### Scenario: Two reads that failed
-- **GIVEN** a task panel where the refresh of the task and of its history failed
-- **WHEN** the user looks at the panel
-- **THEN** it has the warnings `Could not refresh this task` and
-  `Could not refresh history`, each with its own **Retry**
-
-### Requirement: Read that never succeeded
-A read that never succeeded SHALL show the load error, and not the refresh
-warning.
-
-#### Scenario: A first read of the goals that fails
-- **GIVEN** no cached goals
-- **WHEN** the read of the goals fails
-- **THEN** the board shows the error `Could not load goals` with its reason
-- **AND** it does not say that the content may be outdated
-
-#### Scenario: A table with no cached rows
-- **WHEN** the first read of a table of profiles fails
-- **THEN** it shows `Could not load profiles`, and not
-  `Could not refresh profiles`
-
-### Requirement: End of a refresh warning
-The refresh warning SHALL leave with the next successful refresh.
-
-#### Scenario: A retry that succeeds
-- **GIVEN** a cached task list under the refresh warning
-- **WHEN** the user selects **Retry** and the read succeeds
-- **THEN** the warning goes away, and the list stays
-
-#### Scenario: A retry on the goals board
-- **GIVEN** cached goals on the board under a warning with **Retry**
-- **WHEN** the user selects **Retry** and the read succeeds
-- **THEN** the warning goes away, and the goals stay
-
-#### Scenario: A retry of each read of a task panel
-- **GIVEN** a task panel with a warning for the task and one for its history
-- **WHEN** the user selects **Retry** on each one and the reads succeed
-- **THEN** the two warnings go away, and the content stays
+- **THEN** the header shows no name of the task
 
 ### Requirement: Actions under a refresh warning
 A refresh warning SHALL leave actions, confirmations and their error feedback
@@ -3580,15 +3074,6 @@ untouched.
 - **GIVEN** a task panel under the refresh warning
 - **WHEN** the user cancels the task
 - **THEN** the panel asks for the same confirmation as without the warning
-
-### Requirement: Facts block of the panels
-The goal, task, session and pull request panels SHALL open on a facts block
-above their tabs (see "One design of the facts blocks"). The workflow section of
-a stepped task is a separate section (see "Workflow section of the task panel").
-
-#### Scenario: The panel of a goal
-- **WHEN** the user opens the panel of a goal
-- **THEN** its facts are above its tabs
 
 ### Requirement: Console of every session
 Every session SHALL be shown in its console, which draws the session from the
@@ -3660,26 +3145,6 @@ requirements. The first one of each group is in this list:
 - **GIVEN** a session whose trajectory has two turns
 - **WHEN** the user opens its console
 - **THEN** the console draws the two turns
-
-### Requirement: Places of the session console
-The session view SHALL mount the console in the session panel, in a task, in a
-goal and in a pull request.
-
-#### Scenario: The session panel
-- **WHEN** the user opens the panel of a session
-- **THEN** it shows the turn console
-
-#### Scenario: A session of a task
-- **WHEN** the user opens a session in the panel of a task
-- **THEN** it shows the turn console
-
-#### Scenario: A session of a goal
-- **WHEN** the user opens a session in the panel of a goal
-- **THEN** it shows the turn console
-
-#### Scenario: A session of a pull request
-- **WHEN** the user opens a session in the panel of a pull request
-- **THEN** it shows the turn console
 
 ### Requirement: No choice of a session console
 The session view SHALL mount the console with no switch and no URL parameter.
@@ -4010,18 +3475,9 @@ The session actions of the plus menu SHALL be Switch agent/model, Resume and
 `Copy loaded transcript (main)`.
 
 #### Scenario: The actions of a live session
-- **GIVEN** a live session of a goal that is not cancelled
+- **GIVEN** a live session of a task that is not cancelled
 - **WHEN** the user opens the plus menu
 - **THEN** the menu has `Switch agent/model` and `Copy loaded transcript (main)`
-
-### Requirement: Switch in the plus menu
-The plus menu SHALL have Switch agent/model where the goal of the session is not
-cancelled.
-
-#### Scenario: A session of a cancelled goal
-- **GIVEN** a session whose goal is cancelled
-- **WHEN** the user opens the plus menu
-- **THEN** the menu has no `Switch agent/model`
 
 ### Requirement: Resume in the plus menu
 The plus menu SHALL have Resume only while the session is not live.
@@ -5735,19 +5191,6 @@ The tab of a session SHALL be in the URL (`?tab=`). The tab of the console is
 - **WHEN** the user opens a link to a session with `?tab=terminal`
 - **THEN** the console is open
 
-### Requirement: Plan tab of an orchestrator session
-The session of the orchestrator of a goal SHALL have a third tab, Plan, with the
-plan document of the goal (`plan-documents`, "Plan tab of the orchestrator
-session", "Facts in the Plan tab", "Edit button", "Save from the Plan tab",
-"Save by a different author", "Draft with edits when the document changes",
-"Draft behind another tab or screen", "Scroll inside the pane", "Approve
-button", "Plan tab after the approval", "Send back button", "Review state in the
-Plan tab", "Changes view").
-
-#### Scenario: The session of an orchestrator
-- **WHEN** the user opens the session of the orchestrator of a goal
-- **THEN** the tabs are `Console`, `Agent activity` and `Plan`
-
 ### Requirement: Tab that a session does not have
 A tab value that the session does not have SHALL open the console.
 
@@ -5893,20 +5336,12 @@ A pick of a row SHALL close the attention drawer.
 - **THEN** the drawer closes
 
 ### Requirement: Filters of the attention drawer
-Goal and reason filters SHALL narrow the one list of the attention drawer.
+Task and reason filters SHALL narrow the one list of the attention drawer.
 
 #### Scenario: A filter by reason
 - **GIVEN** a drawer with two items of different reasons
 - **WHEN** the user picks one of the reasons
 - **THEN** the drawer shows one item and `Showing 1 of 2`
-
-### Requirement: Attention items with no goal
-The choice "No goal" of the goal filter SHALL keep goal-less items reachable.
-
-#### Scenario: The filter No goal
-- **GIVEN** a drawer with an item that has no goal
-- **WHEN** the user picks `No goal` in the goal filter
-- **THEN** the drawer shows the item
 
 ### Requirement: Partial read in the attention drawer
 The attention drawer SHALL keep its items under a partial read and say that the
@@ -6018,13 +5453,12 @@ window.
 - **THEN** the command palette opens
 
 ### Requirement: Chord of the New dialog
-`n` SHALL open the New dialog (see "Kinds of the New dialog"), which binds ⌘1,
-⌘2 and ⌘3 of its own while it is the top dialog.
+`n` SHALL open the New dialog.
 
 #### Scenario: The key n on the board
-- **GIVEN** the goals board, with no text control that has the keyboard
-- **WHEN** the user presses `n` and then ⌘2
-- **THEN** the New dialog opens, and then shows Task
+- **GIVEN** the tasks board, with no text control that has the keyboard
+- **WHEN** the user presses `n`
+- **THEN** the New dialog opens
 
 ### Requirement: Tabs of the agents screen
 The agents screen SHALL have one tab for each agent of the selected hosts, named
@@ -6381,8 +5815,8 @@ operation of its host (`agent-install`, "Version on each host").
 
 ### Requirement: Host of a discovery line
 Each discovery line of an agent SHALL name its host with the host icon where
-rows show their host (see "Host on a row under All hosts"), and name none under
-one selected host.
+rows show their host (see "Host on a row of a list over all hosts"), and name
+none under one selected host.
 
 #### Scenario: Two hosts
 - **GIVEN** the selected hosts `local` and `box`
@@ -6855,35 +6289,6 @@ A session panel SHALL show no context fact before the agent reports one.
 - **WHEN** the user opens the panel of the session
 - **THEN** the panel has no context fact
 
-### Requirement: Places of the cost figure
-A cost SHALL show beside the token figure in these places:
-
-- the goal line, where it has a column of its own on the goals board (see "Cost
-  cell of the board")
-- the task row, with the same column on the goals board
-- the task card
-- the facts of the task panel and of the goal panel
-- the facts of the session panel
-- the sessions table
-
-#### Scenario: A task card with a cost
-- **GIVEN** a task with a cost of 1.42 dollars
-- **WHEN** the goal panel shows its card
-- **THEN** the card shows `$1.42` beside the tokens
-- **AND** the description of the link of the card gives the cost in words
-
-#### Scenario: A row of the goals board
-- **GIVEN** a task with 10 input tokens, 5 output tokens and a cost
-- **WHEN** the goals board shows its row
-- **THEN** the row shows the input, the cached share and the output as its token
-  figure
-- **AND** the cost is beside that figure, in its own column
-
-#### Scenario: A session with a cost
-- **GIVEN** a session with a cost
-- **WHEN** the user opens the sessions table or the panel of the session
-- **THEN** the cost is beside the tokens of the session
-
 ### Requirement: Source of the cost figure
 The cost SHALL be the `cost_usd` of the `usage` object of the token figure
 (`http-api-event-stream-and-usage`).
@@ -6957,20 +6362,6 @@ An empty cost SHALL show no figure and no zero.
 - **WHEN** the app shows a token figure of that host
 - **THEN** the figure has no cost
 
-### Requirement: Switch on a session
-Every session outside a cancelled goal SHALL offer Switch beside its session
-actions.
-
-#### Scenario: A session of an active goal
-- **GIVEN** a session of an active goal
-- **WHEN** the user opens the actions of the session
-- **THEN** the actions have Switch
-
-#### Scenario: A session of a cancelled goal
-- **GIVEN** a session of a cancelled goal
-- **WHEN** the user opens the actions of the session
-- **THEN** the actions have no Switch
-
 ### Requirement: Start value of the switch dialog
 The switch dialog of a session SHALL start on the pin of the session.
 
@@ -7004,7 +6395,7 @@ A refusal of a session switch SHALL show the message of the daemon.
 
 #### Scenario: A refusal with 409
 - **WHEN** the daemon refuses a switch with the message "cannot switch a session
-  of a cancelled goal"
+  of a cancelled task"
 - **THEN** the app shows that message
 
 ### Requirement: Selection after a session switch
@@ -7037,13 +6428,13 @@ The menu More session actions of the session panel SHALL hold these actions (see
 - Kill session, on a live session
 
 #### Scenario: A live session
-- **GIVEN** a running session outside a cancelled goal
+- **GIVEN** a running session outside a cancelled task
 - **WHEN** the user opens More session actions
 - **THEN** the menu has Open console, Switch and Kill session
 - **AND** the menu has no Resume session
 
 #### Scenario: An ended session
-- **GIVEN** an ended session outside a cancelled goal
+- **GIVEN** an ended session outside a cancelled task
 - **WHEN** the user opens More session actions
 - **THEN** the menu has Open console, Switch and Resume session
 - **AND** the menu has no Kill session
@@ -7962,7 +7353,7 @@ Input      a `command` with a `description`
 Options    Yes
            Yes, and don't ask again for npm test * commands
            No
-Workspace  /Users/user/.ariadne/worktrees/goal/task
+Workspace  /Users/user/.ariadne/worktrees/tree/task
 ```
 
 #### Scenario: A first open
@@ -8048,7 +7439,7 @@ the generic workspace.
 - **THEN** Options has "Yes", "Yes, allow all edits during this session" and
   "No"
 - **AND** Locations has the path of the input
-- **AND** Workspace is `/Users/user/.ariadne/worktrees/goal/task`
+- **AND** Workspace is `/Users/user/.ariadne/worktrees/tree/task`
 
 ### Requirement: Test button of the test dialog
 Test SHALL be the primary button of the test dialog.
@@ -8479,20 +7870,11 @@ The toasts SHALL show at the bottom left, clear of the header and of the pane.
 - **THEN** the toast is at the bottom left and covers neither the header nor the
   pane
 
-### Requirement: Tasks heading of the goals screen
-The goals screen SHALL have one global "Tasks" heading in the screen header,
-with the number of the shown task rows, the tasks of folded goals included.
-
-#### Scenario: A folded goal
-- **GIVEN** an unfolded goal with two tasks and a folded goal with one task
-- **WHEN** the user opens the goals screen with the filter All
-- **THEN** the number of the heading is 3
-
 ### Requirement: Form of the Tasks heading
 The number of the "Tasks" heading SHALL be a badge beside the word.
 
 #### Scenario: A wide header
-- **WHEN** the header of the goals screen is wider than 72rem
+- **WHEN** the header of the tasks screen is wider than 72rem
 - **THEN** it shows the word "Tasks" and the number in a badge beside it
 
 ### Requirement: Accessible name of the Tasks heading
@@ -8508,82 +7890,18 @@ Below 72rem of header, the badge of the "Tasks" heading SHALL show without the
 word.
 
 #### Scenario: A header of 60rem
-- **WHEN** the header of the goals screen is 60rem wide
+- **WHEN** the header of the tasks screen is 60rem wide
 - **THEN** it shows the number and not the word "Tasks"
 
-### Requirement: Goals board without a frame
-The goals board SHALL draw no frame around the list.
+### Requirement: Tasks board without a frame
+The tasks board SHALL draw no frame around the list.
 
 #### Scenario: A board with tasks
-- **WHEN** the user opens the goals screen
+- **WHEN** the user opens the tasks screen
 - **THEN** no border stands around the list
 
-### Requirement: One list of task rows
-The goals board SHALL be one list, and each shown task is one full-width row.
-The other rules of the board are these:
-
-- the rows and the columns (see "Board list as a dense table")
-- the widths (see "One grid of the goals board")
-- the `Group` control (see "Place of the Group control")
-- the `Tree` toggle (see "Place of the Tree toggle")
-- the review and babysit rows (see "Review or babysit row under its original
-  task")
-
-#### Scenario: Two goals
-- **GIVEN** two goals with two shown tasks each
-- **WHEN** the user opens the goals screen
-- **THEN** the board has four task rows in one list
-
-### Requirement: Groups and goal lines under Goal
-The groups and the goal lines of the goals board SHALL be those of `Group` on
-`Goal` (see "Goal form of the goals board").
-
-#### Scenario: Group on Goal
-- **GIVEN** the `Group` control on `Goal`
-- **WHEN** the user opens the goals screen
-- **THEN** each goal has a goal line over its rows
-
-### Requirement: Tasks that the Active view hides
-Active SHALL hide the finished, the cancelled and the failed tasks: no agent
-works on them.
-
-#### Scenario: A goal with a finished task
-- **GIVEN** an active goal with a finished task and a task in progress
-- **WHEN** the user picks Active
-- **THEN** the board shows only the row of the task in progress
-
-#### Scenario: A failed task of an active goal
-- **GIVEN** an active goal with a failed task and a task in progress
-- **WHEN** the user picks Active
-- **THEN** the board shows only the row of the task in progress
-
-#### Scenario: A failed task with no goal
-- **GIVEN** a failed task with no goal
-- **WHEN** the user picks Active, and then All
-- **THEN** the board hides the row under Active
-- **AND** the board shows the row under All
-
-### Requirement: Tasks that the other views show
-All, Finished and the custom filters SHALL show every task in each matching
-goal.
-
-#### Scenario: A cancelled task under All
-- **GIVEN** an active goal with a cancelled task
-- **WHEN** the user picks All
-- **THEN** the board shows the row of the cancelled task
-
-### Requirement: Progress counts of a goal
-The progress counts SHALL use all the tasks of a goal, except its review and
-babysit rows (see "Pair rows in the progress of a goal"). They show only where
-all the tasks are loaded (see "Goal with more pages on its host").
-
-#### Scenario: A finished task that Active hides
-- **GIVEN** a goal with one finished task and one task in progress
-- **WHEN** the user picks Active
-- **THEN** the goal line shows `1/2`
-
-### Requirement: State as an icon on the goals board
-The goals board SHALL show a state as an icon, and not as a pill.
+### Requirement: State as an icon on the tasks board
+The tasks board SHALL show a state as an icon, and not as a pill.
 
 #### Scenario: A row in progress
 - **WHEN** the board shows a task in progress
@@ -8610,20 +7928,6 @@ stalled      a warning triangle, in the place of its status
 #### Scenario: A failed task
 - **WHEN** the board shows a failed task
 - **THEN** its row has the cross circle
-
-### Requirement: Icon of each goal status
-A goal line SHALL show its status as one icon:
-
-```
-planning   a compass
-active     a spinner circle
-completed  a check circle
-cancelled  a ban sign
-```
-
-#### Scenario: A goal in planning
-- **WHEN** the board shows a goal in planning
-- **THEN** its goal line has the compass and not the word
 
 ### Requirement: Shape of each state icon
 Each state SHALL have its own icon shape, so that the color is never the only
@@ -8673,248 +7977,36 @@ A row whose execution owner is unconfigured SHALL show a warning icon named
 - **WHEN** the board shows its row
 - **THEN** the row has the warning icon with the name "Unconfigured worker"
 
-### Requirement: State pill in the panes
-The panes SHALL keep the state pill with its word.
-
-#### Scenario: A task in its pane
-- **WHEN** the user opens the panel of a task in progress
-- **THEN** the panel shows the pill "In progress"
-
-#### Scenario: A goal in its pane
-- **WHEN** the user opens the panel of an active goal
-- **THEN** the panel shows the pill "Active"
-
-### Requirement: Group of the rows of a goal
-The rows of one goal SHALL be adjacent, in a named group (`<goal>: Tasks`).
-
-#### Scenario: A goal with two tasks
-- **GIVEN** the goal "Ship the board" with two shown tasks
-- **WHEN** the user opens the goals screen
-- **THEN** the two rows are in the group "Ship the board: Tasks"
-
-### Requirement: Gap between the groups
-A gap SHALL separate one group of the goals board from the next.
-
-#### Scenario: Two goals
-- **WHEN** the board shows two groups
-- **THEN** a gap stands between the last row of the first and the second
-
-### Requirement: Group of a task with no goal
-A task with no goal SHALL be a group of one row, except a review or babysit that
-stands under its original task (see "Review or babysit row under its original
-task").
-
-#### Scenario: Two tasks with no goal
-- **GIVEN** two tasks with no goal and no `operation`
-- **WHEN** the user opens the goals screen
-- **THEN** each one is a group of one row, outside the group of each goal
-
 ### Requirement: Host of a task row
 Each task row SHALL name its host by the rule of the host labels (see "Host on a
-row under All hosts"), in a goal or not.
+row of a list over all hosts"), with a parent or not.
 
 #### Scenario: Two hosts
 - **GIVEN** a named host in the list and the pick All
-- **WHEN** the board shows a task of a goal and a task with no goal
+- **WHEN** the board shows a subtask and a task with no parent
 - **THEN** each of the two rows names its host
 
-### Requirement: No host on a goal line
-A goal line SHALL name no host.
-
-#### Scenario: A goal of a named host
-- **GIVEN** a goal of the host `box` and the pick All
-- **WHEN** the board shows its goal line
-- **THEN** the line has no host
-
-### Requirement: Order of the groups in bands
-The groups of the goals board SHALL sort in three bands: the groups that need
-the user, then the live groups, then the finished or cancelled groups.
-
-#### Scenario: Tasks with no goal between goals
-- **GIVEN** a live goal, a completed goal, and three tasks with no goal: one
-  failed, one in progress and one finished
-- **WHEN** the user opens the goals screen
-- **THEN** the failed task is first
-- **AND** the live goal and the task in progress come before the completed goal
-  and the finished task
-
-### Requirement: Goal that needs the user
-A goal SHALL need the user when its orchestrator or one of its agents has an
-attention flag, or one of its tasks failed.
-
-#### Scenario: A failed task
-- **GIVEN** two active goals, and a failed task in the one that changed first
-- **WHEN** the user opens the goals screen
-- **THEN** the goal with the failed task is first
-
-### Requirement: Stalled task in the order of the groups
-A stalled task alone SHALL lift neither its goal nor itself in the order of the
-groups, because Ariadne still tries to recover it
-(`scheduler-attention-and-watchdogs`). `State` and `None` do count it (see
-"Needs you section").
-
-#### Scenario: A goal with a stalled task
-- **GIVEN** two active goals, and a stalled task in the one that changed first
-- **WHEN** the user opens the goals screen
-- **THEN** the goal with the stalled task stays second
-
-### Requirement: Order in a band
-In a band, the group with the newest `updated_at` SHALL be first.
-
-#### Scenario: Two live goals
-- **GIVEN** a live goal with a change yesterday and a live goal with a change
-  today
-- **WHEN** the user opens the goals screen
-- **THEN** the goal with the change today is first
-
-### Requirement: Order of a task with no goal
-A task with no goal SHALL sort by its own state and its own `updated_at`, by the
-same rule as a group. A review or babysit under its original task has no place
-of its own in this order (see "Review or babysit row under its original task").
-
-#### Scenario: A task with a newer change than a goal
-- **GIVEN** a live goal, and a task in progress with no goal and a newer
-  `updated_at`
-- **WHEN** the user opens the goals screen
-- **THEN** the row of the task comes before the goal
-
-### Requirement: Goal line above the rows
-Each goal SHALL have one goal line above its rows, visible at rest, with no
-hover and no focus.
-
-#### Scenario: A board at rest
-- **WHEN** the user opens the goals screen and does not move the pointer
-- **THEN** the goal line of each goal shows
-
-### Requirement: Plain style of a goal line
-A goal line SHALL have no background, no border and no dashed line, and the
-board draws no frame around the rows of a goal.
-
-#### Scenario: A goal with rows
-- **WHEN** the board shows a goal with two rows
-- **THEN** the goal line and the rows have no box around them
-
-### Requirement: Parts of a goal line
-A goal line SHALL have these parts:
-
-- a fold chevron
-- the title as a link to `?goal=`
-- the status
-- `done/total`
-- the attention badge of the orchestrator
-- the tokens and the cost of the goal in their columns (see "Tokens and cost of
-  a goal line")
-
-The line has no progress bar and no repository summary.
-
-#### Scenario: A goal with one of two tasks done
-- **GIVEN** an active goal with one finished task and one task in progress
-- **WHEN** the board shows its goal line
-- **THEN** the line has the chevron, the title link, the status icon "Active",
-  `1/2`, the tokens and the cost
-
-#### Scenario: An orchestrator that waits for a permission
-- **GIVEN** a goal whose orchestrator waits for a permission
-- **WHEN** the board shows its goal line
-- **THEN** the line has the badge "Waiting for permission"
-
-### Requirement: Keyboard on a goal line
-The keyboard SHALL reach the chevron and the link of a goal line.
-
-#### Scenario: Tab on a goal line
-- **WHEN** the user presses Tab through a goal line
-- **THEN** the focus comes to the chevron and to the title link
-
-### Requirement: Tooltip of a goal title
-The tooltip of the title on a goal line SHALL give the full title, its
-repository as `path [base]` with the base in effect of the goal, the created time,
-and the progress as done against failed and stalled.
-
-#### Scenario: A goal with two tasks
-- **GIVEN** a goal on `/dev/ariadne` with the base branch `main`, one finished
-  task and one failed task
-- **WHEN** the user hovers its title
-- **THEN** the tooltip has the full title, `/dev/ariadne [main]`, the created
-  time and "1/2 done · 1 failed · 0 stalled"
-
-#### Scenario: A goal with a named base
-- **GIVEN** a goal on `/dev/ariadne` with the named base `feature/search`
-- **WHEN** the user hovers its title
-- **THEN** the tooltip has `/dev/ariadne [feature/search]`
-
-### Requirement: Goal with no shown task
-A goal with no shown task SHALL be its goal line, then one muted line with the
-state text and no border.
-
-#### Scenario: A goal in planning with no task
-- **WHEN** the board shows a goal in planning with no task
-- **THEN** one muted line with no border stands below its goal line
-
-### Requirement: State text of a goal with no shown task
-The state text of a goal with no shown task SHALL be one of these:
-
-- "Tasks are not loaded" (see "Goal whose tasks did not load")
-- "No tasks yet — the orchestrator is still working" for a planning goal
-- "No tasks"
-- "No active tasks" where Active hides every task of the goal
-
-#### Scenario: A goal in planning
-- **GIVEN** a goal in planning with no task
-- **WHEN** the board shows the goal
-- **THEN** the text is "No tasks yet — the orchestrator is still working"
-
-#### Scenario: A goal whose tasks are all cancelled
-- **GIVEN** a cancelled goal with one cancelled task
-- **WHEN** the user unfolds it under Active
-- **THEN** the text is "No active tasks"
-
-### Requirement: Focus after an unfold to no shown task
-An unfold to no shown task SHALL leave the keyboard on the chevron.
-
-#### Scenario: A cancelled goal under Active
-- **GIVEN** a folded cancelled goal whose tasks Active hides
-- **WHEN** the user unfolds it with the keyboard
-- **THEN** the focus is on the chevron of the goal line
-
-### Requirement: Folded goal
-A folded goal SHALL be its goal line with the one-line summary text in the place
-of `done/total`, with no border and no task row.
-
-#### Scenario: A finished goal with one task
-- **GIVEN** a completed goal with one finished task
-- **WHEN** the board shows it folded
-- **THEN** the goal line shows "1 task finished"
-- **AND** the row of the task does not show
-
-### Requirement: Goals that start folded
-Finished and cancelled goals SHALL start folded.
-
-#### Scenario: A completed goal
-- **GIVEN** a completed goal that the user did not unfold
-- **WHEN** the user opens the goals screen with the filter All
-- **THEN** the goal is folded
-
-### Requirement: Saved fold of a goal
-The fold that the user picks for a goal SHALL be kept in `localStorage`.
+### Requirement: Saved fold of a parent
+The fold that the user picks for a parent SHALL be kept in `localStorage`.
 
 #### Scenario: A restart of the app
-- **GIVEN** an active goal that the user folded
+- **GIVEN** a parent in progress that the user folded
 - **WHEN** the app starts again
-- **THEN** the goal is folded
+- **THEN** the parent is folded
 
 ### Requirement: Attention blocks of a task row
-Below each task row, an unfolded goal SHALL show one block for each attention
+Below each task row, the tasks board SHALL show one block for each attention
 item that names the task, or that names one of its sessions through the shared
 sessions list.
 
 #### Scenario: An item that names a task
-- **GIVEN** a goal with two tasks and an attention item that names the first
-- **WHEN** the board shows the goal
+- **GIVEN** a board with two tasks and an attention item that names the first
+- **WHEN** the board shows the tasks
 - **THEN** a block stands below the first row and none below the second
 
 #### Scenario: An item that names a task and its session
 - **GIVEN** an attention item that names a task and a session of that task
-- **WHEN** the board shows the goal
+- **WHEN** the board shows the tasks
 - **THEN** one block for the item stands below the row
 
 ### Requirement: Attention item that names many tasks
@@ -8922,42 +8014,8 @@ An attention item that names many tasks SHALL show one block below each.
 
 #### Scenario: Two tasks
 - **GIVEN** an attention item that names two tasks
-- **WHEN** the board shows the goal
+- **WHEN** the board shows the tasks
 - **THEN** one block for the item stands below each of the two rows
-
-### Requirement: Attention blocks of a goal line
-Directly below the goal line, an unfolded goal SHALL show one block for each
-attention item that names the goal, or a session of the goal with no task.
-
-#### Scenario: The goal and its orchestrator
-- **GIVEN** an item that names the goal and an item that names its orchestrator
-- **WHEN** the board shows the goal
-- **THEN** the two blocks stand between the goal line and the first task row
-
-### Requirement: Attention blocks of a task with no goal
-A task with no goal SHALL show its attention blocks below its row.
-
-#### Scenario: A task with no goal and an item
-- **GIVEN** a task with no goal and an attention item that names it
-- **WHEN** the board shows its row
-- **THEN** the block stands below the row
-
-### Requirement: Folded goal with attention items
-A folded goal SHALL show no attention block.
-
-#### Scenario: A folded goal that waits
-- **GIVEN** a folded goal with an item for the goal, one for its task and one
-  for its orchestrator, which waits for a permission
-- **WHEN** the board shows the goal
-- **THEN** no block shows
-
-### Requirement: Attention badge of a folded goal
-The goal line of a folded goal SHALL keep the attention badge.
-
-#### Scenario: A folded goal whose orchestrator waits
-- **GIVEN** a folded goal whose orchestrator waits for a permission
-- **WHEN** the board shows the goal
-- **THEN** its goal line has the badge "Waiting for permission"
 
 ### Requirement: Content of an attention block
 An attention block of the board SHALL be the row of the attention drawer, one
@@ -9025,7 +8083,7 @@ incomplete read. They follow its query with no new polling and no new stream.
 
 ### Requirement: Columns and widths of the board with attention blocks
 The attention blocks SHALL keep the columns and the widths of the board (see
-"Board list as a dense table", "One grid of the goals board").
+"Board list as a dense table", "One grid of the tasks board").
 
 #### Scenario: A block between two rows
 - **GIVEN** a board with two task rows
@@ -9039,29 +8097,16 @@ Each link and each button of an attention block SHALL take a tab stop.
 - **WHEN** the user presses Tab through a block
 - **THEN** the focus comes to each of its links and buttons
 
-### Requirement: Task card
-Each card in the task list of the goal panel SHALL be three contained rows, for
-every status.
-
-#### Scenario: A goal with two tasks
-- **GIVEN** a goal with two tasks
-- **WHEN** the user opens the task list of its panel
-- **THEN** the list has a card for each task
-
-#### Scenario: A finished task
-- **WHEN** the goal panel shows the card of a finished task
-- **THEN** the card has the title row, the workflow row and the last row
-
 ### Requirement: Border color of an ended task card
 Finished cards SHALL have green borders, cancelled cards gray borders, and
 failed cards red borders.
 
 #### Scenario: A failed task
-- **WHEN** the goal panel shows the card of a failed task
+- **WHEN** the task panel shows the card of a failed task
 - **THEN** the border of the card is red
 
 #### Scenario: A finished task and a cancelled task
-- **WHEN** the goal panel shows the cards of a finished and a cancelled task
+- **WHEN** the task panel shows the cards of a finished and a cancelled task
 - **THEN** the first border is green and the second is gray
 
 ### Requirement: Minimum width of a task card
@@ -9077,7 +8122,7 @@ A task card SHALL be a CSS `@container`, so that its own width decides what it
 draws, and no row overflows.
 
 #### Scenario: A narrow card in a wide window
-- **GIVEN** a wide window and a narrow goal panel
+- **GIVEN** a wide window and a narrow task panel
 - **WHEN** the panel shows a card
 - **THEN** the card has its narrow form
 
@@ -9087,7 +8132,7 @@ state badge.
 
 #### Scenario: A failed task with a session that waits
 - **GIVEN** a failed task with a session that has an attention flag
-- **WHEN** the goal panel shows its card
+- **WHEN** the task panel shows its card
 - **THEN** row 1 has the title, the attention badge and the badge "Failed"
 
 ### Requirement: Title of a task card
@@ -9096,7 +8141,7 @@ unbroken text wraps.
 
 #### Scenario: A title with no space
 - **GIVEN** a task whose title is one word that is wider than the card
-- **WHEN** the goal panel shows its card
+- **WHEN** the task panel shows its card
 - **THEN** the word wraps onto the second line
 
 ### Requirement: State badge of a task card
@@ -9104,14 +8149,17 @@ The state badge of a task card SHALL be one of these:
 
 - "Waits for N tasks" for a pending or ready task with dependencies
 - "Waits" for a pending or ready task without dependencies
+- "Waits for you" for a task that waits for its approval
+- "Waits for N subtasks" for a task that waits for the subtasks of its fan-out
+  step, of which N have not ended
 - "Failed", with the `reason` of the task in its tooltip
 - "Stalled"
 - "Cancelled"
 
-A task that is under way and not stalled shows none.
+Each other task that is under way and not stalled shows none.
 
 #### Scenario: A pending task with two dependencies
-- **WHEN** the goal panel shows the card of a pending task with two dependencies
+- **WHEN** the task panel shows the card of a pending task with two dependencies
 - **THEN** the badge is "Waits for 2 tasks"
 
 #### Scenario: A failed task with a reason
@@ -9119,8 +8167,13 @@ A task that is under way and not stalled shows none.
 - **WHEN** the user hovers the badge "Failed"
 - **THEN** the tooltip is "the build broke"
 
+#### Scenario: A subtask that waits for its approval
+- **WHEN** the panel of a parent shows the card of a subtask that waits for its
+  approval
+- **THEN** the badge is "Waits for you"
+
 #### Scenario: A task in progress
-- **WHEN** the goal panel shows the card of a task in progress with no stall
+- **WHEN** the task panel shows the card of a task in progress with no stall
 - **THEN** the card has no state badge
 
 ### Requirement: Badges of a narrow task card
@@ -9134,12 +8187,12 @@ their full text in the tooltips and in the accessible description.
 
 ### Requirement: Workflow row of a task card
 Row 2 of a task card SHALL be on one line for every status, finished and
-cancelled included: one circle for each step of the goal, joined by arrows, with
+cancelled included: one circle for each step of the task, joined by arrows, with
 the name of the step beside it.
 
 #### Scenario: A cancelled task
-- **GIVEN** a goal with three steps
-- **WHEN** the goal panel shows the card of its cancelled task
+- **WHEN** the panel of a parent shows the card of a cancelled subtask with
+  three steps
 - **THEN** row 2 has three circles with arrows between them on one line
 
 ### Requirement: Marks of the steps on a task card
@@ -9149,15 +8202,15 @@ every circle as a check, and a task with no step every circle as a ring.
 
 #### Scenario: The second of three steps
 - **GIVEN** a task in the second of three steps
-- **WHEN** the goal panel shows its card
+- **WHEN** the task panel shows its card
 - **THEN** the circles are a check, a filled circle and a ring
 
 #### Scenario: A finished task
-- **WHEN** the goal panel shows the card of a finished task
+- **WHEN** the task panel shows the card of a finished task
 - **THEN** every circle is a check
 
 #### Scenario: A pending task
-- **WHEN** the goal panel shows the card of a task with no step
+- **WHEN** the task panel shows the card of a task with no step
 - **THEN** every circle is a ring
 
 ### Requirement: Step names on a narrow task card
@@ -9224,18 +8277,19 @@ whole task answers, and "agent not loaded" when that read fails.
 Row 3 of a task card SHALL be anchored at the bottom of the card, with these
 parts from left to right:
 
-- the token figure of the task with its cost (see "Places of the cost figure")
+- the token figure of the task with its cost (see "Places of the cost beside the
+  tokens")
 - a compact link to the pull request, when the task has a `pr_url`
 - the last activity, at the right end
 
 #### Scenario: A task with a pull request
 - **GIVEN** a task with a `pr_url`
-- **WHEN** the goal panel shows its card
+- **WHEN** the task panel shows its card
 - **THEN** the link stands between the token figure and the time
 
 #### Scenario: A task with no pull request
 - **GIVEN** a task with no `pr_url`
-- **WHEN** the goal panel shows its card
+- **WHEN** the task panel shows its card
 - **THEN** row 3 has the token figure and the time, and no link
 
 ### Requirement: Lines of the last row of a task card
@@ -9252,11 +8306,11 @@ narrow card where they do not.
 
 ### Requirement: Token figure of a task card
 The token figure of a task card SHALL be `↑input share ↓output`, including zero,
-drawn by the same token figure component as on a goal line, at every width.
+drawn by the same token figure component as on a task row, at every width.
 
 #### Scenario: A task with no spend
 - **GIVEN** a task with zero input tokens and zero output tokens
-- **WHEN** the goal panel shows its card
+- **WHEN** the task panel shows its card
 - **THEN** the figure shows 0 for the input and 0 for the output
 
 ### Requirement: Hover of the token figure of a task card
@@ -9281,7 +8335,7 @@ anchor outside the link of the card, with no tab stop.
 
 #### Scenario: A request with a number
 - **GIVEN** a task with the `pr_url` `https://github.com/o/r/pull/7`
-- **WHEN** the goal panel shows its card
+- **WHEN** the task panel shows its card
 - **THEN** the link shows `#7` and opens that URL
 - **AND** the focus does not come to the link
 
@@ -9294,7 +8348,7 @@ The hidden hints of a task card SHALL still name its request.
 - **THEN** the description says that the task has a pull request
 
 ### Requirement: Request of a review or babysit card
-A review or babysit task SHALL show the request of its goal through its `pr_url`
+A review or babysit task SHALL show its request through its `pr_url`
 (`http-api-event-stream-and-usage`, "Request URL of a task").
 
 #### Scenario: A review that opened no request
@@ -9332,17 +8386,21 @@ the card narrows.
 ### Requirement: Last activity of a task
 The last activity SHALL be the latest of the `updated_at` of the task and the
 `last_activity_at` of every session of that task, previous ones included. It is
-`updated_at` when no session has activity. The board and goal panel SHALL use the task row for both times (`http-api-event-stream-and-usage`, "Latest session activity of a task row"). A session event, including one relayed from a worker, SHALL advance the loaded task row's activity without another task or session list read.
+`updated_at` when no session has activity. The board and task panel SHALL use
+the task row for both times (`http-api-event-stream-and-usage`, "Latest session
+activity of a task row"). A session event, including one relayed from a worker,
+SHALL advance the loaded task row's activity without another task or session
+list read.
 
 #### Scenario: A session with a later activity
 - **GIVEN** a task with a change on 1 January and a session with an activity on
   1 February
-- **WHEN** the goal panel shows its card
+- **WHEN** the task panel shows its card
 - **THEN** the last activity is 1 February
 
 #### Scenario: No session activity
 - **GIVEN** a task with a change on 1 January and no session
-- **WHEN** the goal panel shows its card
+- **WHEN** the task panel shows its card
 - **THEN** the last activity is 1 January
 
 #### Scenario: A worker session moves
@@ -9356,7 +8414,7 @@ of a task card.
 
 #### Scenario: A task in progress
 - **GIVEN** a task whose current agent runs on `codex-acp:o3`
-- **WHEN** the goal panel shows its card
+- **WHEN** the task panel shows its card
 - **THEN** the card shows no `codex-acp:o3`
 
 ### Requirement: Accessible description of a task card
@@ -9375,7 +8433,7 @@ A task card SHALL show no branch, no merge commit and no dependency icon.
 
 #### Scenario: A finished task with a merge commit
 - **GIVEN** a finished task with a branch and a merge commit
-- **WHEN** the goal panel shows its card
+- **WHEN** the task panel shows its card
 - **THEN** the card shows neither of the two
 
 ### Requirement: Link of a task card
@@ -9392,7 +8450,7 @@ cancelled or failed, then attention, then stalled.
 
 #### Scenario: A stalled task with an attention flag
 - **GIVEN** a stalled task in progress with a session that has an attention flag
-- **WHEN** the goal panel shows its card
+- **WHEN** the task panel shows its card
 - **THEN** the border is the one of the attention
 
 ### Requirement: Loading of the task edit dialog
@@ -9419,8 +8477,8 @@ the place of a separate Agents fact and step strip. The section is a track of
 nodes, one for each column in order.
 
 #### Scenario: A task with two columns
-- **GIVEN** a goal with the columns "Build" and "Test"
-- **WHEN** the user opens the panel of its task
+- **GIVEN** a task with the columns "Build" and "Test"
+- **WHEN** the user opens its panel
 - **THEN** one workflow section with the nodes "Build" and "Test" stands under
   the facts
 - **AND** the panel has no Agents fact
@@ -9508,21 +8566,6 @@ message route.
 - **WHEN** a `message_sent` event arrives
 - **THEN** nothing changes on the panel
 
-### Requirement: Remote task panel with no worker goal
-A remote task panel SHALL use its saved source title and its saved workflow when
-no goal exists on the worker.
-
-#### Scenario: A worker with no goal
-- **GIVEN** a far task with the saved source "Source goal" and the saved column
-  "Saved build", on a worker that does not have the goal
-- **WHEN** the user opens the panel of the task on the worker
-- **THEN** the panel shows "Source goal" and "Saved build"
-
-#### Scenario: A session of the worker
-- **GIVEN** a session of that task on the worker
-- **WHEN** the user opens the Sessions screen
-- **THEN** the row has the name of the saved column and of the saved source
-
 ### Requirement: Progress of an unreachable host
 A host that cannot be reached SHALL mark the progress of its tasks as
 potentially stale.
@@ -9532,38 +8575,6 @@ potentially stale.
 - **WHEN** the app shows its card
 - **THEN** the host label and the description of the card say "Host box cannot
   be reached; progress may be stale"
-
-### Requirement: Match of a daemon identity to a host
-The navigation to a source and the labels of the workers SHALL match the
-identities of the daemons to the configured hosts.
-
-#### Scenario: A source goal
-- **GIVEN** a far task on the host `box`, whose source has the daemon identity
-  of `local`
-- **WHEN** the user follows the source goal in its panel
-- **THEN** the panel of the goal opens on `local`
-
-#### Scenario: A worker with another name in the row
-- **GIVEN** a far task that names the host `gpu`, and whose execution owner has
-  the daemon identity of `local`
-- **WHEN** the app shows its card
-- **THEN** the host label is `local`
-- **AND** the link of the card stays on the source host
-
-#### Scenario: A session of a worker
-- **GIVEN** a session of a far task on the host `box`
-- **WHEN** the user opens the panel of the session
-- **THEN** its goal link opens the source goal on the source host
-- **AND** the app does not read the goal from `box`
-
-#### Scenario: One task in the palette
-- **GIVEN** a source and a worker that both list one far task
-- **WHEN** the user searches its title in the command palette
-- **THEN** the palette shows the task one time
-
-#### Scenario: A change of a far task
-- **WHEN** a `task_updated` event arrives for a far task of a goal
-- **THEN** the app reads the usage of the source goal again
 
 ### Requirement: Label of an unmatched worker
 A worker that matches no configured host SHALL have the label unconfigured.
@@ -9601,15 +8612,15 @@ acknowledgment of the worker, and not claim a recovery.
   the worker acknowledges recovery."
 
 ### Requirement: Workflow of a worker draft
-A worker draft SHALL use its saved workflow, and the app does not read the goal
-for it.
+A worker draft SHALL use its saved workflow, and the app does not read the
+parent for it.
 
 #### Scenario: An edit of a draft
 - **GIVEN** a pending far task on the host `box` with the saved column "Saved
   build"
 - **WHEN** the user picks Edit task on the worker
 - **THEN** the form has the column "Saved build"
-- **AND** the app does not read the goal from `box`
+- **AND** the app does not read the parent from `box`
 
 ### Requirement: Repository of a worker draft
 The repository picker of a worker draft SHALL be disabled and show the assigned
@@ -9628,18 +8639,6 @@ A remote cancellation SHALL wait for the daemon.
 - **WHEN** the user confirms Cancel task and the daemon did not answer yet
 - **THEN** the panel does not show the task as cancelled
 
-### Requirement: Staffing rows of the task form
-The task form SHALL show one row for each column of the workflow of the goal,
-prefilled with the skills of the column. The preferred rank of the column stands
-beside the pin picker.
-
-#### Scenario: A workflow with two columns
-- **GIVEN** a goal with the columns "Build" with the skill `coding` and "Test"
-  with the skill `testing`
-- **WHEN** the user opens the form of a new task
-- **THEN** the form has a row "Build" with `coding` and a row "Test" with
-  `testing`
-
 ### Requirement: Agents that the task form sends
 The task form SHALL send `agents`, with the seat `agent` and the `step` of the
 column for each one, on create and on edit. An edit replaces the whole list.
@@ -9649,26 +8648,6 @@ column for each one, on create and on edit. An edit replaces the whole list.
 - **WHEN** the user creates the task or saves an edit of it
 - **THEN** the body has the two agents with their `step`, skills and model, and
   the effort where one is set
-
-### Requirement: Task form of a goal with no steps
-The task form of a goal with no steps SHALL have no staffing row at all.
-
-#### Scenario: A goal with no workflow
-- **GIVEN** a goal with no steps
-- **WHEN** the user opens the form of a new task
-- **THEN** the form has no row for an agent of a column
-
-### Requirement: Order of the task form
-The task form SHALL start with the title and the Markdown description. Then come
-the repository, the agent settings and the dependencies, in that order where
-applicable. The New dialog has an order of its own (see "Settings row of the New
-dialog").
-
-#### Scenario: A new task of a goal with a workflow
-- **WHEN** the user opens the form of a new task of a goal
-- **THEN** the title and the description come first
-- **AND** the repository comes before the agents, and the agents before the
-  dependencies
 
 ### Requirement: Path search of the repository picker
 The repository picker SHALL search the paths.
@@ -9688,8 +8667,8 @@ change.
 - **THEN** the picker shows `/first` and the user cannot change it
 
 #### Scenario: A task from before the upgrade
-- **GIVEN** a goal in the repository `/first`, and a task of it in `/second` from
-  before a goal had one repository
+- **GIVEN** a parent in the repository `/first`, and a subtask of it in
+  `/second` from before a tree had one repository
 - **WHEN** the user opens its edit form
 - **THEN** the picker shows `/second`
 
@@ -9697,8 +8676,8 @@ change.
 Each required model picker SHALL name the agent that needs a model.
 
 #### Scenario: A column with no model
-- **GIVEN** a goal with the column "Build"
-- **WHEN** the user opens the form of a new task
+- **GIVEN** a fan-out step whose subflow has the step "Build"
+- **WHEN** the user opens the form of a new subtask
 - **THEN** the form says "Choose a model for Build."
 
 ### Requirement: Submission with no model
@@ -9706,67 +8685,14 @@ The required model pickers SHALL prevent the submission of the form until all
 the models are selected.
 
 #### Scenario: A column with no model
-- **GIVEN** a goal with the column "Build"
-- **WHEN** the user opens the form of a new task and picks no model
-- **THEN** Create task is disabled
-
-### Requirement: Workflow picker of the New dialog on Goal
-The New dialog on Goal SHALL have a workflow picker over the catalog of
-workflows.
-
-#### Scenario: A catalog with two workflows
-- **GIVEN** a catalog with the workflows `develop` and `build-test`
-- **WHEN** the user opens the workflow picker of the New dialog on Goal
-- **THEN** the picker offers `develop` and `build-test`
-
-#### Scenario: A task of the created goal
-- **GIVEN** a goal that the user created with a workflow of two columns
-- **WHEN** the user opens the task form in that goal
-- **THEN** the form has one staffing row for each of the two columns
-
-### Requirement: Default of the workflow picker of a new goal
-The workflow picker of the New dialog on Goal SHALL start on the
-`default_workflow` of the picked repository.
-
-#### Scenario: A repository with a default workflow
-- **GIVEN** a repository whose `default_workflow` is `build-test`
-- **WHEN** the user picks it as the repository of a new goal
-- **THEN** the workflow picker shows `build-test`
-
-### Requirement: Workflow in the request of a new goal
-The New dialog on Goal SHALL send `workflow` in place of a landing.
-
-#### Scenario: A goal with the default workflow
-- **GIVEN** a new goal whose workflow picker shows `build-test`
-- **WHEN** the user creates the goal
-- **THEN** the body of `POST /v1/goals` has `"workflow": "build-test"`
-- **AND** the body has no landing and no title
-
-### Requirement: New goal with no workflow picked
-The New dialog on Goal SHALL send no workflow and no landing where the user
-picked no workflow.
-
-#### Scenario: A task form with no workflow
-- **GIVEN** a goal that the user created with no workflow
-- **WHEN** the user opens the task form in that goal
-- **THEN** the form has no staffing row
-
-#### Scenario: A create with no workflow
-- **GIVEN** a new goal with no workflow picked
-- **WHEN** the dialog sends the goal
-- **THEN** the body has no `workflow` and no landing
-
-### Requirement: No landing select in the New dialog on Goal
-The New dialog on Goal SHALL have no landing select.
-
-#### Scenario: The settings of a new goal
-- **WHEN** the user opens the New dialog on Goal
-- **THEN** the dialog shows a workflow picker
-- **AND** the dialog shows no landing select
+- **GIVEN** a fan-out step whose subflow has the step "Build"
+- **WHEN** the user opens the form of a new subtask and picks no model
+- **THEN** Create subtask is disabled
 
 ### Requirement: Required default workflow of the repository dialog
-The repository dialog SHALL require a default workflow, and refuse to register
-or save a repository without one picked.
+The repository dialog SHALL require a default workflow. A new repository starts
+on `specification`, and the dialog refuses to register or save a repository
+without a workflow.
 
 #### Scenario: A registration with no workflow
 - **GIVEN** the dialog of a new repository with a path and no workflow
@@ -9774,13 +8700,9 @@ or save a repository without one picked.
 - **THEN** the dialog says `Pick a workflow.`
 - **AND** the app sends no `POST /v1/repositories`
 
-### Requirement: No default landing select in the repository dialog
-The repository dialog SHALL have no default landing select.
-
-#### Scenario: The fields of a new repository
+#### Scenario: A new repository
 - **WHEN** the user opens the dialog of a new repository
-- **THEN** the dialog has no default landing field, no merge strategy field and
-  no landing briefing field
+- **THEN** its default workflow is `specification`
 
 ### Requirement: Name of a session of the seat agent
 The badge of a session of seat `agent` SHALL name the session by the column that
@@ -9800,12 +8722,12 @@ The seat filter of the sessions screen SHALL offer the seat `agent`.
 
 ### Requirement: Step title in the sessions table of a task
 The sessions table of the task panel SHALL name each row by the title of the
-workflow step of its agent. The app finds it in the `agents` of the task and the
-`steps` of the goal, not by a daemon call: the staffed agent of `task_agent_id`,
-its `step`, and the `title` of that step.
+workflow step of its agent. The app finds it in the `agents` of the task and its
+`steps`, not by a daemon call: the staffed agent of `task_agent_id`, its `step`,
+and the `title` of that step.
 
 #### Scenario: A session of a staffed agent
-- **GIVEN** a goal with the step `build`, whose title is `Build`
+- **GIVEN** a task with the step `build`, whose title is `Build`
 - **AND** a session whose `task_agent_id` is the agent of the step `build`
 - **WHEN** the task panel shows its sessions table
 - **THEN** the row of the session says `Build`
@@ -9816,7 +8738,7 @@ workflow no longer names that step.
 
 #### Scenario: A step with no title
 - **GIVEN** a session whose agent has the step `build`
-- **AND** a goal whose `steps` do not have `build`
+- **AND** a task whose `steps` do not have `build`
 - **WHEN** the task panel shows its sessions table
 - **THEN** the row of the session says `build`
 
@@ -9832,23 +8754,13 @@ no staffed agent.
 ### Requirement: Step title in the Task workflow table
 The **Task workflow** table of the pull request panel SHALL name its rows as the
 sessions table of a task does (see "Step title in the sessions table of a
-task"), from the task and the goal on the host of the row.
+task"), from the task on the host of the row.
 
 #### Scenario: Two sessions of a task that keeps a request
 - **GIVEN** a request whose task has a session on the step `Write the code` and
   one on the step `Check the code`
 - **WHEN** the user opens the panel of the request
 - **THEN** the rows say `Write the code` and `Check the code`
-
-### Requirement: Loading step of a session row
-A Skeleton SHALL stand in for the step of a row while its task and its goal
-load.
-
-#### Scenario: A goal that did not answer
-- **GIVEN** a Task workflow table with two rows, whose goal still loads
-- **WHEN** the pull request panel shows the table
-- **THEN** each row shows a Skeleton in place of its step
-- **AND** no row shows the id of its step
 
 ### Requirement: Step of a session whose task cannot be read
 A row SHALL show the step id of its session where the app cannot read the task.
@@ -9866,28 +8778,6 @@ session row (`http-api-event-stream-and-usage`).
 - **GIVEN** a session row whose `step` is `review`
 - **WHEN** the Sessions screen shows the row
 - **THEN** the row names the column `review` of its workflow
-
-### Requirement: Column title on the Sessions screen
-The Sessions screen SHALL take the title of a column from the goal, else from
-the loaded row of the task. It shows the id of the column where neither is
-loaded.
-
-#### Scenario: A loaded goal
-- **GIVEN** a session with the step `review`, whose loaded goal gives that step
-  the title `Review`
-- **WHEN** the Sessions screen shows the row
-- **THEN** the row says `Review`
-
-#### Scenario: A loaded task with no loaded goal
-- **GIVEN** a session with the step `review`, whose goal is not loaded
-- **AND** a loaded row of its task that gives the step the title `Review`
-- **WHEN** the Sessions screen shows the row
-- **THEN** the row says `Review`
-
-#### Scenario: No loaded goal and no loaded task
-- **GIVEN** a session with the step `review`, whose goal and task are not loaded
-- **WHEN** the Sessions screen shows the row
-- **THEN** the row says `review`
 
 ### Requirement: Task title on the Sessions screen
 The Sessions screen SHALL take the title of a task from its loaded row, else
@@ -10273,145 +9163,6 @@ applies.
 - **WHEN** the user clicks an external link with `target="_blank"`
 - **THEN** the browser opens the link in its own way
 
-### Requirement: Planning guide of a goal
-The panel of a goal SHALL show a planning guide between the facts and the tabs
-while the goal is planning and has an orchestrator.
-
-#### Scenario: A goal in planning
-- **GIVEN** a goal in planning with an orchestrator
-- **WHEN** the user opens its panel
-- **THEN** the guide stands between the facts and the tabs
-
-#### Scenario: An active goal
-- **GIVEN** an active goal with an orchestrator
-- **WHEN** the user opens its panel
-- **THEN** the panel shows no planning guide
-
-### Requirement: Words of the planning guide
-The planning guide SHALL word only what the newest orchestrator session records.
-The first row of this table that applies gives the words:
-
-```
-Record of the session                         The guide says
-reason waiting_input or waiting_permission,   waiting for you
-  whatever the status
-status starting                               starting
-status running                                working
-status idle                                   idle
-other                                         ended
-```
-
-#### Scenario: A running session
-- **GIVEN** a newest orchestrator session with the status `running` and no
-  reason
-- **WHEN** the panel shows the guide
-- **THEN** the guide says `The orchestrator is working on the plan`
-
-#### Scenario: A running session that waits for permission
-- **GIVEN** a newest orchestrator session with the status `running` and the
-  reason `waiting_permission`
-- **WHEN** the panel shows the guide
-- **THEN** the guide says `The orchestrator is waiting for you`
-
-#### Scenario: A session that ended
-- **GIVEN** a newest orchestrator session with the status `exited`
-- **WHEN** the panel shows the guide
-- **THEN** the guide says `The planning conversation has ended`
-
-### Requirement: Failed read in the planning guide
-The planning guide SHALL show that the state is unavailable after a failed read
-of the sessions, also over cached sessions.
-
-#### Scenario: A failed refresh over a cached session
-- **GIVEN** a guide that says `The orchestrator is working on the plan`
-- **WHEN** the next read of the sessions fails
-- **THEN** the guide says `Planning state is unavailable`
-
-### Requirement: Planning guide with no known session
-With no session recorded, or while the sessions are loading or unreadable, the
-planning guide SHALL state that and claim no progress.
-
-#### Scenario: No recorded session
-- **GIVEN** a goal in planning with no recorded orchestrator session
-- **WHEN** the panel shows the guide
-- **THEN** the guide says `No planning conversation recorded yet`
-
-#### Scenario: Sessions that cannot be read
-- **WHEN** the first read of the sessions fails
-- **THEN** the guide says `Planning state is unavailable`
-
-#### Scenario: Sessions that load
-- **WHEN** the read of the sessions has no answer
-- **THEN** the guide says `Checking the planning conversation`
-
-### Requirement: Open orchestrator conversation button
-The `Open orchestrator conversation` button of the planning guide SHALL appear
-only with a session.
-
-#### Scenario: No session to open
-- **GIVEN** a planning guide with no recorded session
-- **WHEN** the panel shows the guide
-- **THEN** the guide has no button
-
-### Requirement: Opened orchestrator conversation
-The `Open orchestrator conversation` button SHALL open the session over the
-panel, as the Sessions tab does.
-
-#### Scenario: A click on the conversation button
-- **GIVEN** a planning guide with the session `orch`
-- **WHEN** the user clicks `Open orchestrator conversation`
-- **THEN** the session `orch` opens over the panel of the goal
-
-### Requirement: Open plan button of the planning guide
-The planning guide SHALL have an `Open plan` button beside the `Open
-orchestrator conversation` button, which opens the same session on its Plan tab
-(`plan-documents`).
-
-#### Scenario: A click on the plan button
-- **GIVEN** a planning guide with the session `orch`
-- **WHEN** the user clicks `Open plan`
-- **THEN** the URL has `session=orch` and `tab=plan`
-
-### Requirement: No task from the planning guide
-The planning guide SHALL create no task.
-
-#### Scenario: The actions of the guide
-- **GIVEN** a goal in planning with an orchestrator session
-- **WHEN** the panel shows the guide
-- **THEN** the guide has no action that creates a task
-
-### Requirement: New task only on an active goal
-New task SHALL show only on an active goal, in the header, in the empty task
-list and in the command palette. A goal in planning takes its tasks from the
-plan document (`planning-a-goal`, "No task on a goal in planning").
-
-#### Scenario: The panel of a goal in planning
-- **GIVEN** a goal in planning with no task
-- **WHEN** the user opens its panel
-- **THEN** the header and the empty task list have no New task
-
-#### Scenario: The palette over a goal in planning
-- **GIVEN** the open panel of a goal in planning
-- **WHEN** the user opens the command palette
-- **THEN** the palette does not offer `New task in this goal`
-
-#### Scenario: The panel of an active goal
-- **GIVEN** an active goal with no task
-- **WHEN** the user opens its panel
-- **THEN** the header and the empty task list have New task
-
-### Requirement: Goal title search in the URL
-The search over goal titles SHALL stay in the URL as `q`, beside the status.
-
-#### Scenario: A search on the goals screen
-- **WHEN** the user searches the goals for `parser`
-- **THEN** the URL has `q=parser`
-- **AND** the board shows only the goals whose title has `parser`
-
-#### Scenario: A search with no match
-- **WHEN** the user searches for a text that no goal title has
-- **THEN** the screen says `No goal matches this search. Clear it to see more.`
-
 ### Requirement: More pull request actions menu
 The request panel SHALL show the menu `More pull request actions` on an open
 request (`reviewing-a-request`, "Round on a user ask", see "Actions of a
@@ -10565,8 +9316,8 @@ The app SHALL reach a named host at its endpoint, and only when the endpoint is
 #### Scenario: A ready host at an HTTP endpoint
 - **GIVEN** the host `box` with the endpoint `http://box.test:7676` and the
   status `ready`
-- **WHEN** the app reads the goals of `box`
-- **THEN** the app calls `http://box.test:7676/v1/goals`
+- **WHEN** the app reads the tasks of `box`
+- **THEN** the app calls `http://box.test:7676/v1/tasks`
 
 ### Requirement: Named host that the app cannot reach
 The app SHALL list each other named host as unreachable, with its `error`.
@@ -11896,26 +10647,13 @@ The app SHALL call each host through the one typed client of that host.
 
 #### Scenario: A read of a ready named host
 - **GIVEN** the ready host `box` at `http://box.test:7676`, and `local`
-- **WHEN** the app reads the goals of `box`
-- **THEN** the client of `box` sends `GET http://box.test:7676/v1/goals`
+- **WHEN** the app reads the tasks of `box`
+- **THEN** the client of `box` sends `GET http://box.test:7676/v1/tasks`
 
 #### Scenario: A call to a host that the app cannot reach
 - **GIVEN** the host `box`, which is down with the error `ssh closed`
 - **WHEN** the app calls `box`
 - **THEN** the call fails as a network error with the reason `ssh closed`
-
-### Requirement: Event stream URL of a host
-The app SHALL build the URL of the event stream of a host from the address of
-the host and the filters of the stream.
-
-#### Scenario: A stream of one goal on box
-- **GIVEN** the host `box` at `http://box.test:7676`
-- **WHEN** the app opens a stream of `box` for the goal `g1`
-- **THEN** the URL is `http://box.test:7676/v1/events/stream?goal=g1`
-
-#### Scenario: A host that the app cannot reach
-- **WHEN** the app asks for the stream URL of a host that is down
-- **THEN** there is no URL
 
 ### Requirement: One event stream for each reachable host
 The app SHALL open one domain stream for each reachable host.
@@ -11930,14 +10668,6 @@ The app SHALL open one domain stream for each reachable host.
 - **GIVEN** the open stream of `box` with a heartbeat
 - **WHEN** the app stops the stream
 - **THEN** the app drops the stream state and the last heartbeat of `box`
-
-### Requirement: Event of one host
-Each event SHALL patch and invalidate the keys of the host that it came from.
-
-#### Scenario: A new goal on box
-- **WHEN** the stream of `box` sends a `goal_created`
-- **THEN** the app has the goal under the keys of `box`
-- **AND** the app does not have it under the keys of `local`
 
 ### Requirement: Gap in the stream of one host
 A gap in the stream of one host SHALL invalidate the keys of that host alone.
@@ -11956,7 +10686,7 @@ down thus leaves nothing stale.
 - **GIVEN** the host `box`, which got a new endpoint while the stream of `local`
   was down
 - **WHEN** the stream of `local` comes back
-- **THEN** the app reads the goals of `box` at the new endpoint
+- **THEN** the app reads the tasks of `box` at the new endpoint
 
 ### Requirement: Session event in the cached sessions lists
 `session_created` and `session_updated` SHALL patch the row into every cached
@@ -11972,10 +10702,10 @@ daemon applies.
 
 #### Scenario: A session that ends
 - **GIVEN** a cached list of the `running` sessions with `a`, a cached list of
-  the `exited` sessions, and a cached list of another goal
+  the `exited` sessions, and a cached list of another task
 - **WHEN** a `session_updated` gives `a` the status `exited`
 - **THEN** `a` moves from the first list to the second one
-- **AND** the list of the other goal does not change
+- **AND** the list of the other task does not change
 
 #### Scenario: A new session
 - **GIVEN** a cached list of all sessions
@@ -11989,9 +10719,9 @@ daemon applies.
 - **THEN** the session is in the list
 
 #### Scenario: A far session
-- **GIVEN** a cached paged list of all sessions and one of the goal `g`
-- **WHEN** an event of a far session of `g` arrives
-- **THEN** the session is in the list of `g` alone, as the daemon lists it
+- **GIVEN** a cached paged list of all sessions and one of the task `t`
+- **WHEN** an event of a far session of `t` arrives
+- **THEN** the session is in the list of `t`alone, as the daemon lists it
 
 ### Requirement: Session event during a read of a sessions list
 A session event SHALL patch a sessions list whose read is still under way once
@@ -12013,9 +10743,9 @@ a list in a read.
 
 ### Requirement: Task event in the cached task lists
 `task_updated` SHALL write the short row of the task into each cached task list
-whose `goal`, `status` and `live` filters hold it, newest first, on the loaded
-page that its id belongs to, except a list that is in a read or marked stale
-(see "Task list in a read or marked stale").
+whose `parent`, `tree`, `top`, `status` and `live` filters hold it, newest
+first, on the loaded page that its id belongs to, except a list that is in a
+read or marked stale (see "Task list in a read or marked stale").
 
 #### Scenario: A task between two loaded pages
 - **GIVEN** a cached list with the pages `05`, `04` and `03`, `02`
@@ -12072,29 +10802,6 @@ marked stale").
 - **THEN** each list shows `Renamed`
 - **AND** the app sends no `GET /v1/tasks`
 
-### Requirement: Live task lists after the end of a goal
-A `goal_updated` of a completed or cancelled goal SHALL read the `live` lists
-again, since they leave out the tasks of that goal.
-
-#### Scenario: A goal that completes
-- **GIVEN** a cached `live` list and a cached list of every task
-- **WHEN** a `goal_updated` arrives with the status `completed`
-- **THEN** the app reads the `live` list again
-- **AND** the app does not read the other list again
-
-#### Scenario: A goal that goes on
-- **WHEN** a `goal_updated` arrives with the status `active`
-- **THEN** the app does not read the `live` list again
-
-### Requirement: Task event after the end of its goal
-A later `task_updated` of a task of a completed or cancelled goal SHALL NOT put
-the task back in the `live` lists.
-
-#### Scenario: A task that is cancelled with its goal
-- **GIVEN** a cancelled goal, and a `live` list with no task of it
-- **WHEN** a `task_updated` arrives for a task of that goal
-- **THEN** the `live` list and its `total` do not change
-
 ### Requirement: Task list in a read or marked stale
 A task event SHALL cause a new read of a task list that is in a read, or that is
 marked stale, in place of each change to its rows: the event adds no row,
@@ -12149,24 +10856,6 @@ The state of a named host SHALL be its row in the host picker.
 #### Scenario: A named host with a dropped stream
 - **WHEN** the stream of `box` drops
 - **THEN** the row of `box` in the host picker shows it
-
-### Requirement: Host in every query key
-Every query key of the app SHALL start with its host:
-`[host, entity, "list" | "detail", ...]`.
-
-#### Scenario: One goal id on two hosts
-- **GIVEN** a goal with the id `g1` on `local` and one with the id `g1` on `box`
-- **WHEN** the app reads the two goals
-- **THEN** the app keeps the two answers apart
-
-### Requirement: Lists of one host
-The app SHALL be able to invalidate the lists of an entity on one host alone.
-
-#### Scenario: The goals of box
-- **GIVEN** cached goals lists of `local` and `box`
-- **WHEN** a `goal_created` arrives from `box`
-- **THEN** the app reads the goals lists of `box` again
-- **AND** the app does not read those of `local` again
 
 ### Requirement: Host picker in the settings
 The Display section of Settings SHALL have the host picker (see "Content of the
@@ -12588,109 +11277,25 @@ down of the host picker is open.
 - **WHEN** one minute passes
 - **THEN** the failure says `4 min ago`
 
-### Requirement: Host param beside a panel param
-The panel params `?goal=`, `?task=`, `?session=` and `?pr=` SHALL have a
-`?host=` beside them for a named host.
-
-#### Scenario: A goal of box
-- **WHEN** the app links to the goal `g1` of `box`
-- **THEN** the link is `/goals?goal=g1&host=box`
-
-#### Scenario: A goal of local
-- **WHEN** the app links to the goal `g1` of `local`
-- **THEN** the link is `/goals?goal=g1`, with no `?host=`
-
-#### Scenario: A task card of a named host
-- **WHEN** the board shows a card of the task `t-box` of `box`
-- **THEN** the card links to `?host=box&task=t-box`
-
-#### Scenario: A task panel on a named host
-- **GIVEN** the URL `?task=t1&host=box`, where `t1` failed
-- **WHEN** the user opens it and picks `Retry task`
-- **THEN** the app reads the task from `box`, and sends
-  `POST /v1/tasks/t1/retry` to `box`
-
-#### Scenario: An event for the open task of a named host
-- **GIVEN** the panel of the task `t1` with `?host=box`
-- **WHEN** the stream of `box` sends a `task_updated` with a new title
-- **THEN** the panel shows the new title
-
-### Requirement: Link with no host param
-A link without `?host=` SHALL resolve to `local`.
-
-#### Scenario: A link to a goal
-- **WHEN** the user opens `/goals?goal=g1`
-- **THEN** the app reads the goal `g1` from `local`
-
-### Requirement: List query of each selected host
-For a list over many hosts, the app SHALL run one list query for each selected
-host.
-
-#### Scenario: The goals of two hosts
-- **GIVEN** the selected hosts `local` and `box`
-- **WHEN** a screen lists the goals
-- **THEN** the app sends one `GET /v1/goals` to `local` and one to `box`
-
-### Requirement: Rows of a list over many hosts
-Each row of a list over many hosts SHALL carry the host that the app read it
-from.
-
-#### Scenario: One goal of each host
-- **GIVEN** a goal on `local` and a goal on `box`
-- **WHEN** a screen lists the goals of the two hosts
-- **THEN** the first row has the host `local`, and the second one `box`
-
 ### Requirement: Errors of a list over many hosts
 A list over many hosts SHALL have one error for each host that failed.
 
 #### Scenario: One host that answers with an error
 - **GIVEN** the selected hosts `local` and `box`
-- **WHEN** `box` answers `GET /v1/goals` with 503
+- **WHEN** `box` answers `GET /v1/tasks` with 503
 - **THEN** the list has one error, for `box`
 - **AND** the list keeps the rows of `local`
 
-### Requirement: Host filter by the run host
-The host filter SHALL select the host where a task or session runs, not the
-daemon that lists it. The goals board and the sessions screen show a row when
-its run host is in the selection. Under a goal chip or a task chip, the sessions
-screen shows every session of that goal or task, on each host, because the total
-of the daemon counts them all.
-
-#### Scenario: The board under the pick malvarez
-- **GIVEN** a goal on `local` with a task that runs on `malvarez`
-- **WHEN** the user picks `malvarez`
-- **THEN** the board shows that task, under its goal that lives on `local`
-
-#### Scenario: The sessions screen under the pick malvarez
-- **GIVEN** a session that runs on `local` and a session that runs on `malvarez`,
-  and no goal chip or task chip
-- **WHEN** the user picks `malvarez`
-- **THEN** the sessions screen shows only the session that runs on `malvarez`
-
-#### Scenario: The pick local
-- **GIVEN** a goal on `local` with a task that runs on `local` and a task that
-  runs on `malvarez`
-- **WHEN** the user picks `local`
-- **THEN** the board shows only what runs on this machine
-- **AND** the sessions screen does so too while it has no goal chip and no task
-  chip
-
-#### Scenario: A goal chip under the pick box
-- **GIVEN** a goal on `local` with a session on `local` and a session on `box`
-- **WHEN** the reader has the pick `box` and the chip of that goal
-- **THEN** the sessions screen shows both sessions
-- **AND** the count reads `2 of 2 sessions`
-
 ### Requirement: Hosts that the board and the sessions screen read
-The goals board SHALL read every reachable host, each goal from its own daemon.
+The tasks board SHALL read every reachable host, each task from its own daemon.
 The sessions screen SHALL read the sessions of the picked hosts alone, since a
-daemon lists what it runs itself, and under a goal chip or a task chip those of
-the host of the chip.
+daemon lists what it runs itself, and under a task chip those of the host of the
+chip.
 
 #### Scenario: The pick box
-- **GIVEN** the host pick `box`, a goal on `local` and a goal on `box`
-- **WHEN** the user opens the goals board
-- **THEN** the app reads `GET /v1/goals` from `local` and from `box`
+- **GIVEN** the host pick `box`, a task on `local` and a task on `box`
+- **WHEN** the user opens the tasks board
+- **THEN** the app reads `GET /v1/tasks` from `local` and from `box`
 
 #### Scenario: The sessions screen under the pick box
 - **GIVEN** the host pick `box`, and a session on each of `local` and `box`
@@ -12703,25 +11308,9 @@ A daemon SHALL name the run host of a task or session that it lists by
 a far task or session.
 
 #### Scenario: A far task in the list of local
-- **GIVEN** a goal on `local` with a task that runs on the worker `box`
+- **GIVEN** a task of `local` that runs on the worker `box`
 - **WHEN** `local` lists the task
 - **THEN** its `host_daemon_id` is the daemon id of `box`
-
-### Requirement: Configured host of a daemon id
-The app SHALL map `host_daemon_id` to the configured host whose `daemon_id`
-(`/v1/remote-tasks/protocol`) is equal. It reads no `host` name and no address
-to place a row.
-
-#### Scenario: A task with no goal that local lists
-- **GIVEN** a task with no goal that `local` lists, with the daemon id of `box`
-- **WHEN** the board shows its row
-- **THEN** the row names the host `box`, not `local`
-
-#### Scenario: A far task with another execution owner
-- **GIVEN** a far task with the `host_daemon_id` of `box`, whose execution owner
-  is `local`
-- **WHEN** the board shows its row
-- **THEN** the row names the host `box`
 
 ### Requirement: Unknown run host
 Work whose `host_daemon_id` is absent or matches no configured host SHALL show
@@ -12747,23 +11336,9 @@ only `local` is configured. No named pick shows it.
 - **THEN** the row of the session has the label `unknown host`
 - **AND** the rows of `local` name no host
 
-### Requirement: Goal under a host pick
-A goal SHALL show when it lives on a selected host, or when a task of it runs on
-one.
-
-#### Scenario: A goal on local with a task on box
-- **GIVEN** a goal on `local` with a task that runs on `box`
-- **WHEN** the user picks `box`
-- **THEN** the board shows the goal
-
-#### Scenario: A goal of another host
-- **GIVEN** a goal on `box` whose tasks run on `box`
-- **WHEN** the user picks `local`
-- **THEN** the board does not show the goal
-
 ### Requirement: One row for a far task
-The board SHALL show a far task once, as the daemon of its goal lists it, with
-no worker copy beside it, under every pick.
+The board SHALL show a far task once, as its source daemon lists it, with no
+worker copy beside it, under every pick.
 
 #### Scenario: A task that two daemons list
 - **GIVEN** a far task of `local` that runs on `box`, which `box` also lists
@@ -12773,7 +11348,7 @@ no worker copy beside it, under every pick.
 
 ### Requirement: Worker copy of an unconfigured source
 A worker copy of a far task SHALL stay only where its source daemon is not a
-configured host (see "Remote task panel with no worker goal").
+configured host (see "Remote task panel on its worker").
 
 #### Scenario: A source that the app does not know
 - **GIVEN** a task that `box` lists as a worker, whose source daemon is no
@@ -12782,12 +11357,11 @@ configured host (see "Remote task panel with no worker goal").
 - **THEN** the board shows the task as `box` lists it
 
 ### Requirement: Id of a far session
-A session of a far task SHALL have the id `far~TASK~SESSION` on the daemon of
-its goal.
+A session of a far task SHALL have the id `far~TASK~SESSION` on the source
+daemon of that task.
 
 #### Scenario: A session of a far task on local
-- **GIVEN** a far task `t1` of a goal on `local`, with the session `s1` on its
-  worker
+- **GIVEN** a far task `t1` of `local`, with the session `s1` on its worker
 - **WHEN** `local` lists the session
 - **THEN** its id is `far~t1~s1`
 
@@ -12812,8 +11386,7 @@ The Sessions tab of the task panel SHALL list the sessions of a far task, ended
 ones too, and each opens.
 
 #### Scenario: A live and an ended session
-- **GIVEN** a far task of a goal on `local`, with a live session and an ended
-  one
+- **GIVEN** a far task of `local`, with a live session and an ended one
 - **WHEN** the user opens the Sessions tab of its panel
 - **THEN** the tab lists the two sessions
 - **AND** a click on each one opens it from `local`
@@ -12824,7 +11397,7 @@ The app SHALL read each task list in pages of 200 short rows
 
 #### Scenario: A list of 450 tasks
 - **GIVEN** one host with 450 tasks
-- **WHEN** the goals board opens
+- **WHEN** the tasks board opens
 - **THEN** the app sends `GET /v1/tasks` with `limit=200`
 - **AND** the heading reads `Tasks (200 loaded)`
 
@@ -12832,21 +11405,21 @@ The app SHALL read each task list in pages of 200 short rows
 The pages of a task list SHALL give the newest task first.
 
 #### Scenario: The oldest task of a long list
-- **GIVEN** a goal with 201 tasks
+- **GIVEN** a task with 201 subtasks
 - **WHEN** the app reads the first page
-- **THEN** the page does not have the oldest task of the goal
+- **THEN** the page does not have the oldest subtask of the task
 
 ### Requirement: First page of each task list of a screen
 A screen SHALL start with one page of each task list that it shows.
 
 #### Scenario: Two hosts with 1,200 tasks each
 - **GIVEN** the hosts `local` and `box`, each with 1,200 tasks
-- **WHEN** the goals board opens under All hosts
+- **WHEN** the tasks board opens under All hosts
 - **THEN** the app reads one page of tasks from each host
 - **AND** the heading reads `Tasks (400 loaded)`
 
-### Requirement: Next page of tasks on the goals board
-The goals board SHALL load the next page of tasks when the reader scrolls to the
+### Requirement: Next page of tasks on the tasks board
+The tasks board SHALL load the next page of tasks when the reader scrolls to the
 end or presses "Load more tasks" there.
 
 #### Scenario: A scroll to the end of the board
@@ -12859,15 +11432,6 @@ end or presses "Load more tasks" there.
 - **WHEN** the reader presses "Load more tasks"
 - **THEN** the heading reads `Tasks (450)`
 - **AND** the button "Load more tasks" is gone
-
-### Requirement: Next page of tasks in a goal panel
-The task list of a goal panel SHALL load the next page when the reader scrolls
-to the end or presses "Load more tasks" there.
-
-#### Scenario: A press in the goal panel
-- **GIVEN** a goal panel whose first page does not have the oldest task
-- **WHEN** the reader presses "Load more tasks"
-- **THEN** the list shows the oldest task
 
 ### Requirement: One page for each scroll or press
 One scroll or one press SHALL load one page of each host that has more tasks.
@@ -12914,53 +11478,11 @@ A change of view SHALL drop a press of "Load more tasks" that still waits.
 - **THEN** the app reads no page for that press
 - **AND** the button reads "Load more tasks"
 
-### Requirement: Tasks of the Active view
-The Active view SHALL read the `live` tasks alone
-(`http-api-event-stream-and-usage`). So an old task of an active goal is on the
-first pages, and "Load more tasks" never stands there for the tasks of ended
-goals, which that view hides.
-
-#### Scenario: An old task and an ended goal with 650 tasks
-- **GIVEN** an active goal with one old task, and a completed goal with 650
-  newer tasks
-- **WHEN** the board opens on the Active view
-- **THEN** the board shows the old task, and the heading reads `Tasks (1)`
-- **AND** there is no button "Load more tasks"
-
-#### Scenario: A goal ends while the board is open
-- **GIVEN** the Active view with the tasks of a goal on the loaded page, and the
-  task of an older goal on a page that is not loaded
-- **WHEN** a `goal_updated` event says that the first goal is completed
-- **THEN** the board shows the task of the older goal
-- **AND** there is no button "Load more tasks"
-
-#### Scenario: The reader completes a goal
-- **GIVEN** the same board
-- **WHEN** the reader completes the first goal, and its event did not come yet
-- **THEN** the board shows the task of the older goal
-
-#### Scenario: An event of an ended task
-- **WHEN** an event says that a task of an active goal is finished
-- **THEN** the `live` list keeps that task
-- **AND** an event of a cancelled task with no goal takes that task out of the
-  `live` list
-
-#### Scenario: Only an ended goal reads the live lists again
-- **WHEN** an event says that a goal is active
-- **THEN** the app does not read the `live` lists again
-- **AND** an event of a completed or cancelled goal reads only the `live` lists
-  again
-
-#### Scenario: A task moves after its goal ended
-- **GIVEN** a goal that is cancelled or completed
-- **WHEN** a task of that goal moves
-- **THEN** the task stays out of the `live` list
-
 ### Requirement: Tasks of the other views of the board
 The views other than Active SHALL read every task.
 
 #### Scenario: The Finished view
-- **GIVEN** a completed goal with 650 tasks
+- **GIVEN** a finished task with 650 subtasks
 - **WHEN** the reader opens the Finished view
 - **THEN** the button "Load more tasks" is there
 
@@ -12986,55 +11508,13 @@ badge of its heading reads "N loaded".
 - **WHEN** the reader loads the last page
 - **THEN** the heading reads `Tasks (201)`
 
-### Requirement: Goal with more pages on its host
-While a host has more pages, a goal of that host SHALL show no finished count.
-Its folded line and its tooltip read "N tasks loaded".
-
-#### Scenario: A folded goal with 198 finished tasks
-- **GIVEN** a folded goal with 198 finished tasks, on a host with pages left
-- **WHEN** the reader looks at its line
-- **THEN** the line reads "198 tasks loaded"
-- **AND** it reads "198 tasks finished" only after the last page is loaded
-
-#### Scenario: An open goal with two loaded tasks
-- **GIVEN** an open goal with two loaded tasks, on a host with pages left
-- **WHEN** the reader looks at its line
-- **THEN** the line has no count `0/2`
-
-### Requirement: Goal with no loaded task
-While a host has more pages, a goal of that host with no loaded task SHALL say
-"Tasks are not loaded".
-
-#### Scenario: The task of an old goal is on the last page
-- **GIVEN** a goal whose one task is on a page that is not loaded
-- **WHEN** the board shows the goal
-- **THEN** the goal says "Tasks are not loaded"
-
-### Requirement: Goal whose loaded tasks Active hides
-While a host has more pages, a goal of that host whose loaded tasks the Active
-view hides SHALL say "No active tasks loaded".
-
-#### Scenario: Only finished tasks are loaded
-- **GIVEN** the Active view, and an active goal with only finished tasks on the
-  loaded pages of a host with more pages
-- **WHEN** the board shows the goal
-- **THEN** the goal says "No active tasks loaded"
-
-### Requirement: Empty state of the goals board with pages
-The goals board SHALL show its empty state only with no page left.
+### Requirement: Empty state of the tasks board with pages
+The tasks board SHALL show its empty state only with no page left.
 
 #### Scenario: No row and a page left
 - **GIVEN** a board with no row to show, and a host with one more page
 - **WHEN** the reader looks at the board
 - **THEN** the board does not show its empty state
-
-### Requirement: Task count on the tab of a goal panel
-The Tasks tab of a goal panel SHALL show the `total` of the page.
-
-#### Scenario: Five tasks in pages of three
-- **GIVEN** a goal with 5 tasks, and 3 of them loaded
-- **WHEN** the goal panel opens
-- **THEN** the Tasks tab shows 5
 
 ### Requirement: Every task page for a palette search
 The command palette SHALL read every page of the task lists once a search is
@@ -13060,14 +11540,6 @@ typed search and the session answer of each host.
 - **WHEN** the reader types a search that no loaded row matches, and a host did
   not answer it
 - **THEN** the palette says "Searching…"
-
-### Requirement: Every task page for the dependencies
-The dependencies of the task form SHALL come from every page of the task list.
-
-#### Scenario: A goal with 401 tasks
-- **WHEN** the reader opens the form of a new task in a goal with 401 tasks
-- **THEN** the app reads all three pages, and the form offers the tasks of each
-  page as dependencies
 
 ### Requirement: Failed host in a read of every task page
 A host that fails SHALL NOT stop the read of the pages of the other hosts.
@@ -13111,49 +11583,20 @@ The row of a task on a loaded page SHALL show a confirmed cancel at once.
 - **WHEN** the daemon answers with 409
 - **THEN** the row goes back to its earlier state
 
-### Requirement: Goals board of the selected hosts
-The goals board SHALL merge the goals and tasks of the selected hosts (see "Host
-filter by the run host").
+### Requirement: Tasks board of the selected hosts
+The tasks board SHALL merge the tasks of the selected hosts (see "Host filter by
+the host that runs the work").
 
 #### Scenario: Two hosts under All
-- **GIVEN** a goal with a task on `local` and a goal with a task on `box`
+- **GIVEN** a task on `local` and a task on `box`
 - **WHEN** the board opens under All hosts
-- **THEN** the board shows both goals and both tasks
-- **AND** the link of the goal of `box` has `host=box`
+- **THEN** the board shows both tasks
+- **AND** the link of the task of `box` has `host=box`
 
 #### Scenario: One picked host
-- **GIVEN** the same two goals
+- **GIVEN** the same two tasks
 - **WHEN** the board opens under the pick `box`
-- **THEN** the board shows only the goal and the task of `box`, with no host
-  name on them
-
-### Requirement: Goal whose tasks did not load
-A goal of a host whose tasks did not load, or have not loaded yet, SHALL say
-"Tasks are not loaded" and never "No tasks", on the line of a folded goal too.
-
-#### Scenario: The task read of local fails
-- **GIVEN** a goal on `local` and a goal with no task on `box`
-- **WHEN** `local` fails to list its tasks and `box` answers
-- **THEN** the goal on `local` says "Tasks are not loaded"
-- **AND** the goal on `box` says "No tasks"
-
-#### Scenario: Each task read is pending
-- **GIVEN** a goal on `local`, the only host
-- **WHEN** the task read has not answered
-- **THEN** the goal says "Tasks are not loaded"
-
-#### Scenario: The task read of each host fails
-- **WHEN** the task read of every host fails
-- **THEN** the board keeps the goals, and each one says "Tasks are not loaded"
-
-### Requirement: Finished count of a goal whose tasks did not load
-A goal of a host whose tasks did not load, or have not loaded yet, SHALL show no
-finished count.
-
-#### Scenario: A failed task read
-- **GIVEN** a goal on a host that failed to list its tasks
-- **WHEN** the board shows the goal
-- **THEN** the line of the goal has no finished count
+- **THEN** the board shows only the task of `box`, with no host name on it
 
 ### Requirement: Unloaded tasks under State and None
 Under `State` and `None` (see "Choices of the Group control"), a board with no
@@ -13164,62 +11607,6 @@ is pending.
 - **GIVEN** the form `None`, and one host that failed to list its tasks
 - **WHEN** the board has no task to show
 - **THEN** the board says "Tasks are not loaded"
-
-### Requirement: Goal panel on the host of the goal
-The panel of a goal SHALL open on the host of that goal, with its tasks and its
-orchestrator sessions read there.
-
-#### Scenario: A goal of a named host
-- **WHEN** the reader opens `?goal=<id>&host=box`
-- **THEN** the app reads `/v1/goals/<id>` from `box`
-
-### Requirement: One host for each goal
-A goal SHALL live on one host.
-
-#### Scenario: A goal created on a named host
-- **WHEN** the user creates a goal on `box`
-- **THEN** the app sends `POST /v1/goals` to `box` alone
-
-### Requirement: Lists of the New dialog on Goal
-The New dialog on Goal (see "Kinds of the New dialog") SHALL read the
-repositories, workflows and models of its host. It opens on the host that a
-different requirement names (see "Picked host in the New dialog").
-
-#### Scenario: A dialog on the picked host
-- **GIVEN** the pick `box`
-- **WHEN** the user opens the New dialog on Goal
-- **THEN** the dialog shows the host `box`
-- **AND** the app reads `/v1/models`, `/v1/repositories` and `/v1/workflows`
-  from `box`, and none of them from `local`
-
-#### Scenario: A dialog under All hosts
-- **GIVEN** the pick All hosts and no saved choice
-- **WHEN** the user opens the New dialog on Goal
-- **THEN** the dialog shows the host `local`
-
-#### Scenario: A picked host that the app cannot reach
-- **GIVEN** the pick `box`, which the app cannot reach
-- **WHEN** the user opens the New dialog on a session, a task or a goal
-- **THEN** the dialog shows the host `local`
-
-### Requirement: Lists of the New dialog after a host change
-A host change in the New dialog on Goal SHALL reload the repositories, workflows
-and models for the new host.
-
-#### Scenario: From local to box
-- **GIVEN** the New dialog on Goal with the host `local`
-- **WHEN** the user picks the host `box`
-- **THEN** the dialog offers the models of `box`
-
-### Requirement: Unreachable host in the host list of a goal
-The host list of a goal SHALL show an unreachable host as a disabled row with
-its reason.
-
-#### Scenario: A host with a refused connection
-- **GIVEN** the host `box`, which is down with `ssh: connection refused`
-- **WHEN** the user opens the host list of a new goal
-- **THEN** the row of `box` is disabled and has `ssh: connection refused`
-- **AND** the row of `local` is not disabled
 
 ### Requirement: Hosts that the attention surfaces read
 The attention strip, its count in the shell and in the window title, and its
@@ -13242,7 +11629,7 @@ that they read.
 
 ### Requirement: Host on an attention row
 Each attention row SHALL name its host whenever a named host is listed, under
-any pick, unlike other rows (see "Host on a row under one picked host").
+any pick, unlike other rows (see "No host on a row under one picked host").
 
 #### Scenario: A local item under All hosts
 - **GIVEN** the hosts `local` and `box`, and an item on `local`
@@ -13417,15 +11804,15 @@ The board, the popover and the drawer SHALL show the same permission buttons.
 
 ### Requirement: Source of the attention items
 The attention items, their loading state and their errors SHALL come from the
-`GET /v1/attention` of each host alone. They read no goal, task or session list,
-so a screen that shows no task list reads none.
+`GET /v1/attention` of each host alone. They read no task or session list, so a
+screen that shows no task list reads none.
 
 #### Scenario: A screen with no task list
-- **GIVEN** a daemon that answers `GET /v1/attention`, and no goal, task or
-  session list
+- **GIVEN** a daemon that answers `GET /v1/attention`, and no task or session
+  list
 - **WHEN** the reader opens a screen that shows none of these lists
 - **THEN** the loading state of the attention strip ends
-- **AND** the app sends no read of a task, goal or session list
+- **AND** the app sends no read of a task or session list
 
 ### Requirement: Retry of the attention lists
 Retry SHALL read again each attention list that failed or is incomplete.
@@ -13442,7 +11829,7 @@ Retry SHALL read again each attention list that failed or is incomplete.
 
 ### Requirement: Attention error of one host
 An attention error of one host SHALL name that host and have Retry, as each
-error of a named host does (see "Error of a named host").
+error of a named host does (see "Host and reason in an error").
 
 #### Scenario: The attention list of box fails
 - **WHEN** `box` fails to answer `GET /v1/attention`
@@ -13498,19 +11885,12 @@ Retry, cancel and update of a task SHALL post to the host of the task panel.
 - **WHEN** the user retries the task
 - **THEN** the app sends the request to `box`
 
-### Requirement: Host of the task dialog
-The task dialog SHALL write to the host of its goal.
-
-#### Scenario: A task in a goal on box
-- **GIVEN** the task dialog of a goal on `box`
-- **WHEN** the user submits it
-- **THEN** the app sends the request to `box`
-
 ### Requirement: Models of the task dialog
-The model pin pickers of the task dialog SHALL read the host of its goal.
+The model pin pickers of the task dialog SHALL read the host that the dialog
+writes to (see "Host that the task dialog writes to").
 
 #### Scenario: Models of box
-- **GIVEN** the task dialog of a goal on `box`
+- **GIVEN** the task dialog of a task on `box`
 - **WHEN** the user opens a model pin picker
 - **THEN** the picker offers the models of `box`
 
@@ -13521,27 +11901,6 @@ A task card of a named host SHALL link to its panel on that host.
 - **WHEN** the reader opens a task card of `box`
 - **THEN** the route has `task=<id>` and `host=box`
 
-### Requirement: Sessions of the selected hosts
-The sessions screen SHALL merge the sessions of the selected hosts (see "Host
-filter by the run host").
-
-#### Scenario: One session on each host
-- **GIVEN** a session on `local` and a session on `box`
-- **WHEN** the reader opens the sessions screen under All hosts
-- **THEN** the screen has both sessions, and each row names its host
-- **AND** a click opens a session on its host
-
-#### Scenario: The pick box
-- **GIVEN** the same two sessions
-- **WHEN** the reader opens the screen under the pick `box`
-- **THEN** the screen says "1 of 1 sessions" and names no host
-
-#### Scenario: Two hosts with one goal id and task id
-- **GIVEN** the hosts `local` and `box`, each with a session of the same task
-  id, and a different title of that task on each host
-- **WHEN** the screen shows both rows
-- **THEN** each row has the task title and the goal title of its own host
-
 ### Requirement: Status and seat chips over the hosts
 The status chips and the seat chips SHALL apply to every selected host.
 
@@ -13550,19 +11909,6 @@ The status chips and the seat chips SHALL apply to every selected host.
 - **WHEN** the reader picks the status chip of the failed sessions under All
   hosts
 - **THEN** the screen shows both sessions
-
-### Requirement: Host of the goal chip
-The goal chip SHALL keep the host of its id in `?goal_host=` and in the
-remembered pick, and `local` when it is absent.
-
-#### Scenario: A goal picked in a row
-- **GIVEN** a row of a session on `box`
-- **WHEN** the reader picks the goal of that row
-- **THEN** the remembered host of the goal chip is `box`
-
-#### Scenario: A goal chip with no host
-- **WHEN** the route has `?goal=<id>` and no `goal_host`
-- **THEN** the goal chip applies to `local`
 
 ### Requirement: Host of the task chip
 The task chip SHALL keep the host of its id in `?task_host=` and in the
@@ -13573,70 +11919,49 @@ remembered pick, and `local` when it is absent.
 - **WHEN** the reader picks the task of that row
 - **THEN** the remembered host of the task chip is `box`
 
-### Requirement: Chip under the pick of a different host
-A goal chip or a task chip SHALL apply while its host is read, even under a pick
-of a worker host, since the daemon of a goal lists the sessions of its far
-tasks.
-
-#### Scenario: A goal of local under the pick of a worker
-- **GIVEN** a goal on `local` with a far task that runs on `box`
-- **WHEN** the reader has the pick `box` and the goal chip of that goal
-- **THEN** the screen shows the sessions of the far task
-
-### Requirement: Daemon that gets the id of a chip
-The app SHALL send the id of a goal chip or a task chip only to the daemon of
-its host.
-
-#### Scenario: A goal chip of box
-- **GIVEN** the route `/sessions?goal=<id>&goal_host=box` and the pick `local`
-- **WHEN** the sessions screen reads its lists
-- **THEN** `box` gets `GET /v1/sessions` with `goal=<id>`
-- **AND** no other daemon gets that id
-
 ### Requirement: Sessions of other daemons under a chip
-Under a goal chip or a task chip, the sessions screen SHALL show no session that
-a daemon other than that of the chip lists.
+Under a task chip, the sessions screen SHALL show no session that a daemon other
+than that of the chip lists.
 
 #### Scenario: A worker with sessions of its own
-- **GIVEN** a goal chip of `local` under the pick `box`, and a session that
+- **GIVEN** a task chip of `local` under the pick `box`, and a session that
   `box` lists
 - **WHEN** the screen shows its rows
 - **THEN** the session that `box` lists is not there
 
 ### Requirement: Chip whose host is not read
-While the host of a goal chip or a task chip is not read, the sessions screen
-SHALL show no chip.
+While the host of a task chip is not read, the sessions screen SHALL show no
+chip.
 
 #### Scenario: The host of the chip is down
-- **GIVEN** a goal chip of `box`
+- **GIVEN** a task chip of `box`
 - **WHEN** the app cannot reach `box`
-- **THEN** the screen shows no goal chip
+- **THEN** the screen shows no task chip
 
 ### Requirement: Session list with a chip that does not apply
-While the host of a goal chip or a task chip is not read, the sessions screen
-SHALL NOT narrow the list by that chip.
+While the host of a task chip is not read, the sessions screen SHALL NOT narrow
+the list by that chip.
 
 #### Scenario: Sessions of local while box is down
-- **GIVEN** a goal chip of `box`, and sessions on `local`
+- **GIVEN** a task chip of `box`, and sessions on `local`
 - **WHEN** the app cannot reach `box`
 - **THEN** the screen shows the sessions of `local`
 
 ### Requirement: Pick of a chip whose host returns
-The pick of a goal chip or a task chip SHALL stay for when its host is read
-again.
+The pick of a task chip SHALL stay for when its host is read again.
 
 #### Scenario: The host of the chip comes back
-- **GIVEN** a goal chip of `box`, which the app could not reach
+- **GIVEN** a task chip of `box`, which the app could not reach
 - **WHEN** the app reads `box` again
-- **THEN** the goal chip shows and applies again
+- **THEN** the task chip shows and applies again
 
 ### Requirement: Clear filters on the sessions screen
-Clear filters SHALL remove the goal chip and the task chip too.
+Clear filters SHALL remove the task chip too.
 
 #### Scenario: Both chips
-- **GIVEN** a goal chip and a task chip of `box`
+- **GIVEN** a tree chip of `box`
 - **WHEN** the reader presses "Clear filters"
-- **THEN** both chips are gone
+- **THEN** the chip is gone
 
 ### Requirement: Agent filter over the hosts
 The Agent filter of the sessions screen SHALL list the agents of each selected
@@ -13724,15 +12049,6 @@ session.
 - **WHEN** the user opens the switch of its model
 - **THEN** the list has the models of `box`
 
-### Requirement: Sessions tab of a goal on a named host
-The Sessions tab of a goal panel SHALL open the sessions of a named host on that
-host, as the session panel does (see "Streams of a session on its host").
-
-#### Scenario: A session of a goal on box
-- **GIVEN** the panel of a goal on `box`
-- **WHEN** the reader opens a session from its Sessions tab
-- **THEN** the app opens the stream of that session on `box`
-
 ### Requirement: Host of an attention target
 Every attention target SHALL open its item on the host of the item.
 
@@ -13760,10 +12076,10 @@ following the link SHALL also set the pick to All hosts.
 - **THEN** the pick is All hosts
 
 ### Requirement: Hosts of a palette search
-The command palette SHALL search the goals, tasks and sessions of every
-reachable host for each host pick. It reads the pages of the task lists and the
-sessions as different requirements state (see "Every task page for a palette
-search" and "Read of the sessions in the command palette").
+The command palette SHALL search the tasks and sessions of every reachable host
+for each host pick. It reads the pages of the task lists and the sessions as
+different requirements state (see "Every task page for a palette search" and
+"Read of the sessions in the command palette").
 
 #### Scenario: A task outside the pick
 - **GIVEN** the pick `box`, and the tasks "Zebra on local" and "Zebra on box"
@@ -13780,7 +12096,7 @@ The command palette SHALL search the skill list of `local`.
 
 ### Requirement: Host on a palette row
 Each palette row SHALL name its host whenever a named host is listed, under any
-pick, unlike other rows (see "Host on a row under one picked host").
+pick, unlike other rows (see "No host on a row under one picked host").
 
 #### Scenario: A local row under All hosts
 - **GIVEN** the hosts `local` and `box`, and a task on `local`
@@ -13797,11 +12113,11 @@ Each palette row SHALL open on its host.
 
 #### Scenario: A task of box
 - **WHEN** the reader picks the row of a task on `box`
-- **THEN** the route is `/goals?host=box&task=<id>`
+- **THEN** the route is `/tasks?host=box&task=<id>`
 
 ### Requirement: Console entries of the palette
 The palette entries "Open console" and "Open web console" SHALL act on the open
-goal, task or session.
+task or session.
 
 #### Scenario: The web console of an open session on box
 - **GIVEN** the route `/sessions?session=<id>&host=box`
@@ -13823,27 +12139,6 @@ with `host` set to the name of the host, or null for `local`.
 - **WHEN** the reader picks "Open console"
 - **THEN** the app calls `open_console` with the id of the task and the host
   null
-
-### Requirement: Palette entry for a new task in the open goal
-Where a goal is open, the command palette SHALL also offer "New task in this
-goal", which is the task form of that goal, read on the host of its `?host=`
-under any pick.
-
-#### Scenario: A goal of box under the pick local
-- **GIVEN** the pick `local` and the route `/goals?goal=<id>&host=box`
-- **WHEN** the reader opens the palette
-- **THEN** the palette offers "New task in this goal" with the title of that
-  goal
-
-#### Scenario: A palette with an open goal
-- **GIVEN** an open goal
-- **WHEN** the user picks "New task in this goal" in the command palette
-- **THEN** the task form of that goal opens
-
-#### Scenario: A palette with no open goal
-- **GIVEN** no open goal
-- **WHEN** the user opens the command palette
-- **THEN** the palette has no "New task in this goal"
 
 ### Requirement: Screens that write local
 The skills, workflows, learned permissions, AI permission, agents and
@@ -14317,9 +12612,9 @@ each to the session panel on that host.
   `session-local` has no `host`
 
 ### Requirement: Host icon of a session link
-Where a row shows its host (see "Host on a row under All hosts"), each session
-link of a pull request SHALL have the icon of its host. A request with no
-session names no host.
+Where a row shows its host (see "Host on a row of a list over all hosts"), each
+session link of a pull request SHALL have the icon of its host. A request with
+no session names no host.
 
 #### Scenario: A review on local and a babysit on box
 - **GIVEN** a request with a review session on `local` and a babysit session on
@@ -14366,8 +12661,8 @@ hosts.
 - **THEN** the row has the title `new`
 
 ### Requirement: Host icons of an issue
-Where a row shows its host (see "Host on a row under All hosts"), an issue SHALL
-have the icon of each host that lists it.
+Where a row shows its host (see "Host on a row of a list over all hosts"), an
+issue SHALL have the icon of each host that lists it.
 
 #### Scenario: An issue of box under All hosts
 - **GIVEN** an issue that only `box` lists
@@ -14385,35 +12680,15 @@ have the icon of each host that lists it.
 - **WHEN** the tab shows an issue of `box`
 - **THEN** the row has no host icon
 
-### Requirement: Host of Create goal
-Create goal of an issue SHALL open the New dialog on Goal, on the picked host if
-that host has the repository, else on `local`, else on the first host that has
-it.
-
-#### Scenario: The picked host has the repository
-- **GIVEN** the pick `box`, and the repository on `local` and `box`
-- **WHEN** the user picks Create goal
-- **THEN** the dialog opens on `box`
-
-#### Scenario: All hosts, with the repository on local
-- **GIVEN** the pick All hosts, and the repository on `local` and `box`
-- **WHEN** the user picks Create goal
-- **THEN** the dialog opens on `local`
-
-#### Scenario: All hosts, with no repository on local
-- **GIVEN** the pick All hosts, and the repository on `box` alone
-- **WHEN** the user picks Create goal
-- **THEN** the dialog opens on `box`
-
-### Requirement: Repository of Create goal
-The New dialog of Create goal SHALL have the repository of its host selected
-(see "Values from an issue").
+### Requirement: Repository of Create task
+The New dialog of Create task SHALL have the repository of `local` selected that
+matches the repository of the issue (see "Values of a new task from an issue").
 
 #### Scenario: The checkout of box
 - **GIVEN** the pick `box`, and the repository at `/local/widgets` on `local`
   and at `/box/widgets` on `box`
-- **WHEN** the user picks Create goal
-- **THEN** the dialog has the repository `/box/widgets`
+- **WHEN** the user picks Create task
+- **THEN** the dialog has the repository `/local/widgets` and the host `box`
 
 ### Requirement: Rows of one selected host on the Forge tabs
 With one selected host, the Forge tabs SHALL show the rows of each host as they
@@ -14758,47 +13033,6 @@ app names `local` explicitly in each such read.
 - **WHEN** the reader opens the skills screen
 - **THEN** the app reads the skills from `local`
 
-### Requirement: Host on a row under All hosts
-A row SHALL show its host when the pick is All hosts and `GET /v1/hosts` lists a
-named host. A row of `local` then shows the icon of `local`. The rows of the two
-Forge tables follow the same requirement (`pull-requests`, `issues-and-goals`).
-
-#### Scenario: The task rows of two goals
-- **GIVEN** a goal with a task on `local` and a goal with a task on `box`
-- **WHEN** the goals board shows both under All hosts
-- **THEN** each task row has the icon of its host, and no goal line has one
-
-#### Scenario: A task with no goal
-- **GIVEN** a task on `local` with no goal, and a named host in the list
-- **WHEN** the goals board shows it under All hosts
-- **THEN** its row has the icon of `local`
-
-#### Scenario: The session rows of two hosts
-- **GIVEN** a session on `local` and a session on `box`
-- **WHEN** the sessions screen shows both under All hosts
-- **THEN** each row has the icon of its host
-
-### Requirement: Host on a row under one picked host
-Under one picked host, `local` included, a row SHALL show no host. The attention
-rows, their toasts and the palette rows are not such rows, because they come
-from every reachable host under each pick (see "Host on an attention row", "Host
-on an attention toast" and "Host on a palette row").
-
-#### Scenario: The pick box on the goals board
-- **GIVEN** the hosts `local` and `box`, and the pick `box`
-- **WHEN** the goals board shows the goal and the task of `box`
-- **THEN** no row has a host icon
-
-#### Scenario: The pick local
-- **GIVEN** the hosts `local` and `box`, and the pick `local`
-- **WHEN** a screen shows a row of `local`
-- **THEN** the row has no host icon
-
-#### Scenario: A task with no goal under one pick
-- **GIVEN** the pick `local`, and a task with no goal that runs on its own host
-- **WHEN** the goals board shows it
-- **THEN** its row has no host icon
-
 ### Requirement: Host on a row when a host goes down
 A row SHALL show its host by the listed hosts, not by the reachable ones. So a
 host that goes down removes no label from the rows that stay.
@@ -14807,72 +13041,6 @@ host that goes down removes no label from the rows that stay.
 - **GIVEN** the listed hosts `local` and `box`, and a task on `local`
 - **WHEN** `box` is down
 - **THEN** the row of the task still has the icon of `local`
-
-### Requirement: Host on a row under an unlisted pick
-A saved pick that `GET /v1/hosts` no longer lists SHALL count as All hosts for
-the host on a row.
-
-#### Scenario: The saved pick gone on the goals board
-- **GIVEN** the saved pick `gone`, the listed hosts `local` and `box`, and a
-  task on each
-- **WHEN** the goals board shows the tasks
-- **THEN** each row has the icon of its host
-
-#### Scenario: The saved pick gone on the sessions screen
-- **GIVEN** the saved pick `gone`, and a session on `box`
-- **WHEN** the sessions screen shows the session
-- **THEN** its row has the icon of `box`
-
-### Requirement: Host on a panel
-The goal, task and session panels SHALL name their host when a named host is
-listed, under any pick. Each one names it by its icon in its heading.
-
-#### Scenario: The panel of a local goal
-- **GIVEN** the hosts `local` and `box`
-- **WHEN** the reader opens the panel of a goal on `local`
-- **THEN** the heading has the icon of `local`
-
-#### Scenario: The panel of a task on box
-- **GIVEN** the pick `box`
-- **WHEN** the reader opens the panel of a task on `box`
-- **THEN** the heading has the icon of `box`
-
-#### Scenario: The panel of a session on box
-- **WHEN** the reader opens the panel of a session on `box`
-- **THEN** the heading has the icon of `box`
-
-### Requirement: Rows and panels with only local listed
-With only `local` listed, no row and no panel SHALL show a host, and no
-attention row, attention toast or palette row names one.
-
-#### Scenario: The goals board with one host
-- **GIVEN** `local` as the only listed host
-- **WHEN** the goals board shows a goal and its task
-- **THEN** no row has a host icon
-
-#### Scenario: The goal panel with one host
-- **GIVEN** `local` as the only listed host
-- **WHEN** the reader opens the panel of a goal
-- **THEN** the panel has no host icon
-
-### Requirement: Open console of a goal on a named host
-The menu entry "Open console" of the goal panel SHALL pass the name of the host
-to `open_console` for a goal of a named host.
-
-#### Scenario: A goal on box
-- **GIVEN** the panel of a goal on `box`
-- **WHEN** the reader picks "Open console"
-- **THEN** the app calls `open_console` with the id of the goal and the host
-  `box`
-
-### Requirement: Error of a named host
-An error of a named host SHALL name the host and give its reason.
-
-#### Scenario: The goals of box fail
-- **GIVEN** the pick `box`
-- **WHEN** `box` fails to list its goals with "box is broken"
-- **THEN** the board shows an error state with "Could not load goals on box" and
-  "box is broken"
 
 ### Requirement: Hint about the daemon URL
 The hint "Check the URL in settings" SHALL show only for `local`.
@@ -14886,7 +13054,7 @@ The hint "Check the URL in settings" SHALL show only for `local`.
 - **THEN** the error has the hint "Check the URL in settings"
 
 ### Requirement: Warning for each host that failed
-A list over many hosts (the goals board, the sessions screen and the agents
+A list over many hosts (the tasks board, the sessions screen and the agents
 screen) SHALL show one warning for each host that failed while another host
 answers.
 
@@ -14940,8 +13108,8 @@ SHALL be a warning marked "which may be outdated", never an error state.
 - **THEN** the screen shows a warning with "which may be outdated", and no error
   state
 
-### Requirement: Warning for failed tasks on the goals board
-The warning of the goals board for a host whose tasks failed SHALL name the
+### Requirement: Warning for failed tasks on the tasks board
+The warning of the tasks board for a host whose tasks failed SHALL name the
 host, `local` too.
 
 #### Scenario: The tasks of local fail
@@ -14949,7 +13117,7 @@ host, `local` too.
 - **THEN** the board shows "Could not load tasks on local" with that reason
 
 ### Requirement: Outdated mark of the failed tasks warning
-The warning of the goals board for a host whose tasks failed SHALL say "may be
+The warning of the tasks board for a host whose tasks failed SHALL say "may be
 outdated" only while a last read is on screen.
 
 #### Scenario: The first task read fails
@@ -14961,39 +13129,6 @@ outdated" only while a last read is on screen.
 - **WHEN** the next task read of `local` fails
 - **THEN** the warning says "Could not refresh tasks on local" and "may be
   outdated"
-
-### Requirement: Error titles of a named host
-For a named host, the error titles of the goal panel, the task panel, the
-session panel, the sessions list of a panel and the session activity tab SHALL
-end in `on NAME`.
-
-#### Scenario: A goal that did not load
-- **WHEN** the panel of a goal on `box` fails to load it
-- **THEN** the title is "Could not load goal on box"
-
-#### Scenario: A task that did not load
-- **WHEN** the panel of a task on `box` fails to load it
-- **THEN** the title is "Could not load task <id> on box"
-
-#### Scenario: A session that did not load
-- **WHEN** the panel of a session on `box` fails to load it
-- **THEN** the title starts with "Could not load session" and ends in "on box"
-
-#### Scenario: A sessions list that did not load
-- **WHEN** the Sessions tab of a task on `box` fails to load its list
-- **THEN** the title is "Could not load sessions on box"
-
-#### Scenario: An activity tab that did not load
-- **WHEN** the "Agent activity" tab of a session on `box` fails to load
-- **THEN** the title is "Could not load agent events on box"
-
-### Requirement: Toast of a goal action on a named host
-For a named host, the toast of a goal action (complete, cancel, delete) SHALL
-end in `on NAME`.
-
-#### Scenario: A cancel of a goal on box
-- **WHEN** the user cancels a goal on `box`
-- **THEN** the toast says "Goal cancelled on box"
 
 ### Requirement: Host of a dependency row
 A dependency row in the Execution summary of a task SHALL open the task on the
@@ -15031,41 +13166,6 @@ apart from them.
 - **GIVEN** a stream to `box` with a heartbeat
 - **WHEN** the app stops that stream
 - **THEN** the app has no stream state and no heartbeat of `box`
-
-### Requirement: Hosts that a screen does not show
-With more than one listed host in the selection, the goals board and the
-sessions screen SHALL each show one line, "Not shown". It names each listed host
-that the screen does not read, with its host icon and the reason that the
-settings daemon gives.
-
-#### Scenario: A host that is down on the goals board
-- **GIVEN** the listed hosts `local` and `box`, where `box` is down with
-  "connection refused"
-- **WHEN** the goals board shows its rows under All hosts
-- **THEN** the line reads "Not shown:" with the icon of `box`, `box` and
-  "(connection refused)"
-
-#### Scenario: A host that is down on the sessions screen
-- **GIVEN** the same hosts, and a session on `local`
-- **WHEN** the sessions screen shows its rows under All hosts
-- **THEN** the screen has the same line, and the row has the icon of `local`
-
-### Requirement: Host that still loads
-While one host has not answered and a different host has, the goals board and
-the sessions screen SHALL show a line "Still loading", which names the host that
-loads with its host icon.
-
-#### Scenario: Box loads on the goals board
-- **GIVEN** `local`, which answered with one goal
-- **WHEN** `box` has not answered
-- **THEN** the board has the goal and the line "Still loading:" with the icon of
-  `box`
-
-#### Scenario: Box loads on the sessions screen
-- **GIVEN** `local`, which answered with one session
-- **WHEN** `box` has not answered
-- **THEN** the screen has the session and the line "Still loading:" with the
-  icon of `box`
 
 ### Requirement: Failed host and the host lines
 A host that failed SHALL be in neither the "Not shown" line nor the "Still
@@ -15148,7 +13248,7 @@ host of that task.
 
 ### Requirement: Host names in the pull request panel
 The pull request panel SHALL draw each host name as a host icon, where a panel
-names its host (see "Host on a panel").
+names its host (see "Host in the heading of a panel").
 
 #### Scenario: A panel on box
 - **GIVEN** a named host in the list
@@ -15191,7 +13291,7 @@ the task workflow sessions of every host.
 
 ### Requirement: Host on a session row of the pull request panel
 Each row of the Sessions tab of the pull request panel SHALL name its host as
-the panel does (see "Host on a panel").
+the panel does (see "Host in the heading of a panel").
 
 #### Scenario: Two rows of two hosts
 - **GIVEN** a session on `local` and a session on `box` in the tab
@@ -15238,87 +13338,21 @@ change.
 - **WHEN** the reader opens the panel of a request
 - **THEN** the app reads the request from `local` alone
 
-### Requirement: Values of a new goal
-The New dialog on Goal SHALL send only what the chosen host has.
+### Requirement: Chosen host that goes down
+The New dialog SHALL keep a chosen host that goes down and send nothing to it or
+to another host in its place.
 
 #### Scenario: The chosen host goes down
-- **GIVEN** a dialog with the host `box`, a repository, a model and a
-  description
+- **GIVEN** a dialog with the host `box`, a repository, a model in each row and
+  a description
 - **WHEN** `box` goes down with "ssh: connection refused", or leaves the list
 - **THEN** the dialog keeps `box` and says "box cannot be reached:" with the
   reason
-- **AND** a create sends nothing, also not to a different host
+- **AND** a create sends nothing
 
 #### Scenario: The hosts load
 - **WHEN** the user opens the New dialog and `GET /v1/hosts` has not answered
 - **THEN** a skeleton stands for the host, and the create is disabled
-
-### Requirement: Settings that a host change clears
-A change of host in the New dialog on Goal SHALL clear the workflow, the model
-and the effort.
-
-#### Scenario: A model of local
-- **GIVEN** the dialog on Goal with the host `local`, a model and an effort
-- **WHEN** the user picks the host `box`
-- **THEN** the dialog has no picked model and no picked effort
-
-### Requirement: Repository after a host change
-A change of host in the New dialog on Goal SHALL keep the picked repository.
-It becomes the checkout of the new host for the same forge repository (`hosts`,
-"Forge repository match").
-
-#### Scenario: A checkout on box
-- **GIVEN** the picked repository `/src/widgets` on `local`, and the same forge
-  repository at `/box/widgets` on `box`
-- **WHEN** the user picks the host `box` and creates the goal
-- **THEN** the field shows `/box/widgets`, and `box` gets its own repository id
-
-### Requirement: Workflow after a host change
-After a change of host in the New dialog on Goal, the workflow SHALL start again
-from the repository.
-
-#### Scenario: Two default workflows
-- **GIVEN** a picked repository with the default workflow `wf-local` on `local`
-  and `wf-box` on `box`
-- **WHEN** the user picks the host `box`
-- **THEN** the workflow is `wf-box`, also where the dialog opened with the saved
-  workflow `wf-local`
-
-### Requirement: Repository that the new host does not have
-A picked repository of which the host has no checkout SHALL stay in the field of
-the New dialog on Goal, marked, and the user can remove it.
-
-#### Scenario: A host with a different repository or none
-- **GIVEN** the picked repository `/src/widgets`, and `box` with only a
-  different repository, or with none
-- **WHEN** the user picks the host `box`
-- **THEN** `/src/widgets` is still in the field, with a button to remove it
-
-### Requirement: Name of the repository that the host does not have
-The New dialog on Goal SHALL name, under the field, the repository that the host
-has no checkout of, and the host.
-
-#### Scenario: A repository with a forge
-- **GIVEN** the picked repository `acme/widgets`
-- **WHEN** the user picks `box`, which has no checkout of it
-- **THEN** the dialog says "box has no checkout of acme/widgets"
-
-### Requirement: Create with a repository that the host does not have
-The New dialog on Goal SHALL send nothing until the user picks a repository that
-the host has, or the host changes.
-
-#### Scenario: The user removes a saved repository
-- **GIVEN** the saved repository `/src/plain`, and `box` with the checkout
-  `/box/widgets` of a different repository only
-- **WHEN** the user picks `box` and submits the dialog
-- **THEN** the app sends nothing
-- **AND** after the user removes `/src/plain` and picks `/box/widgets`, a submit
-  creates the goal in that checkout
-
-#### Scenario: The host changes back
-- **GIVEN** a dialog that names a repository that `box` does not have
-- **WHEN** the user picks the host `local` again
-- **THEN** the message is gone, and the repository is in the field
 
 ### Requirement: Repository with no forge on a different host
 A repository with no forge SHALL match none on another host.
@@ -15329,28 +13363,20 @@ A repository with no forge SHALL match none on another host.
 - **THEN** the dialog says "box has no checkout of /src/plain"
 
 ### Requirement: Sync state of the chosen host
-The New dialog on Goal SHALL show no sync warning for the chosen host, whatever
-its sync state, and the user can create the goal.
+The New dialog SHALL show no sync warning for the chosen host, whatever its sync
+state, and the user can create the task.
 
 #### Scenario: A host whose sync failed in the dialog
 - **GIVEN** the pick `box`, whose sync failed with "disk full"
-- **WHEN** the user fills the dialog and creates the goal
-- **THEN** the dialog has no warning, and the app creates the goal on `box`
-
-### Requirement: Toast of a goal created on a named host
-The toast after a create on a named host SHALL name the host. A different
-requirement says what opens after the create (see "Panel of a created task").
-
-#### Scenario: A goal on box in the toast
-- **WHEN** the user creates the goal "On box" on `box`
-- **THEN** the toast says "Goal created" and "On box on box"
+- **WHEN** the user fills the dialog and creates the task
+- **THEN** the dialog has no warning, and the app creates the task on `box`
 
 ### Requirement: Show all hosts after a create
-When the pick leaves the host of the new goal out, the toast SHALL have a "Show
+When the pick leaves the host of the new task out, the toast SHALL have a "Show
 all hosts" action that sets the pick to All hosts.
 
 #### Scenario: The pick local after a create on box
-- **GIVEN** the pick `local`, and a goal that the user created on `box`
+- **GIVEN** the pick `local`, and a task that the user created on `box`
 - **WHEN** the user presses "Show all hosts" in the toast
 - **THEN** the pick is All hosts
 
@@ -15868,202 +13894,93 @@ install" and "Staging before replacement" in `install-service-and-release`.
 - **THEN** the installation takes the course that those rules state for an
   update
 
-### Requirement: Host on a goal task card
-Each goal task card SHALL show its host in the colour of that host when `host`
-is not `local`.
+### Requirement: Host on a task card
+Each task card SHALL show its host in the colour of that host when `host` is not
+`local`.
 
 #### Scenario: A task on a remote host
 - **GIVEN** the host `box` with the colour blue
-- **WHEN** a goal shows the card of a task with the `host` `box`
+- **WHEN** a parent shows the card of a subtask with the `host` `box`
 - **THEN** the card shows `box` in blue
 
 #### Scenario: A task on the local host
-- **WHEN** a goal shows the card of a task with the `host` `local`
+- **WHEN** a parent shows the card of a subtask with the `host` `local`
 - **THEN** the card shows no host label
 
-### Requirement: Unreachable host in the label of a goal task card
-If `host_unreachable` is true, the host label of a goal task card SHALL say that
-the host cannot be reached.
+### Requirement: Unreachable host in the label of a task card
+If `host_unreachable` is true, the host label of a task card SHALL say that the
+host cannot be reached.
 
 #### Scenario: The label of an unreachable host
-- **GIVEN** a goal task with the `host` `box` and `host_unreachable` true
+- **GIVEN** a task with the `host` `box` and `host_unreachable` true
 - **WHEN** its card shows
 - **THEN** the label says `Host box cannot be reached; progress may be stale`
 
-### Requirement: Unreachable host in the description of a goal task card
-If `host_unreachable` is true, the accessible description of a goal task card
-SHALL say that the host cannot be reached.
+### Requirement: Unreachable host in the description of a task card
+If `host_unreachable` is true, the accessible description of a task card SHALL
+say that the host cannot be reached.
 
 #### Scenario: The description of an unreachable host
-- **GIVEN** a goal task with the `host` `box` and `host_unreachable` true
+- **GIVEN** a task with the `host` `box` and `host_unreachable` true
 - **WHEN** assistive technology reads the description of its card
 - **THEN** the description says `Host box cannot be reached`
 
-### Requirement: Long host name on a goal task card
-The label of a goal task card SHALL truncate a long host name, so that the task
-title keeps its room.
+### Requirement: Long host name on a task card
+The label of a task card SHALL truncate a long host name, so that the task title
+keeps its room.
 
 #### Scenario: A host name with no room
-- **WHEN** a goal task runs on a host whose name is longer than the label
+- **WHEN** a task runs on a host whose name is longer than the label
 - **THEN** the label shows the truncated name
 - **AND** the task title keeps its room
 
-### Requirement: Full host name in the description of a goal task card
-The accessible description of a goal task card SHALL hold the full name of its
-host.
+### Requirement: Full host name in the description of a task card
+The accessible description of a task card SHALL hold the full name of its host.
 
 #### Scenario: The description of a truncated name
-- **GIVEN** a goal task card whose label truncates the host name
+- **GIVEN** a task card whose label truncates the host name
 - **WHEN** assistive technology reads the description of the card
 - **THEN** the description has the full name
 
-### Requirement: Live host label of a goal task card
-The host label of a goal task card SHALL follow `task_updated` through the task
-list of the goal without a reload.
+### Requirement: Live host label of a task card
+The host label of a task card SHALL follow `task_updated` through the subtask
+list of its parent without a reload.
 
 #### Scenario: A changed host
-- **GIVEN** a goal task list with a task on the host `box`
+- **GIVEN** a subtask list with a task on the host `box`
 - **WHEN** a `task_updated` event gives the task the `host` `elsewhere` and
   `host_unreachable` true
 - **THEN** the card shows `elsewhere` in place of `box`, with no reload
 - **AND** its label says that `elsewhere` cannot be reached
 
-### Requirement: Tasks with no goal on the goals board
-The goals board SHALL show each task whose `goal_id` is null, from every host
-that the board reads.
-
-#### Scenario: A board with no goals
-- **GIVEN** no goal, and one task whose `goal_id` is null
-- **WHEN** the user opens the goals board
-- **THEN** the board shows the row of that task
-
-#### Scenario: A failed read of the goals
-- **GIVEN** one task whose `goal_id` is null
-- **WHEN** the request for the goals fails
-- **THEN** the board says `Could not load goals`
-- **AND** the board keeps the row of that task
-
-### Requirement: Active toggle and the tasks with no goal
-The "Active" toggle SHALL narrow the rows of the tasks with no goal as it
-narrows the goals.
-
-#### Scenario: A finished task with no goal
-- **GIVEN** a goals board with a finished task that has no goal
-- **WHEN** the user turns the "Active" toggle on
-- **THEN** the board hides the row of that task
-
-### Requirement: Title search and the tasks with no goal
-The title search of the goals board SHALL narrow the rows of the tasks with no
-goal as it narrows the goals.
-
-#### Scenario: A title that does not match
-- **GIVEN** a goals board with a task that has no goal
-- **WHEN** the user searches for a text that the title of the task does not have
-- **THEN** the board hides the row of that task
-
-### Requirement: Goals board with no goal and no task
-A goals board with no goal and no task SHALL show the empty state alone, with
-its "New goal" action.
+### Requirement: Tasks board with no task
+A tasks board with no task SHALL show the empty state alone, with its "New"
+action.
 
 #### Scenario: An empty board
-- **GIVEN** no goal and no task
-- **WHEN** the user opens the goals board
-- **THEN** the screen shows `No goals yet` with the button `New goal`
+- **GIVEN** no task
+- **WHEN** the user opens the tasks board
+- **THEN** the screen shows `No tasks yet` with the button `New`
 - **AND** it shows no Tasks heading and no list
 
-### Requirement: Row of a created task on the goals board
-A `task_created` event SHALL add a row to the goals board with no reload, also
-for a task with no goal.
-
-#### Scenario: A created task with no goal
-- **GIVEN** a goals board with one task
-- **WHEN** a `task_created` event arrives for a task with no goal
-- **THEN** the board shows the row of the new task
-- **AND** the heading counts two tasks
-
-### Requirement: Row of an updated task on the goals board
-A `task_updated` event SHALL add or move a row of the goals board with no
-reload, also for a task with no goal.
-
-#### Scenario: A task that gets a goal
-- **GIVEN** a goals board with a goal, and with a task that has no goal
-- **WHEN** a `task_updated` event gives the task that goal
-- **THEN** the row of the task moves into the group of the goal
-
-### Requirement: Goal tasks beside the tasks with no goal
-The rows of the tasks with no goal SHALL NOT change a goal task or the goal task
-dialog.
-
-#### Scenario: A goal task on a board with a task with no goal
-- **GIVEN** a goals board with a goal task and a task with no goal
-- **WHEN** the user looks at the goal task
-- **THEN** the goal task has its row in the group of its goal
-
-### Requirement: Far task with no goal on the goals board
-The goals board SHALL show a far task with no goal one time. Where the board
-reads its source host and its worker host, it shows the row of the source and
-not the copy of the worker.
-
-#### Scenario: A task that two hosts list
-- **GIVEN** a far task with no goal that its source host and its worker host
-  both list
-- **WHEN** the goals board reads the two hosts
-- **THEN** the board shows one row for the task, which is the row of the source
-- **AND** the heading counts one task
-
-### Requirement: New button of the goals board
-The header of the goals board SHALL have one "New" button with a menu of three
-items: Session, Task and Goal.
-
-#### Scenario: The open New menu
-- **WHEN** the user clicks `New` in the header of the goals board
-- **THEN** the menu shows Session, Task and Goal, in this order
-
-### Requirement: Items of the New menu
-Each item of the New menu SHALL open the New dialog (see "Kinds of the New
-dialog") on its kind.
-
-#### Scenario: The Task item
-- **WHEN** the user picks Task in the New menu
-- **THEN** the New dialog opens on Task
-
-### Requirement: Shortcut hint in the New menu
-In the New menu, the kind of the last create SHALL show the `N` hint.
-
-#### Scenario: A task as the last create
-- **GIVEN** a user whose last create was a task
-- **WHEN** the user opens the New menu
-- **THEN** the item Task shows the `N` hint
-- **AND** the items Session and Goal show no hint
-
-### Requirement: New entries of the command palette
-The command palette SHALL have "New session", "New task" and "New goal", which
-do the same as the items of the New menu.
-
-#### Scenario: Each entry over an open goal
-- **GIVEN** an open goal
-- **WHEN** the user picks "New session", "New task" or "New goal" in the command
-  palette
-- **THEN** the New dialog opens on the kind that the entry names
-
-### Requirement: One repository of a task with no goal
-A task with no goal SHALL take one repository.
+### Requirement: One repository of a new task
+The repository field of the New dialog SHALL take one repository.
 
 #### Scenario: The repository of a new task
-- **GIVEN** a New dialog on Task with the repository `/work/ariadne`
+- **GIVEN** a New dialog with the repository `/work/ariadne`
 - **WHEN** the user picks `/work/website` in the repository field
 - **THEN** the repository of the task is `/work/website` alone
 
 ### Requirement: New task with no repository
-The New dialog SHALL refuse to create a task with no goal without a repository.
+The New dialog SHALL refuse to create a task without a repository.
 
 #### Scenario: A create with no repository
-- **GIVEN** a New dialog on Task with a description and no repository
+- **GIVEN** a New dialog with a description and no repository
 - **WHEN** the user creates the task
 - **THEN** the dialog creates no task
 
 ### Requirement: Search in the repository field of a new task
-The repository field of a new task with no goal SHALL search the repositories.
+The repository field of a new task SHALL search the repositories.
 
 #### Scenario: A search for one repository
 - **GIVEN** the repositories `/work/ariadne` and `/work/website`
@@ -16072,8 +13989,7 @@ The repository field of a new task with no goal SHALL search the repositories.
 - **AND** the field does not offer `/work/ariadne`
 
 ### Requirement: Pick in the repository field of a new task
-A pick in the repository field of a new task with no goal SHALL close the
-search.
+A pick in the repository field of a new task SHALL close the search.
 
 #### Scenario: One pick
 - **GIVEN** an open search in the repository field
@@ -16081,113 +13997,62 @@ search.
 - **THEN** the search closes
 - **AND** the field shows `website`
 
-### Requirement: Start of the workflow picker of a new task
-The workflow picker of a new task with no goal SHALL start on "No workflow", its
-first entry.
-
-#### Scenario: An open New dialog on Task
-- **WHEN** the user opens the New dialog on Task for the first time
-- **THEN** the workflow picker shows `No workflow`
-
-### Requirement: Agent rows of a new task with a workflow
-With a workflow, the New dialog SHALL show one agent row for each column of that
-workflow.
-
-#### Scenario: A workflow with two agents
-- **GIVEN** a workflow whose columns Build and Test each take an agent, and
-  which has one more column that the agent of Build works
-- **WHEN** the user picks that workflow for a new task
-- **THEN** the dialog shows an agent row for Build and an agent row for Test
-- **AND** it says `Worked by the agent of Build.` for the other column
-
-### Requirement: Agent row of a new task with no workflow
-With "No workflow", the New dialog SHALL show one agent row with no column.
-
-#### Scenario: The agent row of a new task
-- **GIVEN** a New dialog on Task with "No workflow"
-- **WHEN** the user looks at the agent rows
-- **THEN** the dialog shows one agent row, and the row names no column
-
-### Requirement: Request of a new task with no workflow
-With "No workflow", the New dialog SHALL send one agent with no `step` and no
-`workflow`.
-
-#### Scenario: A create with no workflow
-- **WHEN** the user creates a task with "No workflow"
-- **THEN** the request has one entry in `agents`, with no `step`
-- **AND** the request has no `workflow`
-
-### Requirement: Dependencies of a new task with no goal
-The New dialog SHALL have no `depends_on` field for a task with no goal.
+### Requirement: No dependencies in the New dialog
+The New dialog SHALL have no `depends_on` field , because a task with no parent
+has no dependencies.
 
 #### Scenario: The settings of a new task
-- **WHEN** the user opens the New dialog on Task
+- **WHEN** the user opens the New dialog
 - **THEN** no field of the dialog sets `depends_on`
 
-### Requirement: Request of a new session
-The request of a new session SHALL be the same as that of a task with no goal,
-with no workflow and with the default skills.
-
-#### Scenario: A create of a session
-- **GIVEN** a New dialog on Session with a repository, a model, the effort
-  `high` and the description `Look at the logs`
-- **WHEN** the user creates the session
-- **THEN** the dialog posts the description, the repository and one agent to
-  `POST /v1/tasks`
-- **AND** the agent has the model, the effort and `skills` with an empty list
-- **AND** the request has no goal and no workflow
-
-### Requirement: Host list of a new session and a new task
-On Session and on Task, the host list of the New dialog SHALL hold the `ready`
-hosts.
+### Requirement: Host list of a new task
+The host list of the New dialog SHALL hold the `ready` hosts.
 
 #### Scenario: A host that is not ready
 - **GIVEN** the `ready` hosts `local` and `box`, and the host `cold` that is not
   `ready`
-- **WHEN** the user opens the host list of the New dialog on Task
+- **WHEN** the user opens the host list of the New dialog
 - **THEN** the list has `local` and `box` alone
 
-### Requirement: Models of a new session and a new task
-On Session and on Task, the model picker of each agent row SHALL offer the
-models of the picked host, from the `GET /v1/models` of that host.
+### Requirement: Models of a new task
+The model picker of each agent row of the New dialog SHALL offer the models of
+the picked host, from the `GET /v1/models` of that host.
 
 #### Scenario: The models of a picked host
 - **GIVEN** the host `box` with a model that `local` does not have
 - **WHEN** the user picks `box` and opens the model picker of an agent row
 - **THEN** the picker offers the model of `box`
 
-### Requirement: Model and effort at a host change of a new session or task
-On Session and on Task, a host change SHALL clear the picked model and effort of
-every agent row.
+### Requirement: Model and effort at a host change of a new task
+A host change in the New dialog SHALL clear the picked model and effort of every
+agent row.
 
 #### Scenario: A picked model before the host change
-- **GIVEN** a New dialog on Task with a model and the effort `high` in an agent
-  row
+- **GIVEN** a New dialog with a model and the effort `high` in an agent row
 - **WHEN** the user picks the host `box`
 - **THEN** the agent row says `Choose a model`
 
-### Requirement: Source of the repositories and workflows of a new session or task
-On Session and on Task, the repositories and the workflows SHALL stay those of
+### Requirement: Source of the repositories and workflows of a new task
+The repositories and the workflows of the New dialog SHALL stay those of
 `local`.
 
 #### Scenario: The lists on a different host
-- **GIVEN** a New dialog on Task with the picked host `box`
+- **GIVEN** a New dialog with the picked host `box`
 - **WHEN** the user opens the repository field and the workflow picker
 - **THEN** they offer the repositories and the workflows of `local`
 
-### Requirement: Repository and workflow at a host change of a new session or task
-On Session and on Task, a host change SHALL keep the picked repository and
-workflow, because these stay those of `local`.
+### Requirement: Repository and workflow at a host change of a new task
+A host change in the New dialog SHALL keep the picked repository and workflow,
+because these stay those of `local`.
 
 #### Scenario: A picked repository before the host change
-- **GIVEN** a New dialog on Session with the repository `/src/widgets` of
-  `local`
+- **GIVEN** a New dialog with the repository `/src/widgets` of `local`
 - **WHEN** the user picks the host `box`
 - **THEN** the repository field still has `/src/widgets`
 - **AND** the create sends that repository and the `host` `box`
 
 #### Scenario: A picked workflow before the host change
-- **GIVEN** a New dialog on Task with a picked workflow
+- **GIVEN** a New dialog with a picked workflow
 - **WHEN** the user picks the host `box`
 - **THEN** the workflow picker still has that workflow
 
@@ -16197,25 +14062,24 @@ creates the task (`hosts`, "Far task on a host with no checkout").
 
 #### Scenario: A repository that the host lacks
 - **GIVEN** a repository `acme/gadgets` that the host `far` has no checkout of
-- **WHEN** a client posts a task with no goal, that repository and the `host`
+- **WHEN** a client posts a task with no parent, that repository and the `host`
   `far`
-- **THEN** the daemon answers 409 with the text
-  `host far lacks repository acme/gadgets`
+- **THEN** the daemon answers 409 with the text `host far lacks repository
+  acme/gadgets`
 - **AND** the daemon has no new task
 
-### Requirement: Daemon of a new session and a new task
-On Session and on Task, the New dialog SHALL post to `POST /v1/tasks` of the
-settings daemon.
+### Requirement: Daemon of a new task
+The New dialog SHALL post to `POST /v1/tasks` of the settings daemon, for each
+host.
 
 #### Scenario: A create on a different host
-- **GIVEN** a New dialog on Session with the picked host `box`
-- **WHEN** the user creates the session
+- **GIVEN** a New dialog with the picked host `box`
+- **WHEN** the user creates the task
 - **THEN** the dialog posts to `POST /v1/tasks` of the settings daemon, and not
   of `box`
 
-### Requirement: Host in the request of a new session or task
-On Session and on Task, the New dialog SHALL send `host` only for a host other
-than `local`.
+### Requirement: Host in the request of a new task
+The New dialog SHALL send `host` only for a host other than `local`.
 
 #### Scenario: A create on box
 - **WHEN** the user creates a task on the host `box`
@@ -16226,43 +14090,28 @@ than `local`.
 - **THEN** the request has no `host`
 
 ### Requirement: Reason of a refused host in the New dialog
-Where the daemon refuses the host of a new session or task, the New dialog SHALL
-show the reason of the daemon.
+Where the daemon refuses the host of a new task, the New dialog SHALL show the
+reason of the daemon.
 
 #### Scenario: A host that lacks the repository
-- **GIVEN** a daemon that refuses the host `box` with the text
-  `host box lacks repository acme/widgets`
+- **GIVEN** a daemon that refuses the host `box` with the text `host box lacks
+  repository acme/widgets`
 - **WHEN** the user creates a task on `box`
 - **THEN** the dialog stays open and shows that text
 
-### Requirement: Breadcrumb of a task with no goal
-The panel of a task with no goal SHALL have no goal breadcrumb.
-
-#### Scenario: The panel of a task with no goal
-- **WHEN** the user opens the panel of a task with no goal
-- **THEN** the panel has no link to a goal
-
-### Requirement: Goal reads of a task with no goal
-The panel of a task with no goal SHALL read no goal.
-
-#### Scenario: The requests of the panel
-- **WHEN** the user opens the panel of a task with no goal
-- **THEN** the app sends no request to a path below `/v1/goals/`
-
-### Requirement: Columns of a task with no goal
-The panel of a task with no goal SHALL show the own `steps` of the task, or no
-columns for a task with no workflow.
+### Requirement: Steps of the task panel
+The panel of a task SHALL show the own `steps` of the task, or no step for a
+task that an earlier release made with no workflow.
 
 #### Scenario: A task with saved steps
-- **GIVEN** a task with no goal, with a workflow and with the step `Saved build`
-  in its `steps`
+- **GIVEN** a task with the step `Saved build` in its `steps`
 - **WHEN** the user opens its panel
-- **THEN** the panel shows the column `Saved build`
+- **THEN** the panel shows the step `Saved build`
 
 #### Scenario: A task with no workflow
-- **GIVEN** a task with no goal and no workflow
+- **GIVEN** a task with no workflow
 - **WHEN** the user opens its panel
-- **THEN** the panel shows no columns
+- **THEN** the panel shows no step
 
 ### Requirement: Layout and blocks of the turn console
 The session console SHALL draw the turns in the layout and the blocks of the
@@ -19394,7 +17243,7 @@ the left side.
 
 ### Requirement: Cost of the session in status row 2
 The cost in row 2 SHALL be the `usage.cost_usd` of the session (see "Places of
-the cost figure"), not the total that the agent reports.
+the cost beside the tokens"), not the total that the agent reports.
 
 #### Scenario: Two costs
 - **GIVEN** a session whose agent reports a total of 7 USD, and whose
@@ -20687,16 +18536,6 @@ On the Agent activity tab, the pane body SHALL scroll.
 - **WHEN** the user picks the tab `Agent activity`
 - **THEN** the session view does not clip its content, and the pane body scrolls
 
-### Requirement: Height of the Plan tab
-The Plan tab SHALL fill the pane as the console does (`plan-documents`, "Scroll
-inside the pane").
-
-#### Scenario: A plan document in the pane
-- **GIVEN** an orchestrator session with a long plan document
-- **WHEN** the user picks the Plan tab
-- **THEN** the tab takes the height of the pane, and the pane body does not
-  scroll
-
 ### Requirement: Long line of an activity payload
 A long line of text in an agent-activity payload SHALL wrap inside its block.
 
@@ -20748,27 +18587,6 @@ Every tab trigger SHALL show an icon before its word.
   `Preview` show
 - **THEN** the first part of each tab is its icon
 
-### Requirement: One icon for each tab concept
-One tab concept SHALL have one icon in the whole app. Sessions has the same icon
-in the task, goal and pull request panes. These are the concepts:
-
-```
-Panes and pages     Description, History, Diff, Tasks, Sessions, Console,
-                    Agent activity, Pull requests, Issues, Learned, AI, Plan,
-                    Write, Preview
-Goals board         Active, All, Finished
-Settings dialog     Connection, Display, Updates, Terminal, Webhook tunnel,
-                    Diagnostics
-```
-
-#### Scenario: Sessions in three panes
-- **WHEN** the panes of a task, a goal and a pull request show
-- **THEN** the tab `Sessions` has the same icon in each pane
-
-#### Scenario: Two concepts
-- **WHEN** the tabs of two different concepts show
-- **THEN** their icons are different
-
 ### Requirement: Icon of a tab that the sidebar names
 A tab that the sidebar also names SHALL have the icon of the sidebar: Sessions,
 and Pull requests of Forge.
@@ -20787,12 +18605,12 @@ The tabs of the agents screen SHALL show the own icon of each agent.
 - **THEN** each tab has the icon of its agent
 - **AND** the tab of an agent with one model has the count named `1 model`
 
-### Requirement: Status filter of the goals board as tabs
-The status filter of the goals board SHALL be the same shared tabs component as
+### Requirement: Status filter of the tasks board as tabs
+The status filter of the tasks board SHALL be the same shared tabs component as
 the tabs of the panes.
 
 #### Scenario: A custom selection
-- **GIVEN** the route `/goals?status=completed,active`
+- **GIVEN** the route `/tasks?status=failed,pending`
 - **WHEN** the board shows
 - **THEN** none of the tabs `Active`, `All` and `Finished` is selected
 
@@ -20812,7 +18630,7 @@ its count.
 The accessible name of a tab SHALL be the word alone. A count is not part of it.
 
 #### Scenario: A tab with a count
-- **GIVEN** a goal with one session
+- **GIVEN** a task with one session
 - **WHEN** its pane shows
 - **THEN** the name of the tab is `Sessions`
 - **AND** the count beside the word has its own label, `1 session`
@@ -20888,35 +18706,8 @@ pending and disabled.
 - **THEN** its action runs one time, and the button had `aria-pressed` with the
   value `true`
 
-### Requirement: Menu triggers of the panels
-Each menu trigger of a panel, `More goal actions`, `More task actions`,
-`More session actions` and `More pull request actions`, SHALL be an icon button.
-The actions of the panel are in that menu (see "Actions of a panel in the
-pane").
-
-#### Scenario: An active goal
-- **GIVEN** the panel of an active goal
-- **WHEN** the user opens `More goal actions`
-- **THEN** the menu has `New task`, `Complete goal` and `Cancel goal`
-- **AND** none of these actions shows as an icon button
-
-#### Scenario: A stopped goal
-- **GIVEN** the panel of a cancelled goal
-- **WHEN** the user opens `More goal actions`
-- **THEN** the menu has `Delete goal` alone
-
-#### Scenario: A form from the menu
-- **GIVEN** the form that `New task` of the menu opened
-- **WHEN** the user presses Escape
-- **THEN** the focus is on `More goal actions`
-
-#### Scenario: A goal with no task
-- **WHEN** the empty task list of a goal shows
-- **THEN** its `New task` action is an icon button
-
 ### Requirement: Confirmation of a menu action
-Complete goal, Cancel goal, Delete goal, Cancel task and Kill session SHALL keep
-their confirmation.
+Cancel task and Kill session SHALL keep their confirmation.
 
 #### Scenario: Kill session
 - **GIVEN** the open menu of a session that runs
@@ -21021,8 +18812,8 @@ A tooltip that the focus opened SHALL never keep the pane open: Escape on an
 icon button of the pane still closes the pane.
 
 #### Scenario: Escape after a breadcrumb
-- **GIVEN** a goal pane that replaced a task pane by its breadcrumb, with the
-  tooltip of an icon button open
+- **GIVEN** the pane of a parent that replaced the pane of its subtask by the
+  breadcrumb, with the tooltip of an icon button open
 - **WHEN** the user presses Escape
 - **THEN** the pane closes
 - **AND** the focus is on the link of the board that opened the first pane
@@ -21418,15 +19209,6 @@ resolves") until the hosts list and every host that it reads answer or fail.
 - **WHEN** the Issues screen shows
 - **THEN** a Skeleton shows
 
-### Requirement: Rows of a multi-host list that loads
-A multi-host list SHALL retain the rows that arrived and append skeleton rows
-while other hosts load.
-
-#### Scenario: Goals of one of two hosts
-- **GIVEN** the goals of `local` and no answer of `box`
-- **WHEN** the goals board shows
-- **THEN** the goals of `local` show, with skeleton rows below them
-
 ### Requirement: Empty state of a multi-host list
 The empty state of a multi-host list SHALL wait for all answers.
 
@@ -21449,7 +19231,7 @@ The board SHALL keep its task count unresolved until all hosts answer.
 #### Scenario: Daemon identities on their way
 - **GIVEN** the tasks of two hosts and no answer with the identities of their
   daemons
-- **WHEN** the goals board shows
+- **WHEN** the tasks board shows
 - **THEN** a Skeleton named `Loading task count` shows in the place of the count
 
 ### Requirement: Far task copies before the daemon identities
@@ -21469,11 +19251,11 @@ Attention counts SHALL wait for all hosts.
 - **WHEN** the attention control shows
 - **THEN** its name is `Needs attention, loading`
 
-### Requirement: Session title before its goal and task
-The title of a session SHALL be a Skeleton while the goals and the tasks load.
+### Requirement: Session title before its task
+The title of a session SHALL be a Skeleton while the tasks load.
 
 #### Scenario: A session row
-- **GIVEN** a session whose goal and task have not loaded
+- **GIVEN** a session whose task has not loaded
 - **WHEN** its row shows on the sessions screen
 - **THEN** a Skeleton named `Loading title` is in the place of the title
 
@@ -21497,11 +19279,11 @@ The Issues screen SHALL wait for the repositories of every host.
 - **THEN** a Skeleton shows in the place of the issues
 
 ### Requirement: Host coverage line of a list that loads
-The host coverage line (see "Hosts that a screen does not show") SHALL stay on a
-multi-host list that loads.
+The host coverage line (see "Line for the hosts that a screen does not show")
+SHALL stay on a multi-host list that loads.
 
 #### Scenario: One host still loads
-- **GIVEN** the goals board with the goals of `local` and no answer of `box`
+- **GIVEN** the tasks board with the tasks of `local` and no answer of `box`
 - **WHEN** skeleton rows show for the other host
 - **THEN** the coverage line that names `box` shows too
 
@@ -21551,22 +19333,13 @@ A message about an unknown source SHALL appear only after the resolution.
 - **WHEN** its panel shows before the identities answer
 - **THEN** no text says that the source is unavailable
 
-### Requirement: Goal in the breadcrumb of a task
-The breadcrumb of a task SHALL show a Skeleton while the goal loads.
-
-#### Scenario: A task panel before its goal
-- **GIVEN** a task whose goal has not loaded
-- **WHEN** its panel shows
-- **THEN** a Skeleton named `Loading goal` is in the breadcrumb
-- **AND** no button to the goal shows
-
 ### Requirement: Loading of a form
 A form SHALL show Skeletons for its remote values until they resolve (see
 "Skeleton until remote data resolves").
 
 #### Scenario: The New dialog
 - **GIVEN** a daemon that has not answered
-- **WHEN** the user opens the New dialog for a goal
+- **WHEN** the user opens the New dialog
 - **THEN** the repositories, the workflows, the models and the hosts are each a
   Skeleton
 
@@ -21611,16 +19384,6 @@ A workflow field SHALL wait for the catalog of workflows.
 - **GIVEN** a daemon that has not answered with its workflows
 - **WHEN** a form with a workflow field shows
 - **THEN** the field is a Skeleton until the workflows answer
-
-### Requirement: Loading of the task fields
-The steps, the repository and the dependency options of a task form SHALL wait
-for the goal detail and for their own queries.
-
-#### Scenario: An edit of a task before its goal
-- **GIVEN** a task whose goal detail has not arrived
-- **WHEN** the user opens the form that edits the task
-- **THEN** the form has the Skeletons `Loading repository`, `Loading steps` and
-  `Loading dependencies`
 
 ### Requirement: Loading of the repository filter of learned permissions
 The repository filter of the learned permissions SHALL wait for the repository
@@ -22040,8 +19803,8 @@ No line of a host in a list SHALL be cut.
 #### Scenario: The narrowest window
 - **GIVEN** a held host with a long name, in the narrowest window of the app, in
   Chromium or WebKit
-- **WHEN** the user opens the host list of the New dialog for a session, a task
-  or a goal, or the host column of the model picker
+- **WHEN** the user opens the host list of the New dialog, or the host column of
+  the model picker
 - **THEN** its name, its marks, its summary line and its note show whole
 
 #### Scenario: The host picker at the narrowest board
@@ -22115,9 +19878,9 @@ The description of a board row SHALL show the `reason` of the task while the
 task has not ended.
 
 #### Scenario: A ready task on the board
-- **GIVEN** a `ready` task with the reason
-  `Waiting: host box is over capacity (memory 92 %)`
-- **WHEN** its row shows on the goals board
+- **GIVEN** a `ready` task with the reason `Waiting: host box is over capacity
+  (memory 92 %)`
+- **WHEN** its row shows on the tasks board
 - **THEN** the accessible description of the row has that reason
 
 ### Requirement: Reason of a failed or cancelled task
@@ -22687,7 +20450,7 @@ On the Active board, cancellation SHALL wait for the daemon response before the
 row can leave the list.
 
 #### Scenario: A row while the request is under way
-- **GIVEN** the Active board with a pending task, in a goal or in no goal
+- **GIVEN** the Active board with a pending task, with a parent or with none
 - **WHEN** the user confirms Cancel task and the daemon did not answer yet
 - **THEN** the row stays in the list
 
@@ -22724,8 +20487,8 @@ Updates of the attention blocks SHALL keep an open task dialog on a standalone
 row.
 
 #### Scenario: A new attention block
-- **GIVEN** the row of a task with no goal, with its dialog "Cancel this task?"
-  open
+- **GIVEN** the row of a task with no parent, with its dialog "Cancel this
+  task?" open
 - **WHEN** an attention block for that task appears
 - **THEN** the same dialog is still open
 
@@ -22773,7 +20536,7 @@ and has no agent with a live session (`running` of its row).
 
 ### Requirement: Dialog of Move to host
 Move to host SHALL open a dialog with the host picker (see "Host list of a new
-session and a new task"), with its pressure dots and load lines.
+task"), with its pressure dots and load lines.
 
 #### Scenario: A held host in the picker
 - **GIVEN** a `ready` host `box` that is held for its memory
@@ -22976,7 +20739,7 @@ The task form and the New dialog SHALL show no model, effort or skills input for
 a workflow column with `session:`.
 
 #### Scenario: The column Fix that shares Build
-- **GIVEN** a goal whose workflow has the columns Build and Fix, and Fix has
+- **GIVEN** a task whose workflow has the columns Build and Fix, and Fix has
   `session: build`
 - **WHEN** the user opens the task form
 - **THEN** Build has a model input, and Fix has no model input and no skills
@@ -24758,14 +22521,6 @@ request.
 - **AND** until the answer the menu has a disabled item with
   `Loading actions…`
 
-### Requirement: Create goal in the Issues menu
-The Issues menu SHALL offer **Create goal**, which opens the New dialog on the
-issue (see "Values from an issue").
-
-#### Scenario: Pick Create goal
-- **WHEN** the user picks **Create goal** in the menu of the issue #12
-- **THEN** the New dialog opens on the facts of the issue #12
-
 ### Requirement: Open menu during the read of another host
 Rows of the Forge tables that already show SHALL keep their open menu or dialog
 opener when the read of another host completes.
@@ -24829,7 +22584,7 @@ Rows that mount SHALL NOT read the hosts again after a failed first read.
 
 ### Requirement: Failed later read of the hosts
 When a later read of the hosts fails, the Hosts table SHALL show the refresh
-warning (see "Cached content after a failed refresh").
+warning (see "Cached content on a failed refresh").
 
 #### Scenario: A failed refresh
 - **GIVEN** the Hosts table shows `local` and `box`
@@ -24907,18 +22662,6 @@ session, Switch, then Resume or Kill.
 - **THEN** its first entries are **Open**, Copy session ID, Open console and
   Open web console
 
-### Requirement: Conditions of Switch, Resume and Kill in a session row
-Switch, Resume and Kill in a session row menu SHALL show under the conditions of
-the session panel.
-
-#### Scenario: A live session
-- **WHEN** the user opens the menu of a live session
-- **THEN** it has Kill and no Resume
-
-#### Scenario: An ended session of a cancelled goal
-- **WHEN** the user opens the menu of an ended session of a cancelled goal
-- **THEN** it has Resume, no Kill and no Switch
-
 ### Requirement: Host of a session row action
 Switch, Resume and Kill in a session row menu SHALL act on the host of the
 session.
@@ -24932,21 +22675,6 @@ session.
 - **GIVEN** the sessions of two hosts in the table
 - **WHEN** one host fails to answer
 - **THEN** the rows of the other host stay
-
-### Requirement: Goal status before Switch
-Switch in a session row menu SHALL wait for the goal status, which the first
-opening of the menu loads.
-
-#### Scenario: A slow goal
-- **GIVEN** a session of a goal whose status is not read
-- **WHEN** the user opens its row menu for the first time
-- **THEN** the app reads the goal, and Switch is not enabled before the answer
-
-#### Scenario: Switch to a successor
-- **GIVEN** the goal status is loaded
-- **WHEN** the user picks Switch, a model and an effort, and the daemon answers
-  with a successor
-- **THEN** the app opens the successor
 
 ### Requirement: Kill dialog of a hidden session row
 The dialog of Kill SHALL stay open with its progress or its error when a filter
@@ -25181,8 +22909,7 @@ A slow read SHALL be one that reaches `git` or the forge, or reads a full list.
 One list in the app alone names them, by route:
 
 ```
-lists: /v1/goals
-       each page of /v1/sessions and /v1/tasks
+lists: each page of /v1/sessions and /v1/tasks
 git:   diff, files and tree of a task and of a pull request
        /v1/sessions/{id}/console/files
 forge: /v1/pull-requests/{id}/comments
@@ -25191,7 +22918,7 @@ forge: /v1/pull-requests/{id}/comments
 ```
 
 #### Scenario: A list and a diff
-- **GIVEN** the diff of a task and the goal list of one host are in flight
+- **GIVEN** the diff of a task and the session list of one host are in flight
 - **WHEN** the app asks that host for `/v1/tasks`
 - **THEN** that read waits
 
@@ -25266,38 +22993,30 @@ the wait.
 - **THEN** its duration includes that second
 
 ### Requirement: Board list as a dense table
-The list of the goals board SHALL be a dense table with no line of its own for
+The list of the tasks board SHALL be a dense table with no line of its own for
 the "Tasks" heading, which is in the screen header.
 
 #### Scenario: The top of the board
-- **WHEN** the goals board shows its tasks
+- **WHEN** the tasks board shows its tasks
 - **THEN** the line of the column names is the first line of the board
 - **AND** the "Tasks" heading is not in the board
 
-### Requirement: Column names of the board
-One line of the goals board SHALL name its columns: Task, Workflow, Tokens,
-Cost, Updated and PR.
-
-#### Scenario: Two tasks of one goal
-- **WHEN** the board shows the tasks of one goal, and no row names its host
-- **THEN** one line over the rows has the names Task, Workflow, Tokens, Cost,
-  Updated and PR
-
 ### Requirement: Host column of the board
 A Host column SHALL stand after Task while a row of the board names its host
-(see "Host filter by the run host", "Host on a row under All hosts").
+(see "Host filter by the host that runs the work", "Host on a row of a list over
+all hosts").
 
 #### Scenario: Rows that name their host
 - **WHEN** the rows of the board name their host
 - **THEN** the names are Task, Host, Workflow, Tokens, Cost, Updated and PR
 
-### Requirement: Goal column of the board
-A Goal column SHALL stand directly after Task where the grouping of the board
-has one (see "Goal column of a task with a goal").
+### Requirement: Parent column of the board
+A Parent column SHALL stand directly after Task where the grouping of the board
+has one (see "Parent column of a subtask").
 
 #### Scenario: No group
 - **WHEN** the user picks `No group`
-- **THEN** the Goal column is directly after Task
+- **THEN** the Parent column is directly after Task
 
 ### Requirement: Column names during a scroll
 The line of the column names SHALL stay at the top of the board while the rows
@@ -25332,7 +23051,7 @@ Pointer hover and keyboard focus SHALL give a task row of the board a soft tint.
 - **THEN** the row has a soft tint
 
 ### Requirement: Task cell of the board
-In the Task cell, the state icon (see "State as an icon on the goals board")
+In the Task cell, the state icon (see "State as an icon on the tasks board")
 SHALL start the row. The title follows it, then the session attention badge,
 which is its dot where the cell has little room, then the dependency mark (see
 "Dependency mark").
@@ -25340,8 +23059,8 @@ which is its dot where the cell has little room, then the dependency mark (see
 #### Scenario: A session that waits for a permission
 - **GIVEN** a task whose session waits for a permission
 - **WHEN** the board is 75rem wide
-- **THEN** its row has the state icon, the title and then the badge
-  "Waiting for permission", from left to right
+- **THEN** its row has the state icon, the title and then the badge "Waiting for
+  permission", from left to right
 
 #### Scenario: A cell with little room
 - **GIVEN** the same task
@@ -25350,8 +23069,10 @@ which is its dot where the cell has little room, then the dependency mark (see
 
 ### Requirement: Pipeline of the Workflow cell
 The Workflow cell of the board SHALL show a mini pipeline, with one mark for
-each step of the workflow and a line between each two marks, then the name of
-the current step.
+each step that the task saved, in order, and a line between each two marks, then
+the name of the current step. An agent step has the mark of "Form of a pipeline
+mark". Each other form has a mark of its own (see "Mark of a parallel step",
+"Mark of a fan-out step", "Mark of an approval").
 
 #### Scenario: Three steps, on the second one
 - **GIVEN** a task on the step Review of the workflow Develop, Review and Land
@@ -25421,7 +23142,8 @@ until the whole task is read, which the pointer or the focus on the row starts.
 
 ### Requirement: Tokens cell of the board
 The Tokens cell of the board SHALL be the `↑input share ↓output` figure of the
-`usage` of the task, as on each other screen, without its cost.
+`usage` of the task, or of its tree for a parent (see "Tokens and cost of a
+parent"), as on each other screen, without its cost.
 
 #### Scenario: Input, cached share and output
 - **GIVEN** a task with 3 million input tokens, of which 2 million cached, and
@@ -25445,8 +23167,8 @@ output, the cost, and one line for each step: what its agent spent, "shares
   Review and "shares Develop" for Land
 
 ### Requirement: Cost cell of the board
-The Cost cell of the board SHALL give the cost (see "Places of the cost figure")
-at the right of its column.
+The Cost cell of the board SHALL give the cost (see "Places of the cost beside
+the tokens") at the right of its column.
 
 #### Scenario: A known and an estimated cost
 - **WHEN** the board shows a task with the cost 4.21, and one with the estimated
@@ -25483,26 +23205,6 @@ The PR cell of the board SHALL give `#number` as a link that opens the request.
 - **WHEN** the board shows its row
 - **THEN** its PR cell has the link `#712` to that address
 
-### Requirement: Tokens and cost of a goal line
-The goal line SHALL have the same token figure (see "Tokens cell of the board")
-and cost, from the daemon's own total of the goal, in the Tokens and Cost
-columns.
-
-#### Scenario: A goal that spent more than its tasks
-- **GIVEN** a goal with the total of 8 million input tokens, none cached, 0.4
-  million output tokens and the cost 12.8, and two tasks of 1000 tokens
-- **WHEN** the board shows its goal line
-- **THEN** the line reads `↑8M 0.0% ↓400k` and `$12.80`
-
-### Requirement: No sum of usage in the app
-The app SHALL add up no usage of tasks, goals or sessions, and so shows no total
-of the whole board.
-
-#### Scenario: Two goals
-- **WHEN** the board shows two goals with their tokens
-- **THEN** each goal line has the total that the daemon gives
-- **AND** no total of the two shows
-
 ### Requirement: Link of a task row
 A row of the board SHALL be one link to `?task=` with one tab stop.
 
@@ -25512,25 +23214,16 @@ A row of the board SHALL be one link to `?task=` with one tab stop.
 - **THEN** the panel of the task opens by `?task=`
 
 ### Requirement: Controls outside the link of a task row
-The goal link, the PR link, the menu button (see "Button for the task actions")
-and the mark of an original task (see "Original task mark") SHALL be outside the
-link of the row and take no tab stop.
+The link to the parent, the PR link, the menu button (see "Button for the task
+actions") and the mark of an original task (see "Original task mark") SHALL be
+outside the link of the row and take no tab stop.
 
 #### Scenario: A row with a request
 - **WHEN** the board shows a row with a PR link and a menu button
 - **THEN** both are outside the link of the row, and have `tabindex="-1"`
 
-### Requirement: One grid of the goals board
-The goals board SHALL be one grid, and each line takes its columns, so the
-columns align from line to line.
-
-#### Scenario: The figures of a goal line and a row
-- **WHEN** the board shows a goal line and a task row
-- **THEN** their tokens end at one place, and so do their costs, each below the
-  end of its column name
-
 ### Requirement: Board from 33.9rem wide up
-From 33.9rem wide up, the goals board SHALL never scroll sideways.
+From 33.9rem wide up, the tasks board SHALL never scroll sideways.
 
 #### Scenario: The narrowest board
 - **GIVEN** a row with every column at its widest
@@ -25542,7 +23235,7 @@ From 33.9rem wide up, the goals board SHALL never scroll sideways.
 - **THEN** the cost is whole, and the board does not scroll sideways
 
 ### Requirement: Board below 33.9rem
-Below 33.9rem the goals board SHALL scroll sideways and cut no column more.
+Below 33.9rem the tasks board SHALL scroll sideways and cut no column more.
 
 #### Scenario: A board of 28rem
 - **WHEN** the board is 28rem wide
@@ -25550,7 +23243,7 @@ Below 33.9rem the goals board SHALL scroll sideways and cut no column more.
 - **AND** the columns that a board of 33.9rem shows are still there
 
 ### Requirement: Width that decides the columns
-The goals board SHALL be a CSS container, so its own width decides the columns,
+The tasks board SHALL be a CSS container, so its own width decides the columns,
 and a pinned inspector narrows it like a narrow window.
 
 #### Scenario: Pin the inspector
@@ -25558,34 +23251,8 @@ and a pinned inspector narrows it like a narrow window.
 - **WHEN** a pinned inspector narrows the board to 48rem
 - **THEN** the board hides the Host column
 
-### Requirement: Columns that hide on a narrow board
-Each part of the goals board SHALL hide below its width in this table, but the
-operation name of a review or babysit row does not hide (see "Operation name in
-the Workflow cell"):
-
-```
-name of the current step   below 60rem
-Goal column                below 54rem
-Host column                below 50rem
-Updated column             below 46rem
-PR column                  below 40rem
-```
-
-#### Scenario: Each width
-- **WHEN** the board is 33.9rem, 40rem, 46rem and 50rem wide
-- **THEN** it shows none of PR, Updated and Host, then PR, then PR and Updated,
-  then all three
-
-#### Scenario: The name of the current step
-- **WHEN** the board is 59.9rem wide, and then 60rem
-- **THEN** the name of the step does not show, and then it shows whole
-
-#### Scenario: The Goal column
-- **WHEN** a board with no group is 33.9rem wide, and then 54rem
-- **THEN** the Goal column does not show, and then it shows
-
 ### Requirement: Hidden column of the board
-A hidden column of the goals board SHALL hide whole, with its name, and take no
+A hidden column of the tasks board SHALL hide whole, with its name, and take no
 width.
 
 #### Scenario: The PR column at 33.9rem
@@ -25594,7 +23261,7 @@ width.
 
 ### Requirement: Parts that show at each board width
 The title, the state icon, the pipeline marks, the tokens, the cost and the menu
-button SHALL show at each width of the goals board.
+button SHALL show at each width of the tasks board.
 
 #### Scenario: From 28rem to 75rem
 - **WHEN** the board has a width from 28rem to 75rem
@@ -25602,7 +23269,7 @@ button SHALL show at each width of the goals board.
 
 ### Requirement: Parts of the board that are never cut
 The marks, the figures and the names of the shown columns SHALL never be cut on
-the goals board.
+the tasks board.
 
 #### Scenario: Five steps at 33.9rem
 - **WHEN** the board is 33.9rem wide and a task has five steps
@@ -25628,12 +23295,13 @@ The column of the title SHALL keep 11rem, or 13.5rem with the `Tree` toggle on
   13.5rem
 
 ### Requirement: Token figure on a narrow board
-Below 44rem the output of a token figure of the goals board SHALL stand under its
-input, in the same 28px line.
+Below 44rem the output of a token figure of the tasks board SHALL stand under
+its input, in the same 28px line.
 
 #### Scenario: 43.9rem and 44rem
 - **WHEN** the board is 43.9rem wide, and then 44rem
-- **THEN** the output of each token figure is under its input, and then beside it
+- **THEN** the output of each token figure is under its input, and then beside
+  it
 - **AND** the line is 28px high at both widths
 
 ### Requirement: Size of the pipeline marks
@@ -25692,7 +23360,7 @@ than 200 steps.
 - **THEN** the panel shows each of the 300 steps in full
 
 ### Requirement: Narrowest board of the app
-The narrowest goals board that the app draws SHALL be 33.9rem: the window is at
+The narrowest tasks board that the app draws SHALL be 33.9rem: the window is at
 least 900px wide, and a pinned inspector needs a 72rem window and leaves 48rem
 beside it.
 
@@ -25704,72 +23372,19 @@ beside it.
 - **WHEN** the inspector is pinned in a window of 72rem
 - **THEN** 48rem are left beside the inspector
 
-### Requirement: Place of the Group control
-The `Group` control SHALL stand in the header of the goals screen.
-
-#### Scenario: Header of the goals screen
-- **WHEN** the user opens the goals screen
-- **THEN** its header has a select with the accessible name `Group`
-
 ### Requirement: Choices of the Group control
 The `Group` control SHALL have no label beside it, because its choices say
-`Group by goal`, `Group by status` and `No group`. This spec calls these forms
-`Goal`, `State` and `None`.
+`Subtasks under their task`, `Group by status` and `No group`. This spec calls
+these forms `Parent`, `State` and `None`.
 
 #### Scenario: Open Group control
 - **WHEN** the user opens the `Group` control
-- **THEN** it offers `Group by goal`, `Group by status` and `No group`, in this
-  order
+- **THEN** it offers `Subtasks under their task`, `Group by status` and `No
+  group`, in this order
 - **AND** the header has no text `Group` beside the control
 
-### Requirement: First form of the Group control
-The `Group` control SHALL start on `Goal`.
-
-#### Scenario: First visit to the goals screen
-- **GIVEN** an app that has no saved form of the control
-- **WHEN** the user opens the goals screen
-- **THEN** the control shows `Group by goal`
-- **AND** the board shows its goal lines
-
-### Requirement: Same tasks in each form of Group
-Each form of `Group` SHALL show the same tasks: those that the status filter,
-the title search and the host selection leave.
-
-#### Scenario: Active filter
-- **GIVEN** a board with tasks in each status, and each fold open
-- **WHEN** the user picks each form of `Group` under the Active filter
-- **THEN** each form shows the same tasks, with no finished, no
-  cancelled and no failed one
-
-#### Scenario: Title search
-- **GIVEN** a board with a search for `later`
-- **WHEN** the user picks each form of `Group`
-- **THEN** each form shows the same tasks
-
-#### Scenario: Picked host
-- **GIVEN** the tasks `here` on `local`, and `there` and `alone there` on `box`
-- **WHEN** the user picks each form of `Group` with `box` as the picked host
-- **THEN** each form shows `there` and `alone there` alone
-
-#### Scenario: Far task under a picked host
-- **GIVEN** a task on `box`, and `box` as the picked host
-- **WHEN** the user picks each form of `Group`
-- **THEN** the row of the task names no host, and the board has no Host column
-
-#### Scenario: Far task with no goal
-- **GIVEN** a task with no goal that `local` holds and that runs on `box`
-- **AND** a board that reads the two hosts
-- **WHEN** the user picks each form of `Group`
-- **THEN** each form shows the row of `local` one time, with the host `box`
-- **AND** no form shows the copy of `box`
-
-#### Scenario: More tasks to load
-- **GIVEN** a host with 5 tasks that gives 3 in its first page
-- **WHEN** the user presses `Load more tasks` in a form of `Group`
-- **THEN** that form shows the 5 tasks
-
 ### Requirement: Task count of each form of Group
-The task count of each form of `Group` SHALL include the tasks of folded goals
+The task count of each form of `Group` SHALL include the tasks of folded parents
 and sections.
 
 #### Scenario: Count with a folded section
@@ -25781,30 +23396,6 @@ and sections.
 - **GIVEN** a host with more pages of tasks, of which 3 tasks are loaded
 - **WHEN** the board shows a form of `Group`
 - **THEN** the heading of the board is `Tasks (3 loaded)`
-
-### Requirement: Goal form of the goals board
-The form `Goal` SHALL be the list with the goal lines, the folds and the order
-of the groups (see "Groups and goal lines under Goal").
-
-#### Scenario: Tasks of two goals
-- **GIVEN** a board with the tasks of two goals
-- **WHEN** the user picks `Group by goal`
-- **THEN** the board shows two goal lines, with the tasks of each goal below its
-  line
-
-#### Scenario: Folded goal of a host that did not answer
-- **GIVEN** a folded goal of a host whose tasks did not load
-- **WHEN** the board shows the form `Goal`
-- **THEN** the goal line says `Tasks are not loaded`, with no count
-
-### Requirement: Flat list of the None form
-The form `None` SHALL be one flat list with no goal line.
-
-#### Scenario: Tasks of two goals with no group
-- **GIVEN** a board with the tasks of two goals
-- **WHEN** the user picks `No group`
-- **THEN** the board shows each task in one list
-- **AND** the board shows no goal line and no section line
 
 ### Requirement: Bands of the None form
 The form `None` SHALL sort the tasks in three bands: the tasks that need the
@@ -25825,7 +23416,7 @@ cancelled ones.
 ### Requirement: Order in a band of the None form
 In a band of the form `None`, the task with the newest activity (see "Updated
 cell of the board") SHALL be first, but for a review or babysit row below its
-original task (see "Pair rows under Goal and None").
+original task (see "Pair rows under Parent and None").
 
 #### Scenario: Three tasks that need the user
 - **GIVEN** a failed task with activity at 05:00, a stalled one at 04:00 and one
@@ -25850,11 +23441,12 @@ The form `State` SHALL have four sections, in this order: `Needs you`,
 - **WHEN** the user picks `Group by status`
 - **THEN** the board shows `Needs you`, `Working`, `Waiting` and `Done`, in this
   order
-- **AND** the board shows no goal line
+- **AND** no subtask row is indented
 
 ### Requirement: Needs you section
-`Needs you` SHALL hold each task with a session attention flag, each failed task
-and each stalled task. These are the tasks that need the user under `None` too.
+`Needs you` SHALL hold each task with a session attention flag, each task that
+waits for its approval, each failed task and each stalled task. These are the
+tasks that need the user under `None` too.
 
 #### Scenario: Flagged, failed and stalled tasks
 - **GIVEN** a task whose session waits for a permission, a failed task and a
@@ -25929,49 +23521,9 @@ The section `Done` SHALL start folded.
 - **THEN** the line of `Done` shows with the number `2`, and with no task row
   below it
 
-### Requirement: Goal column of a task with a goal
-Under `State` and `None`, the Goal column SHALL show the title of the goal of
-the task as a link to `?goal=`.
-
-#### Scenario: Task of the goal Alpha
-- **GIVEN** a task of the goal `Alpha` with the id `g-alpha`
-- **WHEN** the board shows the form `State` or `None`
-- **THEN** the board has a Goal column directly after Task
-- **AND** the row of the task has the link `Alpha` to `?goal=g-alpha`, outside
-  the link of the row
-
-#### Scenario: Goal column under Goal
-- **WHEN** the board shows the form `Goal`
-- **THEN** the board has no Goal column
-
-#### Scenario: Width of the board
-- **GIVEN** a board 54rem wide with the form `None`
-- **WHEN** the board gets narrower, to 33.9rem
-- **THEN** the Goal column shows at 54rem, between the task and the workflow
-- **AND** it does not show at 33.9rem
-
-### Requirement: Goal column of a task with no goal
-The Goal column SHALL be empty for a task with no goal.
-
-#### Scenario: Task with no goal in the State form
-- **GIVEN** a task with no goal
-- **WHEN** the board shows the form `State`
-- **THEN** the row of the task has no link in the Goal column
-
-### Requirement: Attention item of a goal alone under State and None
-An attention item of a goal alone SHALL have no block on the board under `State`
-and `None`, because no goal line shows there. The attention strip still lists it
-(see "Merged attention items").
-
-#### Scenario: Item that names only a goal
-- **GIVEN** an attention item that names a goal and no task
-- **WHEN** the board shows the form `None`
-- **THEN** the board has no block for the item
-- **AND** the attention strip lists the item
-
 ### Requirement: Attention blocks in each form of Group
 The attention blocks of a task SHALL show below its row in each form of `Group`,
-but not in a folded goal or section.
+but not for a subtask of a folded parent or a task of a folded section.
 
 #### Scenario: Permission request of one task
 - **GIVEN** a task whose session waits for a permission
@@ -25983,30 +23535,6 @@ but not in a folded goal or section.
 - **WHEN** the user folds `Needs you`
 - **THEN** the board does not show the block
 
-### Requirement: Empty State and None forms
-With no task to show, `State` and `None` SHALL have one muted line that says so.
-
-#### Scenario: Board of goals alone
-- **GIVEN** a board with goals and no task
-- **WHEN** the board shows the form `State` or `None`
-- **THEN** the board shows the line `No tasks`
-
-#### Scenario: Active filter with more pages
-- **GIVEN** a host with more pages, whose loaded tasks are finished
-- **WHEN** the board shows the form `None` under the Active filter
-- **THEN** the line says `No active tasks loaded`
-
-#### Scenario: Host that did not answer
-- **GIVEN** a host whose tasks did not load, and no other task to show
-- **WHEN** the board shows the form `State` or `None`
-- **THEN** the line says `Tasks are not loaded`, and not that there is no task
-
-#### Scenario: First read of the tasks
-- **GIVEN** a first read of the tasks that has no answer yet
-- **WHEN** the board shows the form `State` or `None`
-- **THEN** the line says `Tasks are not loaded`
-- **AND** it says `No tasks` after an answer with no task
-
 ### Requirement: Saved form of the Group control
 The app SHALL keep the form of `Group` in `localStorage`, across a restart.
 
@@ -26015,26 +23543,11 @@ The app SHALL keep the form of `Group` in `localStorage`, across a restart.
 - **WHEN** the app starts again
 - **THEN** the control shows `Group by status`
 
-### Requirement: Saved folds of the goals board
-The app SHALL keep each fold of the goals board in `localStorage`, across a
-restart.
-
-#### Scenario: Folds of two sections
-- **GIVEN** a user who unfolded `Done` and folded `Waiting`
-- **WHEN** the app starts again
-- **THEN** `Done` shows its tasks, and `Waiting` shows its line alone
-
-#### Scenario: Folds of two goals
-- **GIVEN** a user who folded the active goal `Alpha` and unfolded the completed
-  goal `Beta`
-- **WHEN** the app starts again
-- **THEN** `Alpha` is folded and `Beta` is unfolded
-
 ### Requirement: Place of the Tree toggle
-The `Tree` toggle SHALL stand after `Group` in the header of the goals screen.
+The `Tree` toggle SHALL stand after `Group` in the header of the tasks screen.
 
 #### Scenario: Order of the two controls
-- **WHEN** the user opens the goals screen
+- **WHEN** the user opens the tasks screen
 - **THEN** the header shows `Group` and then `Tree`
 
 ### Requirement: Form of the Tree toggle
@@ -26050,7 +23563,7 @@ The `Tree` toggle SHALL be off at first.
 
 #### Scenario: First view of the board
 - **GIVEN** an app with no saved state of the toggle
-- **WHEN** the user opens the goals screen
+- **WHEN** the user opens the tasks screen
 - **THEN** the toggle has `aria-pressed` false
 - **AND** the board draws no tree line between a task and its dependency
 
@@ -26065,12 +23578,12 @@ restart.
 
 ### Requirement: Task under its dependency
 With `Tree` on, a task SHALL stand under a task that it depends on, where the
-two are in the same group of `Group`: one goal, one section, or the whole flat
-list.
+two are in the same group of `Group`: the subtasks of one parent, one section,
+or the whole flat list.
 
 #### Scenario: Task with one dependency
-- **GIVEN** the tasks `Paint` and `Design` of one goal, where `Paint` depends on
-  `Design`
+- **GIVEN** the tasks `Paint` and `Design` of one parent, where `Paint` depends
+  on `Design`
 - **WHEN** the user turns `Tree` on
 - **THEN** `Paint` stands under `Design`
 
@@ -26111,7 +23624,7 @@ of them in the drawn list, so that it is below each of them.
 - **WHEN** the board shows the list with `Tree` on
 - **THEN** the order is B, A, C, D, with D under C
 
-### Requirement: Tree lines of the goals board
+### Requirement: Tree lines of the tasks board
 Lines SHALL join a task to the task that it stands under: from under the state
 icon of the upper row to the state icon of the lower one, past the attention
 blocks between them.
@@ -26245,7 +23758,7 @@ The dependency mark SHALL take no tab stop.
 - **THEN** the row takes one tab stop, which is its link to the task
 
 ### Requirement: Review or babysit row under its original task
-A review or babysit row of the goals board SHALL stand under its original task.
+A review or babysit row of the tasks board SHALL stand under its original task.
 Such a row is a task with an `operation` (`http-api-event-stream-and-usage`).
 
 #### Scenario: Review of a request that a task opened
@@ -26296,30 +23809,6 @@ SHALL take the task of its own host, else the first one.
 - **GIVEN** a review on `local`, and two tasks with its `pr_url` on `box`
 - **WHEN** the board pairs the rows
 - **THEN** the first of the two tasks is the original task
-
-### Requirement: Pair rows under Goal and None
-Under `Goal` and `None`, a review or babysit row SHALL show directly under its
-original task, in the group of that task.
-
-#### Scenario: Pair in a goal
-- **GIVEN** a goal with the task `Dense`, and a review of its request with no
-  goal
-- **WHEN** the board shows the form `Goal`
-- **THEN** the review is in the group of that goal, directly under `Dense`
-
-#### Scenario: Pair in the flat list
-- **GIVEN** a review with newer activity than each other task
-- **WHEN** the board shows the form `None`
-- **THEN** the review stands directly under its original task, and not first
-
-### Requirement: Fold of a pair row
-A review or babysit row under its original task SHALL fold with the group of
-that task.
-
-#### Scenario: Fold of the goal
-- **GIVEN** a goal with a task, and a review and a babysit under that task
-- **WHEN** the user folds the goal
-- **THEN** the board shows none of the three rows
 
 ### Requirement: Pair rows in one State section
 Under `State`, a review or babysit row SHALL show directly under its original
@@ -26426,50 +23915,20 @@ on the original task.
 
 ### Requirement: Row with no shown original task
 A review or babysit row with no shown original task SHALL keep the place that
-the form of `Group` gives it (see "Goal form of the goals board", see "Order in
-a band of the None form", see "Order in a section of the State form"). A row
+the form of `Group` gives it (see "Parent form of the tasks board", see "Order
+in a band of the None form", see "Order in a section of the State form"). A row
 whose original task the status filter hides is one of these.
 
 #### Scenario: Request that no shown task opened
 - **GIVEN** a review whose `pr_url` no other task has
-- **WHEN** the board shows the form `Goal`
-- **THEN** the review is a row in no goal, with no original task mark and no
+- **WHEN** the board shows the form `Parent`
+- **THEN** the review is a row with no parent, with no original task mark and no
   tree line
 
 #### Scenario: Finished original task under the Active filter
 - **GIVEN** a babysit in progress whose original task is finished
 - **WHEN** the board shows the Active filter
 - **THEN** the babysit stands at the place of its own activity, with no mark
-
-### Requirement: Pair rows in the progress of a goal
-The progress count of a goal SHALL NOT count the review and babysit rows under
-its tasks.
-
-#### Scenario: Finished task with a finished review
-- **GIVEN** a goal with one finished task, and a finished review and a working
-  babysit under it
-- **WHEN** the board shows the goal line
-- **THEN** the goal line says `1/1`
-
-### Requirement: Goal with a pair row that needs the user
-A goal SHALL sort as a goal that needs the user when a review or babysit row
-under one of its tasks needs the user (see "Goal that needs the user").
-
-#### Scenario: Failed review under a task of a goal
-- **GIVEN** a goal with a failed review under one of its tasks
-- **AND** a task with no goal that is newer and works
-- **WHEN** the board shows the form `Goal`
-- **THEN** the goal stands above the task with no goal
-
-### Requirement: Goal-less group with a pair row that needs the user
-The group of a task with no goal SHALL sort as a group that needs the user when
-a review or babysit row under that task needs the user.
-
-#### Scenario: Failed review under a task with no goal
-- **GIVEN** a task with no goal that has a failed review under it
-- **AND** a newer task with no goal that works
-- **WHEN** the board shows the form `Goal`
-- **THEN** the task with the failed review stands above the newer task
 
 ### Requirement: Original task in the hidden description
 The hidden description of a review or babysit row SHALL give
@@ -26489,7 +23948,7 @@ The hidden description of a review or babysit row SHALL give
 The Workflow cell of a review or babysit row SHALL name the operation, `Review`
 or `Babysit`, at each board width and in each task status. Other rows show a
 step name instead, only for a current step (see "Pipeline of the Workflow cell")
-on a wide board (see "Columns that hide on a narrow board").
+on a wide board (see "Widths at which a board column hides").
 
 #### Scenario: Finished review
 - **WHEN** the board shows a finished review
@@ -26499,7 +23958,7 @@ on a wide board (see "Columns that hide on a narrow board").
 - **WHEN** a board 33.9rem wide shows a babysit in progress
 - **THEN** its Workflow cell says `Babysit`, and the name is not cut
 
-### Requirement: One row for each task of the goals board
+### Requirement: One row for each task of the tasks board
 Each row SHALL show one time in the list: under its original task, or at its own
 place, and never at both.
 
@@ -26509,15 +23968,6 @@ place, and never at both.
 - **WHEN** the board shows each form of `Group`, with `Tree` on and off
 - **THEN** each of the four tasks has one row
 
-### Requirement: Kinds of the New dialog
-The New dialog SHALL start a session, a task or a goal. One dialog serves the
-three.
-
-#### Scenario: Create of a session
-- **GIVEN** a New dialog on Session with a description and each setting
-- **WHEN** the user creates
-- **THEN** the app starts a session
-
 ### Requirement: New dialog over each screen
 The shell SHALL mount the New dialog over any screen.
 
@@ -26526,63 +23976,13 @@ The shell SHALL mount the New dialog over any screen.
 - **WHEN** the user opens the New dialog
 - **THEN** the dialog shows over the Skills screen
 
-### Requirement: Kind switch of the New dialog
-The New dialog SHALL have a switch at its top with Session, Task and Goal.
-
-#### Scenario: Change to Task
-- **GIVEN** a New dialog on Goal
-- **WHEN** the user picks Task in the switch
-- **THEN** the dialog is `New task`
-
-### Requirement: Kind chords of the New dialog
-While the New dialog is on top, ⌘1, ⌘2 and ⌘3 (Ctrl elsewhere) SHALL pick
-Session, Task and Goal, from a field too.
-
-#### Scenario: Chord from the description
-- **GIVEN** a New dialog on Goal with the focus in the description
-- **WHEN** the user presses ⌘1
-- **THEN** the dialog is on Session
-
-#### Scenario: Chord from a picker
-- **GIVEN** a New dialog on Task with the focus in the search of the models
-- **WHEN** the user presses ⌘3
-- **THEN** the dialog is on Goal
-
-#### Scenario: Chord below another dialog
-- **GIVEN** a New dialog on Goal that asks `Discard changes?` about a draft
-- **WHEN** the user presses ⌘1
-- **THEN** the New dialog stays on Goal
-
 ### Requirement: Create chord of the New dialog
 ⌘Enter SHALL create from the New dialog.
 
 #### Scenario: Create from the description
-- **GIVEN** a New dialog on Session with each required setting
+- **GIVEN** a New dialog with each required setting
 - **WHEN** the user presses ⌘Enter in the description
 - **THEN** the app creates the session, and the dialog closes
-
-### Requirement: Kind that N opens
-`N` SHALL open the New dialog on the kind of the last create, and on Goal before
-the first one.
-
-#### Scenario: Before the first create
-- **GIVEN** an app that created nothing yet
-- **WHEN** the user presses `N`
-- **THEN** the dialog opens on Goal
-
-#### Scenario: After the create of a session
-- **GIVEN** a last create that was a session
-- **WHEN** the user presses `N`
-- **THEN** the dialog opens on Session
-
-### Requirement: Entry that names a kind
-An entry that names a kind SHALL open the New dialog on that kind (see "New
-button of the goals board").
-
-#### Scenario: New task after the create of a goal
-- **GIVEN** a last create that was a goal
-- **WHEN** the user picks Task in the menu of the `New` button
-- **THEN** the dialog opens on Task
 
 ### Requirement: No title field in the New dialog
 The New dialog SHALL have no title field, because the daemon names the work
@@ -26600,51 +24000,27 @@ The New dialog SHALL open with the focus in the description.
 - **THEN** the text is in the description
 
 ### Requirement: Settings row of the New dialog
-One compact row under the description SHALL hold the settings of the kind:
-
-```
-| Kind    | Settings                                              |
-| Session | repository, model with effort, host                   |
-| Goal    | repository, workflow, model with effort, host         |
-| Task    | repository, workflow, host, with its agent rows under |
-|         | them                                                  |
-```
-
-Goal and Task also have the field `Base branch` under the row (see "Base field
-of the New dialog"). The agent rows are those of a task with no goal (see "Agent
-rows of a new task with a workflow").
+One compact row under the description SHALL hold the repository, the workflow
+and the host. The field `Base branch` is under the row (see "Optional base field
+of the New dialog"), and the agent rows are under that field (see "Agent rows of
+the New dialog").
 
 #### Scenario: Row of each kind
-- **WHEN** the user goes through the three kinds
-- **THEN** Session shows Repository, Model and Host
-- **AND** Task shows Repository, Workflow and Host
-- **AND** Goal shows Repository, Workflow, Model and Host
+- **WHEN** the user opens the dialog
+- **THEN** it shows Repository, Workflow and Host in one row, then `Base
+  branch`, then the agent rows
 
 #### Scenario: List that did not load
 - **GIVEN** a daemon that answers the read of the models with an error
-- **WHEN** the user opens the dialog on Session
+- **WHEN** the user opens the dialog
 - **THEN** the dialog shows the reason with a Retry
 - **AND** a press on Retry reads the models again
-
-### Requirement: Required setting with no value
-A required setting of the New dialog with no value SHALL be named under the
-form.
-
-#### Scenario: Empty session
-- **WHEN** the user opens the dialog on Session with no value
-- **THEN** the dialog says `Write a description. Pick a repository. Choose a
-  model.`
-
-#### Scenario: Agent rows with no model
-- **GIVEN** a task with a workflow of the columns Build and Test
-- **WHEN** no agent row has a model
-- **THEN** the dialog says `Choose a model for Build and Test.`
 
 ### Requirement: Create with a required setting that has no value
 A required setting with no value SHALL stop the create of the New dialog.
 
 #### Scenario: Create chord with no repository
-- **GIVEN** a New dialog on Session with a description and no repository
+- **GIVEN** a New dialog with a description and no repository
 - **WHEN** the user presses ⌘Enter
 - **THEN** the app sends no create
 
@@ -26653,26 +24029,12 @@ A create that the daemon refuses SHALL keep the New dialog open with all its
 values and the reason.
 
 #### Scenario: Host with no such repository
-- **GIVEN** a daemon that refuses the create of a goal with 409 and the reason
+- **GIVEN** a daemon that refuses the create of a task with 409 and the reason
   `host lacks repository acme/ariadne`
-- **WHEN** the user creates the goal
+- **WHEN** the user creates the task
 - **THEN** the dialog stays open and shows that reason
-- **AND** the description, the repository, the model and the effort are the same
-
-### Requirement: Settings at the narrowest window
-No setting of the New dialog SHALL be cut off at the narrowest window of the
-app, 900 by 600 pixels.
-
-#### Scenario: Goal in a small window
-- **GIVEN** a window of 900 by 600 pixels
-- **WHEN** the user opens the dialog on Goal
-- **THEN** its four settings are side by side, each one whole in the window
-
-#### Scenario: Last agent row in a small window
-- **GIVEN** a window of 900 by 600 pixels, and a task with a workflow of three
-  columns
-- **WHEN** the user scrolls the form
-- **THEN** the last agent row comes into view
+- **AND** the description, the repository, the workflow and the agent rows are
+  the same
 
 ### Requirement: Effort of a model with a long name
 The effort of a model SHALL show whole in the New dialog where the name of the
@@ -26692,103 +24054,6 @@ After a create, a task SHALL open its panel over the screen.
 - **WHEN** the user creates the task `t-new`
 - **THEN** the app shows `/skills?task=t-new`
 
-### Requirement: Console of a created session
-After a create, a session SHALL open its console, on its host.
-
-#### Scenario: Session that runs
-- **GIVEN** the user is on `/goals?status=active` and created a session
-- **WHEN** the agent of the session runs
-- **THEN** the console of the session opens over that screen, with `?session=`,
-  `tab=terminal` and `focus=terminal`
-
-### Requirement: Console of a created goal
-After a create, a goal SHALL open the console of its orchestrator, on the host
-of the goal.
-
-#### Scenario: Goal on a named host
-- **GIVEN** a goal that the user created on `box`
-- **WHEN** its orchestrator runs
-- **THEN** the console of the orchestrator opens with `?host=box`
-
-### Requirement: Starting state after a create
-After the create of a session or a goal, a starting state SHALL stand until the
-agent runs.
-
-#### Scenario: Session that starts
-- **GIVEN** a session that the user created
-- **WHEN** its status is `starting`
-- **THEN** the app shows `Starting the session`
-
-#### Scenario: Agent that runs
-- **GIVEN** the starting state of a session
-- **WHEN** its status changes to `running`
-- **THEN** the starting state goes away
-
-### Requirement: Reason of a wait in the starting state
-The starting state SHALL say why it waits where the daemon has recorded a reason
-or the host is held.
-
-#### Scenario: Held host
-- **GIVEN** a goal on a host that is held with the reason `memory 92 %`
-- **WHEN** the starting state shows
-- **THEN** it says `New work waits: memory 92 %.`
-
-### Requirement: Leave the starting state
-The user SHALL be able to leave the starting state, and then nothing opens by
-itself.
-
-#### Scenario: Agent that runs after the user left
-- **GIVEN** a user who closed the starting state of a session
-- **WHEN** the agent of the session runs
-- **THEN** the app stays on its screen, with no console
-
-### Requirement: Task or goal at once from the starting state
-The user SHALL be able to open the task or the goal at once from the starting
-state.
-
-#### Scenario: Open the task now
-- **GIVEN** the starting state of a session with the task `t-new`
-- **WHEN** the user presses `Open the task now`
-- **THEN** the panel of `t-new` opens, with no warning
-
-### Requirement: Start that fails
-The task or goal SHALL open with its reason, in a warning that stays, when the
-task fails or is cancelled, or when the daemon gives up on the orchestrator.
-
-#### Scenario: Agent that is not installed
-- **GIVEN** the starting state of a session
-- **WHEN** its task fails with the reason `the agent is not installed`
-- **THEN** the panel of the task opens
-- **AND** a warning says `The session did not start` with that reason
-
-#### Scenario: Orchestrator that the daemon no longer starts
-- **GIVEN** the starting state of a goal
-- **WHEN** an attention item says that the orchestrator could not start
-- **THEN** the panel of the goal opens
-- **AND** a warning says `The goal did not start` with the summary of the item
-
-#### Scenario: Flag before its attention item
-- **GIVEN** the starting state of a goal, whose orchestrator exited
-- **WHEN** the session of the orchestrator gets an attention flag
-- **THEN** the starting state stays until the app has read the attention item
-- **AND** the warning then has the recorded reason
-
-### Requirement: Orchestrator that the daemon starts again
-The starting state SHALL wait for an orchestrator that the daemon starts again.
-
-#### Scenario: Orchestrator that exited one time
-- **GIVEN** the starting state of a goal
-- **WHEN** its orchestrator exits, with no attention flag and no attention item
-- **THEN** the starting state stays
-
-### Requirement: Limit of the starting state
-The wait of the starting state SHALL end after one minute.
-
-#### Scenario: One minute with no session
-- **GIVEN** the starting state of a goal that has no session
-- **WHEN** one minute passes
-- **THEN** the starting state goes away
-
 ### Requirement: Session that still starts after one minute
 A session that is still starting at the end of the wait SHALL open its console.
 
@@ -26797,87 +24062,15 @@ A session that is still starting at the end of the wait SHALL open its console.
 - **WHEN** one minute passes
 - **THEN** the console of the session opens
 
-### Requirement: No session after one minute
-Where no session is starting at the end of the wait, the task or goal SHALL open
-with its reason.
-
-#### Scenario: Goal on a held host
-- **GIVEN** a goal on a held host, whose list of sessions is empty
-- **WHEN** one minute passes
-- **THEN** the panel of the goal opens
-- **AND** a warning has the reason `New work waits: memory 92 %.`
-
-#### Scenario: Daemon that does not answer
-- **GIVEN** a goal on a held host whose daemon does not answer the read of the
-  sessions
-- **WHEN** one minute passes
-- **THEN** the panel of the goal opens with that reason
-
-### Requirement: Last choices in the New dialog
-The New dialog SHALL open on the choices of the last create of its kind.
-
-#### Scenario: Two sessions in a row
-- **GIVEN** a last session with a repository, a model and the effort `high`
-- **WHEN** the user opens the dialog on Session, writes a description and
-  presses ⌘Enter
-- **THEN** the new session has the same repository, model and effort
-
-### Requirement: Choices of each kind
-Session, Task and Goal SHALL each keep their own repository, workflow, host,
-and models with their efforts.
-
-#### Scenario: Two kinds with different repositories
-- **GIVEN** a last session in `site` and a last goal in `widgets`
-- **WHEN** the user opens the dialog on Session, and then opens it on Goal
-- **THEN** Session shows `site`, and Goal shows `widgets`
-
-#### Scenario: Saved goal with two repositories
-- **GIVEN** a goal that an older app saved with the repositories `widgets` and
-  `site`, in that order
-- **WHEN** the user opens the dialog on Goal
-- **THEN** Goal shows `widgets` alone
-
 ### Requirement: Agent rows of each workflow
-Task SHALL keep its agent rows for each workflow.
+The New dialog SHALL keep its agent rows for each workflow.
 
 #### Scenario: Return to an earlier workflow
 - **GIVEN** a task that the user created with the workflow `ship`, and a later
-  one with `No workflow` and a different model
-- **WHEN** the user opens the dialog on Task and picks `ship`
+  one with the workflow `fast` and a different model
+- **WHEN** the user opens the dialog and picks `ship`
 - **THEN** the agent rows have the model, the effort and the skills of the first
   task
-
-### Requirement: Storage of the last choices
-`ariadne.settings` SHALL hold the last choices of each kind, so that they
-survive a restart.
-
-#### Scenario: Restart after the create of a goal
-- **GIVEN** a user who created a goal
-- **WHEN** the app starts again
-- **THEN** the New dialog opens on Goal, with the choices of that goal
-
-### Requirement: Save of the last choices
-The app SHALL save the last choices only after a create succeeds.
-
-#### Scenario: Refused session
-- **GIVEN** an app with no saved choice
-- **WHEN** the daemon refuses the create of a session
-- **THEN** the app saves no choice and no last kind
-
-### Requirement: Value of each setting
-Each value in the New dialog SHALL be the user's own edit, else the saved
-choice, else the default.
-
-#### Scenario: Edit over a saved choice
-- **GIVEN** a saved model
-- **WHEN** the user picks a different model
-- **THEN** the setting shows the picked model
-
-#### Scenario: Goal with no saved workflow
-- **GIVEN** no saved choice of a goal, and a repository with the default
-  workflow `ship`
-- **WHEN** the user picks that repository
-- **THEN** the workflow of the goal is `ship`
 
 ### Requirement: Saved choice that counts
 A saved choice SHALL count only while the lists of its host have it and it is
@@ -26893,30 +24086,6 @@ turned on.
 - **WHEN** the dialog opens
 - **THEN** the setting shows the model, without `high`
 
-### Requirement: Setting with a saved choice that does not count
-Where a saved choice does not count, the setting SHALL be empty or on its
-default.
-
-#### Scenario: Deleted repository
-- **GIVEN** a saved repository that the host no longer has
-- **WHEN** the dialog opens on Session
-- **THEN** the repository is empty, and the dialog asks for one
-
-#### Scenario: Goal with a workflow that is gone
-- **GIVEN** a saved goal with a workflow that no longer exists
-- **WHEN** the dialog opens on Goal
-- **THEN** the workflow is the default of the repository
-
-#### Scenario: Task with a workflow that is gone
-- **GIVEN** a saved task with a workflow that no longer exists
-- **WHEN** the dialog opens on Task
-- **THEN** the workflow is `No workflow`
-
-#### Scenario: Skill that is gone
-- **GIVEN** a saved agent row of the column Build with a skill that is gone
-- **WHEN** the dialog opens on Task
-- **THEN** the row has the skills of the column
-
 ### Requirement: Create without a saved choice that does not count
 A saved choice that does not count SHALL never reach a create.
 
@@ -26925,145 +24094,60 @@ A saved choice that does not count SHALL never reach a create.
 - **WHEN** the user writes a description and creates
 - **THEN** the app sends nothing, and the dialog says `Choose a model.`
 
-### Requirement: Saved repository after a change of host
-After the user changes the host of a goal, the saved repository on screen
-SHALL count as a pick (see "Repository after a host change").
-
-#### Scenario: Saved repository with a checkout on the new host
-- **GIVEN** a goal on `local` with a saved repository that `box` also has
-- **WHEN** the user changes the host to `box`
-- **THEN** the field has the checkout of that repository on `box`
-
-### Requirement: Saved workflow after a change of host
-After the user changes the host of a goal, the saved workflow SHALL NOT fill the
-field (see "Workflow after a host change").
-
-#### Scenario: Saved workflow that both hosts have
-- **GIVEN** a goal on `local` with the saved workflow `fast`, and a repository
-  whose default on `box` is `ship`
-- **WHEN** the user changes the host to `box`
-- **THEN** the workflow is `ship`
-
 ### Requirement: Picked host in the New dialog
 The New dialog SHALL open on the picked host.
 
 #### Scenario: Picked host and a different saved host
-- **GIVEN** a saved goal on `box`, and `local` as the picked host
-- **WHEN** the user opens the dialog on Goal
-- **THEN** the host is `local`, with the checkout of the saved repository there
+- **GIVEN** a last create on `box`, and `local` as the picked host
+- **WHEN** the user opens the dialog
+- **THEN** the host is `local`, with the saved repository
 
 ### Requirement: Host of the New dialog under All
 Under All, the New dialog SHALL open on the saved host, else on `local`.
 
 #### Scenario: Saved host under All
-- **GIVEN** a saved goal on `box`, and the host pick All
-- **WHEN** the user opens the dialog on Goal
-- **THEN** the host is `box`, with the saved repository, model and effort
+- **GIVEN** a last create on `box`, and the host pick All
+- **WHEN** the user opens the dialog
+- **THEN** the host is `box`, with the saved repository, models and efforts
 
 #### Scenario: No saved host under All
 - **GIVEN** no saved choice, and the host pick All
-- **WHEN** the user opens the dialog on Goal
+- **WHEN** the user opens the dialog
 - **THEN** the host is `local`
 
 ### Requirement: Unreachable host in the New dialog
 An unreachable host SHALL give way to `local` when the New dialog opens.
 
 #### Scenario: Saved host that is down
-- **GIVEN** a saved session on `box`, which is down
-- **WHEN** the user opens the dialog on Session
+- **GIVEN** a last create on `box`, which is down
+- **WHEN** the user opens the dialog
 - **THEN** the host is `local`, and no model is picked
 
 ### Requirement: Saved model of another host
 The New dialog SHALL NOT use a saved model of another host.
 
 #### Scenario: Saved model of box on local
-- **GIVEN** a saved goal on `box` with a model, and `local` as the picked host
-- **WHEN** the user opens the dialog on Goal
-- **THEN** the model says `Choose a model`
-
-### Requirement: Values from an issue
-From an issue, the New dialog SHALL take the description, the repository and the
-host of the issue.
-
-#### Scenario: Goal from an issue
-- **GIVEN** a saved goal with the repository `site`, and an issue of `widgets`
-- **WHEN** the user opens the dialog from the issue
-- **THEN** the dialog has the description of the issue and the repository
-  `widgets`, and not `site`
-
-### Requirement: Title and URL of an issue in a create
-The create of the New dialog from an issue SHALL send the title and the URL of
-the issue.
-
-#### Scenario: Create of the goal of an issue
-- **GIVEN** a New dialog from the issue `Fix the widget`
-- **WHEN** the user creates the goal
-- **THEN** the request has the `title` `Fix the widget` and the URL as
-  `issue_url`
+- **GIVEN** a last create on `box` with a model in an agent row, and `local` as
+  the picked host
+- **WHEN** the user opens the dialog
+- **THEN** the row says `Choose a model`
 
 ### Requirement: Saved choices for an issue
-From an issue, the New dialog SHALL take only the model and its effort from the
-saved choices, where the host has them.
+From an issue, the New dialog SHALL take only the models and their efforts from
+the saved choices, where the host has them.
 
 #### Scenario: Saved workflow and saved model
-- **GIVEN** a saved goal with the workflow `fast`, a model and the effort `high`
+- **GIVEN** a last create with the workflow `fast`, and a last create with
+  `ship` that has a model and the effort `high` in each row
 - **AND** an issue of a repository with the default workflow `ship`
 - **WHEN** the user opens the dialog from the issue
-- **THEN** the dialog has the saved model with `high`, and the workflow `ship`
+- **THEN** the dialog has the workflow `ship`, and its rows have the saved model
+  with `high`
 
 #### Scenario: Host with no such model
 - **GIVEN** an issue on `box`, which does not have the saved model
 - **WHEN** the user opens the dialog from the issue
-- **THEN** the model says `Choose a model`
-
-### Requirement: Edits through a change of kind
-A change of kind SHALL keep the description and each edit that the new kind also
-uses.
-
-#### Scenario: Session to Goal
-- **GIVEN** a New dialog on Session with a description and a picked repository
-- **WHEN** the user changes to Goal
-- **THEN** the description and the repository are the same
-
-#### Scenario: Model picked on a named host
-- **GIVEN** a New dialog on Session with the host `box` and a model of `box`
-- **WHEN** the user changes to Goal
-- **THEN** the host is `box`, with the same model and effort
-
-### Requirement: Saved choices through a change of kind
-After a change of kind, the saved choices of the new kind SHALL fill the
-settings that no edit sets.
-
-#### Scenario: Saved workflow and model of a goal
-- **GIVEN** a saved goal with the workflow `fast` and a model
-- **WHEN** the user picks a repository on Session and changes to Goal
-- **THEN** the workflow is `fast`, and the model is the saved one of the goal
-
-#### Scenario: No workflow of a task
-- **GIVEN** a saved goal with the workflow `fast`
-- **WHEN** the user picks `No workflow` on Task and changes to Goal
-- **THEN** the workflow is `fast`
-
-### Requirement: Skills in the New dialog
-Skills SHALL be a setting of Task alone: a session never takes them.
-
-#### Scenario: Skills through Session
-- **GIVEN** a New dialog on Task with the skill `coding` in its agent row
-- **WHEN** the user changes to Session and creates
-- **THEN** the session has no skills
-
-#### Scenario: Return to Task
-- **GIVEN** a New dialog on Task with the skill `coding` in its agent row
-- **WHEN** the user changes to Session and back to Task
-- **THEN** the agent row has `coding`
-
-### Requirement: Filled setting of the New dialog
-A filled setting SHALL be no edit.
-
-#### Scenario: Two kinds with saved choices
-- **GIVEN** a New dialog that saved choices filled on Goal
-- **WHEN** the user changes to Session and presses Escape
-- **THEN** the dialog closes with no question
+- **THEN** each row says `Choose a model`
 
 ### Requirement: Close of a New dialog with no edit
 A New dialog with no edit SHALL close with no question.
@@ -27082,7 +24166,7 @@ A New dialog with no edit SHALL close with no question.
 Each header SHALL have one layout and one action model. One shared component
 draws the actions of:
 
-- the goal, task, session and pull request panels
+- the task, session and pull request panels
 - a gateway section
 - the AI card
 - the flags row of an agent
@@ -27140,29 +24224,6 @@ SHALL be in the overflow menu of its header.
 - **GIVEN** a header with a Delete action that is also primary
 - **WHEN** the header shows
 - **THEN** Delete is in the menu
-
-### Requirement: No row for the frame controls of a pane
-A pane SHALL have no row for its frame controls.
-
-#### Scenario: Top of a goal panel
-- **WHEN** a goal panel with no breadcrumb shows
-- **THEN** the first row of its header is the title row, with Pin, Expand and
-  Close on it
-
-### Requirement: Title row of a panel
-The title row of each panel and of each session drill-down SHALL end with the
-menu, then Pin, Expand and Close, and SHALL have no other icon.
-
-#### Scenario: Goal panel
-- **GIVEN** a goal panel 384px wide in a window that can pin
-- **WHEN** the user looks at its title row
-- **THEN** the row has the title, then `More goal actions`, `Pin inspector`,
-  `Expand the panel` and `Close`, on one line
-
-#### Scenario: Session of a pull request
-- **WHEN** the user opens a session from a pull request panel
-- **THEN** the title row ends with `More session actions`, `Pin inspector`,
-  `Expand the panel` and `Close`
 
 ### Requirement: Title row with no Pin
 A window too narrow to pin SHALL have no Pin in the title row of its panel.
@@ -27238,15 +24299,6 @@ where it has no other.
 - **WHEN** a sheet opens that has no control but Close
 - **THEN** the focus is on Close
 
-### Requirement: Style of the header titles
-The titles of a screen, a pane, a sheet and a dialog SHALL have one style.
-
-#### Scenario: Titles of the Goals screen
-- **WHEN** the user opens a goal panel, the settings and the daemon logs over
-  the Goals screen
-- **THEN** each title has the font, the size, the weight and the line height of
-  the title of the screen
-
 ### Requirement: Style of the section titles
 The titles of the sections in a screen, a pane, a sheet and a dialog SHALL have
 one style.
@@ -27254,19 +24306,6 @@ one style.
 #### Scenario: Sections of a screen and of a dialog
 - **WHEN** a screen and a dialog each show a section with a title
 - **THEN** the two section titles have the same style
-
-### Requirement: Size of the icon buttons of a header
-The icon buttons of one header SHALL have one size, also the clear button of a
-scope chip: 2rem in the screen header, 1.75rem in the other headers.
-
-#### Scenario: Clear button of a goal scope
-- **WHEN** the Sessions screen shows the sessions of one goal
-- **THEN** the button `Show sessions for every goal` is 32px wide and 32px high,
-  as each other icon button of that header
-
-#### Scenario: Buttons of a panel header
-- **WHEN** a goal panel shows
-- **THEN** its menu, Pin, Expand and Close are each 28px wide and 28px high
 
 ### Requirement: Tooltip of a header icon button
 Each icon button of a header SHALL have a tooltip, also the clear button of a
@@ -27276,23 +24315,6 @@ scope chip.
 - **GIVEN** a skill with changes on the Skills screen
 - **WHEN** the user points at the Discard icon in the header
 - **THEN** a tooltip says `Discard`
-
-### Requirement: Accessible name of a header icon button
-Each icon button of a header SHALL have an accessible name, also the clear
-button of a scope chip.
-
-#### Scenario: Narrowest Goals header
-- **GIVEN** a header 36rem wide on the Goals screen
-- **WHEN** a screen reader reads its icon buttons
-- **THEN** each one has a name
-
-### Requirement: Size of the small copy control
-The small copy control beside an id or a path SHALL keep the size of its text,
-because it is a part of that value.
-
-#### Scenario: Copy control beside the id of a goal
-- **WHEN** the header of a goal panel shows the id of the goal
-- **THEN** its copy control has the size of the text of the id, and not 1.75rem
 
 ### Requirement: Console bar
 The console bar SHALL be one row of icon buttons of one size.
@@ -27333,13 +24355,6 @@ Below 72rem of header, a tab SHALL show its icon alone.
 - **WHEN** the header gets 1px narrower
 - **THEN** each tab changes from an icon with a word to an icon alone
 - **AND** the header stays one row high, with its whole title
-
-### Requirement: Height of the tabs of a screen header
-The tabs of a screen header SHALL be as high as its buttons at each width.
-
-#### Scenario: Goals header at two widths
-- **WHEN** the header of the Goals screen is 576px wide, and then 1152px wide
-- **THEN** its tabs are 32px high at each width
 
 ### Requirement: Name in the Skills and Workflows editors
 The Skills and Workflows editors SHALL NOT repeat the name that the picker
@@ -27540,7 +24555,7 @@ first holds the Task link or the Babysit link, and the second the Review link.
 ### Requirement: Pill of an Ariadne work link
 Each link of the Ariadne work cell SHALL be a pill in the colour of its host
 (see "Colour of a host"), with its icon, its word and the icon of its host where
-the row shows its host (see "Host on a row under All hosts").
+the row shows its host (see "Host on a row of a list over all hosts").
 
 #### Scenario: Two hosts with colours
 - **GIVEN** the host `local` in teal with a babysit of a request, and `box` in
@@ -27674,7 +24689,7 @@ request.
 ### Requirement: One design of the facts blocks
 Each facts block SHALL have one design. The blocks are in:
 
-- the goal, task, session and pull request panels
+- the task, session and pull request panels
 - the learned permission sheet
 - the AI gateway model sheet
 - the AI card of a named host
@@ -27698,7 +24713,7 @@ No place that shows a facts block SHALL select a size, a gap, a frame or a
 column count.
 
 #### Scenario: Two places of one width
-- **GIVEN** a goal panel and a task panel of one width
+- **GIVEN** a session panel and a task panel of one width
 - **WHEN** each one shows its facts
 - **THEN** the two blocks have the same text size, gap and column count
 
@@ -27746,13 +24761,6 @@ A branch, a commit and a pull request SHALL show their icon in each place.
 - **THEN** each of the two branches, the head commit and the request has its
   icon
 
-### Requirement: Links in a facts block
-A link in a facts block SHALL have one style: an underline on hover.
-
-#### Scenario: Issue of a goal
-- **WHEN** the user points at the issue link of a goal
-- **THEN** the link gets an underline
-
 ### Requirement: Title in a facts block
 A title in a facts block SHALL wrap and is not cut.
 
@@ -27760,34 +24768,6 @@ A title in a facts block SHALL wrap and is not cut.
 - **GIVEN** a session of a task with a title of 66 characters
 - **WHEN** its panel shows the fact `Task`
 - **THEN** the title shows whole, on more than one line where it does not fit
-
-### Requirement: Fact with no value
-A fact with no value SHALL NOT show. No block shows a dash or placeholder words.
-
-#### Scenario: Goal with no orchestrator and no issue
-- **WHEN** a goal panel shows a goal that has only its tokens and its repository
-- **THEN** the block has `Tokens` and `Repository` alone, with no text
-  `No orchestrator`
-
-#### Scenario: Goal with no orchestrator, issue and repositories
-- **GIVEN** a host of an older release, whose goals have no `repository` field
-- **WHEN** a goal panel shows a goal of that host that has only its tokens
-- **THEN** the block has the fact `Tokens` alone, with no text `No orchestrator`
-
-#### Scenario: Task with no worktree, commit and request
-- **WHEN** a task panel shows that task
-- **THEN** the block has `Branch`, `Base` and `Tokens` alone
-
-#### Scenario: Model with few fields
-- **GIVEN** a gateway that gives no type, context window, owner and date of a
-  model
-- **WHEN** the user opens the sheet of the model from any cell of its row
-- **THEN** the sheet has none of these facts
-
-#### Scenario: AI output with no probability
-- **WHEN** the learned permission sheet shows an output with a danger alone
-- **THEN** it shows `AI label` and `Danger`, and no probability, threshold, cap
-  or risk tags
 
 ### Requirement: Zero in a facts block
 A count of zero SHALL be a value of a facts block and show.
@@ -27807,39 +24787,21 @@ A facts block SHALL always show.
 - **WHEN** the user opens a session panel
 - **THEN** its facts show, with no control that hides them
 
-### Requirement: Facts of the goal panel
-The goal panel SHALL show these facts, in this order: `Orchestrator`, `Tokens`,
-`Issue`, `Repository`.
-
-#### Scenario: Goal with each fact
-- **GIVEN** a goal with an orchestrator, an issue and a repository
-- **WHEN** the user opens its panel
-- **THEN** the block has the four facts in that order
-- **AND** `Orchestrator` shows `claude-agent-acp:claude-sonnet-5 @ high`
-
 ### Requirement: Facts of the task panel
 The task panel SHALL show these facts, in this order: `Branch`, `Base`,
-`Worktree`, `Tokens`, `Merge commit`, `Pull request`.
+`Landing`, `Worktree`, `Repository`, `Tokens`, `Issue`, `Merge commit`, `Pull
+request`. For a parent, `Tokens` also gives the usage with its subtasks.
 
 #### Scenario: Task with each fact
-- **GIVEN** a task with a worktree, a merge commit and a pull request
+- **GIVEN** a task with a worktree, an issue, a merge commit and a pull request
 - **WHEN** the user opens its panel
-- **THEN** the block has the six facts in that order
+- **THEN** the block has the nine facts in that order
 
-### Requirement: Facts of the session panel
-The session panel SHALL show these facts, in this order: `Goal`, `Task`, `Pull
-request`, `Step`, `Model`, `Continues`, `Directory`, `Agent session id`,
-`Tokens`, `Needs attention since`.
-
-#### Scenario: Session with each fact
-- **GIVEN** a session with a value for each fact
-- **WHEN** the user opens its own panel
-- **THEN** the block has the ten facts in that order
-
-#### Scenario: Session with no goal and no task
-- **GIVEN** a session that has only a model
+#### Scenario: Tokens of a parent
+- **GIVEN** a task with two subtasks
 - **WHEN** the user opens its panel
-- **THEN** the block has `Model` and `Tokens`
+- **THEN** `Tokens` has the own figure of the task and the figure `with
+  subtasks`
 
 ### Requirement: Facts of the pull request panel
 The pull request panel SHALL show these facts, in this order: `Request`,
@@ -27892,38 +24854,22 @@ panel").
   window` is `262,144 tokens`
 - **AND** `loaded` is in `Other fields`
 
-### Requirement: Issue link in the goal facts
+### Requirement: Issue link in the task facts
 The `Issue` link SHALL show `#<number>`, or `Issue` where the URL has no number.
 
 #### Scenario: Issue with a number
-- **GIVEN** a goal with the issue `https://github.com/acme/widgets/issues/12`
+- **GIVEN** a task with the issue `https://github.com/acme/widgets/issues/12`
 - **WHEN** the user opens its panel
 - **THEN** the link shows `#12`
 
 #### Scenario: Issue with no number
-- **GIVEN** a goal with an issue URL that has no number
+- **GIVEN** a task with an issue URL that has no number
 - **WHEN** the user opens its panel
 - **THEN** the link shows `Issue`
 
-### Requirement: Repository in the goal facts
-`Repository` SHALL show the folder of the repository and the base in effect of the
-goal.
-
-#### Scenario: Goal with one repository
-- **GIVEN** a goal with the repository `/home/me/dev/ariadne` and the base
-  branch `main`
-- **WHEN** the user opens its panel
-- **THEN** `Repository` shows `ariadne` and `main`
-
-#### Scenario: Goal with a named base
-- **GIVEN** a goal with the named base `feature/search` in that repository
-- **WHEN** the user opens its panel
-- **THEN** `Repository` shows `ariadne` and `feature/search`
-- **AND** the Repositories screen shows `main` for the repository
-
-### Requirement: Session facts inside a goal or a task
-A session inside the panel of a goal or a task SHALL leave out the facts that
-point back at it.
+### Requirement: Session facts inside a task
+A session inside the panel of a task SHALL leave out the facts that point back
+at it.
 
 #### Scenario: Session of a task panel
 - **GIVEN** a session that the user opened inside the panel of its task
@@ -28000,7 +24946,7 @@ selects it.
 **Open** on an attention toast SHALL open the blocked session.
 
 #### Scenario: An agent that waits on another screen
-- **GIVEN** a user on a screen other than the goals board
+- **GIVEN** a user on a screen other than the tasks board
 - **WHEN** an agent starts to wait for a permission
 - **THEN** one toast reads `Waiting for permission`
 
@@ -28180,8 +25126,8 @@ session.
   other session
 
 ### Requirement: Form of the Model fact
-`Model` SHALL be one fact in the form of the `Orchestrator` fact of a goal:
-`<agent>:<model> @ <effort>`, with no `@` where no effort is set.
+`Model` SHALL be one fact in the form `<agent>:<model> @ <effort>`, with no `@`
+where no effort is set.
 
 #### Scenario: A model with an effort
 - **GIVEN** a session with the agent `codex-acp`, the model `opus` and the
@@ -28198,7 +25144,7 @@ session.
 
 ### Requirement: Host icon in the heading of the session panel
 The heading of the session panel SHALL show the icon of the own host of the
-panel (see "Host on a panel").
+panel (see "Host in the heading of a panel").
 
 #### Scenario: A snapshot that names another host
 - **GIVEN** a session panel of the host `box`, with a named host listed
@@ -28433,23 +25379,11 @@ screen.
 - **AND** the app draws none of the other 49 rows again
 
 ### Requirement: Reads of a session row menu
-The menu of a session row SHALL read the task and the goal of the session only
-once it opens.
+The menu of a session row SHALL read the task of the session only once it opens.
 
 #### Scenario: A table with closed menus
 - **WHEN** the table shows a session of a task, and its menu is closed
-- **THEN** the menu has read no task and no goal
-
-### Requirement: Host of a session outside the pick
-Under a goal chip or a task chip, each row of a session that runs on a host
-outside the pick SHALL name that host.
-
-#### Scenario: A goal with sessions on two hosts
-- **GIVEN** the pick `box`, and the chip of a goal with a session on `local` and
-  one on `box`
-- **WHEN** the screen shows the two rows
-- **THEN** the row of the first session names `local`, and the other row names
-  no host
+- **THEN** the menu has read no task
 
 ### Requirement: Session event of a page that is not loaded
 A session event SHALL NOT add a session to a paged sessions list when its place
@@ -28571,16 +25505,20 @@ A closed command palette SHALL NOT read a session.
 - **THEN** the palette reads no session
 
 ### Requirement: Session reads for board attention
-The goals board and the task cards of the goal panel SHALL request session pages with `attention=true` to draw attention. They SHALL apply session events to the filtered result and leave `waiting_user` out of the badges.
+The tasks board and the task cards of the task panel SHALL request session pages
+with `attention=true` to draw attention. They SHALL apply session events to the
+filtered result and leave `waiting_user` out of the badges.
 
 #### Scenario: A new permission wait
 - **GIVEN** the board has loaded all of its attention pages
-- **WHEN** a task's session gains `waiting_permission` and the attention list names it
+- **WHEN** a task's session gains `waiting_permission` and the attention list
+  names it
 - **THEN** the task shows the badge and its attention block
 - **AND** when the reason and the item clear, both go away
 
 #### Scenario: A question from a session without a flag
-- **GIVEN** an attention item names a session and identifies the task it works on
+- **GIVEN** an attention item names a session and identifies the task it works
+  on
 - **WHEN** the session has no attention reason
 - **THEN** the board still draws the item below that task
 
@@ -28625,104 +25563,20 @@ The panel of a task SHALL close when the user deletes the task from it.
 
 ### Requirement: Deleted task in the cached lists
 A `task_deleted` event SHALL take the task out of the app with no reload: the
-app drops what it holds of the task, and reads the lists of tasks, goals,
-sessions and attention items again.
+app drops what it holds of the task, and reads the lists of tasks, sessions and
+attention items again.
 
 #### Scenario: A task that the CLI deletes
 - **GIVEN** a board that shows a failed task
 - **WHEN** a `task_deleted` event names the task
 - **THEN** the board shows no row of the task
 
-### Requirement: One repository of a new goal
-The repository field of the New dialog on Goal SHALL take one repository.
-
-#### Scenario: A second pick
-- **GIVEN** a New dialog on Goal with the repository `/second`
-- **WHEN** the user picks `/first` in the repository field
-- **THEN** the repository of the goal is `/first` alone
-- **AND** the body of `POST /v1/goals` has the id of `/first` as `repository_id`
-
-#### Scenario: No repository
-- **GIVEN** a New dialog on Goal with no repository
-- **WHEN** the user looks under the form
-- **THEN** the dialog says `Pick a repository.`
-
-### Requirement: Repository in the form of a new task
-The form of a new task of a goal SHALL show the repository of the goal, and the
-picker allows no change.
-
-#### Scenario: The repository of the goal
-- **GIVEN** a goal in the repository `/first`
-- **WHEN** the user opens the form of a new task
-- **THEN** the picker shows `/first` and the user cannot change it
-
-### Requirement: Checkout of a repository that is not picked
-After a change of host, a checkout of the new host that matches a repository
-that is not picked SHALL NOT stand for the pick of the New dialog on Goal.
-
-#### Scenario: A checkout on another branch
-- **GIVEN** the repositories `main` and `dev` of one forge repository on
-  `local`, with `main` picked, and `far` with one checkout on `dev`
-- **WHEN** the user picks the host `far`
-- **THEN** the checkout of `far` does not stand for the pick
-- **AND** the dialog says that `far` has no checkout of it
-
-### Requirement: Full width of a value in a facts block
-One long value (a path, a branch, a key, a text over 40 characters) or a list
-SHALL take the full width of a facts block. The limit holds for each free text,
-such as a title, a model pin with its effort or an owner.
-
-#### Scenario: Text at the limit
-- **GIVEN** a facts block 544px wide
-- **WHEN** it shows a text of 40 characters and a text of 41 characters
-- **THEN** the first takes one column, and the second the full width
-
-#### Scenario: Orchestrator with a long model name
-- **WHEN** a goal panel shows the pin
-  `claude-agent-acp:claude-sonnet-5-with-a-long-name`
-- **THEN** `Orchestrator` takes the full width
-- **AND** the short pin `stub:model` takes one column
-
-#### Scenario: Repository of a goal
-- **WHEN** a goal panel shows the repository of the goal, a path with its base
-  branch
-- **THEN** `Repository` takes the full width
-
-### Requirement: Base field of the New dialog
-The New dialog SHALL have an optional text field `Base branch` on Goal and on
-Task, on a line of its own under the settings row.
-
-#### Scenario: A goal with a base
-- **GIVEN** a New dialog on Goal with each setting
-- **WHEN** the user types `feature/search` in `Base branch` and creates
-- **THEN** the body of `POST /v1/goals` has the `base_branch` `feature/search`
-
-#### Scenario: A task with a base
-- **GIVEN** a New dialog on Task with each setting
-- **WHEN** the user types `release/2.1` in `Base branch` and creates
-- **THEN** the body of `POST /v1/tasks` has the `base_branch` `release/2.1`
-
-#### Scenario: Session
-- **WHEN** the user opens the dialog on Session
-- **THEN** it has no field `Base branch`
-
-#### Scenario: A small window
-- **GIVEN** a window of 900 by 600 pixels
-- **WHEN** the user opens the dialog on Goal
-- **THEN** the field is whole in the window
-
-#### Scenario: A base that the daemon refuses
-- **GIVEN** a daemon that refuses the base `main~1`
-- **WHEN** the user creates the goal
-- **THEN** the dialog shows the reason, and the field still has `main~1` (see
-  "Create that the daemon refuses")
-
 ### Requirement: Empty base field
 An empty `Base branch` field, or one with only spaces, SHALL send no
 `base_branch`.
 
 #### Scenario: No text
-- **WHEN** the user creates a goal and leaves the field empty
+- **WHEN** the user creates a task and leaves the field empty
 - **THEN** the body has no `base_branch`
 
 #### Scenario: Spaces around a name
@@ -28734,7 +25588,7 @@ The placeholder of `Base branch` SHALL be the base branch of the picked
 repository.
 
 #### Scenario: A change of repository
-- **GIVEN** a New dialog on Goal with a repository on `main`, and an empty field
+- **GIVEN** a New dialog with a repository on `main`, and an empty field
 - **WHEN** the user picks a repository on `trunk`
 - **THEN** the placeholder is `trunk`
 
@@ -28742,35 +25596,12 @@ repository.
 - **WHEN** no repository is picked
 - **THEN** the placeholder names no branch
 
-### Requirement: Base that the user typed
-A change of repository, of host, or between Goal and Task SHALL keep the text of
-`Base branch`.
-
-#### Scenario: Goal to Task
-- **GIVEN** a New dialog on Goal with the base `feature/search`
-- **WHEN** the user changes to Task
-- **THEN** the field has `feature/search`
-
-#### Scenario: Another repository
-- **GIVEN** a New dialog with the base `feature/search`
-- **WHEN** the user picks another repository
-- **THEN** the field has `feature/search`
-
-### Requirement: No saved base
-The base SHALL NOT be a last choice of the New dialog (see "Last choices in the
-New dialog").
-
-#### Scenario: The next goal
-- **GIVEN** a goal that the user created with the base `feature/search`
-- **WHEN** the user opens the dialog on Goal again
-- **THEN** the repository is the last one, and the field `Base branch` is empty
-
 ### Requirement: Base fact of a task
-`Base` SHALL show the base in effect of the task. A review or a babysit task shows
-no `Base`, because its request has its own base.
+`Base` SHALL show the base in effect of the task. A review or a babysit task
+shows no `Base`, because its request has its own base.
 
 #### Scenario: A named base
-- **GIVEN** a task without a goal, with the named base `release/2.1`
+- **GIVEN** a task with the named base `release/2.1`
 - **WHEN** the user opens its panel
 - **THEN** `Base` shows `release/2.1`
 
@@ -28780,9 +25611,2765 @@ no `Base`, because its request has its own base.
 
 ### Requirement: Base after an edit of the repository
 When the base branch of a repository changes, the app SHALL read again the open
-goals and tasks that show a base.
+tasks that show a base.
 
 #### Scenario: A task with no named base
-- **GIVEN** an open panel of a task with no named base, in a repository on `main`
+- **GIVEN** an open panel of a task with no named base, in a repository on
+  `main`
 - **WHEN** the base branch of the repository changes to `trunk`
 - **THEN** `Base` shows `trunk`, with no action of the user
+
+### Requirement: First focus in a pane
+The pane SHALL open on the first control of its panel, and not on a control of
+the frame.
+
+#### Scenario: A panel with a button
+- **GIVEN** a panel whose first control is a button below its header
+- **WHEN** its pane opens
+- **THEN** that button has the focus, and Pin, Expand and Close do not
+
+#### Scenario: A subtask with a parent
+- **WHEN** the pane of a subtask opens
+- **THEN** the breadcrumb to its parent has the focus
+- **AND** it shows the same focus ring as the other controls of the app
+
+### Requirement: One panel at a time in the pane
+The pane SHALL hold one panel at a time. A subtask opened from its parent
+replaces the panel of the parent and does not stack on it.
+
+#### Scenario: A subtask from the session view of its parent
+- **GIVEN** a pane that shows a session of a task
+- **WHEN** the user opens a subtask of that task
+- **THEN** the pane has the panel of the subtask alone
+- **AND** the session view of the parent is not in the page
+
+### Requirement: Breadcrumb from a subtask to its parent
+The panel of a subtask SHALL have a breadcrumb to its parent, which opens the
+panel of the parent in the place of the subtask.
+
+#### Scenario: Back to the parent
+- **GIVEN** a subtask that the user opened from the task `Ship the widget`
+- **WHEN** the user clicks the breadcrumb `Ship the widget`
+- **THEN** the pane shows that task in the place of the subtask
+
+#### Scenario: A subtask of a subtask
+- **GIVEN** a subtask whose parent is also a subtask
+- **WHEN** the user opens its panel
+- **THEN** the breadcrumb names its own parent alone
+
+### Requirement: Outright close of the pane
+Escape inside the pane, or the close control of the pane, SHALL close the pane
+outright. It never goes back to a parent that a subtask replaced, also not from
+a URL that names a session of a task.
+
+#### Scenario: Escape on a subtask from its parent
+- **GIVEN** a subtask that replaced its parent in the pane
+- **WHEN** the user presses Escape in the pane
+- **THEN** the pane is closed, and the parent does not come back
+
+#### Scenario: A URL with a task and a session
+- **GIVEN** the first page of the app, `#/tasks?task=t1&tab=sessions&session=s1`
+- **WHEN** the user closes the pane
+- **THEN** the URL has no `?task=` and no `?session=`
+
+#### Scenario: Escape in an expanded pane
+- **WHEN** the user presses Escape in an expanded pane
+- **THEN** the pane closes
+
+#### Scenario: Escape outside the pane
+- **WHEN** the user presses Escape while a control of the board has the focus
+- **THEN** the pane stays open
+
+### Requirement: Focus inside a replacement panel
+A panel that replaces another one SHALL keep the focus inside the new pane.
+
+#### Scenario: A subtask opened from its parent
+- **GIVEN** a task that the user opened from the board
+- **WHEN** the user opens one of its subtasks
+- **THEN** the focus is in the pane of the subtask
+
+### Requirement: Focus of a control that disappears
+If a focused control disappears, the focus SHALL return to the pane itself,
+unless another control already has the focus. This includes the controls inside
+the modal portals of the pane: a cancel of a task, a retry of a task, and a
+collapse of the expanded console or diff.
+
+#### Scenario: A canceled task
+- **WHEN** the user confirms **Cancel task** in its dialog
+- **THEN** the focus is in the pane
+
+#### Scenario: A retried task
+- **WHEN** the user picks **Retry task** in the menu of the panel
+- **THEN** the focus is in the pane
+
+#### Scenario: A collapsed console or diff
+- **WHEN** the user collapses the expanded console or the expanded diff
+- **THEN** the focus is in the pane
+
+### Requirement: Pin across the panels of the pane
+The pin SHALL be a lasting preference of the reader. It stays when one panel
+replaces another in the open pane: a subtask replaces its parent, the breadcrumb
+brings the parent back, or one row replaces another.
+
+#### Scenario: From a parent to its subtask and back
+- **GIVEN** a pinned task panel with subtasks
+- **WHEN** the user opens one of its subtasks and then clicks the breadcrumb
+- **THEN** the pane is pinned with the subtask, and then with its parent
+
+#### Scenario: From row to row
+- **GIVEN** a pinned task panel beside the board
+- **WHEN** the user opens the row of another task
+- **THEN** the pane shows that task and is pinned
+
+### Requirement: Param of a carried task panel on the Sessions screen
+On the Sessions screen, `?panel_task=` SHALL name a carried task panel.
+
+#### Scenario: A carried task panel
+- **GIVEN** a pinned pane at `#/tasks?task=t1&tab=description`
+- **WHEN** the user clicks **Sessions**
+- **THEN** the URL is `#/sessions?panel_task=t1&tab=description`
+- **AND** the task panel is open and pinned
+
+#### Scenario: From the Sessions screen to another one
+- **GIVEN** a pinned pane at `#/sessions?panel_task=t1&task=t2`
+- **WHEN** the user clicks **Skills**
+- **THEN** the URL is `#/skills?task=t1`
+
+### Requirement: No session filter from a carried panel
+`?panel_task=` SHALL filter nothing.
+
+#### Scenario: The list beside a carried task
+- **WHEN** the user opens `#/sessions?panel_task=t1`
+- **THEN** the list does not ask the daemon for the sessions of one task
+- **AND** the header has no scope chip for a task
+
+### Requirement: Task and tree filters of the Sessions screen
+On the Sessions screen, `?task=` and `?tree=` SHALL stay the filters of the
+list. `?task=` narrows it to one task, and `?tree=` to a task with its subtasks.
+The URL has one of the two at most.
+
+#### Scenario: A link with a tree filter
+- **WHEN** the user opens `#/sessions?tree=t1`
+- **THEN** the list shows the sessions of the task `t1` and of its subtasks
+- **AND** no pane opens
+
+#### Scenario: A link with a task filter
+- **WHEN** the user opens `#/sessions?task=t1`
+- **THEN** the list shows the sessions of the task `t1` alone
+
+#### Scenario: A remembered filter beside a carried task
+- **GIVEN** a Sessions screen that remembers the tree filter `t9`, and a pinned
+  task panel on the board
+- **WHEN** the user clicks **Sessions**
+- **THEN** the URL is `#/sessions?panel_task=t1&tree=t9`
+- **AND** the list shows the sessions of the tree of `t9`
+
+#### Scenario: A close beside a filter
+- **GIVEN** the URL `#/sessions?panel_task=t1&tree=t9`
+- **WHEN** the user closes the pane
+- **THEN** the URL is `#/sessions?tree=t9`
+
+### Requirement: Subtask picked in a carried task panel
+A subtask that the user picks or makes inside a carried task panel on the
+Sessions screen SHALL take the place of that panel in `?panel_task=`. The
+filters of the list stay.
+
+#### Scenario: A new subtask in a carried panel
+- **GIVEN** the URL `#/sessions?panel_task=t1&tree=t2`
+- **WHEN** the user makes the subtask `t9` in the task panel
+- **THEN** the URL is `#/sessions?panel_task=t9&tree=t2`
+
+### Requirement: History entry of a subtask from a carried task panel
+A subtask that the user picks inside a carried task panel on the Sessions screen
+SHALL take the history entry of that panel.
+
+#### Scenario: A subtask in the place of the panel entry
+- **GIVEN** a task panel at `#/sessions?panel_task=t1`
+- **WHEN** the user opens the subtask `t2` from that panel
+- **THEN** the subtask takes the history entry of the task panel, and adds no
+  entry
+
+### Requirement: Command palette beside a carried panel
+The command palette SHALL act on the task of a carried panel.
+
+#### Scenario: A carried task on its fan-out step
+- **GIVEN** the task `t1` on a fan-out step
+- **WHEN** the user opens the palette at `#/sessions?panel_task=t1`
+- **THEN** the palette offers **New subtask**
+
+#### Scenario: A carried task
+- **WHEN** the user opens the palette at `#/sessions?panel_task=t1`
+- **THEN** the palette offers **Open console** and **Open web console**
+
+### Requirement: Custom status selection of the tasks board
+The icon of a status menu SHALL hold a custom selection of task statuses.
+
+#### Scenario: Failed and pending tasks
+- **WHEN** the user opens `#/tasks?status=failed,pending`
+- **THEN** the button `Filter by status` has `aria-pressed` at `true`
+- **AND** none of the three status tabs is selected
+
+### Requirement: Old link to the goals board
+A link to the route `#/goals` of an earlier release SHALL open the tasks board,
+with a `?goal=` of it as `?task=`, since a task from a goal keeps the id of that
+goal.
+
+#### Scenario: A saved link
+- **WHEN** the user opens a saved link to that route with the id `t1`
+- **THEN** the app shows `#/tasks?task=t1`
+
+### Requirement: Filter by a pick in the work column
+When the user picks the seat or the task in the work column, the table SHALL
+narrow to the sessions of that seat or task.
+
+#### Scenario: The user picks a task
+- **GIVEN** the sessions of two tasks in the table
+- **WHEN** the user picks the first task in the work column
+- **THEN** the table shows only the sessions of that task
+
+### Requirement: Scope chip of the Sessions header
+The header of the Sessions screen SHALL have one chip for a `?task=` or a
+`?tree=` scope. This spec calls it the task chip in both cases.
+
+#### Scenario: A task in the URL
+- **WHEN** the URL of the Sessions screen has `?task=` with the id of a task
+- **THEN** the header shows a chip for that task
+
+#### Scenario: A tree in the URL
+- **WHEN** the URL of the Sessions screen has `?tree=` with the id of a task
+- **THEN** the chip names that task and says `with subtasks`
+
+### Requirement: Subtasks in the scope of the task chip
+The task chip SHALL have the control `With subtasks`, which changes `?task=` to
+`?tree=` and back with the same id.
+
+#### Scenario: The control turned on
+- **GIVEN** the URL `#/sessions?task=t1`
+- **WHEN** the user turns `With subtasks` on
+- **THEN** the URL is `#/sessions?tree=t1`
+- **AND** the list shows the sessions of `t1` and of its subtasks
+
+### Requirement: One header component of the panels
+The task and session panels, and the session drill-downs in the task panel,
+SHALL share one header component. It has an optional breadcrumb row, the title
+row and a dense meta row, in this order. The title row has the title first, and
+then its controls (see "Title row that ends with the controls").
+
+#### Scenario: A subtask under its parent
+- **WHEN** the user opens a subtask from the panel of its parent
+- **THEN** the header has the breadcrumb of the parent, then the title of the
+  subtask, then its meta row
+
+### Requirement: Target of the breadcrumb of a panel
+The breadcrumb of a panel SHALL lead back to the entity that the panel is
+drilled into: the parent for the panel of a subtask, and the task for one of its
+sessions.
+
+#### Scenario: Back to the parent
+- **GIVEN** the panel of a subtask
+- **WHEN** the user selects the breadcrumb
+- **THEN** the panel of its parent opens
+
+#### Scenario: Back to the task
+- **GIVEN** a session that the user opened in the panel of its task
+- **WHEN** the user selects the breadcrumb
+- **THEN** the panel shows the task
+
+### Requirement: Panels with no breadcrumb
+A panel SHALL carry no breadcrumb for a task with no parent, or for a session
+that the user opens on its own.
+
+#### Scenario: A task with no parent
+- **WHEN** the user opens a task with no parent
+- **THEN** its header has no breadcrumb
+
+#### Scenario: A session on its own
+- **WHEN** the user opens a session on its own
+- **THEN** its header has no breadcrumb
+
+### Requirement: Cached content on a failed refresh
+Every read that has content cached SHALL keep that content on the screen when a
+refresh fails. This holds for the shared tables, the tasks board, the subtask
+list of a task, and a task panel with its history.
+
+#### Scenario: The tasks board
+- **GIVEN** the tasks board with a cached task
+- **WHEN** a refresh of the tasks fails
+- **THEN** the board still shows that task
+
+#### Scenario: An empty subtask list
+- **GIVEN** a task whose cached subtask list is empty
+- **WHEN** a refresh of the subtasks fails
+- **THEN** the panel still shows `No subtasks yet`
+
+#### Scenario: A task with an empty history
+- **GIVEN** an open task panel on its history, which is empty
+- **WHEN** a refresh of the task and its history fails
+- **THEN** the panel still shows the task and `The task has not moved yet`
+
+#### Scenario: A table with rows
+- **GIVEN** a table with the cached row `alpha`
+- **WHEN** a refresh of the table fails
+- **THEN** the table still shows `alpha`
+
+### Requirement: Warning over outdated content
+Content whose refresh failed SHALL be under one warning, "Could not refresh …",
+which marks the content as possibly outdated and has a **Retry** for that read
+alone.
+
+#### Scenario: The subtask list of a task
+- **WHEN** a refresh of a cached subtask list fails
+- **THEN** the warning `Could not refresh subtasks` is above the list, with
+  **Retry**
+- **AND** it says that the content may be outdated
+
+#### Scenario: Two reads that failed
+- **GIVEN** a task panel where the refresh of the task and of its history failed
+- **WHEN** the user looks at the panel
+- **THEN** it has the warnings `Could not refresh this task` and `Could not
+  refresh history`, each with its own **Retry**
+
+### Requirement: End of the warning over outdated content
+The refresh warning SHALL leave with the next successful refresh.
+
+#### Scenario: A retry that succeeds
+- **GIVEN** a cached subtask list under the refresh warning
+- **WHEN** the user selects **Retry** and the read succeeds
+- **THEN** the warning goes away, and the list stays
+
+#### Scenario: A retry on the tasks board
+- **GIVEN** cached tasks on the board under a warning with **Retry**
+- **WHEN** the user selects **Retry** and the read succeeds
+- **THEN** the warning goes away, and the tasks stay
+
+#### Scenario: A retry of each read of a task panel
+- **GIVEN** a task panel with a warning for the task and one for its history
+- **WHEN** the user selects **Retry** on each one and the reads succeed
+- **THEN** the two warnings go away, and the content stays
+
+### Requirement: Facts block above the tabs of a panel
+The task, session and pull request panels SHALL open on a facts block above
+their tabs (see "One design of the facts blocks"). The workflow section of a
+stepped task is a separate section (see "Workflow section of the task panel").
+
+#### Scenario: The panel of a task
+- **WHEN** the user opens the panel of a task
+- **THEN** its facts are above its tabs
+
+### Requirement: Panels that mount the session console
+The session view SHALL mount the console in the session panel, in a task and in
+a pull request.
+
+#### Scenario: The session panel
+- **WHEN** the user opens the panel of a session
+- **THEN** it shows the turn console
+
+#### Scenario: A session of a task
+- **WHEN** the user opens a session in the panel of a task
+- **THEN** it shows the turn console
+
+#### Scenario: A session of a pull request
+- **WHEN** the user opens a session in the panel of a pull request
+- **THEN** it shows the turn console
+
+### Requirement: Attention items with no task
+The choice "No task" of the task filter SHALL keep items with no task reachable.
+
+#### Scenario: The filter No task
+- **GIVEN** a drawer with an item that has no task
+- **WHEN** the user picks `No task` in the task filter
+- **THEN** the drawer shows the item
+
+### Requirement: Places of the cost beside the tokens
+A cost SHALL show beside the token figure in these places:
+- the task row, where it has a column of its own on the tasks board (see "Cost
+  cell of the board")
+- the task card
+- the facts of the task panel
+- the facts of the session panel
+- the sessions table
+
+#### Scenario: A task card with a cost
+- **GIVEN** a subtask with a cost of 1.42 dollars
+- **WHEN** the panel of its parent shows its card
+- **THEN** the card shows `$1.42` beside the tokens
+- **AND** the description of the link of the card gives the cost in words
+
+#### Scenario: A row of the tasks board
+- **GIVEN** a task with 10 input tokens, 5 output tokens and a cost
+- **WHEN** the tasks board shows its row
+- **THEN** the row shows the input, the cached share and the output as its token
+  figure
+- **AND** the cost is beside that figure, in its own column
+
+#### Scenario: A session with a cost
+- **GIVEN** a session with a cost
+- **WHEN** the user opens the sessions table or the panel of the session
+- **THEN** the cost is beside the tokens of the session
+
+### Requirement: Switch beside the session actions
+Every session outside a cancelled task SHALL offer Switch beside its session
+actions.
+
+#### Scenario: A session of a task in progress
+- **GIVEN** a session of a task in progress
+- **WHEN** the user opens the actions of the session
+- **THEN** the actions have Switch
+
+#### Scenario: A session of a cancelled task
+- **GIVEN** a session of a cancelled task
+- **WHEN** the user opens the actions of the session
+- **THEN** the actions have no Switch
+
+### Requirement: Tasks heading of the tasks screen
+The tasks screen SHALL have one global "Tasks" heading in the screen header,
+with the number of the shown task rows, the subtasks of folded parents included.
+
+#### Scenario: A folded parent
+- **GIVEN** an unfolded parent with two subtasks, and a folded parent with one
+  subtask
+- **WHEN** the user opens the tasks screen with the filter All
+- **THEN** the number of the heading is 5
+
+### Requirement: One list of full-width task rows
+The tasks board SHALL be one list, and each shown task is one full-width row.
+The other rules of the board are these:
+
+- the subtask rows (see "Parent form of the tasks board")
+- the rows and the columns (see "Board list as a dense table")
+- the widths (see "One grid of the tasks board")
+- the `Group` control (see "Group control in the header")
+- the `Tree` toggle (see "Place of the Tree toggle")
+- the review and babysit rows (see "Review or babysit row under its original
+  task")
+
+#### Scenario: Two parents
+- **GIVEN** two tasks with two shown subtasks each
+- **WHEN** the user opens the tasks screen
+- **THEN** the board has six task rows in one list
+
+### Requirement: Row of a parent
+A task with a subtask SHALL have its own task row, which starts with a chevron
+that opens and closes the rows of its subtasks. The chevron shows at rest, with
+no hover and no focus. This spec calls such a task a parent.
+
+#### Scenario: A board at rest
+- **GIVEN** a task with two subtasks
+- **WHEN** the user opens the tasks screen and does not move the pointer
+- **THEN** the row of the task has a chevron, its state icon and its title
+
+#### Scenario: A task with no subtask
+- **WHEN** the board shows a task with no subtask
+- **THEN** its row has no chevron
+
+### Requirement: Place of a subtask row
+An open parent SHALL have the row of each shown subtask below its own row,
+indented one level, oldest first. A subtask that is itself a parent has its own
+chevron and its own level.
+
+#### Scenario: Two subtasks
+- **GIVEN** an open parent with two shown subtasks
+- **WHEN** the board shows the parent
+- **THEN** the two rows stand below its row, indented, the older one first
+
+#### Scenario: A tree of three levels
+- **GIVEN** a subtask that has a subtask of its own, and each parent is open
+- **WHEN** the board shows them
+- **THEN** the last row is indented two levels
+
+### Requirement: Indentation on the narrowest board
+The indentation of a subtask row SHALL take its width from the title alone, so
+the other columns stay aligned.
+
+#### Scenario: A subtask of the third level at 33.9rem
+- **WHEN** the board is 33.9rem wide and shows a subtask of the third level
+- **THEN** its marks, its tokens and its cost are in the columns of the other
+  rows, and the board does not scroll sideways
+
+### Requirement: Ended tasks in the Active view
+Active SHALL hide the finished, the cancelled and the failed tasks: no agent
+works on them.
+
+#### Scenario: A parent with a finished subtask
+- **GIVEN** a task in progress with a finished subtask and a subtask in progress
+- **WHEN** the user picks Active
+- **THEN** the board shows the rows of the task and of the subtask in progress
+  alone
+
+#### Scenario: A failed subtask of a task in progress
+- **GIVEN** a task in progress with a failed subtask and a subtask in progress
+- **WHEN** the user picks Active
+- **THEN** the board shows the rows of the task and of the subtask in progress
+  alone
+
+#### Scenario: A failed task with no parent
+- **GIVEN** a failed task with no parent
+- **WHEN** the user picks Active, and then All
+- **THEN** the board hides the row under Active
+- **AND** the board shows the row under All
+
+### Requirement: Trees that the other views show
+All, Finished and the custom filters SHALL show each task with no parent whose
+status matches, with every subtask of it.
+
+#### Scenario: A cancelled subtask under All
+- **GIVEN** a task in progress with a cancelled subtask
+- **WHEN** the user picks All
+- **THEN** the board shows the row of the cancelled subtask
+
+### Requirement: State pill with its word in the panes
+The panes SHALL keep the state pill with its word.
+
+#### Scenario: A task in its pane
+- **WHEN** the user opens the panel of a task in progress
+- **THEN** the panel shows the pill "In progress"
+
+### Requirement: Group of the rows of a parent
+The rows of a parent and of its subtasks SHALL be adjacent, in a named group
+(`<task>: Subtasks`).
+
+#### Scenario: A parent with two subtasks
+- **GIVEN** the task "Ship the board" with two shown subtasks
+- **WHEN** the user opens the tasks screen
+- **THEN** the three rows are in the group "Ship the board: Subtasks"
+
+### Requirement: Gap between two groups
+A gap SHALL separate one group of the tasks board from the next.
+
+#### Scenario: Two parents
+- **WHEN** the board shows two groups
+- **THEN** a gap stands between the last row of the first and the second
+
+### Requirement: Group of a task with no parent and no subtask
+A task with no parent and no subtask SHALL be a group of one row, except a
+review or babysit that stands under its original task (see "Review or babysit
+row under its original task").
+
+#### Scenario: Two such tasks
+- **GIVEN** two tasks with no parent, no subtask and no `operation`
+- **WHEN** the user opens the tasks screen
+- **THEN** each one is a group of one row, outside each other group
+
+### Requirement: Bands of the groups
+The groups of the tasks board SHALL sort in three bands: the groups that need
+the user, then the live groups, then the groups whose task with no parent is
+finished or cancelled.
+
+#### Scenario: Groups of each band
+- **GIVEN** a task in progress with a subtask, a finished task with a subtask,
+  and three tasks with no subtask: one failed, one in progress and one finished
+- **WHEN** the user opens the tasks screen
+- **THEN** the failed task is first
+- **AND** the two tasks in progress come before the two finished tasks
+
+### Requirement: Group that needs the user
+A group SHALL need the user when a task of it has an attention flag on one of
+its agents, waits for its approval, or failed.
+
+#### Scenario: A failed subtask
+- **GIVEN** two tasks in progress with subtasks, and a failed subtask in the one
+  that changed first
+- **WHEN** the user opens the tasks screen
+- **THEN** the group with the failed subtask is first
+
+#### Scenario: A task that waits for its approval
+- **GIVEN** two tasks in progress, of which the one that changed first waits for
+  its approval
+- **WHEN** the user opens the tasks screen
+- **THEN** that task is first
+
+### Requirement: No lift for a stalled task
+A stalled task alone SHALL lift neither its group nor itself in the order of the
+groups, because Ariadne still tries to recover it
+(`scheduler-attention-and-watchdogs`). `State` and `None` do count it (see
+"Needs you section").
+
+#### Scenario: A parent with a stalled subtask
+- **GIVEN** two tasks in progress with subtasks, and a stalled subtask in the
+  one that changed first
+- **WHEN** the user opens the tasks screen
+- **THEN** the group with the stalled subtask stays second
+
+### Requirement: Order of the groups in a band
+In a band, the group whose tasks have the newest `updated_at` SHALL be first.
+
+#### Scenario: Two live groups
+- **GIVEN** a live group with a change yesterday and a live group with a change
+  today
+- **WHEN** the user opens the tasks screen
+- **THEN** the group with the change today is first
+
+### Requirement: Keyboard on the row of a parent
+The keyboard SHALL reach the chevron and the link of the row of a parent.
+
+#### Scenario: Tab on the row
+- **WHEN** the user presses Tab through the row of a parent
+- **THEN** the focus comes to the chevron and to the link of the task
+
+### Requirement: Parent with no shown subtask
+A parent whose subtasks the status filter hides SHALL have no chevron, and its
+row is as the row of a task with no subtask.
+
+#### Scenario: A parent of finished subtasks under Active
+- **GIVEN** a task in progress whose subtasks are all finished
+- **WHEN** the user picks Active
+- **THEN** the row of the task has no chevron, and its fan-out mark shows the
+  count
+
+### Requirement: Subtask with no loaded parent
+A subtask whose parent is not on a loaded page SHALL stand as a group of its
+own, with the link `Parent` to the panel of its parent in the Task cell, until
+that page loads.
+
+#### Scenario: A parent on a later page
+- **GIVEN** a subtask on the first page, and its parent on the second one
+- **WHEN** the board shows the first page
+- **THEN** the row of the subtask has the link `Parent` to `?task=` with the id
+  of its parent
+
+#### Scenario: The page of the parent loads
+- **WHEN** the reader loads the second page
+- **THEN** the subtask stands below its parent, with no such link
+
+### Requirement: Folded parent
+A folded parent SHALL be its own row alone, with no row of a subtask. Its marks,
+its tokens and its cost stay.
+
+#### Scenario: A finished parent with one subtask
+- **GIVEN** a finished task with one finished subtask
+- **WHEN** the board shows it folded
+- **THEN** the row of the task shows, and its fan-out mark has `1/1`
+- **AND** the row of the subtask does not show
+
+### Requirement: Parents that start folded
+Finished and cancelled parents SHALL start folded, and each other parent starts
+open.
+
+#### Scenario: A finished parent
+- **GIVEN** a finished parent that the user did not unfold
+- **WHEN** the user opens the tasks screen with the filter All
+- **THEN** the parent is folded
+
+### Requirement: Folded parent with attention items
+A folded parent SHALL show its own attention blocks, and none of its subtasks.
+
+#### Scenario: A folded parent that waits
+- **GIVEN** a folded parent with an item of its own, and a subtask with an item
+- **WHEN** the board shows the parent
+- **THEN** one block shows below its row, for its own item
+
+### Requirement: Attention badge of a folded parent
+The row of a folded parent SHALL have the attention badge of its subtasks where
+the parent has none of its own.
+
+#### Scenario: A subtask that waits for a permission
+- **GIVEN** a folded parent with a subtask whose session waits for a permission
+- **WHEN** the board shows the parent
+- **THEN** its row has the badge "Waiting for permission"
+
+### Requirement: Three rows of a task card
+Each card in the subtask list of the task panel SHALL be three contained rows,
+for every status.
+
+#### Scenario: A task with two subtasks
+- **GIVEN** a task with two subtasks
+- **WHEN** the user opens the subtask list of its panel
+- **THEN** the list has a card for each subtask
+
+#### Scenario: A finished task
+- **WHEN** the panel of a parent shows the card of a finished subtask
+- **THEN** the card has the title row, the workflow row and the last row
+
+### Requirement: Parallel step in the workflow section
+In the workflow section, a parallel step SHALL be one node that holds one row
+for each member, with the title, the state, the skills, the model and the effort
+of the member, and the link to its session.
+
+#### Scenario: A parallel step with two members
+- **GIVEN** a task on a parallel step whose first member completed and whose
+  second one works
+- **WHEN** the user opens the panel of the task
+- **THEN** the node has two rows, the first one done and the second one current
+
+#### Scenario: A failed member
+- **GIVEN** a parallel step with a failed member
+- **WHEN** the user opens the panel of the task
+- **THEN** the row of that member is failed, and it shows the report of the
+  member
+
+### Requirement: Fan-out step in the workflow section
+In the workflow section, the node of a fan-out step SHALL show `<done>/<all>
+subtasks`, where a subtask is done when it is `finished` or `cancelled`, and the
+number of its failed subtasks where it is not zero.
+
+#### Scenario: A fan-out step that waits
+- **GIVEN** a task that waits for the subtasks of `Plan`, of which two are
+  finished, one failed and two work
+- **WHEN** the user opens the panel of the task
+- **THEN** the node of `Plan` says `2/5 subtasks · 1 failed`
+
+### Requirement: Approval in the workflow section
+In the workflow section, a step with the `approved` gate SHALL show the gate on
+its node, and the state `waits for you` while the task waits for its approval
+there.
+
+#### Scenario: A task that waits
+- **GIVEN** a task that waits for its approval on `Review specification`
+- **WHEN** the user opens the panel of the task
+- **THEN** that node says `waits for you`, and it is the current node
+
+### Requirement: Approval block of the task panel
+While a task waits for its approval, its panel SHALL show one block above its
+facts, with the report of the step, `Approve`, `Send back` and the link
+`Changes`. An attention item of the task and its row on the board open this
+panel.
+
+#### Scenario: A task that waits for its approval
+- **GIVEN** a task that waits for its approval on `Review specification`
+- **WHEN** the user opens its panel
+- **THEN** the block names the step and shows the report of the reviewer, with
+  the two actions
+
+#### Scenario: A task that does not wait
+- **WHEN** the user opens the panel of a task that waits for no approval
+- **THEN** the panel has no such block
+
+### Requirement: Approve in the task panel
+`Approve` SHALL send the approval route of the task to the host of the panel
+(`http-api-event-stream-and-usage`, "Approval route"), with no confirmation. The
+block leaves after the answer of the daemon.
+
+#### Scenario: A click on Approve
+- **GIVEN** the approval block of the task `t1`
+- **WHEN** the user clicks `Approve`
+- **THEN** the app posts to `/v1/tasks/t1/approve`
+- **AND** the block goes away when the daemon answers
+
+#### Scenario: A refused approval
+- **WHEN** the daemon refuses the approval
+- **THEN** the block stays and shows the reason of the daemon
+
+### Requirement: Send back in the task panel
+`Send back` SHALL open a note field in the approval block, and send the note to
+the send-back route of the task. An empty note, or one of spaces alone, sends
+nothing.
+
+#### Scenario: A note
+- **GIVEN** the approval block of the task `t1`
+- **WHEN** the user clicks `Send back`, types `Cover the offline case` and sends
+- **THEN** the app posts that note to `/v1/tasks/t1/send-back`
+
+#### Scenario: No note
+- **WHEN** the user sends the field empty
+- **THEN** the app posts nothing, and the field says that a note is required
+
+#### Scenario: A note that the daemon did not get
+- **GIVEN** a note in the field
+- **WHEN** the request fails
+- **THEN** the field keeps the note and shows the reason
+
+### Requirement: Changes beside the approval
+`Changes` in the approval block SHALL open the Diff tab of the task, with the
+approval block still in view. The user reads the specification there before the
+answer.
+
+#### Scenario: A click on Changes
+- **GIVEN** the approval block of a task whose branch has a specification
+- **WHEN** the user clicks `Changes`
+- **THEN** the Diff tab shows the files of the specification
+- **AND** `Approve` and `Send back` are still in view
+
+### Requirement: Wait of a task in its panel
+The state pill of a task that waits SHALL say the wait beside the status: `waits
+for you` for its approval, and `waits for N subtasks` for the subtasks of its
+fan-out step.
+
+#### Scenario: A task that waits for three subtasks
+- **GIVEN** a task in progress that waits for its subtasks, of which three have
+  not ended
+- **WHEN** the user opens its panel
+- **THEN** the pill says `In progress · waits for 3 subtasks`
+
+### Requirement: Subtasks tab of the task panel
+The panel of a task with a fan-out step SHALL have the tab Subtasks, with one
+card for each subtask (see "Three rows of a task card"), in the order of their
+creation.
+
+#### Scenario: A task with two subtasks
+- **GIVEN** a task with two subtasks
+- **WHEN** the user opens the tab Subtasks
+- **THEN** it has two cards, and a click on one opens the panel of that subtask
+
+#### Scenario: A task with no fan-out step
+- **WHEN** the user opens the panel of a task with no fan-out step
+- **THEN** it has no tab Subtasks
+
+#### Scenario: No subtask yet
+- **GIVEN** a task on its fan-out step, with no subtask
+- **WHEN** the user opens the tab Subtasks
+- **THEN** it says `No subtasks yet`
+
+### Requirement: Remote task panel on its worker
+On its worker, a remote task panel SHALL use its saved parent title and its
+saved workflow, because the worker does not have the parent.
+
+#### Scenario: A worker with no parent
+- **GIVEN** a far subtask with the saved parent "Source parent" and the saved
+  step "Saved build"
+- **WHEN** the user opens the panel of the task on the worker
+- **THEN** the panel shows "Source parent" and "Saved build"
+
+#### Scenario: A session of the worker
+- **GIVEN** a session of that task on the worker
+- **WHEN** the user opens the Sessions screen
+- **THEN** the row has the name of the saved step
+
+### Requirement: Hosts matched by their daemon identity
+The navigation to a source and the labels of the workers SHALL match the
+identities of the daemons to the configured hosts.
+
+#### Scenario: A source parent
+- **GIVEN** a far subtask on the host `box`, whose source has the daemon
+  identity of `local`
+- **WHEN** the user follows the source parent in its panel
+- **THEN** the panel of the parent opens on `local`
+
+#### Scenario: A worker with another name in the row
+- **GIVEN** a far task that names the host `gpu`, and whose execution owner has
+  the daemon identity of `local`
+- **WHEN** the app shows its card
+- **THEN** the host label is `local`
+- **AND** the link of the card stays on the source host
+
+#### Scenario: A session of a worker
+- **GIVEN** a session of a far task on the host `box`
+- **WHEN** the user opens the panel of the session
+- **THEN** its task link opens the task on the source host
+- **AND** the app does not read the parent from `box`
+
+#### Scenario: One task in the palette
+- **GIVEN** a source and a worker that both list one far task
+- **WHEN** the user searches its title in the command palette
+- **THEN** the palette shows the task one time
+
+#### Scenario: A change of a far task
+- **WHEN** a `task_updated` event arrives for a far subtask
+- **THEN** the app reads the usage of its source parent again
+
+### Requirement: Agent rows of the task form
+The task form SHALL show one row for each step and each member of the task that
+takes an agent, prefilled with the skills of the step. The preferred rank of the
+step stands beside the pin picker. A new subtask has the steps of the subflow of
+its fan-out step.
+
+#### Scenario: A subflow with two agents
+- **GIVEN** a fan-out step whose subflow has "Build" with the skill `coding` and
+  "Test" with the skill `testing`
+- **WHEN** the user opens the form of a new subtask
+- **THEN** the form has a row "Build" with `coding` and a row "Test" with
+  `testing`
+
+#### Scenario: An edit of a task with a parallel step
+- **GIVEN** a pending task with a parallel step of two members
+- **WHEN** the user opens its edit form
+- **THEN** the form has a row for each member
+
+### Requirement: Task form of an earlier task with no workflow
+The edit form of a task that an earlier release made with no workflow SHALL have
+the one row of its agent, with no step.
+
+#### Scenario: A task with no workflow
+- **GIVEN** a pending task with no workflow
+- **WHEN** the user opens its edit form
+- **THEN** the form has one agent row, and it names no step
+
+### Requirement: Order of the fields of the task form
+The task form SHALL start with the title and the Markdown description. Then come
+the repository, the agent settings and the dependencies, in that order where
+applicable. The New dialog has an order of its own (see "Settings row of the New
+dialog").
+
+#### Scenario: A new subtask
+- **WHEN** the user opens the form of a new subtask
+- **THEN** the title and the description come first
+- **AND** the repository comes before the agents, and the agents before the
+  dependencies
+
+### Requirement: Skeleton for the step of a session row
+A Skeleton SHALL stand in for the step of a row while its task loads.
+
+#### Scenario: A task that did not answer
+- **GIVEN** a Task workflow table with two rows, whose task still loads
+- **WHEN** the pull request panel shows the table
+- **THEN** each row shows a Skeleton in place of its step
+- **AND** no row shows the id of its step
+
+### Requirement: Step title on the Sessions screen
+The Sessions screen SHALL take the title of a step from the loaded row of the
+task. It shows the id of the step where the task is not loaded.
+
+#### Scenario: A loaded task
+- **GIVEN** a session with the step `review`, and a loaded row of its task that
+  gives the step the title `Review`
+- **WHEN** the Sessions screen shows the row
+- **THEN** the row says `Review`
+
+#### Scenario: No loaded task
+- **GIVEN** a session with the step `review`, whose task is not loaded
+- **WHEN** the Sessions screen shows the row
+- **THEN** the row says `review`
+
+### Requirement: New subtask in the task panel
+New subtask SHALL show only while the task is in progress on a fan-out step
+(`goal-and-task-lifecycle`, "Creation of a subtask"), in the menu of the panel,
+in the empty list of the Subtasks tab and in the command palette.
+
+#### Scenario: A task on its fan-out step
+- **GIVEN** a task in progress on its fan-out step, with no subtask
+- **WHEN** the user opens its panel
+- **THEN** the menu and the empty list have New subtask
+
+#### Scenario: A task on another step
+- **GIVEN** a task in progress on the step before its fan-out step
+- **WHEN** the user opens its panel, and then the command palette
+- **THEN** neither one has New subtask
+
+#### Scenario: A new subtask
+- **GIVEN** a task on its fan-out step `plan`
+- **WHEN** the user creates a subtask in the form
+- **THEN** the app posts to `/v1/tasks` with the `parent_id` of the task
+
+### Requirement: Title search in the URL
+The search over task titles SHALL stay in the URL as `q`, beside the status. The
+board shows each task whose title has the text, with the parents above it.
+
+#### Scenario: A search on the tasks screen
+- **WHEN** the user searches the tasks for `parser`
+- **THEN** the URL has `q=parser`
+- **AND** the board shows only the tasks whose title has `parser`, and their
+  parents
+
+#### Scenario: A search with no match
+- **WHEN** the user searches for a text that no task title has
+- **THEN** the screen says `No task matches this search. Clear it to see more.`
+
+### Requirement: Live task lists after the end of a tree
+A `task_updated` that ends a task with no parent SHALL read the `live` lists
+again, since they leave out that task and its subtasks. A task ends as
+`finished`, `cancelled` or `failed`.
+
+#### Scenario: A parent that finishes
+- **GIVEN** a cached `live` list and a cached list of every task
+- **WHEN** a `task_updated` arrives with the status `finished` for a task with
+  no parent
+- **THEN** the app reads the `live` list again
+- **AND** the app does not read the other list again
+
+#### Scenario: A subtask that finishes
+- **WHEN** a `task_updated` arrives with the status `finished` for a subtask of
+  a task in progress
+- **THEN** the app does not read the `live` list again, and the list keeps the
+  subtask
+
+### Requirement: Task event after the end of its tree
+A later `task_updated` of a subtask of an ended task SHALL NOT put the subtask
+back in the `live` lists.
+
+#### Scenario: A subtask that is cancelled with its parent
+- **GIVEN** a cancelled task, and a `live` list with no subtask of it
+- **WHEN** a `task_updated` arrives for a subtask of that task
+- **THEN** the `live` list and its `total` do not change
+
+### Requirement: Host param of a panel link
+The panel params `?task=`, `?session=` and `?pr=` SHALL have a `?host=` beside
+them for a named host.
+
+#### Scenario: A task of box
+- **WHEN** the app links to the task `t1` of `box`
+- **THEN** the link is `/tasks?task=t1&host=box`
+
+#### Scenario: A task of local
+- **WHEN** the app links to the task `t1` of `local`
+- **THEN** the link is `/tasks?task=t1`, with no `?host=`
+
+#### Scenario: A task card of a named host
+- **WHEN** the board shows a card of the task `t-box` of `box`
+- **THEN** the card links to `?host=box&task=t-box`
+
+#### Scenario: A task panel on a named host
+- **GIVEN** the URL `?task=t1&host=box`, where `t1` failed
+- **WHEN** the user opens it and picks `Retry task`
+- **THEN** the app reads the task from `box`, and sends `POST
+  /v1/tasks/t1/retry` to `box`
+
+#### Scenario: An event for the open task of a named host
+- **GIVEN** the panel of the task `t1` with `?host=box`
+- **WHEN** the stream of `box` sends a `task_updated` with a new title
+- **THEN** the panel shows the new title
+
+### Requirement: Host filter by the host that runs the work
+The host filter SHALL select the host where a task or session runs, not the
+daemon that lists it. The tasks board and the sessions screen show a row when
+its run host is in the selection. Under a task chip, the sessions screen shows
+every session in the scope of the chip, on each host, because the total of the
+daemon counts them all.
+
+#### Scenario: The board under the pick malvarez
+- **GIVEN** a task on `local` with a subtask that runs on `malvarez`
+- **WHEN** the user picks `malvarez`
+- **THEN** the board shows that subtask, under its parent that lives on `local`
+
+#### Scenario: The sessions screen under the pick malvarez
+- **GIVEN** a session that runs on `local` and a session that runs on
+  `malvarez`, and no task chip
+- **WHEN** the user picks `malvarez`
+- **THEN** the sessions screen shows only the session that runs on `malvarez`
+
+#### Scenario: The pick local
+- **GIVEN** a task that runs on `local`, with a subtask on `local` and one on
+  `malvarez`
+- **WHEN** the user picks `local`
+- **THEN** the board shows only what runs on this machine
+- **AND** the sessions screen does so too while it has no task chip
+
+#### Scenario: A tree chip under the pick box
+- **GIVEN** a task with a session on `local`, and a subtask of it with a session
+  on `box`
+- **WHEN** the reader has the pick `box` and the tree chip of that task
+- **THEN** the sessions screen shows both sessions
+- **AND** the count reads `2 of 2 sessions`
+
+### Requirement: Host of a daemon id
+The app SHALL map `host_daemon_id` to the configured host whose `daemon_id`
+(`/v1/remote-tasks/protocol`) is equal. It reads no `host` name and no address
+to place a row.
+
+#### Scenario: A task that local lists
+- **GIVEN** a task that `local` lists, with the daemon id of `box`
+- **WHEN** the board shows its row
+- **THEN** the row names the host `box`, not `local`
+
+#### Scenario: A far task with another execution owner
+- **GIVEN** a far task with the `host_daemon_id` of `box`, whose execution owner
+  is `local`
+- **WHEN** the board shows its row
+- **THEN** the row names the host `box`
+
+### Requirement: Parent under a host pick
+A parent SHALL show when it runs on a selected host, or when a subtask of it
+runs on one.
+
+#### Scenario: A parent on local with a subtask on box
+- **GIVEN** a task on `local` with a subtask that runs on `box`
+- **WHEN** the user picks `box`
+- **THEN** the board shows the parent with that subtask
+
+#### Scenario: A parent of another host
+- **GIVEN** a task on `box` whose subtasks run on `box`
+- **WHEN** the user picks `local`
+- **THEN** the board does not show the task
+
+### Requirement: Next page of subtasks in the task panel
+The Subtasks tab of a task panel SHALL load the next page when the reader
+scrolls to the end or presses "Load more subtasks" there.
+
+#### Scenario: A press in the task panel
+- **GIVEN** a task panel whose first page does not have the last subtask
+- **WHEN** the reader presses "Load more subtasks"
+- **THEN** the list shows that subtask
+
+### Requirement: Live tasks of the Active view
+The Active view SHALL read the `live` tasks alone
+(`http-api-event-stream-and-usage`). So an old task in progress is on the first
+pages, and "Load more tasks" never stands there for the subtasks of ended tasks,
+which that view hides.
+
+#### Scenario: An old task and an ended parent with 650 subtasks
+- **GIVEN** one old task in progress, and a finished task with 650 newer
+  subtasks
+- **WHEN** the board opens on the Active view
+- **THEN** the board shows the old task, and the heading reads `Tasks (1)`
+- **AND** there is no button "Load more tasks"
+
+#### Scenario: A parent ends while the board is open
+- **GIVEN** the Active view with a parent and its subtasks on the loaded page,
+  and an older task on a page that is not loaded
+- **WHEN** a `task_updated` event says that the parent is finished
+- **THEN** the board shows the older task
+- **AND** there is no button "Load more tasks"
+
+#### Scenario: An event of an ended task
+- **WHEN** an event says that a subtask of a task in progress is finished
+- **THEN** the `live` list keeps that subtask
+- **AND** an event of a cancelled task with no parent takes that task out of the
+  `live` list
+
+#### Scenario: A subtask moves after its parent ended
+- **GIVEN** a parent that is cancelled or finished
+- **WHEN** a subtask of it moves
+- **THEN** the subtask stays out of the `live` list
+
+### Requirement: Subtask count on the Subtasks tab
+The Subtasks tab of a task panel SHALL show the `total` of the page.
+
+#### Scenario: Five subtasks in pages of three
+- **GIVEN** a task with 5 subtasks, and 3 of them loaded
+- **WHEN** the task panel opens
+- **THEN** the Subtasks tab shows 5
+
+### Requirement: Every subtask page for the dependencies
+The dependencies of the task form SHALL come from every page of the subtask list
+of the parent.
+
+#### Scenario: A parent with 401 subtasks
+- **WHEN** the reader opens the form of a new subtask of a parent with 401
+  subtasks
+- **THEN** the app reads all three pages, and the form offers the subtasks of
+  each page as dependencies
+
+### Requirement: Task panel on the host of the task
+The panel of a task SHALL open on the host of that task, with its subtasks and
+its sessions read there.
+
+#### Scenario: A task of a named host
+- **WHEN** the reader opens `?task=<id>&host=box`
+- **THEN** the app reads `/v1/tasks/<id>` from `box`
+
+### Requirement: Host that the task dialog writes to
+The task dialog SHALL write to the host of its task, and for a new subtask to
+the host of its parent.
+
+#### Scenario: A subtask of a parent on box
+- **GIVEN** the dialog of a new subtask whose parent is a task of `box`
+- **WHEN** the user submits it
+- **THEN** the app sends the request to `box`
+
+### Requirement: Sessions screen over the selected hosts
+The sessions screen SHALL merge the sessions of the selected hosts (see "Host
+filter by the host that runs the work").
+
+#### Scenario: One session on each host
+- **GIVEN** a session on `local` and a session on `box`
+- **WHEN** the reader opens the sessions screen under All hosts
+- **THEN** the screen has both sessions, and each row names its host
+- **AND** a click opens a session on its host
+
+#### Scenario: The pick box
+- **GIVEN** the same two sessions
+- **WHEN** the reader opens the screen under the pick `box`
+- **THEN** the screen says "1 of 1 sessions" and names no host
+
+#### Scenario: Two hosts with one task id
+- **GIVEN** the hosts `local` and `box`, each with a session of the same task
+  id, and a different title of that task on each host
+- **WHEN** the screen shows both rows
+- **THEN** each row has the title of the task on its own host
+
+### Requirement: Chip under a pick of another host
+A task chip SHALL apply while its host is read, even under a pick of a worker
+host, since the source daemon lists the sessions of its far tasks.
+
+#### Scenario: A task of local under the pick of a worker
+- **GIVEN** a far task of `local` that runs on `box`
+- **WHEN** the reader has the pick `box` and the chip of that task
+- **THEN** the screen shows the sessions of the far task
+
+### Requirement: Daemon that reads the id of a chip
+The app SHALL send the id of a task chip only to the daemon of its host.
+
+#### Scenario: A chip of box
+- **GIVEN** the route `/sessions?task=<id>&task_host=box` and the pick `local`
+- **WHEN** the sessions screen reads its lists
+- **THEN** `box` gets `GET /v1/sessions` with `task=<id>`
+- **AND** no other daemon gets that id
+
+### Requirement: Palette entry for a new subtask
+Where a task on its fan-out step is open, the command palette SHALL also offer
+"New subtask", which is the form of a new subtask of that task, read on the host
+of its `?host=` under any pick.
+
+#### Scenario: A task of box under the pick local
+- **GIVEN** the pick `local`, and the route `/tasks?task=<id>&host=box` of a
+  task on its fan-out step
+- **WHEN** the reader opens the palette
+- **THEN** the palette offers "New subtask" with the title of that task
+
+#### Scenario: A pick of the entry
+- **GIVEN** an open task on its fan-out step
+- **WHEN** the user picks "New subtask" in the command palette
+- **THEN** the form of a new subtask of that task opens
+
+#### Scenario: A palette with no open task
+- **GIVEN** no open task
+- **WHEN** the user opens the command palette
+- **THEN** the palette has no "New subtask"
+
+### Requirement: Host on a row of a list over all hosts
+A row SHALL show its host when the pick is All hosts and `GET /v1/hosts` lists a
+named host. A row of `local` then shows the icon of `local`. The rows of the two
+Forge tables follow the same requirement (`pull-requests`, `issues-and-tasks`).
+
+#### Scenario: The task rows of two hosts
+- **GIVEN** a task on `local` and a task on `box`
+- **WHEN** the tasks board shows both under All hosts
+- **THEN** each task row has the icon of its host
+
+#### Scenario: A far subtask
+- **GIVEN** a subtask on `box` whose parent is on `local`
+- **WHEN** the tasks board shows it under All hosts
+- **THEN** its row has the icon of `box`
+
+#### Scenario: The session rows of two hosts
+- **GIVEN** a session on `local` and a session on `box`
+- **WHEN** the sessions screen shows both under All hosts
+- **THEN** each row has the icon of its host
+
+### Requirement: No host on a row under one picked host
+Under one picked host, `local` included, a row SHALL show no host. The attention
+rows, their toasts and the palette rows are not such rows, because they come
+from every reachable host under each pick (see "Host on an attention row", "Host
+on an attention toast" and "Host on a palette row").
+
+#### Scenario: The pick box on the tasks board
+- **GIVEN** the hosts `local` and `box`, and the pick `box`
+- **WHEN** the tasks board shows the tasks of `box`
+- **THEN** no row has a host icon
+
+#### Scenario: The pick local
+- **GIVEN** the hosts `local` and `box`, and the pick `local`
+- **WHEN** a screen shows a row of `local`
+- **THEN** the row has no host icon
+
+#### Scenario: A task with no parent under one pick
+- **GIVEN** the pick `local`, and a task with no parent that runs on `local`
+- **WHEN** the tasks board shows it
+- **THEN** its row has no host icon
+
+### Requirement: No host with only local listed
+With only `local` listed, no row and no panel SHALL show a host, and no
+attention row, attention toast or palette row names one.
+
+#### Scenario: The tasks board with one host
+- **GIVEN** `local` as the only listed host
+- **WHEN** the tasks board shows a task and its subtask
+- **THEN** no row has a host icon
+
+#### Scenario: The task panel with one host
+- **GIVEN** `local` as the only listed host
+- **WHEN** the reader opens the panel of a task
+- **THEN** the panel has no host icon
+
+### Requirement: Error titles with the name of the host
+For a named host, the error titles of the task panel, the session panel, the
+sessions list of a panel and the session activity tab SHALL end in `on NAME`.
+
+#### Scenario: A task that did not load
+- **WHEN** the panel of a task on `box` fails to load it
+- **THEN** the title is "Could not load task <id> on box"
+
+#### Scenario: A session that did not load
+- **WHEN** the panel of a session on `box` fails to load it
+- **THEN** the title starts with "Could not load session" and ends in "on box"
+
+#### Scenario: A sessions list that did not load
+- **WHEN** the Sessions tab of a task on `box` fails to load its list
+- **THEN** the title is "Could not load sessions on box"
+
+#### Scenario: An activity tab that did not load
+- **WHEN** the "Agent activity" tab of a session on `box` fails to load
+- **THEN** the title is "Could not load agent events on box"
+
+### Requirement: Toast of a task action on a named host
+For a named host, the toast of a task action, such as a cancel or a retry, SHALL
+end in `on NAME`.
+
+#### Scenario: A cancel of a task on box
+- **WHEN** the user cancels a task on `box`
+- **THEN** the toast says "Task cancelled on box"
+
+### Requirement: Row of a created task on the tasks board
+A `task_created` event SHALL add a row to the tasks board with no reload, for a
+subtask below its parent.
+
+#### Scenario: A created task with no parent
+- **GIVEN** a tasks board with one task
+- **WHEN** a `task_created` event arrives for a task with no parent
+- **THEN** the board shows the row of the new task
+- **AND** the heading counts two tasks
+
+#### Scenario: A created subtask
+- **WHEN** a `task_created` event arrives for a subtask of an open parent
+- **THEN** the board shows its row below the parent
+
+### Requirement: Row of an updated task on the tasks board
+A `task_updated` event SHALL change or move a row of the tasks board with no
+reload.
+
+#### Scenario: A subtask that finishes
+- **GIVEN** a tasks board on All with a parent and its subtask in progress
+- **WHEN** a `task_updated` event says that the subtask is finished
+- **THEN** the row of the subtask has the finished icon, and the fan-out mark of
+  the parent counts it
+
+### Requirement: No breadcrumb on a task with no parent
+The panel of a task with no parent SHALL have no breadcrumb.
+
+#### Scenario: The panel of a task with no parent
+- **WHEN** the user opens the panel of a task with no parent
+- **THEN** the panel has no link to a parent
+
+### Requirement: New button of the tasks board
+The header of the tasks board SHALL have one "New" button, which opens the New
+dialog and shows the `N` hint. It has no menu.
+
+#### Scenario: A click on New
+- **WHEN** the user clicks `New` in the header of the tasks board
+- **THEN** the New dialog opens
+
+### Requirement: New task in the command palette
+The command palette SHALL have "New task", which opens the New dialog.
+
+#### Scenario: The entry over an open task
+- **GIVEN** an open task
+- **WHEN** the user picks "New task" in the command palette
+- **THEN** the New dialog opens, with no parent for the new task
+
+### Requirement: One form of the New dialog
+The New dialog SHALL have one form, which creates a task with no parent. It
+offers no choice between a task and another kind of work.
+
+#### Scenario: An open dialog
+- **WHEN** the user opens the New dialog
+- **THEN** its title is `New task`, and no control changes what it creates
+
+#### Scenario: A job for one agent
+- **GIVEN** a workflow of the user with one step
+- **WHEN** the user picks it and creates
+- **THEN** the task has the one agent of that step
+
+### Requirement: Workflow picker of the New dialog
+The workflow picker of the New dialog SHALL list each workflow of the catalog
+with its name, its description and the titles of its steps. It has no entry for
+no workflow. A workflow with an `invalid` document is disabled, with its reason.
+
+#### Scenario: The shipped workflows
+- **WHEN** the user opens the workflow picker
+- **THEN** `specification` and `develop-review-land` each show their description
+
+#### Scenario: A workflow with no description
+- **GIVEN** a converted workflow with no description
+- **WHEN** the user opens the workflow picker
+- **THEN** its row has its name and its step titles alone
+
+#### Scenario: A document that the daemon cannot read
+- **GIVEN** a workflow whose entry has `invalid`
+- **WHEN** the user opens the workflow picker
+- **THEN** its row is disabled and gives the reason
+
+### Requirement: Start of the workflow picker
+The workflow picker of the New dialog SHALL start on the default workflow of the
+picked repository, where no edit sets it. The workflow of the last create does not
+count.
+
+#### Scenario: A repository with a default workflow
+- **GIVEN** a repository with the default workflow `specification`
+- **WHEN** the user picks it
+- **THEN** the workflow picker shows `specification`
+
+#### Scenario: A last create on another workflow
+- **GIVEN** that repository, and a last create in it on `develop-review-land`
+- **WHEN** the user opens the New dialog
+- **THEN** the workflow picker shows `specification`
+
+### Requirement: Agent rows of the New dialog
+The New dialog SHALL show one agent row for each step and each member of the
+workflow that takes an agent, in their order, with a model, an effort and
+skills. A step with a `session` has none, and the steps of a subflow have none,
+because the agent of the fan-out step staffs each subtask.
+
+#### Scenario: The specification workflow
+- **WHEN** the user picks `specification`
+- **THEN** the dialog has rows for `Specify`, `Review specification`, `Plan` and
+  `Validate`
+- **AND** `Land` says `Worked by the agent of Specify`, and no row names a step
+  of the subflow
+
+#### Scenario: A parallel step
+- **GIVEN** a workflow with a parallel step of two members
+- **WHEN** the user picks it
+- **THEN** the dialog has a row for each member
+
+### Requirement: Values of an agent row
+An agent row of the New dialog SHALL start with the last choice for that step of
+that workflow, where the host still has it, else with the skills of the step and
+no model.
+
+#### Scenario: A first task on a workflow
+- **GIVEN** no saved choice for `specification`
+- **WHEN** the user picks it
+- **THEN** each row has the skills of its step and says `Choose a model`
+
+#### Scenario: A second task on a workflow
+- **GIVEN** a last create on `specification` with a model and an effort in each
+  row
+- **WHEN** the user opens the dialog
+- **THEN** each row has the model and the effort of that create
+
+### Requirement: Use for all steps
+An agent row with a model SHALL have the action `Use for all steps`, which
+copies its model and its effort to each other row whose step permits the rank of
+that model. The other rows stay as they are, and the dialog names them.
+
+#### Scenario: A model that each step permits
+- **GIVEN** the model of `Specify` has the rank `frontier`, which each step of
+  `specification` permits
+- **WHEN** the user picks `Use for all steps` in that row
+- **THEN** each row has that model and that effort
+
+#### Scenario: A step that does not permit the rank
+- **GIVEN** a model of the rank `flagship`, and a step with `ranks: [balanced]`
+- **WHEN** the user picks `Use for all steps`
+- **THEN** the row of that step does not change, and the dialog names it
+
+### Requirement: Agents in the request of a new task
+The New dialog SHALL send the `workflow` and one entry in `agents` for each
+agent row, with its step or its member, its model, its effort and its skills.
+
+#### Scenario: A create on specification
+- **WHEN** the user creates a task on `specification` with a model in each row
+- **THEN** the request has the workflow `specification` and four agents, each
+  with its step
+
+### Requirement: No landing select in the New dialog
+The New dialog SHALL have no landing select: the landing of a task is the option
+of its repository.
+
+#### Scenario: The settings of a new task
+- **WHEN** the user opens the New dialog
+- **THEN** the dialog shows a workflow picker, and no landing select
+
+### Requirement: Whole settings at the narrowest window
+No setting of the New dialog SHALL be cut off at the narrowest window of the
+app, 900 by 600 pixels.
+
+#### Scenario: Settings row in a small window
+- **GIVEN** a window of 900 by 600 pixels
+- **WHEN** the user opens the dialog
+- **THEN** its three settings are side by side, each one whole in the window
+
+#### Scenario: Last agent row in a small window
+- **GIVEN** a window of 900 by 600 pixels, and a task with a workflow of three
+  columns
+- **WHEN** the user scrolls the form
+- **THEN** the last agent row comes into view
+
+### Requirement: Last choices of the New dialog
+The New dialog SHALL open on the repository and the host of the last create, and
+on the agent rows of the last create on the workflow that it shows (see "Start of
+the workflow picker").
+
+#### Scenario: Two tasks in a row
+- **GIVEN** a last task on the default workflow of its repository, with a model
+  and the effort `high` in each row
+- **WHEN** the user opens the dialog, writes a description and presses ⌘Enter
+- **THEN** the new task has the same repository, workflow, models and efforts
+
+### Requirement: Last choices across a restart
+`ariadne.settings` SHALL hold the last choices of the New dialog, so that they
+survive a restart. Choices that an earlier release saved for another kind of
+work do not count.
+
+#### Scenario: Restart after a create
+- **GIVEN** a user who created a task
+- **WHEN** the app starts again
+- **THEN** the New dialog opens with the choices of that task
+
+#### Scenario: Choices of an earlier release
+- **GIVEN** an app whose saved choices are of an earlier release, for another
+  kind than a task
+- **WHEN** the user opens the New dialog
+- **THEN** the settings have their defaults
+
+### Requirement: Last choices after a create
+The app SHALL save the last choices only after a create succeeds.
+
+#### Scenario: Refused task
+- **GIVEN** an app with no saved choice
+- **WHEN** the daemon refuses the create of a task
+- **THEN** the app saves no choice
+
+### Requirement: Value of a setting of the New dialog
+Each value in the New dialog SHALL be the user's own edit, else the saved
+choice, else the default.
+
+#### Scenario: Edit over a saved choice
+- **GIVEN** a saved model
+- **WHEN** the user picks a different model
+- **THEN** the setting shows the picked model
+
+#### Scenario: No saved choice
+- **GIVEN** no saved choice for the workflow `ship`
+- **WHEN** the user picks `ship`
+- **THEN** each agent row has the skills of its step and no model
+
+### Requirement: Setting after a saved choice that does not count
+Where a saved choice does not count, the setting SHALL be empty or on its
+default.
+
+#### Scenario: Deleted repository
+- **GIVEN** a saved repository that the host no longer has
+- **WHEN** the dialog opens
+- **THEN** the repository is empty, and the dialog asks for one
+
+#### Scenario: Skill that is gone
+- **GIVEN** a saved agent row of the step Build with a skill that is gone
+- **WHEN** the dialog opens
+- **THEN** the row has the skills of the step
+
+### Requirement: Required settings named under the form
+A required setting of the New dialog with no value SHALL be named under the
+form.
+
+#### Scenario: Empty dialog
+- **WHEN** the user opens the dialog with no value
+- **THEN** the dialog says `Write a description. Pick a repository.`
+
+#### Scenario: Agent rows with no model
+- **GIVEN** a task with a workflow of the steps Build and Test
+- **WHEN** no agent row has a model
+- **THEN** the dialog says `Choose a model for Build and Test.`
+
+### Requirement: Toast of a task created on a named host
+The toast after a create on a named host SHALL name the host. A different
+requirement says what opens after the create (see "Panel of a created task").
+
+#### Scenario: A task on box in the toast
+- **WHEN** the user creates the task "On box" on `box`
+- **THEN** the toast says "Task created" and "On box on box"
+
+### Requirement: Values of a new task from an issue
+From an issue, the New dialog SHALL take the description, the repository and the
+host of the issue.
+
+#### Scenario: Task from an issue
+- **GIVEN** a last create in the repository `site`, and an issue of `widgets`
+- **WHEN** the user opens the dialog from the issue
+- **THEN** the dialog has the description of the issue and the repository
+  `widgets`, and not `site`
+
+### Requirement: Issue in the create of the New dialog
+The create of the New dialog from an issue SHALL send the title and the URL of
+the issue.
+
+#### Scenario: Create of the task of an issue
+- **GIVEN** a New dialog from the issue `Fix the widget`
+- **WHEN** the user creates the task
+- **THEN** the request has the `title` `Fix the widget` and the URL as
+  `issue_url`
+
+### Requirement: No edit from a filled setting
+A filled setting SHALL be no edit.
+
+#### Scenario: A dialog with saved choices
+- **GIVEN** a New dialog that saved choices filled
+- **WHEN** the user presses Escape
+- **THEN** the dialog closes with no question
+
+### Requirement: Host of Create task
+Create task of an issue SHALL open the New dialog on the picked host if that
+host has the repository, else on `local`.
+
+#### Scenario: The picked host has the repository
+- **GIVEN** the pick `box`, and the repository on `local` and `box`
+- **WHEN** the user picks Create task
+- **THEN** the dialog opens on `box`
+
+#### Scenario: All hosts, with the repository on local
+- **GIVEN** the pick All hosts, and the repository on `local` and `box`
+- **WHEN** the user picks Create task
+- **THEN** the dialog opens on `local`
+
+### Requirement: Create task without the repository on local
+Create task of an issue SHALL be disabled where `local` does not have its
+repository, because the settings daemon creates each task. The menu item says
+so.
+
+#### Scenario: An issue of box alone
+- **GIVEN** the repository `acme/widgets` on `box` alone
+- **WHEN** the user opens the menu of its issue
+- **THEN** Create task is disabled, with `local has no checkout of acme/widgets`
+
+### Requirement: Optional base field of the New dialog
+The New dialog SHALL have an optional text field `Base branch`, on a line of its
+own under the settings row.
+
+#### Scenario: A task with a base
+- **GIVEN** a New dialog with each setting
+- **WHEN** the user types `release/2.1` in `Base branch` and creates
+- **THEN** the body of `POST /v1/tasks` has the `base_branch` `release/2.1`
+
+#### Scenario: A small window
+- **GIVEN** a window of 900 by 600 pixels
+- **WHEN** the user opens the dialog
+- **THEN** the field is whole in the window
+
+#### Scenario: A base that the daemon refuses
+- **GIVEN** a daemon that refuses the base `main~1`
+- **WHEN** the user creates the task
+- **THEN** the dialog shows the reason, and the field still has `main~1` (see
+  "Create that the daemon refuses")
+
+### Requirement: Base through a change of repository or host
+A change of repository or of host SHALL keep the text of `Base branch`.
+
+#### Scenario: Another repository
+- **GIVEN** a New dialog with the base `feature/search`
+- **WHEN** the user picks another repository
+- **THEN** the field has `feature/search`
+
+#### Scenario: Another host
+- **GIVEN** a New dialog with the base `feature/search`
+- **WHEN** the user picks another host
+- **THEN** the field has `feature/search`
+
+### Requirement: No saved base of the New dialog
+The base SHALL NOT be a last choice of the New dialog (see "Last choices of the
+New dialog").
+
+#### Scenario: The next task
+- **GIVEN** a task that the user created with the base `feature/search`
+- **WHEN** the user opens the dialog again
+- **THEN** the repository is the last one, and the field `Base branch` is empty
+
+### Requirement: Repository in the form of a new subtask
+The form of a new subtask SHALL show the repository of its parent, and the
+picker allows no change.
+
+#### Scenario: The repository of the parent
+- **GIVEN** a parent in the repository `/first`
+- **WHEN** the user opens the form of a new subtask
+- **THEN** the picker shows `/first` and the user cannot change it
+
+### Requirement: Loading of the fields of the task form
+The steps, the repository and the dependency options of a task form SHALL wait
+for the detail of the task, or of the parent for a new subtask, and for their
+own queries.
+
+#### Scenario: An edit of a task before its detail
+- **GIVEN** a task whose detail has not arrived
+- **WHEN** the user opens the form that edits the task
+- **THEN** the form has the Skeletons `Loading repository`, `Loading steps` and
+  `Loading dependencies`
+
+### Requirement: Parent column of a subtask
+Under `State` and `None`, the Parent column SHALL show the title of the parent
+of a subtask as a link to `?task=`. Where the parent is not loaded, the link
+reads `Parent`.
+
+#### Scenario: Subtask of the task Alpha
+- **GIVEN** a subtask of the task `Alpha` with the id `t-alpha`
+- **WHEN** the board shows the form `State` or `None`
+- **THEN** the board has a Parent column directly after Task
+- **AND** the row of the subtask has the link `Alpha` to `?task=t-alpha`,
+  outside the link of the row
+
+#### Scenario: Parent column under Parent
+- **WHEN** the board shows the form `Parent`
+- **THEN** the board has no Parent column
+
+#### Scenario: Width of the board
+- **GIVEN** a board 54rem wide with the form `None`
+- **WHEN** the board gets narrower, to 33.9rem
+- **THEN** the Parent column shows at 54rem, between the task and the workflow
+- **AND** it does not show at 33.9rem
+
+### Requirement: Parent column of a task with no parent
+The Parent column SHALL be empty for a task with no parent.
+
+#### Scenario: Task with no parent in the State form
+- **GIVEN** a task with no parent
+- **WHEN** the board shows the form `State`
+- **THEN** the row of the task has no link in the Parent column
+
+### Requirement: Names of the board columns
+One line of the tasks board SHALL name its columns: Task, Workflow, Tokens,
+Cost, Updated and PR.
+
+#### Scenario: Two subtasks of one parent
+- **WHEN** the board shows a parent with two subtasks, and no row names its host
+- **THEN** one line over the rows has the names Task, Workflow, Tokens, Cost,
+  Updated and PR
+
+### Requirement: Tokens and cost of a parent
+The row of a parent SHALL show the tokens and the cost of its tree, from the
+total of the daemon (`tree_usage`), open and folded.
+
+#### Scenario: A parent that spent more than its subtasks
+- **GIVEN** a parent with the `tree_usage` of 8 million input tokens, none
+  cached, 0.4 million output tokens and the cost 12.8, and two subtasks of 1000
+  tokens
+- **WHEN** the board shows its row
+- **THEN** the row reads `↑8M 0.0% ↓400k` and `$12.80`
+
+### Requirement: Tooltip of the tokens of a parent
+The tooltip of the Tokens cell of a parent SHALL give its own usage and the
+usage of its tree on two lines, above the lines of its steps.
+
+#### Scenario: A parent with subtasks
+- **WHEN** the pointer is on the token figure of a parent
+- **THEN** the tooltip has `This task` and `With subtasks`, each with its tokens
+  and its cost
+
+### Requirement: Usage totals from the daemon alone
+The app SHALL add up no usage of tasks or sessions, and so shows no total of the
+whole board.
+
+#### Scenario: Two parents
+- **WHEN** the board shows two parents with their tokens
+- **THEN** each row has the total that the daemon gives
+- **AND** no total of the two shows
+
+### Requirement: Mark of a parallel step
+In the Workflow cell, a parallel step SHALL be one mark in the width of a usual
+mark, which stacks one small mark for each member with its own state: later,
+current, done or failed.
+
+#### Scenario: Three members
+- **GIVEN** a parallel step with one completed member, one that works and one
+  that failed
+- **WHEN** the board shows the row of the task
+- **THEN** the mark of the step has three small marks, done, current and failed
+
+#### Scenario: The tooltip
+- **WHEN** the pointer is on that mark
+- **THEN** the tooltip names each member with its state, its model and its
+  session link
+
+### Requirement: Mark of a fan-out step
+In the Workflow cell, a fan-out step SHALL be its mark and `<done>/<all>` from
+the `subtasks` of the row, where a subtask is done when it is `finished` or
+`cancelled`. A step with no subtask has no count. The tooltip also gives the
+number of the failed subtasks.
+
+#### Scenario: Two of five
+- **GIVEN** a task whose fan-out step has five subtasks, of which one is
+  finished and one cancelled
+- **WHEN** the board shows its row
+- **THEN** the mark of that step has `2/5`
+
+#### Scenario: No subtask yet
+- **WHEN** the board shows a task before its fan-out step
+- **THEN** the mark of that step has no count
+
+#### Scenario: Subtasks that Active hides
+- **GIVEN** a task in progress whose five subtasks are all finished
+- **WHEN** the user picks Active
+- **THEN** the mark has `5/5`
+
+### Requirement: Mark of an approval
+In the Workflow cell, a step with the `approved` gate SHALL have a gate sign on
+its mark. While the task waits for its approval there, the mark has the
+attention colour and the cell says `waits for you` in place of the name of the
+step.
+
+#### Scenario: A task that waits for its approval
+- **GIVEN** a task that waits for its approval on `Review specification`
+- **WHEN** the board shows its row
+- **THEN** the mark has the attention colour, and the cell says `waits for you`
+
+#### Scenario: An approved step
+- **GIVEN** a task whose step with the `approved` gate is done
+- **WHEN** the board shows its row
+- **THEN** its mark is a check with the gate sign
+
+### Requirement: Mark of an included step
+A step that an include brought SHALL have the mark of its own form, with nothing
+that names the include.
+
+#### Scenario: An included workflow
+- **GIVEN** a task whose workflow included `develop-review-land`
+- **WHEN** the board shows its row
+- **THEN** the cell has a usual mark for each of its three steps
+
+### Requirement: One grid of the tasks board
+The tasks board SHALL be one grid, and each line takes its columns, so the
+columns align from line to line.
+
+#### Scenario: The figures of a parent and a subtask
+- **WHEN** the board shows the row of a parent and the row of a subtask
+- **THEN** their tokens end at one place, and so do their costs, each below the
+  end of its column name
+
+### Requirement: Widths at which a board column hides
+Each part of the tasks board SHALL hide below its width in this table, but the
+operation name of a review or babysit row does not hide (see "Operation name in
+the Workflow cell"):
+
+```
+name of the current step   below 60rem
+Parent column              below 54rem
+Host column                below 50rem
+Updated column             below 46rem
+PR column                  below 40rem
+```
+
+#### Scenario: Each width
+- **WHEN** the board is 33.9rem, 40rem, 46rem and 50rem wide
+- **THEN** it shows none of PR, Updated and Host, then PR, then PR and Updated,
+  then all three
+
+#### Scenario: The name of the current step
+- **WHEN** the board is 59.9rem wide, and then 60rem
+- **THEN** the name of the step does not show, and then it shows whole
+
+#### Scenario: The Parent column
+- **WHEN** a board with no group is 33.9rem wide, and then 54rem
+- **THEN** the Parent column does not show, and then it shows
+
+### Requirement: Form that the Group control starts on
+The `Group` control SHALL start on `Parent`. A saved form of an earlier release
+that no longer exists counts as `Parent`.
+
+#### Scenario: First visit to the tasks screen
+- **GIVEN** an app that has no saved form of the control
+- **WHEN** the user opens the tasks screen
+- **THEN** the control shows `Subtasks under their task`
+- **AND** the board shows each subtask below its parent
+
+### Requirement: One set of tasks in each form of Group
+Each form of `Group` SHALL show the same tasks, but for the subtasks of a folded
+parent: those that the status filter, the title search and the host selection
+leave.
+
+#### Scenario: Active filter
+- **GIVEN** a board with tasks in each status, and each fold open
+- **WHEN** the user picks each form of `Group` under the Active filter
+- **THEN** each form shows the same tasks, with no finished, no cancelled and no
+  failed one
+
+#### Scenario: Title search
+- **GIVEN** a board with a search for `later`
+- **WHEN** the user picks each form of `Group`
+- **THEN** each form shows the same tasks
+
+#### Scenario: Picked host
+- **GIVEN** the tasks `here` on `local`, and `there` and `alone there` on `box`
+- **WHEN** the user picks each form of `Group` with `box` as the picked host
+- **THEN** each form shows `there` and `alone there` alone
+
+#### Scenario: Far task under a picked host
+- **GIVEN** a task on `box`, and `box` as the picked host
+- **WHEN** the user picks each form of `Group`
+- **THEN** the row of the task names no host, and the board has no Host column
+
+#### Scenario: Far task of local
+- **GIVEN** a task that `local` holds and that runs on `box`
+- **AND** a board that reads the two hosts
+- **WHEN** the user picks each form of `Group`
+- **THEN** each form shows the row of `local` one time, with the host `box`
+- **AND** no form shows the copy of `box`
+
+#### Scenario: More tasks to load
+- **GIVEN** a host with 5 tasks that gives 3 in its first page
+- **WHEN** the user presses `Load more tasks` in a form of `Group`
+- **THEN** that form shows the 5 tasks
+
+### Requirement: Parent form of the tasks board
+The form `Parent` SHALL be the list with each subtask below its parent, the
+folds of the parents and the order of the groups (see "Row of a parent", "Place
+of a subtask row", "Bands of the groups").
+
+#### Scenario: Subtasks of two parents
+- **GIVEN** a board with two tasks that each have subtasks
+- **WHEN** the user picks `Subtasks under their task`
+- **THEN** the board shows two parents, each with its own subtasks below it
+
+### Requirement: One flat list of the None form
+The form `None` SHALL be one flat list, with no indentation and no chevron.
+
+#### Scenario: Subtasks of two parents with no group
+- **GIVEN** a board with two tasks that each have subtasks
+- **WHEN** the user picks `No group`
+- **THEN** the board shows each task in one list
+- **AND** the board shows no section line, and the Parent column names each
+  parent
+
+### Requirement: Empty State and None forms of the board
+With no task to show, `State` and `None` SHALL have one muted line that says so.
+
+#### Scenario: Board with no task left
+- **GIVEN** a board whose status filter leaves no task
+- **WHEN** the board shows the form `State` or `None`
+- **THEN** the board shows the line `No tasks`
+
+#### Scenario: Active filter with more pages
+- **GIVEN** a host with more pages, whose loaded tasks are finished
+- **WHEN** the board shows the form `None` under the Active filter
+- **THEN** the line says `No active tasks loaded`
+
+#### Scenario: Host that did not answer
+- **GIVEN** a host whose tasks did not load, and no other task to show
+- **WHEN** the board shows the form `State` or `None`
+- **THEN** the line says `Tasks are not loaded`, and not that there is no task
+
+#### Scenario: First read of the tasks
+- **GIVEN** a first read of the tasks that has no answer yet
+- **WHEN** the board shows the form `State` or `None`
+- **THEN** the line says `Tasks are not loaded`
+- **AND** it says `No tasks` after an answer with no task
+
+### Requirement: Saved folds of the tasks board
+The app SHALL keep each fold of the tasks board in `localStorage`, across a
+restart.
+
+#### Scenario: Folds of two sections
+- **GIVEN** a user who unfolded `Done` and folded `Waiting`
+- **WHEN** the app starts again
+- **THEN** `Done` shows its tasks, and `Waiting` shows its line alone
+
+#### Scenario: Folds of two parents
+- **GIVEN** a user who folded the parent `Alpha` in progress and unfolded the
+  finished parent `Beta`
+- **WHEN** the app starts again
+- **THEN** `Alpha` is folded and `Beta` is unfolded
+
+### Requirement: Pair rows under Parent and None
+Under `Parent` and `None`, a review or babysit row SHALL show directly under its
+original task, in the group of that task.
+
+#### Scenario: Pair under a subtask
+- **GIVEN** a subtask `Dense`, and a review of its request
+- **WHEN** the board shows the form `Parent`
+- **THEN** the review is in the group of the parent of `Dense`, directly under
+  `Dense`
+
+#### Scenario: Pair in the flat list
+- **GIVEN** a review with newer activity than each other task
+- **WHEN** the board shows the form `None`
+- **THEN** the review stands directly under its original task, and not first
+
+### Requirement: Fold of a pair row with its group
+A review or babysit row under its original task SHALL fold with the group of
+that task.
+
+#### Scenario: Fold of the parent
+- **GIVEN** a parent with a subtask, and a review and a babysit under that
+  subtask
+- **WHEN** the user folds the parent
+- **THEN** the board shows none of the three rows
+
+### Requirement: Group with a pair row that needs the user
+A group SHALL sort as a group that needs the user when a review or babysit row
+under one of its tasks needs the user (see "Group that needs the user").
+
+#### Scenario: Failed review under a subtask
+- **GIVEN** a parent with a failed review under one of its subtasks
+- **AND** a newer task in progress with no subtask
+- **WHEN** the board shows the form `Parent`
+- **THEN** the parent stands above the newer task
+
+### Requirement: Menu triggers in the panels
+Each menu trigger of a panel, `More task actions`, `More session actions` and
+`More pull request actions`, SHALL be an icon button. The actions of the panel
+are in that menu (see "Actions of a panel in the pane").
+
+#### Scenario: A task on its fan-out step
+- **GIVEN** the panel of a task in progress on its fan-out step
+- **WHEN** the user opens `More task actions`
+- **THEN** the menu has `New subtask` and `Cancel task`
+- **AND** neither of these actions shows as an icon button
+
+#### Scenario: A form from the menu
+- **GIVEN** the form that `New subtask` of the menu opened
+- **WHEN** the user presses Escape
+- **THEN** the focus is on `More task actions`
+
+#### Scenario: A task with no subtask yet
+- **WHEN** the empty list of the Subtasks tab shows
+- **THEN** its `New subtask` action is an icon button
+
+### Requirement: Cancel of a task with subtasks
+The dialog of Cancel task SHALL say how many subtasks the cancel also ends,
+where the task has subtasks that have not ended.
+
+#### Scenario: A parent with two open subtasks
+- **GIVEN** a task in progress with two subtasks that have not ended
+- **WHEN** the user picks Cancel task
+- **THEN** the dialog says that two subtasks are cancelled too
+
+### Requirement: One icon of each tab concept
+One tab concept SHALL have one icon in the whole app. Sessions has the same icon
+in the task and pull request panes. These are the concepts:
+
+```
+Panes and pages     Description, History, Diff, Subtasks, Sessions, Console,
+                    Agent activity, Pull requests, Issues, Learned, AI, Write,
+                    Preview
+Tasks board         Active, All, Finished
+Settings dialog     Connection, Display, Updates, Terminal, Webhook tunnel,
+                    Diagnostics
+```
+
+#### Scenario: Sessions in two panes
+- **WHEN** the panes of a task and a pull request show
+- **THEN** the tab `Sessions` has the same icon in each pane
+
+#### Scenario: Two concepts
+- **WHEN** the tabs of two different concepts show
+- **THEN** their icons are different
+
+### Requirement: Parent in the breadcrumb of a subtask
+The breadcrumb of a subtask SHALL show a Skeleton while its parent loads.
+
+#### Scenario: A subtask panel before its parent
+- **GIVEN** a subtask whose parent has not loaded
+- **WHEN** its panel shows
+- **THEN** a Skeleton named `Loading parent` is in the breadcrumb
+- **AND** no button to the parent shows
+
+### Requirement: Conditions of the actions in a session row
+Switch, Resume and Kill in a session row menu SHALL show under the conditions of
+the session panel.
+
+#### Scenario: A live session
+- **WHEN** the user opens the menu of a live session
+- **THEN** it has Kill and no Resume
+
+#### Scenario: An ended session of a cancelled task
+- **WHEN** the user opens the menu of an ended session of a cancelled task
+- **THEN** it has Resume, no Kill and no Switch
+
+### Requirement: Frame controls with no row of their own
+A pane SHALL have no row for its frame controls.
+
+#### Scenario: Top of a task panel
+- **WHEN** a task panel with no breadcrumb shows
+- **THEN** the first row of its header is the title row, with Pin, Expand and
+  Close on it
+
+### Requirement: Title row that ends with the controls
+The title row of each panel and of each session drill-down SHALL end with the
+menu, then Pin, Expand and Close, and SHALL have no other icon.
+
+#### Scenario: Task panel
+- **GIVEN** a task panel 384px wide in a window that can pin
+- **WHEN** the user looks at its title row
+- **THEN** the row has the title, then `More task actions`, `Pin inspector`,
+  `Expand the panel` and `Close`, on one line
+
+#### Scenario: Session of a pull request
+- **WHEN** the user opens a session from a pull request panel
+- **THEN** the title row ends with `More session actions`, `Pin inspector`,
+  `Expand the panel` and `Close`
+
+### Requirement: One size for the icon buttons of a header
+The icon buttons of one header SHALL have one size, also the clear button of a
+scope chip: 2rem in the screen header, 1.75rem in the other headers.
+
+#### Scenario: Clear button of the task chip
+- **WHEN** the Sessions screen shows the sessions of one task
+- **THEN** the button `Show sessions for every task` is 32px wide and 32px high,
+  as each other icon button of that header
+
+#### Scenario: Buttons of a panel header
+- **WHEN** a task panel shows
+- **THEN** its menu, Pin, Expand and Close are each 28px wide and 28px high
+
+### Requirement: No fact without a value
+A fact with no value SHALL NOT show. No block shows a dash or placeholder words.
+
+#### Scenario: Task with no worktree, commit and request
+- **WHEN** a task panel shows a task with no worktree, no merge commit, no
+  request, no parent and no issue
+- **THEN** the block has `Branch`, `Base`, `Landing` and `Tokens` alone
+
+#### Scenario: Model with few fields
+- **GIVEN** a gateway that gives no type, context window, owner and date of a
+  model
+- **WHEN** the user opens the sheet of the model from any cell of its row
+- **THEN** the sheet has none of these facts
+
+#### Scenario: AI output with no probability
+- **WHEN** the learned permission sheet shows an output with a danger alone
+- **THEN** it shows `AI label` and `Danger`, and no probability, threshold, cap
+  or risk tags
+
+### Requirement: Facts of a session in its panel
+The session panel SHALL show these facts, in this order: `Task`, `Pull request`,
+`Step`, `Model`, `Continues`, `Directory`, `Agent session id`, `Tokens`, `Needs
+attention since`.
+
+#### Scenario: Session with each fact
+- **GIVEN** a session with a value for each fact
+- **WHEN** the user opens its own panel
+- **THEN** the block has the nine facts in that order
+
+#### Scenario: Session with no task
+- **GIVEN** a session that has only a model
+- **WHEN** the user opens its panel
+- **THEN** the block has `Model` and `Tokens`
+
+### Requirement: Repository and base in the task facts
+`Repository` SHALL show the folder of the repository of the task. `Base` shows
+its base in effect (see "Base fact of a task").
+
+#### Scenario: Task with no named base
+- **GIVEN** a task in the repository `/home/me/dev/ariadne` with the base branch
+  `main`
+- **WHEN** the user opens its panel
+- **THEN** `Repository` shows `ariadne`, and `Base` shows `main`
+
+#### Scenario: Task with a named base
+- **GIVEN** a task with the named base `feature/search` in that repository
+- **WHEN** the user opens its panel
+- **THEN** `Repository` shows `ariadne`, and `Base` shows `feature/search`
+- **AND** the Repositories screen shows `main` for the repository
+
+### Requirement: Host of a session row outside the pick
+Under a task chip, each row of a session that runs on a host outside the pick
+SHALL name that host.
+
+#### Scenario: A task with sessions on two hosts
+- **GIVEN** the pick `box`, and the tree chip of a task with a session on
+  `local` and a subtask session on `box`
+- **WHEN** the screen shows the two rows
+- **THEN** the row of the first session names `local`, and the other row names
+  no host
+
+### Requirement: Value that takes the full width of a facts block
+One long value (a path, a branch, a key, a text over 40 characters) or a list
+SHALL take the full width of a facts block. The limit holds for each free text,
+such as a title, a model pin with its effort or an owner.
+
+#### Scenario: Text at the limit
+- **GIVEN** a facts block 544px wide
+- **WHEN** it shows a text of 40 characters and a text of 41 characters
+- **THEN** the first takes one column, and the second the full width
+
+#### Scenario: Model with a long name
+- **WHEN** a session panel shows the pin
+  `claude-agent-acp:claude-sonnet-5-with-a-long-name`
+- **THEN** `Model` takes the full width
+- **AND** the short pin `stub:model` takes one column
+
+#### Scenario: Worktree of a task
+- **WHEN** a task panel shows the worktree of the task
+- **THEN** `Worktree` takes the full width
+
+### Requirement: Open console of a task on a named host
+The entry "Open console" of the menu of the task panel SHALL pass the id of the
+task and the name of its host to `open_console`, which attaches to the agent of
+the current step (`command-line-interface`, "Attach during a wait").
+
+#### Scenario: A task on box
+- **GIVEN** the panel of a task on `box`
+- **WHEN** the reader picks "Open console"
+- **THEN** the app calls `open_console` with the id of the task and the host
+  `box`
+
+### Requirement: Workflow help after comments and blank lines
+The help of the workflow editor SHALL work in a document that starts with blank
+lines or comments.
+
+#### Scenario: Two blank lines at the start
+- **GIVEN** a document with two blank lines and a comment before `name: demo`
+- **WHEN** the cursor is at the start of a line of its first step
+- **THEN** the editor offers the keys of a step
+
+### Requirement: Help at the top of a workflow document
+At the top of the document, the workflow editor SHALL offer `name:`,
+`description:` and `steps:`, except a key that the document already has. It
+offers nothing in the value of `name` or of a `description`.
+
+#### Scenario: An empty document
+- **WHEN** the cursor is at the start of an empty document
+- **THEN** the editor offers `name:`, `description:` and `steps:`
+
+#### Scenario: The cursor in the name
+- **WHEN** the cursor is after `name: ` on its line
+- **THEN** the editor offers nothing
+
+### Requirement: Completion of an include
+At the start of an entry of a list of steps, the workflow editor SHALL offer
+`id:` and `include:`. After `include:`, it offers each workflow of the catalog
+but the one that the document names, with its description as the detail.
+
+#### Scenario: An include of a shipped workflow
+- **GIVEN** the document of the workflow `release`, and the catalog with
+  `develop-review-land`
+- **WHEN** the cursor is after `- include: `
+- **THEN** the editor offers `develop-review-land` with its description, and not
+  `release`
+
+### Requirement: Fan-out step in the workflow preview
+The preview SHALL draw the subflow of a fan-out step inside its card, as a rail
+of its own with the heading `Each subtask runs`.
+
+#### Scenario: The plan step of specification
+- **WHEN** the preview shows `specification`
+- **THEN** the card of `Plan` has a rail with Develop, Review and Land, numbered
+  from `1`
+
+### Requirement: Parallel step in the workflow preview
+The preview SHALL draw the members of a parallel step side by side inside its
+card, with no number on them. Where the preview is too narrow, they stand one
+below the other.
+
+#### Scenario: Two members
+- **WHEN** the preview shows a parallel step with two members
+- **THEN** its card has the card of each member, with its title, its skills and
+  its ranks
+
+### Requirement: Include in the workflow preview
+The preview SHALL draw an include as one card with the name and the description
+of its workflow, which opens to the steps of that workflow.
+
+#### Scenario: An include of develop-review-land
+- **WHEN** the preview shows a draft with that include, and the user opens its
+  card
+- **THEN** the card shows Develop, Review and Land
+
+### Requirement: Description in the workflow preview
+The preview SHALL show the `description` of the workflow above its first step,
+where the document has one.
+
+#### Scenario: A workflow with a description
+- **WHEN** the preview shows `develop-review-land`
+- **THEN** its description stands above the step Develop
+
+### Requirement: Workflow with an invalid document
+The Workflows screen SHALL show a workflow whose entry has `invalid` with its
+text in the editor, the refusal on its line, and no preview. The row of the
+picker has a mark that says that no new task can run on it.
+
+#### Scenario: A document that the upgrade could not convert
+- **GIVEN** a stored workflow with `invalid` on line 3
+- **WHEN** the user opens it on the Workflows screen
+- **THEN** the editor shows its text and marks line 3 with the refusal
+
+#### Scenario: A save of a good document
+- **GIVEN** the same workflow
+- **WHEN** the user writes a YAML document over it and saves
+- **THEN** the mark goes away, and the preview shows its steps
+
+### Requirement: Specification scope on the Skills screen
+The Skills screen SHALL show the scope of a skill as a word, with
+`Specification` for the scope `specification`, and SHALL offer it among the
+scopes of a new skill.
+
+#### Scenario: The openspec skill
+- **WHEN** the user opens the skill `openspec` on the Skills screen
+- **THEN** it has the scope `Specification` and the mark `shipped`
+- **AND** the user can edit and reset it
+
+### Requirement: Use of the openspec skill on the Skills screen
+The Skills screen SHALL say on a skill of the scope `specification` that Ariadne
+adds it to the agents of a specification (`specification-tools`, "Skill of a
+specification tool").
+
+#### Scenario: The note
+- **WHEN** the user opens the skill `openspec`
+- **THEN** a note says which agents get it
+
+### Requirement: Landing and Specification of the repository dialog
+The repository dialog SHALL have the select `Landing`, with `Merge` and
+`Request`, and the select `Specification`, with each specification tool that
+Ariadne knows. A new repository starts on `Merge` and `OpenSpec`. An edit shows
+the stored values.
+
+#### Scenario: A new repository
+- **WHEN** the user opens the dialog of a new repository
+- **THEN** `Landing` shows `Merge` and `Specification` shows `OpenSpec`
+
+#### Scenario: An edit to Request
+- **GIVEN** a repository on `Merge`
+- **WHEN** the user picks `Request` and saves
+- **THEN** the app sends `"landing": "pr"`, and no other option of the
+  repository changes
+
+#### Scenario: One tool
+- **GIVEN** an Ariadne that knows OpenSpec alone
+- **WHEN** the user opens the select `Specification`
+- **THEN** it offers `OpenSpec` alone
+
+### Requirement: Landing and specification of a repository row
+The Setup cell of a repository row SHALL have one pill for the landing and one
+for the specification tool, beside the pill of the default workflow.
+
+#### Scenario: A repository on a request
+- **GIVEN** a repository with the landing `pr` and the specification tool
+  `openspec`
+- **WHEN** the table shows its row
+- **THEN** the cell has the pills `Request` and `OpenSpec`
+
+### Requirement: Node warning in the Review step
+The Review step of Add machine SHALL show the Node warning of the inspection as
+a warning with its text, and the user can still add the machine.
+
+#### Scenario: A machine with no Node
+- **GIVEN** an inspection whose answer warns that `npx` is not on the machine
+- **WHEN** the dialog shows the Review step
+- **THEN** the warning shows, and the button that adds the machine is enabled
+
+### Requirement: Problem of a host of the release before in the app
+The Hosts screen SHALL show a host of the release before with its one sync
+problem, which says to update the host (`hosts`, "Problem of a host of the
+release before"). The screen adds no second message for it.
+
+#### Scenario: A host that is not updated
+- **GIVEN** a ready host of the release before
+- **WHEN** the user opens the Hosts screen
+- **THEN** its row has one problem, with the text of the daemon
+
+### Requirement: One height of the screen header
+The shell SHALL have one screen header, 3rem high.
+
+#### Scenario: The header of the Tasks screen
+- **WHEN** the Tasks screen is open in a window 1400 CSS pixels wide
+- **THEN** its screen header is 48 CSS pixels high
+
+### Requirement: One level-one heading with the screen name
+The screen header SHALL have the name of the screen as its only `h1`.
+
+#### Scenario: The name of the Tasks screen
+- **WHEN** the Tasks screen is open
+- **THEN** the page has one `h1`, with the text `Tasks`
+
+#### Scenario: The description of a screen
+- **GIVEN** a screen with a description
+- **WHEN** the pointer is over the name of the screen in the header
+- **THEN** a tooltip shows the description
+
+### Requirement: Controls inline in the screen header
+The screen header SHALL show all controls inline if they fit.
+
+#### Scenario: A wide Tasks screen
+- **WHEN** the Tasks screen is open in a window 1400 CSS pixels wide
+- **THEN** the header shows `Group` and `Tree` inline
+- **AND** it has no **Filters** button
+
+### Requirement: Filters button for the controls that do not fit
+If the controls do not all fit, the screen header SHALL reserve room for one
+**Filters** button and put the controls that do not fit, in order, in the
+popover of that button.
+
+#### Scenario: A narrow Tasks screen
+- **GIVEN** the Tasks screen in a window 900 CSS pixels wide
+- **WHEN** the user clicks **Filters**
+- **THEN** the popover shows `Tree`
+
+#### Scenario: A folded filter of the Sessions screen
+- **GIVEN** the route `#/sessions?q=build` in a window 900 CSS pixels wide
+- **WHEN** the user picks **Last 7 days** in the activity filter of the popover
+- **THEN** the URL has `?since=`
+- **AND** the URL keeps `?q=build`
+
+### Requirement: Fixed header controls as icons
+Below 72rem, the fixed controls of the screen header, which are the status tabs
+of the tasks and the attention control, SHALL show icons without labels.
+
+#### Scenario: A Tasks header of 60rem
+- **WHEN** the header of the Tasks screen is 60rem wide
+- **THEN** the status tabs show their icons without labels
+- **AND** the attention control shows its icon without a label
+
+#### Scenario: Fixed controls that fit
+- **WHEN** the window of the Tasks screen has a width from 920 to 1280 CSS
+  pixels
+- **THEN** the title and the fixed controls fit in the header
+
+### Requirement: One row of the screen header
+The screen header SHALL stay one row high at every window width, also with a
+pinned inspector.
+
+#### Scenario: A pinned inspector beside the Tasks screen
+- **GIVEN** a window 1152 CSS pixels wide with a pinned inspector
+- **WHEN** the header of the Tasks screen is 576 CSS pixels wide
+- **THEN** the header is 48 CSS pixels high
+
+#### Scenario: A narrow window
+- **WHEN** the window becomes 900 CSS pixels wide
+- **THEN** the height of the header does not change
+
+### Requirement: One detail pane over the screen
+The details of a task, a session and a pull request (`pull-requests`) SHALL
+occupy one pane that floats over the screen at its right edge.
+
+#### Scenario: An open task
+- **WHEN** the user opens `#/tasks?task=t1`
+- **THEN** a pane with the task floats over the board
+- **AND** the pane is not a modal dialog
+
+### Requirement: Pane contents that the URL selects
+The URL SHALL select the contents of the pane.
+
+#### Scenario: Another task in the URL
+- **GIVEN** a pane that shows the task of `?task=t1`
+- **WHEN** the URL changes to `?task=t2`
+- **THEN** the same one pane shows the task `t2`
+
+### Requirement: Full screen behind the pane
+The screen SHALL keep its full width and its layout behind the pane.
+
+#### Scenario: The board behind an open task
+- **WHEN** a task is open over the board
+- **THEN** the board is alone in its row of the shell, at its full width
+
+### Requirement: Close by a click on the scrim
+A click on the scrim SHALL close the pane, the same as the close button.
+
+#### Scenario: A click beside an open task
+- **GIVEN** the URL `#/tasks?task=t1`
+- **WHEN** the user clicks the scrim
+- **THEN** the pane closes and the URL is `#/tasks`
+
+#### Scenario: The scrim of an expanded pane
+- **GIVEN** a pane that is expanded
+- **WHEN** the user clicks the scrim
+- **THEN** the pane closes
+
+### Requirement: Session drill-downs in the same pane
+A session drill-down SHALL use the same pane.
+
+#### Scenario: A session of a task
+- **WHEN** the user opens `#/tasks?task=t1&tab=sessions&session=s1`
+- **THEN** the one pane shows the session `s1`
+
+### Requirement: Focus on the opener after a close
+A close of the pane SHALL return the focus to the control that opened it, where
+that control is still on the screen.
+
+#### Scenario: A task opened from the board
+- **GIVEN** a task that the user opened by its link on the board
+- **WHEN** the pane closes
+- **THEN** that link has the focus
+
+#### Scenario: An expanded pane
+- **GIVEN** a task that the user opened by its link on the board and expanded
+- **WHEN** the pane closes
+- **THEN** that link has the focus
+
+### Requirement: Scroll of the pane body
+The body of the pane SHALL scroll within the height that remains, with one
+full-height child for the session view.
+
+#### Scenario: A long task
+- **WHEN** the contents of a task are higher than the space below the header
+- **THEN** the body of the pane scrolls
+
+#### Scenario: A session in the pane
+- **WHEN** the pane shows a session
+- **THEN** the session view fills the height of the body
+
+### Requirement: Nonmodal region of the pinned inspector
+The pinned inspector SHALL remain a named nonmodal region.
+
+#### Scenario: A pinned task
+- **WHEN** the user pins the pane of the task `Ship the widget`
+- **THEN** the pane is a region with the name `Ship the widget`, and no modal
+  dialog
+
+### Requirement: Overlay after an unpin
+After **Unpin inspector**, the next pane SHALL open as an overlay.
+
+#### Scenario: A task after an unpin
+- **GIVEN** a pane that the user unpinned and closed
+- **WHEN** the user opens a task
+- **THEN** its pane is not pinned
+- **AND** its header has **Pin inspector** with `aria-pressed` at `false`
+
+### Requirement: Filters that a carried panel leaves behind
+The link of a sidebar entry SHALL take no filter of the screen that it leaves.
+
+#### Scenario: A search on the Tasks screen
+- **GIVEN** a pinned task panel at `#/tasks?task=t1&q=x&status=all`
+- **WHEN** the user clicks **Hosts**
+- **THEN** the URL has `?task=t1`, and no `?q=` and no `?status=`
+
+### Requirement: Pinned task panel on every screen
+A pinned task panel SHALL stay open on every screen.
+
+#### Scenario: A pinned task on the Skills screen
+- **GIVEN** a pinned task panel on the board
+- **WHEN** the user clicks **Skills**
+- **THEN** the URL is `#/skills?task=t1` and the task panel is open
+
+### Requirement: Session picked beside a carried task panel
+A session that the user picks from the list SHALL replace the carried panel.
+
+#### Scenario: A session row beside a carried task
+- **GIVEN** a pinned pane at `#/sessions?panel_task=t1`
+- **WHEN** the user picks the row of the session `s1`
+- **THEN** the URL is `#/sessions?session=s1` and the pane is pinned
+
+### Requirement: Breadcrumb in the place of a Back button
+A session drill-down SHALL have its breadcrumb in the place of a "Back to …"
+button.
+
+#### Scenario: A session of a task
+- **WHEN** the user opens a session in the panel of its task
+- **THEN** the header has the breadcrumb of the task, and no `Back to …` button
+
+### Requirement: Failed refetch of a panel with cached data
+A failed refetch of a task that is already cached SHALL show that task, under
+its one title, with one inline notice above it. It does not show a second title,
+and the panel is not lost.
+
+#### Scenario: A task panel whose daemon is busy
+- **GIVEN** an open panel of a cached task
+- **WHEN** a refetch of the task fails
+- **THEN** the panel shows the task with one title
+- **AND** one notice is above its content
+
+### Requirement: Load error of a first read
+A read that never succeeded SHALL show the load error, and not the refresh
+warning.
+
+#### Scenario: A first read of the tasks that fails
+- **GIVEN** no cached tasks
+- **WHEN** the read of the tasks fails
+- **THEN** the board shows the error `Could not load tasks` with its reason
+- **AND** it does not say that the content may be outdated
+
+#### Scenario: A table with no cached rows
+- **WHEN** the first read of a table of profiles fails
+- **THEN** it shows `Could not load profiles`, and not `Could not refresh
+  profiles`
+
+### Requirement: Switch entry of the plus menu
+The plus menu SHALL have Switch agent/model where the task of the session is not
+cancelled.
+
+#### Scenario: A session of a cancelled task
+- **GIVEN** a session whose task is cancelled
+- **WHEN** the user opens the plus menu
+- **THEN** the menu has no `Switch agent/model`
+
+### Requirement: URL of the event stream of a host
+The app SHALL build the URL of the event stream of a host from the address of
+the host and the filters of the stream.
+
+#### Scenario: A stream of one task on box
+- **GIVEN** the host `box` at `http://box.test:7676`
+- **WHEN** the app opens a stream of `box` for the task `t1`
+- **THEN** the URL is `http://box.test:7676/v1/events/stream?task=t1`
+
+#### Scenario: A host that the app cannot reach
+- **WHEN** the app asks for the stream URL of a host that is down
+- **THEN** there is no URL
+
+### Requirement: Keys of the host of an event
+Each event SHALL patch and invalidate the keys of the host that it came from.
+
+#### Scenario: A new task on box
+- **WHEN** the stream of `box` sends a `task_created`
+- **THEN** the app has the task under the keys of `box`
+- **AND** the app does not have it under the keys of `local`
+
+### Requirement: Host at the start of each query key
+Every query key of the app SHALL start with its host: `[host, entity, "list" |
+"detail", ...]`.
+
+#### Scenario: One task id on two hosts
+- **GIVEN** a task with the id `t1` on `local` and one with the id `t1` on `box`
+- **WHEN** the app reads the two tasks
+- **THEN** the app keeps the two answers apart
+
+### Requirement: Lists of an entity on one host
+The app SHALL be able to invalidate the lists of an entity on one host alone.
+
+#### Scenario: The tasks of box
+- **GIVEN** cached task lists of `local` and `box`
+- **WHEN** a `task_created` arrives from `box`
+- **THEN** the app reads the task lists of `box` again
+- **AND** the app does not read those of `local` again
+
+### Requirement: Link without a host param
+A link without `?host=` SHALL resolve to `local`.
+
+#### Scenario: A link to a task
+- **WHEN** the user opens `/tasks?task=t1`
+- **THEN** the app reads the task `t1` from `local`
+
+### Requirement: One list query for each selected host
+For a list over many hosts, the app SHALL run one list query for each selected
+host.
+
+#### Scenario: The tasks of two hosts
+- **GIVEN** the selected hosts `local` and `box`
+- **WHEN** a screen lists the tasks
+- **THEN** the app sends one `GET /v1/tasks` to `local` and one to `box`
+
+### Requirement: Host of each row of a list over many hosts
+Each row of a list over many hosts SHALL carry the host that the app read it
+from.
+
+#### Scenario: One task of each host
+- **GIVEN** a task on `local` and a task on `box`
+- **WHEN** a screen lists the tasks of the two hosts
+- **THEN** the first row has the host `local`, and the second one `box`
+
+### Requirement: Sessions tab of a task on a named host
+The Sessions tab of a task panel SHALL open the sessions of a named host on that
+host, as the session panel does (see "Streams of a session on its host").
+
+#### Scenario: A session of a task on box
+- **GIVEN** the panel of a task on `box`
+- **WHEN** the reader opens a session from its Sessions tab
+- **THEN** the app opens the stream of that session on `box`
+
+### Requirement: Host on a row under a pick that is gone
+A saved pick that `GET /v1/hosts` no longer lists SHALL count as All hosts for
+the host on a row.
+
+#### Scenario: The saved pick gone on the tasks board
+- **GIVEN** the saved pick `gone`, the listed hosts `local` and `box`, and a
+  task on each
+- **WHEN** the tasks board shows the tasks
+- **THEN** each row has the icon of its host
+
+#### Scenario: The saved pick gone on the sessions screen
+- **GIVEN** the saved pick `gone`, and a session on `box`
+- **WHEN** the sessions screen shows the session
+- **THEN** its row has the icon of `box`
+
+### Requirement: Host in the heading of a panel
+The task and session panels SHALL name their host when a named host is listed,
+under any pick. Each one names it by its icon in its heading.
+
+#### Scenario: The panel of a local task
+- **GIVEN** the hosts `local` and `box`
+- **WHEN** the reader opens the panel of a task on `local`
+- **THEN** the heading has the icon of `local`
+
+#### Scenario: The panel of a task on box
+- **GIVEN** the pick `box`
+- **WHEN** the reader opens the panel of a task on `box`
+- **THEN** the heading has the icon of `box`
+
+#### Scenario: The panel of a session on box
+- **WHEN** the reader opens the panel of a session on `box`
+- **THEN** the heading has the icon of `box`
+
+### Requirement: Host and reason in an error
+An error of a named host SHALL name the host and give its reason.
+
+#### Scenario: The tasks of box fail
+- **GIVEN** the pick `box`
+- **WHEN** `box` fails to list its tasks with "box is broken"
+- **THEN** the board shows an error state with "Could not load tasks on box" and
+  "box is broken"
+
+### Requirement: Line for the hosts that a screen does not show
+With more than one listed host in the selection, the tasks board and the
+sessions screen SHALL each show one line, "Not shown". It names each listed host
+that the screen does not read, with its host icon and the reason that the
+settings daemon gives.
+
+#### Scenario: A host that is down on the tasks board
+- **GIVEN** the listed hosts `local` and `box`, where `box` is down with
+  "connection refused"
+- **WHEN** the tasks board shows its rows under All hosts
+- **THEN** the line reads "Not shown:" with the icon of `box`, `box` and
+  "(connection refused)"
+
+#### Scenario: A host that is down on the sessions screen
+- **GIVEN** the same hosts, and a session on `local`
+- **WHEN** the sessions screen shows its rows under All hosts
+- **THEN** the screen has the same line, and the row has the icon of `local`
+
+### Requirement: Line for a host that still loads
+While one host has not answered and a different host has, the tasks board and
+the sessions screen SHALL show a line "Still loading", which names the host that
+loads with its host icon.
+
+#### Scenario: Box loads on the tasks board
+- **GIVEN** `local`, which answered with one task
+- **WHEN** `box` has not answered
+- **THEN** the board has the task and the line "Still loading:" with the icon of
+  `box`
+
+#### Scenario: Box loads on the sessions screen
+- **GIVEN** `local`, which answered with one session
+- **WHEN** `box` has not answered
+- **THEN** the screen has the session and the line "Still loading:" with the
+  icon of `box`
+
+### Requirement: Skeleton rows of a multi-host list
+A multi-host list SHALL retain the rows that arrived and append skeleton rows
+while other hosts load.
+
+#### Scenario: Tasks of one of two hosts
+- **GIVEN** the tasks of `local` and no answer of `box`
+- **WHEN** the tasks board shows
+- **THEN** the tasks of `local` show, with skeleton rows below them
+
+### Requirement: Create task in the Issues menu
+The Issues menu SHALL offer **Create task**, which opens the New dialog on the
+issue (see "Values of a new task from an issue").
+
+#### Scenario: Pick Create task
+- **WHEN** the user picks **Create task** in the menu of the issue #12
+- **THEN** the New dialog opens on the facts of the issue #12
+
+### Requirement: Task status before Switch
+Switch in a session row menu SHALL wait for the task status, which the first
+opening of the menu loads.
+
+#### Scenario: A slow task
+- **GIVEN** a session of a task whose status is not read
+- **WHEN** the user opens its row menu for the first time
+- **THEN** the app reads the task, and Switch is not enabled before the answer
+
+#### Scenario: Switch to a successor
+- **GIVEN** the task status is loaded
+- **WHEN** the user picks Switch, a model and an effort, and the daemon answers
+  with a successor
+- **THEN** the app opens the successor
+
+### Requirement: Group control in the header
+The `Group` control SHALL stand in the header of the tasks screen.
+
+#### Scenario: Header of the tasks screen
+- **WHEN** the user opens the tasks screen
+- **THEN** its header has a select with the accessible name `Group`
+
+### Requirement: One style of the header titles
+The titles of a screen, a pane, a sheet and a dialog SHALL have one style.
+
+#### Scenario: Titles of the Tasks screen
+- **WHEN** the user opens a task panel, the settings and the daemon logs over
+  the Tasks screen
+- **THEN** each title has the font, the size, the weight and the line height of
+  the title of the screen
+
+### Requirement: Name of each header icon button
+Each icon button of a header SHALL have an accessible name, also the clear
+button of a scope chip.
+
+#### Scenario: Narrowest Tasks header
+- **GIVEN** a header 36rem wide on the Tasks screen
+- **WHEN** a screen reader reads its icon buttons
+- **THEN** each one has a name
+
+### Requirement: Text size of the small copy control
+The small copy control beside an id or a path SHALL keep the size of its text,
+because it is a part of that value.
+
+#### Scenario: Copy control beside the id of a task
+- **WHEN** the header of a task panel shows the id of the task
+- **THEN** its copy control has the size of the text of the id, and not 1.75rem
+
+### Requirement: Tabs as high as the buttons of a screen header
+The tabs of a screen header SHALL be as high as its buttons at each width.
+
+#### Scenario: Tasks header at two widths
+- **WHEN** the header of the Tasks screen is 576px wide, and then 1152px wide
+- **THEN** its tabs are 32px high at each width
+
+### Requirement: Style of a link in a facts block
+A link in a facts block SHALL have one style: an underline on hover.
+
+#### Scenario: Issue of a task
+- **WHEN** the user points at the issue link of a task
+- **THEN** the link gets an underline

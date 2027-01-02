@@ -571,9 +571,10 @@ row by hand.
 
 A row or a panel shows the icon only where `useRowsShowHost()` or
 `usePanelShowsHost()` (`hooks/use-host-label.ts`) says so. `desktop-app`,
-"Host on a row under All hosts" and the requirements after it, define when. The tasks board and sessions screen also read
-`useHostSelection()` (`hooks/use-host-filter.ts`). `HostCoverage` shows absent
-hosts (`desktop-app`, "Hosts that a screen does not show").
+"Host on a row of a list over all hosts" and the requirements after it, define
+when. The tasks board and sessions screen also read `useHostSelection()`
+(`hooks/use-host-filter.ts`). `HostCoverage` shows absent hosts (`desktop-app`,
+"Line for the hosts that a screen does not show").
 
 ### The event stream
 
