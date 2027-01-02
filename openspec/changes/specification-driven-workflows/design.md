@@ -1,0 +1,1431 @@
+# Design
+
+## Context
+
+See `proposal.md` for the reason of the change. This document says how to build
+it, and it holds the decisions that the specification tasks of the goal share.
+The first of them wrote the model: the deltas of `workflows`,
+`goal-and-task-lifecycle` and `repositories-branches-and-worktrees`. The flow,
+the surfaces and the hosts add their deltas and their decisions to this folder.
+
+What exists, and what shapes the approach:
+
+- **The parser** (`crates/ariadne-core/src/workflow.rs`) reads a document line by
+  line. The first line is `workflow <name>`, a column line is `<id>[<Title>]`, and
+  a body line is one of four keys (`skills:`, `ranks:`, `session:`, `gate:`) or a
+  description line. Indentation and blank lines have no meaning. The user decided
+  that this text form goes, and that a workflow document is YAML (see "Answers of
+  the user").
+- **No YAML parser** is in the Rust workspace: `Cargo.lock` names none. The
+  desktop app has `js-yaml` (`ui/package.json`).
+- **A stored document** exists only for a workflow of the user and for a built-in
+  that the user wrote over. A built-in that nobody wrote over has a `NULL`
+  document and runs on the text that Ariadne ships (`workflows`, "Storage of a
+  workflow").
+- **The step moves** (`crates/ariadne-daemon/src/http/steps.rs`) take the saved
+  columns as a list: a completion goes to index + 1, and a failure to index - 1.
+  `scheduler/pull_requests.rs` and `ariadne-store/src/tasks.rs` make the same
+  assumption.
+- **The store** holds two kinds of work. `goals` has a status, a workflow (a
+  foreign key into `workflows`) and its saved columns in `goal_steps`. `tasks` has
+  a nullable `goal_id`, one `step`, a branch and a worktree path. A task without
+  a goal saves its own columns in `remote_task_steps`, and its workflow name in
+  `task_workflows`, which has no foreign key. An orchestrator session names a goal
+  and no task.
+- **A dropped built-in workflow** is deleted at the open where it holds no
+  document of the user, and it becomes a workflow of the user where it holds one
+  (`seed_builtin_workflows`). `repositories.default_workflow` is a foreign key
+  into `workflows`.
+- **The board** of the desktop app (`ui/src/features/goals/goal-board.tsx`) is
+  one dense table with one row for each task, in groups by goal. The steps of a
+  task are marks in one cell of its row.
+- **The merge skill** pushes `HEAD:<base>` where a remote exists, makes the base
+  on a remote that lacks it, and fast-forwards the base in the checkout that its
+  briefing names.
+
+The Decisions of the plan document of the goal are fixed. Where this document
+says "Decision 5 of the plan", it means that list. The user replaced Decision 6
+of the plan ("Each present workflow document stays valid") with the YAML format
+and a conversion, and changed Decisions 3, 4 and 19 of the plan (see "Answers of
+the user").
+
+## Goals / Non-Goals
+
+**Goals:**
+
+- One YAML format for the agent step, the fan-out step, the parallel step, the
+  include, the `landed` gate and the `approved` gate, and a conversion in which
+  each stored document keeps its columns.
+- An engine that still walks an ordered list: the new parts change which step is
+  next, and not the shape of the walk.
+- One table of tasks for the whole tree, so that each present rule of a task
+  (statuses, gates, diff, worktree, cleanup, hosts) applies to a subtask with no
+  second path.
+- An upgrade in place that loses no row of work. It starts no agent, but for the
+  new task that takes the place of a goal in planning (Decision 13).
+
+**Non-Goals:**
+
+- A graph of steps. A flow goes down the list, and a failure goes up to the
+  nearest agent step.
+- A second document format. The code that reads the text form of the release
+  before stays for the conversion alone, and no route reaches it.
+- A command that converts a workflow file outside the catalog.
+- A member of a parallel step that is a sequence of steps, or that commits.
+- The routes, the fields, the commands and the screens: the deltas here say "a
+  create", "an edit" and "a save", and `spec-surfaces` names each surface.
+- The steps, the skills and the prompts of the two shipped workflows, the
+  orchestrator seat and the specification tool: `spec-flow`.
+- How a subtask runs on another host, and what host sync does with a document
+  between two releases: `spec-hosts`.
+
+## Decisions
+
+### 1. The document is YAML
+
+A workflow document is one YAML document: a mapping with `name`, `description`
+and `steps`. The format that the user agreed to fixes the form, and this decision
+fixes the details.
+
+**The schema.** Each value is text unless a comment says a list.
+
+```yaml
+name: <kebab-case name>            # required; equal to the name of the row
+description: <text>                # optional; the workflow picker shows it
+steps:                             # required; one entry or more
+  - id: <kebab-case id>            # required; unique in its list of steps
+    title: <text>                  # optional; the id stands in
+    description: <text>            # optional; read as one line
+    skills: [<skill>, ...]         # a list
+    ranks: [<rank>, ...]           # a list; not together with `session`
+    session: <step id>             # an agent step above with no `session`
+    gate: <gate>                   # one gate, or a list: [committed, approved]
+    subflow:                       # a fan-out step: the steps of each subtask
+      - <entry>                    # a step or an include, as in `steps`
+    parallel:                      # a parallel step: two members or more
+      - id: <kebab-case id>        # required
+        title: <text>
+        description: <text>
+        skills: [<skill>, ...]
+        ranks: [<rank>, ...]
+  - include: <workflow name>       # an include: it takes no other key
+```
+
+A gate is one of `committed`, `pushed`, `merged`, `request-merged`, `landed` and
+`approved`.
+
+No key names the form of a step. The keys that a step has say it. Each step and
+each member takes `id`, `title` and `description`, and an include takes `include`
+alone.
+
+| Form | How the document says it | `skills` `ranks` | `session` | `gate` | `subflow` | `parallel` |
+| --- | --- | --- | --- | --- | --- | --- |
+| Agent step | an `id`, and no `parallel` | yes | yes | yes | no | no |
+| Fan-out step | an agent step with `subflow` | yes | yes | yes, but no landing gate | required | no |
+| Parallel step | `parallel` | no | no | no | no | required |
+| Member | an entry of `parallel` | yes | no | no | no | no |
+| Include | `include`, and no other key | no | no | no | no | no |
+
+A fan-out step is an agent step. Its agent does the work of the step and creates
+the subtasks, and each subtask runs the subflow of the step: the steps of its
+`subflow` list (Decision 5). The `steps` list at the top of a document keeps its
+name.
+
+The entries of a `parallel` list are the members of that parallel step. This text
+does not call them branches: a branch is the git branch in each other place. A
+member is no entry of `steps`. So the next step of a step is the entry below it
+in its list, and no `session` key can name a member.
+
+An include is no step. The steps of the workflow that it names take its place
+(Decision 3).
+
+Each list of steps is a scope of its own: the `steps` of the document, and each
+subflow. An id is unique in its list, and a `session` key names a step of its
+own list. So `specification` has a `land` step, and the subflow of its `plan`
+step has a `land` step too (Decision 2).
+
+No key names the step that a failure goes to. Decision 6 has that one rule.
+
+A document needs no `kind` key: no two forms have the same keys. A `kind` key is
+refused as each other key that no step takes.
+
+**How a value is read.**
+
+- Each scalar is text: it is read as its text, whatever type YAML gives it. So
+  `title: 2026` is the text `2026`, and `title: no` is the text `no`. A list or
+  a map in the place of a text is refused. The user agreed to it (point 15).
+- In a text, each run of white space is one space, and the text has none at its
+  start or its end. So a title and a description are one line in each scalar
+  form: plain, quoted, folded (`>`) and literal (`|`).
+- `skills` and `ranks` are YAML lists, in the flow form (`[a, b]`) or the block
+  form (one `- a` line for each entry).
+- A comment has no effect. A save keeps the text as it is, so a comment stays in
+  the stored document.
+
+**Each refusal of a save.** A refusal has the line number and one sentence
+(`workflows`, "Refusal of a document"). The requirement in the last column states
+it.
+
+| What the document has | Line that the refusal names | Requirement of `workflows` |
+| --- | --- | --- |
+| A text that is no YAML | The line of the YAML error | "Form of a workflow document" |
+| The text form of the release before | Its `workflow <name>` line | "Old format after the upgrade" |
+| Two documents; a top value that is no mapping; no `name`; no `steps`; another top key | The line of the fault | "Form of a workflow document" |
+| An anchor, an alias or a tag | Its line | "No anchor, alias or tag" |
+| A key two times in one mapping | The second key | "Keys of a column" |
+| A scalar where a list belongs, a list or a map where a text belongs, a key with no value, an empty text | The key | "Values of a key" |
+| A `name` that is not kebab-case | The key | "Name of a workflow" |
+| A `name` that is not the name of the row | The key | "Name line of a saved document" |
+| A reserved name | The key | "Reserved names of the operations", "Reserved name of a task from a goal" |
+| An empty `steps` list | The key | "At least one column" |
+| An entry of `steps` that is no mapping, or has no `id` and no `include` | The entry | "Step entry" |
+| A key that no step takes, with `rank`, `on-fail`, `kind`, `planned-by`, `branch-of`, `branches` and `workflow` | The key | "Step entry", "The singular rank key", "Forms of a step" |
+| An `id` that is not kebab-case | The key | "Characters of a column id" |
+| An `id` that a step or a member of the same list has | The second id | "Unique column id" |
+| A first step of a list that is a parallel step | The step | "First step of a list" |
+| A key that the form of the step does not take, or a second key of an include | The key | "Keys of a parallel step", "Keys of a member", "Include entry" |
+| A fan-out step with a `merged`, `request-merged` or `landed` gate | The `gate` key | "Subflow of a fan-out step" |
+| A `ranks` list that is empty, or has a rank two times, or a word that is no rank | The key | "Refused ranks line" |
+| `ranks` and `session` in one step | The second of the two keys | "Ranks with a session" |
+| A `gate` that is no gate | The key | "Gate line" |
+| A `gate` list that is empty, or has two gates that are not `approved` with `committed` or `pushed` | The key | "Gate list" |
+| A `session` that names no agent step above, or one with a `session` key | The key | "Column that a session line can name" |
+| A `session` that names a step of another list | The key | "Scope of a step id" |
+| An empty `subflow` list | The key | "Subflow of a fan-out step" |
+| A parallel step with one member, or a member that is no mapping | The step | "Number of members", "Members of a parallel step" |
+| A skill that no row has, or the skill of another seat | The key | "Skills that a column can name" |
+| An include of a name that no workflow of the catalog has | The include | "Unknown workflow of an include" |
+| Includes that lead back to the document | The include | "Include cycle" |
+| A list that breaks a rule after its includes are expanded, such as an id two times | The include, or the key | "Document with an include at a save" |
+| A save that breaks a workflow that includes the saved one | No line: the refusal names that workflow | "Save of an included workflow" |
+| A reset of a built-in whose shipped document a save would refuse for an include | What that save names | "Include checks of a reset" |
+
+The last six need the catalog. The parse of a draft, which saves nothing, makes
+each check above them. It also reads the catalog for the includes of the draft,
+and makes the three checks of its own includes: the unknown name, the cycle and
+the list after the expansion (`workflows`, "Includes in the parse of a draft").
+Without them, the editor would mark a good document as bad: a `session` key can
+name a step that an include brings. The parse makes no check of the skills, as
+today, and none of a workflow that includes the name of the draft.
+
+An ordered list has no step that nothing reaches and no flow without an end, so a
+save needs no such check.
+
+**The conversion of a stored document.** The first open of the database after the
+upgrade converts each stored document whose first non-blank line is
+`workflow <name>`. The reader of the old form parses it, and the converter writes
+the result as YAML. A second open finds no such document.
+
+| Part of a present document | What the conversion writes |
+| --- | --- |
+| `workflow <name>` | `name: <name>`, and no top `description`: the old form has none |
+| `<id>[<Title>]` | An entry of `steps` with `id: <id>` and `title: <Title>`, with each run of white space in the title as one space and none at an end; no `title` key where the title is white space alone |
+| The description lines of a column | `description:` with the lines joined with one space, and each run of white space in a line as one space; no key where the column has none |
+| `skills: a, b` | `skills: [a, b]` |
+| `ranks: a, b` | `ranks: [a, b]` |
+| `session: <id>` | `session: <id>` |
+| `gate: <word>` | `gate: <word>` |
+| A `rank:` line, which was a description line | A part of `description`, as each other description line |
+| Blank lines and indentation | Nothing: the converter writes the indentation that YAML needs |
+
+- The keys of a step are written in this order: `id`, `title`, `description`,
+  `skills`, `ranks`, `session`, `gate`.
+- A title or a description is written as a plain scalar where that reads back as
+  the same text, and as a double-quoted scalar in each other case (a `:` followed
+  by a space, a `#`, a first character that YAML reserves).
+- Each column is an agent step, and a failure of an agent step goes to the column
+  above (Decision 6), which is what a failure did before.
+- The test of the conversion is one property: the converted document parses to
+  the name and the columns that the old reader gave, with the title and the
+  description of each column after the white-space rule of a YAML value
+  (`workflows`, "Columns of a converted document").
+- The old reader kept a title as it stood between `[` and `]`, and each
+  description line with its inner spaces. A YAML value has each run of white
+  space as one space (`workflows`, "Values of a key"). So the conversion cannot
+  keep such a run, and it does not try: the two texts are equal after that rule.
+  A title of white space alone would be an empty text, which a save refuses. The
+  conversion writes no `title` key for it, and the id is then the title.
+  *Alternative:* the upgrade leaves such a document unconverted. Rejected: a
+  workflow that ran before the upgrade would run no new task after it, for the
+  sake of spaces that no reader sees.
+- The saved steps of each task are rows, and no document. The conversion changes
+  none of them.
+- A stored document that the old reader refuses stays as it is. The catalog lists
+  its workflow, a read gives its text, and no new task runs on it until a save
+  writes YAML over it (`workflows`, "Stored document that the conversion cannot
+  read").
+
+**A document in the old form after the upgrade.** Each save and each parse
+refuses it, and the refusal names its `workflow <name>` line and says that a
+workflow document is YAML. A generic YAML error for such a text would name a
+later line and say nothing useful, so the parser looks for that first line before
+it reads the YAML. The catalog holds no such document after the conversion, but
+for the one that the old reader refuses. No command converts a file of the user.
+`ariadne workflow show <name>` prints the converted text of a stored workflow,
+so the user can take the new form of each workflow from there.
+
+**The parser.** `ariadne-core` gets a YAML parser as a new dependency. The parser
+must give the line of each node, find a key that appears two times, and give the
+source text of a plain scalar. The build task of the language picks the crate,
+and proves those three with tests before it builds on it. The line-based reader
+stays in the tree as the input side of the conversion alone.
+
+*Reason:* the user chose YAML. The new parts need nesting (the subflow of a
+fan-out step, the members of a parallel step) and lists (two gates), a YAML document
+says both with no new rule of ours, and each editor and each agent can already
+write one.
+
+*Alternative:* new keys in the flat text form, with a key that ties a member to
+its parallel step. This was the first pick of this design, and the user rejected
+it. It kept each present document valid, at the price of a form that only
+Ariadne reads.
+
+*Alternative:* both formats, with the old one read for ever. Rejected: two forms
+of one thing on each surface, and two parsers to keep equal.
+
+*Alternative:* a list of agent ids in place of nested members, each defined as a
+step below. Rejected: a member would be a step of the list, and "the next step"
+would need a rule that skips it.
+
+### 2. The two shipped workflows
+
+These are the two shipped workflows, whole. The user agreed to each name and
+each description. The model was checked against them, and `spec-flow` states
+them as requirements.
+
+```yaml
+name: specification
+description: For a change of behavior. A specification is written, reviewed and approved. Subtasks build it. A validation proves the result before it lands.
+steps:
+  - id: specify
+    title: Specify
+    description: Write the specification of the task with the specification tool of the repository. Ask the user each open point. Commit it on the branch of the task.
+    skills: [spec-writing]
+    ranks: [frontier, flagship]
+    gate: committed
+
+  - id: review-spec
+    title: Review specification
+    description: Judge the specification against the task and the repository rules. Fail the step with the changes to make.
+    skills: [spec-review]
+    ranks: [balanced, frontier, flagship]
+    gate: approved
+
+  - id: plan
+    title: Plan
+    description: Split the work list of the specification into subtasks. Create and staff each one. Attend them until each one ends.
+    skills: [orchestration]
+    ranks: [frontier, flagship]
+    subflow:
+      - id: develop
+        title: Develop
+        description: Build the task on its branch and commit it.
+        skills: [coding]
+        ranks: [fast, balanced, frontier, flagship]
+        gate: committed
+      - id: review
+        title: Review
+        description: Judge the change against the task, the specification and the repository rules. Fail the step with the changes to make.
+        skills: [code-review]
+        ranks: [balanced, frontier, flagship]
+      - id: land
+        title: Land
+        description: Land the task on the branch of its parent.
+        session: develop
+        gate: landed
+
+  - id: validate
+    title: Validate
+    description: Run the full checks on the branch of the task. Judge each requirement of the specification. After a pass, close the specification with its tool and commit.
+    skills: [validation]
+    ranks: [frontier, flagship]
+    gate: committed
+
+  - id: land
+    title: Land
+    description: Land the task on the base branch, as the repository says.
+    session: specify
+    gate: landed
+```
+
+```yaml
+name: develop-review-land
+description: For a small change that needs no specification. One agent builds it, one agent reviews it, and it lands.
+steps:
+  - id: develop
+    title: Develop
+    description: Build the task on its branch and commit it.
+    skills: [coding]
+    ranks: [fast, balanced, frontier, flagship]
+    gate: committed
+  - id: review
+    title: Review
+    description: Judge the change against the task and the repository rules. Fail the step with the changes to make.
+    skills: [code-review]
+    ranks: [balanced, frontier, flagship]
+  - id: land
+    title: Land
+    description: Land the task on the base branch, as the repository says.
+    session: develop
+    gate: landed
+```
+
+What this text fixes:
+
+- Each step id and each title is a verb: `specify`, `review-spec`, `plan`,
+  `develop`, `review`, `land` and `validate`.
+- Each workflow has a `description` at the top, and the workflow picker shows it.
+- `specify` names the skill `spec-writing`, `review-spec` names `spec-review`, and
+  `validate` names `validation`. `spec-flow` states the three skills, and what
+  changes in `orchestration`. The `review` step of a subtask keeps `code-review`.
+- `plan` has an agent of its own, with the `orchestration` skill and no
+  `session` key. The user decided: "The plan can get it's own agent and in there
+  we can use the orchestrator skill just to make sure that it creates the
+  required tasks and takes care of the subtasks". That agent is the orchestrator
+  of each subtask (`goal-and-task-lifecycle`, "Orchestrator of a subtask").
+- `orchestration` is the skill of `plan`, and not of `specify`. The present
+  requirement `workflows`, "Skills that a column can name" refuses that skill in
+  a step. `spec-flow` changes it, so that a step can name `orchestration`. No
+  `specification` skill exists.
+- `plan` has no gate, and it makes no squash (Decision 15). Its agent passes the
+  step with `complete_step`, and the subtasks start then (Decision 5).
+- The last `land` step keeps `session: specify`: the user chose that agent.
+- `develop-review-land` takes the place of `develop-review-merge` and of
+  `develop-review-pr`. Its last step has the `landed` gate and names no skill.
+  The landing of the task gives its agent `merge` or `pr-babysit` (`workflows`,
+  "Skill of a landing step").
+- A failure goes to the nearest agent step above (Decision 6). So a failure of
+  `review-spec` and a send back at its gate go to `specify`, a failure of
+  `validate` goes to `plan`, and a failure of the last `land` goes to
+  `validate`.
+- **For the user: a failure of `plan` goes to `review-spec`, and not to
+  `specify`. `plan` has no `on-fail` key, and no key can name another target.**
+  The reviewer then gets the report of the planner. It fails its own step, which
+  sends the task to `specify`, or it completes the step, and the user approves
+  again.
+- The subflow of `plan` is the three steps of `develop-review-land`, written
+  out, with two other descriptions. Ariadne still ships `develop-review-land`,
+  for a small change that needs no specification. An edit of one does not change
+  the other. *Alternative:* the subflow of `plan` is one include of
+  `develop-review-land`. The language allows it (Decision 3). The user wrote the
+  steps out, so that the whole flow is in one document and the two descriptions
+  can differ.
+
+How the flow of the plan document maps onto it:
+
+| Flow of the plan | Step | What the model gives |
+| --- | --- | --- |
+| 1. Specification | `specify` | The first agent step. Its agent writes the specification and commits it |
+| 2. Review | `review-spec` | An agent step; a failure goes to `specify` |
+| 3. Approval | The `approved` gate of `review-spec` | After the reviewer passes the step, the task waits for the user; a send back goes to `specify` with the note |
+| 4. Landing of the specification | None | No step squashes the specification, and nothing lands before the last step. Each subtask gets it from the branch of the task (Decision 15) |
+| 5. Each subtask | `plan` and its subflow | The agent of `plan` creates and staffs the subtasks. After `plan` is passed, each subtask runs `develop`, `review` and `land`, and lands on the branch of the task. `plan` ends when each subtask is `finished` or `cancelled` |
+| 6. Validation and close | `validate` | An agent step; a failure goes to `plan`, where its agent adds subtasks. After a pass, the same agent closes the specification, and `committed` checks its commit |
+| 7. Landing | `land` | The session of `specify`; `landed` reads the landing of the task, and the landing squashes the whole branch |
+
+The task has four agents: the specification writer (`specify` and `land`), the
+specification reviewer, the planner (`plan`) and the validator. Each subtask has
+two: the developer (`develop`, `land`) and the reviewer.
+
+### 3. An include is expanded when a task saves its steps
+
+An entry `- include: <name>` copies another workflow: the steps of that workflow
+take its place. It has no other key, so it has no id, no title and no gate. The
+creation of a task puts the steps in, in their order and with their own ids,
+also where the include is in a subflow, and where the named workflow has an
+include of its own. A task holds no include, so the engine has no nested walk.
+
+The included steps keep their ids, so a list must have each id one time after
+the expansion. A save checks the document as its lists are after the expansion
+(`workflows`, "Document with an include at a save"). A save of a workflow that
+another workflow includes is refused where that other workflow would then break
+a rule, and the refusal names it ("Save of an included workflow").
+
+A reset of a built-in is no save: it removes the document of the user, and the
+shipped document is the text again (`workflows`, "Reset route"). It changes what
+the built-in and each including workflow expand to. So a reset passes each
+include check that a save of the shipped document over the built-in passes, and
+a refused reset answers 409 and keeps the document of the user ("Include checks
+of a reset"). A delete of an included workflow is refused ("Workflow in use at a
+delete"). So no call of a client leaves a workflow of the catalog that expands
+to a list with a defect.
+
+One path has no such check: a later release that changes a shipped document
+that a workflow of the user includes. The open of a database refuses nothing
+for it. The creation of a task makes the expansion, so it checks the result,
+and it is refused with the name of the workflow and of the include ("Task on a
+workflow whose expansion breaks a rule"). A save of the including workflow
+repairs it. The steps of each task that exists are rows, and do not change.
+
+- A list can include one workflow one time, because its ids would stand two
+  times. The `steps` of a document and a subflow are two lists, and both can
+  include the same workflow.
+- A step below an include can name an included step in its `session` key. It
+  follows from the one rule: each check reads the expanded list.
+- The `description` at the top of the included workflow is not copied.
+- A `parallel` list takes no include: each member is one agent.
+
+*Reason:* the user chose the form `- include: <name>` with no other key. The
+creation of a task already copies the steps. A later catalog edit then changes
+no task that exists, also through an include.
+
+*Alternative:* each included step gets the id `<workflow name>/<its id>`. No
+save would then check another workflow. Rejected: the ids of a task would
+differ from the ids in the document that the user reads, a list still could not
+include one workflow two times, and each report, each transition and each mark
+of the board would carry the long id. The user took the first form (point 31).
+
+*Alternative:* the check at the creation of a task alone. Rejected: a workflow
+of the catalog, or the default of a repository, could refuse each new task after
+an edit of another workflow. The check at the creation stays as the second
+line, for the one path above that no save and no reset guards.
+
+*Alternative:* the open of the database repairs or removes a workflow of the
+user that a new shipped document breaks. Rejected: the upgrade would change or
+delete a document that the user wrote.
+
+*Alternative:* a step form that runs the other workflow as a nested walk at run
+time. Rejected: the task would need a stack of positions, each read of a task
+would need the catalog, and a catalog edit could change a task under way.
+
+### 4. A member of a parallel step is one agent
+
+A parallel step holds its members in a `parallel` list. Each member has an agent
+of its own, and takes no `gate` key and no `session` key. The step ends when
+each member is completed or failed. Where a member failed, the task waits for
+the other members and then goes to the failure target of the parallel step with
+each return report. Each later entry runs each member again.
+
+**The record of a parallel step.** A task has one position, so a parallel step
+has one entry transition and one transition at its end (`workflows`, "Record of
+a parallel step").
+
+- The entry transition briefs each member. Each member owns the delivery mark
+  of its own briefing, in the row of its state (Decision 9), because one mark on
+  the transition cannot say which of two briefings is written.
+- A step call of a member writes its state and its report in that row, and no
+  transition, while another member runs. The newest transition of the task is
+  then still the entry, which is what the scheduler reads.
+- The call that ends the last member writes the one transition of the end, in
+  the same write transaction as the state of that member and the check of the
+  others. Two calls at the same time are two transactions in a row, and the
+  second one makes the move.
+- The reason of that transition is built from the rows, in the order of the
+  `parallel` list and not of the calls: for each member the line `<id>:`, then
+  its report, with a blank line between two members. Where each member
+  completed, it holds each column report. Where one failed, it holds the return
+  report of each failed member alone, because the agent of the failure target
+  must read what to correct.
+- The actor is `agent`, as for each move that a step call makes.
+- The briefing of the step after it reads that reason as the report of the
+  column before, with no new rule.
+
+*Reason:* each step of a task works in one worktree. Two agents that commit there
+at the same time break the `committed` gate. Work that writes in parallel belongs
+in a fan-out step, where each subtask has a branch of its own.
+
+*Alternative:* a member that is a sequence of steps with gates. Rejected for that
+reason, and because a task would then need one position for each member.
+
+*Alternative:* the first failure ends the step at once. Rejected: the agents of
+the other members would lose their turns, and the failure target would get one
+report where two defects exist.
+
+### 5. A step with a `subflow` fans out
+
+There is no each step, no `kind` key and no `planned-by` key. The user decided:
+"the build step can be gone and make a child of the plan so we don't need the
+kind and planned-by". An agent step can hold a `subflow` list, and it is then a
+fan-out step. Its agent creates the subtasks, and each subtask runs the steps of
+that subflow. The user named the key: "Instead of steps call it subflow, for the
+actual build flow".
+
+1. The task enters the step, and its agent gets the briefing, as on each other
+   agent step. The agent does its work and creates the subtasks. A subtask that
+   is created now stays `pending`.
+2. The agent calls `complete_step`, and the gates of the step are checked. The
+   step is then passed: the task stays `in_progress` on the step, it waits for
+   its subtasks, and they start.
+3. When each subtask is `finished` or `cancelled`, the daemon moves the task to
+   the next step, in the transaction of the last move.
+
+**For the user, who did not say these four rules. Each is one requirement of
+`workflows`:**
+
+- **The step ends when its agent passed it and each subtask is `finished` or
+  `cancelled`: "Pass of a fan-out step", "End of a fan-out step".**
+- **A failed subtask keeps the step open, and the daemon tells the agent of the
+  step once, while the task waits for its subtasks or at the next pass of the
+  step: "Failed subtask of a fan-out step".**
+- **A task that comes back to the step briefs its agent again, and the agent can
+  add subtasks before it passes the step again: "Later entry into a fan-out
+  step".**
+- **No `kind` key exists, and a step with a `parallel` list is a parallel step:
+  "Forms of a step".**
+
+The details of this design:
+
+- The subtasks start at the pass, and not at their creation: no subtask starts
+  before the agent of the step passed it (`goal-and-task-lifecycle`, "Start of a
+  subtask"). The user agreed to this rule. *Reason:* the list of subtasks is
+  complete before the first subtask starts, and the agent of the step writes no
+  more on the branch that each subtask is cut from (Decision 10).
+  *Alternative:* a subtask starts at its creation. Rejected: the first subtask
+  could land while the agent of the step still works.
+- The same rule holds for a task that comes back to the step. A subtask that did
+  not start, new or from the earlier round, starts only after the agent passed
+  the step again. A subtask that runs stays as it is.
+- `plan` of `specification` has no gate, so its pass is the `complete_step` of
+  its agent. A fan-out step of another workflow can have `committed`, `pushed`
+  or `approved`, and its pass then needs each of them.
+- On a fan-out step with the `approved` gate, the approval passes the step. So
+  the user approves the list of subtasks before one of them starts.
+- A fan-out step takes no `merged`, `request-merged` or `landed` gate: a subtask
+  lands on the branch of its parent, and that branch would be gone or merged.
+- While the task waits, `complete_step` is refused, because the daemon ends the
+  step. `fail_step` of the agent of the step moves the task to its failure
+  target, and leaves each subtask as it is. A subtask that runs goes on, and it
+  can finish and land while the task is on another step. A subtask that did not
+  start waits. The agent can cancel a subtask before it fails the step.
+- When the task comes back to the step, each subtask of the earlier round stays
+  as it is, and it counts for the end of the step as a new one does. So the step
+  ends after the new pass when each subtask, old and new, is `finished` or
+  `cancelled`.
+- The agent of the step can create a subtask during the wait too, and that
+  subtask starts at once.
+- The pass and the end are each one transition (`workflows`, "Record of the pass
+  of a fan-out step", "Record of the end of a fan-out step"). The pass has the
+  step as its source and as its target: the completion, with the report and the
+  actor `agent`, or the approval, with the actor `user` and the reason of an
+  approval (Decision 7). The end
+  goes from the step to the next step, or to `finished`, with the actor
+  `daemon`.
+- A transition from a step to the same step is an entry for the scheduler of
+  today, which briefs the agent on the newest transition into its step. The
+  wait of the task (Decision 9) tells the two cases apart. While the wait is
+  set, such a transition is a pass or the start of an approval, and no entry:
+  the scheduler briefs no agent. A send back of a step with no failure target
+  (Decision 7) is such a transition too, but it clears the wait, so it is an
+  entry and its agent gets the briefing.
+- The reason of the end is what the next step must read: the report of the last
+  completion of the step by its agent, then one line for each subtask, in the
+  order of their creation, with its title and its status. A fan-out step with
+  no subtask writes both transitions in the transaction of the pass, and the
+  second one carries the report alone. A task from a goal has no completion of
+  its `plan` step (Decision 13), so its reason has the lines alone.
+- The parent saves the subflow of its fan-out step, with its own steps, at its
+  creation. A subtask copies it from its parent. So a catalog edit changes
+  no subtask of a task under way, also one that is created after the edit.
+- The creation of a subtask staffs those steps. The creation of the parent does
+  not.
+- A step in the list can be a fan-out step, so a subtask can have subtasks of
+  its own. The document fixes the depth of the tree.
+- A subtask has no workflow of the catalog. Its workflow name is the name of its
+  parent, then `/`, then the id of the fan-out step: `specification/plan`. A `/`
+  is no character of a catalog name, so the name cannot be that of a workflow.
+  *Alternative:* the name of its parent alone. Rejected: a list by workflow
+  would show a subtask with the steps `develop`, `review` and `land` under
+  `specification`.
+
+*Reason:* the user decided it. The agent that plans the subtasks is the agent of
+the step that holds their subflow, so a document needs no key that ties the two.
+
+*Alternative:* an each step below a planning step, tied by `planned-by`. This
+was the text before, and the user replaced it.
+
+*Alternative:* the fan-out names a workflow of the catalog. This was the first
+pick of this design, and the user replaced it. It needed a rule for a workflow
+in use at a delete, and a later subtask could get other steps than an earlier
+one.
+
+### 6. A failure goes to the nearest agent step above
+
+No step names the step that its failure goes to. The user removed the `on-fail`
+key of the plan (Decision 4 of the plan): "on-fail makes no sense, when failing
+the workflow goes to the previous one".
+
+**For the user: one requirement states the rule, `workflows`, "Failure target of
+a step".** Its text is:
+
+> The failure target of a step SHALL be the nearest agent step above it in its
+> list. An agent step with a `session` key counts, and a fan-out step counts.
+> A parallel step and a member of one are no target. A step with no agent step
+> above has no failure target, and its failure fails the task. No key of a
+> document names a failure target. A failed member of a parallel step sends
+> the task to the failure target of that parallel step.
+
+- A failed validation below a fan-out step goes to that step, and to no step
+  of its subflow: `validate` goes to `plan`.
+- A failed member of a parallel step sends the task to the nearest agent step
+  above the parallel step, when each other member is completed or failed
+  (Decision 4).
+- A send back at the `approved` gate goes the same way as a failure of that step
+  (Decision 7).
+- Each other requirement that moves a task back cites this one, and does not say
+  the rule again.
+
+The engine computes the target at each move from the saved steps. So the columns
+that a task saved before the upgrade need no rewrite, and a converted document,
+which has agent steps alone, moves back one column as before.
+
+*Reason:* the user decided it. One rule is easy to read in a document and on the
+board.
+
+*Alternative:* the `on-fail` key of the plan, with this rule as its default. It
+was in the first text of this design, and the user removed it.
+
+*Alternative:* the step above, whatever its form. Rejected: a failure would land
+on a parallel step, which has no agent of its own to brief.
+
+### 7. The approval is a gate
+
+There is no human step. The user decided that the approval is the gate
+`approved` of an agent step. A step with that gate waits for a person after its
+agent passes it.
+
+1. The agent of the step calls `complete_step`. The task stays `in_progress` on
+   the step, and it waits for the approval. No agent of the task has work, and
+   each step call is refused.
+2. The user approves. The task moves to the next step, or finishes from the last
+   step. On a fan-out step, the approval passes the step, and the task then waits
+   for its subtasks (Decision 5).
+3. Or the user sends the step back, with a note. The task moves to the failure
+   target of the step, and the agent of the target gets `back` and the note.
+
+Only the user does 2 and 3. Each of the three writes one transition: the
+completion with the report of the agent and the actor `agent`, the other two
+with the actor `user` (`workflows`, "Record of an approval"). The reason of a
+send back is its note. The reason of an approval is the report of the
+completion, and then the note where the user gave one, after a blank line.
+*Reason:* the briefing of the next step reads the reason of the move that
+brought the task there. With the note alone, which is optional, the agent of
+the next step would not get the report of the step before it.
+
+**A second gate on the same step.** `gate` takes one gate or a list of two:
+`approved`, and `committed` or `pushed`, such as `[committed, approved]`. The
+order of the checks does not follow the order of the list: the second gate is
+first, and the approval is last. The completion of the agent checks the second
+gate, as it does today, and the wait starts only where that gate holds. The
+approval checks the second gate again, and it is refused with the reason of the
+gate where it no longer holds. It checks the gate as the completion passed it:
+a completion with `no_change` passed `committed` with no commit past the base,
+and the plain check would refuse each approval of it.
+
+- *Reason for the list:* a step whose agent writes and whose user approves needs
+  both, and a second step only for the approval would brief an agent that has
+  nothing to do.
+- *Reason for the second check:* a gate is the condition on which a task leaves
+  its step. A file that changed during the wait would else go to the next step
+  uncommitted.
+- `approved` does not stand with `merged`, `request-merged` or `landed`. The
+  work is on its base when such a gate holds, and a send back could not undo it.
+- *Alternative:* `approved` stands alone on a step. Rejected for the reason of
+  the list.
+- *Alternative:* a key of its own, such as `approval: user`. Rejected: the user
+  decided that the approval is a gate.
+
+**A send back from a step with no failure target.** The first step of a list has
+none. Its send back runs the step again: its own agent gets `back` and the note.
+*Reason:* the user sends work back so that an agent changes it. *Alternative:*
+the task fails, as it does when the agent of a first step fails it. Rejected: a
+workflow with one step and an approval would fail at each send back.
+
+### 8. The landing of a task is fixed at its creation
+
+A task takes the `landing` of its repository at its creation, and a subtask
+always lands by a squash merge (Decision 10 of the plan). The `landed` gate reads
+the landing of the task: it passes as `merged` for a squash merge, and as
+`request_merged` for a request. Each rule of a `merged` or `request-merged`
+column applies to the step ("Rules of a landing step"), so the engine gets one
+branch at the gate and no second set of rules.
+
+*Alternative:* the gate reads the repository at each use. Rejected: an edit
+between the briefing and the gate leaves a task that cannot pass, with a skill
+for the other landing.
+
+### 9. The task tree in the store
+
+One table holds the tree.
+
+- `tasks` gets `parent_id` (nullable, a reference to `tasks.id`), `parent_step`
+  (the id of the fan-out step that a subtask belongs to) and `landing` (`merge` or
+  `pr`). `goal_id` goes: for a task of a goal, `parent_id` is the old `goal_id`,
+  because the task that the upgrade makes from a goal keeps the id of the goal.
+- `remote_task_steps` becomes the saved steps of each task, with new columns for
+  the gates. A member is a row of the same table that names its parallel step. A
+  step of a subflow is a row that names its fan-out step. So the table holds
+  the whole document of the task, and a subtask copies the rows of the subflow
+  of its fan-out step as its own steps. Each task of a goal gets a copy of the
+  columns of its goal. `task_workflows` keeps the workflow name of each task,
+  with no foreign key. A task of a goal has no such row today, because its goal
+  holds the name. The migration writes one for each task of a goal, with the
+  name of the workflow of that goal, before `goals` goes
+  (`goal-and-task-lifecycle`, "Task of a goal at the upgrade"). The store keeps
+  that name on each task that the goal had, and in no other place: the task from
+  the goal
+  records `plan-build`, and a subtask that is created after the upgrade records
+  `plan-build/plan`, as the one rule of a subtask says (`goal-and-task-lifecycle`,
+  "Steps of a subtask"). *Alternative:* a column for the name of the workflow of
+  the goal, and an exception of that rule for such a subtask. Rejected: the name
+  is a label, the steps come from the saved subflow in both cases, and two
+  capabilities would state the name of a subtask.
+- The rows of `goal_steps` become the subflow of the `plan` step of a task from
+  a goal. A new subtask of such a task copies them, as each other subtask
+  copies the subflow of its fan-out step.
+- A new table holds the state of each member of a parallel step for the current
+  entry: the task, the member, whether it runs, completed or failed, its report,
+  and the delivery mark of its briefing. `tasks.step` names the parallel step.
+  The end of the step builds the reason of its transition from these rows
+  (Decision 4), and each later entry starts them again.
+- `tasks` gets one nullable column for the wait of its current step: for an
+  approval, or for its subtasks. The completion of the agent sets it. The
+  approval moves it from the first value to the second on a fan-out step. A move
+  to another step, a send back (also one that runs the same step again), a
+  cancel and a retry clear it. The completion, the approval
+  and the send back are each a row of `task_transitions`.
+- An orchestrator session gets the id of its goal as its task, and the agent of
+  the `plan` step of that task. A row of events or usage that names a goal alone
+  names the task with that id.
+- `repositories` gets `landing` and `specification`, each with a check of its
+  values, and the default `specification` for `default_workflow`. Host sync
+  carries the two options with the other settings of a repository
+  (`crates/ariadne-daemon/src/hosts/sync.rs`).
+- `workflows.document` holds the YAML text of a workflow, as it holds the text of
+  today. The conversion rewrites each value that is not `NULL` (Decision 1).
+- The view `task_index` is made again with the parent.
+
+*Reason:* a subtask is a task. Each query, gate and cleanup that reads `tasks`
+then covers the tree, and a tree of any depth needs no new table.
+
+*Alternative:* keep `goals` as the table of each task with subtasks. Rejected:
+two tables for one kind of work is the present state, which Decision 15 of the
+plan ends, and a subtask with subtasks would be a row of both.
+
+### 10. A subtask works from the branch of its parent
+
+The base in effect of a subtask is the branch of its parent. Its worktree is cut
+from that branch, its diff and its gates compare against it, and its landing is
+a squash on it. Each present rule that reads the base in effect applies with no
+change. A tree of three levels works the same way at each level.
+
+The parent has that branch checked out in its own worktree. So the landing of a
+subtask fast-forwards the base there, and not in the primary checkout: the
+briefing of a landing step names the checkout that holds the base branch, which
+is the primary checkout for a task with no parent and the worktree of the parent
+for a subtask. `spec-flow` states the briefing. The steps of the merge skill stay
+as they are.
+
+**The worktree of the parent at a landing.** The fast-forward is
+`git merge --ff-only` in the worktree of the parent, and no reset. So the
+result is what that command does (`workflows`, "Landing of a subtask in the
+worktree of its parent", "Uncommitted change that blocks the landing of a
+subtask"):
+
+| The worktree of the parent has | The fast-forward |
+| --- | --- |
+| No uncommitted change | Succeeds: the branch and the files have the squash |
+| An uncommitted change, staged or not, to a file that the squash does not change | Succeeds, and that change stays as it was |
+| An untracked file at a path that the squash does not add | Succeeds, and the file stays |
+| An uncommitted change to a file that the squash changes | Refuses, and changes nothing |
+| An untracked file at a path that the squash adds | Refuses, and changes nothing |
+
+With a remote, the push comes before the fast-forward, so a refused
+fast-forward leaves the squash on the remote branch of the parent alone. The
+`merged` gate of today reads the fetched branch where a remote exists, and
+would pass. The worktree of the parent would then lack a landed squash, and the
+next subtask would be cut from a branch without it. So a `landed` or `merged`
+gate of a subtask on the host of its parent checks the local branch of the
+parent too (`workflows`, "Local branch of the parent at a landing gate"), and
+the subtask stays on its landing step until the fast-forward succeeds. The
+check is on the branch of the subtask and on the merge commit. The merge commit
+alone is not enough: the agent reads it from the base with `git rev-parse`, so
+after a refused fast-forward it is the old tip of the local branch, which each
+branch holds. The check holds for a completion with `no_change` too: after the
+push, the branch of the subtask has no commit past the fetched base, and the
+merge skill of today would then pass the work with nothing to land. The gate of a task
+with no parent does not change. A parent from a goal has no branch and no
+worktree, and its subtasks land as a task with no parent does.
+
+*Alternative:* the landing resets the worktree of the parent to the new
+branch. Rejected: it destroys a change of the parent, and the merge skill never
+resets.
+
+*Alternative:* the gate reads the fetched branch alone, as for a task with no
+parent. Rejected for the reason above: the primary checkout is no place of work
+of a task, and the worktree of a parent is.
+
+The landing pushes `HEAD:<base>` where a remote exists, so the remote gets the
+branch of the parent, as it gets a named base today. A subtask on another host
+can reach its parent in no other way.
+
+*Alternative:* each subtask works on the branch of its parent. Rejected: two
+subtasks would share one branch and one worktree.
+
+*Alternative:* a subtask lands with no push. Rejected: the `merged` gate would
+need a second rule, and a far subtask could not land.
+
+### 11. Cancel, failure, retry and deletion in the tree
+
+- A cancel of a task cancels each subtask that is not `finished` or `cancelled`,
+  down the tree, with the reason.
+- A failure of a task changes no subtask: one under way runs to its end, and one
+  that waits does not start, because its parent is not `in_progress` on the
+  fan-out step.
+- A `failed` parent can be retried, so it is no end of its subtasks. Each rule
+  that acts on the subtasks of a parent names the two statuses `finished` and
+  `cancelled`: the removal of their worktrees, the base branch that a cleanup
+  keeps, and the state of a far subtask that no report of its host changes
+  (`repositories-branches-and-worktrees`, "Worktree of a failed or cancelled
+  task", "Base branch at the cleanup of a task"; `goal-and-task-lifecycle`,
+  "Cancelled far task").
+- A retry starts at the first step, as today, and leaves each subtask as it is.
+- A deletion takes the subtasks, and is refused while one of them is `pending`,
+  `ready` or `in_progress`.
+- A subtask whose steps hold a fan-out step has subtasks of its own. The document
+  fixes the depth of the tree, and nothing caps its width.
+
+*Reason:* a cancel is the wish of a person to stop the work. A failure is one
+step that gave up, and the work of the subtasks can still be good.
+
+*Alternative:* a failure of a parent cancels its subtasks. Rejected: a retry
+would then find the work of each subtask cancelled.
+
+### 12. No new task with no workflow
+
+A create that names no workflow takes the default workflow of its repository. A
+task with no workflow from an earlier release keeps its one agent and ends by the
+present rules.
+
+*Reason:* a task runs a workflow (the Summary of the plan), and a workflow with
+one step does the same work. *Alternative:* an explicit value in the create for
+"no workflow". Rejected: one more kind of task on each surface.
+
+### 13. The upgrade
+
+The conversion of the goals and the tasks is SQL in a migration, as the upgrade
+of the pull request operations was (`0029_pr_operation_tasks.sql`). The
+conversion of the documents and the new task of a goal in planning need the
+parser and the seeded `specification` workflow, so they run in code at the first
+open after the migrations (see the Migration Plan).
+
+| What exists | What the upgrade makes |
+| --- | --- |
+| A goal | One task with no parent, with the id of the goal and no branch |
+| An `active` goal | That task, `in_progress` on its one fixed step `plan`, which is passed: the task waits for its subtasks |
+| A `completed` goal | That task, `finished` |
+| A `cancelled` goal | That task, `cancelled` |
+| A goal in `planning` | That task, `cancelled`; and one new task on `specification` |
+| A task of a goal | A subtask of that task, with each of its records |
+| A task without a goal | A task with no parent, with each of its records |
+| A repository | `landing` is `pr` where its default workflow is `develop-review-pr`, else `merge`; `specification` is `openspec` |
+| A stored workflow document | The same workflow, with its document in YAML and the same columns |
+| A removed workflow with no document of the user | Gone; each repository default that named it is `specification` |
+| A removed workflow with a document of the user | A workflow of the user, under its name, with that document in YAML |
+| A workflow of the user | As it is, with its document in YAML |
+
+- A task from a goal keeps the id of the goal. *Reason:* each session, event,
+  usage row and worktree path that names the goal then names the task, with no
+  rewrite. Two ids of one table cannot collide: both are ULIDs.
+- A task from a goal has no branch, and its subtasks keep the base that they had:
+  the named base of the goal, else the base of their repository. *Reason:* a goal
+  had no branch, and its tasks landed on the base. Nothing that is under way
+  changes its target.
+- A workflow of the user that has the name `plan-build` before the upgrade gets
+  the name `plan-build-2`, or the first free name after it, with its repository
+  defaults and the tasks that name it (`workflows`, "Workflow of the user under
+  the reserved name at the upgrade"). The migration does it before it writes
+  `plan-build` for a task from a goal, and the document gets the new name when
+  the open converts it. *Alternative:* the upgrade drops the row, as an earlier
+  upgrade dropped the operation rows. Rejected: those rows were shipped, and
+  this one is a document of the user.
+- A workflow of the user under the name `specification` or
+  `develop-review-land` becomes the built-in of that name, with its document
+  over the shipped one, as for each name that the catalog gains (`workflows`,
+  "Adoption of a user workflow"). A reset gives the shipped document. The new
+  task of a goal in planning then runs on the document of the user, with one
+  agent for each step that takes one (`goal-and-task-lifecycle`, "Agents of the
+  new task for a goal in planning").
+- The fixed step `plan` is a fan-out step, under the reserved workflow name
+  `plan-build`. The orchestrator of the goal is its agent, so it is the
+  orchestrator of each subtask. Its subflow is the columns that the goal saved, so
+  a new subtask gets them as each other subtask gets its steps, and its workflow
+  name is `plan-build/plan`. Each task that the goal had keeps the workflow name
+  that it had (Decision 9).
+- An `active` goal whose tasks are all `finished` or `cancelled` is a finished
+  task after the upgrade.
+  *Alternative:* a last step that waits for the orchestrator, as `complete_goal`
+  does today. Rejected: the converted task would need a path of its own.
+- The repository default moves to `specification` (Decision 18 of the plan), and
+  the `landing` option keeps the choice that the two old workflows held (Decision
+  22 of the plan). A default that names a workflow of the user stays.
+  *Alternative:* `develop-review-land`. Rejected: it would keep each repository
+  off the default flow.
+
+**A goal in planning.** The user decided: such a goal is cancelled, and it is
+created again on the `specification` workflow.
+
+- The goal becomes a `cancelled` task with its id and its sessions, as each other
+  goal becomes a task. Its reason names the upgrade and the new task.
+- One new task with no parent takes its place. It has the title, the repository
+  and the named base of the goal. Its description is the description of the goal
+  and then the text of the last plan revision, so the agent of `specify` of the
+  new task starts from the plan that existed.
+- The new task has four agents: one for each of `specify`, `review-spec`, `plan`
+  and `validate`. The last `land` runs in the session of the agent of `specify`.
+  Each of the four gets the model and the effort of the orchestrator of the
+  goal, the skills of its step, no brief and a new session. *Reason:* a goal in
+  planning has one pin, that of its orchestrator (`models-effort-and-pins`, "Pin
+  of the orchestrator"), and no other choice of the user exists to copy.
+- The upgrade checks no rank. An agent keeps the model of the orchestrator also
+  where its rank is outside the `ranks` of its step. *Reason:* the ranks of a
+  step guide the choice of a model, and no create refuses a model by its rank
+  today. The user can change the model of an agent of the new task, as of each
+  other task. *Alternative:* the upgrade takes another model of a rank that the
+  step names. Rejected: the upgrade would choose a model that the user did not
+  choose, and a catalog can have no such model.
+- **For the user, who did not say it: the new task starts at the first run after
+  the upgrade, as each new task does.** It is `ready`, and then the agent of
+  `specify` starts. *Reason:* the orchestrator of a goal in planning ran before
+  the upgrade too, so the upgrade starts no work that was not under way. The user
+  cancels a new task that is not wanted. *Alternative:* the new task waits until
+  the user starts it. Rejected for now: no status of a task holds a task that is
+  complete and not started, so it needs a new state on each surface.
+- The migration records each goal in planning in a table of its own. The open
+  creates the new task and removes the record in one transaction, so a second
+  open, or an open that stopped halfway, creates no second task.
+
+### 14. The board shows the tree, and a mark for each form
+
+The board stays one dense table with one row for each task.
+
+- A subtask row stands below the row of its parent, indented, and the parent row
+  opens and closes its subtasks. The groups by goal go: the tree is the group.
+- The flow of a subtask is the row of that subtask. So a nested flow needs no
+  nested lanes: the mark of the fan-out step of the parent shows how many
+  subtasks are `finished` or `cancelled`, and the rows below show each flow.
+- The workflow cell shows one mark for each saved step of the task, in order. An
+  agent step is the mark of today. A step with the `approved` gate shows that
+  gate, and it has the state "waits for you" while the task waits for its
+  approval. A fan-out step shows `done / all` of its subtasks, where a subtask is
+  done when it is `finished` or `cancelled`, and the steps of
+  its subflow are the marks of each subtask row. A parallel step is one mark that
+  holds one small mark for each member, each with its own state.
+- The steps that an include expanded to are marks as each other step.
+
+*Reason:* the board is already a table of tasks, and a subtask is a task. The
+narrowest board stays usable because a parallel step stacks its members in the
+width of one mark. `spec-surfaces` states the screens.
+
+*Alternative:* a swimlane for each parent with its subtasks as cards. Rejected:
+it is a second board, and a tree of three levels has no place in it.
+
+### 15. No step squashes the specification
+
+The specification stays on the branch of the task as the commits that `specify`
+made. No step squashes it, and `plan` has no gate. The last landing squashes the
+whole branch. The user decided it, and it replaces the answer to point 10.
+
+Nothing lands on the base before the last step of the task, and each subtask
+still has the specification. The worktree of a subtask is cut from the branch of
+its parent, and not from the base (Decision 10), and the specification is on
+that branch. A subtask that starts later also has the code that each earlier
+subtask landed on that branch (`repositories-branches-and-worktrees`, "One
+worktree for a task").
+
+The `committed` gate of `specify` proves that the specification is committed
+before the review, and a send back goes through that gate again. So the branch
+holds the approved text when `plan` starts.
+
+A subtask on another host needs the branch of its parent at its start, and no
+gate before `plan` pushes it. `spec-hosts` states how that host gets the branch.
+
+*Alternative:* `plan` squashes the specification commits into one, behind a
+`committed` gate. It was the text before, and the user removed it. The last
+landing squashes the branch in each case, and a squash in the middle rewrites
+commits that a subtask can be cut from.
+
+*Alternative:* the agent of `specify` writes the specification on a branch of
+its own, and a step merges that branch. Rejected: the language would need a new
+part for one use.
+
+### 16. The split of this change, and the name of the capability
+
+This task changed each requirement of its three capabilities that the language,
+the gates, the step moves, the task tree, the repository options and the upgrade
+replace. The lists below name each requirement that it left, with the task that
+gets it. `goal-and-task-lifecycle` keeps its folder name: a rename is a change of
+its own, and each citation of the capability would change with it.
+
+### 17. How the deltas change a requirement
+
+`openspec validate --strict` refuses a MODIFIED block that lacks a scenario name
+of the present requirement. So the deltas use three forms:
+
+- **MODIFIED**, with each present scenario name, where the requirement stays.
+- **RENAMED and MODIFIED**, where only the title named a goal.
+- **REMOVED and ADDED under a new title**, where a scenario name named a goal, or
+  where the requirement states a rule of the text form that YAML has no place
+  for. The reason and the migration of the removed block name the new one.
+
+Where a scenario only named a goal, its body now names the task or the subtask
+that took its place. Where a scenario of the document syntax showed a line of the
+text form, its body now shows the same case in YAML ("A name with capitals", "An
+id with a space", "Two skills", "A blank list", "A column with a title alone",
+"No column"). These scenarios keep their name and change more than that, because
+the old body is no longer true:
+
+| Capability | Requirement | Scenario | Why |
+| --- | --- | --- | --- |
+| `workflows` | Gate line | An unknown gate | Its body named `approved` as a word that is no gate. `approved` is a gate now, so the body names another word |
+| `workflows` | The singular rank key | A rank line | A `rank:` line was a description line. YAML has no line without a key, so `rank` is a key that no step takes |
+| `workflows` | Completion of a step | Adjacent columns only | A failure target can be a step that is not adjacent; the scenario now covers a completion |
+| `workflows` | Caller of a step call | The orchestrator | The orchestrator of a subtask is an agent of its parent |
+| `workflows` | Task with no workflow | Staffing of such a task | No create makes such a task; the rule now covers an edit |
+| `goal-and-task-lifecycle` | Status of a task on its columns | A step move | As the row of "Adjacent columns only" |
+| `goal-and-task-lifecycle` | Deletion of a task | A failed task of an active goal | The goal is a task from a goal |
+| `goal-and-task-lifecycle` | Replacement of a supplied title | A provisional goal title | The goal is a task from a goal |
+| `goal-and-task-lifecycle` | Staffing with no workflow | Two agents | As the row of "Staffing of such a task" |
+| `goal-and-task-lifecycle` | Named base of a task | A task with no workflow | A create with no workflow now takes the default workflow |
+| `repositories-branches-and-worktrees` | Base branch at the cleanup of a task | A goal on the branch of a task | The goal is a task from a goal |
+| `repositories-branches-and-worktrees` | Place of the agent of a task from a goal | An orchestrator | The orchestrator of a new task works in the worktree of its task |
+| `repositories-branches-and-worktrees` | Default workflow of a new repository | Another default | `workflows` states what a create does with the default |
+
+The titles "Gate line", "Session line", "Skills line", "Ranks line", "Keys of a
+column" and their like keep the words "line" and "column". A key of a YAML step
+is still a line, and an agent step is the column of each present requirement
+(`workflows`, "Forms of a step"). A rename of each title would change each
+citation of it for no change of behavior.
+
+## Risks / Trade-offs
+
+- **A workflow file in the old form outside the catalog is refused.** A user can
+  hold such a file in a repository or in a script. → The refusal names the
+  `workflow <name>` line and says that a workflow document is YAML. Each stored
+  document is converted, so a read of the workflow gives the YAML text of the
+  same columns. The manual and the release notes show the two forms side by side.
+- **YAML has forms that surprise.** A plain `no` is a boolean in some readers, an
+  alias can copy a step, and a misspelled key is valid YAML. → A scalar is read
+  as its text, an anchor, an alias and a tag are refused, and a key that no step
+  takes is refused with its line. So nothing passes in silence.
+- **A YAML parser is a new dependency of `ariadne-core`.** → The build task of
+  the language picks a crate that gives the line of each node, a key that
+  appears two times and the source text of a plain scalar, and proves the three
+  with tests. The document of a user is small, and the parser reads no other
+  input.
+- **The conversion writes the text of a user again.** The text form has no
+  comment, so none is lost, but the layout changes. → The test of the conversion
+  is the property of Decision 1, on the shipped documents of each earlier release
+  and on a document with each part. The conversion and the other steps of the
+  open are one transaction.
+- **A stored document that the old reader refuses cannot be converted.** A save
+  always checked the syntax, so such a document is one that an older release
+  accepted under older rules. → It stays as it is, the catalog lists it, and no
+  new task runs on it until a save writes YAML over it. The upgrade does not
+  stop for it.
+- **A description line that looked like a key stays description text.** A
+  present `rank: fast` line is a part of the description after the conversion,
+  as it was before. → "Columns of a converted document" has that scenario.
+- **The conversion folds each run of white space in a title and in a
+  description.** A YAML value cannot keep it. → The text that a reader sees on
+  the board is the same. A title of white space alone becomes the id of its
+  column.
+- **A new release can change a shipped document that a workflow of the user
+  includes.** No save guards that path. → The creation of a task on the
+  including workflow is refused with the name of the include, until a save
+  repairs it. A release that changes the ids of a shipped workflow says so in
+  its notes.
+- **A user can have a workflow under a name that this release takes.** → One
+  under `plan-build` is renamed. One under `specification` or
+  `develop-review-land` stays as the document over the built-in, and the
+  default flow of that user is then that document until a reset.
+- **A reset of a built-in can be refused.** → The refusal names the workflow
+  that includes it. The user changes that workflow first.
+- **A task from a goal does not keep the name of the workflow of its goal.** →
+  Each task that the goal had keeps it. A subtask that is created after the
+  upgrade has the columns of the goal under the name `plan-build/plan`.
+- **Each goal in planning starts a new task at the upgrade.** → The orchestrator
+  of such a goal ran before the upgrade too. The scheduler starts the new tasks
+  under its present limits, and the user cancels one that is not wanted. The
+  release notes say it. See the sentence for the user in Decision 13.
+- **Two hosts on two releases hold two forms.** Host sync pushes a document to
+  each worker host (`hosts`, "Workflow push route"). → `spec-hosts` states what
+  the push does between a host that reads YAML and one that does not.
+- **A task that waits for an approval waits until a person acts.** → The task
+  is `in_progress`, and no agent of it uses tokens. `spec-flow` states the
+  attention item of the wait. The user can cancel the task.
+- **An approval is refused after a change by hand.** The approval checks the
+  second gate again. → The refusal has the reason of that gate, so the user
+  commits the change, or sends the step back.
+- **The three steps of a subtask stand in two documents.** `specification` has
+  them as the subflow of `plan`, and `develop-review-land` has the same three
+  with two other descriptions. → `spec-flow` owns both texts. A test reads both
+  shipped documents and compares the id, the skills, the ranks, the session and
+  the gate of each of the three.
+- **The landing of a subtask changes files in the worktree of its parent.** →
+  `specify` has the `committed` gate, and the agents of `review-spec` and of
+  `plan` write no file. So that worktree is clean when the first subtask lands.
+  No gate proves it at `plan`, which has none. A fast-forward that a changed
+  file blocks changes nothing, the gate of the landing step refuses, and the
+  subtask stays on its landing step (Decision 10). With a remote, the squash is
+  then on the remote branch of the parent and not on the local one, until the
+  change is gone and the fast-forward succeeds. `spec-flow` states in the skills
+  what the agent of the subtask sends, and to whom.
+- **The remote gets the branch of each parent with subtasks.** → A named base
+  does the same today. The removal of that copy is out of scope (`proposal.md`),
+  and a request of the parent uses that branch as its head.
+- **A fan-out step does not end while a subtask is `failed`.** → The agent of the
+  step is told once, with the reason, and the board shows the subtask. The user
+  or that agent retries or cancels it. The watchdog of a quiet fan-out step is
+  `spec-flow`.
+- **A parent that fails leaves subtasks under way.** → It is the agreed rule
+  (Decision 11). A cancel of the parent stops each of them.
+- **A retry of a task on `specification` starts at `specify`.** → A retry at the
+  failed step is out of scope. The specification is on the branch, so the first
+  steps have little to do.
+- **An `active` goal whose tasks are all `finished` or `cancelled` finishes at
+  the upgrade.** → The user
+  who wanted more work in it creates a new task. The release notes say it.
+- **The conversion rewrites each goal, and a defect there cannot be undone.** →
+  One migration in one transaction. Its tests open a database with a goal in each
+  status, a task in each status, a linked goal, a task in another repository and
+  an operation task, and a second open changes nothing.
+- **A save of a workflow can be refused because of another workflow.** A
+  workflow that includes it would then have an id two times. → The refusal names
+  that workflow, and the user changes one of the two. A delete of an included
+  workflow is refused in the same way.
+- **A workflow of the user can end a subtask in `request-merged`.** The request
+  of such a subtask targets the branch of its parent, which the remote may lack.
+  → The shipped workflows do not do it. `spec-flow` states the rule in
+  `pull-requests`.
+- **Between two tasks of this goal, the tree holds a part of the model.** The
+  foreign key from a goal to its workflow blocks the removal of the two old
+  workflows before the goals are converted. → See the order below. The change is
+  archived once, by the last task.
+
+## Migration Plan
+
+The build tasks land on `feat/specification-first` in the order of the plan. Each
+landing leaves a tree that passes its checks (Decision 25 of the plan). What a
+database of a user sees is one upgrade, in this order:
+
+1. The repository options. `landing` is set from the default workflow of each
+   repository while that name is still there.
+2. The new columns of a task and of its saved steps.
+3. The rename of a workflow of the user under the name `plan-build`, and then
+   the conversion of each goal, each task of a goal and each session, event and
+   usage row. After it, no row names a goal, and no foreign key points from work
+   to a workflow. The migration records each goal in planning.
+4. At the open, after the migrations, in one transaction:
+   1. the conversion of each stored document to YAML;
+   2. the seeding of `specification` and `develop-review-land`;
+   3. the move of each repository default that names a removed workflow with no
+      document of the user;
+   4. the removal of that workflow;
+   5. the new task of each goal in planning, with its agents.
+
+   The order is fixed: a repository default is a foreign key into the catalog,
+   and the new task saves the steps of the seeded `specification`.
+
+On the feature branch:
+
+- The build task of the language lands the YAML parser, the conversion and the
+  YAML text of each shipped document in one change, so that no tree reads two
+  forms. `develop-review-merge` and `develop-review-pr` are shipped in YAML from
+  that change until the task that removes them.
+- `landed-gate` lands before `convert-goals`. Until the conversion, a goal still
+  names its workflow, so `landed-gate` drops that foreign key in its own
+  migration: a goal has its saved columns and needs only the name.
+
+There is no way back. A database that the new release opened does not open in
+the release before, as for each other migration.
+
+## Answers of the user
+
+The user answered the twelve points that this task sent, and then changed the
+model nine times, each time after a sketch of `specification`. The user then
+agreed to one reviewed format, which replaces each earlier sketch. The text is
+written to that format.
+
+| Point | Answer |
+| --- | --- |
+| 1. Syntax | YAML is the one format, and the upgrade converts each stored document. None of the three options that were sent. It replaces Decision 6 of the plan |
+| 2. Reference | Expanded when a task saves its steps. The reviewed format names it an include |
+| 3. Branch of a parallel step | One agent, with no gate and no session. The reviewed format names it a member of a `parallel` list |
+| 4. Each step | A planning step, and the daemon ends the each step. Change 5 replaced this answer |
+| 5. Landing | Fixed at the creation of the task |
+| 6. No workflow | No new task with none |
+| 7. Repository default | A default that names a removed workflow is `specification`. A default of the user stays |
+| 8. Goal in planning | Cancelled, and created again on the `specification` workflow |
+| 9. Active goal | Finishes when each subtask is `finished` or `cancelled` |
+| 10. Specification commits | The step after the approval makes them one commit. The reviewed format replaced this answer: no step squashes the specification |
+| 11. Split of the change | As Decision 16; `spec-hosts` is a new task |
+| 12. Other capabilities | The later tasks change them |
+
+| Change | What the user decided |
+| --- | --- |
+| 1. Format | YAML is the one format, and the upgrade converts each present document |
+| 2. Approval | The approval is the gate `approved`, and no step kind. It changes Decision 3 of the plan. Only the user approves or sends back |
+| 3. Close of the change | The validation agent closes the change in its step, after a pass. It replaces Decision 19 of the plan, and it closes the earlier point 23 |
+| 4. Failure | No `on-fail` key exists. A failure goes to the nearest agent step above, and a task with none above fails. It changes Decision 4 of the plan, and it closes the earlier point 24 |
+| 5. Fan-out | A step with a nested list of steps fans out: its agent creates the subtasks, and each subtask runs those steps. Change 9 names the key of that list. No each step, no `kind` key and no `planned-by` key exist. A fan-out names no workflow, the include stays, and Ariadne still ships `develop-review-land` |
+| 6. Skills | `specify` names no `orchestration` skill. Change 8 keeps that skill for `plan`, and replaced the rest of this change |
+| 7. Review skill | The step that reviews the specification names a `spec-review` skill, and not `code-review`. `spec-flow` states the skill |
+| 8. Plan agent | `plan` has an agent of its own, with the `orchestration` skill and its own ranks, and no `session` key. The `orchestration` skill stays. The last `land` keeps `session: specify` |
+| 9. Subflow | The key of the nested list of a fan-out step is `subflow`, and the requirements use that word. The `steps` list at the top of a document keeps its name |
+
+The answers to points 13 to 33, which this task sent after the YAML answer, after the changes and after the reviewed format:
+
+| Point | Answer |
+| --- | --- |
+| 13. Title of a step | Optional, and the id is the title |
+| 14. A key that no step takes | Refused, with its line |
+| 15. Type of a scalar | Each scalar is text. A list or a map in the place of a text is refused |
+| 16. Anchor, alias and tag | Refused |
+| 17. `skills` and `ranks` | A YAML list only |
+| 18. Description | Always one line |
+| 19. The old form after the upgrade | Refused, and no command converts it. `ariadne workflow show` prints the converted text |
+| 20. A stored document that the old reader refuses | It stays. The catalog lists it, and no new task runs on it |
+| 21. Start of the new task of a goal in planning | At the first run |
+| 22. Agents of that new task | Each of the four agents has the model and the effort of the orchestrator of the goal, also where that model is outside the ranks of its step |
+| 23. Close of the change | `validate` validates, and after a pass it closes the specification in the same step. Its gate is `committed`. `land` only lands |
+| 24. Failure of `plan` | No `on-fail` key exists. A failure of `plan` goes to `review-spec`, the nearest agent step above |
+| 25. `approved` with a second gate | `gate: [committed, approved]` is a list. The approval is last, and it checks the second gate again |
+| 26. Send back from a step with no agent step above | That step runs again, and its agent gets the note |
+| 27. An include in a subflow | Permitted |
+| 28. Workflow name of a subtask | The name of the parent, `/`, and the id of the step that holds the subflow, such as `specification/plan` |
+| 29. Start of the subtasks of a step | At the pass of that step |
+| 30. `fail_step` during the wait for subtasks | It moves the task to the failure target, and each subtask stays as it is. The agent can cancel a subtask before it fails the step. At a later entry, each subtask of the earlier round counts for the end of the step |
+| 31. Ids of the steps of an include | The steps keep their ids. A save checks each list as it is after the expansion, and a save of an included workflow is refused where it breaks a workflow that includes it |
+| 32. Description of a workflow | Optional, because a converted document has none |
+| 33. Word for an entry of a `parallel` list | "member" |
+
+The reviewed format, which the user agreed to:
+
+| Part | What the user agreed to |
+| --- | --- |
+| Names of the steps | Each step id and each title is a verb: `specify`, `review-spec`, `plan`, `develop`, `review`, `land`, `validate` |
+| Skill of `specify` | `spec-writing`. No `specification` skill exists. `spec-flow` states `spec-writing`, `spec-review` and `validation` |
+| Parallel step | Its list is `parallel`, and not `branches`. Its entries are not called branches: that word is the git branch |
+| Include | `- include: <name>` copies another workflow, and has no other key |
+| Description of a workflow | A `description` at the top, which the workflow picker shows |
+| Gates | `gate` takes one value or a list, such as `[committed, approved]`. The approval is the last check |
+| Ids | An id is unique in its own list. A subflow and the top list can hold the same id. A `session` names a step of its own list |
+| Refusals | A save refuses an unknown key, a doubled key, an anchor and a value that is not text |
+| Squash | `plan` makes no squash and has no gate. The last landing squashes the whole branch. A subtask starts only after the agent of its fan-out step passed it |
+| Shipped workflows | The text of Decision 2, whole, with each name, each description and each rank list |
+
+## Open points
+
+No point is open. Each point that this task sent has its answer in "Answers of
+the user", and the text is written to those answers.
+
+## Requirements left to the later tasks of this change
+
+Each of these still names a goal, a plan, the orchestrator or the text form, or
+depends on a part that a later task states. This task did not change them.
+
+**`spec-flow`** (the flow, the orchestrator seat, the plan document, the
+briefings, the shipped workflows):
+
+- `workflows`: "The develop-review-merge workflow", "The develop-review-pr
+  workflow", "Last column of a shipped workflow", "Landing by the develop
+  session", "Request kept by the develop session", "Return to develop", "Skills
+  of the shipped develop agent", "No other shipped workflow", "Seeding of the
+  workflows", "The pr-babysit skill in a column", the last sentence of "Ranks
+  line" (which names planning), "Choice of a model by the orchestrator", "Skills
+  that a column can name", "Skills that a step agent can load", "Failed check on
+  no file of the task", "Failure that the change did not cause", "Task of a goal
+  in planning", "Earlier task with unstaffed columns", "Runnable task with an
+  unstaffed column", "Session column counts as staffed", "Step of a session with
+  no agent", "Workflow in the orchestrator briefing", "Briefing line of a session
+  column", "Task tool texts", "Seats of a session".
+- `goal-and-task-lifecycle`: "Who cancels a task" and "Retry with an unstaffed
+  column", which cite `planning-a-goal`.
+- New text that the model needs from the flow: the YAML text of the two shipped
+  workflows, step by step (Decision 2); the skills `spec-writing`, `spec-review`
+  and `validation`, and what changes in `orchestration`; the change of "Skills
+  that a column can name", so that `plan` can name `orchestration`; how
+  `validate` closes the specification; the attention item and the quiet rule of
+  a task that waits for its approval or for its subtasks; the delivery mark of
+  each member of a parallel step in `scheduler-attention-and-watchdogs`,
+  "Delivery mark of a step entry" (Decision 4); the `Repo:` line of a
+  landing step of a subtask (Decision 10); what the agent of a landing step
+  does when an uncommitted change of the parent blocks the fast-forward, where
+  `workflows`, "Base that moved" now sends it back to the fetch (Decision 10); the rule that the agents of `review-spec` and of `plan` write
+  no file (Risks); the request of a subtask (Risks); the plan document of an
+  `active`, a `completed` or a `cancelled` goal at the upgrade.
+
+**`spec-surfaces`** (the routes, the fields, the commands and the screens):
+
+- `workflows`: "Snapshot in the goal DTO", "Goal usage split", "Workflow fields
+  of a goal-less task", "Workflow fields of a goal task", "Optional step of an
+  agent".
+- `goal-and-task-lifecycle`: "Required fields of a task without a goal", "Null
+  goal ID", "List of tasks without a goal", "Fields of a task with no workflow".
+- `desktop-app`, where the workflow editor reads the text form: "Refused line in
+  the workflow editor", "Syntax of the workflow editor", "Help while a workflow
+  is typed", "Scope of the workflow help", "Workflow header after blank lines",
+  "No workflow help up to the header", "Case of the workflow keys", "Completion
+  of a workflow key", "Values of a workflow key that is not offered", "Completion
+  of a rank", "Completion of a gate", "Completion of a session", "Completion of a
+  skill", "Explanation of a workflow key or value", "Explanation of the session
+  key", "Steps of the workflow preview", "Card of a workflow step", "Refused line
+  in a new workflow", "Skill help in a new workflow" and "Template of a new
+  workflow".
+- `command-line-interface`: "Document of a workflow write" and "Workflow check"
+  send the text whole and need no change. The examples of the manual do, and
+  the manual says that `ariadne workflow show` prints the converted text of a
+  stored workflow.
+- New surfaces that the model needs: the parent and the fan-out step in a create of
+  a subtask, the approval and the send back of a step, the wait of a task (for
+  its approval or for its subtasks) and the state of each member of a parallel
+  step in a read of a task, the gates, the members, the includes and the subflow
+  of a fan-out step in a read of a workflow and of a task, the description of a
+  workflow in a listing and in the workflow picker, the two
+  options of a repository, and what a read gives for a stored document that the
+  conversion could not read.
+
+**`spec-hosts`** (linked goals, far tasks and worker drafts):
+
+- `goal-and-task-lifecycle`: each requirement from "Linked goal on creation" to
+  "Existing mirrors" that this task did not change and that is no history (see
+  below), and "Local task without a goal", "Far task without a goal",
+  "Placement of a task without a goal", "Repository of a linked task", "Named
+  base in a repeated linked create", "Complete step with no workflow" and "Fail
+  step with no workflow".
+- `workflows`: "Staffing of a worker task", "Staffing of an incomplete draft",
+  "Base of a remote branch", "Saved columns of a worker task", "Catalog edits and
+  worker tasks".
+- `repositories-branches-and-worktrees`: "Base of a linked goal branch".
+- `hosts` "Workflow push route" and `daemon-link` "Digest of a workflow": what
+  the push of a document does between two hosts on two releases.
+- New text that the model needs from the hosts: how a subtask on another host
+  gets the branch of its parent at its start, how it lands on that branch, and
+  how the parent gets that squash.
+
+**History, which stays as written.** Each states what an earlier upgrade did:
+`workflows` "No picks or goal branches", "Earlier upgrade of the operation gate",
+"Completed snapshots at the gate upgrade"; `goal-and-task-lifecycle` "Upgrade
+that accepts a null goal", "Repository of a goal at an upgrade", "Named base at
+an upgrade", "Linked goals at an upgrade", "Existing tasks and linked goals".
+
+## Citations that the later tasks change
+
+These texts cite a requirement that this task removed or renamed. Each is in a
+capability of a later task, which changes the citation with its own delta.
+
+| Text | Cites | Title that takes its place |
+| --- | --- | --- |
+| `hosts`, "Final far task" | "Completion of a goal" | "Cancellation of a task with subtasks", or `workflows`, "End of a fan-out step" |
+| `http-api-event-stream-and-usage`, "Base branch of a goal request" | "Named base of a goal" | "Named base of a task" |
+| `http-api-event-stream-and-usage`, "Base branch of a goal-less task request" | "Named base of a task without a goal" | "Named base of a task" |
+| `prompts-and-simplified-technical-english`, "Base in a briefing" | "Base in effect of a goal", "Base in effect of a goal task", "Base in effect of a task without a goal" | "Base in effect of a subtask", "Base in effect of a task with no parent" |
+| `pull-requests`, "Base of a task's request" | "Base in effect of a goal task", "Base in effect of a task without a goal" | "Base in effect of a subtask", "Base in effect of a task with no parent" |
+
+`mcp-tool-surface` and `prompts-and-simplified-technical-english` cite "Optional
+workflow" of `goal-and-task-lifecycle`, which keeps its title and now gives the
+default workflow. Comments in `crates/ariadne-store/src/goals.rs`,
+`crates/ariadne-store/src/base_branch.rs`,
+`crates/ariadne-daemon/src/scheduler/goals.rs` and
+`crates/ariadne-daemon/tests/it/task_branches.rs` name a removed title, and the
+build task that changes each file changes its comment.
