@@ -475,10 +475,11 @@ function upsertTurn(state: TrajectoryState, turn: TurnDto): TrajectoryState {
 /**
  * A newer version of a turn over the one held. The newer one says the state,
  * the activity and the attention. An upsert carries no steps and no `shown`
- * (trajectory, "Turn upsert"), so the ones held stay, after the turn ends too, and an open fold keeps every row
- * it showed. A header of an old turn that a read loaded for its attention
- * alone has no prompt and no answer: the ones held stay. A prompt never
- * changes, and an answer only grows, so neither goes back to empty.
+ * (trajectory, "Turn upsert"), so the ones held stay, after the turn ends too,
+ * and an open fold keeps every row it showed. A header of an old turn that a
+ * read loaded for its attention alone has no prompt and no answer: the ones
+ * held stay. A prompt never changes, and an answer only grows, so neither goes
+ * back to empty.
  */
 function mergeTurn(held: TurnDto, newer: TurnDto): TurnDto {
   const prompt = newer.prompt && newer.prompt.content.length > 0 ? newer.prompt : held.prompt
