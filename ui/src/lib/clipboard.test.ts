@@ -1,12 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
-import {
-  copyDiffCommand,
-  copyText,
-  goalMenuEntries,
-  openConsole,
-  sessionMenuEntries,
-} from "./clipboard"
+import { copyDiffCommand, copyText, openConsole, sessionMenuEntries } from "./clipboard"
 
 const native = vi.hoisted(() => ({ tauri: false, invoke: vi.fn() }))
 vi.mock("@tauri-apps/api/core", () => ({ isTauri: () => native.tauri, invoke: native.invoke }))
@@ -87,14 +81,6 @@ const ID = "01ARZ3NDEKTSV4RRFFQ69G5FAV"
 const WEB = { open: vi.fn() }
 
 describe("the id menus", () => {
-  it("offers the goal's id and both consoles", () => {
-    expect(goalMenuEntries(ID, "local", WEB).map((e) => e.label)).toEqual([
-      "Copy goal ID",
-      "Open console",
-      "Open web console",
-    ])
-  })
-
   it("offers the session's id and both consoles", () => {
     expect(sessionMenuEntries(ID, "local", WEB).map((e) => e.label)).toEqual([
       "Copy session ID",
@@ -104,10 +90,10 @@ describe("the id menus", () => {
   })
 
   it("disables the web console where there is no session to open", () => {
-    const entry = goalMenuEntries(ID).find((e) => e.label === "Open web console")
+    const entry = sessionMenuEntries(ID).find((e) => e.label === "Open web console")
     expect(entry?.disabled).toBe(true)
     expect(
-      goalMenuEntries(ID, "local", WEB).find((e) => e.label === "Open web console")?.disabled,
+      sessionMenuEntries(ID, "local", WEB).find((e) => e.label === "Open web console")?.disabled,
     ).toBe(false)
   })
 

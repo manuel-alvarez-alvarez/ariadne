@@ -54,9 +54,7 @@ const LOCAL_ANSWERS = {
   "/v1/skills": [],
   "/v1/acp-agents": [],
   "/v1/tasks": (_url: URL, request: Request) =>
-    request.method === "POST"
-      ? jsonResponse(aTask({ goal_id: null, title: "On box" }), 201)
-      : undefined,
+    request.method === "POST" ? jsonResponse(aTask({ title: "On box" }), 201) : undefined,
 }
 const BOX_ANSWERS = { "/v1/models": [BOX_MODEL], "/v1/acp-agents": [] }
 const both = { local: LOCAL_ANSWERS, box: BOX_ANSWERS }

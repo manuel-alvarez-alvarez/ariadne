@@ -3,9 +3,8 @@
  * differ only in where they post and in what an omitted base branch means.
  *
  * A repository is a checkout, a base branch, how its work lands, the tool of its
- * specification, how its agents' permission requests are answered, and the workflow a new goal against it runs where the
- * goal's own request names none. Which workflow a given goal runs is still
- * agreed with the user there, not here — this is only the default that choice
+ * specification, how its agents' permission requests are answered, and the workflow a new task in it starts on.
+ * The New dialog picks the workflow of each task — this is only the default that choice
  * starts from.
  *
  * A repository whose remote is on a forge Ariadne supports (GitHub today)
@@ -384,7 +383,7 @@ export function RepositoryFormDialog({
         finalFocus={finalFocus}
         className="sm:max-w-lg"
         title={editing ? "Edit repository" : "Register repository"}
-        description="A checkout goals can be created against. Task worktrees are branched off its base branch."
+        description="A checkout tasks can be created against. Task worktrees are branched off its base branch."
         onSubmit={handleSubmit(submit)}
         error={
           formState.errors.root
@@ -560,7 +559,7 @@ export function RepositoryFormDialog({
               <FieldError errors={[formState.errors.default_workflow]} />
             ) : (
               <FieldDescription>
-                The workflow a new goal against this repository runs, where the goal names none.
+                The workflow a new task in this repository runs, where the task names none.
               </FieldDescription>
             )}
           </Field>

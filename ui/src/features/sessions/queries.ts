@@ -9,10 +9,9 @@
  * arrives — and because the event never arrives at all when the stream is
  * down.
  *
- * Only the session calls are here. A session view also reads the goal and the
- * task behind the ids it carries, and those are asked for where they are
- * owned (`goals/queries.ts`, `tasks/queries.ts`) rather than declared a second
- * time here: the key is the same either way, so a second declaration bought
+ * Only the session calls are here. A session view also reads the
+ * task behind the id it carries, and that one is asked for where it is
+ * owned (`tasks/queries.ts`) rather than declared a second time here: the key is the same either way, so a second declaration bought
  * nothing and was one `select` or one `staleTime` away from disagreeing with
  * the original.
  */
@@ -59,7 +58,6 @@ import { isLiveStatus, sessionAttention } from "./session-display"
 
 /** What the sessions list can be narrowed by. */
 export interface SessionListFilters {
-  goal?: string
   task?: string
   /** The review sessions of one pull request (reviewing-a-request). */
   pull_request?: string
@@ -104,7 +102,7 @@ const PAGE_LIMIT = 200
  *
  * `GET /v1/sessions` leaves out what ended or went quiet over a week ago
  * unless `all` is set. Every view reading this list wants the lot — a task's
- * sessions, a goal's orchestrators, every stuck agent — so it sets `all` and
+ * sessions, every stuck agent — so it sets `all` and
  * reads on until the last page.
  */
 async function everyAriadneSession(
@@ -313,7 +311,6 @@ export function useSessionPages(
 function ariadneSession(entry: SessionEntryDto): SessionRowDto {
   return {
     id: entry.id,
-    goal_id: entry.goal_id,
     task_id: entry.task_id,
     seat: entry.seat,
     task_agent_id: entry.task_agent_id,

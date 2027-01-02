@@ -72,9 +72,7 @@ function stubDaemon(answers: Record<string, unknown> = {}) {
         "/v1/skills": ["coding", "testing"].map((name) => aSkill({ name, seat: "task" })),
         "/v1/acp-agents": [],
         "/v1/tasks": (_url: URL, request: Request) =>
-          request.method === "POST"
-            ? jsonResponse(aTask({ id: "t-new", goal_id: null }), 201)
-            : undefined,
+          request.method === "POST" ? jsonResponse(aTask({ id: "t-new" }), 201) : undefined,
         ...answers,
       },
     },

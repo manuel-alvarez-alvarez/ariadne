@@ -14,7 +14,7 @@ import { EventStreamProvider } from "@/events/provider"
 import { useConnection } from "@/hooks/use-connection"
 import { useHostStreamStore } from "@/stores/stream"
 import { FakeEventSource, stubEventSource } from "@/test/event-source"
-import { aGoal } from "@/test/fixtures"
+import { aTask } from "@/test/fixtures"
 import { BOX, forgetHosts, LOCAL, stubHosts } from "@/test/hosts"
 
 const FAR = { ...BOX, name: "far", endpoint: null, kind: "ssh" as const, status: "down" as const }
@@ -64,16 +64,16 @@ it("dispatches a named host's event under that host's keys", async () => {
   stubHosts({}, [LOCAL, BOX])
   const client = mount()
   await waitFor(() => expect(sourceOn("http://box.test:7676")).toBeDefined())
-  const goal = aGoal({ id: "g-box", title: "On box" })
+  const task = aTask({ id: "t-box", title: "On box" })
 
   act(() => {
     const box = sourceOn("http://box.test:7676")
     box?.succeed()
-    box?.emit("goal_created", goal)
+    box?.emit("task_created", task)
   })
 
-  expect(client.getQueryData(qk.goals.detail("box", goal.id))).toEqual(goal)
-  expect(client.getQueryData(qk.goals.detail("local", goal.id))).toBeUndefined()
+  expect(client.getQueryData(qk.tasks.detail("box", task.id))).toEqual(task)
+  expect(client.getQueryData(qk.tasks.detail("local", task.id))).toBeUndefined()
 })
 
 it("keeps the connection state about local while a named host's stream drops", async () => {

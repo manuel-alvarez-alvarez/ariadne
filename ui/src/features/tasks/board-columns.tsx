@@ -1,8 +1,8 @@
 /**
- * The columns of the goals board, and the line that names them.
+ * The columns of the tasks board, and the line that names them.
  *
  * The board is one grid and each line a subgrid of it, so a column is as wide
- * as its widest cell down the whole board: Task, Goal, Host, Workflow, Tokens,
+ * as its widest cell down the whole board: Task, Parent, Host, Workflow, Tokens,
  * Cost, Updated, PR and the row's menu. A cell names its column with a class
  * of {@link COLUMN}, which also says at which width of the board (not of the
  * window) the column hides whole. A column with nothing in it takes no width;
@@ -29,13 +29,13 @@ export const BOARD_COLUMNS =
 /** The container whose width the columns follow: the board, not the window. */
 export const BOARD_CONTAINER = "@container/board"
 
-/** A line that takes the board's columns: a row, its link, a goal's own line. */
+/** A line that takes the board's columns: a row, its link, a section's own line. */
 export const BOARD_LINE = "col-span-full grid grid-cols-subgrid items-center"
 
 /** Where each column stands, and the board's width below which it hides. */
 export const COLUMN = {
   title: "col-start-1 min-w-0",
-  goal: "col-start-2 max-w-[10rem] min-w-0 pl-3 @max-[54rem]/board:hidden",
+  parent: "col-start-2 max-w-[10rem] min-w-0 pl-3 @max-[54rem]/board:hidden",
   host: "col-start-3 max-w-[6.75rem] min-w-0 pl-3 @max-[50rem]/board:hidden",
   steps: "col-start-4 min-w-0 pl-3 @max-[44rem]/board:pl-2",
   tokens: "col-start-5 pl-3 text-right whitespace-nowrap @max-[44rem]/board:pl-2",
@@ -55,15 +55,19 @@ export const BOARD_FIGURE =
 /** The room of the chevron of a parent, before the state icon of its row, in rem. */
 export const FOLD_REM = 1.25
 /** A subtask row is indented no further than this many levels. */
-export const SUBTASK_LEVELS = 4
+const SUBTASK_LEVELS = 4
 
 /**
- * Where the state icon of a row stands, in rem: under a goal's title, or at the
+ * Where the state icon of a row stands, in rem: under the title of a section, or at the
  * edge. With `gutter`, after the room of a chevron: a row of its list has one,
  * and the icons of the list stay in one column.
  */
-export const rowStart = (inset: boolean, gutter = false) =>
+const rowStart = (inset: boolean, gutter = false) =>
   (inset ? 1.75 : 0.3125) + (gutter ? FOLD_REM : 0)
+
+/** {@link rowStart} of a row that stands `depth` levels below a row with no shown parent. */
+export const levelStart = (inset: boolean, gutter: boolean, depth: number) =>
+  rowStart(inset, gutter) + Math.min(depth, SUBTASK_LEVELS) * LEVEL_REM
 
 /** What a model name needs to say something on a board too narrow for more. */
 const MODEL_REM = 7
@@ -74,8 +78,8 @@ const OPERATION_REM = 4.5
 const WIDEST_TITLE_REM = 15
 
 /**
- * The least width of the Task column, in rem: the icon of a row under a goal
- * line, some words of the title, the dot of the attention badge and the
+ * The least width of the Task column, in rem: the icon of a row under a
+ * section line, some words of the title, the dot of the attention badge and the
  * dependency mark, and on a board drawn as a tree its four levels of indent.
  * `depth` is how many levels the deepest subtask row stands below its parent:
  * the column keeps their indent and the room of the chevrons too, so the
@@ -105,11 +109,11 @@ export function boardMarksWidth(
 
 /** The names of the columns, in one line that stays at the top of the list. */
 export function BoardHead({
-  goal,
+  parent,
   host,
 }: {
-  /** The rows name their goals: no goal line stands over them. */
-  goal: boolean
+  /** The rows name their parents: no row stands under its own. */
+  parent: boolean
   /** A row names its host. */
   host: boolean
 }) {
@@ -122,7 +126,7 @@ export function BoardHead({
       )}
     >
       <span className={cn(COLUMN.title, "pl-1")}>Task</span>
-      {goal && <span className={COLUMN.goal}>Goal</span>}
+      {parent && <span className={COLUMN.parent}>Parent</span>}
       {host && <span className={COLUMN.host}>Host</span>}
       <span className={COLUMN.steps}>Workflow</span>
       <span className={COLUMN.tokens}>Tokens</span>

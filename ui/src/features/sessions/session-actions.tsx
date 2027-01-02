@@ -2,7 +2,7 @@
  * Kill and resume, the two things the UI can do *to* a session, beside the
  * buttons that open it in a terminal and switch it.
  *
- * Kill and resume are named with what they act on, like the goal's and the task's: these
+ * Kill and resume are named with what they act on, like the task's: these
  * sit in the same corner of a panel that is itself dismissible, and a bare
  * verb there reads as being about the panel.
  *
@@ -33,7 +33,6 @@ import {
 } from "@/components/form-dialog"
 import { type HeaderAction, HeaderActions } from "@/components/header-actions"
 import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field"
-import { goalQueryOptions } from "@/features/goals/queries"
 import { modelRefField } from "@/features/models/model-ref"
 import { PinPicker } from "@/features/models/pin-picker"
 import { modelsQueryOptions } from "@/features/models/queries"
@@ -77,21 +76,18 @@ export function useResumeAction(host: Host, onResumed?: (session: SessionDto) =>
   }
 }
 
-/** The goal of a worker copy lives elsewhere. Both action surfaces use the same lookup. */
-export function useSessionGoalCancelled(host: Host, session: SessionDto) {
+/**
+ * Whether the task of a session is cancelled, which leaves a successor nothing to
+ * work on. Both action surfaces use the same lookup.
+ */
+export function useSessionTaskCancelled(host: Host, session: SessionDto) {
   const task = useQuery({
     ...taskQueryOptions(host, session.task_id ?? ""),
-    enabled: Boolean(session.goal_id && session.task_id),
-  })
-  const waitingForTask = Boolean(session.task_id) && task.isPending
-  const needsGoal = Boolean(session.goal_id) && !task.data?.execution_context
-  const goal = useQuery({
-    ...goalQueryOptions(host, session.goal_id ?? ""),
-    enabled: needsGoal && !waitingForTask,
+    enabled: Boolean(session.task_id),
   })
   return {
-    cancelled: goal.data?.status === "cancelled",
-    checking: needsGoal && (waitingForTask || goal.isPending),
+    cancelled: task.data?.status === "cancelled",
+    checking: Boolean(session.task_id) && task.isPending,
   }
 }
 
@@ -240,7 +236,7 @@ export function SessionActions({
   session,
   onResumed,
   onSwitched,
-  goalCancelled = false,
+  taskCancelled = false,
 }: {
   host: Host
   session: SessionDto
@@ -251,7 +247,7 @@ export function SessionActions({
    */
   onResumed?: (session: SessionDto) => void
   onSwitched?: (session: SessionDto) => void
-  goalCancelled?: boolean
+  taskCancelled?: boolean
 }) {
   const [confirmKill, setConfirmKill] = useState(false)
   const [switchOpen, setSwitchOpen] = useState(false)
@@ -266,7 +262,7 @@ export function SessionActions({
       onSelect: () => void openConsole(session.id, host),
     },
   ]
-  if (!goalCancelled)
+  if (!taskCancelled)
     actions.push({
       label: "Switch",
       icon: <ArrowRightLeftIcon />,

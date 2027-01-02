@@ -21,7 +21,6 @@ export function taskRow(task: TaskDto): TaskRowDto {
   const agent = task.agents.find(({ step }) => !step)
   return {
     id: task.id,
-    goal_id: task.goal_id,
     parent_id: task.parent_id,
     parent_step: task.parent_step,
     subtasks: task.subtasks,
@@ -59,11 +58,6 @@ export function taskRow(task: TaskDto): TaskRowDto {
     host_pending: task.host_pending,
     execution_context: context && {
       execution_owner: context.execution_owner,
-      source_goal: context.source_goal && {
-        daemon_id: context.source_goal.daemon_id,
-        goal_id: context.source_goal.goal_id,
-        title: context.source_goal.title,
-      },
       source_daemon_id: context.source_daemon_id,
     },
   }

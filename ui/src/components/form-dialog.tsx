@@ -3,7 +3,7 @@
  *
  * Every dialog in the app dismisses on an outside press and on Escape, which
  * is right for the ones that only show something and wrong for the ones that
- * hold a form: a goal brief or a profile's four prompts are the longest text
+ * hold a form: a task brief or a profile's four prompts are the longest text
  * the app ever asks for, and one misplaced click a few paragraphs in is not an
  * instruction to delete them.
  *
@@ -108,10 +108,10 @@ export function FormDialog({
  * The shape every form in the app has inside that guard: a titled header, the
  * fields, whatever the daemon refused with, and a Cancel/submit pair.
  *
- * All four form dialogs — goal, task, profile, repository — were spelling this
+ * The form dialogs — task, profile, repository — were spelling this
  * out for themselves, which is how their *Cancel* buttons came to disagree:
  * the profile's and the repository's went out of reach while a save was in
- * flight, the goal's and the task's did not. They all do now. The fields are
+ * flight, the task's did not. They all do now. The fields are
  * the caller's; everything around them is here.
  *
  * A submit is not a dismissal: `onSubmit` is the form's own handler, and a form
@@ -303,8 +303,8 @@ export function useResetOnOpen<V extends FieldValues>(
 }
 
 /**
- * A daemon refusal that is about the values on screen — "goal already has 3 of
- * max 3 tasks", "repo path does not exist" — must not still be up once one of
+ * A daemon refusal that is about the values on screen — "the step takes no
+ * subtask", "repo path does not exist" — must not still be up once one of
  * them has changed, so the first edit after a failure drops the alert.
  */
 export function useClearErrorOnEdit<V extends FieldValues>(

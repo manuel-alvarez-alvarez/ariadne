@@ -1,8 +1,8 @@
 /**
- * One task as one 28 px line of the goals board, in the columns of
+ * One task as one 28 px line of the tasks board, in the columns of
  * `board-columns.tsx`: the state icon, the title and the attention badge, the
- * goal where no goal line stands over the row, the host, the workflow as a mini pipeline, the tokens, the cost, the last
- * activity, the pull request and the row's menu. On a board drawn as a tree,
+ * parent where no row stands under its own, the host, the workflow as a mini
+ * pipeline, the tokens, the cost, the last activity, the pull request and the row's menu. On a board drawn as a tree,
  * the row is indented under the task it depends on, and lines join the two. A
  * review or babysit row is indented under its original task in the same way,
  * on every board; where it stands apart, a mark links to that task.
@@ -14,24 +14,16 @@
  *
  * The row has no border and no fill; hover and keyboard focus tint it. Like
  * the {@link TaskCard} it is one link to the task panel and one tab stop.
- * Every hint is read off the link's description, and the goal link, the PR
+ * Every hint is read off the link's description, and the parent link, the PR
  * link and the menu button are real controls in columns of their own, outside the row's link,
  * with no tab stop of their own. The chevron of a parent is a tab stop before
  * the link.
  */
 
-import { type ReactNode, useId } from "react"
+import { type ComponentProps, type ReactNode, useId } from "react"
 import { Link } from "react-router-dom"
 
-import {
-  type GoalDto,
-  type Host,
-  type HostRow,
-  type TaskRowDto,
-  type TaskUsage,
-  taskActivity,
-  UNKNOWN_HOST,
-} from "@/api"
+import { type Host, type TaskRowDto, type TaskUsage, taskActivity, UNKNOWN_HOST } from "@/api"
 import { HostLabel } from "@/components/host-label"
 import { PrLink } from "@/components/pr-link"
 import { StatusIcon } from "@/components/status-icon"
@@ -40,16 +32,9 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { When } from "@/components/when"
 import { type SessionAttention, SessionAttentionBadge } from "@/features/sessions/session-display"
 import { cn } from "@/lib/format"
-import { paths, useTaskPanelTo } from "@/routes/paths"
+import { useTaskPanelTo } from "@/routes/paths"
 import { APPROVAL_META, waitsForYou } from "./approval"
-import {
-  BOARD_FIGURE,
-  BOARD_LINE,
-  COLUMN,
-  FOLD_REM,
-  rowStart,
-  SUBTASK_LEVELS,
-} from "./board-columns"
+import { BOARD_FIGURE, BOARD_LINE, COLUMN, FOLD_REM, levelStart } from "./board-columns"
 import { type Dependency, DependencyMark } from "./dependency-mark"
 import { OriginalMark, type OriginalTask } from "./original-mark"
 import { Pipeline, stepCounts } from "./pipeline"
@@ -59,7 +44,7 @@ import { TASK_STATUS_META } from "./status"
 import { agentSteps, findStep, soloAgent, stepTitle, type TrackStep } from "./steps"
 import { TaskMenu } from "./task-actions"
 import { cardHints, cardState, repeatsCard, waitReason } from "./task-card"
-import { LEVEL_REM, TreeLines, type TreePlace } from "./tree-lines"
+import { LEVEL_REM, type PassingLines, TreeLines, type TreePlace } from "./tree-lines"
 
 /** Nothing inside the row's link takes a tab stop of its own. */
 const NOT_A_STOP = -1
@@ -90,18 +75,33 @@ function stepLines(usage: TaskUsage, steps: readonly TrackStep[]): UsageRow[] {
   return [...lines, ...spent.filter((row) => !onStep.has(row.key))]
 }
 
+/** The parent of a subtask; it has no title where the board did not load it. */
+interface ParentTask {
+  id: string
+  title?: string
+}
+
 /** The link of a subtask that does not stand under its parent, to the panel of that task. */
-function ParentLink({ host, id }: { host: Host; id: string }) {
-  const to = useTaskPanelTo(id, host)
+function ParentLink({
+  host,
+  parent,
+  className,
+  ...props
+}: Omit<ComponentProps<typeof Link>, "to"> & { host: Host; parent: ParentTask }) {
+  const to = useTaskPanelTo(parent.id, host)
   return (
     <Link
+      {...props}
       to={to}
       replace={to.replace}
       data-parent
       tabIndex={NOT_A_STOP}
-      className="rounded-sm px-1 underline-offset-3 hover:text-foreground hover:underline"
+      className={cn(
+        "rounded-sm underline-offset-3 hover:text-foreground hover:underline",
+        className,
+      )}
     >
-      Parent
+      {parent.title ?? "Parent"}
     </Link>
   )
 }
@@ -116,7 +116,8 @@ export function TaskRow({
   task,
   steps,
   attention,
-  goal,
+  parent,
+  namesParent = false,
   inset = false,
   place,
   under,
@@ -126,8 +127,7 @@ export function TaskRow({
   depth = 0,
   gutter = false,
   fold,
-  passing,
-  parentId,
+  passing = [],
   showHost = false,
   activeOnly = false,
 }: {
@@ -138,8 +138,10 @@ export function TaskRow({
   steps: readonly TrackStep[]
   /** Why one of this task's sessions wants a person, as on the card. */
   attention?: SessionAttention | null
-  /** The goal that the row links to, where no goal line stands over it. */
-  goal?: HostRow<GoalDto>
+  /** The parent of a subtask that does not stand under it, so a link opens it. */
+  parent?: ParentTask
+  /** The board has the Parent column, so the link is there and not in the Task cell. */
+  namesParent?: boolean
   /** The row stands under a line of its group, so it starts further in. */
   inset?: boolean
   /** Where the row stands in a tree: of dependencies, or under its original task. */
@@ -158,10 +160,8 @@ export function TaskRow({
   gutter?: boolean
   /** The chevron that folds the rows of its subtasks, at the start of the row. */
   fold?: ReactNode
-  /** The lines of the row that it stands below, which go on past it. */
-  passing?: TreePlace
-  /** The parent of a subtask that does not stand under it, so a link opens it. */
-  parentId?: string
+  /** The lines of the rows that it stands below, which go on past it. */
+  passing?: readonly PassingLines[]
   /**
    * Name the row's host also where the task runs on that host itself, on a
    * board that shows more than one host.
@@ -193,9 +193,8 @@ export function TaskRow({
   const solo = steps.length === 0 ? soloAgent(task, looked.task) : undefined
   if (solo) hints.push(`Model ${solo.model}; reasoning effort ${solo.effort ?? "default"}`)
 
-  if (goal) hints.push(`Goal ${goal.title}`)
   if (original) hints.push(`Original task ${original.title}`)
-  if (parentId) hints.push("Subtask of another task")
+  if (parent) hints.push(parent.title ? `Subtask of ${parent.title}` : "Subtask of another task")
   for (const [step, count] of stepCounts(task))
     hints.push(
       `${stepTitle(steps, step)}: ${count.done} of ${count.all} subtasks done, ${count.failed} failed`,
@@ -203,16 +202,16 @@ export function TaskRow({
   if (under) hints.push(`Under ${under}, which it depends on`)
   if (dependencies.length > 0)
     hints.push(`Depends on ${dependencies.map(({ id, title }) => title ?? id).join(", ")}`)
-  const start = rowStart(inset, gutter)
   // Where the state icon stands, after the indent of the row.
-  const indent = start + ((place?.level ?? 0) + Math.min(depth, SUBTASK_LEVELS)) * LEVEL_REM
+  const edge = levelStart(inset, gutter, depth)
+  const indent = edge + (place?.level ?? 0) * LEVEL_REM
   // What the row and the subtasks below it spent, by the daemon's own total.
-  const parent = isParent(task)
+  const hasSubtasks = isParent(task)
   // A row of a task with no subtask has no `tree_usage`: it is its `usage`.
   const tree = task.tree_usage ?? task.usage
-  const spent = parent ? tree : task.usage
+  const spent = hasSubtasks ? tree : task.usage
   const stepRows = looked.task && stepLines(looked.task.usage, steps)
-  const usageRows: UsageRow[] | undefined = parent
+  const usageRows: UsageRow[] | undefined = hasSubtasks
     ? [
         { key: "own", label: "This task", usage: task.usage },
         { key: "tree", label: "With subtasks", usage: tree },
@@ -229,8 +228,10 @@ export function TaskRow({
         "relative min-w-0 rounded-md text-xs text-muted-foreground transition-colors hover:bg-muted/60 has-[a:focus-visible]:bg-muted/60",
       )}
     >
-      {place && <TreeLines place={place} start={start} />}
-      {passing && <TreeLines place={passing} start={start} passing />}
+      {place && <TreeLines place={place} start={edge} />}
+      {passing.map(({ depth, ...lines }) => (
+        <TreeLines key={depth} {...lines} passing />
+      ))}
       {/* Before the link, so the keyboard comes to the chevron first; in the
           room that the title cell leaves for it. */}
       {fold && (
@@ -260,7 +261,7 @@ export function TaskRow({
             COLUMN.title,
             "@container flex items-center gap-2",
             apart && "pr-6",
-            parentId && "pr-12",
+            parent && !namesParent && "pr-12",
           )}
         >
           <span data-column="state" className="flex shrink-0">
@@ -339,26 +340,21 @@ export function TaskRow({
           <OriginalMark {...original} />
         </span>
       )}
-      {parentId && (
+      {parent && !namesParent && (
         <span className={cn(COLUMN.title, "relative z-10 row-start-1 flex justify-self-end")}>
-          <ParentLink host={host} id={parentId} />
+          <ParentLink host={host} parent={{ id: parent.id }} className="px-1" />
         </span>
       )}
-      {goal && (
-        <span data-column="goal" className={cn(COLUMN.goal, "relative z-10 row-start-1 flex")}>
+      {parent && namesParent && (
+        <span data-column="parent" className={cn(COLUMN.parent, "relative z-10 row-start-1 flex")}>
           <Tooltip>
             <TooltipTrigger
               tabIndex={NOT_A_STOP}
-              render={
-                <Link
-                  to={paths.goal(goal.id, goal.host)}
-                  className="min-w-0 truncate underline-offset-3 hover:text-foreground hover:underline"
-                />
-              }
-            >
-              {goal.title}
-            </TooltipTrigger>
-            <TooltipContent>{goal.title}</TooltipContent>
+              render={<ParentLink host={host} parent={parent} className="min-w-0 truncate" />}
+            />
+            <TooltipContent>
+              {parent.title ?? "The task that this one is a subtask of"}
+            </TooltipContent>
           </Tooltip>
         </span>
       )}

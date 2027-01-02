@@ -8,14 +8,14 @@ import { type AttentionItemDto, createQueryClient, type HostDto } from "@/api"
 import { AppShell } from "@/components/app-shell"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { AgentsPage } from "@/features/agents/agents-page"
-import { GoalsListPage } from "@/features/goals/goals-list-page"
+import { TasksPage } from "@/features/board/tasks-page"
 import { SessionsPage } from "@/features/sessions/sessions-page"
 import { useSettingsStore } from "@/stores/settings"
 import { frames } from "@/test/browser-frames"
 import { daemonFetch } from "@/test/browser-setup"
-import { aGoal, aSessionPage, aTaskPage } from "@/test/fixtures"
+import { aSessionPage, aTask, aTaskPage } from "@/test/fixtures"
 
-const goal = aGoal({ id: "header-goal", title: "Header goal" })
+const task = aTask({ id: "header-task", title: "Header task" })
 
 beforeEach(() => {
   localStorage.clear()
@@ -23,9 +23,8 @@ beforeEach(() => {
   daemonFetch.mockImplementation(async (input) => {
     const { pathname } = new URL(input instanceof Request ? input.url : String(input))
     const answers: Record<string, unknown> = {
-      "/v1/goals": [goal],
-      "/v1/goals/header-goal": goal,
-      "/v1/tasks": aTaskPage([]),
+      "/v1/tasks": aTaskPage([task]),
+      "/v1/tasks/header-task": task,
       "/v1/sessions": aSessionPage([]),
       "/v1/attention": { complete: true, items: [] },
       "/v1/models/ranking": { running: false, total: 0, ranked: 0, failed: [] },
@@ -34,14 +33,14 @@ beforeEach(() => {
   })
 })
 
-function mountShell(entry = "/goals") {
+function mountShell(entry = "/tasks") {
   const router = createMemoryRouter(
     [
       {
         path: "/",
         element: <AppShell />,
         children: [
-          { path: "goals", element: <GoalsListPage />, handle: { title: "Goals" } },
+          { path: "tasks", element: <TasksPage />, handle: { title: "Tasks" } },
           { path: "agents", element: <AgentsPage />, handle: { title: "Agents" } },
           { path: "sessions", element: <SessionsPage />, handle: { title: "Sessions" } },
         ],
@@ -69,10 +68,10 @@ async function shownFilters(header: HTMLElement) {
   return within(header).findByRole("button", { name: "Filters" })
 }
 
-it("places the Goals view controls inline and leaves the board clear", async () => {
+it("places the Tasks view controls inline and leaves the board clear", async () => {
   await page.viewport(1400, 800)
   const header = within(mountShell().header)
-  const board = within(await screen.findByRole("region", { name: "Goals board" }))
+  const board = within(await screen.findByRole("region", { name: "Tasks board" }))
   expect(await header.findByRole("combobox", { name: "Group" })).toBeVisible()
   expect(await header.findByRole("button", { name: "Tree" })).toBeVisible()
   await expect.poll(() => header.queryByRole("button", { name: /Filters/ })).toBeNull()
@@ -100,13 +99,14 @@ it("folds the controls by available width and counts active folded filters", asy
 function blockers(count: number): AttentionItemDto[] {
   return Array.from({ length: count }, (_, index) => ({
     id: `blocker-${index}`,
+    occurrence: "",
     producer: "recovery",
     reason: "access",
     summary: "The agent has no access",
     required_action: "Sign in again",
     since: "2026-12-30T10:00:00Z",
-    affected: [{ kind: "goal", id: goal.id, label: goal.title }],
-    target: { kind: "goal", goal_id: goal.id },
+    affected: [{ kind: "task", id: task.id, label: task.title }],
+    target: { kind: "task", task_id: task.id },
   }))
 }
 
@@ -143,7 +143,7 @@ it("keeps the header one row high as the window and pinned inspector change widt
   await within(header).findByRole("button", { name: "Needs attention, 0 items" })
   const height = header.getBoundingClientRect().height
   expect(height).toBe(48)
-  await userEvent.click(await screen.findByRole("link", { name: "Header goal" }))
+  await userEvent.click(await screen.findByRole("link", { name: /Header task/ }))
   await userEvent.click(await screen.findByRole("button", { name: "Pin inspector" }))
   await expect.poll(() => header.getBoundingClientRect().width).toBeLessThan(800)
   expect(header.getBoundingClientRect().height).toBe(height)
@@ -151,7 +151,7 @@ it("keeps the header one row high as the window and pinned inspector change widt
   await expect.poll(() => header.getBoundingClientRect().width).toBe(576)
   expect(header.getBoundingClientRect().height).toBe(height)
   await expect.poll(() => header.scrollWidth).toBe(header.clientWidth)
-  const title = within(header).getByRole("heading", { name: "Goals" })
+  const title = within(header).getByRole("heading", { name: "Tasks" })
   const filters = await shownFilters(header)
   await expect
     .poll(() => filters.getBoundingClientRect().left - title.getBoundingClientRect().right)
@@ -214,7 +214,7 @@ it("keeps the open Directory filter anchored as its value settles", async () => 
   )
 })
 
-it("fits the Goals title and fixed controls at intermediate widths", async () => {
+it("fits the Tasks title and fixed controls at intermediate widths", async () => {
   showNamedHost()
   await page.viewport(920, 800)
   const { header } = mountShell()
@@ -226,7 +226,7 @@ it("fits the Goals title and fixed controls at intermediate widths", async () =>
     await expect.poll(() => header.clientWidth).toBe(width - 192)
     await frames()
     expect(header.scrollWidth, `header at ${width}px`).toBe(header.clientWidth)
-    const title = bar.getByRole("heading", { name: "Goals" })
+    const title = bar.getByRole("heading", { name: "Tasks" })
     expect(title.clientWidth, `title at ${width}px`).toBe(title.scrollWidth)
     expect(title.clientWidth).toBeGreaterThan(0)
     expect(
@@ -236,7 +236,7 @@ it("fits the Goals title and fixed controls at intermediate widths", async () =>
 })
 
 it.each(
-  ["Goals", "Agents"].flatMap((screenTitle) => [
+  ["Tasks", "Agents"].flatMap((screenTitle) => [
     [screenTitle, 0],
     [screenTitle, 12],
   ]) as [string, number][],

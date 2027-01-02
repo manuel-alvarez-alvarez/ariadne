@@ -1,5 +1,5 @@
 /**
- * A task's workflow as a mini pipeline, for a row of the goals board: one
+ * A task's workflow as a mini pipeline, for a row of the tasks board: one
  * small mark for each step, joined by a line, then the name of the step the
  * task is in. A check is a step the task has been through, a filled mark the
  * one it is in, a ring one still ahead. Every step has its mark, however long

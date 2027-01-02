@@ -17,16 +17,14 @@ import { useSettingsStore } from "@/stores/settings"
 import { frames } from "@/test/browser-frames"
 import { daemonFetch } from "@/test/browser-setup"
 import { stubEventSource } from "@/test/event-source"
-import { aGoal, anAgentEvent, aSession, aSessionPage, aTask, aTaskPage } from "@/test/fixtures"
+import { anAgentEvent, aSession, aSessionPage, aTask, aTaskPage } from "@/test/fixtures"
 import { pull } from "@/test/pull-request"
 
 const LONG = Array.from({ length: 80 }, (_, index) => `Paragraph ${index + 1}`).join("\n\n")
 const TITLE = "A title that is far too long for the title row of a narrow panel to show"
-const goal = aGoal({ id: "g1", title: TITLE, status: "active", description: LONG })
-const task = aTask({ id: "t1", title: TITLE, goal_id: "g1", description: LONG })
+const task = aTask({ id: "t1", title: TITLE, description: LONG })
 const session = aSession({
   id: "s1",
-  goal_id: "g1",
   task_id: "t1",
   pull_request_id: "p1",
   status: "running",
@@ -44,7 +42,6 @@ beforeEach(() => {
   daemonFetch.mockImplementation(async (input) => {
     const { pathname } = new URL(input instanceof Request ? input.url : String(input))
     const answers: Record<string, unknown> = {
-      "/v1/goals/g1": goal,
       "/v1/tasks/t1": task,
       "/v1/tasks": aTaskPage([]),
       "/v1/sessions": aSessionPage([session]),
@@ -82,22 +79,16 @@ async function openPane(): Promise<HTMLElement> {
 }
 
 const PANELS = [
-  { name: "goal", route: "/goals?goal=g1&tab=description", menu: "More goal actions" },
-  { name: "task", route: "/goals?task=t1&tab=description", menu: "More task actions" },
-  { name: "session", route: "/goals?session=s1&tab=activity", menu: "More session actions" },
+  { name: "task", route: "/tasks?task=t1&tab=description", menu: "More task actions" },
+  { name: "session", route: "/tasks?session=s1&tab=activity", menu: "More session actions" },
   {
     name: "pull request",
     route: "/forge/pull-requests?pr=repo:42",
     menu: "More pull request actions",
   },
   {
-    name: "session of a goal",
-    route: "/goals?goal=g1&session=s1&tab=activity",
-    menu: "More session actions",
-  },
-  {
     name: "session of a task",
-    route: "/goals?task=t1&session=s1&tab=activity",
+    route: "/tasks?task=t1&session=s1&tab=activity",
     menu: "More session actions",
   },
   {

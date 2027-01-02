@@ -55,7 +55,7 @@ it("creates a task from an issue", async () => {
         "/v1/skills": [],
         "/v1/acp-agents": [],
         "/v1/tasks": (_url: URL, request: Request) =>
-          request.method === "POST" ? jsonResponse(aTask({ goal_id: null }), 201) : undefined,
+          request.method === "POST" ? jsonResponse(aTask({}), 201) : undefined,
       },
     },
     [LOCAL],

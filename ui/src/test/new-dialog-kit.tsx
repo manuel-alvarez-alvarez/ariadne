@@ -22,7 +22,7 @@ function Opener({ request }: { request: NewRequest }) {
 }
 
 /** Mount the provider at `route` and open the dialog with `request`. */
-export function openNewDialog(request: NewRequest = {}, route = "/goals") {
+export function openNewDialog(request: NewRequest = {}, route = "/tasks") {
   const view = renderScreen(
     <NewDialogProvider>
       <Opener request={request} />

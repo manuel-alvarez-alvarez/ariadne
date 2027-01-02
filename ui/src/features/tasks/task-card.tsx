@@ -7,14 +7,14 @@ import { Skeleton } from "@/components/ui/skeleton"
  * the badges shrink to their dot when the card is narrow. Row 2 is the
  * workflow ({@link StepTrack}): circles, step names and arrows on one line,
  * for finished and cancelled tasks too. Row 3 is the task's `TokenFigure`
- * (`↑input share ↓output`, the goal lane header's own rendering, at every
+ * (`↑input share ↓output`, as on a row of the board, at every
  * width) at the left, the PR link beside it, and the last activity at the
  * right end; the figure is the part that is cut first. The figure's hover names Input and Output and lists one
  * row per workflow step.
  *
  * The card is an `@container`: its own width, not the window's, decides which
- * step names, labels and time wording are drawn, so it holds in a board cell
- * and in the goal panel alike. Models are only in tooltips and the hints.
+ * step names, labels and time wording are drawn, so it holds in a list
+ * of any width. Models are only in tooltips and the hints.
  *
  * The card is drawn from the task's short list row. Who staffs each step and
  * what each one has spent are on the whole task alone, which is read when a
@@ -148,7 +148,7 @@ export function TaskCard({
   /** The host the task runs on, which its panel link carries. */
   host: Host
   task: TaskRowDto
-  /** The goal's workflow columns, which the step track draws one dot for each. */
+  /** The columns of its workflow, which the step track draws one dot for each. */
   steps: readonly TrackStep[]
   /**
    * Why one of this task's sessions wants a person, when one does — the flag
@@ -168,10 +168,9 @@ export function TaskCard({
   const state = cardState(task)
   const wait = waitReason(task)
   const terminal = task.status === "cancelled"
-  // `to.replace` is set exactly when a goal panel is open — the card's own
-  // link is replacing it rather than stacking on it, on the board behind it
-  // or in the goal's own task list alike (`routes/paths.ts`'s `taskPanelTo`).
-  const to = useTaskPanelTo(task.id, host)
+  // A card stands in the panel of the parent alone: the panel of the subtask
+  // takes the place of that one, and its history entry too.
+  const to = { ...useTaskPanelTo(task.id, host), replace: true }
   // The reason is still what outlines the card even where the badge for it is
   // dropped: it is the same fact, said once.
   const flagged = attention && !repeatsCard(attention, state) ? attention : null
@@ -378,7 +377,7 @@ export function waitReason(task: TaskRowDto): string | null {
  * The outline the card wears, when it wears one — one colour for however many
  * things are wrong with the task at once.
  *
- * In the order `taskAttentionReason` and `compareByAttention` rank them: an
+ * In the order `taskAttentionReason` ranks them: an
  * agent waiting on a *person* leads, because it is the only one of the three
  * that says what to do about it; then the failure, which is where the task
  * actually is and which has to stand out in a Pending column full of tasks

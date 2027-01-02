@@ -13,7 +13,6 @@
  */
 
 import {
-  type GoalDto,
   type Host,
   type HostRow,
   LOCAL_HOST,
@@ -29,20 +28,19 @@ import {
   agentLabel,
   attentionSubject,
   attentionTarget,
-} from "@/features/goals/attention"
+} from "@/features/board/attention"
 import { SESSION_ATTENTION_META, seatLabel } from "@/features/sessions/session-display"
 import { STALLED_META } from "@/features/tasks/stalled"
 import { TASK_STATUS_META } from "@/features/tasks/status"
 import { sessionColumn } from "@/features/tasks/steps"
 import { stepTitles } from "@/features/workflows/entries"
 import { folderName, shortId } from "@/lib/format"
-import { paths, taskPanelFrom, taskSessionPanelFrom } from "@/routes/paths"
+import { paths, sessionPanelFrom, taskPanelFrom, taskSessionPanelFrom } from "@/routes/paths"
 
 /** Where a palette entry goes when it is picked. */
 type PaletteTarget =
-  | { kind: "goal"; host: Host; goalId: string }
   | { kind: "task"; host: Host; taskId: string }
-  | { kind: "session"; host: Host; sessionId: string; goalId: string; taskId: string | null }
+  | { kind: "session"; host: Host; sessionId: string; taskId: string | null }
   /**
    * A row of the attention list, which decides where it goes itself: the
    * thread a question was asked in, the console a prompt is waiting in, or the
@@ -73,7 +71,7 @@ export interface PaletteEntry {
    */
   detail?: string
   /**
-   * The host a goal, task or session row lives on. The row draws it with
+   * The host a task or session row lives on. The row draws it with
    * `HostLabel` where `useRowsShowHost()` says rows show their host.
    */
   host?: Host
@@ -83,7 +81,6 @@ export interface PaletteEntry {
 }
 
 export interface PaletteSource {
-  goals: HostRow<GoalDto>[] | undefined
   tasks: HostRow<TaskRowDto>[] | undefined
   sessions: HostRow<SessionRowDto>[] | undefined
   skills: SkillDto[] | undefined
@@ -93,7 +90,6 @@ export interface PaletteSource {
 
 /** One group of rows per entity, in the order the palette lists them. */
 export interface PaletteEntries {
-  goals: PaletteEntry[]
   tasks: PaletteEntry[]
   sessions: PaletteEntry[]
   skills: PaletteEntry[]
@@ -115,29 +111,17 @@ function hostWords(host: Host): string[] {
 }
 
 export function buildPaletteEntries({
-  goals,
   tasks,
   sessions,
   skills,
   repositories,
   workflows,
 }: PaletteSource): PaletteEntries {
-  // Ids are one daemon's own, so a goal or a task is looked up under its host.
-  const goalTitles = new Map((goals ?? []).map((goal) => [`${goal.host}:${goal.id}`, goal.title]))
+  // Ids are one daemon's own, so a task is looked up under its host.
   const taskTitles = new Map((tasks ?? []).map((task) => [`${task.host}:${task.id}`, task.title]))
   const tasksById = new Map((tasks ?? []).map((task) => [`${task.host}:${task.id}`, task]))
-  const goalsById = new Map((goals ?? []).map((goal) => [`${goal.host}:${goal.id}`, goal]))
 
   return {
-    goals: (goals ?? []).map((goal) => ({
-      value: `${goal.title} ${shortId(goal.id)}${hostSuffix(goal.host)}`,
-      label: goal.title,
-      detail: shortId(goal.id),
-      host: goal.host,
-      keywords: [goal.id, goal.status, ...hostWords(goal.host)],
-      target: { kind: "goal", host: goal.host, goalId: goal.id },
-    })),
-
     tasks: (tasks ?? []).map((task) => ({
       // The branch is what a task is called outside Ariadne, so it names the
       // row as much as the title does — searched for like the title, shown
@@ -146,12 +130,7 @@ export function buildPaletteEntries({
       label: task.title,
       detail: task.branch,
       host: task.host,
-      keywords: [
-        task.id,
-        task.status,
-        goalTitles.get(`${task.host}:${task.goal_id}`) ?? "",
-        ...hostWords(task.host),
-      ],
+      keywords: [task.id, task.status, ...hostWords(task.host)],
       target: { kind: "task", host: task.host, taskId: task.id },
     })),
 
@@ -162,16 +141,11 @@ export function buildPaletteEntries({
       const of =
         (session.task_id
           ? (taskTitles.get(`${session.host}:${session.task_id}`) ?? session.title)
-          : undefined) ??
-        goalTitles.get(`${session.host}:${session.goal_id ?? ""}`) ??
-        session.title
+          : undefined) ?? session.title
       // A step agent is named by the workflow column it staffs.
       const seat =
-        sessionColumn(
-          session,
-          tasksById.get(`${session.host}:${session.task_id ?? ""}`),
-          goalsById.get(`${session.host}:${session.goal_id ?? ""}`),
-        ) ?? seatLabel(session.seat)
+        sessionColumn(session, tasksById.get(`${session.host}:${session.task_id ?? ""}`)) ??
+        seatLabel(session.seat)
       return {
         value: `${seat} ${of ?? ""} ${shortId(session.id)}${hostSuffix(session.host)}`,
         label: of ? `${seat} · ${of}` : seat,
@@ -189,7 +163,6 @@ export function buildPaletteEntries({
           kind: "session",
           host: session.host,
           sessionId: session.id,
-          goalId: session.goal_id ?? "",
           taskId: session.task_id ?? null,
         },
       }
@@ -228,16 +201,15 @@ export function buildPaletteEntries({
 /**
  * The route a picked entry navigates to, against the screen the palette was
  * opened over — which is what makes a task open on whatever screen is
- * showing, replacing a goal already open on it rather than sitting over it.
+ * showing, replacing a task already open on it rather than sitting over it.
  *
  * The screen is its `pathname` as well as its params, because a task panel does
  * not open on every screen: the sessions one reads `?task=` as a filter of its
  * own, and {@link taskPanelFrom} sends the two targets built on it to the board
  * instead. A pick has to open what its row names.
  *
- * A session is shown inside the panel of the task it ran; an orchestrator session
- * belongs to no task, and the goal panel only exists on the board, so that one
- * leaves the current screen for it.
+ * A session is shown inside the panel of the task it ran; one with no task has
+ * a panel of its own.
  *
  * A task target's `replace` (set by `taskPanelTo` in `routes/paths.ts`) rides
  * along on every kind built on it — `task`, `attention`, and `session` inside
@@ -250,8 +222,6 @@ export function paletteTargetTo(
   pathname: string,
 ): string | AttentionNavTarget {
   switch (target.kind) {
-    case "goal":
-      return paths.goal(target.goalId, target.host)
     case "task":
       return taskPanelFrom(pathname, search, target.taskId, target.host)
     case "attention":
@@ -259,7 +229,7 @@ export function paletteTargetTo(
     case "session":
       return target.taskId
         ? taskSessionPanelFrom(pathname, search, target.taskId, target.sessionId, target.host)
-        : paths.goalSession(target.goalId, target.sessionId, target.host)
+        : sessionPanelFrom(pathname, search, target.sessionId, target.host)
     case "page":
       return target.path
   }
@@ -295,7 +265,6 @@ export function attentionEntries(items: AttentionItem[]): PaletteEntry[] {
       item.sessionReason ?? "",
       agentLabel(item),
       item.task?.branch ?? "",
-      item.goal?.title ?? "",
     ],
     target: { kind: "attention", item },
   }))
@@ -305,7 +274,7 @@ export function attentionEntries(items: AttentionItem[]): PaletteEntry[] {
  * Why the row is on the list, in the badge's own word.
  *
  * The strip has room for the badges themselves and for
- * {@link import("@/features/goals/attention").attentionDetail}'s sentence under
+ * {@link import("@/features/board/attention").attentionDetail}'s sentence under
  * them; a palette row has a column the width of a branch name, so it takes the
  * label and leaves the explanation to the panel the row opens. The session's
  * reason leads where there is one, which is the order the strip's badges read

@@ -3,7 +3,7 @@
 import { fireEvent, screen, waitFor } from "@testing-library/react"
 import { afterEach, beforeEach, expect, it } from "vitest"
 import { AgentsPage } from "@/features/agents/agents-page"
-import { AttentionPopover } from "@/features/goals/attention-strip"
+import { AttentionPopover } from "@/features/board/attention-strip"
 import { IssuesPage } from "@/features/issues/issues-page"
 import { SessionsPage } from "@/features/sessions/sessions-page"
 import { useSettingsStore } from "@/stores/settings"
@@ -36,7 +36,6 @@ it("keeps skeleton tabs for hosts that have not answered", async () => {
 it("keeps attention unresolved after one empty host answer", async () => {
   const seen = stubHosts({
     local: {
-      "/v1/goals": [],
       "/v1/tasks": aTaskPage([]),
       "/v1/sessions": aSessionPage([]),
       "/v1/attention": { items: [], complete: true },

@@ -98,7 +98,7 @@ const shared: PullRequestDto = {
 
 const issue: IssueDto = {
   number: 12,
-  title: "Document how a goal becomes a landed change, with every step of the workflow named",
+  title: "Document how a task becomes a landed change, with every step of the workflow named",
   body: "",
   url: "https://github.com/acme/widgets/issues/12",
   labels: ["documentation", "good first issue", "help wanted"],

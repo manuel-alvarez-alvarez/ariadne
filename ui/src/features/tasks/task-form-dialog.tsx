@@ -5,7 +5,7 @@ import { useMemo } from "react"
 import { Controller, useFieldArray, useForm } from "react-hook-form"
 import { toast } from "sonner"
 
-import { ApiError, type GoalDto, type Host, type TaskDto } from "@/api"
+import { ApiError, type Host, type TaskDto } from "@/api"
 import { ErrorState } from "@/components/error-state"
 import {
   FormDialog,
@@ -21,8 +21,7 @@ import { Button } from "@/components/ui/button"
 import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { Skeleton } from "@/components/ui/skeleton"
-import { goalQueryOptions } from "@/features/goals/queries"
-import { RepositoryCombobox } from "@/features/goals/repository-combobox"
+import { RepositoryCombobox } from "@/features/board/repository-combobox"
 import { PinPicker } from "@/features/models/pin-picker"
 import { modelsQueryOptions } from "@/features/models/queries"
 import { repositoriesQueryOptions } from "@/features/repositories/queries"
@@ -32,33 +31,21 @@ import { stepSkills } from "@/features/skills/step-skills"
 import {
   taskQueryOptions,
   useCreateSubtask,
-  useCreateTask,
   useEveryTaskPage,
   useTaskLists,
   useUpdateTask,
 } from "./queries"
 import { SharedColumnNote } from "./shared-column-note"
-import { agentSteps, stepsNeedGoal, taskSteps } from "./steps"
+import { taskSteps } from "./steps"
 import { type SubtaskPlace, subflowSteps } from "./subtasks"
 import {
+  formSteps,
   type TaskFormValues,
   taskFormSchema,
   taskToFormValues,
   toCreateSubtaskRequest,
-  toCreateTaskRequest,
   toUpdateTaskRequest,
 } from "./task-form-values"
-
-export function CreateTaskDialog(props: {
-  /** The host of the goal: the task is created there. */
-  host: Host
-  goal: GoalDto
-  open: boolean
-  onOpenChange: (open: boolean) => void
-  onCreated?: (task: TaskDto) => void
-}) {
-  return <TaskFormDialog {...props} />
-}
 
 /**
  * The form of a new subtask of `parent.task`, for its fan-out step
@@ -124,7 +111,6 @@ export function EditTaskDialog({
 
 function TaskFormDialog({
   host,
-  goal,
   parent,
   editing,
   open,
@@ -132,7 +118,6 @@ function TaskFormDialog({
   onCreated,
 }: {
   host: Host
-  goal?: GoalDto
   /** The task and its fan-out step that a new subtask is for. */
   parent?: SubtaskPlace
   editing?: TaskDto
@@ -140,32 +125,27 @@ function TaskFormDialog({
   onOpenChange: (open: boolean) => void
   onCreated?: (task: TaskDto) => void
 }) {
-  const goalId = goal?.id ?? editing?.goal_id ?? ""
-  // A subtask has no goal: its parent gives its steps and its repository.
-  const needsGoal = !goal && !parent && stepsNeedGoal(editing)
-  const detail = useQuery({ ...goalQueryOptions(host, goalId), enabled: open && needsGoal })
-  const actualGoal = goal ?? detail.data
   const fanOut = parent?.step
   const subflow = useMemo(() => fanOut && subflowSteps(fanOut), [fanOut])
-  const steps = subflow ?? (editing ? taskSteps(editing, actualGoal) : (actualGoal?.steps ?? []))
+  const steps = useMemo(() => subflow ?? taskSteps(editing), [subflow, editing])
   const repositories = useQuery({
     ...repositoriesQueryOptions(host),
-    enabled: open && (!!editing || !!parent),
+    enabled: open,
   })
   const skills = useQuery({ ...skillsQueryOptions(), enabled: open })
   const models = useQuery({ ...modelsQueryOptions(host), enabled: open })
-  // A task can depend on any task of its goal, and a subtask on any subtask of
-  // its parent, so the choice is every page. A task with neither has no choice.
+  // A subtask can depend on any subtask of its parent, so the choice is every
+  // page. A task with no parent has no choice. The worker of a far subtask does
+  // not have the parent, and so lists none.
   const parentId = parent?.task.id ?? editing?.parent_id
   const tasks = useTaskLists(
-    open && (parentId || goalId) ? [host] : [],
-    parentId ? { parent: parentId } : { goal: goalId },
+    open && parentId && !editing?.execution_context ? [host] : [],
+    parentId ? { parent: parentId } : {},
   )
   useEveryTaskPage(tasks, open)
-  const create = useCreateTask(host, goalId)
   const createSubtask = useCreateSubtask(host)
   const update = useUpdateTask(host, editing?.id ?? "")
-  const submit = editing ? update : parent ? createSubtask : create
+  const submit = editing ? update : createSubtask
   const defaults = useMemo(() => taskToFormValues(editing, steps), [editing, steps])
   const form = useForm<TaskFormValues>({
     resolver: zodResolver(taskFormSchema),
@@ -177,10 +157,7 @@ function TaskFormDialog({
   const agentValues = form.watch("agents")
   const hasModel = agentValues.every((agent) => agent.model.trim())
   const assigned = editing?.repo_id ?? parent?.task.repo_id
-  const repository = assigned
-    ? (repositories.data?.find((repo) => repo.id === assigned) ??
-      (actualGoal?.repository?.id === assigned ? actualGoal.repository : undefined))
-    : actualGoal?.repository
+  const repository = repositories.data?.find((repo) => repo.id === assigned)
   const what = parent ? "subtask" : "task"
   const taskItems = tasks.rows
     .filter((task) => task.id !== editing?.id)
@@ -191,12 +168,10 @@ function TaskFormDialog({
     try {
       const task = editing
         ? await update.mutateAsync(toUpdateTaskRequest(values))
-        : parent
-          ? await createSubtask.mutateAsync(
-              toCreateSubtaskRequest(values, parent.task.id, parent.step.id),
-            )
-          : await create.mutateAsync(toCreateTaskRequest(values))
-      toast.success(editing ? "Task updated" : parent ? "Subtask created" : "Task created", {
+        : await createSubtask.mutateAsync(
+            toCreateSubtaskRequest(values, parent?.task.id ?? "", parent?.step.id ?? ""),
+          )
+      toast.success(editing ? "Task updated" : "Subtask created", {
         description: task.title,
       })
       onOpenChange(false)
@@ -205,8 +180,6 @@ function TaskFormDialog({
       // Render the daemon error in the dialog.
     }
   }
-
-  const goalPending = needsGoal && detail.isPending
 
   return (
     <FormDialog open={open} onOpenChange={onOpenChange} dirty={form.formState.isDirty}>
@@ -226,7 +199,7 @@ function TaskFormDialog({
         }
         submitLabel={editing ? "Save changes" : `Create ${what}`}
         pending={submit.isPending}
-        submitDisabled={goalPending || !hasModel}
+        submitDisabled={!hasModel}
         onKeyDown={submitOnChord}
       >
         <FormDialogBody>
@@ -253,7 +226,7 @@ function TaskFormDialog({
           />
           <Field>
             <FieldLabel htmlFor="task-repo">Repository</FieldLabel>
-            {goalPending || (assigned && !repository && repositories.isPending) ? (
+            {assigned && !repository && repositories.isPending ? (
               <Skeleton aria-label="Loading repository" className="h-9 w-full" />
             ) : (
               <RepositoryCombobox
@@ -268,8 +241,7 @@ function TaskFormDialog({
           <Field>
             <FieldLabel>Workflow agents</FieldLabel>
             <div className="flex flex-col gap-3">
-              {goalPending ? <Skeleton aria-label="Loading steps" className="h-20 w-full" /> : null}
-              {agentSteps(steps).map((step) => {
+              {formSteps(steps).map((step) => {
                 const index = agentValues.findIndex((agent) => agent.step === step.id)
                 if (index < 0) {
                   return <SharedColumnNote key={step.id} step={step} steps={steps} />
@@ -313,7 +285,7 @@ function TaskFormDialog({
             </div>
             <FieldDescription>Each row staffs one workflow column.</FieldDescription>
           </Field>
-          {goalPending || !tasks.isComplete ? (
+          {!tasks.isComplete ? (
             <Skeleton aria-label="Loading dependencies" className="h-9 w-full" />
           ) : taskItems.length > 0 ? (
             <Field>

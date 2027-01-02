@@ -69,7 +69,7 @@ export function withoutWorkerCopies<T extends HostRow<TaskRowDto>>(
   daemonIds: ReadonlyMap<Host, string | undefined>,
 ): T[] {
   const sourceDaemonOf = (task: T) =>
-    task.execution_context?.source_goal?.daemon_id ?? task.execution_context?.source_daemon_id
+    task.execution_context?.source_daemon_id ?? task.execution_context?.source_goal?.daemon_id
   const isSourceCopy = (task: T) =>
     !!task.execution_context && daemonIds.get(task.host) === sourceDaemonOf(task)
   const listedSources = new Set(

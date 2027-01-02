@@ -14,9 +14,9 @@ const OTHER = { id: "s2", status: "running", model: "stub:s2" }
 
 function seed(): QueryClient {
   const queryClient = new QueryClient()
-  queryClient.setQueryData(qk.goals.detail("local", "s1"), RUNNING)
-  queryClient.setQueryData(qk.goals.list("local", {}), [RUNNING, OTHER])
-  queryClient.setQueryData(qk.goals.list("local", { limit: 1 }), [RUNNING])
+  queryClient.setQueryData(qk.repositories.detail("local", "s1"), RUNNING)
+  queryClient.setQueryData(qk.repositories.list("local", {}), [RUNNING, OTHER])
+  queryClient.setQueryData(qk.repositories.list("local", { limit: 1 }), [RUNNING])
   return queryClient
 }
 
@@ -29,7 +29,7 @@ describe("useRowAction with a status known in advance", () => {
     const { result } = renderHook(
       () =>
         useRowAction(
-          qk.goals,
+          qk.repositories,
           "local",
           "s1",
           () => {
@@ -59,16 +59,16 @@ describe("useRowAction with a status known in advance", () => {
 
     const { answer } = await start(queryClient)
 
-    expect(queryClient.getQueryData(qk.goals.detail("local", "s1"))).toEqual({
+    expect(queryClient.getQueryData(qk.repositories.detail("local", "s1"))).toEqual({
       ...RUNNING,
       status: "exited",
     })
-    expect(queryClient.getQueryData(qk.goals.list("local", {}))).toEqual([
+    expect(queryClient.getQueryData(qk.repositories.list("local", {}))).toEqual([
       { ...RUNNING, status: "exited" },
       // Every other row in the same list is left exactly as it was.
       OTHER,
     ])
-    expect(queryClient.getQueryData(qk.goals.list("local", { limit: 1 }))).toEqual([
+    expect(queryClient.getQueryData(qk.repositories.list("local", { limit: 1 }))).toEqual([
       { ...RUNNING, status: "exited" },
     ])
     await answer({ ...RUNNING, status: "exited" })
@@ -80,9 +80,9 @@ describe("useRowAction with a status known in advance", () => {
     const { refuse } = await start(queryClient)
     await refuse()
 
-    expect(queryClient.getQueryData(qk.goals.detail("local", "s1"))).toEqual(RUNNING)
-    expect(queryClient.getQueryData(qk.goals.list("local", {}))).toEqual([RUNNING, OTHER])
-    expect(queryClient.getQueryData(qk.goals.list("local", { limit: 1 }))).toEqual([RUNNING])
+    expect(queryClient.getQueryData(qk.repositories.detail("local", "s1"))).toEqual(RUNNING)
+    expect(queryClient.getQueryData(qk.repositories.list("local", {}))).toEqual([RUNNING, OTHER])
+    expect(queryClient.getQueryData(qk.repositories.list("local", { limit: 1 }))).toEqual([RUNNING])
   })
 
   it("patches nothing it was not holding, and invents no entry on rollback", async () => {
@@ -91,7 +91,7 @@ describe("useRowAction with a status known in advance", () => {
     const { refuse } = await start(queryClient)
     await refuse()
 
-    expect(queryClient.getQueryData(qk.goals.detail("local", "s1"))).toBeUndefined()
+    expect(queryClient.getQueryData(qk.repositories.detail("local", "s1"))).toBeUndefined()
     expect(queryClient.getQueryCache().getAll()).toHaveLength(0)
   })
 })
@@ -101,12 +101,12 @@ describe("cacheRow", () => {
     const queryClient = seed()
     const renamed = { ...RUNNING, status: "exited" }
 
-    cacheRow(queryClient, qk.goals, "local", renamed)
+    cacheRow(queryClient, qk.repositories, "local", renamed)
 
-    expect(queryClient.getQueryData(qk.goals.detail("local", "s1"))).toEqual(renamed)
+    expect(queryClient.getQueryData(qk.repositories.detail("local", "s1"))).toEqual(renamed)
     // The lists are refetched rather than patched — the daemon decides the
     // order and which of them the row still belongs to.
-    expect(queryClient.getQueryState(qk.goals.list("local", {}))?.isInvalidated).toBe(true)
+    expect(queryClient.getQueryState(qk.repositories.list("local", {}))?.isInvalidated).toBe(true)
   })
 })
 
@@ -114,10 +114,10 @@ describe("dropRow", () => {
   it("drops the row's own entry and stales the lists", () => {
     const queryClient = seed()
 
-    dropRow(queryClient, qk.goals, "local", "s1")
+    dropRow(queryClient, qk.repositories, "local", "s1")
 
-    expect(queryClient.getQueryData(qk.goals.detail("local", "s1"))).toBeUndefined()
-    expect(queryClient.getQueryState(qk.goals.list("local", {}))?.isInvalidated).toBe(true)
+    expect(queryClient.getQueryData(qk.repositories.detail("local", "s1"))).toBeUndefined()
+    expect(queryClient.getQueryState(qk.repositories.list("local", {}))?.isInvalidated).toBe(true)
   })
 })
 

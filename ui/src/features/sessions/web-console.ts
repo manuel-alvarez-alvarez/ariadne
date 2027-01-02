@@ -1,24 +1,22 @@
 /**
  * "Open web console": the session panel on its Console tab, with focus — for
- * the session itself, for a goal's orchestrator and for the session of a task's
- * current column. Every menu with that entry and the command palette read it from here, so
- * they agree on which session a goal or a task means.
+ * the session itself and for the session of a task's current column. Every menu with that entry and the command palette read it from here, so
+ * they agree on which session a task means.
  */
 
 import { useQuery } from "@tanstack/react-query"
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom"
 
 import type { Host, SessionDto, TaskDto, WorkflowStepDto } from "@/api"
-import { goalQueryOptions } from "@/features/goals/queries"
 import { taskQueryOptions } from "@/features/tasks/queries"
-import { findStep, stepAgent } from "@/features/tasks/steps"
+import { findStep, stepAgent, taskSteps } from "@/features/tasks/steps"
 import type { WebConsole } from "@/lib/clipboard"
 import { sessionTerminalFrom } from "@/routes/paths"
 
 import { sessionsQueryOptions } from "./queries"
 
 export type ConsoleSubject = {
-  kind: "goal" | "task" | "session"
+  kind: "task" | "session"
   id: string | null
   /** The task itself, where the caller already holds it. Left out, the hook reads it. */
   task?: TaskDto
@@ -66,32 +64,21 @@ function currentColumnSession(
 /** The session id "Open web console" opens, or null while there is none. */
 function useConsoleSessionId({ kind, id, task: held }: ConsoleSubject, host: Host): string | null {
   const isTask = kind === "task" && id !== null
-  const orchestrators = useQuery({
-    ...sessionsQueryOptions(host, { goal: id ?? "", seat: "orchestrator" }),
-    enabled: kind === "goal" && id !== null,
-  })
   const read = useQuery({
     ...taskQueryOptions(host, id ?? ""),
     enabled: isTask && held === undefined,
   })
   const task = held ?? read.data
-  const goal = useQuery({
-    ...goalQueryOptions(host, task?.goal_id ?? ""),
-    enabled: isTask && !!task?.goal_id && !task.execution_context,
-  })
   const taskSessions = useQuery({
     ...sessionsQueryOptions(host, { task: id ?? "" }),
     enabled: isTask,
   })
   if (id === null) return null
   if (kind === "session") return id
-  if (kind === "goal") return newest(orchestrators.data ?? [])?.id ?? null
-  const steps =
-    task?.execution_context?.workflow.steps ?? (task?.goal_id ? goal.data?.steps : task?.steps)
-  return currentColumnSession(taskSessions.data ?? [], task, steps)?.id ?? null
+  return currentColumnSession(taskSessions.data ?? [], task, taskSteps(task))?.id ?? null
 }
 
-/** The web console of a goal, task or session, or null where it has no session. */
+/** The web console of a task or a session, or null where it has no session. */
 export function useWebConsole(subject: ConsoleSubject, host: Host): WebConsole {
   const navigate = useNavigate()
   const { pathname } = useLocation()

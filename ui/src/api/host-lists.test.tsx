@@ -7,7 +7,7 @@ import { renderHook, waitFor } from "@testing-library/react"
 import type { ReactNode } from "react"
 import { afterEach, expect, it } from "vitest"
 
-import { aGoal } from "@/test/fixtures"
+import { aRepository } from "@/test/fixtures"
 import { errorResponse } from "@/test/harness"
 import { BOX, forgetHosts, LOCAL, stubHosts } from "@/test/hosts"
 import { api, unwrap } from "./client"
@@ -25,16 +25,16 @@ function wrapper({ children }: { children: ReactNode }) {
 }
 
 it("tags each host's rows with the host, and reports the host that failed on its own", async () => {
-  const mine = aGoal({ id: "g-local", title: "Mine" })
-  const theirs = aGoal({ id: "g-box", title: "Theirs" })
-  stubHosts({ local: { "/v1/goals": [mine] }, box: { "/v1/goals": [theirs] } })
+  const mine = aRepository({ id: "r-local", path: "/mine" })
+  const theirs = aRepository({ id: "r-box", path: "/theirs" })
+  stubHosts({ local: { "/v1/repositories": [mine] }, box: { "/v1/repositories": [theirs] } })
   rememberHosts([LOCAL, BOX, { ...BOX, name: "far", status: "down", error: "connection refused" }])
 
   const { result } = renderHook(
     () =>
       useHostLists(["local", "box", "far"], (host) => ({
-        queryKey: qk.goals.list(host),
-        queryFn: () => unwrap(api(host).GET("/v1/goals")),
+        queryKey: qk.repositories.list(host),
+        queryFn: () => unwrap(api(host).GET("/v1/repositories")),
       })),
     { wrapper },
   )
@@ -50,18 +50,18 @@ it("tags each host's rows with the host, and reports the host that failed on its
 })
 
 it("keeps the other hosts' rows when one host answers with an error", async () => {
-  const mine = aGoal({ id: "g-local" })
+  const mine = aRepository({ id: "r-local" })
   stubHosts({
-    local: { "/v1/goals": [mine] },
-    box: { "/v1/goals": () => errorResponse(503, "unavailable", "daemon is busy") },
+    local: { "/v1/repositories": [mine] },
+    box: { "/v1/repositories": () => errorResponse(503, "unavailable", "daemon is busy") },
   })
   rememberHosts([LOCAL, BOX])
 
   const { result } = renderHook(
     () =>
       useHostLists(["local", "box"], (host) => ({
-        queryKey: qk.goals.list(host),
-        queryFn: () => unwrap(api(host).GET("/v1/goals")),
+        queryKey: qk.repositories.list(host),
+        queryFn: () => unwrap(api(host).GET("/v1/repositories")),
       })),
     { wrapper },
   )

@@ -508,27 +508,23 @@ it("keeps a picked workflow and the workflow of an edited repository", async () 
 })
 
 // The stream can be down while REST is up, so the save itself must do it.
-it("reads the goals and the tasks again after a save, with no event", async () => {
+it("reads the tasks again after a save, with no event", async () => {
   const user = userEvent.setup({ delay: null })
   stubDaemon(null, (pathname, request) =>
     pathname.startsWith("/v1/repositories/") && request.method === "PUT"
       ? jsonResponse(aRepository({ base_branch: "trunk" }))
       : undefined,
   )
-  const goal = qk.goals.detail("local", "goal-1")
   const task = qk.tasks.detail("local", "task-1")
   const { queryClient } = renderScreen(
     <RepositoryFormDialog open onOpenChange={vi.fn()} repository={aRepository()} />,
   )
-  // Neither is on screen here, so keep the entries past the test client's `gcTime: 0`.
-  for (const key of [goal, task]) {
-    queryClient.setQueryDefaults(key, { gcTime: Number.POSITIVE_INFINITY })
-    queryClient.setQueryData(key, {})
-  }
+  // It is not on screen here, so keep the entry past the test client's `gcTime: 0`.
+  queryClient.setQueryDefaults(task, { gcTime: Number.POSITIVE_INFINITY })
+  queryClient.setQueryData(task, {})
 
   await user.click(await screen.findByRole("switch", { name: "GitHub auto-merge" }))
   await user.click(screen.getByRole("button", { name: /save/i }))
 
   await waitFor(() => expect(queryClient.getQueryState(task)?.isInvalidated).toBe(true))
-  expect(queryClient.getQueryState(goal)?.isInvalidated).toBe(true)
 })

@@ -90,7 +90,7 @@ function AvailableAgent({ agent }: { agent: AcpAgentDto }) {
 }
 
 /**
- * The agents that are not installed and need a look: a goal or a task pins one
+ * The agents that are not installed and need a look: a task pins one
  * of its models, or its install runs or failed.
  */
 export function MissingAgents({ agents }: { agents: AcpAgentDto[] }) {

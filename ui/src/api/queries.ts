@@ -37,7 +37,7 @@ import { useCallback, useMemo, useRef, useSyncExternalStore } from "react"
 import type { Host } from "./client"
 import { ApiError } from "./errors"
 import { qk } from "./query-keys"
-import type { ExplanationDto, PlanDocumentDto } from "./types"
+import type { ExplanationDto } from "./types"
 
 // ── The cache, per entity ─────────────────────────────────────────────────
 
@@ -71,23 +71,6 @@ export function cacheExplanation(
       ? qk.tasks.explanation(host, subject_id)
       : qk.pullRequests.explanation(host, subject_id)
   cachePushed(queryClient, queryKey, explanation)
-}
-
-/**
- * A saved plan document into the entry of its goal. The answer of a save and
- * its event arrive in any order, so an older revision never replaces a newer,
- * and the answer of a save never replaces the approval of that revision.
- */
-export function cachePlanDocument(
-  queryClient: QueryClient,
-  host: Host,
-  document: PlanDocumentDto,
-): void {
-  const queryKey = qk.goals.plan(host, document.goal_id)
-  const held = queryClient.getQueryData<PlanDocumentDto>(queryKey)
-  if (held && held.revision > document.revision) return
-  if (held?.approved_revision && !document.approved_revision) return
-  cachePushed(queryClient, queryKey, document)
 }
 
 /** The `qk` entry of anything the daemon lists and identifies by id. */
@@ -124,11 +107,10 @@ export function dropRow(queryClient: QueryClient, keys: EntityKeys, host: Host, 
 
 /**
  * A deleted task: its own entries go, and the lists that held it or its
- * sessions are read again, with the attention list and the goals that count it.
+ * sessions are read again, with the attention list.
  */
 export function dropTask(queryClient: QueryClient, host: Host, id: string): void {
   dropRow(queryClient, qk.tasks, host, id)
-  void queryClient.invalidateQueries({ queryKey: qk.goals.lists(host) })
   void queryClient.invalidateQueries({ queryKey: qk.sessions.all(host) })
   void queryClient.invalidateQueries({ queryKey: qk.attention.lists(host) })
 }
@@ -313,7 +295,7 @@ export interface MorePages {
 
 /**
  * Optimistic status flips, for the mutations that only move a row from one
- * state to another: cancel a task, cancel a goal. A kill of a session is written as
+ * state to another: cancel a task, retry it. A kill of a session is written as
  * an event is (`useKillSession`), because its lists have filters and totals.
  *
  * They are worth doing optimistically because the user already confirmed them

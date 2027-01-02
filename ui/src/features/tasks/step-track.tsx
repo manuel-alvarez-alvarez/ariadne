@@ -7,7 +7,7 @@
  *
  * The dots sit inside the card's link, so none of them is a tab stop
  * ({@link NOT_A_STOP}): the card's hidden hints line names the current step
- * for a keyboard. The goals board has its own smaller marks (`pipeline.tsx`),
+ * for a keyboard. The tasks board has its own smaller marks (`pipeline.tsx`),
  * which say the same of who works each step ({@link WorkerLines}).
  */
 

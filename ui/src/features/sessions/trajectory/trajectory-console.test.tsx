@@ -922,7 +922,7 @@ it("lists the agent's slash commands from the session state", async () => {
   const snapshot = aSnapshot([])
   snapshot.session.commands = [
     { name: "review", description: "Review the branch" },
-    { name: "plan", description: "Write a plan", hint: "goal" },
+    { name: "plan", description: "Write a plan", hint: "objective" },
   ]
   renderConsole(snapshot)
 

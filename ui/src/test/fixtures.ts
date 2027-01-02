@@ -20,10 +20,8 @@ import type {
   DashboardDto,
   EffortDto,
   ForgeDto,
-  GoalDto,
   LearnedPermissionDto,
   ModelDto,
-  PlanDocumentDto,
   RepositoryDto,
   SessionDto,
   SessionEntryDto,
@@ -44,7 +42,6 @@ type SessionPageDto = components["schemas"]["SessionPageDto"]
 /** The instant everything the daemon holds was created and last touched. */
 const STAMP = "2026-01-01T00:00:00Z"
 
-export const GOAL_ID = "01JGOAL0000000000000000001"
 const TASK_ID = "01JTASK0000000000000000001"
 const SESSION_ID = "01JSESS0000000000000000001"
 const AUTHOR_ID = "01JAGENT0000000000000AUTH"
@@ -67,6 +64,16 @@ export function aStep(overrides: Partial<WorkflowStepDto> = {}): WorkflowStepDto
     members: null,
     ...overrides,
   }
+}
+
+/** A step whose subtasks each run one step, Build. */
+export function aFanOutStep(overrides: Partial<WorkflowStepDto> = {}): WorkflowStepDto {
+  return aStep({
+    id: "deliver",
+    title: "Deliver",
+    subflow: [aStep({ id: "build", title: "Build" })],
+    ...overrides,
+  })
 }
 
 /** A parallel step whose members are `titles`, each with its title in kebab case as its id. */
@@ -120,49 +127,9 @@ export function aTokenUsage(overrides: Partial<TokenUsage> = {}): TokenUsage {
 /** A row nobody has reported tokens for, which is how every fixture starts. */
 const NO_TOKENS = aTokenUsage()
 
-export function aGoal(overrides: Partial<GoalDto> = {}): GoalDto {
-  return {
-    id: GOAL_ID,
-    title: "Ship the board",
-    description: "",
-    issue_url: null,
-    model: "claude-agent-acp:claude-sonnet-5",
-    orchestrated: true,
-    workflow: "build-test",
-    repository: aRepository(),
-    base_branch: "main",
-    steps: [],
-    status: "active",
-    usage: {
-      agents: [],
-      total: NO_TOKENS,
-      orchestrator: NO_TOKENS,
-    },
-    created_at: STAMP,
-    updated_at: STAMP,
-    ...overrides,
-  }
-}
-
-/** A saved revision of the plan document of {@link aGoal}. */
-export function aPlanDocument(overrides: Partial<PlanDocumentDto> = {}): PlanDocumentDto {
-  return {
-    goal_id: GOAL_ID,
-    revision: 1,
-    author: "orchestrator",
-    text: "# Plan: Ship it\n\n## Summary\nOne task.\n\n## Decisions\n",
-    problems: [],
-    approved_revision: null,
-    other_author_revision: null,
-    review: null,
-    ...overrides,
-  }
-}
-
 export function aTask(overrides: Partial<TaskDto> = {}): TaskDto {
   return {
     id: TASK_ID,
-    goal_id: GOAL_ID,
     parent_id: null,
     parent_step: null,
     subtasks: [],
@@ -219,7 +186,6 @@ export function aSession(overrides: Partial<SessionDto> = {}): SessionDto {
   const id = overrides.id ?? SESSION_ID
   return {
     id,
-    goal_id: GOAL_ID,
     task_id: TASK_ID,
     seat: "agent",
     task_agent_id: AUTHOR_ID,

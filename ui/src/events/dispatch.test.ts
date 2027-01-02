@@ -1,19 +1,16 @@
 /**
- * What the repository, goal-deletion and task events do to the query cache.
+ * What the repository and task events do to the query cache.
  *
  * This is what keeps a second window live: nothing on these screens polls, and
  * nothing on them handles events itself, so a repository registered, edited or
  * removed anywhere — another window, the CLI — only shows up because these
  * cases reach the keys the screen reads.
  *
- * Two of them reach outside their own entity, which is why they are asserted
- * twice over. `repository_updated`: a goal carries its repositories inline and
- * references them live, so an edited path is wrong in every goal that works in
- * it until the goals are read again. `goal_deleted`: the goal takes its tasks
- * and their sessions with it, and those are listed goal-first rather than
- * pruned entry by entry.
+ * One of them reaches outside its own entity, which is why it is asserted twice
+ * over. `repository_updated`: a task with no named base has the base of its
+ * repository, so each task is read again with it.
  *
- * `task_branch_updated` is the odd one the other way round: it is the only
+ * `task_branch_updated` is the odd one the other way round: the only
  * event that says nothing about a row, so the assertions are as much about what
  * it leaves alone as about the diff it refetches.
  *
@@ -34,7 +31,6 @@ import { describe, expect, it, vi } from "vitest"
 import {
   createQueryClient,
   type DomainEvent,
-  type GoalDto,
   qk,
   type RepositoryDto,
   rememberHosts,
@@ -50,10 +46,8 @@ import {
 import { taskListQueryOptions } from "@/features/tasks/queries"
 import {
   aDashboard,
-  aGoal,
   aLearnedPermission,
   anAiPermissionsStatus,
-  aPlanDocument,
   aRepository,
   aSession,
   aSessionList,
@@ -71,10 +65,6 @@ const REPOSITORY: RepositoryDto = aRepository({
   description: null,
 })
 
-const GOAL: GoalDto = aGoal({
-  status: "completed",
-})
-
 const TASK: TaskDto = aTask()
 
 /** A client with a list and a detail already in it, as an open screen has. */
@@ -82,7 +72,6 @@ function seeded(): QueryClient {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   queryClient.setQueryData(qk.repositories.list("local"), [REPOSITORY])
   queryClient.setQueryData(qk.repositories.detail("local", REPOSITORY.id), REPOSITORY)
-  queryClient.setQueryData(qk.goals.list("local"), [])
   return queryClient
 }
 
@@ -118,17 +107,6 @@ describe("repository events", () => {
     expect(stale(queryClient, qk.repositories.list("local"))).toBe(true)
   })
 
-  it("refetches the goals too, because they carry the repository they reference", () => {
-    const queryClient = seeded()
-
-    dispatch(queryClient, {
-      event: "repository_updated",
-      data: { ...REPOSITORY, path: "/srv/ariadne" },
-    })
-
-    expect(stale(queryClient, qk.goals.list("local"))).toBe(true)
-  })
-
   it("reads the tasks again when a repository changes", () => {
     const queryClient = seeded()
     queryClient.setQueryData(qk.tasks.detail("local", TASK.id), TASK)
@@ -139,7 +117,6 @@ describe("repository events", () => {
     })
 
     expect(stale(queryClient, qk.tasks.detail("local", TASK.id))).toBe(true)
-    expect(stale(queryClient, qk.goals.list("local"))).toBe(true)
   })
 
   it("drops a removed repository rather than leaving it in the cache", () => {
@@ -149,26 +126,6 @@ describe("repository events", () => {
 
     expect(queryClient.getQueryData(qk.repositories.detail("local", REPOSITORY.id))).toBeUndefined()
     expect(stale(queryClient, qk.repositories.list("local"))).toBe(true)
-  })
-})
-
-describe("goal events", () => {
-  it("drops a deleted goal, and refetches everything that hung off it", () => {
-    const queryClient = seeded()
-    queryClient.setQueryData(qk.goals.list("local"), [GOAL])
-    queryClient.setQueryData(qk.goals.detail("local", GOAL.id), GOAL)
-    queryClient.setQueryData(qk.tasks.list("local", { goal: GOAL.id }), aTaskList(aTaskPage([])))
-    queryClient.setQueryData(qk.sessions.list("local", { goal: GOAL.id }), [])
-
-    dispatch(queryClient, { event: "goal_deleted", data: { id: GOAL.id } })
-
-    // The board is what has to lose the row, without anyone touching it.
-    expect(stale(queryClient, qk.goals.list("local"))).toBe(true)
-    // Nothing of the goal is left to be read back out of the cache.
-    expect(queryClient.getQueryData(qk.goals.detail("local", GOAL.id))).toBeUndefined()
-    // Its tasks and their sessions were deleted with it.
-    expect(stale(queryClient, qk.tasks.list("local", { goal: GOAL.id }))).toBe(true)
-    expect(stale(queryClient, qk.sessions.list("local", { goal: GOAL.id }))).toBe(true)
   })
 })
 
@@ -211,7 +168,6 @@ describe("task events", () => {
       event: "task_branch_updated",
       data: {
         task_id: TASK.id,
-        goal_id: TASK.goal_id,
         branch: TASK.branch,
         head: "1ea7fca11ab1e0000000000000000000000000de",
       },
@@ -227,7 +183,6 @@ describe("task events", () => {
       event: "task_branch_updated",
       data: {
         task_id: TASK.id,
-        goal_id: TASK.goal_id,
         branch: TASK.branch,
         head: "1ea7fca11ab1e0000000000000000000000000de",
       },
@@ -246,7 +201,6 @@ describe("task events", () => {
       event: "task_branch_updated",
       data: {
         task_id: TASK.id,
-        goal_id: TASK.goal_id,
         branch: TASK.branch,
         head: "1ea7fca11ab1e0000000000000000000000000de",
       },
@@ -254,7 +208,6 @@ describe("task events", () => {
 
     expect(queryClient.getQueryData(qk.tasks.detail("local", TASK.id))).toEqual(TASK)
     expect(stale(queryClient, qk.tasks.list("local"))).toBe(false)
-    expect(stale(queryClient, qk.goals.list("local"))).toBe(false)
     expect(stale(queryClient, qk.sessions.list("local"))).toBe(false)
     expect(stale(queryClient, qk.repositories.list("local"))).toBe(false)
     expect(stale(queryClient, qk.repositories.detail("local", REPOSITORY.id))).toBe(false)
@@ -301,7 +254,6 @@ describe("task events", () => {
 
 describe("task lists", () => {
   type Filters = {
-    goal?: string
     status?: TaskStatus
     live?: true
     parent?: string
@@ -349,7 +301,7 @@ describe("task lists", () => {
   it("starts no read of /v1/tasks for a task_updated when the lists are in the cache", async () => {
     daemonFetch.mockImplementation(() => Promise.resolve(jsonResponse(aTaskPage([TASK]))))
     const client = createQueryClient()
-    const lists: Filters[] = [{}, { goal: TASK.goal_id as string }, { status: TASK.status }]
+    const lists: Filters[] = [{}, { top: true }, { status: TASK.status }]
     for (const filters of lists) {
       new InfiniteQueryObserver(client, taskListQueryOptions("local", filters)).subscribe(() => {})
     }
@@ -369,37 +321,35 @@ describe("task lists", () => {
 
   it("takes a task out of the lists whose filter it left, and adds it to the others by id", () => {
     const client = new QueryClient()
-    const first = aTask({ id: "01A", goal_id: "old", status: "ready" })
-    const task = aTask({ id: "01B", goal_id: "old", status: "ready" })
-    const last = aTask({ id: "01C", goal_id: "new", status: "in_progress" })
+    const first = aTask({ id: "01A", status: "ready" })
+    const task = aTask({ id: "01B", status: "ready" })
+    const last = aTask({ id: "01C", status: "in_progress" })
     client.setQueryData(qk.tasks.list("local", {}), list(first, task, last))
-    client.setQueryData(qk.tasks.list("local", { goal: "old" }), list(first, task))
     client.setQueryData(qk.tasks.list("local", { status: "ready" }), list(first, task))
-    client.setQueryData(qk.tasks.list("local", { goal: "new" }), list(last))
+    client.setQueryData(qk.tasks.list("local", { top: true }), list(last))
     client.setQueryData(qk.tasks.list("local", { status: "in_progress" }), list(last))
-    const elsewhere = list(aTask({ id: "01D", goal_id: "other" }))
-    client.setQueryData(qk.tasks.list("local", { goal: "other" }), elsewhere)
+    const elsewhere = list(aTask({ id: "01D" }))
+    client.setQueryData(qk.tasks.list("local", { parent: "other" }), elsewhere)
 
-    moved(client, { ...task, goal_id: "new", status: "in_progress" })
+    moved(client, { ...task, status: "in_progress" })
 
     expect(ids(client)).toEqual(["01C", "01B", "01A"])
-    expect(ids(client, { goal: "old" })).toEqual(["01A"])
     expect(ids(client, { status: "ready" })).toEqual(["01A"])
-    expect(ids(client, { goal: "new" })).toEqual(["01C", "01B"])
+    expect(ids(client, { top: true })).toEqual(["01C", "01B"])
     expect(ids(client, { status: "in_progress" })).toEqual(["01C", "01B"])
-    expect(client.getQueryData(qk.tasks.list("local", { goal: "other" }))).toBe(elsewhere)
+    expect(client.getQueryData(qk.tasks.list("local", { parent: "other" }))).toBe(elsewhere)
   })
 
-  it("keeps an ended task of a goal in the live list, and takes out one with no goal", () => {
-    const alone = aTask({ id: "01A", goal_id: null, status: "in_progress" })
-    const ofGoal = aTask({ id: "01B", goal_id: "goal", status: "in_progress" })
+  it("takes an ended task with no parent out of the live list, and puts a retried one back", () => {
+    const other = aTask({ id: "01A", status: "in_progress" })
+    const task = aTask({ id: "01B", status: "in_progress" })
     const live = qk.tasks.list("local", { live: true })
     /** The live list after the events, each on the list as the one before left it. */
     function liveAfter(...events: TaskDto[]): string[] {
       const client = new QueryClient()
-      client.setQueryData(live, list(alone, ofGoal))
-      for (const task of events) {
-        moved(client, task)
+      client.setQueryData(live, list(other, task))
+      for (const event of events) {
+        moved(client, event)
         // The end of a task marks the list for a read. The next event finds
         // the list as that read gives it: here, as the patch left it.
         client.setQueryData(live, pages(client, { live: true }))
@@ -407,24 +357,15 @@ describe("task lists", () => {
       return ids(client, { live: true })
     }
 
-    expect(liveAfter({ ...ofGoal, status: "finished" })).toEqual(["01B", "01A"])
-    expect(liveAfter({ ...ofGoal, status: "failed" })).toEqual(["01B", "01A"])
-    expect(liveAfter({ ...alone, status: "failed" })).toEqual(["01B"])
-    expect(liveAfter({ ...alone, status: "failed" }, { ...alone, status: "ready" })).toEqual([
-      "01B",
-      "01A",
-    ])
-    expect(liveAfter({ ...alone, status: "cancelled" })).toEqual(["01B"])
-    expect(liveAfter({ ...alone, status: "cancelled" }, { ...alone, status: "ready" })).toEqual([
-      "01B",
-      "01A",
-    ])
+    for (const status of ["finished", "failed", "cancelled"] as const) {
+      expect(liveAfter({ ...task, status })).toEqual(["01A"])
+      expect(liveAfter({ ...task, status }, { ...task, status: "ready" })).toEqual(["01B", "01A"])
+    }
   })
 
-  /** A task with no goal and no parent, on its fan-out step `plan`, with one subtask. */
+  /** A task with no parent, on its fan-out step `plan`, with one subtask. */
   const PARENT = aTask({
     id: "01A",
-    goal_id: null,
     status: "in_progress",
     step: "plan",
     wait: "subtasks",
@@ -432,7 +373,6 @@ describe("task lists", () => {
   })
   const SUBTASK = aTask({
     id: "01B",
-    goal_id: null,
     parent_id: PARENT.id,
     parent_step: "plan",
     status: "in_progress",
@@ -501,7 +441,7 @@ describe("task lists", () => {
     const live = qk.tasks.list("local", { live: true })
     const ended = { ...PARENT, status: "cancelled" as const }
     client.setQueryData(qk.tasks.detail("local", ended.id), ended)
-    client.setQueryData(live, list(aTask({ id: "01Z", goal_id: null })))
+    client.setQueryData(live, list(aTask({ id: "01Z" })))
 
     moved(client, { ...ended, title: "Renamed" })
 
@@ -548,7 +488,7 @@ describe("task lists", () => {
 
   it("keeps a subtask of an ended task out of the live list when it moves after it", () => {
     const client = new QueryClient()
-    const other = aTask({ id: "01Z", goal_id: null })
+    const other = aTask({ id: "01Z" })
     const before = list(other)
     client.setQueryData(qk.tasks.list("local", { live: true }), before)
     // The event of the cancel of the parent came first, and the list was read after it.
@@ -560,9 +500,44 @@ describe("task lists", () => {
     expect(pages(client, { live: true })?.pages[0]?.total).toBe(1)
   })
 
+  it("reads each task above a far subtask again, and the lists that show one", () => {
+    const far = {
+      execution_context: {
+        source_goal: null,
+        source_daemon_id: "source",
+        execution_owner: "worker",
+        workflow: { name: "saved", steps: [] },
+        revision: 1,
+        authorized: true,
+        authorized_revision: 1,
+      },
+    }
+    const deep = aTask({ id: "01C", parent_id: SUBTASK.id, parent_step: "build" })
+    const other = aTask({ id: "01Z" })
+    /** Which reads the change of `task` marks: of the two above, of another task, and of two lists. */
+    function readAgain(task: TaskDto): boolean[] {
+      const client = new QueryClient()
+      for (const one of [PARENT, SUBTASK, other])
+        client.setQueryData(qk.tasks.detail("local", one.id), one)
+      client.setQueryData(qk.tasks.list("local", { top: true }), list(PARENT))
+      client.setQueryData(qk.tasks.list("local", { parent: "other" }), list(other))
+      moved(client, task)
+      return [
+        qk.tasks.detail("local", PARENT.id),
+        qk.tasks.detail("local", SUBTASK.id),
+        qk.tasks.detail("local", other.id),
+        qk.tasks.list("local", { top: true }),
+        qk.tasks.list("local", { parent: "other" }),
+      ].map((key) => stale(client, key))
+    }
+
+    expect(readAgain({ ...deep, ...far })).toEqual([true, true, false, true, false])
+    expect(readAgain(deep)).toEqual([false, false, false, false, false])
+  })
+
   it("keeps a subtask of a subtask in the live list by the task with no parent", () => {
     const client = new QueryClient()
-    const deep = aTask({ id: "01C", goal_id: null, parent_id: SUBTASK.id, parent_step: "build" })
+    const deep = aTask({ id: "01C", parent_id: SUBTASK.id, parent_step: "build" })
     client.setQueryData(qk.tasks.list("local", { live: true }), list(PARENT, SUBTASK))
 
     moved(client, deep)
@@ -577,8 +552,8 @@ describe("task lists", () => {
 
   it("leaves a live list as it is for a subtask whose parent the cache does not hold", () => {
     const client = new QueryClient()
-    const orphan = aTask({ id: "01D", goal_id: null, parent_id: "gone", parent_step: "plan" })
-    const known = aTask({ id: "01E", goal_id: null, parent_id: "gone", parent_step: "plan" })
+    const orphan = aTask({ id: "01D", parent_id: "gone", parent_step: "plan" })
+    const known = aTask({ id: "01E", parent_id: "gone", parent_step: "plan" })
     client.setQueryData(qk.tasks.list("local", { live: true }), list(known))
 
     moved(client, orphan)
@@ -591,8 +566,8 @@ describe("task lists", () => {
 
   it("writes a subtask into the list of its parent and of its tree, and into no list of the tasks with no parent", () => {
     const client = new QueryClient()
-    const deep = aTask({ id: "01C", goal_id: null, parent_id: SUBTASK.id, parent_step: "build" })
-    const elsewhere = list(aTask({ id: "01Y", goal_id: null, parent_id: "other" }))
+    const deep = aTask({ id: "01C", parent_id: SUBTASK.id, parent_step: "build" })
+    const elsewhere = list(aTask({ id: "01Y", parent_id: "other" }))
     client.setQueryData(qk.tasks.list("local", { parent: PARENT.id }), list(SUBTASK))
     client.setQueryData(qk.tasks.list("local", { parent: SUBTASK.id }), list())
     client.setQueryData(qk.tasks.list("local", { parent: "other" }), elsewhere)
@@ -610,40 +585,6 @@ describe("task lists", () => {
     expect(pages(client, { tree: "other" })).toBe(elsewhere)
     expect(rows(client, { top: true }).map((row) => row.title)).toEqual(["Renamed"])
   })
-
-  it.each(["completed", "cancelled"] as const)(
-    "keeps the tasks of a goal that is %s out of the live list when they move after it",
-    (status) => {
-      const client = new QueryClient()
-      const other = aTask({ id: "01A", goal_id: "other" })
-      const late = aTask({ id: "01B", goal_id: GOAL.id, status: "cancelled" })
-      dispatch(client, { event: "goal_updated", data: { ...GOAL, status } })
-      client.setQueryData(qk.tasks.list("local", { live: true }), list(other))
-
-      moved(client, late)
-
-      expect(ids(client, { live: true })).toEqual(["01A"])
-      expect(pages(client, { live: true })?.pages[0]?.total).toBe(1)
-    },
-  )
-
-  it.each(["completed", "cancelled"] as const)(
-    "reads the live lists alone again when a goal is %s, and none while a goal goes on",
-    (status) => {
-      const client = new QueryClient()
-      const live = qk.tasks.list("local", { live: true })
-      client.setQueryData(live, list(TASK))
-      client.setQueryData(qk.tasks.list("local"), list(TASK))
-      const stale = (key: readonly unknown[]) => client.getQueryState(key)?.isInvalidated
-
-      dispatch(client, { event: "goal_updated", data: { ...GOAL, status: "active" } })
-      expect(stale(live)).toBe(false)
-
-      dispatch(client, { event: "goal_updated", data: { ...GOAL, status } })
-      expect(stale(live)).toBe(true)
-      expect(stale(qk.tasks.list("local"))).toBe(false)
-    },
-  )
 
   /** A list of two pages, "05" and "04" then "03" and "02", with more behind them. */
   function twoPages(): TaskPages {
@@ -738,7 +679,7 @@ describe("task lists", () => {
     client.setQueryData(qk.tasks.list("local"), list(TASK))
     const agent = { id: "a1", step: "", skills: ["coding"], model: "codex-acp:o3", effort: "high" }
 
-    moved(client, { ...TASK, goal_id: null, agents: [agent] })
+    moved(client, { ...TASK, agents: [agent] })
     expect(rows(client)[0]?.agent).toEqual({ model: "codex-acp:o3", effort: "high" })
 
     moved(client, { ...TASK, agents: [{ ...agent, step: "develop" }] })
@@ -919,11 +860,11 @@ describe("invalidateEverything", () => {
 
   it("marks what is off screen stale, so it is read again when it is next shown", () => {
     const queryClient = createQueryClient()
-    queryClient.setQueryData(qk.goals.list("local"), [GOAL])
+    queryClient.setQueryData(qk.tasks.list("local"), aTaskList(aTaskPage([TASK])))
 
     invalidateEverything(queryClient, "local")
 
-    expect(stale(queryClient, qk.goals.list("local"))).toBe(true)
+    expect(stale(queryClient, qk.tasks.list("local"))).toBe(true)
   })
 })
 
@@ -1063,19 +1004,19 @@ describe("session events", () => {
     expect(rows?.[0]?.status).toBe("idle")
   })
 
-  it("moves a session between status lists and leaves another goal's list alone", () => {
+  it("moves a session between status lists and leaves another task's list alone", () => {
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     const session = aSession({ id: "a", status: "running" })
-    const other = [aSession({ id: "z", goal_id: "another-goal" })]
+    const other = [aSession({ id: "z" })]
     queryClient.setQueryData(qk.sessions.list("local", { status: "running" }), [session])
     queryClient.setQueryData(qk.sessions.list("local", { status: "exited" }), [])
-    queryClient.setQueryData(qk.sessions.list("local", { goal: "another-goal" }), other)
+    queryClient.setQueryData(qk.sessions.list("local", { task: "another-task" }), other)
 
     dispatch(queryClient, { event: "session_updated", data: { ...session, status: "exited" } })
 
     expect(ids(queryClient, { status: "running" })).toEqual([])
     expect(ids(queryClient, { status: "exited" })).toEqual(["a"])
-    expect(queryClient.getQueryData(qk.sessions.list("local", { goal: "another-goal" }))).toBe(
+    expect(queryClient.getQueryData(qk.sessions.list("local", { task: "another-task" }))).toBe(
       other,
     )
   })
@@ -1300,7 +1241,6 @@ describe("session events", () => {
     })
 
     const SUBJECT = row("s", 12, {
-      goal_id: "g",
       task_id: "t",
       seat: "agent",
       model: "codex-acp:gpt",
@@ -1311,11 +1251,11 @@ describe("session events", () => {
     })
 
     it.each<[SessionPageFilters, SessionPageFilters]>([
-      [{ goal: "g" }, { goal: "other" }],
+      [{ tree: "t" }, { tree: "other" }],
       [{ task: "t" }, { task: "other" }],
       [{ status: "idle" }, { status: "running" }],
       [{ live: true }, { live: true, status: "exited" }],
-      [{ attention: true }, { attention: true, goal: "other" }],
+      [{ attention: true }, { attention: true, task: "other" }],
       [{ seat: "agent" }, { seat: "orchestrator" }],
       [{ agent: "codex-acp" }, { agent: "codex" }],
       [{ dir: "/work/alpha/" }, { dir: "/work/al" }],
@@ -1337,16 +1277,21 @@ describe("session events", () => {
       expect(shown(queryClient, misses)).toEqual({ pages: [[]], total: 0 })
     })
 
-    it("puts a far session in the list of its goal, and not in the list of every session", () => {
+    it("puts a far session in the lists of its task and its tree, and not in the list of every session", () => {
       const queryClient = client({}, aSessionList(0, []))
-      queryClient.setQueryData(qk.sessions.pages("local", { goal: "g" }), aSessionList(0, []))
+      const ofWork: SessionPageFilters[] = [{ task: "t" }, { tree: "t" }]
+      for (const filters of ofWork) {
+        queryClient.setQueryData(qk.sessions.pages("local", filters), aSessionList(0, []))
+      }
 
       dispatch(queryClient, {
         event: "session_created",
-        data: row("far~t~s", 12, { goal_id: "g", task_id: "t" }),
+        data: row("far~t~s", 12, { task_id: "t" }),
       })
 
-      expect(shown(queryClient, { goal: "g" })).toEqual({ pages: [["far~t~s"]], total: 1 })
+      for (const filters of ofWork) {
+        expect(shown(queryClient, filters)).toEqual({ pages: [["far~t~s"]], total: 1 })
+      }
       expect(shown(queryClient)).toEqual({ pages: [[]], total: 0 })
     })
 
@@ -1829,15 +1774,6 @@ describe("agent events", () => {
 })
 
 describe("recovery attention", () => {
-  it("refetches the attention list on a goal's own confirmed-turn or give-up evidence", () => {
-    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-    queryClient.setQueryData(qk.attention.list("local"), { items: [], complete: true })
-
-    dispatch(queryClient, { event: "goal_updated", data: GOAL })
-
-    expect(stale(queryClient, qk.attention.list("local"))).toBe(true)
-  })
-
   it("refetches the attention list on a reviewer session's own give-up evidence", () => {
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     queryClient.setQueryData(qk.attention.list("local"), { items: [], complete: true })
@@ -1938,28 +1874,31 @@ describe("hosts", () => {
   it("patches and invalidates the keys of the host the event came from, and no other", () => {
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     for (const host of ["local", "box"]) {
-      queryClient.setQueryData(qk.goals.detail(host, GOAL.id), GOAL)
-      queryClient.setQueryData(qk.goals.list(host), [GOAL])
+      queryClient.setQueryData(qk.tasks.detail(host, TASK.id), TASK)
+      queryClient.setQueryData(qk.attention.list(host), { items: [], complete: true })
     }
-    const renamed = { ...GOAL, title: "Renamed on box" }
+    const renamed = { ...TASK, title: "Renamed on box" }
 
-    dispatchDomainEvent(queryClient, "box", { event: "goal_updated", data: renamed })
+    dispatchDomainEvent(queryClient, "box", {
+      event: "task_updated",
+      data: { task: renamed, transition: null },
+    })
 
-    expect(queryClient.getQueryData(qk.goals.detail("box", GOAL.id))).toEqual(renamed)
-    expect(stale(queryClient, qk.goals.list("box"))).toBe(true)
-    expect(queryClient.getQueryData(qk.goals.detail("local", GOAL.id))).toEqual(GOAL)
-    expect(stale(queryClient, qk.goals.list("local"))).toBe(false)
+    expect(queryClient.getQueryData(qk.tasks.detail("box", TASK.id))).toEqual(renamed)
+    expect(stale(queryClient, qk.attention.list("box"))).toBe(true)
+    expect(queryClient.getQueryData(qk.tasks.detail("local", TASK.id))).toEqual(TASK)
+    expect(stale(queryClient, qk.attention.list("local"))).toBe(false)
   })
 
   it("refetches only the host whose stream had a gap", () => {
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-    queryClient.setQueryData(qk.goals.list("local"), [])
-    queryClient.setQueryData(qk.goals.list("box"), [])
+    queryClient.setQueryData(qk.skills.list("local"), [])
+    queryClient.setQueryData(qk.skills.list("box"), [])
 
     invalidateEverything(queryClient, "box")
 
-    expect(stale(queryClient, qk.goals.list("box"))).toBe(true)
-    expect(stale(queryClient, qk.goals.list("local"))).toBe(false)
+    expect(stale(queryClient, qk.skills.list("box"))).toBe(true)
+    expect(stale(queryClient, qk.skills.list("local"))).toBe(false)
   })
 
   it("patches the host's row on host_updated, and reads a host that came up again", () => {
@@ -1967,12 +1906,12 @@ describe("hosts", () => {
     const down = { ...BOX, status: "down" as const, error: "connection refused" }
     queryClient.setQueryData(qk.hosts.list(), [LOCAL, down])
     rememberHosts([LOCAL, down])
-    queryClient.setQueryData(qk.goals.list("box"), [])
+    queryClient.setQueryData(qk.skills.list("box"), [])
 
     dispatch(queryClient, { event: "host_updated", data: BOX })
 
     expect(queryClient.getQueryData(qk.hosts.list())).toEqual([LOCAL, BOX])
-    expect(stale(queryClient, qk.goals.list("box"))).toBe(true)
+    expect(stale(queryClient, qk.skills.list("box"))).toBe(true)
     forgetHosts()
   })
 
@@ -2016,24 +1955,6 @@ describe("hosts", () => {
 
     expect(queryClient.getQueryData(qk.hosts.list())).toEqual([LOCAL, BOX])
   })
-})
-
-it("refreshes the source goal usage when a remote task changes", () => {
-  const client = new QueryClient()
-  client.setQueryData(qk.goals.detail("local", GOAL.id), GOAL)
-  const task = aTask({
-    goal_id: GOAL.id,
-    execution_context: {
-      source_goal: { daemon_id: "source", goal_id: GOAL.id, title: GOAL.title, description: "" },
-      execution_owner: "worker",
-      workflow: { name: "saved", steps: [] },
-      revision: 1,
-      authorized: true,
-      authorized_revision: 1,
-    },
-  })
-  dispatch(client, { event: "task_updated", data: { task, transition: null } })
-  expect(stale(client, qk.goals.detail("local", GOAL.id))).toBe(true)
 })
 
 describe("explanation_updated", () => {
@@ -2081,63 +2002,5 @@ describe("explanation_updated", () => {
 
     await vi.waitFor(() => expect(queryClient.getQueryData(key)).toEqual(data))
     unsubscribe()
-  })
-})
-
-describe("plan_document_updated", () => {
-  const key = qk.goals.plan("local", GOAL.id)
-
-  it("writes the new revision into the goal's plan document with no refetch", () => {
-    const queryClient = new QueryClient()
-    queryClient.setQueryData(key, aPlanDocument({ goal_id: GOAL.id }))
-    const data = aPlanDocument({ goal_id: GOAL.id, revision: 2, author: "user" })
-
-    dispatch(queryClient, { event: "plan_document_updated", data })
-
-    expect(queryClient.getQueryData(key)).toEqual(data)
-    expect(stale(queryClient, key)).toBe(false)
-    expect(queryClient.getQueryData(qk.goals.plan("box", GOAL.id))).toBeUndefined()
-  })
-
-  it("keeps a newer revision that is there already", () => {
-    const queryClient = new QueryClient()
-    const newer = aPlanDocument({ goal_id: GOAL.id, revision: 3 })
-    queryClient.setQueryData(key, newer)
-
-    dispatch(queryClient, {
-      event: "plan_document_updated",
-      data: aPlanDocument({ goal_id: GOAL.id, revision: 2 }),
-    })
-
-    expect(queryClient.getQueryData(key)).toEqual(newer)
-  })
-
-  it("keeps the approval of a revision when the event of its save comes late", () => {
-    const queryClient = new QueryClient()
-    const approved = aPlanDocument({ goal_id: GOAL.id, approved_revision: 1 })
-    queryClient.setQueryData(key, approved)
-
-    dispatch(queryClient, {
-      event: "plan_document_updated",
-      data: aPlanDocument({ goal_id: GOAL.id }),
-    })
-
-    expect(queryClient.getQueryData(key)).toEqual(approved)
-  })
-
-  it("updates the live review state on the same revision when a review starts or ends", () => {
-    const queryClient = new QueryClient()
-    const base = aPlanDocument({ goal_id: GOAL.id, revision: 2, author: "user" })
-    queryClient.setQueryData(key, base)
-
-    const running = {
-      ...base,
-      review: { revision: 2, session_id: "session-1" },
-    }
-    dispatch(queryClient, { event: "plan_document_updated", data: running })
-    expect(queryClient.getQueryData(key)).toEqual(running)
-
-    dispatch(queryClient, { event: "plan_document_updated", data: base })
-    expect(queryClient.getQueryData(key)).toEqual(base)
   })
 })

@@ -1,5 +1,5 @@
 /**
- * Markdown as the agents write it: goal and task descriptions, review bodies
+ * Markdown as the agents write it: task descriptions, review bodies
  * and profile prompts — one renderer, so the same prose reads the same
  * wherever it is shown.
  *

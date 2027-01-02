@@ -20,7 +20,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
   api,
   type CreateStandaloneTaskRequest,
-  type CreateTaskRequest,
   cacheRow,
   dropTask,
   type Host,
@@ -43,12 +42,11 @@ import {
 
 /** The filters `GET /v1/tasks` actually supports. */
 interface TaskListFilters {
-  goal?: string
   status?: TaskStatus
   /**
-   * Only the tasks of planning and active goals, ended ones too, and the tasks
-   * with no goal that are pending, ready or in progress. A host with an older
-   * Ariadne does not know it, and lists every task.
+   * Only the trees whose task with no parent is pending, ready or in progress,
+   * with each subtask of it, ended ones too. A host with an older Ariadne does
+   * not know it, and lists every task.
    */
   live?: true
   /** The subtasks of this task alone. */
@@ -71,7 +69,6 @@ export function taskListQueryOptions(host: Host, filters: TaskListFilters = {}) 
           api(host).GET("/v1/tasks", {
             params: {
               query: {
-                goal: filters.goal,
                 status: filters.status,
                 live: filters.live,
                 parent: filters.parent,
@@ -198,29 +195,7 @@ export function taskTransitionsQueryOptions(host: Host, taskId: string) {
 }
 
 /**
- * `POST /v1/goals/{goal_id}/tasks` — the create-task form's submit.
- *
- * The daemon owns the validation (profile roles, repo membership, dep cycles,
- * dep cycles), so a failure surfaces as the `ApiError` the form renders. On
- * success the new task is cached and the lists refetched — the `task_created`
- * event will say the same thing, but the stream may be down.
- */
-export function useCreateTask(host: Host, goalId: string) {
-  const queryClient = useQueryClient()
-  return useMutation({
-    mutationFn: (body: CreateTaskRequest) =>
-      unwrap(
-        api(host).POST("/v1/goals/{goal_id}/tasks", {
-          params: { path: { goal_id: goalId } },
-          body,
-        }),
-      ),
-    onSuccess: (task) => cacheRow(queryClient, qk.tasks, host, task),
-  })
-}
-
-/**
- * `POST /v1/tasks` — a task with no goal. The local daemon takes it, runs it
+ * `POST /v1/tasks` — a task with no parent. The local daemon takes it, runs it
  * on the `host` the body names, and owns the validation, so a refusal (a far host it cannot run on yet)
  * surfaces as the `ApiError` the dialog renders.
  */

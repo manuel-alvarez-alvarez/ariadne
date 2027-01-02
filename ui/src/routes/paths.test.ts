@@ -8,6 +8,7 @@ import { startAt } from "@/test/harness"
 import {
   carriedPanelSearch,
   hostOf,
+  oldBoardLink,
   paths,
   sessionPanelFrom,
   shownPanel,
@@ -18,21 +19,20 @@ import {
 } from "./paths"
 
 /** Any screen but the sessions one, where a task panel opens over the screen. */
-const OVER = paths.goals()
+const OVER = paths.tasks()
 
 describe("taskPanelFrom over a screen", () => {
   it("keeps the params the screen owns", () => {
-    const to = taskPanelFrom(OVER, new URLSearchParams("goal=g1&status=running"), "t1")
+    const to = taskPanelFrom(OVER, new URLSearchParams("status=running"), "t1")
     const params = new URLSearchParams(to.search)
     expect(params.get("status")).toBe("running")
     expect(params.get("task")).toBe("t1")
   })
 
-  it("drops the goal it replaces, along with the panel's own params", () => {
-    const to = taskPanelFrom(OVER, new URLSearchParams("goal=g1&task=t1&tab=diff&session=s1"), "t2")
+  it("replaces the open task, and drops the panel's own params", () => {
+    const to = taskPanelFrom(OVER, new URLSearchParams("task=t1&tab=diff&session=s1"), "t2")
     const params = new URLSearchParams(to.search)
     expect(params.get("task")).toBe("t2")
-    expect(params.has("goal")).toBe(false)
     expect(params.has("tab")).toBe(false)
     expect(params.has("session")).toBe(false)
   })
@@ -48,22 +48,16 @@ describe("sessionPanelFrom", () => {
   })
 
   it("leaves no panel around the session", () => {
-    const to = sessionPanelFrom(
-      OVER,
-      new URLSearchParams("goal=g1&task=t1&tab=diff&session=s1"),
-      "s2",
-    )
+    const to = sessionPanelFrom(OVER, new URLSearchParams("task=t1&tab=diff&session=s1"), "s2")
     const params = new URLSearchParams(to.search)
     expect(params.get("session")).toBe("s2")
-    expect(params.has("goal")).toBe(false)
     expect(params.has("task")).toBe(false)
     expect(params.has("tab")).toBe(false)
   })
 
-  it("leaves the sessions screen's own two params alone, being its filters", () => {
-    const to = sessionPanelFrom(paths.sessions(), new URLSearchParams("goal=g1&task=t1"), "s1")
+  it("leaves the sessions screen's own task alone, being its filter", () => {
+    const to = sessionPanelFrom(paths.sessions(), new URLSearchParams("task=t1"), "s1")
     const params = new URLSearchParams(to.search)
-    expect(params.get("goal")).toBe("g1")
     expect(params.get("task")).toBe("t1")
     expect(params.get("session")).toBe("s1")
   })
@@ -100,29 +94,27 @@ describe("taskSessionPanelFrom", () => {
   })
 
   it("takes the whole thing to the board from the screen that has no task panel", () => {
-    const to = taskSessionPanelFrom(paths.sessions(), new URLSearchParams("goal=g1"), "t1", "s1")
-    expect(to.pathname).toBe(paths.goals())
+    const to = taskSessionPanelFrom(paths.sessions(), new URLSearchParams("seat=agent"), "t1", "s1")
+    expect(to.pathname).toBe(paths.tasks())
     const params = new URLSearchParams(to.search)
     // The sessions screen's own filters stay behind on the sessions screen:
     // this is a navigation away from it, not a panel over it.
-    expect(params.has("goal")).toBe(false)
+    expect(params.has("seat")).toBe(false)
     expect(params.get("task")).toBe("t1")
     expect(params.get("session")).toBe("s1")
   })
 })
 
 describe("taskPanelFrom", () => {
-  it("opens over the screen it was asked from, dropping any goal behind it", () => {
-    const to = taskPanelFrom(OVER, new URLSearchParams("goal=g1"), "t1")
-    expect(to).toEqual({ search: "?task=t1", replace: true })
-    expect(new URLSearchParams(to.search).has("goal")).toBe(false)
+  it("opens over the screen it was asked from", () => {
+    expect(taskPanelFrom(OVER, new URLSearchParams(), "t1")).toEqual({ search: "?task=t1" })
   })
 
   it("opens on the board from the sessions screen, whose `?task=` is a filter", () => {
     // Narrowing the list to the task is what `?task=` does there, and it is
     // not what somebody who picked the task asked for.
     expect(taskPanelFrom(paths.sessions(), new URLSearchParams("status=failed"), "t1")).toEqual({
-      pathname: paths.goals(),
+      pathname: paths.tasks(),
       search: "?task=t1",
     })
   })
@@ -130,13 +122,12 @@ describe("taskPanelFrom", () => {
 
 describe("usePanelSessionTo", () => {
   it("keeps the open panel and moves its selected session", () => {
-    startAt("/?goal=g1&task=t1&tab=diff")
+    startAt("/?task=t1&tab=diff")
     const { result } = renderHook(() => usePanelSessionTo("s2"), {
       wrapper: ({ children }) => createElement(BrowserRouter, null, children),
     })
 
     const params = new URLSearchParams(result.current.search)
-    expect(params.get("goal")).toBe("g1")
     expect(params.get("task")).toBe("t1")
     expect(params.get("tab")).toBe("sessions")
     expect(params.get("session")).toBe("s2")
@@ -177,7 +168,7 @@ describe("pull request panel navigation", () => {
 
 describe("the host param", () => {
   it("writes ?host= beside a named host's panel param", () => {
-    expect(paths.goal("g1", "box")).toBe("/goals?goal=g1&host=box")
+    expect(paths.task("t1", "box")).toBe("/tasks?task=t1&host=box")
     expect(
       new URLSearchParams(taskPanelFrom(OVER, new URLSearchParams(), "t1", "box").search).get(
         "host",
@@ -194,14 +185,14 @@ describe("the host param", () => {
   })
 
   it("leaves ?host= out for local, and drops the one a named host's panel left", () => {
-    expect(paths.goal("g1", "local")).toBe("/goals?goal=g1")
-    const to = taskPanelFrom(OVER, new URLSearchParams("goal=g1&host=box"), "t1", "local")
+    expect(paths.task("t1", "local")).toBe("/tasks?task=t1")
+    const to = taskPanelFrom(OVER, new URLSearchParams("task=t2&host=box"), "t1", "local")
     expect(new URLSearchParams(to.search).has("host")).toBe(false)
   })
 
   it("resolves a link without ?host= to local", () => {
-    expect(hostOf(new URLSearchParams("goal=g1"))).toBe("local")
-    expect(hostOf(new URLSearchParams("goal=g1&host=box"))).toBe("box")
+    expect(hostOf(new URLSearchParams("task=t1"))).toBe("local")
+    expect(hostOf(new URLSearchParams("task=t1&host=box"))).toBe("box")
   })
 })
 
@@ -222,35 +213,41 @@ describe("a pinned panel the sidebar carries", () => {
     expect(carried(OVER, "q=x", paths.skills())).toBe("")
   })
 
-  it("names a goal or task panel apart from the sessions screen's filters, both ways", () => {
-    expect(carried(OVER, "goal=g1&tab=sessions&session=s1", paths.sessions())).toBe(
-      "?panel_goal=g1&tab=sessions&session=s1",
+  it("names a task panel apart from the sessions screen's filters, both ways", () => {
+    expect(carried(OVER, "task=t1&tab=sessions&session=s1", paths.sessions())).toBe(
+      "?panel_task=t1&tab=sessions&session=s1",
     )
-    expect(carried(OVER, "task=t1&goal=stray", paths.sessions())).toBe("?panel_task=t1")
-    expect(carried(paths.sessions(), "panel_goal=g1&goal=g2&task=t2", paths.skills())).toBe(
-      "?goal=g1",
-    )
-    expect(carried(paths.sessions(), "panel_task=t1&goal=g2", paths.sessions())).toBe(
+    expect(carried(paths.sessions(), "panel_task=t1&task=t2", paths.skills())).toBe("?task=t1")
+    expect(carried(paths.sessions(), "panel_task=t1&tree=t2", paths.sessions())).toBe(
       "?panel_task=t1",
     )
   })
 
   it("reads no panel from the sessions screen's filters", () => {
-    expect(shownPanel(paths.sessions(), new URLSearchParams("goal=g1&task=t1"))).toBeNull()
+    expect(shownPanel(paths.sessions(), new URLSearchParams("task=t1"))).toBeNull()
   })
 
   it("gives way to a session picked from the list and to a pull request", () => {
-    const current = new URLSearchParams("panel_goal=g1&goal=g2&tab=tasks")
-    expect(sessionPanelFrom(paths.sessions(), current, "s1").search).toBe("?goal=g2&session=s1")
+    const current = new URLSearchParams("panel_task=t1&task=t2&tab=diff")
+    expect(sessionPanelFrom(paths.sessions(), current, "s1").search).toBe("?task=t2&session=s1")
     expect(paths.pullRequest("p1", new URLSearchParams("panel_task=t1"))).toBe(
       "/forge/pull-requests?pr=p1",
     )
   })
 
-  it("gives its history entry to a task opened from a goal panel on the sessions screen", () => {
+  it("gives its history entry to a task opened from a task panel on the sessions screen", () => {
     const from = (search: string) =>
       taskPanelFrom(paths.sessions(), new URLSearchParams(search), "t1")
-    expect(from("panel_goal=g1").replace).toBe(true)
-    expect(from("goal=g1&session=s1").replace).toBeUndefined()
+    expect(from("panel_task=t2").replace).toBe(true)
+    expect(from("task=t2&session=s1").replace).toBeUndefined()
   })
+})
+
+it("opens an old link on the tasks board", () => {
+  const old = (search: string, id?: string) => oldBoardLink(new URLSearchParams(search), id)
+  expect(old("")).toBe("/tasks")
+  expect(old("goal=t1")).toBe("/tasks?task=t1")
+  expect(old("", "t1")).toBe("/tasks?task=t1")
+  // The task of the link is the panel it opened, and its statuses were not those of a task.
+  expect(old("goal=g1&task=t1&host=box&status=planning")).toBe("/tasks?task=t1&host=box")
 })

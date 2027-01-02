@@ -1,14 +1,12 @@
-import { Skeleton } from "@/components/ui/skeleton"
 /**
  * One agent session laid out in full: what it is, what it is saying, and
- * what it reported. No page chrome, so it renders the same inside the goal
- * panel and the task panel.
+ * what it reported. No page chrome, so it renders the same in its own
+ * panel and inside the task panel.
  *
  * What it is comes first and stays there — a compact block of facts, the same
  * shape as the task panel's — because it is what identifies the session, and
  * it is short. What it is *doing* is the long half, and the parts of that (the
- * console, the reported events and, for a goal's orchestrator, the plan
- * document) share the space as tabs rather than stacking into a page nobody reaches
+ * console and the reported events) share the space as tabs rather than stacking into a page nobody reaches
  * the bottom of. The console is the tab that is open by default, since it is
  * why one opens a session at all.
  *
@@ -18,10 +16,10 @@ import { Skeleton } from "@/components/ui/skeleton"
  * reconnect and shows the same thing, where keeping it mounted would hold a
  * console open for nobody.
  *
- * The tab lives in the URL (`?tab=`), the way the goal and task panels keep
+ * The tab lives in the URL (`?tab=`), the way the task panel keeps
  * theirs: a reload stays on the tab the user was reading, and a link can point
  * at one agent's reported activity rather than at its console. It is the same
- * param those panels use — while one of them is drilled into a session it is
+ * param that panel uses — while it is drilled into a session it is
  * showing this view and nothing else, and coming back out sets `?tab=sessions`
  * again — so a value that is no tab of this session simply reads as the default.
  *
@@ -31,10 +29,10 @@ import { Skeleton } from "@/components/ui/skeleton"
  * not cacheable state, and owns its own stream (see `trajectory/trajectory-console.tsx`).
  *
  * The facts always show, in the design of every facts block (`FactList`). The
- * agent, the model and the effort are one fact, as on the goal panel. The host
+ * agent, the model and the effort are one fact, as on a step of the task panel. The host
  * is no fact: the heading shows its icon, as the other panels do. The stamps
  * that say when (`Started`, `Last activity`) sit on their own meta line under
- * the heading, the way the goal panel's own stamps do.
+ * the heading, the way the task panel's own stamps do.
  *
  * This view is a flex column of a height its parent gives it: the tabs block
  * grows to fill whatever is left under the facts, and the console tab's
@@ -54,24 +52,23 @@ import { HostLabel } from "@/components/host-label"
 import { PaneTabsList } from "@/components/pane-tabs"
 import { PanelHeader } from "@/components/panel-header"
 import { TokenFigure } from "@/components/token-figure"
+import { Skeleton } from "@/components/ui/skeleton"
 import { Tabs, TabsContent, TabsTrigger } from "@/components/ui/tabs"
 import { When } from "@/components/when"
 // Both read at the module that owns them rather than through their feature's
 // barrel: `@/features/tasks` re-exports the task panel, whose sessions tab
 // leads back here, and the round trip is an import cycle.
-import { goalQueryOptions } from "@/features/goals/queries"
 import { ModelPin } from "@/features/models/model-pin"
 import { pinLabel } from "@/features/models/model-ref"
-import { PlanDocumentTab } from "@/features/plan-document/plan-document-tab"
 import { PullRequestLink } from "@/features/pull-requests/pull-request-link"
 import { taskQueryOptions } from "@/features/tasks/queries"
 import { useSourceHost } from "@/features/tasks/source-host"
 import { usePanelShowsHost } from "@/hooks/use-host-label"
 import { cn } from "@/lib/format"
 import { TAB_ICONS } from "@/lib/tab-icons"
-import { paths, usePanelSessionTo, useTaskPanelTo, useTerminalFocusRequest } from "@/routes/paths"
+import { usePanelSessionTo, useTaskPanelTo, useTerminalFocusRequest } from "@/routes/paths"
 
-import { SessionActions, useSessionGoalCancelled } from "./session-actions"
+import { SessionActions, useSessionTaskCancelled } from "./session-actions"
 import { SessionActivity } from "./session-activity"
 import { SessionBlockedBanner } from "./session-blocked-banner"
 import {
@@ -83,11 +80,11 @@ import {
 import { TrajectoryConsole } from "./trajectory/trajectory-console"
 
 /**
- * The session panel's own header: the breadcrumb back to whichever goal or
+ * The session panel's own header: the breadcrumb back to the
  * task it is drilled into, its heading, its actions, and the dense line of
  * its status, id and when it last moved — the one piece of a session's view
- * that is not shared between its three homes (the standalone session panel,
- * and the goal's and the task's own drill-downs), since each wraps a
+ * that is not shared between its homes (the standalone session panel,
+ * and the drill-down of a task), since each wraps a
  * different breadcrumb — or none — around the same content.
  */
 export function SessionPanelHeader({
@@ -100,14 +97,14 @@ export function SessionPanelHeader({
   /** The host the session runs on. */
   host: Host
   session: SessionDto
-  /** The goal or task this session is shown inside; omitted for the standalone panel. */
+  /** The task this session is shown inside; omitted for the standalone panel. */
   breadcrumb?: { label: string; onClick: () => void }
   /** Where to go once a resume hands the session back; see {@link SessionActions}. */
   onResumed?: (session: SessionDto) => void
   /** Where to go once a switch creates a successor session. */
   onSwitched?: (session: SessionDto) => void
 }) {
-  const { cancelled } = useSessionGoalCancelled(host, session)
+  const { cancelled } = useSessionTaskCancelled(host, session)
   const attention = shownAttention(session)
   const showHost = usePanelShowsHost()
   return (
@@ -120,7 +117,7 @@ export function SessionPanelHeader({
           session={session}
           onResumed={onResumed}
           onSwitched={onSwitched}
-          goalCancelled={cancelled}
+          taskCancelled={cancelled}
         />
       }
       status={
@@ -151,11 +148,10 @@ export function SessionPanelHeader({
 }
 
 /**
- * What a session is doing; the console is what is opened for. Only the
- * orchestrator of a goal has the plan document of that goal. The console's tab is still `terminal` on the wire, so links made before the
- * console keep working — see `paths.ts`'s `sessionTerminalFrom`.
+ * What a session is doing; the console is what is opened for. The console's tab
+ * is still `terminal` on the wire, so links made before the console keep working — see `paths.ts`'s `sessionTerminalFrom`.
  */
-const TABS = ["terminal", "activity", "plan"] as const
+const TABS = ["terminal", "activity"] as const
 type Tab = (typeof TABS)[number]
 
 export function SessionDetailView({
@@ -173,33 +169,23 @@ export function SessionDetailView({
   /** Where to go once the console's Switch creates a successor session. */
   onSwitched?: (session: SessionDto) => void
   /**
-   * What the view is embedded in. The link back to that goal or task is
+   * What the view is embedded in. The link back to that task is
    * dropped, since inside its own panel it would only point at itself.
    */
-  context?: "goal" | "task"
+  context?: "task"
 }) {
   const task = useQuery({
     ...taskQueryOptions(host, session.task_id ?? ""),
     enabled: Boolean(session.task_id),
   })
-  const goal = useQuery({
-    ...goalQueryOptions(host, session.goal_id ?? ""),
-    enabled:
-      Boolean(session.goal_id) &&
-      (!session.task_id || !!task.data || task.isError) &&
-      !task.data?.execution_context,
-  })
-  const { host: sourceHost, isPending: sourcePending } = useSourceHost(
-    task.data?.execution_context?.source_goal?.daemon_id,
-  )
-  const taskTo = useTaskPanelTo(session.task_id ?? "", host)
+  // A worker runs a copy of the task: the link goes to the daemon that owns it.
+  const origin = task.data?.execution_context
+  const source = useSourceHost(origin?.source_daemon_id ?? origin?.source_goal?.daemon_id)
+  const taskTo = useTaskPanelTo(session.task_id ?? "", source.host ?? host)
   const switchedFromTo = usePanelSessionTo(session.switched_from ?? "")
   const [search, setSearch] = useSearchParams()
-  const planGoal = session.seat === "orchestrator" ? session.goal_id : null
-  const tab =
-    TABS.find((value) => value === search.get("tab") && (value !== "plan" || planGoal)) ??
-    "terminal"
-  // The console and the plan document scroll inside themselves; the activity is as tall as its rows.
+  const tab = TABS.find((value) => value === search.get("tab")) ?? "terminal"
+  // The console scrolls inside itself; the activity is as tall as its rows.
   const fills = tab !== "activity"
   // Set when the panel was opened by a row that said this agent is blocked on
   // a prompt: what it is waiting for is an answer, so the console takes the
@@ -241,16 +227,6 @@ export function SessionDetailView({
   const model = live?.model ? withAgent(live.agent, live.model) : session.model
   const effort = live?.effort ?? session.effort
 
-  const source = task.data?.execution_context?.source_goal
-  const goalPending =
-    (session.task_id && task.isPending) ||
-    sourcePending ||
-    (!task.data?.execution_context && goal.isPending)
-  const goalText =
-    source && !sourceHost
-      ? `${source.title} (source ${source.daemon_id} unavailable)`
-      : (source?.title ?? goal.data?.title)
-
   // Replaces rather than pushes: which half of a session is on screen is not a
   // step of its own, and Back should leave the session, not walk its tabs.
   function setTab(next: Tab) {
@@ -270,38 +246,24 @@ export function SessionDetailView({
       <SessionBlockedBanner session={session} login={!!login} />
 
       <FactList>
-        {context === "goal" || !session.goal_id ? null : (
-          <Fact label="Goal" text={goalPending ? null : goalText}>
-            {goalPending ? (
-              <Skeleton aria-label="Loading source" className="h-3 w-24" />
-            ) : source && !sourceHost ? (
-              goalText
+        {context === "task" || !session.task_id ? null : (
+          <Fact label="Task" text={task.data?.title}>
+            {/* Replaces rather than pushes where the panel of a task is open
+                (`taskTo.replace`): this one takes its place in the pane. */}
+            {source.isPending ? (
+              <Skeleton aria-label="Loading task" className="h-4 w-32" />
             ) : (
               <TitleOrId
-                title={goalText}
-                id={session.goal_id}
-                label="goal id"
-                to={paths.goal(session.goal_id, sourceHost ?? host)}
+                title={task.data?.title}
+                id={session.task_id}
+                label="task id"
+                to={taskTo}
+                replace={taskTo.replace}
               />
             )}
           </Fact>
         )}
-        {context === "task" || !session.task_id ? null : (
-          <Fact label="Task" text={task.data?.title}>
-            {/* Replaces rather than pushes exactly when this session is a
-                    goal's own drill-down (`taskTo.replace`): the task panel
-                    takes the goal's place in the pane rather than stacking on
-                    it, same as the task panel's own breadcrumb. */}
-            <TitleOrId
-              title={task.data?.title}
-              id={session.task_id}
-              label="task id"
-              to={taskTo}
-              replace={taskTo.replace}
-            />
-          </Fact>
-        )}
-        {/* A pull request session works for no goal and no task: the
+        {/* A pull request session works for no task: the
                 request it watches is what it is about, linked to the forge. */}
         {session.pull_request_id ? (
           <Fact label="Pull request">
@@ -364,7 +326,6 @@ export function SessionDetailView({
         <PaneTabsList>
           <TabsTrigger value="terminal" icon={<TAB_ICONS.console />} label="Console" />
           <TabsTrigger value="activity" icon={<TAB_ICONS.activity />} label="Agent activity" />
-          {planGoal ? <TabsTrigger value="plan" icon={<TAB_ICONS.plan />} label="Plan" /> : null}
         </PaneTabsList>
         <TabsContent value="terminal" className="min-h-0 flex flex-1 flex-col pt-3">
           <TrajectoryConsole
@@ -375,7 +336,7 @@ export function SessionDetailView({
             onSessionState={setLive}
             className="h-full min-h-0"
             session={session}
-            canSwitch={goal.data?.status !== "cancelled"}
+            canSwitch={task.data?.status !== "cancelled"}
             onResumed={onResumed}
             onSwitched={onSwitched}
           />
@@ -383,17 +344,12 @@ export function SessionDetailView({
         <TabsContent value="activity" className="pt-3">
           <SessionActivity host={host} sessionId={session.id} />
         </TabsContent>
-        {planGoal ? (
-          <TabsContent value="plan" className="flex min-h-0 flex-1 flex-col pt-3">
-            <PlanDocumentTab host={host} goalId={planGoal} />
-          </TabsContent>
-        ) : null}
       </Tabs>
     </div>
   )
 }
 
-/** A goal or a task by its title. Until the title is read, by its id. */
+/** A task by its title. Until the title is read, by its id. */
 function TitleOrId({
   title,
   id,

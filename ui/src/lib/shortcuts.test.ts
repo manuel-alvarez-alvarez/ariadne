@@ -45,18 +45,18 @@ describe("matchesShortcut", () => {
 })
 
 describe("matchesKeySequence", () => {
-  const NEW_GOAL = { key: "n" }
+  const NEW_TASK = { key: "n" }
   const SESSIONS = { lead: "g", key: "s" }
 
   it("takes a lone key when nothing is pending", () => {
-    expect(matchesKeySequence(event({ key: "n" }), NEW_GOAL, null)).toBe(true)
-    expect(matchesKeySequence(event({ key: "N" }), NEW_GOAL, null)).toBe(true)
+    expect(matchesKeySequence(event({ key: "n" }), NEW_TASK, null)).toBe(true)
+    expect(matchesKeySequence(event({ key: "N" }), NEW_TASK, null)).toBe(true)
   })
 
   it("does not take a key that is held with a modifier — that is another chord", () => {
-    expect(matchesKeySequence(event({ key: "n", metaKey: true }), NEW_GOAL, null)).toBe(false)
-    expect(matchesKeySequence(event({ key: "n", ctrlKey: true }), NEW_GOAL, null)).toBe(false)
-    expect(matchesKeySequence(event({ key: "n", shiftKey: true }), NEW_GOAL, null)).toBe(false)
+    expect(matchesKeySequence(event({ key: "n", metaKey: true }), NEW_TASK, null)).toBe(false)
+    expect(matchesKeySequence(event({ key: "n", ctrlKey: true }), NEW_TASK, null)).toBe(false)
+    expect(matchesKeySequence(event({ key: "n", shiftKey: true }), NEW_TASK, null)).toBe(false)
     expect(matchesKeySequence(event({ key: "s", altKey: true }), SESSIONS, "g")).toBe(false)
   })
 
@@ -67,17 +67,17 @@ describe("matchesKeySequence", () => {
   })
 
   it("leaves a lone key alone while a lead is pending, so `g n` creates nothing", () => {
-    expect(matchesKeySequence(event({ key: "n" }), NEW_GOAL, "g")).toBe(false)
+    expect(matchesKeySequence(event({ key: "n" }), NEW_TASK, "g")).toBe(false)
   })
 
   it("knows which keys open a sequence", () => {
-    expect(sequenceLead(event({ key: "g" }), [NEW_GOAL, SESSIONS])).toBe("g")
-    expect(sequenceLead(event({ key: "n" }), [NEW_GOAL, SESSIONS])).toBe(null)
-    expect(sequenceLead(event({ key: "g", metaKey: true }), [NEW_GOAL, SESSIONS])).toBe(null)
+    expect(sequenceLead(event({ key: "g" }), [NEW_TASK, SESSIONS])).toBe("g")
+    expect(sequenceLead(event({ key: "n" }), [NEW_TASK, SESSIONS])).toBe(null)
+    expect(sequenceLead(event({ key: "g", metaKey: true }), [NEW_TASK, SESSIONS])).toBe(null)
   })
 
   it("spells a typed chord as it is typed", () => {
-    expect(keySequenceLabel(NEW_GOAL)).toBe("N")
+    expect(keySequenceLabel(NEW_TASK)).toBe("N")
     expect(keySequenceLabel(SESSIONS)).toBe("G S")
   })
 })

@@ -1,15 +1,15 @@
 /**
- * The header every detail panel opens on: the goal, task and session panels,
- * and the session drill-downs inside the goal's and the task's own — five
+ * The header every detail panel opens on: the task, session and pull request
+ * panels, and the session drill-down inside the task's own —
  * places that used to each lay the same three rows out by hand, and drift
- * apart the way the goal's and the task's already had (a status badge on the
+ * apart the way two of them already had (a status badge on the
  * title row in one and the meta row in the other, a title that wrapped in one
  * and had no tooltip in the other).
  *
  * The rows, top to bottom, every one but the title optional:
  *
- * - a link back to the ancestor this panel is drilled into — a goal, for a
- *   task's or a session's own panel; a task, for one of its sessions. It names
+ * - a link back to the ancestor this panel is drilled into — the parent,
+ *   for a subtask; a task, for one of its sessions. It names
  *   the ancestor alone: the title is on the next line;
  * - the title, which always truncates to one line with the full text as its
  *   `title` attribute, then the one menu with the panel's own actions, then

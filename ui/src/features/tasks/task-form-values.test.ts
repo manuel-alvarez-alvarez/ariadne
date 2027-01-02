@@ -2,7 +2,7 @@ import { expect, it } from "vitest"
 
 import type { WorkflowStepDto } from "@/api"
 import { aStep, aTask } from "@/test/fixtures"
-import { taskToFormValues, toCreateTaskRequest, toUpdateTaskRequest } from "./task-form-values"
+import { taskToFormValues, toCreateSubtaskRequest, toUpdateTaskRequest } from "./task-form-values"
 
 const STEPS: WorkflowStepDto[] = [
   aStep({ id: "build", title: "Build", description: "", skills: ["coding"], ranks: [] }),
@@ -30,6 +30,6 @@ it("sends the complete workflow staffing on create and update", () => {
     { step: "build", skills: ["coding"], model: "codex-acp:o3", effort: "high" },
     { step: "test", skills: ["testing"], model: "codex-acp:o3" },
   ]
-  expect(toCreateTaskRequest(values).agents).toEqual(agents)
+  expect(toCreateSubtaskRequest(values, "parent", "deliver").agents).toEqual(agents)
   expect(toUpdateTaskRequest(values).agents).toEqual(agents)
 })

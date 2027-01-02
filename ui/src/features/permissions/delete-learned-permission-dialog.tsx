@@ -1,6 +1,6 @@
 /**
  * "Remove this row?" — a plain confirm rather than `DeleteDialog`: nothing
- * else references a learned row the way a goal references a repository, so
+ * else references a learned row the way a task references a repository, so
  * there is no "still in use" refusal to make room for, and a refusal of any
  * other kind is toasted with the daemon's own message instead of held open in
  * the dialog.

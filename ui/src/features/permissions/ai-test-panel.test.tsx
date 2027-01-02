@@ -96,7 +96,7 @@ beforeEach(() => {
   stubDaemon()
 })
 
-const WORKSPACE = "/Users/user/.ariadne/worktrees/goal/task"
+const WORKSPACE = "/Users/user/.ariadne/worktrees/tree/task"
 
 function field(label: string): string {
   return (screen.getByLabelText(label) as HTMLInputElement | HTMLTextAreaElement).value

@@ -25,12 +25,12 @@ export function DeleteRepositoryDialog({
       open={open}
       onOpenChange={onOpenChange}
       title={`Remove “${repository?.path}”?`}
-      description="Ariadne forgets the checkout; nothing on disk is touched, and goals already working in it keep their worktrees."
+      description="Ariadne forgets the checkout; nothing on disk is touched, and tasks already working in it keep their worktrees."
       confirmLabel="Remove repository"
       errorTitle="Could not remove the repository"
       pending={deleteRepository.isPending}
       inUseTitle="This repository is still in use"
-      inUseDescription="A repository can only be removed once nothing references it — a goal it was created for, or a task branched off it."
+      inUseDescription="A repository can only be removed once nothing references it — a task that works in it."
       onDelete={async () => {
         if (!repository) return
         await deleteRepository.mutateAsync(repository.id)

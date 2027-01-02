@@ -11,13 +11,12 @@ import { render, screen, within } from "@testing-library/react"
 import { beforeEach, expect, it } from "vitest"
 
 import { qk } from "@/api"
-import { GoalPanel } from "@/features/goals/goal-panel"
 import { PullRequestPanel } from "@/features/pull-requests/pull-request-panel"
 import { SessionPanel } from "@/features/sessions/session-panel"
 import { TaskPanel } from "@/features/tasks/task-panel"
 import { TAB_ICONS } from "@/lib/tab-icons"
 import { stubEventSource } from "@/test/event-source"
-import { aGoal, aSession, aSessionPage, aTask, aTaskPage, GOAL_ID } from "@/test/fixtures"
+import { aFanOutStep, aSession, aSessionPage, aTask, aTaskPage } from "@/test/fixtures"
 import { daemonFetch, jsonResponse, renderScreen } from "@/test/harness"
 import { pull } from "@/test/pull-request"
 
@@ -26,11 +25,9 @@ type Concept = keyof typeof TAB_ICONS
 const session = aSession({
   id: "01JSESS0000000000000000001",
   status: "idle",
-  goal_id: GOAL_ID,
   task_id: null,
-  seat: "orchestrator",
 })
-const task = aTask()
+const task = aTask({ steps: [aFanOutStep()] })
 
 beforeEach(() => {
   stubEventSource()
@@ -69,27 +66,14 @@ async function expectTab(name: string, concept: Concept) {
 
 it("names each task pane tab by its word and draws its icon, count included", async () => {
   renderScreen(<TaskPanel host="local" taskId={task.id} onClose={() => {}} />, {
-    seed: (client) => {
-      client.setQueryData(qk.tasks.detail("local", task.id), task)
-      client.setQueryData(qk.goals.detail("local", GOAL_ID), aGoal({ id: GOAL_ID }))
-    },
+    seed: (client) => client.setQueryData(qk.tasks.detail("local", task.id), task),
   })
 
   await expectTab("Description", "description")
+  const subtasks = await expectTab("Subtasks", "tasks")
+  expect(await within(subtasks).findByLabelText("1 subtask")).toBeTruthy()
   await expectTab("History", "history")
   await expectTab("Diff", "diff")
-  const sessions = await expectTab("Sessions", "sessions")
-  expect(await within(sessions).findByLabelText("1 session")).toBeTruthy()
-})
-
-it("names each goal pane tab by its word and draws its icon, count included", async () => {
-  renderScreen(<GoalPanel host="local" goalId={GOAL_ID} onClose={() => {}} />, {
-    seed: (client) => client.setQueryData(qk.goals.detail("local", GOAL_ID), aGoal()),
-  })
-
-  await expectTab("Description", "description")
-  const tasks = await expectTab("Tasks", "tasks")
-  expect(await within(tasks).findByLabelText("1 task")).toBeTruthy()
   const sessions = await expectTab("Sessions", "sessions")
   expect(await within(sessions).findByLabelText("1 session")).toBeTruthy()
 })

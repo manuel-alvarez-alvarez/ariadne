@@ -1,5 +1,5 @@
 /**
- * Where a stepped task is in its goal's workflow, and who is running each
+ * Where a stepped task is in its workflow, and who is running each
  * column, as one track: a node per column in order, and under each node the
  * column's title, its agent's skills, the model it runs on and a link to its
  * live session. Nothing opens and nothing is picked — every column says what

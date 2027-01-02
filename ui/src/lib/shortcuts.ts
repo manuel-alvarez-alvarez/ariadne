@@ -69,7 +69,7 @@ function isBareKey(event: ShortcutEvent): boolean {
  * second half — `null` when none is.
  *
  * A pending lead is part of the match rather than a separate check: with `g`
- * pending, a lone `n` is the tail of a sequence nobody bound, not "new goal".
+ * pending, a lone `n` is the tail of a sequence nobody bound, not "new task".
  */
 export function matchesKeySequence(
   event: ShortcutEvent,

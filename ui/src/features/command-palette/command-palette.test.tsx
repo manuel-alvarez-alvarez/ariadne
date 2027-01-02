@@ -6,7 +6,7 @@
  *
  * `entries.test.ts` pins what a row says and where it goes; none of that says
  * whether the row is *offered*, which is what the conditions here decide — a
- * palette that lists "New task" over a screen with no goal open, or hides the
+ * palette that lists "New subtask" over a screen with no fan-out task open, or hides the
  * retry the moment it is the only thing worth clicking, is wrong in a way no
  * pure test can see.
  */
@@ -16,19 +16,11 @@ import userEvent from "@testing-library/user-event"
 import { useState } from "react"
 import { beforeEach, expect, it, vi } from "vitest"
 
-import {
-  type AttentionListDto,
-  type GoalDto,
-  qk,
-  type RepositoryDto,
-  type SessionDto,
-  type TaskDto,
-} from "@/api"
+import { type AttentionListDto, qk, type RepositoryDto, type SessionDto, type TaskDto } from "@/api"
 import { DetailPanels } from "@/components/detail-panels"
 import { NewDialogProvider } from "@/features/new/new-dialog-provider"
 import { useStreamStore } from "@/stores/stream"
 import {
-  aGoal,
   aParallelStep,
   aRepository,
   aSession,
@@ -41,16 +33,14 @@ import {
 import { daemonFetch, jsonResponse, renderScreen } from "@/test/harness"
 import { CommandPalette } from "./command-palette"
 
-const GOAL: GoalDto = aGoal()
-const TASK: TaskDto = aTask({ goal_id: GOAL.id })
+const TASK: TaskDto = aTask({})
 /** The one thing on the board that is stuck, and so the one attention row. */
 const STUCK: TaskDto = aTask({
   id: "01JTASK0000000000000STUCK1",
   title: "Land the migration",
-  goal_id: GOAL.id,
   status: "failed",
 })
-const SESSION: SessionDto = aSession({ goal_id: GOAL.id, task_id: TASK.id })
+const SESSION: SessionDto = aSession({ task_id: TASK.id })
 const REPOSITORY: RepositoryDto = aRepository({
   id: "01JREPO00000000000000PLT",
   path: "/home/me/dev/ariadne",
@@ -82,21 +72,17 @@ function stubDaemon(tasks: TaskDto[] = [TASK, STUCK]) {
       return Promise.resolve(jsonResponse(attention))
     }
     const body =
-      pathname === "/v1/goals"
-        ? [GOAL]
-        : pathname === `/v1/goals/${GOAL.id}`
-          ? GOAL
-          : pathname === "/v1/tasks"
-            ? aTaskPage(tasks)
-            : task
-              ? task
-              : pathname === "/v1/sessions"
-                ? aSessionPage([SESSION])
-                : pathname === "/v1/profiles"
-                  ? [aSkill()]
-                  : pathname === "/v1/repositories"
-                    ? [REPOSITORY]
-                    : []
+      pathname === "/v1/tasks"
+        ? aTaskPage(tasks)
+        : task
+          ? task
+          : pathname === "/v1/sessions"
+            ? aSessionPage([SESSION])
+            : pathname === "/v1/profiles"
+              ? [aSkill()]
+              : pathname === "/v1/repositories"
+                ? [REPOSITORY]
+                : []
     return Promise.resolve(jsonResponse(body))
   })
 }
@@ -109,7 +95,7 @@ const handlers = {
   onToggleSidebar: vi.fn(),
 }
 
-function renderPalette(route = "/goals") {
+function renderPalette(route = "/tasks") {
   return renderScreen(<CommandPalette open {...handlers} />, { route }).location
 }
 
@@ -161,28 +147,10 @@ it("drops the attention group as soon as the entities can answer instead", async
   expect(await screen.findByText("Tasks")).toBeTruthy()
 })
 
-it("offers a new task in the goal whose panel is open", async () => {
-  renderPalette(`/goals?goal=${GOAL.id}`)
-
-  expect(await screen.findByText("New task in this goal")).toBeTruthy()
-})
-
-it("offers no new task in a goal that is still in planning", async () => {
-  const planning = aGoal({ id: "01JPLANNING", status: "planning" })
-  renderScreen(<CommandPalette open {...handlers} />, {
-    route: `/goals?goal=${planning.id}`,
-    seed: (client) => client.setQueryData(qk.goals.detail("local", planning.id), planning),
-  })
-
-  await screen.findByText("Actions")
-  expect(screen.queryByText("New task in this goal")).toBeNull()
-})
-
-/** A task with no goal whose second step, `plan`, is its fan-out step. */
+/** A task whose second step, `plan`, is its fan-out step. */
 function aFanOutTask(overrides: Partial<TaskDto>): TaskDto {
   return aTask({
     id: "01JFANOUT0000000000000001",
-    goal_id: null,
     title: "Ship the widget",
     status: "in_progress",
     workflow: "fan-out",
@@ -204,7 +172,7 @@ it.each<[string, Partial<TaskDto>, boolean]>([
   async (_, overrides, offered) => {
     const task = aFanOutTask(overrides)
     renderScreen(<CommandPalette open {...handlers} />, {
-      route: `/goals?task=${task.id}`,
+      route: `/tasks?task=${task.id}`,
       seed: (client) => client.setQueryData(qk.tasks.detail("local", task.id), task),
     })
 
@@ -214,11 +182,27 @@ it.each<[string, Partial<TaskDto>, boolean]>([
   },
 )
 
+it("offers New task and New subtask, and names the task that the subtask is for", async () => {
+  const task = aFanOutTask({ step: "plan" })
+  renderScreen(<CommandPalette open {...handlers} />, {
+    // A task panel carried onto the sessions screen is the open task too.
+    route: `/sessions?panel_task=${task.id}`,
+    seed: (client) => client.setQueryData(qk.tasks.detail("local", task.id), task),
+  })
+
+  const actions = (await screen.findByText("New subtask")).closest("[cmdk-group]") as HTMLElement
+  const rows = within(actions)
+    .getAllByRole("option")
+    .map((row) => row.textContent)
+  expect(rows[0]).toMatch(/^New task/)
+  expect(rows[1]).toBe(`New subtask${task.title}`)
+})
+
 it("opens the form of a new subtask of the open task from New subtask", async () => {
   const user = userEvent.setup({ delay: null })
   const task = aFanOutTask({ step: "plan" })
   renderScreen(<CommandPalette open {...handlers} />, {
-    route: `/goals?task=${task.id}`,
+    route: `/tasks?task=${task.id}`,
     seed: (client) => client.setQueryData(qk.tasks.detail("local", task.id), task),
   })
 
@@ -235,21 +219,26 @@ it("opens the form of a new subtask of the open task from New subtask", async ()
  * this one needs the close to land, same as the app.
  */
 function PaletteOverPane() {
-  const [open, setOpen] = useState(true)
+  const [open, setOpen] = useState(false)
   return (
     <>
+      <button type="button" onClick={() => setOpen(true)}>
+        Open the palette
+      </button>
       <CommandPalette open={open} {...handlers} onOpenChange={setOpen} />
       <DetailPanels />
     </>
   )
 }
 
-it("replaces the open goal with a task picked from the palette, and Escape empties the pane rather than reopening the goal", async () => {
+it("replaces the open task with one picked from the palette, and Escape empties the pane", async () => {
   const user = userEvent.setup({ delay: null })
-  renderScreen(<PaletteOverPane />, { route: `/goals?goal=${GOAL.id}` })
+  renderScreen(<PaletteOverPane />, { route: `/tasks?task=${STUCK.id}` })
+  await screen.findByRole("heading", { name: STUCK.title })
+  // As the chord does, this opens the palette with the focus still in the pane.
+  fireEvent.click(screen.getByText("Open the palette"))
   await user.type(await screen.findByRole("combobox"), "sessions screen")
-  // `screen.getByText("Tasks")` is ambiguous here: the goal panel underneath
-  // has its own "Tasks" tab. The cmdk group heading is the one carrying the
+  // The screen underneath can say "Tasks" too. The cmdk group heading is the one carrying the
   // attribute cmdk itself renders.
   const tasksGroup = await waitFor(() => {
     const heading = [...document.querySelectorAll("[cmdk-group-heading]")].find(
@@ -261,30 +250,28 @@ it("replaces the open goal with a task picked from the palette, and Escape empti
   })
   await user.click(within(tasksGroup).getByText(TASK.title))
 
-  // One panel in the DOM: the task's. The goal panel it replaced is gone,
+  // One panel in the DOM: the picked task's. The one it replaced is gone,
   // not stacked under it.
-  await waitFor(() =>
-    expect(document.querySelectorAll('[data-slot="docked-pane"]')).toHaveLength(1),
-  )
   expect(await screen.findByRole("heading", { name: TASK.title })).toBeDefined()
+  expect(document.querySelectorAll('[data-slot="docked-pane"]')).toHaveLength(1)
 
   await user.keyboard("{Escape}")
-  // The board, with no panel — not back onto the goal it was opened from.
+  // The board, with no panel — not back onto the task it was opened from.
   await waitFor(() =>
     expect(document.querySelectorAll('[data-slot="docked-pane"]')).toHaveLength(0),
   )
 })
 
-it("opens the New dialog from New task, over an open goal too", async () => {
+it("opens the New dialog from New task, over an open task too", async () => {
   const user = userEvent.setup({ delay: null })
   renderScreen(
     <NewDialogProvider>
       <CommandPalette open {...handlers} />
     </NewDialogProvider>,
-    { route: `/goals?goal=${GOAL.id}` },
+    { route: `/tasks?task=${TASK.id}` },
   )
   await user.click(await screen.findByText("New task"))
-  expect(screen.queryByText(/^New (goal|session)$/)).toBeNull()
+  expect(screen.queryByText(/^New session$/)).toBeNull()
   expect(await screen.findByRole("dialog", { name: "New task" })).toBeTruthy()
 })
 
@@ -295,12 +282,6 @@ it("offers both consoles for the session the screen has open", async () => {
   expect(screen.getByText("Open web console")).toBeTruthy()
 })
 
-it("acts on the goal and the task of a panel carried onto the sessions screen", async () => {
-  renderPalette(`/sessions?panel_goal=${GOAL.id}`)
-
-  expect(await screen.findByText("New task in this goal")).toBeTruthy()
-})
-
 it("offers both consoles for a task panel carried onto the sessions screen", async () => {
   renderPalette(`/sessions?panel_task=${TASK.id}`)
 
@@ -309,9 +290,8 @@ it("offers both consoles for a task panel carried onto the sessions screen", asy
 })
 
 it("opens the web console on the session of the open task's current column", async () => {
-  const task = aTask({ goal_id: GOAL.id, step: "build" })
+  const task = aTask({ step: "build" })
   const session = aSession({
-    goal_id: GOAL.id,
     task_id: task.id,
     task_agent_id: task.agents[0]?.id,
   })
@@ -328,7 +308,7 @@ it("opens the web console on the session of the open task's current column", asy
     return Promise.resolve(jsonResponse(body))
   })
   const user = userEvent.setup({ delay: null })
-  const location = renderPalette(`/goals?task=${task.id}`)
+  const location = renderPalette(`/tasks?task=${task.id}`)
 
   const item = await screen.findByRole("option", { name: /Open web console/ })
   await waitFor(() => expect(item.getAttribute("aria-disabled")).not.toBe("true"))
@@ -342,7 +322,6 @@ it("opens the web console on the member of a parallel step that asks", async () 
   const members = ["Lint", "Code", "Security"]
   const ids = members.map((title) => title.toLowerCase())
   const task = aTask({
-    goal_id: null,
     step: "checks",
     steps: [aParallelStep(members)],
     members: members.map((title, index) => ({
@@ -356,7 +335,6 @@ it("opens the web console on the member of a parallel step that asks", async () 
   const session = (id: string, asks = false) =>
     aSession({
       id: `session-${id}`,
-      goal_id: null,
       task_id: task.id,
       task_agent_id: `agent-${id}`,
       attention_reason: asks ? "waiting_input" : null,
@@ -374,7 +352,7 @@ it("opens the web console on the member of a parallel step that asks", async () 
               : []
       return Promise.resolve(jsonResponse(body))
     })
-    const location = renderPalette(`/goals?task=${task.id}`)
+    const location = renderPalette(`/tasks?task=${task.id}`)
     const item = await screen.findByRole("option", { name: /Open web console/ })
     await waitFor(() => expect(item.getAttribute("aria-disabled")).not.toBe("true"))
     fireEvent.click(item)
@@ -391,7 +369,7 @@ it("opens the web console on the member of a parallel step that asks", async () 
 })
 
 it("disables the web console of a task with no session in its current column", async () => {
-  const task = aTask({ goal_id: GOAL.id, step: "build" })
+  const task = aTask({ step: "build" })
   daemonFetch.mockImplementation((input: Request | string | URL) => {
     const { pathname } = new URL(typeof input === "string" ? input : (input as Request).url)
     const body =
@@ -404,13 +382,13 @@ it("disables the web console of a task with no session in its current column", a
             : []
     return Promise.resolve(jsonResponse(body))
   })
-  renderPalette(`/goals?task=${task.id}`)
+  renderPalette(`/tasks?task=${task.id}`)
 
   const item = await screen.findByRole("option", { name: /Open web console/ })
   expect(item.getAttribute("aria-disabled")).toBe("true")
 })
 
-it("offers no console where no goal, task or session is open", async () => {
+it("offers no console where no task or session is open", async () => {
   renderPalette()
 
   await screen.findByText("Actions")
@@ -459,7 +437,7 @@ it("leaves the popup's own height to what is inside it", async () => {
 
 it("opens the repositories screen on a repository from the palette", async () => {
   const user = userEvent.setup({ delay: null })
-  const location = renderPalette("/goals")
+  const location = renderPalette("/tasks")
   await screen.findByText("Actions")
 
   await user.type(screen.getByRole("combobox"), "ariadne")
@@ -469,7 +447,7 @@ it("opens the repositories screen on a repository from the palette", async () =>
 })
 
 it("asks the daemon nothing until it is opened", async () => {
-  renderScreen(<CommandPalette open={false} {...handlers} />, { route: "/goals" })
+  renderScreen(<CommandPalette open={false} {...handlers} />, { route: "/tasks" })
 
   // The attention group reads three lists with no `enabled` of their own; what
   // keeps them from being three requests on every screen is that the dialog

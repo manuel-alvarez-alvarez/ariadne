@@ -13,7 +13,7 @@
  *
  * Every table that can be cut sideways draws the same two edges through
  * {@link ScrollableTable}, which is the whole pattern — frame, scrollport,
- * measurement and fades. The goals board never scrolls sideways, so it has none.
+ * measurement and fades. The tasks board never scrolls sideways, so it has none.
  */
 
 import type { ReactNode } from "react"

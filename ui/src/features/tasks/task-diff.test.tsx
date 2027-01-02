@@ -85,7 +85,7 @@ async function renderDiff(): Promise<(event: DomainEvent) => void> {
     <EventStreamProvider>
       <TaskDiff taskId={TASK.id} />
     </EventStreamProvider>,
-    { route: "/goals" },
+    { route: "/tasks" },
   )
   expect(await screen.findByRole("button", { name: "one.txt modified" })).toBeTruthy()
 
@@ -108,7 +108,7 @@ it("refetches the tree and the open file when the daemon says the branch head mo
 
   dispatch({
     event: "task_branch_updated",
-    data: { task_id: TASK.id, goal_id: TASK.goal_id, branch: TASK.branch, head: HEAD },
+    data: { task_id: TASK.id, branch: TASK.branch, head: HEAD },
   })
 
   // The file that the commit added is in the tree, and nothing was clicked.
@@ -124,7 +124,6 @@ it("leaves the diff of another task alone", async () => {
     event: "task_branch_updated",
     data: {
       task_id: "01JTASK0000000000000OTHER1",
-      goal_id: TASK.goal_id,
       branch: "some-other-task-000002",
       head: HEAD,
     },
@@ -168,7 +167,7 @@ it("refetches an open unchanged file when the branch head moves", async () => {
 
   dispatch({
     event: "task_branch_updated",
-    data: { task_id: TASK.id, goal_id: TASK.goal_id, branch: TASK.branch, head: HEAD },
+    data: { task_id: TASK.id, branch: TASK.branch, head: HEAD },
   })
 
   expect(await screen.findByText("after the commit")).toBeTruthy()
@@ -251,7 +250,7 @@ it("shows the empty state without a tree when the open expanded diff becomes emp
 
   dispatch({
     event: "task_branch_updated",
-    data: { task_id: TASK.id, goal_id: TASK.goal_id, branch: TASK.branch, head: HEAD },
+    data: { task_id: TASK.id, branch: TASK.branch, head: HEAD },
   })
 
   expect(

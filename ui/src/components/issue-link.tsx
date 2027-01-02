@@ -1,6 +1,6 @@
 import { FACT_LINK } from "@/components/fact-list"
 
-/** A link to the issue that a goal or a task came from, as a fact of its panel. */
+/** A link to the issue that a task came from, as a fact of its panel. */
 export function IssueLink({ url }: { url: string }) {
   return (
     <a href={url} target="_blank" rel="noreferrer" title={url} className={FACT_LINK}>

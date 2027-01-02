@@ -28,10 +28,6 @@ import { parsePayload, ReconnectingEventStream } from "./reconnecting-stream"
 const DOMAIN_EVENT_KINDS_PRESENT: Record<DomainEventKind, true> = {
   pull_requests_changed: true,
   attention_changed: true,
-  goal_created: true,
-  goal_updated: true,
-  goal_deleted: true,
-  plan_document_updated: true,
   task_created: true,
   task_updated: true,
   task_deleted: true,

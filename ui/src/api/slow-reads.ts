@@ -16,7 +16,6 @@ import type { paths } from "./schema"
  */
 const SLOW_READS: ReadonlySet<string> = new Set<keyof paths>([
   // Full lists.
-  "/v1/goals",
   "/v1/sessions",
   "/v1/tasks",
   // Reads that reach `git`.

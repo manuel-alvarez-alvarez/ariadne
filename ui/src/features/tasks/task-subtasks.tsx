@@ -19,6 +19,7 @@ import { ErrorState, RefreshWarning } from "@/components/error-state"
 import { IconButton } from "@/components/icon-button"
 import { MoreRows } from "@/components/more-rows"
 import { Skeleton } from "@/components/ui/skeleton"
+import { useBoardAttention } from "@/features/board/attention"
 import { taskListQueryOptions } from "./queries"
 import { findStep } from "./steps"
 import { subflowSteps } from "./subtasks"
@@ -38,6 +39,8 @@ export function TaskSubtasks({
   onNew?: () => void
 }) {
   const subtasks = useInfiniteQuery(taskListQueryOptions(host, { parent: task.id }))
+  const hosts = useMemo(() => [host], [host])
+  const attention = useBoardAttention(hosts).get(host)
   const ordered = useMemo(() => taskRows(subtasks.data).reverse(), [subtasks.data])
 
   const stale = subtasks.error && subtasks.data !== undefined
@@ -96,6 +99,7 @@ export function TaskSubtasks({
             <TaskCard
               host={host}
               task={subtask}
+              attention={attention?.byTask.get(subtask.id)}
               // A row of a daemon that gives no steps has those of its fan-out step.
               steps={
                 subtask.steps ??

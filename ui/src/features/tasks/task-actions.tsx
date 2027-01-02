@@ -50,22 +50,28 @@ export function TaskMenu({
   // A cancel of a task also cancels each subtask of it that has not ended.
   const alsoCancelled = openSubtasks(task)
 
+  const onHost = host === LOCAL_HOST ? "" : ` on ${host}`
+
   function retryTask() {
     retry.mutate(undefined, {
       onSuccess: (result) =>
-        toast.success(result.status === "failed" ? "Retry requested" : "Task retried", {
-          description:
-            result.status === "failed"
-              ? "The task remains failed until the worker acknowledges recovery."
-              : result.status === "pending"
-                ? "Pending: waiting for dependencies or authorization."
-                : result.status === "ready"
-                  ? "Ready to start, with the same branch and worktree."
-                  : result.status === "in_progress"
-                    ? "In progress, with the same branch and worktree."
-                    : `Status: ${TASK_STATUS_META[result.status].label}`,
-        }),
-      onError: (error) => toast.error("Could not retry", { description: describeError(error) }),
+        toast.success(
+          `${result.status === "failed" ? "Retry requested" : "Task retried"}${onHost}`,
+          {
+            description:
+              result.status === "failed"
+                ? "The task remains failed until the worker acknowledges recovery."
+                : result.status === "pending"
+                  ? "Pending: waiting for dependencies or authorization."
+                  : result.status === "ready"
+                    ? "Ready to start, with the same branch and worktree."
+                    : result.status === "in_progress"
+                      ? "In progress, with the same branch and worktree."
+                      : `Status: ${TASK_STATUS_META[result.status].label}`,
+          },
+        ),
+      onError: (error) =>
+        toast.error(`Could not retry${onHost}`, { description: describeError(error) }),
     })
   }
 
@@ -80,11 +86,13 @@ export function TaskMenu({
     if (!result) return
     close()
     if (result.status === "cancelled")
-      toast.success("Task cancelled", { description: "Cancellation confirmed." })
+      toast.success(`Task cancelled${onHost}`, { description: "Cancellation confirmed." })
     else if (result.status === "finished")
-      toast.success("Task finished before cancellation", { description: "The task completed." })
+      toast.success(`Task finished before cancellation${onHost}`, {
+        description: "The task completed.",
+      })
     else
-      toast.success("Cancellation requested", {
+      toast.success(`Cancellation requested${onHost}`, {
         description: `Status: ${TASK_STATUS_META[result.status].label}`,
       })
   }
@@ -197,7 +205,7 @@ export function TaskMenu({
         inUseDescription="Nothing was deleted."
         onDelete={async () => {
           await deletion.mutateAsync()
-          toast.success(host === LOCAL_HOST ? "Task deleted" : `Task deleted on ${host}`, {
+          toast.success(`Task deleted${onHost}`, {
             description: task.title,
           })
         }}

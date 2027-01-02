@@ -21,7 +21,7 @@
  * sheet — because all of them have to work from every screen, over any panel.
  *
  * The sidebar folds down to an icon rail, from the header's own button or the
- * `[` chord. That is what makes the goals board fit a 1280px laptop without
+ * `[` chord. That is what makes the tasks board fit a 1280px laptop without
  * scrolling sideways: 12rem of navigation is 12rem the five pipeline columns
  * do not get. Which way it is left is persisted, so it survives a restart.
  *
@@ -46,9 +46,9 @@ import { PageHeaderContext, type PageHeaderSlot } from "@/components/page-header
 import { SettingsDialog } from "@/components/settings-dialog"
 import { HEADER_TITLE } from "@/components/title-style"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
+import { AttentionAlerts } from "@/features/board/attention-alerts"
+import { AttentionPopover } from "@/features/board/attention-strip"
 import { CommandPalette } from "@/features/command-palette/command-palette"
-import { AttentionAlerts } from "@/features/goals/attention-alerts"
-import { AttentionPopover } from "@/features/goals/attention-strip"
 import { NewDialogProvider } from "@/features/new/new-dialog-provider"
 import { useOpenNew } from "@/features/new/open-new-context"
 import { DaemonLogsDrawer } from "@/features/system/daemon-logs-drawer"

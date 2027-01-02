@@ -458,7 +458,7 @@ export function PullRequestHeader({
   useEffect(() => {
     if (kept) setBabysitting(false)
   }, [kept])
-  // The review and the babysit are tasks of their own, with no goal
+  // The review and the babysit are tasks of their own, with no parent
   // (reviewing-a-request, babysitting-a-request-by-hand), each on the host that runs it.
   const reviewTask = operationOf(copies, "review")
   const babysitTask = operationOf(copies, "babysit")

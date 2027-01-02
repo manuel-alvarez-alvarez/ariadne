@@ -63,7 +63,7 @@ function stub(local: Record<string, unknown> = {}, hosts: HostDto[] = [LOCAL, BO
         "/v1/skills": ["coding", "testing"].map((name) => aSkill({ name, seat: "task" })),
         "/v1/acp-agents": [],
         "/v1/tasks": (_url: URL, request: Request) =>
-          request.method === "POST" ? jsonResponse(aTask({ goal_id: null }), 201) : undefined,
+          request.method === "POST" ? jsonResponse(aTask({}), 201) : undefined,
         ...local,
       },
       box: { "/v1/models": [BOX_MODEL], "/v1/acp-agents": [] },
@@ -146,7 +146,7 @@ it("keeps the choices in the app's settings across a restart", async () => {
 
 it("drops the choices of an earlier release", async () => {
   stub()
-  const goal = {
+  const session = {
     host: "box",
     repositories: [{ host: "box", id: "r-local" }],
     workflow: "fast",
@@ -154,7 +154,7 @@ it("drops the choices of an earlier release", async () => {
   }
   localStorage.setItem(
     "ariadne.settings",
-    JSON.stringify({ state: { lastNewKind: "goal", newChoices: { goal } }, version: 2 }),
+    JSON.stringify({ state: { lastNewKind: "session", newChoices: { session } }, version: 2 }),
   )
   await useSettingsStore.persist.rehydrate()
 

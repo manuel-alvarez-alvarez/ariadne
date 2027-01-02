@@ -22,7 +22,7 @@ import { aSnapshot } from "@/test/trajectory"
 import { SessionsList } from "./sessions-list"
 import { SessionsPage } from "./sessions-page"
 
-const SESSION = aSession({ goal_id: null, task_id: null, status: "running" })
+const SESSION = aSession({ task_id: null, status: "running" })
 
 it.each([
   ["the Sessions screen", <SessionsPage key="screen" />],
@@ -256,7 +256,7 @@ it("does the same work for an event with 1,000 and with 5,000 loaded sessions", 
 
     // The first event after a read goes through the list once.
     await cost(session(200, loaded + 1), 200)
-    // The answer of another read, such as that of the goals, draws the page too.
+    // The answer of another read, such as that of the tasks, draws the page too.
     await expect.poll(() => client.isFetching()).toBe(0)
     await frames()
 

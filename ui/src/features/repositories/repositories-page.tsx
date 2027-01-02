@@ -10,8 +10,8 @@
  * everything a repository is is already in the row, and the edit dialog is where
  * the rest of it happens.
  *
- * Goals reference these live: a goal is created against registered
- * repositories, and an edit here shows up in every goal that works in one.
+ * Tasks reference these live: a task is created against a registered
+ * repository, and an edit here shows up in every task that works in one.
  * Nothing polls — the SSE dispatcher invalidates the list, so a repository
  * registered from the CLI shows up on its own.
  */
@@ -109,7 +109,7 @@ export function RepositoriesPage() {
     <div className="flex flex-col gap-4">
       <PageHeader
         title="Repositories"
-        description="The git checkouts goals are created against. Each row shows the path and the branch task worktrees are cut from, the forge and its webhook, the workflow, how work lands, the specification tool and how agents' permission requests are answered, the hosts that hold a checkout, and what it is for."
+        description="The git checkouts tasks are created against. Each row shows the path and the branch task worktrees are cut from, the forge and its webhook, the workflow, how work lands, the specification tool and how agents' permission requests are answered, the hosts that hold a checkout, and what it is for."
         actions={
           <Button onClick={openCreate}>
             <PlusIcon />

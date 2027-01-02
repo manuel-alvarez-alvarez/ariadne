@@ -12,7 +12,6 @@ import { daemonFetch, errorResponse, jsonResponse, renderScreen } from "@/test/h
 import { TaskPanel } from "./task-panel"
 
 const WAITING = aTask({
-  goal_id: null,
   workflow: "specification",
   status: "in_progress",
   step: "review-spec",

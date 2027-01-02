@@ -25,7 +25,7 @@ beforeEach(() => {
 })
 
 it("keeps the effort beside a middle-cut model and gives the row a whole-pin hint", async () => {
-  renderScreen(<SessionsList host="local" filters={{}} onSelect={vi.fn()} />, { route: "/goals" })
+  renderScreen(<SessionsList host="local" filters={{}} onSelect={vi.fn()} />, { route: "/tasks" })
 
   const pin = await screen.findByTitle(MODEL)
   const row = pin.closest("tr")
@@ -53,7 +53,7 @@ it("names a row by its workflow step where the caller gives one, and names none 
       sessionStep={(session) => (session.id === staffed.id ? "Build" : undefined)}
       onSelect={vi.fn()}
     />,
-    { route: "/goals" },
+    { route: "/tasks" },
   )
 
   const step = await screen.findByText("Build")
@@ -68,7 +68,7 @@ it("names a row by its workflow step where the caller gives one, and names none 
 it("opens from the keyboard or the first menu item and copies the ID without opening", async () => {
   const user = userEvent.setup({ delay: null })
   const onSelect = vi.fn()
-  renderScreen(<SessionsList host="local" filters={{}} onSelect={onSelect} />, { route: "/goals" })
+  renderScreen(<SessionsList host="local" filters={{}} onSelect={onSelect} />, { route: "/tasks" })
 
   const id = await screen.findByText(shortId(SESSION.id))
   const row = id.closest("tr") as HTMLElement

@@ -66,7 +66,7 @@ export function RefreshWarning({
   className,
   cached = true,
 }: {
-  /** What is on screen, lower case: "goals", "tasks". */
+  /** What is on screen, lower case: "tasks", "skills". */
   what: ReactNode
   error: unknown
   /** The failed query's `refetch`. */
@@ -132,7 +132,7 @@ export function HostListErrors({
   onRetry,
   showIcon,
 }: {
-  /** What is read, lower case: "goals", "sessions". */
+  /** What is read, lower case: "tasks", "sessions". */
   what: string
   errors: readonly { host: Host; error: Error; cached?: boolean }[]
   /** How many hosts are read. */

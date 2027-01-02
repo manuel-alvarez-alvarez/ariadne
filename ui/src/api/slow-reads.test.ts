@@ -9,7 +9,6 @@ import { renderHook } from "@testing-library/react"
 import { createElement, type ReactNode } from "react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
-import { goalsQueryOptions } from "@/features/goals/queries"
 import { pullRequestByKeyQueryOptions } from "@/features/pull-requests/queries"
 import { sessionsQueryOptions } from "@/features/sessions/queries"
 import { taskListQueryOptions } from "@/features/tasks/queries"
@@ -229,7 +228,6 @@ describe("the slow reads of a host", () => {
 
   it.each([
     ["the task list", taskListQueryOptions("local"), "/v1/tasks"],
-    ["the goal list", goalsQueryOptions("local"), "/v1/goals"],
     ["the session list", sessionsQueryOptions("local"), "/v1/sessions"],
     ["a file tree", worktreeTreeQueryOptions(task), "/v1/tasks/t/tree"],
     ["a file", worktreeFileQueryOptions(task, "a.rs"), "/v1/tasks/t/files"],

@@ -35,7 +35,7 @@ const REWRITTEN: SkillDto = aSkill({
 const ORCHESTRATION: SkillDto = aSkill({
   name: "orchestration",
   seat: "orchestrator",
-  summary: "Plan a goal.",
+  summary: "Plan a task.",
 })
 
 const MINE: SkillDto = aSkill({

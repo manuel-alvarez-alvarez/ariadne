@@ -11,10 +11,9 @@
 import { useQuery } from "@tanstack/react-query"
 
 import type { Host, TaskDto, TaskRowDto, WorkflowStepDto } from "@/api"
-import { goalQueryOptions } from "@/features/goals/queries"
 import { stepsOf } from "@/features/workflows/entries"
 import { taskQueryOptions } from "./queries"
-import { findStep, stepsNeedGoal, taskSteps } from "./steps"
+import { findStep, taskSteps } from "./steps"
 
 /** A task on its fan-out step, and that step: where a new subtask goes. */
 export interface SubtaskPlace {
@@ -33,6 +32,18 @@ export function hasFanOut(
   steps: readonly Pick<WorkflowStepDto, "subflow">[],
 ): boolean {
   return (task.subtasks?.length ?? 0) > 0 || steps.some((step) => !!step.subflow)
+}
+
+/**
+ * What a subtask calls its parent. `read` is the title that the host of the
+ * parent gave. A worker's copy can have neither that host nor its own title for
+ * the parent, and then says what its source saved.
+ */
+export function parentTitle(
+  task: Pick<TaskDto, "parent_title" | "execution_context">,
+  read: string | undefined,
+): string {
+  return task.parent_title ?? read ?? task.execution_context?.source_goal?.title ?? "Parent task"
 }
 
 /**
@@ -55,11 +66,7 @@ export function subtaskPlace(
  */
 export function useSubtaskPlace(host: Host, taskId: string | null): SubtaskPlace | null {
   const task = useQuery({ ...taskQueryOptions(host, taskId ?? ""), enabled: !!taskId })
-  const goal = useQuery({
-    ...goalQueryOptions(host, task.data?.goal_id ?? ""),
-    enabled: !!taskId && stepsNeedGoal(task.data),
-  })
-  return taskId ? subtaskPlace(task.data, taskSteps(task.data, goal.data)) : null
+  return taskId ? subtaskPlace(task.data, taskSteps(task.data)) : null
 }
 
 /** The count of the subtasks of one fan-out step of a task. */

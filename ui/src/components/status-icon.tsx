@@ -1,5 +1,5 @@
 /**
- * The icon a status is shown as on the goals board, where a row has no room
+ * The icon a status is shown as on the tasks board, where a row has no room
  * for a pill.
  *
  * Meaning is carried twice, so colour is never the only carrier: each status

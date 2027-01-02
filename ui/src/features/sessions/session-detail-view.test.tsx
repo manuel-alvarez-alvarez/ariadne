@@ -2,13 +2,13 @@
 
 /** The facts of a session, its host in the heading, and what the view says of a wait. */
 
-import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
+import { act, screen, waitFor, within } from "@testing-library/react"
 import { beforeEach, expect, it } from "vitest"
 import { qk } from "@/api"
 import { useSettingsStore } from "@/stores/settings"
 import { latestSource, stubEventSource } from "@/test/event-source"
 import { factLabels, factsOf, isWide } from "@/test/facts"
-import { aGoal, aSession, aTask, aTokenUsage } from "@/test/fixtures"
+import { aSession, aTask, aTokenUsage } from "@/test/fixtures"
 import { daemonFetch, jsonResponse, renderScreen } from "@/test/harness"
 import { headerMenuItem } from "@/test/header-menu"
 import { stubHosts } from "@/test/hosts"
@@ -35,7 +35,6 @@ function renderPanel(host = "local", shown = session) {
 
 it("lists every fact of a session that has them, in one order", () => {
   const task = aTask()
-  const goal = aGoal()
   const shown = {
     ...session,
     pull_request_id: "pull-42",
@@ -49,12 +48,10 @@ it("lists every fact of a session that has them, in one order", () => {
   renderScreen(<SessionDetailView host="local" session={shown} />, {
     seed: (client) => {
       client.setQueryData(qk.tasks.detail("local", task.id), task)
-      client.setQueryData(qk.goals.detail("local", goal.id), goal)
     },
   })
 
   expect(factLabels()).toEqual([
-    "Goal",
     "Task",
     "Pull request",
     "Step",
@@ -77,7 +74,7 @@ it("lists every fact of a session that has them, in one order", () => {
     expect(within(value).getByRole("button", { name: copy })).toBeTruthy()
   }
   expect(facts.get("Pull request")?.querySelector(".lucide-git-pull-request")).toBeTruthy()
-  for (const label of ["Goal", "Task", "Continues"]) {
+  for (const label of ["Task", "Continues"]) {
     const link = within(factsOf().get(label) as HTMLElement).getByRole("link")
     expect(link.className).toContain("hover:underline")
   }
@@ -98,7 +95,7 @@ it("always shows the facts, whatever an earlier release saved", async () => {
 })
 
 it("shows no fact that has no value", () => {
-  renderPanel("local", { ...session, goal_id: null, task_id: null })
+  renderPanel("local", { ...session, task_id: null })
 
   expect(factLabels()).toEqual(["Model", "Tokens"])
   expect(factsOf().get("Tokens")?.textContent).toContain("0 in")
@@ -252,23 +249,14 @@ it("says on the activity tab that a session waits for a login", async () => {
   expect(await screen.findByText(/login methods in the console below/)).toBeTruthy()
 })
 
-it("has a Plan tab for the orchestrator of a goal alone", () => {
-  const goalId = "01JGOAL0000000000000000001"
-  const view = renderScreen(
-    <SessionDetailView
-      host="local"
-      session={{ ...session, seat: "orchestrator", goal_id: goalId, task_id: null }}
-    />,
-  )
-  fireEvent.click(screen.getByRole("tab", { name: "Plan" }))
-  expect(view.location.url).toBe("/?tab=plan")
-  expect(screen.getByLabelText("Loading the plan document")).toBeTruthy()
+it("has no Plan tab, and opens an old link to one on the console", () => {
+  const orchestrator = { ...session, seat: "orchestrator" as const }
+  renderScreen(<SessionDetailView host="local" session={orchestrator} />, { route: "/?tab=plan" })
 
-  // The same URL on another seat reads as the console.
-  view.rerender(
-    <SessionDetailView host="local" session={{ ...session, seat: "agent", goal_id: goalId }} />,
-  )
-  expect(screen.queryByRole("tab", { name: "Plan" })).toBeNull()
+  expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual([
+    "Console",
+    "Agent activity",
+  ])
   expect(screen.getByRole("tab", { name: "Console" }).getAttribute("aria-selected")).toBe("true")
 })
 
@@ -281,7 +269,6 @@ it.each([
   ["short", "Draw the facts", ""],
 ])("gives a %s title and model pin the width of its length", (length, title, suffix) => {
   const task = aTask({ title })
-  const goal = aGoal({ title })
   renderScreen(
     <SessionDetailView
       host="local"
@@ -290,14 +277,12 @@ it.each([
     {
       seed: (client) => {
         client.setQueryData(qk.tasks.detail("local", task.id), task)
-        client.setQueryData(qk.goals.detail("local", goal.id), goal)
       },
     },
   )
 
   const facts = factsOf()
-  for (const label of ["Goal", "Task", "Model"])
-    expect(isWide(facts.get(label))).toBe(length === "long")
+  for (const label of ["Task", "Model"]) expect(isWide(facts.get(label))).toBe(length === "long")
   // A title is never cut: it wraps.
   expect(within(facts.get("Task") as HTMLElement).getByText(title).className).not.toContain(
     "truncate",

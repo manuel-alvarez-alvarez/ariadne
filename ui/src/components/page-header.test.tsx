@@ -25,13 +25,13 @@ beforeEach(() => useSettingsStore.setState({ sidebarCollapsed: false }))
 it("renders its actions in place, with no heading, when there is no shell to hand them to", () => {
   renderScreen(
     <PageHeader
-      title="Goals"
+      title="Tasks"
       description="What Ariadne is working on."
-      actions={<button type="button">New goal</button>}
+      actions={<button type="button">New task</button>}
     />,
   )
 
-  expect(screen.getByRole("button", { name: "New goal" })).not.toBeNull()
+  expect(screen.getByRole("button", { name: "New task" })).not.toBeNull()
   expect(screen.queryByRole("heading")).toBeNull()
   expect(screen.queryByText("What Ariadne is working on.")).toBeNull()
 })
@@ -39,7 +39,7 @@ it("renders its actions in place, with no heading, when there is no shell to han
 it("renders filters in place when mounted without the shell", () => {
   renderScreen(
     <PageHeader
-      title="Goals"
+      title="Tasks"
       filters={[{ id: "tree", control: <button type="button">Tree</button>, active: true }]}
     />,
   )
@@ -57,15 +57,15 @@ it("shows its description as the tooltip of the shell's header title", async () 
       children: [
         {
           index: true,
-          element: <PageHeader title="Goals" description="What Ariadne is working on." />,
-          handle: { title: "Goals" } satisfies PageHandle,
+          element: <PageHeader title="Tasks" description="What Ariadne is working on." />,
+          handle: { title: "Tasks" } satisfies PageHandle,
         },
       ],
     },
   ])
   renderScreen(<RouterProvider router={router} />, { route: null })
 
-  const title = screen.getByRole("heading", { level: 1, name: "Goals" })
+  const title = screen.getByRole("heading", { level: 1, name: "Tasks" })
   const user = userEvent.setup({ delay: null })
   await user.hover(title)
 

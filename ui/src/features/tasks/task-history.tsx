@@ -33,7 +33,7 @@ export function TaskHistory({
   steps,
 }: {
   taskId: string
-  /** The goal's workflow columns, which a step move is named by. */
+  /** The columns of its workflow, which a step move is named by. */
   steps?: WorkflowStepDto[]
 }) {
   const transitions = useQuery(taskTransitionsQueryOptions(usePanelHost(), taskId))

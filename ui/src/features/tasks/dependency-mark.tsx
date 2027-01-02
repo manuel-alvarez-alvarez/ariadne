@@ -1,5 +1,5 @@
 /**
- * How many tasks a row of the goals board depends on, but for the one it
+ * How many tasks a row of the tasks board depends on, but for the one it
  * already stands under. The tooltip names each. The title of a task that the
  * board has not loaded is read when the tooltip opens.
  */

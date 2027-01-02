@@ -9,7 +9,7 @@ import {
   KillSessionDialog,
   SwitchSessionDialog,
   useResumeAction,
-  useSessionGoalCancelled,
+  useSessionTaskCancelled,
 } from "./session-actions"
 import { isLiveStatus } from "./session-display"
 import { useWebConsole } from "./web-console"
@@ -89,7 +89,7 @@ export function SessionRowMenu({
 }
 
 /**
- * The items of an open menu. They read the goal and the task of the session and
+ * The items of an open menu. They read the task of the session and
  * follow the route, so a closed menu mounts none of them: a table has one menu
  * for each row.
  */
@@ -108,7 +108,7 @@ function SessionMenuItems({
   openPanel: (open: () => void) => void
   openDialog: (kind: SessionRowDialog["kind"]) => void
 }) {
-  const { cancelled, checking } = useSessionGoalCancelled(host, session)
+  const { cancelled, checking } = useSessionTaskCancelled(host, session)
   const live = isLiveStatus(session.status)
   const webConsole = useWebConsole({ kind: "session", id: session.id }, host)
   const entries = sessionMenuEntries(
@@ -131,7 +131,7 @@ function SessionMenuItems({
         <RowMenuItem
           label="Switch"
           icon={<ArrowRightLeftIcon />}
-          disabledReason={checking ? "Checking goal status…" : undefined}
+          disabledReason={checking ? "Checking task status…" : undefined}
           onClick={() => openDialog("switch")}
         />
       ) : null}

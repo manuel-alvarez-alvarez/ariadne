@@ -275,10 +275,10 @@ describe("DomainEventStream payloads", () => {
     makeStream(spies).start()
     latest().succeed()
 
-    const goal = { id: "01GOAL", title: "ship it" }
-    latest().emit("goal_updated", goal)
+    const task = { id: "01TASK", title: "ship it" }
+    latest().emit("task_updated", task)
 
-    expect(spies.onEvent).toHaveBeenCalledWith({ event: "goal_updated", data: goal })
+    expect(spies.onEvent).toHaveBeenCalledWith({ event: "task_updated", data: task })
   })
 
   it("surfaces the resync control event", () => {

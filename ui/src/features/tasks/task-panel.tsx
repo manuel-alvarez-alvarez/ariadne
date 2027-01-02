@@ -9,10 +9,10 @@
  * session is a drill-down: it takes the panel over, task header and tabs
  * included, with a link back to the task.
  *
- * The breadcrumb to its goal is the task's own `goal_id`, not where the panel
- * was opened from — every task has one, whatever opened this panel — and
- * clicking it replaces this panel with the goal's in the same pane. A subtask
- * has the breadcrumb to its parent in its place.
+ * The panel of a subtask has a breadcrumb to its parent, and clicking it
+ * replaces this panel with the one of the parent in the same pane. On the
+ * worker of a far subtask the parent is a task of the source, so its title and
+ * its panel are those of that host.
  *
  * A task with a fan-out step also has the Subtasks tab, and takes a new
  * subtask while it is in progress on that step (`subtasks.ts`).
@@ -38,7 +38,6 @@ import { PaneBody } from "@/components/ui/docked-pane"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Tabs, TabsContent, TabsTrigger } from "@/components/ui/tabs"
 import { When } from "@/components/when"
-import { goalQueryOptions } from "@/features/goals/queries"
 // Not the barrel: `@/features/sessions` re-exports the sessions table, which
 // imports this feature back (see `sessions-list.tsx`).
 import { sessionsQueryOptions } from "@/features/sessions/queries"
@@ -47,16 +46,22 @@ import { usePanelShowsHost } from "@/hooks/use-host-label"
 import { copyDiffCommand, openConsole } from "@/lib/clipboard"
 import { plural } from "@/lib/format"
 import { TAB_ICONS } from "@/lib/tab-icons"
-import { paths, taskPanelFrom, usePanelSessionNavigation } from "@/routes/paths"
+import { taskPanelFrom, usePanelSessionNavigation } from "@/routes/paths"
 import { APPROVAL_META, waitsForYou } from "./approval"
 import { ApprovalBlock } from "./approval-block"
 import { taskListQueryOptions, taskQueryOptions } from "./queries"
-import { useSourceHost } from "./source-host"
+import { useDaemonIdentities, useSourceHost } from "./source-host"
 import { StackedLinks } from "./stacked"
 import { StalledBadge } from "./stalled"
 import { TASK_STATUS_META } from "./status"
-import { stepsNeedGoal, taskSteps } from "./steps"
-import { awaitedSubtasks, hasFanOut, type SubtaskPlace, subtaskPlace } from "./subtasks"
+import { taskSteps } from "./steps"
+import {
+  awaitedSubtasks,
+  hasFanOut,
+  parentTitle,
+  type SubtaskPlace,
+  subtaskPlace,
+} from "./subtasks"
 import { TaskMenu } from "./task-actions"
 import { TaskDiff } from "./task-diff"
 import { TaskFacts } from "./task-facts"
@@ -98,13 +103,7 @@ export function TaskPanel({
   // `TaskSessions` itself passes, or the tab's count and the tab's list would
   // be two cache entries and two requests.
   const sessions = useQuery(sessionsQueryOptions(host, { task: taskId }))
-  // The goal's workflow columns, which a stepped task is drawn and named by:
-  // the same detail entry the header's breadcrumb reads.
-  const goal = useQuery({
-    ...goalQueryOptions(host, task.data?.goal_id ?? ""),
-    enabled: stepsNeedGoal(task.data),
-  })
-  const steps = taskSteps(task.data, goal.data)
+  const steps = taskSteps(task.data)
   const fanOut = task.data !== undefined && hasFanOut(task.data, steps)
   // The counted tab, on the key that the tab itself reads.
   const subtasks = useInfiniteQuery({
@@ -189,7 +188,7 @@ export function TaskPanel({
               <p role="status">The worker cannot be reached; progress may be stale.</p>
             ) : null}
             <TaskSummary task={task.data} steps={steps} sessions={sessions.data} />
-            <TaskFacts task={task.data} steps={steps} />
+            <TaskFacts host={host} task={task.data} steps={steps} />
             {steps.length > 0 ? <WorkflowSteps task={task.data} steps={steps} /> : null}
 
             <Tabs value={tab} onValueChange={(value) => setTab(value as Tab)}>
@@ -253,14 +252,12 @@ export function TaskPanel({
 }
 
 /**
- * The task's header: the breadcrumb back to its goal, the title and its
- * actions, and the dense line of its status, id and when it last moved.
+ * The task's header: the breadcrumb of a subtask, the title and its actions,
+ * and the dense line of its status, id and when it last moved.
  *
- * The breadcrumb is the task's own `goal_id`, not where the panel was opened
- * from — a task with a goal has one, whatever opened this panel — and clicking it
- * replaces this panel with the goal's in the same pane. The breadcrumb of a
- * subtask names its parent alone, and opens the panel of the parent in the
- * place of this one. It is a Skeleton, and no button, while the parent loads.
+ * The breadcrumb names the parent alone, and opens the panel of the parent in
+ * the place of this one. It is a Skeleton, and no button, while the parent
+ * loads.
  */
 function TaskHeader({
   host,
@@ -274,18 +271,21 @@ function TaskHeader({
   /** Opens the form of a new subtask. Absent while the task takes none. */
   onNewSubtask?: () => void
 }) {
-  const goal = useQuery({
-    ...goalQueryOptions(host, task.goal_id ?? ""),
-    enabled: !task.execution_context && !!task.goal_id,
-  })
-  const goalId = task.goal_id
   const parentId = task.parent_id
-  const parent = useQuery({ ...taskQueryOptions(host, parentId ?? ""), enabled: !!parentId })
+  const context = task.execution_context
+  const source = useSourceHost(context?.source_daemon_id ?? context?.source_goal?.daemon_id)
+  const identities = useDaemonIdentities(!!context)
+  // Both daemons of a far task list it: its source, and the worker that runs it.
+  const onWorker = !!context && identities.get(host) === context.execution_owner
+  const parentHost = onWorker ? source.host : host
+  const findingParent = identities.isPending || (onWorker && source.isPending)
+  const parent = useQuery({
+    ...taskQueryOptions(parentHost ?? host, parentId ?? ""),
+    enabled: !!parentId && !!parentHost && !findingParent,
+  })
+  const parentLoads = findingParent || (!!parentHost && parent.isPending)
   const [search] = useSearchParams()
   const { pathname } = useLocation()
-  const { host: sourceHost, isPending: sourcePending } = useSourceHost(
-    task.execution_context?.source_goal?.daemon_id,
-  )
   const { host: executionHost, isPending: executionPending } = useSourceHost(
     task.execution_context?.execution_owner,
   )
@@ -299,32 +299,22 @@ function TaskHeader({
         parentId
           ? {
               label:
-                parent.data?.title ??
-                (parent.isPending ? (
+                parentLoads && !task.parent_title ? (
                   <Skeleton aria-label="Loading parent" className="h-3 w-24" />
                 ) : (
-                  "Parent task"
-                )),
+                  parentTitle(task, parent.data?.title)
+                ),
               // Replaces rather than pushes: the panel of the parent takes the
               // place of this one in the pane.
-              onClick: parent.isPending
-                ? undefined
-                : () =>
-                    navigate(taskPanelFrom(pathname, search, parentId, host), { replace: true }),
+              onClick:
+                parentHost && !parentLoads
+                  ? () =>
+                      navigate(taskPanelFrom(pathname, search, parentId, parentHost), {
+                        replace: true,
+                      })
+                  : undefined,
             }
-          : !goalId || (task.execution_context?.source_goal && !sourceHost)
-            ? undefined
-            : {
-                label:
-                  !task.execution_context && goal.isPending ? (
-                    <Skeleton aria-label="Loading goal" className="h-3 w-24" />
-                  ) : (
-                    (task.execution_context?.source_goal?.title ?? goal.data?.title ?? "Goal")
-                  ),
-                // Replaces rather than pushes: the goal panel takes this one's place
-                // in the pane, not a step stacked over it.
-                onClick: () => navigate(paths.goal(goalId, sourceHost ?? host), { replace: true }),
-              }
+          : undefined
       }
       title={task.title}
       actions={
@@ -367,12 +357,9 @@ function TaskHeader({
           ) : (
             <StatusBadge label={status.label} tone={status.badge} hint={status.hint} />
           )}
-          {task.execution_context?.source_goal && sourcePending ? (
-            <Skeleton aria-label="Loading source" className="h-3 w-24" />
-          ) : task.execution_context?.source_goal && !sourceHost ? (
+          {onWorker && !source.isPending && !source.host ? (
             <span>
-              {task.execution_context.source_goal?.title} (source{" "}
-              {task.execution_context.source_goal?.daemon_id} unavailable)
+              source {context.source_daemon_id ?? context.source_goal?.daemon_id} unavailable
             </span>
           ) : null}
           {task.stalled && <StalledBadge />}

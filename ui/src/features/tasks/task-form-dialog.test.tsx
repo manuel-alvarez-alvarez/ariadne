@@ -3,24 +3,22 @@ import { fireEvent, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { afterEach, expect, it, vi } from "vitest"
 
-import type { TaskDto } from "@/api"
-import {
-  aGoal,
-  aModel,
-  anEffort,
-  aParallelStep,
-  aRepository,
-  aSkill,
-  aStep,
-  aTask,
-} from "@/test/fixtures"
+import type { TaskDto, WorkflowStepDto } from "@/api"
+import { aModel, anEffort, aParallelStep, aRepository, aSkill, aStep, aTask } from "@/test/fixtures"
 import { daemonFetch, jsonResponse, renderScreen } from "@/test/harness"
 import { forgetHosts, LOCAL, stubHosts } from "@/test/hosts"
 import { pagedTasks } from "@/test/paged-tasks"
 import type { SubtaskPlace } from "./subtasks"
-import { CreateSubtaskDialog, CreateTaskDialog, EditTaskDialog } from "./task-form-dialog"
+import { CreateSubtaskDialog, EditTaskDialog } from "./task-form-dialog"
 
 afterEach(() => forgetHosts())
+
+/** The form of a new subtask, whose steps are `subflow`. */
+function openSubtaskForm({ subflow }: { subflow: WorkflowStepDto[] }, task: Partial<TaskDto> = {}) {
+  const step = aStep({ id: "deliver", title: "Deliver", subflow })
+  const parent = { task: aTask({ step: step.id, steps: [step], ...task }), step }
+  renderScreen(<CreateSubtaskDialog host="local" parent={parent} open onOpenChange={vi.fn()} />)
+}
 
 it("renders one staffing row for each workflow column", async () => {
   daemonFetch.mockImplementation(async (input) => {
@@ -30,13 +28,11 @@ it("renders one staffing row for each workflow column", async () => {
       return jsonResponse([])
     return new Response("not found", { status: 404 })
   })
-  const goal = aGoal({
-    steps: [
-      aStep({ id: "build", title: "Build", description: "", skills: ["coding"], ranks: [] }),
-      aStep({ id: "test", title: "Test", description: "", skills: ["testing"], ranks: [] }),
-    ],
-  })
-  renderScreen(<CreateTaskDialog host="local" goal={goal} open onOpenChange={vi.fn()} />)
+  const subflow = [
+    aStep({ id: "build", title: "Build", description: "", skills: ["coding"], ranks: [] }),
+    aStep({ id: "test", title: "Test", description: "", skills: ["testing"], ranks: [] }),
+  ]
+  openSubtaskForm({ subflow })
   expect(await screen.findByText("Build")).toBeTruthy()
   expect(screen.getByText("Test")).toBeTruthy()
   expect(screen.queryByText("Author skills")).toBeNull()
@@ -55,13 +51,11 @@ it("offers orchestration in the skill box of a fan-out step alone", async () => 
     if (path === "/v1/models" || path === "/v1/tasks") return jsonResponse([])
     return new Response("not found", { status: 404 })
   })
-  const goal = aGoal({
-    steps: [
-      aStep({ id: "specify", title: "Specify" }),
-      aStep({ id: "implement", title: "Implement", subflow: [aStep()] }),
-    ],
-  })
-  renderScreen(<CreateTaskDialog host="local" goal={goal} open onOpenChange={vi.fn()} />)
+  const subflow = [
+    aStep({ id: "specify", title: "Specify" }),
+    aStep({ id: "implement", title: "Implement", subflow: [aStep()] }),
+  ]
+  openSubtaskForm({ subflow })
 
   const offered = (label: string) =>
     [...((screen.getByLabelText(label) as HTMLInputElement).list?.options ?? [])].map(
@@ -85,11 +79,11 @@ it("pins a column's model and effort through the three-column picker", async () 
       return jsonResponse([])
     return new Response("not found", { status: 404 })
   })
-  const goal = aGoal({
-    steps: [aStep({ id: "build", title: "Build", description: "", skills: ["coding"], ranks: [] })],
-  })
+  const subflow = [
+    aStep({ id: "build", title: "Build", description: "", skills: ["coding"], ranks: [] }),
+  ]
   const user = userEvent.setup({ delay: null })
-  renderScreen(<CreateTaskDialog host="local" goal={goal} open onOpenChange={vi.fn()} />)
+  openSubtaskForm({ subflow })
 
   const trigger = await screen.findByRole("button", { name: "Build runs on" })
   await user.click(trigger)
@@ -105,35 +99,31 @@ it("pins a column's model and effort through the three-column picker", async () 
 
 it("shows the sole repository and names agents that need models", async () => {
   daemonFetch.mockImplementation(async () => jsonResponse([]))
-  const goal = aGoal({
-    repository: aRepository(),
-    steps: [aStep({ id: "build", title: "Build", description: "", skills: [], ranks: [] })],
-  })
-  renderScreen(<CreateTaskDialog host="local" goal={goal} open onOpenChange={vi.fn()} />)
+  const subflow = [aStep({ id: "build", title: "Build", description: "", skills: [], ranks: [] })]
+  openSubtaskForm({ subflow })
   expect(await screen.findByRole("combobox", { name: "Repository" })).toBeTruthy()
   expect(screen.getByText("Choose a model for Build.")).toBeTruthy()
-  expect(screen.getByRole("button", { name: "Create task" }).hasAttribute("disabled")).toBe(true)
+  expect(screen.getByRole("button", { name: "Create subtask" }).hasAttribute("disabled")).toBe(true)
 })
 
-it("shows the repository of the goal, and allows no change", async () => {
-  daemonFetch.mockImplementation(async () => jsonResponse([]))
+it("shows the repository of the parent, and allows no change", async () => {
   const repository = aRepository({ id: "first", path: "/first" })
-  const goal = aGoal({ repository })
-  renderScreen(<CreateTaskDialog host="local" goal={goal} open onOpenChange={vi.fn()} />)
-  const picker = await screen.findByRole("combobox", { name: "Repository" })
-  expect(picker.hasAttribute("disabled")).toBe(true)
-  expect(screen.getByText(repository.path)).toBeTruthy()
+  daemonFetch.mockImplementation(async (input) => {
+    const path = new URL(input instanceof Request ? input.url : String(input)).pathname
+    return jsonResponse(path === "/v1/repositories" ? [repository] : [])
+  })
+  openSubtaskForm({ subflow: [aStep()] }, { repo_id: repository.id })
+  expect(await screen.findByText(repository.path)).toBeTruthy()
+  expect(screen.getByRole("combobox", { name: "Repository" }).hasAttribute("disabled")).toBe(true)
 })
 
 it("shows no inputs for a column with session, and names the column whose agent works it", async () => {
   daemonFetch.mockImplementation(async () => jsonResponse([]))
-  const goal = aGoal({
-    steps: [
-      aStep({ id: "build", title: "Build", description: "", skills: ["coding"], ranks: [] }),
-      aStep({ id: "fix", title: "Fix", description: "", skills: [], ranks: [], session: "build" }),
-    ],
-  })
-  renderScreen(<CreateTaskDialog host="local" goal={goal} open onOpenChange={vi.fn()} />)
+  const subflow = [
+    aStep({ id: "build", title: "Build", description: "", skills: ["coding"], ranks: [] }),
+    aStep({ id: "fix", title: "Fix", description: "", skills: [], ranks: [], session: "build" }),
+  ]
+  openSubtaskForm({ subflow })
   expect(await screen.findByText("Worked by the agent of Build.")).toBeTruthy()
   expect(screen.getByRole("button", { name: "Build runs on" })).toBeTruthy()
   expect(screen.queryByRole("button", { name: "Fix runs on" })).toBeNull()
@@ -157,7 +147,6 @@ function aPlace(overrides: Partial<TaskDto> = {}): SubtaskPlace {
   })
   const task = aTask({
     id: "01JPARENT0000000000000001",
-    goal_id: null,
     title: "Ship the widget",
     status: "in_progress",
     step: "plan",
@@ -186,7 +175,6 @@ it("staffs the steps of the subflow", async () => {
   const place = aPlace()
   const created = aTask({
     id: "01JSUBTASK000000000000001",
-    goal_id: null,
     parent_id: place.task.id,
     parent_step: "plan",
     title: "Build the parser",
@@ -343,13 +331,12 @@ it("offers the subtasks of every page as dependencies of a new subtask", async (
   const subtasks = [1, 2, 3, 4, 5].map((number) =>
     aTask({
       id: `subtask-${number}`,
-      goal_id: null,
       parent_id: place.task.id,
       parent_step: "plan",
       title: `Subtask ${number}`,
     }),
   )
-  const stranger = aTask({ id: "subtask-9", goal_id: null, parent_id: "other", title: "Stranger" })
+  const stranger = aTask({ id: "subtask-9", parent_id: "other", title: "Stranger" })
   const seen = stubHosts({ local: { ...EMPTY, ...pagedTasks([...subtasks, stranger], 2) } }, [
     LOCAL,
   ])
@@ -392,7 +379,6 @@ it("has a row for each member of a parallel step, and saves each one", async () 
     model: "codex-acp:gpt-5.5",
   })
   const task = aTask({
-    goal_id: null,
     title: "Check the parser",
     status: "pending",
     step: null,

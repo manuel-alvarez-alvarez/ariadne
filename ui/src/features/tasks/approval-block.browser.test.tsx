@@ -17,7 +17,6 @@ import { TaskPanel } from "./task-panel"
 afterEach(cleanup)
 
 const TASK = aTask({
-  goal_id: null,
   status: "in_progress",
   step: "review-spec",
   wait: "approval",
@@ -67,7 +66,7 @@ it.each([1200, 640])("keeps the actions in view over a long diff at %i px", asyn
   render(
     <QueryClientProvider client={new QueryClient()}>
       <TooltipProvider>
-        <MemoryRouter initialEntries={["/goals?tab=diff"]}>
+        <MemoryRouter initialEntries={["/tasks?tab=diff"]}>
           <div className="flex h-screen">
             <TaskPanel host="local" taskId={TASK.id} onClose={() => {}} />
           </div>

@@ -1,9 +1,9 @@
 # Ariadne Desktop
 
 Desktop client for `ariadned`. A [Tauri 2](https://v2.tauri.app) window around a
-Vite + React + TypeScript app. The goals board is one dense table of
+Vite + React + TypeScript app. The tasks board is one dense table of
 tasks, with named columns that hide by the board's own width. Its `Group`
-control puts the rows under their goals, in sections by state, or in one flat
+control puts the subtasks under their task, the rows in sections by state, or in one flat
 list, and its `Tree` switch puts a task under one it depends on. Its
 "New" button opens the dialog that creates a task. The Workflows screen edits
 the catalog — shipped and
@@ -76,8 +76,8 @@ host opens its sync problems in place: failures, warnings, missing
 repositories, skipped agents and skipped permissions, each failure and warning
 with a copy control. The trigger counts the hosts with failures in red, else
 the hosts with warnings or pending work in amber. The footer link "Manage
-hosts" opens the Hosts screen, where a host is managed. The goals board, the
-goal panel, the New dialog, the task panel, the sessions screen, the session
+hosts" opens the Hosts screen, where a host is managed. The tasks board, the
+New dialog, the task panel, the sessions screen, the session
 panel and its console, the Needs attention list and the command palette read
 and write on the host each item belongs to. The agents screen (one tab per agent
 over every picked host; its flags, ranks and switches are written to `local`) and
@@ -94,7 +94,7 @@ with no checkout of the repository.
 
 ## Starting work
 
-Press `N` on any screen to open the New dialog. **New** on the goals board and
+Press `N` on any screen to open the New dialog. **New** on the tasks board and
 the command palette open it too.
 
 1. Write what you want in the description. Ariadne names the task from it.
@@ -169,7 +169,7 @@ Regenerating the API types after a daemon change is covered in
 | `N` | new task, from any screen |
 | `⌘Enter` / `Ctrl+Enter` | creates, or saves the open form |
 | `[` | fold the sidebar down to an icon rail, and back |
-| `G` then `G`/`S`/`K`/`A`/`H`/`R` | goals, sessions, skills, agents, hosts, repositories |
+| `G` then `T`/`S`/`K`/`A`/`H`/`R` | tasks, sessions, skills, agents, hosts, repositories |
 | `?` | the cheat sheet: this table, in the app |
 | `Escape` | closes the palette, then the topmost panel |
 | `⌘Esc` / `Ctrl+Esc` | leaves a focused console for the pane or the modal around it |

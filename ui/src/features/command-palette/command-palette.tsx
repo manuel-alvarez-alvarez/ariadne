@@ -3,21 +3,21 @@
  *
  * Mounted once by the shell (`src/components/app-shell.tsx`), so it opens over
  * whatever screen is up and its picks land relative to it — a task replaces
- * the goal already open, a session opens inside its task's panel.
+ * the task already open, a session opens inside its task's panel.
  *
- * The lists it searches are the same cache entries the goals board, the
+ * The lists it searches are the same cache entries the tasks board, the
  * Sessions screen, the skills screen and the repositories screen read, so a
  * palette opened after them shows their data instantly and only refreshes it.
  * A closed palette reads none of them. The sessions are too many to read
  * whole: the daemons search them (`./palette-sessions`).
  *
  * With an empty query only what is stuck and the actions are listed. Every
- * goal, task and session of a busy orchestration is a long list to answer a
+ * task and session of a busy orchestration is a long list to answer a
  * question nobody asked yet; the entities appear as soon as there is something
  * to match them against.
  *
- * Some of the actions depend on what is underneath — a task can only be created
- * in the goal whose panel is open, an attach command only copied for the task
+ * Some of the actions depend on what is underneath — a subtask can only be created
+ * under the task whose panel is open, an attach command only copied for the task
  * or session that is — so the palette reads the screen's own search params,
  * the same way its picks are built against them.
  */
@@ -40,16 +40,15 @@ import {
   SettingsIcon,
   SquareTerminalIcon,
   SunIcon,
-  TargetIcon,
   TerminalIcon,
   TriangleAlertIcon,
   WorkflowIcon,
 } from "lucide-react"
 import { useTheme } from "next-themes"
-import { type ReactNode, useMemo, useState } from "react"
+import { type ReactNode, useMemo, useRef, useState } from "react"
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom"
 
-import { type GoalDto, type Host, type HostRow, useHostLists } from "@/api"
+import type { Host } from "@/api"
 import { HostLabel } from "@/components/host-label"
 import {
   Command,
@@ -62,8 +61,7 @@ import {
   CommandShortcut,
 } from "@/components/ui/command"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
-import { useAttention, useFollowAttention } from "@/features/goals/attention"
-import { goalQueryOptions, goalsQueryOptions } from "@/features/goals/queries"
+import { useAttention, useFollowAttention } from "@/features/board/attention"
 import { useOpenNew } from "@/features/new/open-new-context"
 import { repositoriesQueryOptions } from "@/features/repositories/queries"
 import { type ConsoleSubject, useWebConsole } from "@/features/sessions/web-console"
@@ -71,7 +69,7 @@ import { skillsQueryOptions } from "@/features/skills/queries"
 import { useEveryTaskPage, useTaskLists } from "@/features/tasks/queries"
 import { useDaemonIdentities, withoutWorkerCopies } from "@/features/tasks/source-host"
 import { type SubtaskPlace, useSubtaskPlace } from "@/features/tasks/subtasks"
-import { CreateSubtaskDialog, CreateTaskDialog } from "@/features/tasks/task-form-dialog"
+import { CreateSubtaskDialog } from "@/features/tasks/task-form-dialog"
 import { workflowsQueryOptions } from "@/features/workflows/queries"
 import { useConnection } from "@/hooks/use-connection"
 import {
@@ -133,36 +131,34 @@ export function CommandPalette({
   const follow = useFollowAttention()
   const panelHost = hostOf(search)
   // What the screen underneath is showing, which is what the actions below act
-  // on: the goal a task would be created in, and the task or session an attach
-  // command would be for. The goal is read on its own host, whatever the pick.
+  // on: the task or session an attach command would be for.
   // A panel on the sessions screen goes by its own params there (`shownPanel`).
   const panel = shownPanel(pathname, search)
-  const goalId = panel?.kind === "goal" ? panel.id : search.get("goal")
-  const openGoal = useOpenGoal(open, goalId, panelHost)
   // The console actions act on the most specific thing the screen has open.
   const sessionId = search.get("session")
   const taskId = panel?.kind === "task" ? panel.id : search.get("task")
   const subject: ConsoleSubject = sessionId
     ? { kind: "session", id: sessionId }
-    : taskId
-      ? { kind: "task", id: taskId }
-      : { kind: "goal", id: goalId }
+    : { kind: "task", id: taskId }
   const consoleTo = subject.id
   // A closed palette reads no session, so it asks for no console.
-  const webConsole = useWebConsole(open ? subject : { kind: "goal", id: null }, panelHost)
+  const webConsole = useWebConsole(open ? subject : { kind: "task", id: null }, panelHost)
   const openNew = useOpenNew()
-  /**
-   * The goal the create-task dialog is open for. Held here rather than by the
-   * shell, which knows nothing about which goal is on screen — and held as the
-   * goal itself, since the palette's own lists stop being read the moment it
-   * closes.
-   */
-  const [newTaskGoal, setNewTaskGoal] = useState<HostRow<GoalDto> | null>(null)
   // The task of the open panel, while it takes a subtask: in progress on its
   // fan-out step. It is read on the host of its `?host=`, whatever the pick.
   const subtaskPlace = useSubtaskPlace(panelHost, open && panel?.kind === "task" ? panel.id : null)
   /** The place that the form of a new subtask is open for, with its host. */
   const [newSubtask, setNewSubtask] = useState<(SubtaskPlace & { host: Host }) | null>(null)
+
+  // A pick can replace the panel that the palette was opened from, and the
+  // control that had the focus goes with it. The focus then goes to the pane.
+  const intoPane = useRef(false)
+  function finalFocus() {
+    const pane = document.querySelector<HTMLElement>('[data-slot="docked-pane"]')
+    const returns = !intoPane.current || !pane
+    intoPane.current = false
+    return returns || (pane.contains(document.activeElement) ? false : pane)
+  }
 
   /** A pick always closes the palette; what it then does is the argument. */
   function run(action: () => void) {
@@ -177,7 +173,10 @@ export function CommandPalette({
     const replace = typeof target === "string" ? undefined : target.replace
     // The same rule the strip and the toast follow: an agents link to a host
     // outside the pick sets the pick to All hosts.
-    if (typeof target !== "string") follow(target)
+    if (typeof target !== "string") {
+      follow(target)
+      intoPane.current = true
+    }
     run(() => void navigate(target, { replace }))
   }
 
@@ -186,9 +185,10 @@ export function CommandPalette({
       <CommandDialog
         open={open}
         onOpenChange={onOpenChange}
+        finalFocus={finalFocus}
         className="sm:max-w-xl"
         title="Command palette"
-        description="Search goals, tasks, sessions, skills and workflows, or run an action."
+        description="Search tasks, sessions, skills and workflows, or run an action."
       >
         {/* The search is cmdk's own state, not React's: cmdk sorts the rows by
             reordering the DOM, and a re-render on every keystroke — which is
@@ -196,7 +196,7 @@ export function CommandPalette({
             order they were written in. The palette is unmounted while closed,
             so that state also starts empty every time. */}
         <Command loop filter={PALETTE_FILTER}>
-          <CommandInput autoFocus placeholder="Search goals, tasks, sessions, skills, workflows…" />
+          <CommandInput autoFocus placeholder="Search tasks, sessions, skills, workflows…" />
           <CommandList>
             <PaletteAttention onPick={go} />
 
@@ -211,25 +211,6 @@ export function CommandPalette({
                 New task
                 <CommandShortcut>{keySequenceLabel(NEW_SHORTCUT)}</CommandShortcut>
               </CommandItem>
-              {/* Only where there is a goal to create it in — its panel, or
-                  on the sessions screen the goal that screen is narrowed to —
-                  and only while that goal takes a task, which is the rule its
-                  own panel puts on the button. */}
-              {openGoal?.status === "active" ? (
-                <CommandItem
-                  value="New task in this goal"
-                  keywords={["create", "add", openGoal.title]}
-                  onSelect={() => run(() => setNewTaskGoal(openGoal))}
-                >
-                  <ListPlusIcon />
-                  New task in this goal
-                  {/* Which goal it would be created in — a name, so it drops
-                      the letter-spacing this slot gives a chord. */}
-                  <CommandShortcut className="max-w-[40%] truncate tracking-normal">
-                    {openGoal.title}
-                  </CommandShortcut>
-                </CommandItem>
-              ) : null}
               {subtaskPlace ? (
                 <CommandItem
                   value="New subtask"
@@ -351,24 +332,7 @@ export function CommandPalette({
         </Command>
       </CommandDialog>
       {/* Outside the palette, which is gone by the time this opens: the pick
-          closes it and hands the dialog the goal it was made against. */}
-      {newTaskGoal ? (
-        <CreateTaskDialog
-          host={newTaskGoal.host}
-          goal={newTaskGoal}
-          open
-          onOpenChange={(dialogOpen) => dialogOpen || setNewTaskGoal(null)}
-          // The same landing the goal panel's own button gives it: the new
-          // task's panel, over whatever is on screen — or on the board, from
-          // the one screen where that panel does not open (`taskPanelFrom`).
-          // Replaces rather than pushes when that screen had the goal open
-          // (`target.replace`), same as the goal panel's own create button.
-          onCreated={(task) => {
-            const target = taskPanelFrom(pathname, search, task.id, newTaskGoal.host)
-            void navigate(target, { replace: target.replace })
-          }}
-        />
-      ) : null}
+          closes it and hands the dialog the task it was made against. */}
       {newSubtask ? (
         <CreateSubtaskDialog
           host={newSubtask.host}
@@ -445,7 +409,7 @@ function Hint({ keys, children }: { keys: string; children: ReactNode }) {
  * do not reach for it (see `@/components/app-sidebar`).
  */
 const PAGES = [
-  { label: "Goals", path: paths.goals(), icon: TargetIcon },
+  { label: "Tasks", path: paths.tasks(), icon: ListChecksIcon },
   { label: "Sessions", path: paths.sessions(), icon: RadioTowerIcon },
   { label: "Skills", path: paths.skills(), icon: CpuIcon },
   { label: "Workflows", path: paths.workflows(), icon: WorkflowIcon },
@@ -456,7 +420,6 @@ const PAGES = [
 
 /** The entity groups, in the order they are listed when nothing separates them. */
 const GROUPS = [
-  { key: "goals", heading: "Goals", icon: TargetIcon },
   { key: "tasks", heading: "Tasks", icon: ListChecksIcon },
   { key: "sessions", heading: "Sessions", icon: RadioTowerIcon },
   { key: "skills", heading: "Skills", icon: CpuIcon },
@@ -465,7 +428,7 @@ const GROUPS = [
 ] as const satisfies readonly {
   key: keyof PaletteEntries
   heading: string
-  icon: typeof TargetIcon
+  icon: typeof ListChecksIcon
 }[]
 
 /**
@@ -537,7 +500,7 @@ function EntryGroup({
   onPick,
 }: {
   heading: string
-  icon: typeof TargetIcon
+  icon: typeof ListChecksIcon
   entries: PaletteEntry[]
   onPick: (entry: PaletteEntry) => void
 }) {
@@ -596,16 +559,6 @@ function EntryDetail({ text }: { text: string }) {
 const NO_HOSTS: Host[] = []
 
 /**
- * The goal the screen has open, on the host of its `?host=`: the one "New task"
- * creates in. It is read on that host whichever host the host picked, from
- * the cache entry the goal's own panel reads.
- */
-function useOpenGoal(open: boolean, goalId: string | null, host: Host): HostRow<GoalDto> | null {
-  const goal = useQuery({ ...goalQueryOptions(host, goalId ?? ""), enabled: open && !!goalId })
-  return goal.data && goal.data.id === goalId ? { ...goal.data, host } : null
-}
-
-/**
  * The lists but for the sessions, read through the same query options their
  * own screens use so the palette shares their cache entries.
  */
@@ -613,12 +566,11 @@ function usePaletteSources(open: boolean): {
   source: Omit<PaletteSource, "sessions">
   tasks: ReturnType<typeof useTaskLists>
 } {
-  // The goals and tasks of every reachable host, whatever the host picker
+  // The tasks of every reachable host, whatever the host picker
   // selected, read only while the palette is open. The skills, workflows and
   // repositories are `local`'s.
   const reachable = useReachableHosts()
   const hosts = open ? reachable : NO_HOSTS
-  const goals = useHostLists(hosts, (host) => goalsQueryOptions(host))
   const tasks = useTaskLists(hosts)
   const daemonIds = useDaemonIdentities(open)
   const visibleTasks = withoutWorkerCopies(tasks.rows, daemonIds)
@@ -628,13 +580,12 @@ function usePaletteSources(open: boolean): {
 
   const source = useMemo(
     () => ({
-      goals: goals.rows,
       tasks: visibleTasks,
       skills: skills.data,
       workflows: workflows.data,
       repositories: repositories.data,
     }),
-    [goals.rows, visibleTasks, skills.data, repositories.data, workflows.data],
+    [visibleTasks, skills.data, repositories.data, workflows.data],
   )
 
   return { source, tasks }

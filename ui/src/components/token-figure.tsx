@@ -3,7 +3,7 @@
  *
  * A figure is the pair, what went to the agent and what came back, and what
  * that cost, as `↑1.2M 89.1% ↓45k $1.42`. The pair is always there; the cost
- * only where the daemon has one, and in a column of its own on the goals board
+ * only where the daemon has one, and in a column of its own on the tasks board
  * ({@link CostTotal}). Two numbers rather than one because they are two different
  * costs and they move independently, and an arrow rather than a word because
  * this sits in a lane header, a table cell and a panel column, none of which
@@ -18,12 +18,12 @@
  *
  * What the arrows leave unsaid is in the hint behind it — the two halves
  * named, Input and Output, in the same rounded form the figure shows — and,
- * where the figure is a whole goal's or a whole task's, one line per agent
+ * where the figure is a whole task's, one line per agent
  * that spent part of it. That breakdown used to be a card above the sessions
  * list; it is a hover now, because it answers a question that is asked once
  * and read past forever.
  *
- * The figures are the daemon's own: the task and goal DTOs carry the split
+ * The figures are the daemon's own: the task DTOs carry the split
  * already aggregated, and nothing here adds anything up. A total that
  * disagreed with the rows under it would be this component inventing the
  * disagreement.
@@ -31,7 +31,7 @@
 
 import { ArrowDownIcon, ArrowUpIcon } from "lucide-react"
 
-import type { GoalUsage, TaskUsage, TokenUsage } from "@/api"
+import type { TaskUsage, TokenUsage } from "@/api"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { cachedShare, cn, formatCost, formatTokens, shortId } from "@/lib/format"
@@ -56,7 +56,7 @@ export interface UsageRow {
 const FIGURE = "inline-flex items-center gap-2 tabular-nums"
 
 /**
- * One entity's tokens: a session's, a task's, a goal's.
+ * One entity's tokens: a session's or a task's.
  *
  * Every screen renders a figure this way, so a count reads the same in a table
  * cell as it does in a panel — and the pair is always both halves, zeros
@@ -229,27 +229,9 @@ function NamedHalves({ usage }: { usage: TokenUsage }) {
 }
 
 /**
- * A goal's usage, in the order the work goes through it: the orchestrator
- * that wrote the tasks, then every agent that has worked a column of one of
- * them, named by the column's title — the same as {@link stepUsageRows}. No
- * names beyond that: past the orchestrator, a column is as many agents as the
- * goal has tasks on it, and the task panels are where those are.
- */
-export function goalUsageRows(usage: GoalUsage, title: (step: string) => string): UsageRow[] {
-  return [
-    { key: "orchestrator", label: "Orchestrator", usage: usage.orchestrator },
-    ...usage.agents.map((agent) => ({
-      key: agent.agent_id,
-      label: agent.step ? title(agent.step) : shortId(agent.agent_id),
-      usage: agent.usage,
-    })),
-  ]
-}
-
-/**
  * The breakdown of a stepped task's total: one line per workflow column, named
  * by the column, for every agent that has spent anything there. `title` turns
- * a column id into the name the goal gives it.
+ * a column id into the name the workflow gives it.
  */
 export function stepUsageRows(usage: TaskUsage, title: (step: string) => string): UsageRow[] {
   return usage.agents.map((agent) => ({

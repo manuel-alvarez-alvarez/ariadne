@@ -59,12 +59,14 @@ describe("the hosts", () => {
 
 describe("api(host)", () => {
   it("calls a ready named host at its endpoint", async () => {
-    const seen = stubHosts({ box: { "/v1/goals": [] } })
+    const seen = stubHosts({ box: { "/v1/repositories": [] } })
     rememberHosts([LOCAL, BOX])
 
-    await unwrap(api("box").GET("/v1/goals"))
+    await unwrap(api("box").GET("/v1/repositories"))
 
-    expect(seen.map((request) => request.url.toString())).toEqual(["http://box.test:7676/v1/goals"])
+    expect(seen.map((request) => request.url.toString())).toEqual([
+      "http://box.test:7676/v1/repositories",
+    ])
   })
 
   it("fails a call to an unreachable host as a network error with the host's reason", () => {
@@ -84,8 +86,8 @@ describe("api(host)", () => {
   it("builds a host's stream URL with its filters, and none for an unreachable host", () => {
     rememberHosts([LOCAL, BOX, { ...BOX, name: "far", status: "down", error: "down" }])
 
-    expect(eventStreamUrl("box", { goal: "g1" })).toBe(
-      "http://box.test:7676/v1/events/stream?goal=g1",
+    expect(eventStreamUrl("box", { task: "t1" })).toBe(
+      "http://box.test:7676/v1/events/stream?task=t1",
     )
     expect(eventStreamUrl("local")).toBe("http://127.0.0.1:7676/v1/events/stream")
     expect(eventStreamUrl("far")).toBeNull()
@@ -94,7 +96,7 @@ describe("api(host)", () => {
 
 describe("useHosts", () => {
   it("reads GET /v1/hosts from the settings daemon, and points api(host) at each host", async () => {
-    const seen = stubHosts({ box: { "/v1/goals": [] } })
+    const seen = stubHosts({ box: { "/v1/repositories": [] } })
     const queryClient = createQueryClient()
     const wrapper = ({ children }: { children: ReactNode }) => (
       <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
@@ -106,7 +108,7 @@ describe("useHosts", () => {
       expect(result.current.hosts.map((host) => host.name)).toEqual(["local", "box"]),
     )
     expect(seen[0]?.url.toString()).toBe("http://127.0.0.1:7676/v1/hosts")
-    await unwrap(api("box").GET("/v1/goals"))
+    await unwrap(api("box").GET("/v1/repositories"))
     expect(seen.at(-1)?.origin).toBe("http://box.test:7676")
   })
 })
@@ -116,7 +118,7 @@ describe("a missed host_updated", () => {
     const moved = "http://box-moved.test:7676"
     const hosts = [LOCAL, BOX]
     const seen = stubHosts(
-      { box: { "/v1/goals": [] }, at: { [moved]: { "/v1/goals": [] } } },
+      { box: { "/v1/repositories": [] }, at: { [moved]: { "/v1/repositories": [] } } },
       hosts,
     )
     const queryClient = createQueryClient()
@@ -127,8 +129,8 @@ describe("a missed host_updated", () => {
       () => {
         const known = useHosts().hosts.length > 1
         return useQuery({
-          queryKey: qk.goals.list("box"),
-          queryFn: () => unwrap(api("box").GET("/v1/goals")),
+          queryKey: qk.repositories.list("box"),
+          queryFn: () => unwrap(api("box").GET("/v1/repositories")),
           enabled: known,
         })
       },
@@ -142,9 +144,9 @@ describe("a missed host_updated", () => {
     act(() => invalidateEverything(queryClient, "local"))
 
     await waitFor(() =>
-      expect(seen.some((one) => one.origin === moved && one.url.pathname === "/v1/goals")).toBe(
-        true,
-      ),
+      expect(
+        seen.some((one) => one.origin === moved && one.url.pathname === "/v1/repositories"),
+      ).toBe(true),
     )
   })
 })

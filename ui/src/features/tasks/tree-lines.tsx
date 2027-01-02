@@ -1,5 +1,5 @@
 /**
- * The lines that join a task to the ones under it, on a goals board drawn as a
+ * The lines that join a task to the ones under it, on a tasks board drawn as a
  * tree: each stands under the state icon of the task above, and turns to the
  * icon of the task below. Where the indent grows no further, the two icons
  * stand in one column and the line goes straight down. They are decoration; the row's hidden hints name the
@@ -22,6 +22,15 @@ export interface TreePlace {
   through: boolean[]
   /** A line goes from the icon of this row to a task under it. */
   stem: boolean
+}
+
+/** The lines of a row that go on past the rows below it, and where they start. */
+export interface PassingLines {
+  place: TreePlace
+  /** Where a row with no indent has its icon, in rem. */
+  start: number
+  /** How many levels the row stands below the row of no shown parent. */
+  depth: number
 }
 
 /** One level of indent, in rem. */

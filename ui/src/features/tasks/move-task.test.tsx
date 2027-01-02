@@ -12,14 +12,14 @@ import { afterEach, expect, it, vi } from "vitest"
 
 import { qk, rememberHosts, type TaskDto, taskRow } from "@/api"
 import { dispatchDomainEvent } from "@/events/dispatch"
-import { GoalTasks } from "@/features/goals/goal-tasks"
-import { aTask, aTaskList, aTaskPage, GOAL_ID } from "@/test/fixtures"
+import { aFanOutStep, aTask, aTaskList, aTaskPage } from "@/test/fixtures"
 import { errorResponse, jsonResponse, renderScreen } from "@/test/harness"
 import { BOX, forgetHosts, heldBox, LOCAL, loadedBox, stubHosts } from "@/test/hosts"
 import { taskListQueryOptions } from "./queries"
 import { TaskCard } from "./task-card"
 import { TaskPanel } from "./task-panel"
 import { TaskRow } from "./task-row"
+import { TaskSubtasks } from "./task-subtasks"
 
 const DOWN = { ...loadedBox(), name: "attic", status: "down" as const }
 const HOSTS = [LOCAL, loadedBox(), DOWN]
@@ -96,7 +96,7 @@ it.each(["card", "row", "panel"])(
 
 it("closes the panel on Escape from the focus tooltip of its first button", async () => {
   stubHosts({}, HOSTS)
-  const task = aTask({ status: "finished", goal_id: null })
+  const task = aTask({ status: "finished" })
   const onClose = vi.fn()
   renderScreen(<TaskPanel host="local" taskId={task.id} onClose={onClose} />, {
     seed: (client) => client.setQueryData(qk.tasks.detail("local", task.id), task),
@@ -222,15 +222,17 @@ it.each([
 })
 
 it("shows the new host from the event stream after a move", async () => {
-  let task: TaskDto = PENDING
+  const parent = aTask({ id: "parent", steps: [aFanOutStep()] })
+  const pending: TaskDto = { ...PENDING, parent_id: parent.id }
+  let task = pending
   stubHosts(
     { local: { [MOVE]: PENDING, "/v1/tasks": () => jsonResponse(aTaskPage([task])) } },
     HOSTS,
   )
-  const options = taskListQueryOptions("local", { goal: GOAL_ID })
-  const { queryClient } = renderScreen(<GoalTasks host="local" goalId={GOAL_ID} steps={[]} />, {
+  const options = taskListQueryOptions("local", { parent: parent.id })
+  const { queryClient } = renderScreen(<TaskSubtasks host="local" task={parent} steps={[]} />, {
     seed: (client) => {
-      client.setQueryData(options.queryKey, aTaskList(aTaskPage([PENDING])))
+      client.setQueryData(options.queryKey, aTaskList(aTaskPage([pending])))
       client.setQueryData(qk.hosts.list(), HOSTS)
     },
   })
@@ -240,7 +242,7 @@ it("shows the new host from the event stream after a move", async () => {
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
   expect(screen.queryByRole("img", { name: "box" })).toBeNull()
 
-  task = { ...PENDING, host: "box" }
+  task = { ...pending, host: "box" }
   act(() =>
     dispatchDomainEvent(queryClient, "local", {
       event: "task_updated",
@@ -300,7 +302,7 @@ it.each([
   const seen = stubHosts({ box: { [route]: { ...task, status: "ready" } } }, HOSTS)
   rememberHosts(HOSTS)
   const { location } = renderScreen(<Surface host="box" task={taskRow(task)} steps={[]} />, {
-    route: "/goals",
+    route: "/tasks",
   })
 
   await openMenu()
@@ -310,7 +312,7 @@ it.each([
       seen.filter((request) => request.method === "POST").map((request) => request.origin),
     ).toEqual([new URL(BOX.endpoint ?? "").origin]),
   )
-  expect(location.url).toBe("/goals")
+  expect(location.url).toBe("/tasks")
 })
 
 it("follows host_updated of a named host in its open picker", async () => {

@@ -47,11 +47,11 @@ class History {
 
 describe("closing a panel", () => {
   it("does not leave an entry behind that Back would reopen it from", () => {
-    // The board, then a goal opened from a lane.
+    // The board, then a task opened from its row.
     const history = new History("")
-    history.push("goal=g1")
+    history.push("task=t1")
 
-    history.close("goal")
+    history.close("task")
     expect(history.current).toBe("")
 
     history.back()
@@ -59,17 +59,17 @@ describe("closing a panel", () => {
     expect(history.index).toBe(0)
   })
 
-  it("does not step back into the goal a task replaced", () => {
-    // The board, a goal opened from a lane, one of its tasks opened over it —
-    // a task replaces its goal in the same entry rather than stacking on it
-    // (see `task-card.tsx`), so there is nothing of the goal's left to step
+  it("does not step back into the parent that a subtask replaced", () => {
+    // The board, a task opened from its row, one of its subtasks opened over it —
+    // a subtask takes the entry of its parent rather than stacking on it
+    // (see `task-card.tsx`), so there is nothing of the parent left to step
     // back into.
     const history = new History("")
-    history.push("goal=g1")
-    history.replace("task=t1")
+    history.push("task=t1")
+    history.replace("task=t2")
 
     history.close("task")
-    expect(history.current).toBe("") // back past the goal, onto the bare board
+    expect(history.current).toBe("") // back past the parent, onto the bare board
   })
 
   it("closes in place when its entry is the first of the session", () => {
@@ -82,21 +82,11 @@ describe("closing a panel", () => {
     expect(history.entries).toHaveLength(1)
   })
 
-  it("clears a stray goal alongside the task it replaces, even hand-typed", () => {
-    // `?goal=` and `?task=` never open together through the app, but a
-    // deep link can still hold both — and a task's close must not leave the
-    // goal panel to reappear from it.
-    const history = new History("goal=g1&task=t1")
-
-    history.close("task")
-    expect(history.current).toBe("")
-  })
-
   it("keeps the filters the screen owns", () => {
     const history = new History("status=active")
-    history.push("status=active&goal=g1")
+    history.push("status=active&task=t1")
 
-    history.close("goal")
+    history.close("task")
     expect(history.current).toBe("status=active")
   })
 
@@ -121,16 +111,16 @@ describe("closing a panel", () => {
 
 describe("closing a panel the pin carried", () => {
   it("rewrites the entry in place where the one behind holds a panel too", () => {
-    const step = closePanel("goal", new URLSearchParams("goal=g1&tab=tasks"), { idx: 2 }, true)
+    const step = closePanel("task", new URLSearchParams("task=t1&tab=diff"), { idx: 2 }, true)
     expect(step.kind === "rewrite" && step.search.toString()).toBe("")
   })
 
   it("takes a panel off the sessions screen and leaves its filters", () => {
     const step = closePanel(
       "carried",
-      new URLSearchParams("panel_goal=g1&goal=g2&task=t2&tab=sessions&session=s1&host=box"),
+      new URLSearchParams("panel_task=t1&task=t2&tab=sessions&session=s1&host=box"),
       { idx: 0 },
     )
-    expect(step.kind === "rewrite" && step.search.toString()).toBe("goal=g2&task=t2")
+    expect(step.kind === "rewrite" && step.search.toString()).toBe("task=t2")
   })
 })
