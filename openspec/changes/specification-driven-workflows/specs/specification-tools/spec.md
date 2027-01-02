@@ -15,6 +15,7 @@ In scope:
 - the initialization of a repository that has no specification yet
 - the validation and the close of a specification with the tool
 - the check of `ariadne doctor` for what the pinned command needs
+- the skill, the pinned command and Node on a worker host
 
 Out of scope:
 
@@ -218,3 +219,63 @@ warning says that the pinned OpenSpec cannot run there.
 #### Scenario: A host with Node
 - **WHEN** both are found on both paths
 - **THEN** the report has no such warning
+
+### Requirement: Skill of the tool on a worker host
+An agent of a far task SHALL hold the skill of the specification tool by the
+same rule as an agent on the source (see "Skill of a specification tool"). The
+draft carries the name of the skill with the other skills of the agent, and the
+session reads the document that its own host has.
+
+#### Scenario: A tree on a worker
+- **WHEN** a task on `specification` is created on `box`
+- **THEN** its agents of `specify`, `review-spec`, `plan` and `validate` hold
+  `openspec` there
+
+#### Scenario: A far subtask
+- **WHEN** a subtask of `plan` runs on `box`
+- **THEN** neither its develop agent nor its review agent holds `openspec`
+
+#### Scenario: An edit of the user
+- **GIVEN** a user who edits `openspec` on the source
+- **WHEN** host sync ends
+- **THEN** the next agent on `box` that holds it reads the new text
+
+### Requirement: Pinned command on a worker host
+The supplement of an agent on a worker SHALL hold the pinned command of the
+release that the worker runs. Host sync carries the skill document, and no
+supplement and no pinned version.
+
+#### Scenario: Two releases
+- **GIVEN** a source and a worker on two releases with two pinned versions
+- **WHEN** an agent that holds `openspec` starts on the worker
+- **THEN** its supplement has the version of the worker
+
+### Requirement: Node in the inspection of a host
+The inspection of a host setup SHALL check `node` and `npx`. Where one is
+missing, it gives a warning that names it and says that the pinned OpenSpec
+cannot run there. The warning is no failure: the setup can go on, and it
+installs no Node for it.
+
+#### Scenario: A machine with no Node
+- **WHEN** a user inspects a machine with no `node` and no selection that needs
+  it
+- **THEN** the inspection has one warning that names `node` and the pinned
+  OpenSpec
+- **AND** a setup of that machine can complete
+
+#### Scenario: A selection that installs Node
+- **WHEN** a selected agent makes the setup install Node.js
+- **THEN** a later inspection has no such warning
+
+### Requirement: Host with no Node
+A host that lacks `node` or `npx` SHALL get tasks as each other host: neither
+the check of a create nor the placement reads it.
+
+#### Scenario: A subtask
+- **GIVEN** a far host with no Node that is eligible in each other way
+- **WHEN** the placement ranks the hosts for a subtask
+- **THEN** that host can get it
+
+#### Scenario: A tree on that host
+- **WHEN** a create of a task on `specification` names that host
+- **THEN** it is accepted

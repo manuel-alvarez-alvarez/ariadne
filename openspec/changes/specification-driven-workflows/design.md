@@ -76,8 +76,8 @@ the user").
   create", "an edit" and "a save", and `spec-surfaces` names each surface.
 - The steps, the skills and the prompts of the two shipped workflows, the
   orchestrator seat and the specification tool: `spec-flow`.
-- How a subtask runs on another host, and what host sync does with a document
-  between two releases: `spec-hosts`.
+- A tree whose parent and subtasks are on two worker hosts: a far parent keeps its
+  subtasks on its own host (Decision 26).
 
 ## Decisions
 
@@ -1252,6 +1252,155 @@ has, with caps of 300 and 350. `openspec` gets the same supplement for the
 for each. The total is 7,980. The build task argues each cap in the
 documentation of its test, as the present caps are argued.
 
+### 26. A tree runs on this daemon, and its subtasks spread
+
+A task that names no host and has a fan-out step runs on `local` (point 39), and
+each of its subtasks is placed on its own. That is what a goal does today: its
+orchestrator is here and its tasks are on each host. A create that names a host
+puts the whole tree there, because the subtasks of a far task run on its worker
+(point 40).
+
+- The worker of a far parent makes, starts and lands each subtask itself, with no
+  draft and no authorization. The source learns of it from the link stream, and
+  from the batched read where the stream did not resume.
+- A subtask that a worker made has its parent on that worker. So each rule of a
+  local subtask holds there: the landing in the worktree of the parent, the local
+  branch at the gate, and a post between the two agents, also with no open stream
+  of the source. The source marks such a subtask `finished` at the report, with
+  no fetch and no merge: the squash is on the worker.
+- A parent that waits for its subtasks or for its approval runs no agent, so it
+  does not count as an active task of its host. Else this daemon would rank
+  behind each other host for a task that uses nothing.
+
+*Alternative:* the source places the subtasks of a far parent. Rejected by the
+user: a worker would have to create tasks on the source, and the link has no
+write from a host to the source.
+
+*Alternative:* a whole tree is placed on any free host. Rejected by the user: the
+work of the tree would then stay on that one host.
+
+### 27. The branch of a parent goes through the remote
+
+The remote is the only place that both hosts reach.
+
+1. The source pushes the local branch of the parent before it authorizes a far
+   subtask, also with the forge integration off (point 41). The draft names that
+   branch as its `base_branch`, so the worker uses the named base path that
+   exists.
+2. The agent of the subtask pushes its squash to that branch. The gate on the
+   worker reads the fetched branch, and no local one.
+3. When the worker reports `finished`, the source fetches the branch and merges it
+   in the worktree of the parent (point 42). Only then is the subtask `finished`
+   at the source. So each rule that reads `finished` stays as it is: the
+   dependents, the end of the fan-out step and the counts on the board.
+
+All three steps are for a parent on this daemon that has a branch. A far subtask
+of a task from a goal lands on its base in effect by its own landing, as it did
+before the upgrade (Decision 13), and it is `finished` at the report.
+
+The merge is a fast-forward in the usual case: nobody commits on the branch of
+the parent while its subtasks run. A parent that left its fan-out step can have a
+commit of its own. The source then makes a merge commit and pushes it, so that
+the local and the remote branch are the same for the next landing. The last
+landing squashes the branch, so that merge commit reaches no base.
+
+A blocked merge changes nothing. The subtask keeps `in_progress` with the paths
+as its reason, the orchestrator gets one message, and the source tries again
+after the far retry delay. This is the far form of "Uncommitted change that
+blocks the landing of a subtask", where the gate refuses in the same case.
+
+*Alternative:* `finished` at the report, and a second condition on the parent.
+Rejected by the user: each rule that reads `finished` would need it too.
+
+*Alternative:* a push only with the forge integration on. Rejected by the user: a
+landing of a subtask pushes that branch in each case.
+
+### 28. The linked path goes
+
+The first form of a far task made a linked goal on the host and a linked task in
+it. The worker draft protocol replaced it one day later, and no release tag
+contains it. The upgrade keeps each record that exists (point 43):
+
+| What exists | After the upgrade |
+| --- | --- |
+| A legacy far task that its host has | A far subtask of the task from its goal. It runs to its end, with cancel, retry and switch |
+| A legacy far task that was not sent | A usual subtask that names its host, under its id |
+| A linked goal on a host | A task of that host, as each other goal. It waits for its linked tasks, and ends with them |
+| A far task of a goal in the draft protocol | A far subtask of the task from its goal, under its id |
+
+A task from a goal keeps the id of the goal (Decision 13). So the id of the source
+goal that a worker holds is the id of the parent after the upgrade, and neither
+daemon must wait for the other one.
+
+The source sends no end to a linked goal: the task from it ends by itself. A goal
+that was cancelled while its host was away still sends the cancel of each linked
+task.
+
+A linked task is now each task that a daemon runs for another one
+(`goal-and-task-lifecycle`, "Linked task"). The word stays because the fetch, the
+gate and the diff of such a task differ from those of a local task.
+
+### 29. Two releases on one link
+
+One new capability, `task-tree-v1`, says that a worker takes the saved steps, the
+landing and the parent of a task. It decides three things (point 44):
+
+| Between | A new task | Host sync | Work under way |
+| --- | --- | --- | --- |
+| A new source and an older worker | Refused, or left out by the placement. The reason says to update the host | No workflow, no `landing`, no `specification` and no default workflow. One problem says to update the host. Each other setting goes | Goes on |
+| An older source and a new worker | The worker refuses it. The refusal says to update the source | The worker refuses a document in the text form, and keeps its own | Goes on |
+
+- The default workflow of a repository goes with the workflows: it can name
+  `specification`, which an older host lacks, and that host would refuse the
+  whole write of the repository.
+- The worker still lists `goal-less-tasks-v1`. An older source checks it before it
+  sends, and would else tell the user to update the worker, which is the wrong
+  daemon.
+- The digest gets a new `format`, because a repository digest covers two more
+  fields. An unknown format already falls back to the full push, on both sides.
+- The fleet state loses its goals, so its capability is `fleet-state-v2`. A daemon
+  of the release before gets none.
+
+*Alternative:* the source converts a YAML document back to the text form where it
+has agent steps alone. Rejected by the user: a second converter, for hosts that
+one update corrects.
+
+### 30. The checks of a far create
+
+The plan document checked each far task before the approval. The create of the
+subtask now makes those checks, one for each subtask: the state, the protocol and
+the checkout were there, and the skills and the efforts are new in `hosts`. A
+refusal makes no subtask, and the orchestrator reads it as the answer of
+`create_task`. So no draft is revoked for a second one that was refused. A draft
+is revoked only where a worker that it does not name took it.
+
+| Check or draft of `plan-documents` | Where it is now |
+| --- | --- |
+| "State of a far host" | `hosts`, "Host check before a far task", "Far task on a host that is not ready", "Far task on a host with no checkout", "Named host with no task tree support" |
+| "Skills of a far host" | `hosts`, "Skill that the far host lacks" |
+| "Models of a far host" | `hosts`, "Model that the far host does not list", "Disabled model of a far task" |
+| "Efforts of a far host" | `hosts`, "Effort that the far host lacks" |
+| "One host for all models of a task", "Model that no host runs", "Models with no common host" | `hosts`, "Eligible host", "Create that no host can run" |
+| "Efforts of a task that names no host", "Efforts that a far host checks" | `hosts`, "Effort of a task that was placed" |
+| "Draft on the worker of a far host" | `hosts`, "Draft of a subtask with a named host" |
+| "Draft before the write", "Record of a draft" | `hosts`, "Reservation before the worker write" |
+| "Worker that refuses a draft", "Revoke of the drafts" | `hosts`, "Draft of a subtask with a named host": the create of that one subtask is refused |
+| "Answer of a worker that the draft does not name", "Revoke at a worker that the draft does not name" | `hosts`, "Worker that a create draft names", "Create draft at another worker", "Create draft that another worker took" |
+| "Lost answer of a worker", "Draft again after a lost answer" | `hosts`, "Replay of a lost creation response", "Draft of a subtask with a named host" |
+
+### 31. The approval of a far task, and Node on a worker
+
+The user approves a far task through the source, and the worker checks the gates.
+The source refuses an approval while the host is away, and keeps none for later:
+an approval that arrives hours later could pass a state that the user did not
+see. The source raises the one attention item, and the worker raises none for a
+task that it does not own.
+
+A worker with no Node gets a warning in the inspection of the host setup and in
+`ariadne doctor` on that host, and it still gets tasks (point 45). Only the
+agents of `specify`, `review-spec`, `plan` and `validate` hold `openspec`, and
+with Decision 26 they run on a worker only where a create names it.
+
 ## Risks / Trade-offs
 
 - **A workflow file in the old form outside the catalog is refused.** A user can
@@ -1353,6 +1502,22 @@ documentation of its test, as the present caps are argued.
   of such a subtask targets the branch of its parent, which the remote may lack.
   → The shipped workflows do not do it. `spec-flow` states the rule in
   `pull-requests`.
+- **A far landing needs the remote two times.** The source pushes before the start
+  and fetches after the end. → A failure of either keeps the subtask where it is,
+  with the words of git as its reason, and the source tries again. A subtask with
+  no named host runs here instead.
+- **A blocked merge of a far squash can wait for a person.** → The reason names
+  the paths, the orchestrator is told once, and a cancel ends the wait. The squash
+  then stays on the remote branch of the parent, and the next merge brings it.
+- **A tree that names a host stays on it.** Its subtasks do not spread, and a task
+  with a subtask does not move. → The create says the host. With no host in the
+  create, the subtasks spread.
+- **A linked task whose first send had a lost answer can run two times.** The
+  source has it as not sent, so it sends it again under its own id. → Only a
+  database from before the draft protocol can hold one, and no release had that
+  path.
+- **A host of the release before is `failed` in the sync until its update.** → One
+  problem says it, and its work under way goes on.
 - **Between two tasks of this goal, the tree holds a part of the model.** The
   foreign key from a goal to its workflow blocks the removal of the two old
   workflows before the goals are converted. → See the order below. The change is
@@ -1495,10 +1660,34 @@ the user already give them:
 | Removed rules | Each plan mode requirement of `acp-runtime` goes. Each item and each repeat for a goal with no task left goes |
 | Items for later tasks | Each item that the flow leaves to `spec-surfaces` or to `spec-hosts` is in the list below |
 
+The answers to points 39 to 45, which the task of the hosts sent. The user told
+the orchestrator to take the recommended option of each one:
+
+| Point | Answer |
+| --- | --- |
+| 39. A task with a fan-out step that names no host | It runs on this daemon, and its subtasks go to each free host. A create that names a host puts the whole tree on that host |
+| 40. The subtasks of a task on another host | They run on that same host. The source shows each one, and can cancel or retry it |
+| 41. The branch of the parent for a far subtask | The daemon of the parent pushes it before it starts the subtask there, also with the forge integration off. After a failed push, a subtask with a named host waits and the daemon tries again. A subtask with no named host runs on this daemon |
+| 42. The squash of a far subtask | The daemon of the parent fetches the branch and merges it in the worktree of the parent. The subtask is `finished` only after that. Where a file blocks the merge, the subtask stays `in_progress` with that reason, and the daemon tells the agent of `plan` once and tries again |
+| 43. Linked goals | The linked path goes. A linked task that runs on its host goes on to its end, with cancel and retry. One that was not sent becomes a usual subtask for that host. The linked goal on the host becomes a task, and it ends when its tasks end |
+| 44. Two releases | A host on the release before gets no new task, no workflow and neither repository option. Its sync shows one problem that says to update the host. A new host refuses a new task and a text-form workflow from an old source, and says to update the source |
+| 45. A worker host with no Node | A warning only, from `ariadne doctor` and from the inspection of the host setup. The host still gets tasks |
+
+Six decisions of that task from the present rules, which the orchestrator kept:
+
+| Decision | What it says |
+| --- | --- |
+| Checks of a create | A create of a subtask on a named host checks the state, the checkout, the skills, the models and the efforts of that host. It replaces the far checks of the plan document. A refusal makes no subtask |
+| Draft | A subtask with a named host is a draft on its host at its creation. It starts after the agent of `plan` passes the step and its dependencies are `finished` |
+| Approval | The user approves or sends back a task on another host through the source. The source refuses it while that host is not ready |
+| Move | A task that has a subtask does not move to another host. A subtask of a parent on this daemon moves as a task of a goal did |
+| Task from a goal | Its subtasks have no parent branch. Each keeps its present base, with no push and no merge by the daemon |
+| Fleet state | The list of work that each host shows of the source has tasks only, and a subtask names its parent |
+
 ## Open points
 
-No point is open. Each point that the tasks of the model and of the flow sent
-has its answer in "Answers of the user", and the text is written to those
+No point is open. Each point that the tasks of the model, of the flow and of the
+hosts sent has its answer in "Answers of the user", and the text is written to those
 answers.
 
 ## Requirements left to the later tasks of this change
@@ -1577,39 +1766,44 @@ as they are, because each is still true of the new flow:
   options of a repository, and what a read gives for a stored document that the
   conversion could not read.
 
-**`spec-hosts`** (linked goals, far tasks and worker drafts):
+**`spec-hosts`** changed or removed each requirement of its list, and added the new
+text that the model and the flow needed from the hosts (Decisions 26 to 31). It
+left these as they are, because each names no goal and is still true:
 
-- `goal-and-task-lifecycle`: each requirement from "Linked goal on creation" to
-  "Existing mirrors" that this task did not change and that is no history (see
-  below), and "Local task without a goal", "Far task without a goal",
-  "Placement of a task without a goal", "Repository of a linked task", "Named
-  base in a repeated linked create", "Complete step with no workflow" and "Fail
-  step with no workflow".
-- `workflows`: "Staffing of a worker task", "Staffing of an incomplete draft",
-  "Base of a remote branch", "Saved columns of a worker task", "Catalog edits and
-  worker tasks".
-- `repositories-branches-and-worktrees`: "Base of a linked goal branch".
-- `hosts` "Workflow push route" and `daemon-link` "Digest of a workflow": what
-  the push of a document does between two hosts on two releases.
-- `planning-a-goal`: "Start of a linked goal", "Task posts to a linked goal" and
-  "Scheduling of a linked task".
-- `mcp-tool-surface`: "Columns of a remote task", "Linked goals", "Held tasks of
-  a mirror" and each requirement of the host tools.
-- `posts-to-a-session`: the `source_post` frame. The flow changed only the words
-  "source goal" in "Delivery of a source_post frame", "Prompt of a source_post",
-  "Frame with no live orchestrator" and "Dropped post notice".
-- `scheduler-attention-and-watchdogs`: "Queue of an ended task", which names a
-  task without a local goal.
-- `plan-documents` is removed whole. Its checks of a far host ("Task on a far
-  host" to "Efforts that a far host checks") and its worker drafts ("Draft on
-  the worker of a far host" to "Draft again after a lost answer") have no text
-  in the flow: the creation of a subtask on another host states what is left of
-  them. `hosts`, "Draft record of a plan approval" cites one of them.
-- The skill of the specification tool, the pinned command and the Node check on
-  a worker host.
-- New text that the model needs from the hosts: how a subtask on another host
-  gets the branch of its parent at its start, how it lands on that branch, and
-  how the parent gets that squash.
+- `goal-and-task-lifecycle`, between "Linked goal on creation" and "Existing
+  mirrors": "Origin daemon holds dependencies", "Remote of the base fetch",
+  "Pending host of a task", "OpenAPI description of the task host", "Start after a
+  far dependency", "Write to a sent far task",
+  "Host of a far write", "Switch of a far session", "Stable task ID of a draft",
+  "Draft waits for authorization", "Revision of a draft", "Revision of an
+  authorization", "Repeated creation of a draft", "Repeated authorization",
+  "Authorization after a cancellation", "Retry of an authorized task", "Recovery
+  of a fenced dependency", "Transaction of the recovery", "User transitions
+  unchanged" and "Dependency failure on a worker". The task of the model changed
+  "Base of the comparison of other tasks" and "Cancelled far task".
+- `mcp-tool-surface`: the other requirements of the host tools, from "Models of a
+  host" to "Ids in tool addresses". A host tool reads the daemon that its session
+  runs on.
+- `posts-to-a-session`: the other requirements of the `source_post` frame. Each
+  is about a frame or a post of the source, which a subtask that the worker made
+  does not use.
+- `hosts`, "Named base capability" and the requirements that read it: a worker of
+  this release still lists `named-base-v1`.
+
+It leaves these to **`spec-surfaces`**:
+
+- The fields of a draft, of a far task and of its wait, and the routes of a far
+  approval and of a far create of a subtask: `http-api-event-stream-and-usage`,
+  "Fields of a remote draft", "Goal id of a remote task", "No worker goal",
+  "Execution context of a task row" and "Meanings of the task fields".
+- A report of a worker of this release that a source of the release before can
+  still read, and the other way round (`hosts`, "Work under way between two
+  releases").
+- The narrowing of a session list, of an events read and of a usage read to a
+  task with its subtasks, which `hosts` states with no parameter name.
+- The goals of the received fleet state in each client, and the one problem of a
+  host of the release before in the CLI and on the desktop.
+- The warning about Node in the inspection, in each client.
 
 **History, which stays as written.** Each states what an earlier upgrade did:
 `workflows` "No picks or goal branches", "Earlier upgrade of the operation gate",
@@ -1619,21 +1813,25 @@ an upgrade", "Linked goals at an upgrade", "Existing tasks and linked goals".
 
 ## Citations that the later tasks change
 
-These texts cite a requirement that the task of the model or of the flow
-removed or renamed. Each is in a capability of a later task, which changes the
+These texts cite a requirement that the task of the model, of the flow or of the
+hosts removed or renamed. Each is in a capability of a later task, which changes the
 citation with its own delta. The task of the flow changed the citations in
 `prompts-and-simplified-technical-english`, "Base in a briefing" and in
 `pull-requests`, "Base of a task's request", and each citation in its own
-capabilities.
+capabilities. The task of the hosts changed the citations in `hosts`, "Final far
+task", and removed `hosts`, "Draft record of a plan approval".
 
 | Text | Cites | Title that takes its place |
 | --- | --- | --- |
-| `hosts`, "Final far task" | "Completion of a goal" | "Cancellation of a task with subtasks", or `workflows`, "End of a fan-out step" |
 | `http-api-event-stream-and-usage`, "Base branch of a goal request" | "Named base of a goal" | "Named base of a task" |
 | `http-api-event-stream-and-usage`, "Base branch of a goal-less task request" | "Named base of a task without a goal" | "Named base of a task" |
 | `desktop-app`, "Plan tab of an orchestrator session" and "Height of the Plan tab" | Thirteen requirements of `plan-documents`, from "Plan tab of the orchestrator session" to "Changes view" | None: the Plan tab goes |
 | `desktop-app`, "New task only on an active goal" | `planning-a-goal`, "No task on a goal in planning" | `goal-and-task-lifecycle`, "Creation of a subtask" |
-| `hosts`, "Draft record of a plan approval" | `plan-documents`, "Record of a draft" | None: an approval writes no draft |
+| `http-api-event-stream-and-usage`, "Far sessions in the session listing" | `hosts`, "Worker sessions in a filtered list" | "Worker sessions in a list of a task" |
+| `http-api-event-stream-and-usage`, "Fields of a remote draft" | `hosts`, "Named base in a worker draft" | "Base of a worker draft", and "Content of a worker draft" |
+| `http-api-event-stream-and-usage`, "References of remote tasks" | `hosts`, "Usage of referenced tasks" | "Usage of far subtasks" |
+| `http-api-event-stream-and-usage`, "Range of an unmerged task" | `goal-and-task-lifecycle`, "Gate and diff of a linked task" | "Base of the comparison of a linked task" |
+| `http-api-event-stream-and-usage`, "Repository of a goal request" | `goal-and-task-lifecycle`, "Repeated create of a linked goal" | None: no create of a linked goal exists |
 
 `mcp-tool-surface` and `prompts-and-simplified-technical-english` cite "Optional
 workflow" of `goal-and-task-lifecycle`, which keeps its title and now gives the
@@ -1655,3 +1853,7 @@ edits by hand each one that names a goal, a plan document or the orchestrator of
 a goal: `planning-a-goal`, `skills-and-staffed-agents`, `needs-attention`,
 `scheduler-attention-and-watchdogs`, `models-effort-and-pins`,
 `mcp-tool-surface` and `prompts-and-simplified-technical-english` among them.
+The task of the hosts adds three: `hosts` gets the task tree on another host, the
+branch of a parent and the two releases in its scope; `daemon-link` has no goal
+in its fleet state; and `posts-to-a-session` cites `hosts`, "Free legacy far
+task", which is gone.

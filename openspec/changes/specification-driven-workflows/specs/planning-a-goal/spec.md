@@ -903,3 +903,21 @@ step".
 step with a note, and the agent of `specify` gets it.
 **Migration**: See "Return of a specification", and `workflows`, "Send back of a
 step".
+
+### Requirement: Start of a linked goal
+**Reason**: The path of linked goals is gone. Each far task uses the worker
+draft protocol.
+**Migration**: See `hosts`, "Draft of a subtask with a named host" and
+"Conditions of an authorization".
+
+### Requirement: Task posts to a linked goal
+**Reason**: The path of linked goals is gone. Each far task uses the worker
+draft protocol.
+**Migration**: See `hosts`, "Draft of a subtask with a named host" and
+"Conditions of an authorization".
+
+### Requirement: Scheduling of a linked task
+**Reason**: The path of linked goals is gone. Each far task uses the worker
+draft protocol.
+**Migration**: See `hosts`, "Draft of a subtask with a named host" and
+"Conditions of an authorization".

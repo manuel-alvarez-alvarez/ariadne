@@ -69,6 +69,11 @@ workflow, and the default workflow is specification-first.
   `specification` workflow takes its place. Each stored workflow document becomes
   YAML. Each repository gets its two options. A name of a removed workflow moves to
   its replacement. A database is converted in place, and no row of work is lost.
+- **Other hosts.** A subtask can run on another host: it starts from the branch of
+  its parent through the remote, lands on it there, and the parent gets the squash
+  before the subtask is `finished`. A task that names a host runs there with each
+  of its subtasks. **BREAKING**: a host of the release before gets no new task and
+  no workflow until its update, and the path of linked goals goes.
 - **The surfaces.** The API, the CLI, the agent tools and the desktop app name
   tasks and subtasks only. The desktop app has one New dialog, a board that shows
   the tree, the approval of a step, and a workflow editor for YAML and the new
@@ -90,6 +95,8 @@ Out of scope:
   the catalog
 - the removal of the copy that a landing of a subtask leaves on the remote
 - a new folder name for a capability that has `goal` in its name
+- a subtask on another host than its parent, where that parent is on a worker host
+- a new task or a workflow between two daemons on two releases
 
 ## Capabilities
 
@@ -138,8 +145,11 @@ The surfaces and the hosts, which the last deltas of this change state:
 - `http-api-event-stream-and-usage`, `command-line-interface` and `desktop-app`:
   the routes, the events, the commands and the screens for tasks, subtasks,
   approvals and repository options.
-- `hosts` and `daemon-link`: how a subtask runs on another host, and what host sync
-  carries.
+- `hosts` and `daemon-link`: how a subtask runs on another host, what host sync
+  carries, and what two releases do on one link.
+- `specification-tools`, `mcp-tool-surface`, `posts-to-a-session`,
+  `planning-a-goal` and `scheduler-attention-and-watchdogs`: their rules for a
+  task on another host.
 - `goal-and-task-lifecycle`, `workflows` and
   `repositories-branches-and-worktrees`: the requirements about linked goals, far
   tasks and worker drafts, which depend on the host protocol.

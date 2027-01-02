@@ -209,6 +209,67 @@ A write SHALL answer a short acknowledgement, not the full task.
 - **WHEN** an owning seat sets a title
 - **THEN** the title goes to the subject of the session
 
+### Requirement: Columns of a remote task
+`get_task` of a remote task SHALL read its saved workflow columns from the task
+context (`http-api-event-stream-and-usage`), and requires no read of its parent.
+
+#### Scenario: A remote task
+- **WHEN** a remote task is read
+- **THEN** its saved steps are `goal_steps`, with no fetch of the parent
+
+### Requirement: Host of create_task
+`create_task` SHALL take an optional `host`: `local` or the `name` of a `ready`
+host. An orchestrator whose own task is a far one gives none: each subtask runs
+where its parent runs (`hosts`, "Named host under a far task").
+
+#### Scenario: The schema
+- **WHEN** `create_task` is read
+- **THEN** it offers `host`
+
+#### Scenario: An orchestrator on a worker
+- **GIVEN** a task that runs on `box` for another daemon
+- **WHEN** its orchestrator calls `create_task` with the name of another host
+- **THEN** it gets the refusal of the daemon, and no subtask is made
+
+### Requirement: No host given
+A call with no `host` SHALL send none, so the daemon places the task when it can
+start, and the answer gives no host name until then. The placement follows these
+rules:
+
+```
+hosts, "Placement of a task that names no host", "Eligible host", "Ranking of eligible
+  hosts", "Active tasks of a host", "Create that no host can run", "Host pending
+  flag", "Inputs of a placement"
+```
+
+#### Scenario: No host
+- **WHEN** no host is given
+- **THEN** none is sent
+
+### Requirement: Refusal of a named host
+The daemon SHALL refuse a named host that cannot run the task (`hosts`, "Host
+check before a far task", "Skill that the far host lacks", "Model that the far
+host does not list", "Effort that the far host lacks").
+
+#### Scenario: A host that cannot run the task
+- **WHEN** the named host cannot run it
+- **THEN** the create is refused
+
+### Requirement: Tools on remote tasks
+Existing source MCP task tools SHALL also operate through references for new remote
+tasks, by these rules:
+
+```
+hosts, "Protocol of new remote tasks", "Conditions of an authorization",
+  "Failure request for a failed dependency", "Referenced tasks in source views",
+  "Worker resolution by daemon ID", "Freshness of references", "No stored agent
+  messages", "Cancel intent", "Usage of far subtasks"
+```
+
+#### Scenario: A source tool
+- **WHEN** the source uses a task tool on a remote task
+- **THEN** it works through the reference
+
 ## REMOVED Requirements
 
 ### Requirement: Plan document tools
@@ -272,3 +333,13 @@ has the subflow that its parent saved.
 **Reason**: No goal exists. `create_task` creates a subtask of the task of the
 orchestrator.
 **Migration**: See "create_task creates a subtask".
+
+### Requirement: Linked goals
+**Reason**: The path of linked goals is gone. Each far task uses the worker
+draft protocol.
+**Migration**: See `goal-and-task-lifecycle`, "Linked goal after the upgrade".
+
+### Requirement: Held tasks of a mirror
+**Reason**: A legacy far task that was not sent is a usual subtask after the
+upgrade.
+**Migration**: See "Tools on remote tasks".

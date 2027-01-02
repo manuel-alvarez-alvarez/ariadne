@@ -41,6 +41,17 @@ has no such address (`mcp-tool-surface`, "Posts of a task with no parent").
   its subtasks
 - **THEN** the develop agent of that subtask gets the post
 
+### Requirement: Post in a tree on a worker
+A post between an orchestrator and an agent of its subtask that run on one
+worker SHALL stay on that worker, as each post on one host, and make no
+`source_post` frame (`hosts`, "Subtasks of a far task").
+
+#### Scenario: A subtask that the worker made
+- **GIVEN** a far task on `box`, with a subtask that `box` made
+- **WHEN** an agent of the subtask posts to `orchestrator`
+- **THEN** the agent of `plan` on `box` gets it as a turn, also while the source
+  is offline
+
 ## MODIFIED Requirements
 
 ### Requirement: Delivery of a source_post frame
@@ -77,6 +88,47 @@ set to the dropped body.
 #### Scenario: A dropped post
 - **WHEN** the source drops a frame for this reason
 - **THEN** it sends one notice to the worker
+
+### Requirement: source_post frame
+While that stream is open, the worker SHALL send each post of an agent of a
+linked subtask to `orchestrator` as a `source_post` frame (`{"id", "task_id",
+"column", "body"}`) on the newest open stream of the source, and on no other.
+
+#### Scenario: A worker agent post
+- **WHEN** a worker agent posts to `orchestrator`
+- **THEN** one frame goes on the newest open stream of the source
+
+### Requirement: Post with no open source stream
+The worker SHALL refuse a post of an agent of a linked subtask to `orchestrator`
+when no stream of the source is open, and say so. A post of an agent of a
+subtask that the worker made needs no stream (see "Post in a tree on a worker").
+
+#### Scenario: No stream
+- **WHEN** no stream of the source is open
+- **THEN** the worker refuses and does not hold the post
+
+#### Scenario: A subtask that the worker made
+- **GIVEN** a far task with a subtask that the worker made, and no open stream
+  of the source
+- **WHEN** an agent of the subtask posts to `orchestrator`
+- **THEN** the worker accepts the post
+
+### Requirement: orchestrator in worker refusals
+For an agent of a linked subtask, the refusals of the worker SHALL name
+`orchestrator` as an address only while a stream of the source is open. For an
+agent of a subtask that the worker made, they name it as on one host (see
+"Addresses in a refusal").
+
+#### Scenario: No stream
+- **WHEN** the worker refuses a post with no stream open
+- **THEN** its sentence does not name `orchestrator`
+
+#### Scenario: A subtask that the worker made
+- **GIVEN** a far task with a subtask that the worker made, whose orchestrator
+  has a live session, and no open stream of the source
+- **WHEN** the worker refuses a post of an agent of the subtask to a column that
+  is not staffed
+- **THEN** its sentence names `orchestrator`
 
 ## REMOVED Requirements
 

@@ -1953,6 +1953,14 @@ message says that the paths are clear.
 - **THEN** the agent asks the user one time, and it changes no file of the
   primary checkout
 
+### Requirement: Staffing of a linked task
+A worker SHALL save the staffing of a linked task with the task itself, with no
+record of its parent (`goal-and-task-lifecycle`, "Linked task").
+
+#### Scenario: A parent on the source
+- **WHEN** a worker takes a draft of a subtask with its staffing
+- **THEN** it keeps the staffing, and it holds no task for the parent
+
 ## MODIFIED Requirements
 
 ### Requirement: Gate line
@@ -2713,6 +2721,60 @@ a landing").
   checkout blocks it
 - **THEN** the agent does not start again from the fetch
 
+### Requirement: Staffing of an incomplete draft
+An incomplete draft MAY receive staffing before authorization
+(`goal-and-task-lifecycle`, "Remote worker draft"), and SHALL NOT be required to
+have it when the draft is made. The draft of a create has its staffing whole,
+because the source refuses a create that leaves a step unstaffed (see "Staffing
+of a task").
+
+#### Scenario: A draft with no staffing
+- **WHEN** staffing comes to a draft before its authorization
+- **THEN** it is no error
+
+### Requirement: Base of a remote branch
+Remote branches SHALL start at the fetched remote base, which for a subtask is
+the branch of its parent (`goal-and-task-lifecycle`, "Base of a linked task
+branch").
+
+#### Scenario: A new remote task
+- **WHEN** the worker creates the branch
+- **THEN** it starts at the fetched remote base
+
+#### Scenario: A remote subtask
+- **GIVEN** a subtask whose parent is on `add-search-x1` on the source
+- **WHEN** the worker creates its branch
+- **THEN** it starts at the fetched `add-search-x1`
+
+### Requirement: Saved columns of a worker task
+A remote worker task SHALL save its source workflow name and each step that the
+draft carries, with its gates, its members and its subflow (`hosts`, "Content of
+a worker draft").
+
+#### Scenario: A far task
+- **WHEN** a worker accepts a remote task
+- **THEN** the task has the workflow name and its own columns, with their
+  `session:` keys
+
+#### Scenario: A task with a subflow
+- **WHEN** a worker accepts a task on `specification`
+- **THEN** the task has the subflow of `plan`, and a subtask that is created
+  there gets those steps
+
+### Requirement: Catalog edits and worker tasks
+An edit of the local workflow catalog SHALL NOT replace the columns of a remote
+worker task, or the steps of its subflow.
+
+#### Scenario: A local edit
+- **WHEN** the worker edits the workflow of the same name
+- **THEN** the columns of the task stay
+
+#### Scenario: A subtask after a local edit
+- **GIVEN** a remote task on `specification`
+- **WHEN** the worker edits `specification`, and then a subtask of the task is
+  created there
+- **THEN** the subtask has the steps that the draft carried
+
 ## REMOVED Requirements
 
 ### Requirement: First line of a workflow document
@@ -2852,3 +2914,7 @@ upgrade cancels a goal in planning.
 **Migration**: See `goal-and-task-lifecycle`, "Goal in planning at the upgrade".
 A runnable task with an unstaffed column still fails before it starts (see
 "Runnable task with an unstaffed column").
+
+### Requirement: Staffing of a worker task
+**Reason**: The store holds no goal: its scenario named one.
+**Migration**: See "Staffing of a linked task".

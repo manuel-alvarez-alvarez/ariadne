@@ -5,6 +5,9 @@
 - FROM: `### Requirement: Place of an orchestrator`
 - TO: `### Requirement: Place of the agent of a task from a goal`
 
+- FROM: `### Requirement: Base of a linked goal branch`
+- TO: `### Requirement: Base of the branch of a linked task`
+
 ## ADDED Requirements
 
 ### Requirement: Landing option of a repository
@@ -163,6 +166,29 @@ subtask: `delete_merged_branches` only ever reaches one that landed.
 #### Scenario: A cancelled parent
 - **WHEN** a task with subtasks is cancelled
 - **THEN** every branch of its subtasks is kept
+
+### Requirement: Worktree of a linked subtask
+A worker SHALL clean up the worktree and the branch of a linked subtask as those
+of a task with no parent, by the status of the subtask alone. The end of its
+parent on the source removes no worktree on the worker (`hosts`, "No source
+cleanup of worker worktrees").
+
+#### Scenario: A finished linked subtask
+- **GIVEN** `delete_merged_worktrees` set on the worker
+- **WHEN** a linked subtask finishes
+- **THEN** its worktree on the worker is removed
+
+#### Scenario: A failed linked subtask
+- **GIVEN** a `failed` linked subtask
+- **WHEN** its parent on the source finishes or is cancelled
+- **THEN** its worktree on the worker stays
+
+#### Scenario: A parent on the worker
+- **GIVEN** `delete_merged_worktrees` set, and a linked task with a cancelled
+  subtask that the worker made
+- **WHEN** the linked task finishes
+- **THEN** the worker removes the worktree of that subtask (see "Removal at the
+  end of a parent")
 
 ## MODIFIED Requirements
 
@@ -396,6 +422,14 @@ checkout of the repository of that task, not a worktree of its own.
 #### Scenario: A new task
 - **WHEN** the agent of the first step of a new task starts
 - **THEN** it works in the worktree of the task, and not in the primary checkout
+
+### Requirement: Base of the branch of a linked task
+A linked task SHALL branch from the fetched remote base
+(`goal-and-task-lifecycle`, "Base of a linked task branch").
+
+#### Scenario: A linked task
+- **WHEN** a linked task starts
+- **THEN** its branch starts at the fetched remote base
 
 ## REMOVED Requirements
 

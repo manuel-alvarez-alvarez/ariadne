@@ -230,6 +230,22 @@ never relaunched for sitting idle.
 - **WHEN** an idle review session passes the nudge threshold
 - **THEN** it is not nudged and not relaunched
 
+### Requirement: Queue of an ended task
+A full pass SHALL queue an ended task, with a parent or with none, only while it
+has work left: a live session, or a cleanup (`workflows`) that the daemon has
+not recorded as complete. So a pass after that cleanup starts no `git` process
+and reads no task list for the task.
+
+#### Scenario: After the cleanup
+- **WHEN** a pass runs after the cleanup of an ended task
+- **THEN** it starts no `git` and reads no task list
+
+#### Scenario: An ended subtask
+- **GIVEN** a parent that waits for its subtasks, and a `finished` subtask whose
+  cleanup is recorded
+- **WHEN** a full pass runs
+- **THEN** the subtask is not queued
+
 ## REMOVED Requirements
 
 ### Requirement: One orchestrator for a goal

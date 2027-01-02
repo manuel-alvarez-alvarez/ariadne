@@ -20,6 +20,12 @@
 - FROM: `### Requirement: Base in effect of a task without a goal`
 - TO: `### Requirement: Base in effect of a task with no parent`
 
+- FROM: `### Requirement: Task on the goal's own daemon`
+- TO: `### Requirement: Task on this daemon`
+
+- FROM: `### Requirement: Goal ID of a draft`
+- TO: `### Requirement: Parent of a draft`
+
 ## ADDED Requirements
 
 ### Requirement: Parent of a task
@@ -596,6 +602,118 @@ subtask, as it is at each use.
   with no named base, and a subtask of it in `/src/beta` on `trunk`
 - **THEN** the base in effect of that subtask is `trunk`
 
+### Requirement: Linked task
+A linked task SHALL be a task that this daemon runs for another one, the source:
+the copy of a worker draft, or a task that an earlier release made in a linked
+goal. A subtask that this daemon made itself for such a task is not linked: its
+parent is here (`hosts`, "Subtasks of a far task").
+
+#### Scenario: A copy of a draft
+- **WHEN** a source sends the draft of a subtask to this daemon
+- **THEN** the task here is linked, and its source is that daemon
+
+#### Scenario: A subtask of it
+- **GIVEN** a linked task with a fan-out step
+- **WHEN** its agent creates a subtask here
+- **THEN** the subtask is not linked, and its base in effect is the local branch
+  of its parent
+
+### Requirement: Linked task after the upgrade
+A legacy far task that its host has SHALL go on to its end after the upgrade of
+either daemon, as a far subtask of the task that the upgrade made from its goal.
+Its reports arrive, and it takes a cancel, a retry and a switch of its session.
+
+#### Scenario: A linked task under way
+- **GIVEN** a source with a legacy far task that is `in_progress` on `box`
+- **WHEN** both daemons are upgraded
+- **THEN** the source shows it as a subtask of the task from its goal, and it is
+  `finished` when `box` finishes it
+
+#### Scenario: A cancel
+- **GIVEN** that task
+- **WHEN** the user cancels it at the source
+- **THEN** `box` cancels it
+
+### Requirement: Unsent linked task at the upgrade
+A legacy far task that the source has not recorded as sent SHALL become a
+subtask that names its host, with its id, ticket, agents and dependencies. It
+goes to that host as each other far subtask (`hosts`, "Draft of a subtask with a
+named host").
+
+#### Scenario: A task that waited for a dependency
+- **GIVEN** a database with an unsent legacy far task for `box` that waits for a
+  dependency
+- **WHEN** the daemon is upgraded, and then the dependency finishes
+- **THEN** `box` runs the task under the same id
+- **AND** no linked goal is made
+
+### Requirement: Linked goal after the upgrade
+A linked goal SHALL become a task at the upgrade of its host, as each other goal
+does (see "Goal at the upgrade", "Status of a task from a goal"). Its linked
+tasks are its subtasks, and it ends when they end. No source ends it, and no
+source adds a task to it.
+
+#### Scenario: An active linked goal
+- **GIVEN** a host with an `active` linked goal with two linked tasks, one
+  `finished`
+- **WHEN** the host is upgraded, and then the second task finishes
+- **THEN** the task from the linked goal is `finished`, with no request of the
+  source
+
+#### Scenario: A source goal that was cancelled while the host was away
+- **GIVEN** a source whose goal was cancelled while `box` was away, with a
+  linked task under way there
+- **WHEN** both are upgraded and `box` returns
+- **THEN** `box` cancels the linked task, and the task from the linked goal is
+  then `finished`
+
+### Requirement: Far task of a goal at the upgrade
+A far task of a goal in the worker draft protocol SHALL be a far subtask of the
+task from that goal after the upgrade, with its id, host, dependencies and
+cached progress. The id of the source goal that its worker holds is the id of
+its parent, so neither daemon needs the other one to be upgraded.
+
+#### Scenario: A far task under way
+- **GIVEN** a source with an `active` goal and a far task that is `in_progress`
+  on `box`
+- **WHEN** the source is upgraded
+- **THEN** the far task is a subtask of the task from the goal, `in_progress` on
+  `box`, and its next report arrives
+
+#### Scenario: An upgraded worker
+- **GIVEN** a worker with the copy of a far task
+- **WHEN** the worker is upgraded
+- **THEN** the copy keeps its id, its step and its source
+
+### Requirement: Base of the comparison of a linked task
+The commit gate and the diff of a linked task SHALL compare against its fetched
+base in effect, and not against a local branch of that name.
+
+#### Scenario: A linked diff
+- **GIVEN** another host advanced the base
+- **WHEN** the diff of a linked task is read
+- **THEN** it holds only the commits of the task
+
+#### Scenario: A task with no parent
+- **GIVEN** a linked task with no parent, with the named base `release/2.1`, on
+  a worker whose checkout has no local `release/2.1`
+- **WHEN** its commit gate runs or its diff is read
+- **THEN** each compares against the fetched `release/2.1` of the remote
+
+#### Scenario: A subtask of a parent on the source
+- **GIVEN** a linked subtask whose parent is on `add-search-x1` on the source
+- **WHEN** its diff is read
+- **THEN** it holds only the commits of the subtask, and none of `add-search-x1`
+
+### Requirement: Source parent on a worker
+The worker SHALL answer `404` for the parent of a linked subtask, unless it has
+that task itself.
+
+#### Scenario: A read on the worker
+- **GIVEN** a worker with a linked subtask whose parent is on the source
+- **WHEN** a client reads that parent on the worker
+- **THEN** it answers `404`
+
 ## MODIFIED Requirements
 
 ### Requirement: Status of a task on its columns
@@ -817,15 +935,14 @@ When the daemon supplied the title, its owning agent MAY replace it once
 - **THEN** the title reaches both daemons and the branch is unchanged
 
 ### Requirement: Repository of a subtask
-A new subtask SHALL work in the repository of its parent, but see "Repository of
-a linked task".
+A new subtask SHALL work in the repository of its parent.
 
 #### Scenario: No repository in the create
 - **WHEN** a subtask is created with no `repo_id`
 - **THEN** it works in the repository of its parent
 
 #### Scenario: A different repository
-- **GIVEN** a parent that is not linked
+- **GIVEN** a parent in the repository `/src/alpha`
 - **WHEN** a create of a subtask of it names a `repo_id` that is not the
   repository of the parent
 - **THEN** it is refused and no task is made
@@ -920,6 +1037,210 @@ The named base of a task SHALL NOT change after the create.
 - **GIVEN** a `failed` task with the named base `release/2.1`
 - **WHEN** it is retried
 - **THEN** its named base is `release/2.1`
+
+### Requirement: Base of a linked task branch
+A new branch of a linked task (see "Linked task") SHALL start at the base in
+effect of the task, as it is fetched from the remote.
+
+#### Scenario: An advanced base
+- **GIVEN** another host advanced the base
+- **WHEN** a linked task starts
+- **THEN** its branch starts at the fetched remote base
+
+#### Scenario: A named base
+- **GIVEN** a worker draft with the named base `feature/search`
+- **WHEN** its task starts
+- **THEN** its branch starts at the fetched `feature/search` of the remote
+
+#### Scenario: A subtask of a parent on the source
+- **GIVEN** a linked subtask whose parent is on the branch `add-search-x1` on
+  the source
+- **WHEN** it starts
+- **THEN** its branch starts at the fetched `add-search-x1` of the remote
+  (`hosts`, "Push of the branch of a parent")
+- **AND** its worktree holds the specification that the parent committed
+
+### Requirement: Task on this daemon
+`CreateTaskRequest` SHALL take an optional string `host`. `local` creates a task
+on this daemon.
+
+#### Scenario: A local task
+- **GIVEN** `host` is `local`, or it is omitted and no other host is configured
+- **WHEN** a task is created
+- **THEN** it runs on this daemon
+
+### Requirement: Far task on a named host
+A `host` name other than `local` on `CreateTaskRequest` SHALL create a far task
+on that host (`hosts`, "Host check before a far task", "Protocol of new remote
+tasks", "Last known state", "Task with no parent on a named host", "Draft of a
+subtask with a named host", "Tree on a named host").
+
+#### Scenario: A named host
+- **WHEN** a create names a host
+- **THEN** the task is pinned to that host
+
+#### Scenario: A named host under a far parent
+- **GIVEN** a parent that runs on `box`
+- **WHEN** a create of a subtask names another host
+- **THEN** it is refused (`hosts`, "Named host under a far task")
+
+### Requirement: Task with no host
+An omitted `host` SHALL leave the choice to the daemon: it places the task when
+the task can start (`hosts`, "Placement of a task that names no host", "Task
+with a fan-out step and no host", "Placement of a subtask", "Subtasks of a far
+task", "Eligible host", "Ranking of eligible hosts", "Active tasks of a host",
+"Create that no host can run", "Host pending flag", "Inputs of a placement").
+
+#### Scenario: A placed task
+- **WHEN** a task with no host can start
+- **THEN** it goes to the eligible host with the fewest active tasks per core
+
+#### Scenario: A task on specification
+- **WHEN** a create of a task on `specification` names no host
+- **THEN** the task runs on this daemon, and its subtasks are placed
+
+### Requirement: Move of a task
+A move SHALL change the host of a task later (`hosts`, "Move route", "Movable
+tasks", "Checks of the new host", "Worker draft of a move", "Mark of a move off
+a worker", "Swap of the owner", "Move back to an earlier worker", "move_task
+tool").
+
+#### Scenario: A move to a far host
+- **GIVEN** a local task
+- **WHEN** it moves to a far host
+- **THEN** it keeps its id, ticket, agents, dependencies and parent
+
+### Requirement: Host of a task
+`TaskDto.host` SHALL be `local` for a task on this daemon, else the name of its
+host.
+
+#### Scenario: A far task
+- **WHEN** a client reads a far task
+- **THEN** `host` names its host
+
+### Requirement: Unreachable host of a far task
+`TaskDto.host_unreachable` SHALL be true while the host of a far task is not
+`ready` (`hosts`, "Unreachable flag of a far task"). It is always false for a
+`local` task.
+
+#### Scenario: A ready host
+- **GIVEN** a far task whose host is `ready`
+- **THEN** `host_unreachable` is false
+
+### Requirement: Merge of a far task
+A far task SHALL count as merged when its host reports it `finished`. A far
+subtask whose parent runs on this daemon and has a branch counts as merged only
+after that parent has the squash (`hosts`, "Finished far task", "Finish of a far
+subtask").
+
+#### Scenario: A finished report
+- **WHEN** the host of a far task reports it `finished`
+- **THEN** the far task is merged
+
+#### Scenario: A squash that the parent lacks
+- **GIVEN** a far subtask of a parent on this daemon, which its host reports
+  `finished`
+- **WHEN** a file of the worktree of its parent blocks its squash
+- **THEN** it does not count as merged, and no dependent of it starts
+
+#### Scenario: A subtask of a far parent
+- **GIVEN** a subtask that a worker made for a far task
+- **WHEN** the worker reports it `finished`
+- **THEN** it counts as merged, and the source merges nothing for it
+
+### Requirement: Mirror of a far write
+The source SHALL mirror the result of a write to a sent legacy far task.
+
+#### Scenario: A written task
+- **WHEN** a write to a sent far task returns
+- **THEN** the source shows the result
+
+### Requirement: Remote worker draft
+A remote worker draft SHALL store its source reference and execution context,
+and no task for its parent.
+
+#### Scenario: A new draft
+- **WHEN** a remote draft is created on a worker
+- **THEN** it has its context, and the worker has no task for its parent
+
+### Requirement: Parent of a draft
+The parent of a remote worker draft SHALL be the parent of the task on the
+source, and none for a task with no parent.
+
+#### Scenario: A read
+- **WHEN** a client reads a draft
+- **THEN** its parent is the id of the parent on the source
+
+### Requirement: Dependencies of remote execution
+Dependencies SHALL belong to source coordination. Workers accept no task
+dependencies in a draft. The dependencies between subtasks that a worker made
+for a far task belong to that worker (`hosts`, "Subtasks of a far task").
+
+#### Scenario: A dependency on a worker
+- **WHEN** a worker is asked to take task dependencies for remote execution
+- **THEN** it refuses them
+
+#### Scenario: Two subtasks that a worker made
+- **GIVEN** a far task with two subtasks that its worker made, one of which
+  depends on the other
+- **WHEN** the first one is `finished`
+- **THEN** the worker starts the second one, with no request of the source
+
+### Requirement: Source references for remote tasks
+New remote tasks SHALL use source references (`hosts`, "Protocol of new remote
+tasks", "Conditions of an authorization", "Failure request for a failed
+dependency", "Referenced tasks in source views", "Worker resolution by daemon
+ID", "Freshness of references", "No stored agent messages", "Cancel intent",
+"Usage of far subtasks").
+
+#### Scenario: A new remote task
+- **WHEN** a remote task is created
+- **THEN** the worker holds a source reference for it
+
+### Requirement: Existing mirrors
+Existing mirrors SHALL keep the rules of the legacy far tasks (see "Linked task
+after the upgrade", "Write to a sent far task", "Mirror of a far write").
+
+#### Scenario: A mirror from before
+- **GIVEN** an existing mirrored far task
+- **WHEN** it is written or its parent is cancelled
+- **THEN** it behaves as a legacy far task
+
+### Requirement: Complete step with no workflow
+The agent's `complete_step` on a task with no workflow SHALL end the task
+`finished`.
+
+#### Scenario: A complete step
+- **WHEN** the agent calls `complete_step`
+- **THEN** the task is `finished`
+
+#### Scenario: A remote task that completes
+- **GIVEN** a remote task with no parent and no workflow
+- **WHEN** its agent calls `complete_step`
+- **THEN** the task ends `finished`
+
+### Requirement: Fail step with no workflow
+The agent's `fail_step` on a task with no workflow SHALL end the task `failed`.
+
+#### Scenario: A fail step
+- **WHEN** the agent calls `fail_step`
+- **THEN** the task is `failed`
+
+#### Scenario: A remote task that fails
+- **GIVEN** a remote task with no parent and no workflow
+- **WHEN** its agent calls `fail_step`
+- **THEN** the task ends `failed`
+
+### Requirement: Failed dependency of a far task
+A dependency that failed or was cancelled SHALL fail a `pending` far task before
+an agent of it starts on its host, as any waiting task fails (see "Failure from
+a failed dependency").
+
+#### Scenario: A failed dependency
+- **GIVEN** a `pending` far task
+- **WHEN** its dependency fails with no automatic retry due
+- **THEN** it is `failed`, and no agent of it starts on its host (`hosts`,
+  "Failure request for a failed dependency")
 
 ## REMOVED Requirements
 
@@ -1052,3 +1373,149 @@ a goal keeps the named base of the goal (see "Goal at the upgrade").
 **Reason**: The store holds no goal: a task with no parent does the work of a
 goal.
 **Migration**: See "Base in effect of a task with no parent".
+
+### Requirement: Linked goal on creation
+**Reason**: The path of linked goals is gone. Each far task uses the worker
+draft protocol.
+**Migration**: See `hosts`, "Protocol of new remote tasks". For the linked goals
+that exist, see "Linked goal after the upgrade".
+
+### Requirement: Linked object of a goal
+**Reason**: The path of linked goals is gone. Each far task uses the worker
+draft protocol.
+**Migration**: See `hosts`, "Protocol of new remote tasks". For the linked goals
+that exist, see "Linked goal after the upgrade".
+
+### Requirement: OpenAPI description of the link
+**Reason**: The path of linked goals is gone. Each far task uses the worker
+draft protocol.
+**Migration**: See `hosts`, "Protocol of new remote tasks". For the linked goals
+that exist, see "Linked goal after the upgrade".
+
+### Requirement: No planning for a linked goal
+**Reason**: The path of linked goals is gone. Each far task uses the worker
+draft protocol.
+**Migration**: See `hosts`, "Protocol of new remote tasks". For the linked goals
+that exist, see "Linked goal after the upgrade".
+
+### Requirement: Repeated create of a linked goal
+**Reason**: The path of linked goals is gone. Each far task uses the worker
+draft protocol.
+**Migration**: See `hosts`, "Protocol of new remote tasks". For the linked goals
+that exist, see "Linked goal after the upgrade".
+
+### Requirement: Create after an ended linked goal
+**Reason**: The path of linked goals is gone. Each far task uses the worker
+draft protocol.
+**Migration**: See `hosts`, "Protocol of new remote tasks". For the linked goals
+that exist, see "Linked goal after the upgrade".
+
+### Requirement: One linked goal for overlapping creates
+**Reason**: The path of linked goals is gone. Each far task uses the worker
+draft protocol.
+**Migration**: See `hosts`, "Protocol of new remote tasks". For the linked goals
+that exist, see "Linked goal after the upgrade".
+
+### Requirement: Named base in a repeated linked create
+**Reason**: The path of linked goals is gone. Each far task uses the worker
+draft protocol.
+**Migration**: See `hosts`, "Protocol of new remote tasks". For the linked goals
+that exist, see "Linked goal after the upgrade".
+
+### Requirement: Dependencies in a linked goal
+**Reason**: The path of linked goals is gone. Each far task uses the worker
+draft protocol.
+**Migration**: See "Dependencies of remote execution".
+
+### Requirement: Origin task of a task
+**Reason**: The path of linked goals is gone. Each far task uses the worker
+draft protocol. A far task has one id on both daemons.
+**Migration**: See "Stable task ID of a draft" and "Repeated creation of a
+draft". For the linked tasks that exist, see "Linked task after the upgrade".
+
+### Requirement: Origin task only in a linked goal
+**Reason**: The path of linked goals is gone. Each far task uses the worker
+draft protocol. A far task has one id on both daemons.
+**Migration**: See "Stable task ID of a draft" and "Repeated creation of a
+draft". For the linked tasks that exist, see "Linked task after the upgrade".
+
+### Requirement: One task for each origin task
+**Reason**: The path of linked goals is gone. Each far task uses the worker
+draft protocol. A far task has one id on both daemons.
+**Migration**: See "Stable task ID of a draft" and "Repeated creation of a
+draft". For the linked tasks that exist, see "Linked task after the upgrade".
+
+### Requirement: New task in an ended linked goal
+**Reason**: The path of linked goals is gone. Each far task uses the worker
+draft protocol. A far task has one id on both daemons.
+**Migration**: See "Stable task ID of a draft" and "Repeated creation of a
+draft". For the linked tasks that exist, see "Linked task after the upgrade".
+
+### Requirement: Task list by origin task
+**Reason**: The path of linked goals is gone. Each far task uses the worker
+draft protocol. A far task has one id on both daemons.
+**Migration**: See "Stable task ID of a draft" and "Repeated creation of a
+draft". For the linked tasks that exist, see "Linked task after the upgrade".
+
+### Requirement: Origin task on another host
+**Reason**: The path of linked goals is gone. Each far task uses the worker
+draft protocol. A far task has one id on both daemons.
+**Migration**: See "Stable task ID of a draft" and "Repeated creation of a
+draft". For the linked tasks that exist, see "Linked task after the upgrade".
+
+### Requirement: Origin task with no host
+**Reason**: The path of linked goals is gone. Each far task uses the worker
+draft protocol. A far task has one id on both daemons.
+**Migration**: See "Stable task ID of a draft" and "Repeated creation of a
+draft". For the linked tasks that exist, see "Linked task after the upgrade".
+
+### Requirement: Repository of a linked task
+**Reason**: The path of linked goals is gone. Each far task uses the worker
+draft protocol.
+**Migration**: See "Repository of a subtask". A linked task that exists keeps
+its repository ("Linked task after the upgrade").
+
+### Requirement: Gate and diff of a linked task
+**Reason**: The store holds no goal: its scenario named a task with none.
+**Migration**: See "Base of the comparison of a linked task".
+
+### Requirement: Dependencies of a legacy far task
+**Reason**: A legacy far task that was not sent is a usual subtask after the
+upgrade.
+**Migration**: See "Origin daemon holds dependencies" and `hosts`, "Conditions
+of an authorization".
+
+### Requirement: Write to a held far task
+**Reason**: A legacy far task that was not sent is a usual subtask after the
+upgrade.
+**Migration**: A cancel of a far subtask waits for its worker (`hosts`, "Cancel
+intent"), and each other write needs a `ready` host ("Host of a far write").
+
+### Requirement: Ending of the linked goals
+**Reason**: The path of linked goals is gone. Each far task uses the worker
+draft protocol.
+**Migration**: See "Linked goal after the upgrade", and `hosts`, "Cancellation
+of a parent with far subtasks" and "Cancel intent".
+
+### Requirement: Ending for a down host
+**Reason**: The path of linked goals is gone. Each far task uses the worker
+draft protocol.
+**Migration**: See "Linked goal after the upgrade", and `hosts`, "Cancellation
+of a parent with far subtasks" and "Cancel intent".
+
+### Requirement: Source goal on the worker
+**Reason**: The store holds no goal: a parent stands where a source goal stood.
+**Migration**: See "Source parent on a worker".
+
+### Requirement: Local task without a goal
+**Reason**: The store holds no goal: one rule covers each task.
+**Migration**: See "Task on this daemon".
+
+### Requirement: Far task without a goal
+**Reason**: The store holds no goal: one rule covers each task.
+**Migration**: See "Far task on a named host" and `hosts`, "Task with no parent
+on a named host".
+
+### Requirement: Placement of a task without a goal
+**Reason**: The store holds no goal: one rule covers each task.
+**Migration**: See "Task with no host".
