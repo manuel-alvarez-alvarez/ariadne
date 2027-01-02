@@ -250,9 +250,11 @@ waits for it, and by the daemon, when a fan-out step that is last ends
 
 ### Requirement: Goal at the upgrade
 The upgrade SHALL make one task with no parent from each goal. The task keeps
-the id, the title, the description, the repository, the named base, the
-sessions, the events and the usage of the goal, and it has no branch and no
-worktree of its own. After the upgrade, the store holds no goal.
+the id, the title, the repository, the named base, the sessions, the events and
+the usage of the goal, and it has no branch and no worktree of its own. Its
+description is the description of the goal, then the text of the approved
+revision of the plan document of the goal, or of the last revision where none is
+approved. After the upgrade, the store holds no goal and no plan document.
 
 #### Scenario: A goal with a named base
 - **GIVEN** a database with the goal `Ship search`, which has the named base
@@ -262,6 +264,24 @@ worktree of its own. After the upgrade, the store holds no goal.
   repository and the named base of that goal
 - **AND** that session and that usage belong to the task
 - **AND** the task has no branch, and no goal is left
+
+#### Scenario: A goal with an approved plan
+- **GIVEN** a database with an `active` goal whose plan document has three
+  revisions, of which revision 2 is approved
+- **WHEN** the daemon upgrades it
+- **THEN** the description of its task is the description of the goal, and then
+  the text of revision 2
+
+#### Scenario: A goal with no approved revision
+- **GIVEN** a database with a `cancelled` goal whose plan document has two
+  revisions, none approved
+- **WHEN** the daemon upgrades it
+- **THEN** the description of its task ends with the text of revision 2
+
+#### Scenario: A goal with no plan document
+- **GIVEN** a database with a `completed` goal that has no plan document
+- **WHEN** the daemon upgrades it
+- **THEN** the description of its task is the description of the goal
 
 #### Scenario: A second open of the database
 - **GIVEN** an upgraded database
@@ -303,6 +323,23 @@ no agent of it starts.
 - **THEN** its task is `cancelled`, with a reason that names the upgrade and the
   new task
 - **AND** the session of its orchestrator is kept, and does not run
+
+### Requirement: Tasks of a goal in planning at the upgrade
+The upgrade SHALL cancel each task of a goal in `planning` that is not
+`finished` or `cancelled`. Such a task becomes a `cancelled` subtask of the
+`cancelled` task of that goal (see "Goal in planning at the upgrade"), and its
+reason names the upgrade and the new task, as the reason of its parent does. No
+agent of it starts. A `finished` task of that goal stays a `finished` subtask,
+as history.
+
+#### Scenario: The tasks of a goal in planning
+- **GIVEN** a database with a goal in `planning` that has one task `finished`,
+  one `pending` and one `failed`
+- **WHEN** the daemon upgrades it and runs
+- **THEN** the second and the third are `cancelled` subtasks of the `cancelled`
+  task of the goal, each with a reason that names the upgrade and the new task
+- **AND** the first is a `finished` subtask of it
+- **AND** no agent of the three starts
 
 ### Requirement: New task for a goal in planning
 For each goal in `planning`, the upgrade SHALL also create one new task with no
@@ -392,7 +429,9 @@ upgrade, and no approval gates the start of the agent of its first step.
 The upgrade SHALL make each task of a goal a subtask of the task of that goal.
 The subtask keeps its id, status, step, saved columns, branch, worktree, agents,
 dependencies, sessions, events and usage, and it runs to its end on those
-columns. Its workflow name is the name of the workflow of its goal.
+columns. Its workflow name is the name of the workflow of its goal. A task of a
+goal in `planning` keeps each of those but its status (see "Tasks of a goal in
+planning at the upgrade").
 
 #### Scenario: A task in review
 - **GIVEN** a database with an `active` goal with the named base

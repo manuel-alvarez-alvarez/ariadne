@@ -54,8 +54,9 @@ workflow, and the default workflow is specification-first.
   old two.
 - **The specification flow.** A specification agent writes the specification on
   the branch of the task. A review agent reviews it, and the user approves it. A
-  planning agent, with the `orchestration` skill, then creates and staffs one
-  subtask for each item of the work list, and attends them. A validation agent
+  planning agent, with the `orchestration` skill, then creates and staffs the
+  subtasks, so that each item of the work list is in one subtask, and attends
+  them. A validation agent
   validates the whole branch, and a failure goes back to the planning agent.
   After a pass, the validation agent closes the specification, and the task
   lands. The last landing squashes the whole branch. **BREAKING**: the plan
@@ -95,8 +96,9 @@ Out of scope:
 ### New Capabilities
 
 - `specification-tools`: the specification tool of a repository, the pinned
-  OpenSpec, the skills that a step gets for it, the initialization of a repository
-  and the check of `ariadne doctor`. Its delta comes with the flow.
+  OpenSpec, the skill that an agent gets for it, the initialization of a
+  repository, the validation and the close of a specification, and the check of
+  `ariadne doctor`.
 
 ### Modified Capabilities
 
@@ -125,8 +127,11 @@ The flow, which later deltas of this change state:
   `mcp-tool-surface`: the changed skills, prompts and tools.
 - `needs-attention` and `scheduler-attention-and-watchdogs`: the item of a task
   that waits for its approval, and the wake of the agent of a fan-out step.
-- `install-service-and-release` and `pull-requests`: the doctor check, and the
-  request of the last landing.
+- `install-service-and-release` and `pull-requests`: an installer that needs no
+  Node, and the request of a task with subtasks.
+- `acp-runtime`, `agent-launch`, `posts-to-a-session`, `models-effort-and-pins`,
+  `explanations` and `agent-install`: no plan mode, and each requirement that
+  named a goal names the task.
 
 The surfaces and the hosts, which the last deltas of this change state:
 
@@ -138,10 +143,9 @@ The surfaces and the hosts, which the last deltas of this change state:
 - `goal-and-task-lifecycle`, `workflows` and
   `repositories-branches-and-worktrees`: the requirements about linked goals, far
   tasks and worker drafts, which depend on the host protocol.
-- Each other capability that names a goal: `acp-runtime`, `agent-install`,
-  `agent-launch`, `babysitting-a-request-by-hand`, `explanations`,
-  `forge-integration`, `issues-and-goals`, `metrics`, `models-effort-and-pins`,
-  `posts-to-a-session`, `reviewing-a-request` and `sessions-terminals-and-logs`.
+- Each other capability that names a goal: `babysitting-a-request-by-hand`,
+  `forge-integration`, `issues-and-goals`, `metrics`, `reviewing-a-request` and
+  `sessions-terminals-and-logs`.
 
 ## Impact
 

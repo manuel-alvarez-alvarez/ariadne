@@ -966,6 +966,13 @@ created again on the `specification` workflow.
 
 - The goal becomes a `cancelled` task with its id and its sessions, as each other
   goal becomes a task. Its reason names the upgrade and the new task.
+- Each task of the goal that is not `finished` or `cancelled` becomes a
+  `cancelled` subtask of that `cancelled` task, with a reason that names the
+  upgrade and the new task too. A `finished` task stays a `finished` subtask, as
+  history (point 38). *Reason:* a goal in planning can hold a task from an
+  earlier release (`planning-a-goal`, "Held task of an earlier release"), which
+  waits for an approval that never comes now. A cancelled parent with a subtask
+  that could start would do work that no specification covers.
 - One new task with no parent takes its place. It has the title, the repository
   and the named base of the goal. Its description is the description of the goal
   and then the text of the last plan revision, so the agent of `specify` of the
@@ -1095,6 +1102,155 @@ column" and their like keep the words "line" and "column". A key of a YAML step
 is still a line, and an agent step is the column of each present requirement
 (`workflows`, "Forms of a step"). A rename of each title would change each
 citation of it for no change of behavior.
+
+### 18. The skills of the flow
+
+The user decided the split: `spec-writing` questions the user hard before it
+writes, and `orchestration` only splits, staffs and attends. Ariadne ships
+fifteen skills. Three are new: `spec-review`, `validation` and `openspec`. This
+table says, for each skill of the release before, what the flow changes and what
+stays (`skills-and-staffed-agents`).
+
+| Skill | What changes | What stays |
+| --- | --- | --- |
+| `orchestration` | It loses each question rule, the plan document, plan mode and the wait for an approval. Its steps are: read the task and its specification, split the work list, write each ticket, staff, pass the work, attend. It asks the user only when a task cannot go on, and it returns the work where the specification is wrong | The unit of work, the four sections of a ticket, the dependency rules, the staffing and model rules, the answer to a failed task, and the rule that a task that talks to the user holds one open question |
+| `spec-writing` | It asks the user itself, with each question rule that `orchestration` held. It writes in the format of the specification tool, with a work list. It commits when no point is open, and asks nobody to agree. It has a rule for a return | Claims that a test can check, the scope with its boundaries, one commit, no code |
+| `coding` | Where the ticket names a specification, it reads it, builds the named items, marks them in the work list in its commit, and changes no requirement | Each other step and rule |
+| `code-review` | Where the ticket names a specification, it judges the change against it too. A changed requirement and an unmarked item are must-fix | Each other step and rule, and its lens for a specification in a diff |
+| `merge` | One failure rule more: a fast-forward that a file of the checkout blocks goes to the requester, and is no moved base | Each step. The checkout that it fast-forwards is the one that the briefing names (Decision 10) |
+| `pr-babysit` | Nothing in its text. The request of a task with subtasks has the branch of the task as its head, and no subtask of a shipped workflow holds the skill | Each step and rule |
+| `architecture-review`, `conflict-resolution`, `documentation`, `research`, `explainer`, `pr-reviewer` | Nothing | The whole text |
+
+`spec-review` is a skill of its own again. An earlier release merged it into
+`code-review`, because each staffing held both. The `review-spec` step holds it
+alone, before any code exists, so the count that justified the merge no longer
+applies. `code-review` keeps its lens for a specification in a diff.
+
+*Alternative:* `review-spec` names `code-review`. Rejected by the user (change 7):
+that skill reads a diff of code against a ticket, and ends with a verdict for
+each criterion of a ticket.
+
+*Alternative:* `validation` repairs what it finds. Rejected: the agent that
+judges the result would then judge its own work. A failure goes to `plan`, and a
+subtask repairs it.
+
+### 19. Where each question rule went
+
+The present `orchestration` skill holds the question rules. Each one moves, and
+none is lost:
+
+| Rule of `orchestration` | Where it is now |
+| --- | --- |
+| Ask every open point, one question at a time, and only where the answer changes what gets built | `skills-and-staffed-agents`, "Question rules of spec-writing"; `planning-a-goal`, "Questions until nothing is open" |
+| Ask with the question tool, not in turn text; one question in each call; the answer is the tool result, so go on in the same turn; ask the next question after the answer; no second question in the context or the options | "Form of a question in spec-writing"; `planning-a-goal`, "No question in the turn text", "One question for each call", "Next question in the same turn" |
+| The five parts of a question, and the recommended option first with "(Recommended)" and its reason | "Form of a question in spec-writing"; `planning-a-goal`, "Form of a question", "Parts of a question in the tool" |
+| Ask nothing that a stage settles; ask nothing about the tasks, the models, the tracer size or the dependencies; ask no approval question | "Question rules of spec-writing"; `planning-a-goal`, "No question about the decisions", "No question about what a column settles" |
+| A turn while a question is open | "Form of a question in spec-writing"; `planning-a-goal`, "Turn while a question is open" |
+| The rules for a text that comes back: keep the edits of the user, repair only what broke, ask a point that opens, list each change with its reason | "Return in spec-writing"; `planning-a-goal`, "Return of a specification", "Question in a review", "List of the changes" |
+| The four excuses of "Do not tell yourself" about a clear goal, two questions in one call, and an agreement | "Question rules that left orchestration" |
+| A task that is a conversation with the user holds one open question | It stays in `orchestration` ("Question rules that left orchestration"; `planning-a-goal`, "Chain of tasks that talk to the user") |
+
+`spec-writing` asks no question of agreement. The review of `review-spec` and
+the `approved` gate are the agreement, so a question before the commit would ask
+the user two times.
+
+### 20. The seat of each agent, and the requester
+
+The agent of each fan-out step has the `orchestrator` seat, and each other step
+agent has the `agent` seat, the agent of `specify` too (point 37). The tools of
+the `orchestrator` seat are those of today without `read_plan`, `write_plan` and
+`complete_goal`, and with `complete_step` and `fail_step`. A save refuses
+`orchestration` on a step with no `subflow` and on a member of a parallel step,
+with a text of its own (`workflows`, "Step that can name orchestration").
+
+The requester of a seat text depends on the task. For an agent of a subtask it
+is the orchestrator, reached with `post_to_session`. A task with no parent has
+no orchestrator, so the requester of each of its agents is the user
+(`prompts-and-simplified-technical-english`, "Requester by the parent of a
+task"). The question rule by seat changes with it: the orchestrator asks only
+when a subtask cannot go on, and an agent asks where its skill says or where the
+task cannot go on.
+
+*Alternative:* the agent of `specify` has the `orchestrator` seat, because it
+talks to the user. Rejected: that seat has the tools that create and staff
+subtasks, and `specify` creates none.
+
+### 21. One skill for each specification tool
+
+Ariadne ships one skill for each specification tool, and the first is `openspec`
+(point 34). The daemon adds it, after the skills of the step and the skill of
+the landing, to each agent that holds `spec-writing`, `spec-review`, `validation`
+or `orchestration`. The develop and the review agent of a subtask do not get it:
+their ticket names the specification and its items. The user can edit the skill
+as each other one. Its text keeps the rule of Decision 14 of the plan: a command
+of the repository's own wins over the pinned one.
+
+The pinned command comes from one constant, and it is in the supplement of the
+skill alone, because a shipped skill names no version. The skill says to
+initialize a repository that has no `openspec/` folder, on the branch of the
+task. So the base branch gets the folder when the task lands, and not before.
+
+`ariadne doctor` reports a host with no Node as a warning. A failure would be
+wrong for a host that runs only `develop-review-land`.
+
+*Alternative:* the flow skills name OpenSpec. Rejected: the seam would be in
+four skills, and a second tool would change each of them.
+
+*Alternative:* the daemon runs the validation and the close. Rejected for this
+change: a command of the repository's own must win, and only an agent reads the
+rules of the repository.
+
+### 22. The attention of a task that waits
+
+A task that waits for its approval raises one attention item, from a producer
+that reads the task and its transitions alone. No agent of it is nudged while it
+waits. A task that waits for its subtasks raises no item by itself: each subtask
+raises its own, and the daemon ends the step. So each item and each repeat for a
+goal with no task left goes, and so does each planning item.
+
+The orchestrator of a waiting task is kept and never nudged. It is resumed to
+hear of a failed subtask. Where it cannot start then, the task keeps its wait,
+each subtask runs on, and one item tells the user (point 36). The task has a
+give-up mark for it, and a failed subtask then shows its own item at once.
+Before the pass of its step, that agent is a step agent as each other one, and
+the task fails.
+
+*Alternative:* the task fails when its orchestrator cannot start after the
+pass. Rejected: the subtasks under way would lose their parent for a defect of
+one session, and a retry of the task starts at `specify`.
+
+### 23. No plan mode
+
+No agent works in plan mode. The agent of `specify` writes files and commits,
+which plan mode forbids, and the orchestrator calls tools that change the
+store. So each plan mode requirement of `acp-runtime` goes, with the answers
+that the daemon gave for `ExitPlanMode` and for the tools of Ariadne in plan
+mode. Each tool of each session gets the answer of the permission mode of its
+repository. The call that puts Claude in `default` at a launch stays.
+
+### 24. The plan document at the upgrade
+
+A goal keeps its plan at the upgrade as text (point 35). The description of the
+task that the upgrade makes from a goal is the description of the goal, and
+then the text of the approved revision of its plan document, or of the last
+revision where none is approved. The store then holds no plan document. This
+task changed `goal-and-task-lifecycle`, "Goal at the upgrade" for it, which
+`spec-model` wrote.
+
+*Alternative:* the plan document is deleted. Rejected: the orchestrator of an
+`active` goal still attends its subtasks, and it reads the plan for the reason
+of each one.
+
+### 25. The supplements and their caps
+
+Thirteen supplements ship. The `orchestration` supplement loses the form of the
+plan document and the three removed calls, and it gets `complete_step` and
+`fail_step`: its cap goes from 2,800 to 1,900. `spec-review` and `validation`
+get a supplement of the `agent` seat with the two step calls, as `code-review`
+has, with caps of 300 and 350. `openspec` gets the same supplement for the
+`agent` and the `orchestrator` seat, with the pinned command, and a cap of 600
+for each. The total is 7,980. The build task argues each cap in the
+documentation of its test, as the present caps are argued.
 
 ## Risks / Trade-offs
 
@@ -1314,46 +1470,57 @@ The reviewed format, which the user agreed to:
 | Squash | `plan` makes no squash and has no gate. The last landing squashes the whole branch. A subtask starts only after the agent of its fan-out step passed it |
 | Shipped workflows | The text of Decision 2, whole, with each name, each description and each rank list |
 
+The answers to points 34 to 38, which the task of the flow sent. The user told
+the orchestrator to take the recommended option of each of points 34 to 37, and
+to agree for them where the text matches their answers. Point 38 came with that
+agreement:
+
+| Point | Answer |
+| --- | --- |
+| 34. Where the pinned OpenSpec reaches an agent | Ariadne ships one skill for each specification tool, and the first is `openspec`. The daemon adds it to each agent that holds `spec-writing`, `spec-review`, `validation` or `orchestration`. The user can edit it. Its text keeps the rule that a command of the repository's own wins over the pinned one |
+| 35. The plan document of a goal at the upgrade | The description of the converted task is the description of the goal, and then the text of the approved revision, or of the last revision where none is approved |
+| 36. The agent of `plan` that cannot start | After the pass, the task keeps its wait, each subtask runs on, and one attention item tells the user. Before the pass, the task fails, as for each other step agent |
+| 37. The seat of each agent | The agent of each fan-out step has the `orchestrator` seat, with the tools of today without `read_plan`, `write_plan` and `complete_goal`, and with `complete_step` and `fail_step`. Each other step agent has the `agent` seat. A save refuses `orchestration` on a step with no `subflow` and on a member, with a text of its own |
+| 38. The tasks of a goal in `planning` at the upgrade | The upgrade cancels each task of such a goal that is not `finished` or `cancelled`. It becomes a `cancelled` subtask of the `cancelled` task, and its reason names the upgrade and the new task, as the reason of its parent does. A `finished` task stays `finished`, as history |
+
+Six decisions of that task, which the orchestrator agreed to as the answers of
+the user already give them:
+
+| Decision | What it says |
+| --- | --- |
+| Questions | The agent of `specify` asks with the question tool of its client. Each question rule moves to `spec-writing`, which asks no question of agreement |
+| `orchestration` | It keeps the split, the tickets, the staffing, the model rules and the attention. It asks the user only when a subtask cannot go on, and it fails its step where the specification is wrong |
+| The work list | The developer of a subtask marks its items in its commit, and changes no requirement of the approved specification. `validation` fails where an item is open |
+| `ariadne doctor` | A host with no Node is a warning, and not a failure |
+| Removed rules | Each plan mode requirement of `acp-runtime` goes. Each item and each repeat for a goal with no task left goes |
+| Items for later tasks | Each item that the flow leaves to `spec-surfaces` or to `spec-hosts` is in the list below |
+
 ## Open points
 
-No point is open. Each point that this task sent has its answer in "Answers of
-the user", and the text is written to those answers.
+No point is open. Each point that the tasks of the model and of the flow sent
+has its answer in "Answers of the user", and the text is written to those
+answers.
 
 ## Requirements left to the later tasks of this change
 
 Each of these still names a goal, a plan, the orchestrator or the text form, or
 depends on a part that a later task states. This task did not change them.
 
-**`spec-flow`** (the flow, the orchestrator seat, the plan document, the
-briefings, the shipped workflows):
+**`spec-flow`** changed or removed each requirement of its list, and added the
+new text that the model needed from the flow (Decisions 18 to 25). It left these
+as they are, because each is still true of the new flow:
 
-- `workflows`: "The develop-review-merge workflow", "The develop-review-pr
-  workflow", "Last column of a shipped workflow", "Landing by the develop
-  session", "Request kept by the develop session", "Return to develop", "Skills
-  of the shipped develop agent", "No other shipped workflow", "Seeding of the
-  workflows", "The pr-babysit skill in a column", the last sentence of "Ranks
-  line" (which names planning), "Choice of a model by the orchestrator", "Skills
-  that a column can name", "Skills that a step agent can load", "Failed check on
-  no file of the task", "Failure that the change did not cause", "Task of a goal
-  in planning", "Earlier task with unstaffed columns", "Runnable task with an
-  unstaffed column", "Session column counts as staffed", "Step of a session with
-  no agent", "Workflow in the orchestrator briefing", "Briefing line of a session
-  column", "Task tool texts", "Seats of a session".
+- `workflows`: "Return to develop", "Seeding of the workflows", "Choice of a
+  model by the orchestrator", "Briefing line of a session column", "Task tool
+  texts" and "Seats of a session". The sixteen requirements that name the `pr`
+  column also stay: that column is each step whose landing is a request
+  (`workflows`, "Rules of a landing step").
 - `goal-and-task-lifecycle`: "Who cancels a task" and "Retry with an unstaffed
-  column", which cite `planning-a-goal`.
-- New text that the model needs from the flow: the YAML text of the two shipped
-  workflows, step by step (Decision 2); the skills `spec-writing`, `spec-review`
-  and `validation`, and what changes in `orchestration`; the change of "Skills
-  that a column can name", so that `plan` can name `orchestration`; how
-  `validate` closes the specification; the attention item and the quiet rule of
-  a task that waits for its approval or for its subtasks; the delivery mark of
-  each member of a parallel step in `scheduler-attention-and-watchdogs`,
-  "Delivery mark of a step entry" (Decision 4); the `Repo:` line of a
-  landing step of a subtask (Decision 10); what the agent of a landing step
-  does when an uncommitted change of the parent blocks the fast-forward, where
-  `workflows`, "Base that moved" now sends it back to the fetch (Decision 10); the rule that the agents of `review-spec` and of `plan` write
-  no file (Risks); the request of a subtask (Risks); the plan document of an
-  `active`, a `completed` or a `cancelled` goal at the upgrade.
+  column". They cite the capability `planning-a-goal`, which still states the
+  answer of the orchestrator to a failed subtask.
+- `planning-a-goal` keeps its folder name, for the reason of Decision 16. In it,
+  "the orchestrator" is the agent of a fan-out step (`planning-a-goal`, "Agents
+  of the specification workflow").
 
 **`spec-surfaces`** (the routes, the fields, the commands and the screens):
 
@@ -1376,6 +1543,31 @@ briefings, the shipped workflows):
   send the text whole and need no change. The examples of the manual do, and
   the manual says that `ariadne workflow show` prints the converted text of a
   stored workflow.
+- `needs-attention`: "Attention count in the header", "Attention blocks on the
+  Goals board", "Fields of an attention item", "Events that invalidate the
+  list", "Source of the client items", "Raw statuses and flags", "JSON output of
+  the CLI", "Rows of a missing read", "Targets of recovery rows" and "Work of an
+  affected session". The flow adds the item of a task that waits for its
+  approval and the item of a given-up orchestrator of a waiting task: their
+  kind, their fields and their target in each client are a surface.
+- `mcp-tool-surface`: "Compact results" and "Result fields of reads", which
+  name `goal_steps` and `GET /v1/tasks?goal=`. `list_tasks` of an orchestrator
+  gives the subtasks of its own task.
+- `command-line-interface`: "Tool checks of doctor" gets the check of `node`
+  and `npx` (`specification-tools`, "Node check of doctor"). The command that
+  attaches the user to the session of an agent that asks takes the place of
+  `ariadne goal attach` (`planning-a-goal`, "Answer in the terminal").
+- `sessions-terminals-and-logs`: "No revive for a cancelled goal", which
+  `agent-launch`, "No revive for a cancelled task" now states for a task.
+- `desktop-app`: the Plan tab goes with the plan document. "Plan tab of an
+  orchestrator session", "Height of the Plan tab" and "New task only on an
+  active goal" cite removed requirements (see the citations below).
+- New surfaces that the flow needs: the default agents of the four steps of
+  `specification` in a create, and their models; the creation of a task from an
+  issue, whose `Closes` line the first agent gets
+  (`prompts-and-simplified-technical-english`, "Closes line of a task from an
+  issue"); the scope `specification` of the `openspec` skill in the skill
+  routes and on the Skills screen.
 - New surfaces that the model needs: the parent and the fan-out step in a create of
   a subtask, the approval and the send back of a step, the wait of a task (for
   its approval or for its subtasks) and the state of each member of a parallel
@@ -1399,6 +1591,22 @@ briefings, the shipped workflows):
 - `repositories-branches-and-worktrees`: "Base of a linked goal branch".
 - `hosts` "Workflow push route" and `daemon-link` "Digest of a workflow": what
   the push of a document does between two hosts on two releases.
+- `planning-a-goal`: "Start of a linked goal", "Task posts to a linked goal" and
+  "Scheduling of a linked task".
+- `mcp-tool-surface`: "Columns of a remote task", "Linked goals", "Held tasks of
+  a mirror" and each requirement of the host tools.
+- `posts-to-a-session`: the `source_post` frame. The flow changed only the words
+  "source goal" in "Delivery of a source_post frame", "Prompt of a source_post",
+  "Frame with no live orchestrator" and "Dropped post notice".
+- `scheduler-attention-and-watchdogs`: "Queue of an ended task", which names a
+  task without a local goal.
+- `plan-documents` is removed whole. Its checks of a far host ("Task on a far
+  host" to "Efforts that a far host checks") and its worker drafts ("Draft on
+  the worker of a far host" to "Draft again after a lost answer") have no text
+  in the flow: the creation of a subtask on another host states what is left of
+  them. `hosts`, "Draft record of a plan approval" cites one of them.
+- The skill of the specification tool, the pinned command and the Node check on
+  a worker host.
 - New text that the model needs from the hosts: how a subtask on another host
   gets the branch of its parent at its start, how it lands on that branch, and
   how the parent gets that squash.
@@ -1411,16 +1619,21 @@ an upgrade", "Linked goals at an upgrade", "Existing tasks and linked goals".
 
 ## Citations that the later tasks change
 
-These texts cite a requirement that this task removed or renamed. Each is in a
-capability of a later task, which changes the citation with its own delta.
+These texts cite a requirement that the task of the model or of the flow
+removed or renamed. Each is in a capability of a later task, which changes the
+citation with its own delta. The task of the flow changed the citations in
+`prompts-and-simplified-technical-english`, "Base in a briefing" and in
+`pull-requests`, "Base of a task's request", and each citation in its own
+capabilities.
 
 | Text | Cites | Title that takes its place |
 | --- | --- | --- |
 | `hosts`, "Final far task" | "Completion of a goal" | "Cancellation of a task with subtasks", or `workflows`, "End of a fan-out step" |
 | `http-api-event-stream-and-usage`, "Base branch of a goal request" | "Named base of a goal" | "Named base of a task" |
 | `http-api-event-stream-and-usage`, "Base branch of a goal-less task request" | "Named base of a task without a goal" | "Named base of a task" |
-| `prompts-and-simplified-technical-english`, "Base in a briefing" | "Base in effect of a goal", "Base in effect of a goal task", "Base in effect of a task without a goal" | "Base in effect of a subtask", "Base in effect of a task with no parent" |
-| `pull-requests`, "Base of a task's request" | "Base in effect of a goal task", "Base in effect of a task without a goal" | "Base in effect of a subtask", "Base in effect of a task with no parent" |
+| `desktop-app`, "Plan tab of an orchestrator session" and "Height of the Plan tab" | Thirteen requirements of `plan-documents`, from "Plan tab of the orchestrator session" to "Changes view" | None: the Plan tab goes |
+| `desktop-app`, "New task only on an active goal" | `planning-a-goal`, "No task on a goal in planning" | `goal-and-task-lifecycle`, "Creation of a subtask" |
+| `hosts`, "Draft record of a plan approval" | `plan-documents`, "Record of a draft" | None: an approval writes no draft |
 
 `mcp-tool-surface` and `prompts-and-simplified-technical-english` cite "Optional
 workflow" of `goal-and-task-lifecycle`, which keeps its title and now gives the
@@ -1429,3 +1642,16 @@ default workflow. Comments in `crates/ariadne-store/src/goals.rs`,
 `crates/ariadne-daemon/src/scheduler/goals.rs` and
 `crates/ariadne-daemon/tests/it/task_branches.rs` name a removed title, and the
 build task that changes each file changes its comment.
+The same holds for the titles that the flow removed: comments in
+`crates/ariadne-daemon/src/acp.rs`, `crates/ariadne-daemon/src/launcher.rs`,
+`crates/ariadne-daemon/src/http/plan_documents.rs`,
+`crates/ariadne-daemon/src/agents/prompts.rs`,
+`crates/ariadne-cli/src/commands/mcp/tools.rs`,
+`crates/ariadne-store/src/goals.rs`, and the tests `adapters.rs`,
+`plan_mode.rs` and `prompts.rs` of the daemon and `store.rs` of the store.
+
+The archive does not change the `## Purpose` of a capability. The last task
+edits by hand each one that names a goal, a plan document or the orchestrator of
+a goal: `planning-a-goal`, `skills-and-staffed-agents`, `needs-attention`,
+`scheduler-attention-and-watchdogs`, `models-effort-and-pins`,
+`mcp-tool-surface` and `prompts-and-simplified-technical-english` among them.

@@ -1641,6 +1641,318 @@ either, since no catalog row has it.
 - **WHEN** a save has an include of `pr-review`
 - **THEN** it is refused and names the line
 
+### Requirement: The specification workflow
+Ariadne SHALL ship the workflow `specification`, for a change of behavior. Its
+steps are, in this order, `specify`, `review-spec`, the fan-out step `plan`,
+`validate` and `land`. Each of the five has a requirement of its own in this
+capability, with its shipped text.
+
+#### Scenario: The head of the shipped document
+- **WHEN** a fresh daemon reads the shipped text of `specification`
+- **THEN** it starts with these lines, and its `steps` list has the five steps
+  in that order
+
+```yaml
+name: specification
+description: For a change of behavior. A specification is written, reviewed and approved. Subtasks build it. A validation proves the result before it lands.
+```
+
+#### Scenario: The shipped document parses
+- **WHEN** a fresh daemon lists its workflows
+- **THEN** `specification` parses, and each skill that it names is a shipped
+  skill
+
+#### Scenario: The agents of a task
+- **WHEN** a task is created on `specification`
+- **THEN** it takes four agents: one for each of `specify`, `review-spec`,
+  `plan` and `validate`, and none for `land`
+
+### Requirement: The specify step
+The first step of `specification` SHALL be `specify`: an agent step with the
+skill `spec-writing`, the ranks `frontier` and `flagship`, and the `committed`
+gate. Its agent writes the specification (`planning-a-goal`, "Specification by
+the agent of specify"). It has no failure target.
+
+#### Scenario: The shipped text
+- **WHEN** a reader opens the shipped text of `specification`
+- **THEN** its first step is this text
+
+```yaml
+  - id: specify
+    title: Specify
+    description: Write the specification of the task with the specification tool of the repository. Ask the user each open point. Commit it on the branch of the task.
+    skills: [spec-writing]
+    ranks: [frontier, flagship]
+    gate: committed
+```
+
+#### Scenario: A dirty worktree
+- **GIVEN** a task on `specify` whose worktree has an uncommitted file
+- **WHEN** its agent calls `complete_step`
+- **THEN** the `committed` gate refuses, and the task is on `specify`
+
+#### Scenario: A failure of specify
+- **WHEN** the agent of `specify` calls `fail_step`
+- **THEN** the task is `failed`
+
+### Requirement: The review-spec step
+The second step of `specification` SHALL be `review-spec`: an agent step with
+the skill `spec-review`, the ranks `balanced`, `frontier` and `flagship`, and
+the `approved` gate. Its failure, and a send back at its gate, move the task to
+`specify` (see "Failure target of a step", "Send back of a step").
+
+#### Scenario: The shipped text
+- **WHEN** a reader opens the shipped text of `specification`
+- **THEN** its second step is this text
+
+```yaml
+  - id: review-spec
+    title: Review specification
+    description: Judge the specification against the task and the repository rules. Fail the step with the changes to make.
+    skills: [spec-review]
+    ranks: [balanced, frontier, flagship]
+    gate: approved
+```
+
+#### Scenario: A failed review
+- **WHEN** the agent of `review-spec` calls `fail_step` with the changes to make
+- **THEN** the task is on `specify`, and the agent of `specify` gets those
+  changes
+
+#### Scenario: A passed review
+- **WHEN** the agent of `review-spec` calls `complete_step`
+- **THEN** the task waits on `review-spec` for the approval of the user
+
+### Requirement: The plan step
+The third step of `specification` SHALL be `plan`: a fan-out step with the skill
+`orchestration`, the ranks `frontier` and `flagship`, no gate and no `session`
+key. Its agent creates the subtasks and attends them (`planning-a-goal`,
+"Subtasks from the work list"). Its failure moves the task to `review-spec`.
+
+#### Scenario: The shipped text
+- **WHEN** a reader opens the shipped text of `specification`
+- **THEN** its third step is this text, and then its subflow (see "Subflow of
+  the plan step")
+
+```yaml
+  - id: plan
+    title: Plan
+    description: Split the work list of the specification into subtasks. Create and staff each one. Attend them until each one ends.
+    skills: [orchestration]
+    ranks: [frontier, flagship]
+    subflow:
+```
+
+#### Scenario: A pass with no commit
+- **GIVEN** a task on `plan` with two `pending` subtasks
+- **WHEN** the agent of `plan` calls `complete_step`
+- **THEN** no gate is checked, the task waits for its subtasks, and the two
+  subtasks start
+
+#### Scenario: A failure of plan
+- **WHEN** the agent of `plan` calls `fail_step`
+- **THEN** the task is on `review-spec`
+
+### Requirement: Subflow of the plan step
+The subflow of `plan` SHALL have the steps `develop`, `review` and `land`.
+`develop` has `coding`, the four ranks from `fast` to `flagship` and the
+`committed` gate. `review` has `code-review`, the ranks from `balanced` to
+`flagship` and no gate. `land` has `session: develop` and the `landed` gate, and
+it names no skill.
+
+#### Scenario: The shipped text
+- **WHEN** a reader opens the shipped text of `specification`
+- **THEN** the `subflow` of `plan` is this text
+
+```yaml
+      - id: develop
+        title: Develop
+        description: Build the task on its branch and commit it.
+        skills: [coding]
+        ranks: [fast, balanced, frontier, flagship]
+        gate: committed
+      - id: review
+        title: Review
+        description: Judge the change against the task, the specification and the repository rules. Fail the step with the changes to make.
+        skills: [code-review]
+        ranks: [balanced, frontier, flagship]
+      - id: land
+        title: Land
+        description: Land the task on the branch of its parent.
+        session: develop
+        gate: landed
+```
+
+#### Scenario: A subtask of plan
+- **WHEN** a subtask is created for `plan`
+- **THEN** it has the steps `develop`, `review` and `land`, and it takes two
+  agents
+
+#### Scenario: The landing of a subtask
+- **GIVEN** a subtask of a task on the branch `add-search-x1`
+- **WHEN** its develop session completes `land`
+- **THEN** `add-search-x1` has the squash of the subtask, and the base branch of
+  the repository is as before
+
+### Requirement: The validate step
+The fourth step of `specification` SHALL be `validate`: an agent step with the
+skill `validation`, the ranks `frontier` and `flagship`, and the `committed`
+gate. Its agent proves the result and then closes the specification
+(`planning-a-goal`, "Validation of the task", "Close of the specification"). Its
+failure moves the task to `plan`.
+
+#### Scenario: The shipped text
+- **WHEN** a reader opens the shipped text of `specification`
+- **THEN** its fourth step is this text
+
+```yaml
+  - id: validate
+    title: Validate
+    description: Run the full checks on the branch of the task. Judge each requirement of the specification. After a pass, close the specification with its tool and commit.
+    skills: [validation]
+    ranks: [frontier, flagship]
+    gate: committed
+```
+
+#### Scenario: The end of the subtasks
+- **GIVEN** a task that waits for the subtasks of `plan`
+- **WHEN** its last subtask finishes
+- **THEN** the task is on `validate`, and the agent of `validate` gets its
+  briefing
+
+#### Scenario: A failed validation
+- **WHEN** the agent of `validate` calls `fail_step`
+- **THEN** the task is on `plan`, and the agent of `plan` gets the report
+
+### Requirement: The last land step
+The last step of `specification` SHALL be `land`: an agent step with `session:
+specify` and the `landed` gate, which names no skill. The agent of `specify`
+lands the task on its base in effect (`planning-a-goal`, "Last landing by the
+agent of specify"). Its failure moves the task to `validate`.
+
+#### Scenario: The shipped text
+- **WHEN** a reader opens the shipped text of `specification`
+- **THEN** its last step is this text
+
+```yaml
+  - id: land
+    title: Land
+    description: Land the task on the base branch, as the repository says.
+    session: specify
+    gate: landed
+```
+
+#### Scenario: A repository that lands by a squash merge
+- **GIVEN** a task on `specification` in a repository whose `landing` is `merge`
+- **WHEN** the task enters `land`
+- **THEN** the session of `specify` gets the work, with the `merge` skill
+
+#### Scenario: A failure of the last landing
+- **WHEN** the agent of `land` calls `fail_step`
+- **THEN** the task is on `validate`
+
+### Requirement: The develop-review-land workflow
+Ariadne SHALL ship the workflow `develop-review-land`, for a small change that
+needs no specification. Its steps are `develop`, `review` and `land`, with the
+skills, the ranks, the session and the gates of the three steps of the subflow
+of `plan` (see "Subflow of the plan step"). Its `land` lands the task on its
+base in effect.
+
+#### Scenario: The shipped text
+- **WHEN** a fresh daemon reads the shipped text of `develop-review-land`
+- **THEN** it is this document
+
+```yaml
+name: develop-review-land
+description: For a small change that needs no specification. One agent builds it, one agent reviews it, and it lands.
+steps:
+  - id: develop
+    title: Develop
+    description: Build the task on its branch and commit it.
+    skills: [coding]
+    ranks: [fast, balanced, frontier, flagship]
+    gate: committed
+  - id: review
+    title: Review
+    description: Judge the change against the task and the repository rules. Fail the step with the changes to make.
+    skills: [code-review]
+    ranks: [balanced, frontier, flagship]
+  - id: land
+    title: Land
+    description: Land the task on the base branch, as the repository says.
+    session: develop
+    gate: landed
+```
+
+#### Scenario: The same three steps in both documents
+- **WHEN** a reader compares the steps of `develop-review-land` with the subflow
+  of `plan` in `specification`
+- **THEN** the id, the skills, the ranks, the session and the gate of each of
+  the three are the same
+- **AND** only the descriptions of `review` and of `land` are different
+
+#### Scenario: A repository that lands by a request
+- **GIVEN** a task on `develop-review-land` with no parent, in a repository
+  whose `landing` is `pr`
+- **WHEN** the task enters `land`
+- **THEN** the develop session opens the request and keeps it
+
+### Requirement: Step that can name orchestration
+A save SHALL refuse a document that names `orchestration` in the `skills` of an
+agent step with no `subflow`, or of a member of a parallel step. The refusal has
+a text of its own, which is not the text for an unknown skill: it names the step
+and says that `orchestration` needs a step with a `subflow`. A fan-out step MAY
+name `orchestration`.
+
+#### Scenario: A fan-out step
+- **WHEN** a save names `orchestration` in a step that has a `subflow`
+- **THEN** the save succeeds
+
+#### Scenario: A step with no subflow
+- **WHEN** a save names `orchestration` in the agent step `specify`, which has
+  no `subflow`
+- **THEN** it is refused, and the refusal names `specify` and says that
+  `orchestration` needs a step with a `subflow`
+
+#### Scenario: A member of a parallel step
+- **WHEN** a save names `orchestration` in a member of a parallel step
+- **THEN** it is refused with that text, and it names the member
+
+#### Scenario: A step of a subflow
+- **WHEN** a save names `orchestration` in the step `develop` of a subflow,
+  which has no `subflow` of its own
+- **THEN** it is refused with that text
+
+### Requirement: Blocked fast-forward of a landing
+Where the fast-forward of the base changes nothing because an uncommitted or an
+untracked file of the checkout of that base blocks it (see "Uncommitted change
+that blocks the landing of a subtask"), the agent of the landing step SHALL NOT
+start again from the fetch, and SHALL change no file of that checkout. It posts
+the blocking paths to its requester once, and it fast-forwards again after a
+message says that the paths are clear.
+
+#### Scenario: A blocked landing of a subtask
+- **GIVEN** a subtask whose squash changes `search.rs`, and a parent whose
+  worktree has an uncommitted change to `search.rs`
+- **WHEN** the agent of the subtask lands it
+- **THEN** the agent posts `search.rs` to the agent of the fan-out step one time
+- **AND** it makes no second squash, and `search.rs` has the change of the
+  parent
+
+#### Scenario: The paths are clear
+- **GIVEN** that subtask, after a message says that `search.rs` is clear
+- **WHEN** its agent fast-forwards the branch of the parent again and calls
+  `complete_step`
+- **THEN** the gate passes, and the branch of the parent has one squash of the
+  subtask
+
+#### Scenario: A blocked primary checkout
+- **GIVEN** a task with no parent whose squash changes `README.md`, and a
+  primary checkout with an uncommitted change to `README.md`
+- **WHEN** its agent lands it
+- **THEN** the agent asks the user one time, and it changes no file of the
+  primary checkout
+
 ## MODIFIED Requirements
 
 ### Requirement: Gate line
@@ -1764,8 +2076,8 @@ list.
 ### Requirement: Ranks line
 The `ranks` key SHALL name the capability band of its step or its member, as a
 YAML list: one or more of `fast`, `balanced`, `frontier`, `flagship` and
-`local`, unordered and each at most once. A column that lists more than one lets
-planning staff it on any rank that it named.
+`local`, unordered and each at most once. A step that lists more than one lets a
+staffing name a model of any rank that it named.
 
 #### Scenario: Another order
 - **WHEN** two documents list the same ranks in different orders
@@ -2205,6 +2517,202 @@ operation routes, and the create of a task refuses them as a reserved name.
 - **WHEN** a user creates a task with `pr-review`
 - **THEN** it is refused as a reserved name
 
+### Requirement: No other shipped workflow
+Ariadne SHALL ship no workflow but `specification` and `develop-review-land`.
+
+#### Scenario: The catalog of a fresh daemon
+- **WHEN** a fresh daemon lists its workflows
+- **THEN** it lists `specification` and `develop-review-land` only
+
+### Requirement: Last column of a shipped workflow
+The last step of each shipped workflow SHALL run in the session of its first
+step (see "Column with a session key"): `land` of `develop-review-land` and of
+the subflow of `plan` has `session: develop`, and the last `land` of
+`specification` has `session: specify`. So a task of `develop-review-land` and a
+subtask of `plan` each have two agents and two sessions, and a task of
+`specification` has four.
+
+#### Scenario: A task of a shipped workflow
+- **WHEN** a task of `develop-review-land` walks all its steps
+- **THEN** it has two agents and two sessions, `develop` and `review`
+
+#### Scenario: A task of specification
+- **WHEN** a task of `specification` walks all its steps
+- **THEN** it has four agents and four sessions: `specify`, `review-spec`,
+  `plan` and `validate`
+- **AND** each of its subtasks has two more, `develop` and `review`
+
+### Requirement: Landing by the develop session
+The develop session SHALL land the task in `land`, in the way of the landing of
+the task (`goal-and-task-lifecycle`, "Landing of a task"): a subtask on the
+branch of its parent, and a task with no parent on its base in effect.
+
+#### Scenario: The merge column
+- **GIVEN** a task of `develop-review-land` whose landing is a squash merge
+- **WHEN** it enters `land`
+- **THEN** the develop session lands it, with the `merge` skill
+
+#### Scenario: A subtask
+- **GIVEN** a subtask of a task on the branch `add-search-x1`
+- **WHEN** it enters `land`
+- **THEN** the develop session squashes it onto `add-search-x1`
+
+### Requirement: Request kept by the develop session
+Where the landing of the task is a request, the develop session SHALL keep the
+request in `land` until it merges or closes.
+
+#### Scenario: The pr column
+- **GIVEN** a task of `develop-review-land` with no parent, whose landing is a
+  request
+- **WHEN** it enters `land`
+- **THEN** the develop session keeps the request, with the `pr-babysit` skill
+
+### Requirement: Skills of the shipped develop agent
+The develop agent of a shipped workflow SHALL hold `coding` and then the skill
+of the landing of its task (see "Skill of a landing step"): `merge`, or
+`pr-babysit`.
+
+#### Scenario: The develop agent of a merge workflow
+- **GIVEN** a staffing that names no skills
+- **WHEN** a task of `develop-review-land` whose landing is a squash merge is
+  staffed
+- **THEN** its develop agent holds `coding` then `merge`
+
+#### Scenario: The develop agent of a subtask
+- **GIVEN** a staffing that names no skills, in a repository whose `landing` is
+  `pr`
+- **WHEN** a subtask of `plan` is staffed
+- **THEN** its develop agent holds `coding` then `merge`
+
+### Requirement: The pr-babysit skill in a column
+A save SHALL allow `pr-babysit` in a column: a workflow of the user can stage
+it, and the daemon gives it to the agent of a landing step whose task lands by a
+request (see "Skill of a landing step").
+
+#### Scenario: A column with pr-babysit
+- **WHEN** a save names `pr-babysit` in a column
+- **THEN** the save succeeds
+
+#### Scenario: The words of the skill
+- **WHEN** the `pr-babysit` skill is read
+- **THEN** it names no Ariadne word
+- **AND** the `pr-babysit` supplement of the agent seat and of the keeper seat
+  owns each rule that the skill gave up
+
+### Requirement: Skills that a column can name
+A save SHALL refuse a document whose `skills` name a skill that no row answers
+to, or the skill of a reviewer pull request session (`pr-reviewer`) or of an
+explainer (`explainer`): neither of them staffs a step agent. A step can name
+`orchestration` only where it fans out (see "Step that can name orchestration").
+
+#### Scenario: An unknown skill
+- **WHEN** a save names a skill that does not exist
+- **THEN** it is refused and names the skill
+
+#### Scenario: A skill of another seat
+- **WHEN** a save names `pr-reviewer` or `explainer`
+- **THEN** it is refused and names the skill
+
+### Requirement: Skills that a step agent can load
+A step agent SHALL be able to load `pr-babysit`, and `pr-reviewer` and
+`explainer` are refused (`skills-and-staffed-agents`, "Refused skills of a task
+agent"). Only the agent of a fan-out step can load `orchestration` (see "Step
+that can name orchestration").
+
+#### Scenario: A refused skill
+- **WHEN** a staffing names `orchestration` for the agent of a step with no
+  `subflow`
+- **THEN** it is refused
+
+#### Scenario: The agent of a fan-out step
+- **WHEN** a staffing names `orchestration` for the agent of the fan-out step
+  `plan`
+- **THEN** it is accepted
+
+### Requirement: Failed check on no file of the task
+A failed check that names no file of the task SHALL go to the requester, and
+nothing lands. The requester of the agent of a subtask is its orchestrator
+(`goal-and-task-lifecycle`, "Orchestrator of a subtask"), reached through
+`post_to_session`. A task with no parent has no orchestrator: its agent asks the
+user (`mcp-tool-surface`, "Questions of a column agent").
+
+#### Scenario: A failure in other files
+- **WHEN** a check of a subtask fails and names no file of the subtask
+- **THEN** the agent posts it to the orchestrator
+- **AND** nothing lands
+
+#### Scenario: A task with no parent
+- **WHEN** a check of a task with no parent fails and names no file of the task
+- **THEN** the agent asks the user, and nothing lands
+
+### Requirement: Failure that the change did not cause
+Any other failure, such as of the base, a flaky test or the forge, SHALL be
+fixed by nobody here: the agent of a subtask posts it to the orchestrator once
+through `post_to_session`, the agent of a task with no parent asks the user
+once, and a keeper asks the user once (`babysitting-a-request-by-hand`).
+
+#### Scenario: A flaky test
+- **WHEN** a check of a subtask fails for a cause that is not the change
+- **THEN** the agent posts it one time and fixes nothing
+
+### Requirement: Runnable task with an unstaffed column
+A task that the scheduler finds runnable with a column unstaffed all the same,
+one that an earlier release stored so, SHALL fail before it starts, naming the
+column, and spends no launch.
+
+#### Scenario: Such a task
+- **WHEN** the scheduler finds it runnable
+- **THEN** it fails and names the column, with no launch
+
+### Requirement: Session column counts as staffed
+A column with `session:` SHALL NOT count as unstaffed, so a create, an edit, a
+retry and the scheduler accept the task without an agent for it.
+
+#### Scenario: A task with no agent for merge
+- **WHEN** a task of `develop-review-land` is created with no agent for `land`
+- **THEN** the absent agent is no problem
+
+### Requirement: Step of a session with no agent
+A PR session, which carries no staffed agent, SHALL report no `step`. The
+session of an orchestrator is the session of the agent of a fan-out step, and it
+reports that step.
+
+#### Scenario: An orchestrator session
+- **WHEN** a client reads the session of the agent of the fan-out step `plan`
+- **THEN** its `step` is `plan`
+
+#### Scenario: A PR session
+- **WHEN** a client reads a review session of a pull request
+- **THEN** it has no `step`
+
+### Requirement: Workflow in the orchestrator briefing
+The briefing of the agent of a fan-out step SHALL name the workflow of its
+subtasks (`goal-and-task-lifecycle`, "Steps of a subtask") and one line per step
+of the subflow: its id, title, skills, capability band and gate
+(`planning-a-goal`, "Content of the orchestrator briefing").
+
+#### Scenario: A briefing
+- **WHEN** the agent of `plan` of a task on `specification` is briefed
+- **THEN** it reads the workflow name `specification/plan` and one line for each
+  of `develop`, `review` and `land`
+
+### Requirement: Base that moved
+Where no failed check applies, the base has moved, and the agent SHALL start
+again from the fetch. The signs are a push rejected as not a fast-forward, a
+`git diff --stat` that lists a file the task did not touch, or a fast-forward
+that fails because the base has a commit that the squash lacks. A fast-forward
+that a file of the checkout blocks is no such sign (see "Blocked fast-forward of
+a landing").
+
+#### Scenario: A rejected push
+- **WHEN** a push is rejected as not a fast-forward
+- **THEN** the agent starts again from the fetch
+
+#### Scenario: A blocked fast-forward
+- **WHEN** a fast-forward changes nothing because an uncommitted file of the
+  checkout blocks it
+- **THEN** the agent does not start again from the fetch
+
 ## REMOVED Requirements
 
 ### Requirement: First line of a workflow document
@@ -2317,3 +2825,30 @@ workflow".
 ### Requirement: Unstaffed column in an active goal
 **Reason**: "Staffing of a task" now states this for each task.
 **Migration**: See "Staffing of a task".
+
+### Requirement: The develop-review-merge workflow
+**Reason**: Ariadne ships `develop-review-land` in its place. The `landing` of
+the repository holds the choice between a squash merge and a request.
+**Migration**: See "The develop-review-land workflow". The upgrade takes the old
+workflow out of the catalog (see "Removed workflows at the upgrade"), and a task
+on its columns ends on them (see "Work on a removed workflow").
+
+### Requirement: The develop-review-pr workflow
+**Reason**: Ariadne ships `develop-review-land` in its place. The `landing` of
+the repository holds the choice between a squash merge and a request.
+**Migration**: See "The develop-review-land workflow". A repository whose
+default was `develop-review-pr` has the `landing` `pr`
+(`repositories-branches-and-worktrees`, "Options at the upgrade").
+
+### Requirement: Task of a goal in planning
+**Reason**: No goal and no plan document exist. A subtask is created only for a
+fan-out step of its parent, and its staffing is checked at that creation.
+**Migration**: See "Staffing of a task", and `goal-and-task-lifecycle`,
+"Creation of a subtask".
+
+### Requirement: Earlier task with unstaffed columns
+**Reason**: No goal in planning holds a task, and no plan is approved. The
+upgrade cancels a goal in planning.
+**Migration**: See `goal-and-task-lifecycle`, "Goal in planning at the upgrade".
+A runnable task with an unstaffed column still fails before it starts (see
+"Runnable task with an unstaffed column").
