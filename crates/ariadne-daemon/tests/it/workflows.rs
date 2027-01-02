@@ -572,6 +572,54 @@ async fn the_old_form_is_refused_and_named() {
     assert_eq!(after.document, before.document);
 }
 
+/// A step with a subflow splits its task, so it alone can name `orchestration`.
+/// Each other agent is refused by the name of its step and the line of the
+/// skill (workflows, "Step that can name orchestration").
+#[tokio::test]
+async fn orchestration_needs_a_subflow() {
+    let h = harness().await;
+    create(
+        &h,
+        "fan-out",
+        &flow(
+            "fan-out",
+            "  - id: implement\n    title: Implement\n    skills: [orchestration]\n    subflow:\n      - id: develop\n        title: Develop\n        skills: [coding]\n",
+        ),
+    )
+    .await;
+    for (step, line, entries) in [
+        (
+            "specify",
+            5,
+            "  - id: specify\n    title: Specify\n    skills: [orchestration]\n",
+        ),
+        (
+            "style",
+            10,
+            "  - id: build\n    title: Build\n  - id: checks\n    title: Checks\n    parallel:\n      - id: style\n        title: Style\n        skills: [orchestration]\n      - id: tests\n        title: Tests\n",
+        ),
+        (
+            "develop",
+            8,
+            "  - id: implement\n    title: Implement\n    subflow:\n      - id: develop\n        title: Develop\n        skills: [orchestration]\n",
+        ),
+    ] {
+        let message = refused(
+            &h,
+            save("fan-out", &flow("fan-out", entries)),
+            StatusCode::CONFLICT,
+        )
+        .await;
+        for part in [
+            step,
+            &format!("line {line}:"),
+            "orchestration needs a step with a subflow",
+        ] {
+            assert!(message.contains(part), "{part} is not in: {message}");
+        }
+    }
+}
+
 /// A task and a goal alike are refused on a part that no engine runs yet, and
 /// the refusal names the part.
 #[tokio::test]

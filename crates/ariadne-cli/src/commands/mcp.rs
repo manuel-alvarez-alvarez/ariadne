@@ -1312,6 +1312,14 @@ pub(crate) mod tests {
         "pass the work",
     ];
 
+    /// The plain words of `orchestration` that its seat does not tie yet. The
+    /// skill has the steps of a fan-out step, and the seat gets its step calls
+    /// and its ties with `specification-workflow`, the next group of the change
+    /// `specification-driven-workflows` ("Ties of the orchestrator seat text").
+    /// The test fails on a word that is here and has a meaning, so that group
+    /// removes this list.
+    const UNTIED_IN_ORCHESTRATION: [&str; 3] = ["the report", "return the work", "pass the work"];
+
     /// The store seat of an MCP seat, whose seat text and supplements the
     /// session reads.
     fn store_seat(seat: &McpSeat) -> ariadne_core::Seat {
@@ -1577,6 +1585,16 @@ pub(crate) mod tests {
                     .into_iter()
                     .filter(|plain| says(document, plain))
                 {
+                    if matches!(seat, McpSeat::Orchestrator)
+                        && UNTIED_IN_ORCHESTRATION.contains(&plain)
+                    {
+                        assert_eq!(
+                            meaning_of(&seat, plain),
+                            None,
+                            "\"{plain}\" has a meaning now: remove it from UNTIED_IN_ORCHESTRATION"
+                        );
+                        continue;
+                    }
                     let meaning = meaning_of(&seat, plain).unwrap_or_else(|| {
                         panic!("the {skill} skill says \"{plain}\", which has no meaning in the {seat:?} seat")
                     });

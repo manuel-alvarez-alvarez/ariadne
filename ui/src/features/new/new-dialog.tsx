@@ -548,7 +548,7 @@ function RowPin({
 
 /** One row for each column of the task's workflow, or the one agent's row. */
 function Agents({ form, onEdit }: { form: NewForm; onEdit: OnEdit }) {
-  const { agents, steps, skillNames } = form
+  const { agents, steps } = form
   const row = (agent: AgentRow, title: string) => (
     <div key={agent.key} className="grid grid-cols-[8rem_minmax(0,1fr)_minmax(0,1fr)] gap-2">
       <span className="truncate pt-1.5 text-sm font-medium" title={title}>
@@ -557,7 +557,7 @@ function Agents({ form, onEdit }: { form: NewForm; onEdit: OnEdit }) {
       <SkillsField
         name={agent.key}
         ariaLabel={`${title} skills`}
-        suggestions={skillNames}
+        suggestions={agent.knownSkills}
         value={agent.skills}
         onChange={(skills) => onEdit((edits) => withRow(edits, agent.key, { skills }))}
       />

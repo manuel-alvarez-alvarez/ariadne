@@ -98,7 +98,7 @@ fn no_skill_names_a_timer_or_a_poll() {
 /// the outside guidance holds a skill to. One number per skill, rather than
 /// a budget per skill, lets a skill grow for a reason of its own without a
 /// change here first. The total still bounds the catalog: 70,000 is
-/// twelve skills at about 5,800 each, so no one skill can take the
+/// fifteen skills at about 4,600 each, so no one skill can take the
 /// whole room. The description cap belongs to the catalog test above.
 #[test]
 fn skill_size_caps_hold() {
@@ -166,13 +166,12 @@ fn no_skill_repeats_what_every_session_is_told_by_the_mcp_server() {
 
 #[test]
 fn every_skill_obeys_the_template() {
-    assert_eq!(BUILTIN_SKILLS.len(), 13);
+    assert_eq!(BUILTIN_SKILLS.len(), 15);
     assert_eq!(
         MERGED_SKILLS,
         [
             ("testing", "coding"),
             ("refactoring", "coding"),
-            ("spec-review", "code-review"),
             ("performance-review", "code-review")
         ]
     );
@@ -622,5 +621,51 @@ fn the_agent_babysit_supplement_names_only_placeholders_the_agent_text_defines()
             defined,
             "the agent babysit supplement names <{name}>, which no text defines"
         );
+    }
+}
+
+/// A skill names the work as a task and a subtask (skills-and-staffed-agents,
+/// "Skills that the flow does not change", "Shipped skill catalog"): no skill
+/// names a goal. `conflict-resolution` says "the goal of the task" for its
+/// purpose, which is no unit of work, and its text does not change.
+#[test]
+fn no_skill_names_a_goal() {
+    for skill in &BUILTIN_SKILLS {
+        let text = unwrapped(skill.document).to_lowercase();
+        let text = match skill.name {
+            "conflict-resolution" => text.replacen("the goal of the task", "", 1),
+            _ => text,
+        };
+        assert!(
+            !text
+                .split(|c: char| !c.is_ascii_alphanumeric())
+                .any(|word| word == "goal" || word == "goals"),
+            "the {} skill names a goal",
+            skill.name
+        );
+    }
+    for name in ["orchestration", "merge"] {
+        let text = unwrapped(default_skill_document(name).unwrap()).to_lowercase();
+        assert!(text.contains("subtask"), "the {name} skill and a subtask");
+    }
+}
+
+/// The specification tool has one seam: no skill of the flow names it, a
+/// command of it or a folder of it (specification-tools, "One entry for each
+/// tool").
+#[test]
+fn no_skill_of_the_flow_names_a_specification_tool() {
+    for name in [
+        "spec-writing",
+        "spec-review",
+        "validation",
+        "orchestration",
+        "coding",
+        "code-review",
+    ] {
+        let text = default_skill_document(name).unwrap().to_lowercase();
+        for tool in ["openspec", "npx", "tasks.md", "archive"] {
+            assert!(!text.contains(tool), "the {name} skill names {tool}");
+        }
     }
 }

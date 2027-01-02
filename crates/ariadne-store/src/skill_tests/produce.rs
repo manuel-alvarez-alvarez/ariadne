@@ -256,11 +256,10 @@ fn coding_routes_changes_and_proves_each_claim() {
 /// runs examples and page checks, links the page and commits once.
 /// `research` cites a source for every fact and names what it did not check
 /// and what would change its recommendation. It posts the full report to the
-/// orchestrator. `spec-writing` sends the orchestrator its
-/// open questions as one list, names the test of every criterion and marks
-/// each test that does not exist yet, and commits the spec once after the
-/// orchestrator agrees to it: its code does not exist yet, so a task that
-/// changes code and spec together is `coding`'s, and the exclusion names it.
+/// orchestrator. `spec-writing` gives each requirement a case that a test can
+/// check, and commits the spec once with no question of agreement: its code
+/// does not exist yet, so a task that changes code and spec together is
+/// `coding`'s, and the exclusion names it.
 #[test]
 fn each_writing_skill_names_its_sibling_and_its_own_proof() {
     for (name, sibling) in [
@@ -317,20 +316,16 @@ fn each_writing_skill_names_its_sibling_and_its_own_proof() {
         ),
         (
             "spec-writing",
-            "Send every open question to the requester in one message.",
+            "Give each requirement a case that a test can check.",
         ),
-        ("spec-writing", "Name the test that proves it"),
-        ("spec-writing", "The coding task writes that test."),
-        ("spec-writing", "Mark each test that does not exist yet"),
-        ("spec-writing", "every criterion names a test"),
-        ("spec-writing", "the requester has agreed to the spec"),
+        ("spec-writing", "The coding task writes its test."),
         (
             "spec-writing",
-            "Commit the spec once, under the repository's commit rules.",
+            "Commit the spec once, under the repository's commit rules. Ask nobody to agree to it first.",
         ),
         (
             "spec-writing",
-            "Use when a goal needs a spec before its code exists.",
+            "Use when a task needs a spec before its code exists.",
         ),
     ] {
         let document = unwrapped(default_skill_document(name).unwrap());
@@ -401,4 +396,115 @@ fn a_command_of_the_repository_wins() {
         ),
         "{skill}"
     );
+}
+
+/// Step 3 asks one open point in each call, and goes on until no point is
+/// open: only then does the agent write. It names the five parts of a
+/// question, and a "yes" accepts the recommendation, so the user can agree in
+/// one word. The parts go in the question tool of the client, which draws a
+/// card (skills-and-staffed-agents, "Question rules of spec-writing", "Form of
+/// a question in spec-writing"). Each excuse that `orchestration` answered
+/// moved here with the rules.
+#[test]
+fn spec_writing_asks_with_the_tool_of_its_client() {
+    let text = unwrapped(default_skill_document("spec-writing").unwrap());
+    let (asks, writes) = text.split_once("4. Write the scope.").expect("step 4");
+    for rule in [
+        "Ask the user every open point, one question at a time.",
+        "Ask only where the answer changes what gets built.",
+        "Ask each question with the question tool, not in turn text.",
+        "Ask one question in each call of the tool.",
+        "The answer of the tool is the tool result.",
+        "Read the answer and go on in the same turn.",
+        "Ask the next question after the answer.",
+        "Put no second question in the context or in the options.",
+        "A title with its position, for example \"Question 2 of 3: <topic>\".",
+        "Context: the facts the user needs to answer, in the user's terms.",
+        "Options: two or more. Label each one and state its consequence.",
+        "A recommendation, with one reason.",
+        "One direct question, at the end. Word it so a \"yes\" accepts the recommendation.",
+        "Put the title, the context and the direct question in the question text.",
+        "Give each option its consequence.",
+        "Put the recommended option first. End its label with \"(Recommended)\", and give the reason in its description.",
+        "Ask nothing a stage settles, such as review or landing.",
+        "Ask no question about the tasks, the models, the tracer size or the dependencies.",
+        "Ask no approval question.",
+        "An answer can open a new point. Ask that point too. Start step 4 only when no point is open.",
+        "Done when no point is open.",
+        "The stages of the task are settled: do not ask for them.",
+    ] {
+        assert!(asks.contains(rule), "the steps before the spec: \"{rule}\"");
+    }
+    for gone in ["then stop", "wait for the answer", "end the turn"] {
+        assert!(!text.contains(gone), "{gone}: {text}");
+    }
+    for rule in [
+        "A turn can start while a question is open. Handle its cause. Then ask the same question again.",
+        "\"The task is clear enough.\" -> Ask;",
+        "\"Two short questions fit in one call.\" -> Ask one; the user answers each one with its full context.",
+        "\"The user agrees with this spec.\" -> The user approves it after the review.",
+        "\"I must ask if the spec is good.\" -> Commit it and pass the work; the user answers after the review.",
+    ] {
+        assert!(
+            writes.contains(rule),
+            "the spec-writing skill and \"{rule}\""
+        );
+    }
+}
+
+/// The spec is written with the tool of the repository, and its work list is
+/// what the subtasks split: items in the order of their dependencies, each with
+/// its proof, and no requirement with no item (skills-and-staffed-agents,
+/// "Work list of spec-writing", "Spec format of the repository").
+#[test]
+fn spec_writing_groups_the_work_list() {
+    let text = unwrapped(default_skill_document("spec-writing").unwrap());
+    for rule in [
+        "Write with the specification tool of the repository.",
+        "The skill of that tool gives the format and the commands. Where it differs from this skill, it wins.",
+        "Put its items in the order of their dependencies.",
+        "Make each item small enough for one session.",
+        "Name the test or the command that proves it. Leave each item open.",
+        "Done when each requirement is built by one item or more, and each item names its proof.",
+        "Validate the spec with its tool. Correct each refusal.",
+    ] {
+        assert!(text.contains(rule), "the spec-writing skill and \"{rule}\"");
+    }
+}
+
+/// A spec that comes back keeps what the user agreed to, and the same agent
+/// can land the whole task at the end, where it changes no requirement
+/// (skills-and-staffed-agents, "Return in spec-writing"; planning-a-goal, "Last
+/// landing by the agent of specify").
+#[test]
+fn spec_writing_repairs_only_what_a_return_names() {
+    let text = unwrapped(default_skill_document("spec-writing").unwrap());
+    for rule in [
+        "Keep the agreed text and each edit of the user.",
+        "Repair only what the return names and what an edit broke.",
+        "Where the return opens a point that the user must decide, follow step 3.",
+        "Add one commit.",
+        "List each change with its reason in the report.",
+        "You can also hold the stage that lands the whole task. Follow `merge` or `pr-babysit` there, the one that you hold. Change no requirement at that stage.",
+    ] {
+        assert!(text.contains(rule), "the spec-writing skill and \"{rule}\"");
+    }
+}
+
+/// An agent of a subtask builds the items of its ticket and marks them in the
+/// commit that builds them. The requirements are approved, so a wrong one goes
+/// to the requester (skills-and-staffed-agents, "Specification in coding").
+#[test]
+fn coding_marks_its_items_of_the_work_list() {
+    let text = unwrapped(default_skill_document("coding").unwrap());
+    for rule in [
+        "Where the ticket names a specification, follow `The specification of the ticket`.",
+        "### The specification of the ticket",
+        "Build the items of the work list that the ticket names, and no other item.",
+        "Mark each finished item as done in the work list, in the commit that builds it.",
+        "Change no requirement of it, also in step 7.",
+        "Where one is wrong or cannot be built, send the defect to the requester.",
+    ] {
+        assert!(text.contains(rule), "the coding skill and \"{rule}\"");
+    }
 }

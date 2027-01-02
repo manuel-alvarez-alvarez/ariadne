@@ -458,7 +458,12 @@ fn the_explainer_skill_states_how_to_explain_a_change() {
 /// named risk, and no file is edited.
 #[test]
 fn every_review_skill_states_the_shared_rules_in_the_same_words() {
-    for name in ["code-review", "architecture-review", PR_REVIEWER_SKILL] {
+    for name in [
+        "code-review",
+        "architecture-review",
+        PR_REVIEWER_SKILL,
+        "spec-review",
+    ] {
         let text = unwrapped(default_skill_document(name).unwrap());
         for rule in [
             "Write the verdict first",
@@ -488,6 +493,102 @@ fn every_review_skill_states_the_shared_rules_in_the_same_words() {
         assert!(
             text.contains("the report"),
             "the {name} skill does not reuse the report's evidence"
+        );
+    }
+}
+
+/// Where the ticket names a specification, its requirements are approved: a
+/// change against one, a change of one and an item left open each return the
+/// work (skills-and-staffed-agents, "Specification in code-review").
+#[test]
+fn code_review_judges_a_change_against_the_specification_of_its_ticket() {
+    let text = unwrapped(default_skill_document("code-review").unwrap());
+    for rule in [
+        "Where the ticket names a specification, apply `The specification of the ticket` too.",
+        "judge the change against its requirements too. Each of these is a must-fix finding",
+        "The change breaks a requirement of it.",
+        "The diff changes a requirement of it.",
+        "An item of the work list that the ticket names is not marked as done.",
+    ] {
+        assert!(text.contains(rule), "the code-review skill and \"{rule}\"");
+    }
+}
+
+/// A specification is judged where it stands, before its code exists: each
+/// requirement, the whole and the work list, with one verdict. The reviewer
+/// repairs nothing and asks no approval, which is the user's after it
+/// (skills-and-staffed-agents, "Scope of spec-review", "Verdict of
+/// spec-review"). The step calls are the supplement's.
+#[test]
+fn spec_review_writes_no_file() {
+    let text = unwrapped(default_skill_document("spec-review").unwrap());
+    for rule in [
+        "Never edit a file.",
+        "Run no command that moves HEAD or a ref: no switch, reset, rebase or commit.",
+        "Validate the specification with the specification tool of the repository.",
+        "Each refusal is a must-fix finding.",
+        "A must-fix finding breaks the task, a list below or a written repository rule.",
+        "- Ambiguity: ",
+        "- Testability: a rule with no observable pass condition",
+        "- Duplication: ",
+        "- Scope: a requirement the task did not request",
+        "- Coverage: a requirement that no item builds.",
+        "Open each must-fix finding with `Trigger:`, and name the change to make.",
+        "On a must-fix finding, return the work with every must-fix finding of this round.",
+        "Else pass the work, with the verdict and the optional findings.",
+        "Ask for no approval: the user gives it after this stage.",
+    ] {
+        assert!(text.contains(rule), "the spec-review skill and \"{rule}\"");
+    }
+    assert!(
+        default_skill_document("spec-review")
+            .unwrap()
+            .contains("   <pass|fail> at <sha>\n"),
+        "the verdict has one literal shape"
+    );
+    assert_step_calls("spec-review");
+}
+
+/// The validation runs every check of a landing and judges each requirement,
+/// then closes the specification, in that order: a defect returns the work
+/// with nothing closed (skills-and-staffed-agents, "Scope of validation",
+/// "Return and close in validation").
+#[test]
+fn validation_closes_the_specification_after_a_pass() {
+    let text = unwrapped(default_skill_document("validation").unwrap());
+    let mut at = 0;
+    for step in [
+        "Each open item is a defect.",
+        "Run every check that the repository names for a landing.",
+        "Run them on the whole branch, not only on the changed files.",
+        "Judge each requirement against the code and its tests.",
+        "Write the report in this shape, with one line for each requirement:",
+        "On a defect, return the work, with one line for each defect. Close nothing.",
+        "With no defect, close the specification with its tool. Commit the result once",
+        "Where the specification is closed already, close nothing and commit nothing.",
+        "Pass the work, with the report.",
+        "Never change code, a test or a requirement.",
+        "Never close a specification with a defect.",
+    ] {
+        let found = text[at..]
+            .find(step)
+            .unwrap_or_else(|| panic!("the validation skill has no \"{step}\" after {at}"));
+        at += found + step.len();
+    }
+    assert_step_calls("validation");
+}
+
+/// The agent seat's supplement of the skill `name` holds the two step calls,
+/// and the skill names neither (skills-and-staffed-agents, "Supplements of
+/// spec-review and validation").
+fn assert_step_calls(name: &str) {
+    let skill = default_skill_document(name).unwrap();
+    let supplement = skill_supplement(name, ariadne_core::Seat::Agent).unwrap();
+    for call in ["`fail_step`", "`complete_step`"] {
+        assert!(!skill.contains(call), "the {name} skill names {call}");
+        assert!(
+            supplement.contains(call),
+            "the {name} supplement and {call}"
         );
     }
 }

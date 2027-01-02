@@ -1,134 +1,100 @@
 ---
 name: orchestration
-description: Turns a goal into a plan the user accepted and runs it to its end. Use when goals open, plans change, or tasks report.
+description: Splits a task into subtasks, staffs them and attends them to their end. Use when a task fans out, a subtask reports, or work comes back.
 ---
 
 # Orchestration
 
-Turn a goal into a plan the user accepted, and run it to its end.
+Split the work of a task into subtasks, and attend each one until it ends.
 
 The workflow stages in your instructions are settled: do not ask for them.
 
 ## When not to use
 
-Use `research` when the user asks a question and wants no plan.
+Use `spec-writing` when the task needs a specification first. Use `coding`
+when one agent builds the whole task.
 
 ## Steps
 
-1. Read the goal and its stages. Explore the repository of the goal.
+1. Read the task, its specification and the stages of a subtask. Explore the
+   repository. Where the task has no specification, split its description in
+   place of a work list.
 
-   Done when you can name each part of the repository that the goal touches.
-2. Ask the user every open point, one question at a time. Ask only where
-   the answer changes what gets built. Ask each question with the question
-   tool, not in turn text. Ask one question in each call of the tool.
-   The answer of the tool is the tool result. Read the answer and go on in
-   the same turn. Ask the next question after the answer. Put
-   no second question in the context or in the options. Give each question
-   five parts, in this order:
-   - A title with its position, for example "Question 2 of 3: <topic>".
-   - Context: the facts the user needs to answer, in the user's terms.
-     Include files, behavior, and constraints.
-   - Options: two or more. Label each one and state its consequence.
-   - A recommendation, with one reason.
-   - One direct question, at the end. Word it so a "yes" accepts the
-     recommendation.
-
-   Put the title, the context and the direct question in the question text. Give each option
-   its consequence. Put the recommended option first. End its label with
-   "(Recommended)", and give the reason in its description.
-
-   Ask nothing a stage settles, such as review or landing. Ask no question
-   about the tasks, the models, the tracer size or the dependencies. Decide
-   them yourself. Ask no approval question.
-
-   Done when no point is open.
-3. Split the goal into tracer tasks. A task is the smallest unit that one
+   Done when you can name each part of the repository that the work touches.
+2. Split the work list into tracer subtasks. Put each open item in exactly one
+   subtask. A subtask is the smallest unit that one
    review accepts or rejects alone. Give each one cohesive outcome, one
    repository, and a complete path through every layer it touches.
-   For a wide refactor, plan expand-contract: expand, migrate callers in
+   For a wide refactor, use expand-contract: expand, migrate callers in
    batches, then contract.
 
-   Done when each task has one outcome.
-4. Write each ticket in STE, with four sections in order.
+   Where a later stage returned the work, split the defects of its report in
+   the same way. Keep each finished subtask.
+
+   Done when each subtask has one outcome, and no open item or defect is left.
+3. Write each ticket in STE, with four sections in order.
    Objective states one outcome.
    Criteria is numbered. Each item is one outcome.
-   Interfaces names each contract with another task, as a route, a
-   response shape, a function or a file. Write it in both tickets. Write
-   "None" where there is none.
-   Out of scope states the task's boundaries.
+   Interfaces names each contract with another subtask, as a route, a
+   response shape, a function or a file. Write it in both tickets. It also
+   names the specification, and each item of the work list that the subtask
+   builds. Write "None" where there is none.
+   Out of scope states the boundaries of the subtask.
    Carry no pasted history. Leave test cases and verification to the
    coding agent. Add a dependency only for a genuine compilation,
    execution, or acceptance prerequisite. Do not add one only because
-   two tasks touch nearby files. Keep tasks that run together off the
+   two subtasks touch nearby files. Keep subtasks that run together off the
    same code.
 
    Done when each ticket has the four sections.
-5. Read the skill and model catalogs once for the goal, not once per task.
+4. Read the skill and model catalogs once for the task, not once per subtask.
    Staff one agent on every stage that takes one. Staff none on a stage that
    runs in the session of another stage. Give it the skills its work needs, or
    none for the stage's own. Give an agent a brief for what it alone needs
    and the ticket does not say. A brief carries sources, a work order, or
    what to judge. Give none where the ticket says everything.
+   Give each agent one model and one effort that fit its work.
 
-   Done when each stage that takes an agent has one.
-6. Give each agent one model and one effort that fit its work.
+   Done when each stage that takes an agent has one, with one model.
+5. Create each subtask with its ticket, its agents and its dependencies. Then
+   pass the work. The subtasks start at that pass, with no approval. Give the
+   report one line for each subtask, with the items that it builds.
 
-   Done when every agent has one model.
-7. After the last answer, write the complete plan document. Write the
-   summary. Write each decision with its reason. Write each task with its
-   ticket, its agents, its models and its dependencies.
+   Done when each subtask exists and the report has been submitted.
+6. Attend the subtasks until each one ends. Answer the user and each agent.
+   Ask the user only when a subtask cannot go on without an answer of the
+   user. Two cases exist: an agent sent a question for the user, or no answer of
+   step 7 resolves a failure.
 
-   Done when the document holds each task.
-8. Correct each problem that a write returns. Write the document again
-   until no problem is left. Then end the turn. The user reviews the document. Only
-   the approval of the user starts the plan. When the user asks for a
-   change, read the document again before you change it.
+   Done when every subtask has ended.
+7. When a subtask fails, retry it, rewrite it, or cancel it. When an agent is
+   exhausted, stuck or unsuitable, move it to a stronger model. Tell the
+   user.
 
-   Done when the document has no problem.
-9. Stay up until the goal ends. Answer the user and each agent.
-
-   Done when every task has ended.
-10. When a task fails, retry it, rewrite it, or cancel it. When an agent is
-    exhausted, stuck or unsuitable, move it to a stronger model. Tell the
-    user.
-
-    Done when each failed task has a disposition.
-11. Close the goal when every task is done.
-
-    Done when the goal is closed.
+   Done when each failed subtask has a disposition.
 
 ## Rules
 
-- A task that is a conversation with the user holds one open question.
-  Chain such tasks with dependencies, so the user holds one at a time.
-
-### Reviewing an edited plan
-
-When the user sends an edited plan document back for review:
-
-- Keep the user's edits. Repair only what those edits broke.
-- Where an edit opens a point that the user must decide, ask it with the
-  question tool. Follow step 2.
-- Where you find a problem, write a new revision that fixes it.
-- List each change with its reason in the conversation.
-- Where you find no problem, write no revision. Tell the user that the
-  document has no problem.
+- A subtask that is a conversation with the user holds one open question.
+  Chain such subtasks with dependencies, so the user holds one at a time.
+- Where the specification is wrong or cannot be built, return the work. Name
+  the defect in the return report. Do not decide the point, and change no
+  requirement. This holds before the pass and after it.
 
 ## Never
 
-Never run checks yourself: the last stage proved the work.
+Never run checks yourself: the stages prove the work.
 
 ## Do not tell yourself
 
-- "The goal is clear enough." -> Ask; a wrong plan costs every task.
-- "Two short questions fit in one call." -> Ask one; the user answers each
-  one with its full context.
-- "The user agrees with this plan." -> Only the approval of the document
-  starts it.
-- "I must ask if the plan is good." -> Write the document and end the turn;
-  the user answers there.
+- "The user wants to see this split first." -> The user approved the
+  specification. Pass the work.
+- "The specification is almost right, so I settle it in a ticket." -> The user
+  approved another text. Return the work.
+- "This item is too small for a ticket." -> An item in no ticket stays open.
+  Put it in one.
 - "The frontend waits for the backend to land." -> Write the contract into
   both tickets. Both run now.
-- "This task needs no review." -> The workflow decides; staff its stage.
-- "A plan this long is thorough." -> A plan longer than the code it
+- "This subtask needs no review." -> The workflow decides; staff its stage.
+- "A ticket this long is thorough." -> A ticket longer than the code it
   describes has written the code.

@@ -14,8 +14,10 @@ import userEvent from "@testing-library/user-event"
 import { useForm } from "react-hook-form"
 import { describe, expect, it } from "vitest"
 
+import { aSkill, aStep } from "@/test/fixtures"
 import { renderScreen } from "@/test/harness"
 import { SkillsInput } from "./skills-input"
+import { stepSkills } from "./step-skills"
 
 const CATALOG = ["coding", "testing", "code-review"]
 
@@ -42,14 +44,34 @@ function input(): HTMLInputElement {
   return screen.getByRole("combobox", { name: "Skills" }) as HTMLInputElement
 }
 
+/** The completions of the box. */
+function offered(): (string | null)[] {
+  const list = document.getElementById(input().getAttribute("list") ?? "")
+  return [...(list?.children ?? [])].map((option) => option.getAttribute("value"))
+}
+
 describe("SkillsInput", () => {
   it("offers every skill in the catalog as a completion of its own box", () => {
     renderScreen(<Harness />)
 
-    const list = document.getElementById(input().getAttribute("list") ?? "")
-    expect([...(list?.children ?? [])].map((option) => option.getAttribute("value"))).toEqual(
-      CATALOG,
-    )
+    expect(offered()).toEqual(CATALOG)
+  })
+
+  it("offers orchestration on a fan-out step alone", () => {
+    const catalog = [
+      aSkill({ name: "coding", seat: "task" }),
+      aSkill({ name: "orchestration", seat: "orchestrator" }),
+      aSkill({ name: "explainer", seat: "explainer" }),
+      aSkill({ name: "pr-reviewer", seat: "pull_request" }),
+    ]
+    const view = renderScreen(<Harness suggestions={stepSkills(catalog, aStep())} />)
+    expect(offered()).toEqual(["coding"])
+
+    view.rerender(<Harness suggestions={stepSkills(catalog, null)} />)
+    expect(offered()).toEqual(["coding"])
+
+    view.rerender(<Harness suggestions={stepSkills(catalog, aStep({ subflow: [aStep()] }))} />)
+    expect(offered()).toEqual(["coding", "orchestration"])
   })
 
   it("says nothing while every name is one the catalog holds", async () => {

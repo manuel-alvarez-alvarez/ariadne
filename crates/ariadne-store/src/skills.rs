@@ -278,12 +278,12 @@ impl Store {
     /// stays and becomes a skill of their own: theirs to edit and theirs to
     /// delete, with nothing shipped behind it to reset to.
     ///
-    /// The one row that stays a built-in is the one an agent of a goal still
-    /// open loads, which the foreign key holds so that its task still reads
+    /// The one row that stays a built-in is the one an agent of an unfinished
+    /// task loads, which the foreign key holds so that the task still reads
     /// as the skills it runs on. It has no text left behind it and
     /// [`crate::Skill::document_text`] reads it as empty; the first open
-    /// after the last such goal ends takes it out. An ended goal's staffing
-    /// on it is dropped first, since nothing staffs off that goal again.
+    /// after the last such task ends takes it out. An ended task's staffing
+    /// on it is dropped first, since nothing staffs from that task again.
     async fn prune_dropped_builtins(
         &self,
         tx: &mut sqlx::SqliteConnection,
@@ -301,11 +301,11 @@ impl Store {
         }
         adopted.execute(&mut *tx).await?;
 
-        // A task whose goal ended never staffs again
-        // (skills-and-staffed-agents, "Staffing of an ended goal on a dropped
-        // skill"), so its staffing on a dropped skill holds the row for a
-        // record alone, and lets it go here rather than keep it, and its shared
-        // folder, for good. A goal still open keeps its staffing until it ends.
+        // A task that ended never staffs again (skills-and-staffed-agents,
+        // "Staffing of an ended task on a dropped skill"), so its staffing on a
+        // dropped skill holds the row for a record alone, and lets it go here
+        // rather than keep it, and its shared folder, for good. An unfinished
+        // task keeps its staffing until it ends.
         let mut ended = sqlx::query(sqlx::AssertSqlSafe(format!(
             "DELETE FROM task_agent_skills
              WHERE skill_name IN (
@@ -314,8 +314,7 @@ impl Store {
                AND agent_id IN (
                      SELECT ta.id FROM task_agents ta
                        JOIN tasks t ON t.id = ta.task_id
-                       JOIN goals g ON g.id = t.goal_id
-                      WHERE g.status IN ('completed', 'cancelled'))"
+                      WHERE t.status IN ('finished', 'cancelled'))"
         )));
         for builtin in &BUILTIN_SKILLS {
             ended = ended.bind(builtin.name);

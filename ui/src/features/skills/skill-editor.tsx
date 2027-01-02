@@ -158,9 +158,8 @@ export function SkillEditor({
           {skill.builtin ? (skill.document_is_default ? "shipped" : "shipped · edited") : "yours"}
         </Badge>
         {skill.scope ? <Badge variant="outline">{SKILL_SCOPES[skill.scope]}</Badge> : null}
-        {/* The orchestrator's own playbook stays here to inspect, edit and
-            reset, but it is not a task staffing choice — this says so. */}
-        {skill.seat === "orchestrator" ? <Badge variant="outline">orchestrator only</Badge> : null}
+        {/* Only a step with a subflow can name the orchestrator's playbook. */}
+        {skill.seat === "orchestrator" ? <Badge variant="outline">fan-out step only</Badge> : null}
         {/* The daemon loads this one itself, for each explanation of a change. */}
         {skill.seat === "explainer" ? <Badge variant="outline">explanations only</Badge> : null}
         <p className="w-full text-muted-foreground text-sm">{skill.summary}</p>

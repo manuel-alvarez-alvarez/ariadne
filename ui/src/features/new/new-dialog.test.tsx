@@ -95,6 +95,33 @@ it("has a switch of the three kinds, no title field, and the focus in the descri
   )
 })
 
+it("offers orchestration in the skill box of a fan-out step alone", async () => {
+  stubDaemon({
+    "/v1/workflows": [
+      aWorkflow({
+        name: "fan-out",
+        steps: [
+          aStep({ id: "specify", title: "Specify" }),
+          aStep({ id: "implement", title: "Implement", subflow: [aStep()] }),
+        ],
+      }),
+    ],
+    "/v1/skills": [
+      aSkill({ name: "coding", seat: "task" }),
+      aSkill({ name: "orchestration", seat: "orchestrator" }),
+    ],
+  })
+  openNewDialog({ kind: "task" })
+  await choose("Workflow", "fan-out")
+
+  const offered = async (label: string) =>
+    [...((await screen.findByLabelText<HTMLInputElement>(label)).list?.options ?? [])].map(
+      (option) => option.value,
+    )
+  expect(await offered("Implement skills")).toEqual(["coding", "orchestration"])
+  expect(await offered("Specify skills")).toEqual(["coding"])
+})
+
 it("shows the settings of each kind in its row", async () => {
   stubDaemon()
   openNewDialog({ kind: "session" })

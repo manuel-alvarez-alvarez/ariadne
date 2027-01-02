@@ -141,9 +141,6 @@ export function useNewForm({
     enabled: open && host !== null && hostDown === null,
   })
   const skills = useQuery({ ...skillsQueryOptions(), enabled: open && kind === "task" })
-  const skillNames = (skills.data ?? [])
-    .filter((skill) => skill.seat === "task")
-    .map((skill) => skill.name)
   const catalogRow =
     kind === "task" ? taskWorkflows.data?.find((one) => one.name === taskWorkflow) : undefined
   const steps = catalogRow ? stepsOf(catalogRow.steps) : null
@@ -161,7 +158,7 @@ export function useNewForm({
           edits,
           saved: saved?.agents,
           models: models.data,
-          skills: kind === "task" ? skillNames : null,
+          skills: kind === "task" ? (skills.data ?? []) : null,
         })
 
   const problems: string[] = []
@@ -197,7 +194,6 @@ export function useNewForm({
     workflow,
     steps,
     models,
-    skillNames,
     agents,
     /** What stops the create, each as a sentence. */
     problems,

@@ -262,10 +262,11 @@ impl Store {
 
     /// Parse `document` and check what the catalog decides: its includes, the
     /// workflows that include it, and every skill its steps name. A skill must
-    /// answer to a row, and it must not be the orchestrator's skill or the one
-    /// a reviewer pull request session loads — neither staffs a task agent,
-    /// which is what a workflow step does. `pr-babysit` is allowed: the `pr`
-    /// column of `develop-review-pr` loads it.
+    /// answer to a row, and it must not be the one that a reviewer pull request
+    /// session or an explainer loads: neither staffs a step agent. Only a
+    /// fan-out step can name the orchestrator's skill (workflows, "Step that can
+    /// name orchestration"). `pr-babysit` is allowed: the `pr` column of
+    /// `develop-review-pr` loads it.
     ///
     /// Read on `tx`'s own connection, inside the same transaction the save
     /// it clears the way for commits in: the store's one writer serializes
@@ -303,11 +304,19 @@ impl Store {
         refuse_broken_include(&catalog, name)?;
         for named in parsed.skills() {
             let skill = named.skill;
-            if SkillSeat::of(skill) != SkillSeat::Task {
-                return Err(StoreError::Conflict(at(
-                    named.line,
-                    format!("skill {skill} cannot staff a workflow column"),
-                )));
+            let refusal = match SkillSeat::of(skill) {
+                SkillSeat::Task => None,
+                SkillSeat::Orchestrator if named.fans_out => None,
+                SkillSeat::Orchestrator => Some(format!(
+                    "{} names {skill}, and {skill} needs a step with a subflow",
+                    named.step
+                )),
+                SkillSeat::PullRequest | SkillSeat::Explainer => {
+                    Some(format!("skill {skill} cannot staff a workflow column"))
+                }
+            };
+            if let Some(refusal) = refusal {
+                return Err(StoreError::Conflict(at(named.line, refusal)));
             }
             let exists: Option<String> =
                 sqlx::query_scalar("SELECT name FROM skills WHERE name = ?")

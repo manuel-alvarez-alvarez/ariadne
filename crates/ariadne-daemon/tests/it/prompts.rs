@@ -411,6 +411,29 @@ fn the_openspec_supplement_has_the_pinned_command_for_both_seats() {
     );
 }
 
+/// Each supplement of the specification exists for its seat and stays in its
+/// cap (prompts-and-simplified-technical-english, "Caps of the specification
+/// supplements").
+#[test]
+fn the_specification_supplements_stay_in_their_caps() {
+    use ariadne_store::defaults::skill_supplement;
+
+    for (skill, seat, cap) in [
+        ("spec-review", Seat::Agent, 300),
+        ("validation", Seat::Agent, 350),
+        ("openspec", Seat::Agent, 600),
+        ("openspec", Seat::Orchestrator, 600),
+    ] {
+        let text = skill_supplement(skill, seat)
+            .unwrap_or_else(|| panic!("no supplement of {skill} for {seat:?}"));
+        let size = text.chars().count();
+        assert!(
+            size <= cap,
+            "{skill} for {seat:?} holds {size} characters, over {cap}"
+        );
+    }
+}
+
 /// A column staffed with no skill at all still gets the shared skills link:
 /// the index names none of it, but the launch still creates the configured
 /// link so the agent can open any skill the home copy carries.

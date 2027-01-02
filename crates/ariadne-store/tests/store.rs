@@ -3507,11 +3507,11 @@ async fn an_old_staffing_on_pull_request_keeps_its_row_and_reads_as_empty() {
     );
 }
 
-/// Once the goal of the last task naming a dropped skill has ended, nothing
-/// staffs off it again, so the next open drops that staffing and the row with
+/// Once the last task naming a dropped skill has ended, nothing staffs from it
+/// again, also while its goal is open, so the next open drops that staffing and the row with
 /// it, rather than keep an empty skill for good. The task's other skills stay.
 #[tokio::test]
-async fn a_dropped_skill_only_an_ended_goal_names_leaves_on_reopen() {
+async fn a_dropped_skill_only_an_ended_task_names_leaves_on_reopen() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("test.db");
 
@@ -3539,8 +3539,8 @@ async fn a_dropped_skill_only_an_ended_goal_names_leaves_on_reopen() {
     .execute(&pool)
     .await
     .unwrap();
-    sqlx::query("UPDATE goals SET status = 'completed' WHERE id = ?")
-        .bind(&goal.id)
+    sqlx::query("UPDATE tasks SET status = 'finished' WHERE id = ?")
+        .bind(&task.id)
         .execute(&pool)
         .await
         .unwrap();
@@ -3552,7 +3552,7 @@ async fn a_dropped_skill_only_an_ended_goal_names_leaves_on_reopen() {
             store.get_skill("pull-request").await,
             Err(StoreError::NotFound { .. })
         ),
-        "a dropped skill only an ended goal names is taken out"
+        "a dropped skill only an ended task names is taken out"
     );
     let author = agent_of(&store, &task, "develop").await;
     let names: Vec<String> = store
@@ -3578,7 +3578,6 @@ async fn a_merged_skill_hands_its_staffings_to_the_skill_that_absorbed_it() {
     for (old, absorbing) in [
         ("testing", "coding"),
         ("refactoring", "coding"),
-        ("spec-review", "code-review"),
         ("performance-review", "code-review"),
     ] {
         let dir = tempfile::tempdir().unwrap();
@@ -3694,12 +3693,12 @@ async fn a_merged_skill_is_renamed_in_workflow_documents_and_goal_columns_on_ope
         .await
         .unwrap();
     sqlx::query("UPDATE workflows SET document = ? WHERE name = 'custom-wf'")
-        .bind("name: custom-wf\nsteps:\n  - id: build\n    title: Build\n    description: Do the work.\n    skills: [refactoring, coding, spec-review]\n")
+        .bind("name: custom-wf\nsteps:\n  - id: build\n    title: Build\n    description: Do the work.\n    skills: [refactoring, coding, performance-review]\n")
         .execute(&pool)
         .await
         .unwrap();
     sqlx::query("UPDATE goal_steps SET skills = ? WHERE goal_id = ?")
-        .bind(r#"["refactoring","coding","spec-review"]"#)
+        .bind(r#"["refactoring","coding","performance-review"]"#)
         .bind(&goal.id)
         .execute(&pool)
         .await

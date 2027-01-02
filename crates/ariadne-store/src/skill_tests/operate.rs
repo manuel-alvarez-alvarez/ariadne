@@ -311,6 +311,30 @@ fn the_merge_skill_lands_in_order_and_no_skill_merges_a_request_itself() {
     }
 }
 
+/// A landing goes on the base in effect of its task: for a subtask, the
+/// branch of its parent, in the checkout that the briefing names. A file that
+/// blocks the fast-forward there is no moved base: its paths go to the
+/// requester, and nobody changes the file (workflows, "Blocked fast-forward of a
+/// landing"). The rule stands before the one for a moved base, since the first
+/// rule that fits is taken.
+#[test]
+fn merge_lands_on_the_target_of_the_task() {
+    let text = unwrapped(default_skill_document("merge").unwrap());
+    let blocked = text
+        .find("A fast-forward that an uncommitted or untracked file of `<repo>` blocks.")
+        .expect("the rule for a blocked fast-forward");
+    let moved = text.find("Else the base moved:").expect("the moved base");
+    assert!(blocked < moved, "{text}");
+    for rule in [
+        "For a subtask, `<base>` is the branch of its parent. `<repo>` is then the checkout that holds that branch.",
+        "The base did not move. Send the blocking paths to the requester once.",
+        "Land nothing more, and change no file there.",
+        "After an update says that the paths are clear, run the fast-forward again.",
+    ] {
+        assert!(text.contains(rule), "the merge skill and \"{rule}\"");
+    }
+}
+
 /// The calls the `merge` skill dropped are its agent supplement's, and
 /// stated there alone: the `merge_commit` value of the step that passes
 /// the work, and the `fail_step` call for a failed check
@@ -662,27 +686,53 @@ fn orchestration_supplement() -> String {
 
 /// The playbook is the `orchestration` skill, so the document read here
 /// is the shipped skill rather than the seat text, which carries no step
-/// of it. A phase out of order is an orchestrator that staffs a task
-/// before it knows the stages, or that writes the plan over an open point.
+/// of it. A phase out of order is an orchestrator that staffs a subtask
+/// before it knows the stages, or that passes the work before a subtask
+/// exists. Each open item of the work list goes in one ticket, and so does
+/// each defect of a failed validation (planning-a-goal, "Subtasks from the
+/// work list", "Failed validation").
 #[test]
-fn the_orchestrator_playbook_asks_before_it_plans_and_the_approval_starts_the_plan() {
-    let prompt = default_skill_document(ORCHESTRATION_SKILL).unwrap();
+fn orchestration_reads_the_work_list() {
+    let document = default_skill_document(ORCHESTRATION_SKILL).unwrap();
+    let text = unwrapped(document);
     let mut at = 0;
     for phase in PLAYBOOK_PHASES {
-        let found = prompt[at..]
+        let found = text[at..]
             .find(phase)
-            .unwrap_or_else(|| panic!("the orchestrator prompt has no \"{phase}\" after {at}"));
+            .unwrap_or_else(|| panic!("the orchestration skill has no \"{phase}\" after {at}"));
         at += found + phase.len();
     }
+    for rule in [
+        "Put each open item in exactly one subtask.",
+        "It also names the specification, and each item of the work list that the subtask builds.",
+        "Where the task has no specification, split its description in place of a work list.",
+        "Where a later stage returned the work, split the defects of its report in the same way.",
+        "Give the report one line for each subtask, with the items that it builds.",
+    ] {
+        assert!(
+            text.contains(rule),
+            "the orchestration skill and \"{rule}\""
+        );
+    }
+}
 
-    // And the approval of the user is the only start.
+/// The plan of a task is its specification and its subtasks, so the skill
+/// names no plan document and no plan mode, and no step waits for an approval
+/// (skills-and-staffed-agents, "Steps of orchestration").
+#[test]
+fn orchestration_writes_no_plan_document() {
+    let text = unwrapped(default_skill_document(ORCHESTRATION_SKILL).unwrap());
     assert!(
-        unwrapped(prompt).contains("Only the approval of the user starts the plan."),
-        "{prompt}"
+        !text
+            .to_lowercase()
+            .split(|c: char| !c.is_ascii_alphanumeric())
+            .any(|word| ["plan", "plans", "planning", "revision"].contains(&word)),
+        "the orchestration skill names a plan: {text}"
     );
-    assert!(orchestration_supplement().contains(
-        "Create no task in planning: the approval of the user creates each task of the document."
-    ));
+    assert!(
+        text.contains("The subtasks start at that pass, with no approval."),
+        "{text}"
+    );
 }
 
 /// `orchestration` reads the same in any harness: it names no Ariadne, no
@@ -697,52 +747,42 @@ fn the_orchestration_skill_names_no_ariadne_word() {
     );
 }
 
-/// Step 2 asks one open point per turn rather than a list of them: the
-/// skill waits for each answer before it asks the next question, and
-/// names the five parts a question carries. A plan with two questions
-/// folded into one turn would hand the user a wall of options with no
-/// room to answer one at a time, which is what this guards against. The
-/// direct question is worded so a "yes" accepts the recommendation,
-/// which is what lets the user agree in one word. The parts go in the
-/// question tool of the client, which draws a card: the title, the context
-/// and the direct question go in the question text, and each option carries
-/// its consequence, with the recommended option first.
+/// The user is asked one thing here: what a subtask cannot go on without. No
+/// step asks about the task, and the form of a question is the skill
+/// `spec-writing`'s (skills-and-staffed-agents, "Questions in orchestration",
+/// "Question rules that left orchestration"). A wrong specification goes back
+/// and is not decided.
 #[test]
-fn the_orchestration_skill_asks_one_question_at_a_time_with_its_parts() {
-    let prompt = unwrapped(default_skill_document(ORCHESTRATION_SKILL).unwrap());
-    for phrase in [
-        "Ask each question with the question tool, not in turn text.",
-        "Ask one question in each call of the tool.",
-        "The answer of the tool is the tool result.",
-        "Read the answer and go on in the same turn.",
-        "Ask the next question after the answer.",
-        "Put no second question in the context or in the options.",
-        "A title with its position, for example \"Question 2 of 3: <topic>\".",
-        "Ask only where the answer changes what gets built.",
-        "Context: the facts the user needs to answer, in the user's terms.",
-        "Options: two or more.",
-        "A recommendation, with one reason.",
-        "One direct question, at the end.",
-        "Word it so a \"yes\" accepts the recommendation.",
-        "Put the title, the context and the direct question in the question text.",
-        "Give each option its consequence.",
-        "Put the recommended option first. End its label with \"(Recommended)\", and give the reason in its description.",
+fn the_orchestration_skill_asks_only_when_a_subtask_cannot_go_on() {
+    let text = unwrapped(default_skill_document(ORCHESTRATION_SKILL).unwrap());
+    for rule in [
         "Answer the user and each agent.",
-        "\"Two short questions fit in one call.\" -> Ask one; the user answers each one with its full context.",
+        "Ask the user only when a subtask cannot go on without an answer of the user.",
+        "Two cases exist: an agent sent a question for the user, or no answer of step 7 resolves a failure.",
+        "Where the specification is wrong or cannot be built, return the work. Name the defect in the return report.",
+        "Do not decide the point, and change no requirement.",
+        "A subtask that is a conversation with the user holds one open question.",
+        "Chain such subtasks with dependencies, so the user holds one at a time.",
     ] {
         assert!(
-            prompt.contains(phrase),
-            "the orchestration skill and \"{phrase}\": {prompt}"
+            text.contains(rule),
+            "the orchestration skill and \"{rule}\""
         );
     }
-    let asks = &prompt[..prompt.find("3. Split the goal").expect("step 3")];
-    for gone in ["then stop", "wait for the answer", "end the turn"] {
-        assert!(!asks.contains(gone), "{gone}: {asks}");
-    }
-    assert!(
-        !prompt.contains("numbered list"),
-        "the orchestration skill still groups open points into a numbered list: {prompt}"
+    assert_eq!(
+        text.matches("Ask ").count(),
+        1,
+        "a second step asks the user: {text}"
     );
+    for gone in [
+        "question tool",
+        "(Recommended)",
+        "Question 2 of 3",
+        "open point",
+        "Two short questions",
+    ] {
+        assert!(!text.contains(gone), "a rule of a question: {gone}");
+    }
     assert!(
         orchestration_supplement().contains(
             "Answer an agent with `post_to_session`. A post can be refused. The refusal gives the reason."
@@ -751,61 +791,13 @@ fn the_orchestration_skill_asks_one_question_at_a_time_with_its_parts() {
     );
 }
 
-/// Only step 2 asks, and it asks about the goal alone: the orchestrator
-/// decides the tasks, the models, the tracer size and the dependencies, and
-/// the user judges them in the document (planning-a-goal, "Questions until
-/// nothing is open", "Decisions of the orchestrator").
-#[test]
-fn the_orchestration_skill_asks_about_the_goal_alone() {
-    let prompt = unwrapped(default_skill_document(ORCHESTRATION_SKILL).unwrap());
-    let (before, after) = prompt
-        .split_once("3. Split the goal")
-        .unwrap_or_else(|| panic!("{prompt}"));
-    for rule in [
-        "Ask no question about the tasks, the models, the tracer size or the dependencies.",
-        "Ask no approval question.",
-    ] {
-        assert!(before.contains(rule), "step 2 and \"{rule}\": {before}");
-    }
-    let steps = &after[..after.find("## Rules").expect("the rules")];
-    for gone in ["Ask ", "question", "explicit yes", "Show the user"] {
-        assert!(
-            !steps.contains(gone),
-            "a later step says \"{gone}\": {steps}"
-        );
-    }
-    assert!(!prompt.contains("explicit yes"), "{prompt}");
-}
-
-/// The plan is one document, written whole after the last answer and
-/// written again until its check finds nothing, and the turn ends on it.
-#[test]
-fn the_orchestration_skill_writes_the_whole_plan_and_ends_the_turn() {
-    let prompt = unwrapped(default_skill_document(ORCHESTRATION_SKILL).unwrap());
-    let mut at = 0;
-    for step in [
-        "After the last answer, write the complete plan document.",
-        "Write the summary.",
-        "Write each decision with its reason.",
-        "Write each task with its ticket, its agents, its models and its dependencies.",
-        "Correct each problem that a write returns.",
-        "Write the document again until no problem is left.",
-        "Then end the turn.",
-    ] {
-        let found = prompt[at..]
-            .find(step)
-            .unwrap_or_else(|| panic!("no \"{step}\" after {at}: {prompt}"));
-        at += found + step.len();
-    }
-}
-
-/// The workflow is settled before planning starts, not asked about task
-/// by task: the orchestrator reads its columns off its briefing, staffs
+/// The workflow is settled before the split starts, not asked about subtask
+/// by subtask: the orchestrator reads its columns off its briefing, staffs
 /// one agent per column, and asks the user nothing a column already
 /// settles. The skill says stage and your instructions for column and
 /// briefing; the supplement names the calls. The reviewer question and the final task are gone with the
 /// pipeline they belonged to. Skills and models are read from the
-/// catalog once for the whole goal, not re-read for every task it
+/// catalog once for the whole task, not re-read for every subtask it
 /// staffs. It names no forge: the workflow, not the playbook, decides how a
 /// task lands.
 #[test]
@@ -830,12 +822,11 @@ fn the_orchestration_skill_staffs_one_agent_per_column_and_asks_no_reviewer_ques
     }
     for phrase in [
         "The workflow stages in your instructions are settled: do not ask for them.",
-        "Ask nothing a stage settles, such as review or landing.",
-        "Read the skill and model catalogs once for the goal, not once per task.",
+        "Read the skill and model catalogs once for the task, not once per subtask.",
         "Staff one agent on every stage that takes one.",
         "Staff none on a stage that runs in the session of another stage.",
         "or none for the stage's own.",
-        "\"This task needs no review.\" -> The workflow decides; staff its stage.",
+        "\"This subtask needs no review.\" -> The workflow decides; staff its stage.",
     ] {
         assert!(
             prompt.contains(phrase),
@@ -858,18 +849,18 @@ fn the_orchestration_skill_staffs_one_agent_per_column_and_asks_no_reviewer_ques
 
 /// A false `depends_on` serializes two tasks that could run together, so
 /// the skill tells the orchestrator to write a shared interface into
-/// both tickets instead. And the last column already proved the work, so
-/// the orchestrator runs no checks of its own before `complete_goal`.
+/// both tickets instead. And the columns of a subtask and the validation
+/// prove the work, so the orchestrator runs no checks of its own.
 #[test]
 fn the_orchestration_skill_names_the_contract_rule_and_the_no_checks_rule() {
     let prompt = unwrapped(default_skill_document(ORCHESTRATION_SKILL).unwrap());
     for phrase in [
         "Give each one cohesive outcome, one repository, and a complete path through every layer it touches.",
-        "Interfaces names each contract with another task, as a route, a response shape, a function or a file.",
+        "Interfaces names each contract with another subtask, as a route, a response shape, a function or a file.",
         "Add a dependency only for a genuine compilation, execution, or acceptance prerequisite.",
-        "Do not add one only because two tasks touch nearby files.",
-        "Keep tasks that run together off the same code.",
-        "Never run checks yourself: the last stage proved the work.",
+        "Do not add one only because two subtasks touch nearby files.",
+        "Keep subtasks that run together off the same code.",
+        "Never run checks yourself: the stages prove the work.",
         "\"The frontend waits for the backend to land.\" -> Write the contract into both tickets. Both run now.",
     ] {
         assert!(
@@ -886,9 +877,8 @@ fn the_orchestration_skill_names_the_contract_rule_and_the_no_checks_rule() {
 /// A worker brief is four sections, in order: Objective, one
 /// outcome; Criteria, a numbered list of outcomes; Interfaces,
 /// each contract with another task; and Out of scope, the task's
-/// boundaries. The level of their headings is the supplement's: a section
-/// of a plan document and one of a later task have different ones. It carries no pasted history: a plan longer than the
-/// code it describes has written the code.
+/// boundaries. It carries no pasted history: a ticket longer than the code it
+/// describes has written the code.
 #[test]
 fn the_orchestration_skill_names_what_a_ticket_carries() {
     let prompt = unwrapped(default_skill_document(ORCHESTRATION_SKILL).unwrap());
@@ -896,10 +886,10 @@ fn the_orchestration_skill_names_what_a_ticket_carries() {
         "Write each ticket in STE, with four sections in order.",
         "Objective states one outcome.",
         "Criteria is numbered. Each item is one outcome.",
-        "Out of scope states the task's boundaries.",
+        "Out of scope states the boundaries of the subtask.",
         "Carry no pasted history.",
-        "A task is the smallest unit that one review accepts or rejects alone.",
-        "\"A plan this long is thorough.\" -> A plan longer than the code it describes has written the code.",
+        "A subtask is the smallest unit that one review accepts or rejects alone.",
+        "\"A ticket this long is thorough.\" -> A ticket longer than the code it describes has written the code.",
     ] {
         assert!(
             prompt.contains(phrase),
@@ -919,8 +909,8 @@ fn the_three_skills_name_the_ticket_format() {
     for phrase in [
         "Objective states one outcome.",
         "Criteria is numbered. Each item is one outcome.",
-        "Interfaces names each contract with another task, as a route, a response shape, a function or a file.",
-        "Out of scope states the task's boundaries.",
+        "Interfaces names each contract with another subtask, as a route, a response shape, a function or a file.",
+        "Out of scope states the boundaries of the subtask.",
     ] {
         assert!(
             orchestration.contains(phrase),
@@ -1050,7 +1040,7 @@ fn the_orchestration_skill_requires_independent_providers_for_coding_and_review(
     }
 }
 
-/// Step 10 of the playbook is the orchestrator's answer to an agent that
+/// Step 7 of the playbook is the orchestrator's answer to an agent that
 /// is running a task into the ground: switch its session to a model the
 /// ladder gives, and tell the user. Without it, a struggling agent was an
 /// orchestrator's to notice and nobody's to act on. The skill says when,
@@ -1059,7 +1049,7 @@ fn the_orchestration_skill_requires_independent_providers_for_coding_and_review(
 fn the_orchestration_skill_switches_a_struggling_agents_session() {
     let prompt = unwrapped(default_skill_document(ORCHESTRATION_SKILL).unwrap());
     for phrase in [
-        "When a task fails, retry it, rewrite it, or cancel it.",
+        "When a subtask fails, retry it, rewrite it, or cancel it.",
         "When an agent is exhausted, stuck or unsuitable, move it to a stronger model. Tell the user.",
     ] {
         assert!(
@@ -1072,30 +1062,6 @@ fn the_orchestration_skill_switches_a_struggling_agents_session() {
             .contains("Move a struggling agent with `switch_session`, to a model one rank up."),
         "the supplement and the switch call"
     );
-}
-
-/// When the user sends an edited plan document back for review, the
-/// orchestration skill keeps the user's edits, repairs only what they broke,
-/// asks a question where an edit opens a user decision, writes a new revision
-/// and lists each change with its reason where it finds a problem, and writes
-/// no revision and says so where it finds none (planning-a-goal,
-/// plan-documents).
-#[test]
-fn the_orchestration_skill_reviews_an_edited_plan() {
-    let prompt = unwrapped(default_skill_document(ORCHESTRATION_SKILL).unwrap());
-    for phrase in [
-        "When the user sends an edited plan document back for review:",
-        "Keep the user's edits. Repair only what those edits broke.",
-        "Where an edit opens a point that the user must decide, ask it with the question tool. Follow step 2.",
-        "Where you find a problem, write a new revision that fixes it.",
-        "List each change with its reason in the conversation.",
-        "Where you find no problem, write no revision. Tell the user that the document has no problem.",
-    ] {
-        assert!(
-            prompt.contains(phrase),
-            "the orchestration skill and \"{phrase}\": {prompt}"
-        );
-    }
 }
 
 /// A draft is marked ready on the head the agent read, only as its

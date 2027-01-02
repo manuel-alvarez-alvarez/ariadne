@@ -28,6 +28,7 @@ import { modelsQueryOptions } from "@/features/models/queries"
 import { repositoriesQueryOptions } from "@/features/repositories/queries"
 import { skillsQueryOptions } from "@/features/skills/queries"
 import { SkillsInput } from "@/features/skills/skills-input"
+import { stepSkills } from "@/features/skills/step-skills"
 import {
   taskQueryOptions,
   useCreateTask,
@@ -142,10 +143,6 @@ function TaskFormDialog({
   useClearErrorOnEdit(form, submit)
   const agentValues = form.watch("agents")
   const hasModel = agentValues.every((agent) => agent.model.trim())
-  const skillNames = useMemo(
-    () => (skills.data ?? []).filter((skill) => skill.seat === "task").map((skill) => skill.name),
-    [skills.data],
-  )
   const repository = editing
     ? (repositories.data?.find((repo) => repo.id === editing.repo_id) ??
       (actualGoal?.repository?.id === editing.repo_id ? actualGoal.repository : undefined))
@@ -244,7 +241,7 @@ function TaskFormDialog({
                       control={form.control}
                       name={`agents.${index}.skills`}
                       ariaLabel={`${step.title} skills`}
-                      suggestions={skillNames}
+                      suggestions={stepSkills(skills.data ?? [], step)}
                     />
                     <div>
                       <Controller

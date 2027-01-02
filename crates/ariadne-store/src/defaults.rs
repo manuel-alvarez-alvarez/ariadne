@@ -57,10 +57,11 @@ pub struct BuiltinSkill {
     pub document: &'static str,
 }
 
-/// The one skill that is the orchestrator's rather than a task agent's: the
-/// playbook a goal is planned and seen through on. The name is the whole of
-/// the marking — [`crate::Skill::seat`] reads it, no column stores it — and
-/// the launcher loads this skill for every orchestrator session.
+/// The one skill that is the orchestrator's rather than each task agent's: the
+/// playbook that splits a task into subtasks and attends them. Only a step with
+/// a `subflow` can name it. The name is the whole of the marking —
+/// [`crate::Skill::seat`] reads it, no column stores it — and the launcher loads
+/// this skill for every orchestrator session.
 pub const ORCHESTRATION_SKILL: &str = "orchestration";
 
 /// The skill that keeps an open request moving (pull-requests, workflows): the
@@ -88,7 +89,7 @@ pub const EXPLAINER_SKILL: &str = "explainer";
 /// staff: [`ORCHESTRATION_SKILL`] belongs to the orchestrator's seat and
 /// [`EXPLAINER_SKILL`] to the explainer's, and the store refuses a task agent
 /// staffed on either.
-pub const BUILTIN_SKILLS: [BuiltinSkill; 13] = [
+pub const BUILTIN_SKILLS: [BuiltinSkill; 15] = [
     // Orchestrating.
     builtin(
         ORCHESTRATION_SKILL,
@@ -131,6 +132,16 @@ pub const BUILTIN_SKILLS: [BuiltinSkill; 13] = [
         PR_REVIEWER_SKILL,
         SkillScope::Review,
         include_str!("../skills/pr-reviewer/SKILL.md"),
+    ),
+    builtin(
+        "spec-review",
+        SkillScope::Review,
+        include_str!("../skills/spec-review/SKILL.md"),
+    ),
+    builtin(
+        "validation",
+        SkillScope::Review,
+        include_str!("../skills/validation/SKILL.md"),
     ),
     // Explaining.
     builtin(
@@ -215,10 +226,13 @@ pub fn specification_tool_skill<'a>(skills: &[String], tool: &'a str) -> Option<
 /// `coding` on the same agent, and an agent that wrote the code wrote the
 /// tests with it. One document states both, and the orchestrator makes one
 /// decision instead of two.
-pub const MERGED_SKILLS: [(&str, &str); 4] = [
+///
+/// `spec-review` merged into `code-review` once and is a skill again: it
+/// reviews a specification before its code exists (skills-and-staffed-agents,
+/// "Merged review and refactoring skills"). So no open rewrites its name.
+pub const MERGED_SKILLS: [(&str, &str); 3] = [
     ("testing", "coding"),
     ("refactoring", "coding"),
-    ("spec-review", "code-review"),
     ("performance-review", "code-review"),
 ];
 
@@ -265,7 +279,7 @@ const OPENSPEC_SUPPLEMENT: &str = concat!(
 
 /// Every supplement Ariadne ships. A pair of skill and seat that is not here
 /// adds no text.
-pub(crate) const SKILL_SUPPLEMENTS: [SkillSupplement; 11] = [
+pub(crate) const SKILL_SUPPLEMENTS: [SkillSupplement; 13] = [
     SkillSupplement {
         skill: ORCHESTRATION_SKILL,
         seat: Seat::Orchestrator,
@@ -280,6 +294,16 @@ pub(crate) const SKILL_SUPPLEMENTS: [SkillSupplement; 11] = [
         skill: "code-review",
         seat: Seat::Reviewer,
         text: include_str!("../supplements/code-review/reviewer.md"),
+    },
+    SkillSupplement {
+        skill: "spec-review",
+        seat: Seat::Agent,
+        text: include_str!("../supplements/spec-review/agent.md"),
+    },
+    SkillSupplement {
+        skill: "validation",
+        seat: Seat::Agent,
+        text: include_str!("../supplements/validation/agent.md"),
     },
     SkillSupplement {
         skill: PR_REVIEWER_SKILL,
@@ -1176,15 +1200,19 @@ pub(crate) mod tests {
     /// explainer seat's `explainer` supplement is 180: the call that reads the
     /// diff with its two filters, and the call that submits. The
     /// `openspec` supplement is 600 in each of its two seats: the pinned
-    /// command, and what to do where it cannot run. The total is
-    /// 8,230, the eleven caps with a sentence of room: it rose from 3,750 by
+    /// command, and what to do where it cannot run. The agent seat's
+    /// `spec-review` supplement is 300 and its `validation` supplement is 350:
+    /// the two step calls of each, and the commit of the close before the
+    /// pass. The total is
+    /// 8,880, the thirteen caps with a sentence of room: it rose from 3,750 by
     /// 1,850 and 950 for the orchestrator, 50 for the reviewer's retry rule,
-    /// 100 for the diff filters, 180 for the explainer and 1,200 for
-    /// `openspec`. A new pair needs a
+    /// 100 for the diff filters, 180 for the explainer, 1,200 for
+    /// `openspec` and 650 for the review and the validation of a
+    /// specification. A new pair needs a
     /// cap of its own here, argued the same way, and the total holds them all.
     #[test]
     fn supplement_size_caps_hold() {
-        const TOTAL: usize = 8_230;
+        const TOTAL: usize = 8_880;
         let cap = |skill: &str, seat: Seat| match (skill, seat) {
             (ORCHESTRATION_SKILL, Seat::Orchestrator) => 2_800,
             ("code-review", Seat::Agent) => 300,
@@ -1196,6 +1224,8 @@ pub(crate) mod tests {
             ("conflict-resolution", Seat::Agent) => 140,
             (EXPLAINER_SKILL, Seat::Explainer) => 180,
             ("openspec", Seat::Agent | Seat::Orchestrator) => 600,
+            ("spec-review", Seat::Agent) => 300,
+            ("validation", Seat::Agent) => 350,
             _ => panic!(
                 "the {skill} supplement of the {} seat has no cap",
                 seat.as_str()
@@ -1571,32 +1601,21 @@ pub(crate) mod tests {
         }
     }
 
-    /// The orchestrator playbook is a conversation, and the order of its
-    /// phases is the playbook: the goal is read with its workflow, every
-    /// unclear point is asked about one question at a time, the goal is
-    /// split into tasks, each task is staffed one agent per column, each
-    /// agent is sized on its column's rank, and the whole of it is one
-    /// document that the user approves.
-    ///
-    /// The document stands after the last answer and the turn ends on it:
-    /// no question follows it, and only the user's approval starts it
-    /// (`plan_approval.rs::only_the_user_approves`).
-    ///
-    /// The phases of the playbook, in the order the conversation runs them,
-    /// in the plain words of the skill. Named once, because two assertions
+    /// The phases of the orchestrator's playbook, in the order that they run,
+    /// in the plain words of the skill (skills-and-staffed-agents, "Steps of
+    /// orchestration"): it reads the task, splits its work list, writes each
+    /// ticket, staffs each subtask, passes the work so that they start, and
+    /// attends them until each one ends. Named once, because two assertions
     /// read them: the skill document holds all of them in this order, and
     /// the seat text holds none.
-    pub(crate) const PLAYBOOK_PHASES: [&str; 10] = [
-        "Read the goal and its stages.",
-        "Ask the user every open point",
-        "Split the goal into tracer tasks.",
+    pub(crate) const PLAYBOOK_PHASES: [&str; 7] = [
+        "Read the task, its specification and the stages of a subtask.",
+        "Split the work list into tracer subtasks.",
         "Write each ticket in STE",
         "Staff one agent on every stage that takes one.",
-        "Give each agent one model and one effort that fit its work.",
-        "After the last answer, write the complete plan document.",
-        "Correct each problem that a write returns.",
-        "Stay up until the goal ends.",
-        "Close the goal when every task is done.",
+        "Create each subtask with its ticket, its agents and its dependencies. Then",
+        "Attend the subtasks until each one ends.",
+        "When a subtask fails, retry it, rewrite it, or cancel it.",
     ];
 
     /// The call of each playbook step, in the order the steps run: the

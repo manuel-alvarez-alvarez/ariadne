@@ -107,6 +107,10 @@ pub struct Workflow {
 #[derive(Debug, Clone, Copy)]
 pub struct NamedSkill<'a> {
     pub skill: &'a str,
+    /// The id of the step or the member that names it.
+    pub step: &'a str,
+    /// Whether that is a fan-out step.
+    pub fans_out: bool,
     /// The line of the `skills` key that names it.
     pub line: usize,
 }
@@ -120,11 +124,18 @@ impl Workflow {
                 let WorkflowEntry::Step(step) = entry else {
                     continue;
                 };
-                let members = step.members.iter().map(|m| (&m.skills, m.lines.skills));
-                for (skills, line) in
-                    std::iter::once((&step.skills, step.lines.skills)).chain(members)
-                {
-                    named.extend(skills.iter().map(|skill| NamedSkill { skill, line }));
+                let own = (&step.id, &step.skills, step.subflow.is_some(), step.lines);
+                let members = step
+                    .members
+                    .iter()
+                    .map(|m| (&m.id, &m.skills, false, m.lines));
+                for (id, skills, fans_out, lines) in std::iter::once(own).chain(members) {
+                    named.extend(skills.iter().map(|skill| NamedSkill {
+                        skill,
+                        step: id,
+                        fans_out,
+                        line: lines.skills,
+                    }));
                 }
                 of_list(step.subflow.as_deref().unwrap_or_default(), named);
             }

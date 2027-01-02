@@ -706,7 +706,7 @@ impl AriadneMcp {
         //
         // A skill with no document, shipped or written, is left out: an old
         // staffing on it keeps its row (skills-and-staffed-agents, "Dropped row
-        // that an open goal loads"), but staffing a new agent on it would hand
+        // that an unfinished task loads"), but staffing a new agent on it would hand
         // that agent an empty document to read.
         json_result(serde_json::Value::Array(
             skills
@@ -2077,7 +2077,7 @@ mod tests {
 
     /// `pull-request` left the catalog (skills-and-staffed-agents), so an old
     /// staffing on it reads as a row with no document
-    /// (skills-and-staffed-agents, "Dropped row that an open goal loads"): the
+    /// (skills-and-staffed-agents, "Dropped row that an unfinished task loads"): the
     /// catalog leaves it out rather than staff a fresh agent on an empty
     /// document, while a skill that still has one, shipped or written, still
     /// lists. A document of blank space only reads the same as no document:

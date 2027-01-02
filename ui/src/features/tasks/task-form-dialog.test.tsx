@@ -3,7 +3,7 @@ import { screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { expect, it, vi } from "vitest"
 
-import { aGoal, aModel, anEffort, aRepository, aStep } from "@/test/fixtures"
+import { aGoal, aModel, anEffort, aRepository, aSkill, aStep } from "@/test/fixtures"
 import { daemonFetch, jsonResponse, renderScreen } from "@/test/harness"
 import { CreateTaskDialog } from "./task-form-dialog"
 
@@ -26,6 +26,34 @@ it("renders one staffing row for each workflow column", async () => {
   expect(screen.getByText("Test")).toBeTruthy()
   expect(screen.queryByText("Author skills")).toBeNull()
   expect(screen.queryByText("Reviewers")).toBeNull()
+})
+
+it("offers orchestration in the skill box of a fan-out step alone", async () => {
+  daemonFetch.mockImplementation(async (input) => {
+    const request = input instanceof Request ? input : new Request(String(input))
+    const path = new URL(request.url).pathname
+    if (path === "/v1/skills")
+      return jsonResponse([
+        aSkill({ name: "coding", seat: "task" }),
+        aSkill({ name: "orchestration", seat: "orchestrator" }),
+      ])
+    if (path === "/v1/models" || path === "/v1/tasks") return jsonResponse([])
+    return new Response("not found", { status: 404 })
+  })
+  const goal = aGoal({
+    steps: [
+      aStep({ id: "specify", title: "Specify" }),
+      aStep({ id: "implement", title: "Implement", subflow: [aStep()] }),
+    ],
+  })
+  renderScreen(<CreateTaskDialog host="local" goal={goal} open onOpenChange={vi.fn()} />)
+
+  const offered = (label: string) =>
+    [...((screen.getByLabelText(label) as HTMLInputElement).list?.options ?? [])].map(
+      (option) => option.value,
+    )
+  await waitFor(() => expect(offered("Implement skills")).toEqual(["coding", "orchestration"]))
+  expect(offered("Specify skills")).toEqual(["coding"])
 })
 
 it("pins a column's model and effort through the three-column picker", async () => {

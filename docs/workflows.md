@@ -54,7 +54,7 @@ A step has these keys. Only `id` is required:
 | `id` | The name of the step in its own list, in kebab case. |
 | `title` | The title on the board. Without it, the board shows the `id`. |
 | `description` | What the agent of the step does. |
-| `skills` | The list of skills that the agent loads. |
+| `skills` | The list of skills that the agent loads. Only a step with a `subflow` can name `orchestration`. |
 | `ranks` | The [capability band](#capability-bands): one or more of `fast`, `balanced`, `frontier`, `flagship` and `local`. |
 | `session` | The `id` of an earlier step of the same list. The step runs in the [session of that step](#shared-sessions), so it takes no `ranks`. |
 | `gate` | What must be true before the next step starts: one [gate](#gates), or a list. |

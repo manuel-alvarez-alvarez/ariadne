@@ -9,8 +9,9 @@
  * is read, so one that is gone never reaches a create.
  */
 
-import type { Host, HostView, ModelDto, WorkflowStepDto } from "@/api"
+import type { Host, HostView, ModelDto, SkillDto, WorkflowStepDto } from "@/api"
 import { LOCAL_HOST } from "@/api"
+import { stepSkills } from "@/features/skills/step-skills"
 import { NO_WORKFLOW, staffingRows } from "@/features/tasks/standalone-task-values"
 
 export type NewKind = "session" | "task" | "goal"
@@ -142,6 +143,8 @@ export interface AgentRow {
   skills: string
   /** The skills the row starts on: its column's, or none. */
   ownSkills: string
+  /** The names of the skills the row's agent can have. */
+  knownSkills: string[]
 }
 
 /** The agent rows of `steps`, or the one agent's row for null. */
@@ -161,14 +164,15 @@ export function agentRows({
   saved: SavedChoices["agents"] | undefined
   models: readonly ModelDto[] | undefined
   /**
-   * The names of the skills an agent can have, or null for a kind that shows no
-   * skills: the row then has its own, whatever a task on the same row has.
+   * The skills of the catalog, or null for a kind that shows no skills: the row
+   * then has its own, whatever a task on the same row has.
    */
-  skills: readonly string[] | null
+  skills: readonly SkillDto[] | null
 }): AgentRow[] {
   return staffingRows(steps).map((row) => {
     const key = steps ? rowKey(workflow, row.step) : SOLO_ROW
     const edit = edits.agents[key]
+    const known = stepSkills(skills ?? [], steps?.find((step) => step.id === row.step) ?? null)
     const pin =
       edit?.pin?.host === host ? edit.pin : (savedPin(saved?.[key]?.pin, host, models) ?? row)
     return {
@@ -176,8 +180,9 @@ export function agentRows({
       step: row.step,
       model: pin.model,
       effort: pin.effort,
-      skills: (skills && (edit?.skills ?? savedSkills(saved?.[key]?.skills, skills))) ?? row.skills,
+      skills: (skills && (edit?.skills ?? savedSkills(saved?.[key]?.skills, known))) ?? row.skills,
       ownSkills: row.skills,
+      knownSkills: known,
     }
   })
 }

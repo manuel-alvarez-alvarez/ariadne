@@ -266,8 +266,8 @@ pub async fn sync_skills(store: &Store, skills_dir: &Path, native_home: &Path) -
 ///
 /// A skill with no document, shipped or written, is never linked: a dropped
 /// built-in an old staffing still names keeps its shared folder for that
-/// task's run directory (skills-and-staffed-agents, "Dropped row that an open
-/// goal loads"), but a native tool scanning these directories would offer it as
+/// task's run directory (skills-and-staffed-agents, "Dropped row that an
+/// unfinished task loads"), but a native tool scanning these directories would offer it as
 /// an empty skill. A link it already has is cleared as one for a name the store
 /// no longer has.
 ///

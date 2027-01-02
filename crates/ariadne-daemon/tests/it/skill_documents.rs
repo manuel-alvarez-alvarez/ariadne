@@ -12,12 +12,13 @@ use crate::common;
 use axum::http::StatusCode;
 
 use ariadne_api::skills::{SkillDto, SkillSeat};
-use ariadne_core::{GoalStatus, Seat, TaskStatus};
+use ariadne_api::tasks::TaskDto;
+use ariadne_core::{Actor, GoalStatus, Seat, TaskStatus};
 use ariadne_store::defaults::{
     BUILTIN_SKILLS, ORCHESTRATION_SKILL, PR_BABYSIT_SKILL, default_skill_document,
     default_system_prompt, skill_text,
 };
-use ariadne_store::{AgentSession, NewSkill, NewTask, NewTaskAgent, Task};
+use ariadne_store::{AgentSession, NewSkill, NewTask, NewTaskAgent, Store, Task};
 
 use common::{Harness, delete, get, harness, post, post_json, put_json};
 
@@ -646,6 +647,77 @@ async fn an_old_staffing_on_pull_request_reads_as_empty() {
             .is_empty(),
         "the column's own skill is read whole beside it"
     );
+}
+
+/// An open of the database is what an upgrade runs. It leaves the text that a
+/// user wrote over a shipped skill, and a reset still gives the new shipped
+/// text.
+#[tokio::test]
+async fn an_edited_skill_survives_the_upgrade() {
+    let h = harness().await;
+    for name in ["spec-writing", ORCHESTRATION_SKILL] {
+        let mine = format!("---\nname: {name}\ndescription: mine\n---\n\nMy own rules.\n");
+        let _: SkillDto = h
+            .json(
+                put_json(
+                    &format!("/v1/skills/{name}"),
+                    serde_json::json!({"document": mine}),
+                ),
+                StatusCode::OK,
+            )
+            .await;
+
+        Store::open(h.dir.path().join("test.db")).await.unwrap();
+
+        let kept: SkillDto = h.get(&format!("/v1/skills/{name}")).await;
+        assert_eq!(kept.document, mine);
+        assert!(kept.builtin && !kept.document_is_default, "{name}");
+        let reset: SkillDto = h
+            .json(
+                post(&format!("/v1/skills/{name}/document/reset")),
+                StatusCode::OK,
+            )
+            .await;
+        assert_eq!(reset.document, default_skill_document(name).unwrap());
+    }
+}
+
+/// A dropped skill stays, with no text, while an agent of an unfinished task
+/// loads it. The first open after the task ends takes out the staffing and the
+/// row, and the task keeps its other skills (skills-and-staffed-agents,
+/// "Dropped row that an unfinished task loads" and "Staffing of an ended task
+/// on a dropped skill").
+#[tokio::test]
+async fn a_dropped_skill_stays_while_a_task_loads_it() {
+    let h = harness().await;
+    let cast = h.cast().await;
+    h.stage_dropped_skill(&cast.develop().id, "pull-request", 2)
+        .await;
+    h.advance(&cast.task, TaskStatus::InProgress).await;
+    let database = h.dir.path().join("test.db");
+
+    Store::open(&database).await.unwrap();
+
+    let kept: SkillDto = h.get("/v1/skills/pull-request").await;
+    assert!(kept.builtin);
+    assert_eq!(kept.document, "");
+
+    h.store
+        .transition_task(
+            &cast.task.id,
+            TaskStatus::Finished,
+            Actor::Daemon,
+            None,
+            Some("cafe1234"),
+        )
+        .await
+        .unwrap();
+    Store::open(&database).await.unwrap();
+
+    h.error(get("/v1/skills/pull-request"), StatusCode::NOT_FOUND)
+        .await;
+    let task: TaskDto = h.get(&format!("/v1/tasks/{}", cast.task.id)).await;
+    assert_eq!(task.agents[0].skills, ["coding", "merge"]);
 }
 
 /// The system prompt of a seat is Ariadne's own and says nothing about the

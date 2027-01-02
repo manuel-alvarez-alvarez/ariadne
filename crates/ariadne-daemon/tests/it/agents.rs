@@ -252,6 +252,24 @@ async fn an_agent_of_the_specification_gets_the_skill_of_its_tool() {
     assert!(playbook < tool, "{system}");
 }
 
+/// An agent that judges or validates a specification gets the skill of the
+/// repository's tool too, after the skills that its step names
+/// (specification-tools, "Skill of a specification tool").
+#[tokio::test]
+async fn a_reviewer_of_a_specification_gets_the_skill_of_its_tool() {
+    let h = harness().await;
+    let goal = goal_with_one_column(&h).await;
+    for (named, held) in [
+        (&["spec-review"][..], &["spec-review", "openspec"][..]),
+        (
+            &["validation", "coding"],
+            &["validation", "coding", "openspec"],
+        ),
+    ] {
+        assert_eq!(skills_of_a_task(&h, &goal, named).await, held);
+    }
+}
+
 /// A second tool is its entry, which is the value of the option, and a skill
 /// of the same name: the staffing reads the name from the repository and knows
 /// no tool (specification-tools, "One entry for each tool").
