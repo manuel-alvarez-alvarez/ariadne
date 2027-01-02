@@ -210,8 +210,7 @@ impl Store {
         }
         if reference.worker_id != worker_id
             || cache["id"].as_str() != Some(id)
-            || cache["goal_id"].as_str()
-                != (!reference.goal_id.is_empty()).then_some(reference.goal_id.as_str())
+            || !reference.takes_goal(cache["goal_id"].as_str())
             || !worker_made
                 && cache["execution_context"]["execution_owner"].as_str() != Some(worker_id)
         {
@@ -580,6 +579,17 @@ impl Store {
 }
 
 impl SourceTaskReference {
+    /// Whether the worker of this far task can answer `goal` as the goal of
+    /// it. The worker of a task that had a goal before the upgrade holds the
+    /// id of that goal, which is the one of its parent now
+    /// (goal-and-task-lifecycle, "Far task of a goal at the upgrade").
+    fn takes_goal(&self, goal: Option<&str>) -> bool {
+        match (self.goal_id.as_str(), goal) {
+            ("", goal) => goal.is_none() || goal == self.parent_id.as_deref(),
+            (own, goal) => goal == Some(own),
+        }
+    }
+
     pub(crate) fn cached_agents(&self) -> Result<Vec<crate::TaskAgent>> {
         let cache: Value =
             serde_json::from_str(&self.cache).map_err(|e| StoreError::Invalid(e.to_string()))?;

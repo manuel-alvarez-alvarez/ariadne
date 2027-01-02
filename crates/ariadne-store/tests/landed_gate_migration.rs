@@ -164,14 +164,19 @@ async fn an_old_task_ends_on_its_own_steps() {
     let path = before_the_landing(dir.path(), None).await;
     let store = Store::open(&path).await.unwrap();
 
-    // Each goal keeps the name of the workflow that it ran on.
+    // Each task of a goal keeps the name of the workflow that it ran on.
     for (id, workflow) in [
         ("merging", "develop-review-merge"),
         ("requesting", "develop-review-pr"),
     ] {
-        let goal = store.get_goal(id).await.unwrap();
-        assert_eq!(goal.workflow, workflow);
-        assert_eq!(goal.updated_at, "then");
+        let parent = store.get_task(id).await.unwrap();
+        assert_eq!(parent.updated_at, "then");
+        for subtask in store.subtasks(id).await.unwrap() {
+            assert_eq!(
+                store.task_workflow(&subtask.id).await.unwrap().as_deref(),
+                Some(workflow)
+            );
+        }
     }
 
     let own = [

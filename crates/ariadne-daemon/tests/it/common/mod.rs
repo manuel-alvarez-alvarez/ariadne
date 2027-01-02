@@ -16,6 +16,7 @@ pub(crate) mod daemon;
 pub(crate) mod forge;
 pub(crate) mod gateway;
 pub(crate) mod herdr;
+pub(crate) mod release;
 pub(crate) mod ssh;
 
 use std::future::{Future, IntoFuture};
@@ -181,6 +182,7 @@ pub(crate) struct HarnessBuilder {
     bus_capacity: Option<usize>,
     index_fetch: Option<Arc<dyn IndexFetch>>,
     host_load: Option<String>,
+    database: Option<PathBuf>,
 }
 
 /// The pin the fixtures staff an agent on: a model of the registry agent the
@@ -293,6 +295,7 @@ pub(crate) fn harness() -> HarnessBuilder {
         bus_capacity: None,
         index_fetch: None,
         host_load: None,
+        database: None,
     }
 }
 
@@ -328,6 +331,13 @@ impl HarnessBuilder {
     /// included.
     pub(crate) fn home(mut self, home: PathBuf) -> Self {
         self.home = Some(home);
+        self
+    }
+
+    /// Start on a copy of the store at `path`, such as the one that
+    /// [`release::Release::upgrade`] leaves, and not on the template.
+    pub(crate) fn database(mut self, path: PathBuf) -> Self {
+        self.database = Some(path);
         self
     }
 
@@ -461,7 +471,10 @@ impl HarnessBuilder {
         let dir = tempfile::tempdir().unwrap();
         let template = template_db().await;
         let db_path = dir.path().join("test.db");
-        std::fs::copy(template.with_extension("harness.db"), &db_path).unwrap();
+        let source = self
+            .database
+            .unwrap_or_else(|| template.with_extension("harness.db"));
+        std::fs::copy(source, &db_path).unwrap();
         let store = Store::open_prepared(&db_path).await.unwrap();
         let agent_dir = dir.path().join("agent");
         std::fs::create_dir_all(&agent_dir).unwrap();

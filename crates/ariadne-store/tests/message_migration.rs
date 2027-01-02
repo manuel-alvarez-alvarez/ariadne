@@ -1,6 +1,8 @@
 //! Upgrade a database of the last release, with agent messages on a goal, on
 //! a local task and on a source task, to one with no `messages` table.
 
+use ariadne_core::{Actor, SessionStatus, TaskStatus};
+
 /// A database at migration 0024, the last one the release before the drop
 /// shipped: two goals, a local task on each, a source task, their agents and
 /// sessions, and messages on all of them.
@@ -58,12 +60,13 @@ async fn pool(path: &std::path::Path) -> sqlx::SqlitePool {
         .unwrap()
 }
 
-/// Count rows in the original tables that the current schema retains.
+/// Count rows in the original tables whose rows the current schema retains. A
+/// goal is a row of `tasks` after the upgrade.
 async fn row_counts(path: &std::path::Path) -> Vec<(String, i64)> {
     let pool = pool(path).await;
     let tables: Vec<String> = sqlx::query_scalar(
         "SELECT name FROM sqlite_master WHERE type = 'table'
-         AND name NOT IN ('messages', '_sqlx_migrations', 'task_workflows', 'task_pull_requests', 'goal_repositories')
+         AND name NOT IN ('messages', '_sqlx_migrations', 'task_workflows', 'task_pull_requests', 'goal_repositories', 'goals', 'goal_steps')
          ORDER BY name",
     )
     .fetch_all(&pool)
@@ -98,7 +101,7 @@ async fn an_upgrade_drops_the_messages_and_keeps_every_other_row() {
         store.get_task("source-task").await.unwrap().title,
         "Far work"
     );
-    assert_eq!(store.get_goal_repository("kept").await.unwrap().id, "repo");
+    assert_eq!(store.get_task("kept").await.unwrap().repo_id, "repo");
     drop(store);
 
     let pool = pool(&path).await;
@@ -131,8 +134,16 @@ async fn a_goal_and_a_task_still_delete_after_the_upgrade() {
     let path = before_the_drop(dir.path()).await;
     let store = ariadne_store::Store::open(&path).await.unwrap();
 
-    store.delete_goal("gone").await.unwrap();
-    assert!(store.get_goal("gone").await.is_err());
+    store
+        .set_session_status("gone-session", SessionStatus::Exited)
+        .await
+        .unwrap();
+    store
+        .transition_task("gone", TaskStatus::Cancelled, Actor::User, None, None)
+        .await
+        .unwrap();
+    store.delete_task("gone").await.unwrap();
+    assert!(store.get_task("gone").await.is_err());
     assert!(store.get_task("gone-task").await.is_err());
     assert!(store.get_session("gone-session").await.is_err());
 

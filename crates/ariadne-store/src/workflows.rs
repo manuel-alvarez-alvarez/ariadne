@@ -16,7 +16,8 @@ use ariadne_core::workflow::{
 };
 
 use crate::defaults::{
-    BUILTIN_WORKFLOWS, DEFAULT_WORKFLOW, default_workflow_document, is_pr_operation_workflow,
+    BUILTIN_WORKFLOWS, DEFAULT_WORKFLOW, GOAL_TASK_WORKFLOW, default_workflow_document,
+    is_pr_operation_workflow,
 };
 use crate::query::Filtered;
 use crate::{Change, GoalStep, Result, SkillSeat, Store, StoreError, Workflow, not_found, now};
@@ -31,8 +32,11 @@ pub struct NewWorkflow {
 
 impl Store {
     /// Convert each stored document in the text form of the releases before
-    /// YAML. One that the text form refuses stays as it is. Run before the
-    /// skills are seeded, which renames a skill in the YAML alone.
+    /// YAML. One that the text form refuses stays as it is. A document that
+    /// still has the reserved name takes the name that its workflow got at the
+    /// upgrade (workflows, "Workflow of the user under the reserved name at the
+    /// upgrade"). Run before the skills are seeded, which renames a skill in
+    /// the YAML alone.
     pub(crate) async fn convert_workflows(&self) -> Result<()> {
         let mut tx = self.w().begin().await?;
         let stored: Vec<(String, String)> =
@@ -40,7 +44,9 @@ impl Store {
                 .fetch_all(&mut *tx)
                 .await?;
         for (name, document) in stored {
-            if let Some(yaml) = workflow::convert(&document) {
+            let yaml = workflow::convert(&document);
+            let renamed = renamed_document(yaml.as_deref().unwrap_or(&document), &name);
+            if let Some(yaml) = renamed.or(yaml) {
                 sqlx::query("UPDATE workflows SET document = ? WHERE name = ?")
                     .bind(yaml)
                     .bind(name)
@@ -318,6 +324,12 @@ impl Store {
                 format!("workflow name {name} is reserved for pull request operations"),
             )));
         }
+        if name == GOAL_TASK_WORKFLOW {
+            return Err(StoreError::Conflict(at(
+                parsed.name_line,
+                format!("workflow name {name} is reserved for the tasks that came from goals"),
+            )));
+        }
         let mut catalog = Self::workflow_catalog_in_tx(tx).await?;
         catalog.insert(name, document);
         catalog.expand(&parsed).map_err(invalid)?;
@@ -352,6 +364,25 @@ impl Store {
         }
         Ok(())
     }
+}
+
+/// `document` under `name`, where it still has the reserved name that the
+/// upgrade took from it. None for each other document.
+fn renamed_document(document: &str, name: &str) -> Option<String> {
+    let parsed = workflow::parse(document).ok()?;
+    if parsed.name != GOAL_TASK_WORKFLOW || name == GOAL_TASK_WORKFLOW {
+        return None;
+    }
+    let lines = document.split_inclusive('\n').enumerate();
+    let renamed: String = lines
+        .map(|(at, line)| match at + 1 == parsed.name_line {
+            true => line.replacen(GOAL_TASK_WORKFLOW, name, 1),
+            false => line.to_string(),
+        })
+        .collect();
+    workflow::parse(&renamed)
+        .is_ok_and(|parsed| parsed.name == name)
+        .then_some(renamed)
 }
 
 fn catalog_of(workflows: &[Workflow]) -> WorkflowCatalog {

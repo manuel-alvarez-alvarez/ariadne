@@ -166,10 +166,14 @@ async fn each_task_keeps_its_steps() {
             ]
         );
         assert!(steps(&store, "bare").await.is_empty());
-        for id in ["own", "of-goal", "bare"] {
+        for (id, parent, step) in [
+            ("own", None, None),
+            ("of-goal", Some("goal"), Some("plan")),
+            ("bare", None, None),
+        ] {
             let task = store.get_task(id).await.unwrap();
-            assert_eq!(task.parent_id, None, "{id}");
-            assert_eq!(task.parent_step, None, "{id}");
+            assert_eq!(task.parent_id.as_deref(), parent, "{id}");
+            assert_eq!(task.parent_step.as_deref(), step, "{id}");
         }
         assert_eq!(
             store.get_task("own").await.unwrap().step.as_deref(),

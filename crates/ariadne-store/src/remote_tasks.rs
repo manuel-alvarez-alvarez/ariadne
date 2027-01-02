@@ -302,6 +302,13 @@ impl Store {
                 "workflow {workflow} runs a pull request operation; a goal cannot use it"
             )));
         }
+        if workflow == Some(crate::defaults::GOAL_TASK_WORKFLOW) {
+            return Err(StoreError::Invalid(
+                "workflow plan-build is reserved for the tasks that came from goals; \
+                 name another workflow"
+                    .into(),
+            ));
+        }
         let steps: Vec<GoalStep> = match workflow {
             None => Vec::new(),
             Some(workflow) => {

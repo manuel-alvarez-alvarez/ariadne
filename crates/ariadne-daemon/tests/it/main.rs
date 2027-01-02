@@ -29,6 +29,7 @@ mod approvals;
 mod attachments;
 mod attention;
 mod auto_switch;
+mod converted_goals;
 mod dashboards;
 mod docs;
 mod doctor;

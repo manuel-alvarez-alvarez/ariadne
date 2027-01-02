@@ -496,10 +496,11 @@ impl Follower<'_> {
             let Some(far_id) = task.far_task_id.clone() else {
                 continue;
             };
-            let goal = store
-                .get_goal(task.goal_id.as_deref().unwrap_or_default())
-                .await;
-            if goal.is_ok_and(|goal| ariadne_store::is_final(&task, &goal)) {
+            let goal = match &task.goal_id {
+                Some(goal) => store.get_goal(goal).await.ok(),
+                None => None,
+            };
+            if ariadne_store::is_final(&task, goal.as_ref()) {
                 continue;
             }
             ids.push(far_id);
@@ -837,17 +838,7 @@ impl Follower<'_> {
         if task.status() == TaskStatus::Cancelled
             && let Some(far_id) = &task.far_task_id
         {
-            let host_status = match self.ctx.store.far_task_host_status(&task.id).await {
-                Ok(status) => status,
-                Err(_) => {
-                    again.push(Target::Only(task.id.clone()));
-                    return Ok(());
-                }
-            };
-            if host_status.is_some_and(|status| status.is_terminal()) {
-                return Ok(());
-            }
-            match self.cancel_far(&task.id, far_id).await {
+            match self.owes_cancel(task, far_id).await {
                 Ok(()) => {}
                 Err(Unsent::Left) => return Err(Left),
                 Err(_) => again.push(Target::Only(task.id.clone())),
@@ -922,10 +913,14 @@ impl Follower<'_> {
                 self.send_ended(&task_id, true).await;
                 continue;
             }
-            let end = match store.get_goal(&goal_id).await.map(|goal| goal.status()) {
-                Ok(GoalStatus::Completed) => Some("complete"),
-                Ok(GoalStatus::Cancelled) | Err(_) => Some("cancel"),
-                Ok(_) => None,
+            // A subtask has no linked goal, and ends with its parent.
+            let end = match &task.goal_id {
+                None => None,
+                Some(goal) => match store.get_goal(goal).await.map(|goal| goal.status()) {
+                    Ok(GoalStatus::Completed) => Some("complete"),
+                    Ok(GoalStatus::Cancelled) | Err(_) => Some("cancel"),
+                    Ok(_) => None,
+                },
             };
             // Cancelled here, or failed: the host refused the send, or a
             // dependency ended unmerged. No send of it comes again.

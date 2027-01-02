@@ -569,17 +569,11 @@ impl Store {
         Ok(())
     }
 
-    /// Whether the failure `transition` of a subtask was told to the agent of
-    /// its fan-out step.
-    pub async fn subtask_failure_told(&self, transition: &str) -> Result<bool> {
-        if let Some(far) = far_notice(transition) {
-            return Ok(sqlx::query_scalar(
-                "SELECT EXISTS(SELECT 1 FROM source_task_references WHERE id = ? AND told = ?)",
-            )
-            .bind(far)
-            .bind(transition)
-            .fetch_one(self.r())
-            .await?);
+    /// Whether the failure `transition` of `subtask` was told to the agent of
+    /// its fan-out step. The notice of a far subtask has a key of its own.
+    pub async fn subtask_failure_told(&self, subtask: &str, transition: &str) -> Result<bool> {
+        if let Some(reference) = self.source_task_reference(subtask).await? {
+            return Ok(reference.told.as_deref() == Some(&reference.failure_key()));
         }
         Ok(sqlx::query_scalar(
             "SELECT EXISTS(SELECT 1 FROM subtask_failure_notices WHERE transition_id = ?)",

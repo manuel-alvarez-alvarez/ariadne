@@ -27,6 +27,7 @@ use ariadne_daemon::bus::BusEvent;
 use ariadne_daemon::timeouts::Timeouts;
 
 use crate::common::acp::{registry_home, script, stub_acp_agent};
+use crate::common::release::Release;
 use crate::common::{
     Harness, QUIET, RUNS_OUT, TIMEOUT, as_session, eventually, eventually_some, harness,
     patch_json, post, post_json, sh, test_pin,
@@ -587,6 +588,26 @@ async fn pair_concurrent(
     config: &str,
     local: Timeouts,
 ) -> Pair {
+    pair_built(scheduler, far_builder, config, harness().timeouts(local)).await
+}
+
+/// Two daemons with their schedulers, each one on its upgrade of a database of
+/// the release before, where the goal's daemon names the other one `far`.
+pub(crate) async fn pair_upgraded(local: &Release, far: &Release) -> Pair {
+    let (local, far) = tokio::join!(local.upgrade(), far.upgrade());
+    let local = harness().timeouts(pair_timeouts()).database(local);
+    let far = harness().scheduler().database(far);
+    let pair = pair_built(true, far, "", local).await;
+    ariadne_daemon::far::start(&pair.local.state, pair.local.timeouts);
+    pair
+}
+
+async fn pair_built(
+    scheduler: bool,
+    far_builder: crate::common::HarnessBuilder,
+    config: &str,
+    local_builder: crate::common::HarnessBuilder,
+) -> Pair {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap().to_string();
 
@@ -605,7 +626,7 @@ async fn pair_concurrent(
     )
     .unwrap();
     // A send that the host did not answer is tried again soon.
-    let local_builder = harness().home(home).timeouts(local);
+    let local_builder = local_builder.home(home);
     let local_builder = if scheduler {
         local_builder.scheduler()
     } else {

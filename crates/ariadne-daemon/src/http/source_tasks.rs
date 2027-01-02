@@ -479,7 +479,9 @@ pub(crate) fn reference_dto(
         serde_json::from_str(&reference.cache).map_err(|e| StoreError::Invalid(e.to_string()))?;
     // The source owns the landing: a worker of an older release answers none.
     dto.landing = reference.landing.parse().map_err(StoreError::Invalid)?;
-    // So is the parent, which an old worker does not report either.
+    // So is the parent, which an old worker does not report either. It can
+    // still name the goal that the parent was before the upgrade.
+    dto.goal_id = Some(reference.goal_id).filter(|goal| !goal.is_empty());
     dto.parent_id = reference.parent_id;
     dto.parent_step = reference.parent_step;
     // The worker is done, and the branch of the parent lacks the squash

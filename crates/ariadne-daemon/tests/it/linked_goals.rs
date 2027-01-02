@@ -11,10 +11,12 @@ use ariadne_api::tasks::TaskDto;
 use ariadne_core::{GoalStatus, TaskStatus};
 use ariadne_daemon::timeouts::Timeouts;
 
+use crate::common::release::Release;
 use crate::common::{
-    Harness, TIMEOUT, eventually_some, get, harness, patch_json, post_json, sh, test_pin,
-    with_forge_enabled,
+    Harness, TIMEOUT, as_session, delete, eventually, eventually_some, get, harness, patch_json,
+    post, post_json, sh, test_pin, with_forge_enabled,
 };
+use crate::far_tasks::pair_upgraded;
 
 const ORIGIN: &str = "01arz3ndektsv4rrffq69g5fav";
 
@@ -433,4 +435,152 @@ async fn a_repeated_linked_create_keeps_the_named_base() {
     assert_eq!(again["id"], goal["id"]);
     assert_eq!(again["base_branch"], "release/2.1");
     assert_eq!(sh(&checkout, "git branch --list 'release/*'"), "");
+}
+
+/// A goal of the release before with the one step `develop`, and no
+/// orchestrator where it is the linked goal of `origin`.
+async fn old_goal(release: &Release, id: &str, origin: Option<&str>) {
+    let model = test_pin().model;
+    let (orchestrated, origin) = match origin {
+        Some(origin) => (0, format!("'{origin}'")),
+        None => (1, "NULL".into()),
+    };
+    release
+        .run(&format!(
+            "INSERT INTO goals (id, title, description, status, model, workflow, orchestrated,
+                                origin_goal_id, repository_id, created_at, updated_at)
+             VALUES ('{id}', 'Ship the widgets', '', 'active', '{model}', 'develop-review-merge',
+                     {orchestrated}, {origin}, 'widgets', '2026-12-01T09:00:00.000Z', 'then');
+             INSERT INTO goal_steps (goal_id, ordinal, id, title, description, skills, ranks)
+             VALUES ('{id}', 0, 'develop', 'Develop', '', '[]', '[]');"
+        ))
+        .await;
+}
+
+/// A task of `goal` of the release before. `link` has the columns of a linked
+/// task and their values.
+async fn old_task(release: &Release, goal: &str, id: &str, status: &str, link: (&str, &str)) {
+    let (columns, values) = link;
+    let step = match status {
+        "in_progress" => "'develop'",
+        _ => "NULL",
+    };
+    release
+        .run(&format!(
+            "INSERT INTO tasks (id, goal_id, repo_id, title, description, status, step, branch,
+                                created_at, updated_at, {columns})
+             VALUES ('{id}', '{goal}', 'widgets', 'Write {id}', 'The ticket of {id}.', '{status}',
+                     {step}, 'work-{id}', '2026-12-01T10:00:00.000Z', '2026-12-01T10:00:00.000Z',
+                     {values});
+             INSERT INTO task_agents (id, task_id, step, ordinal, model)
+             VALUES ('{id}-agent', '{id}', 'develop', 0, '{}');
+             INSERT INTO task_transitions
+                 (id, task_id, from_status, to_status, actor, created_at, to_step)
+             VALUES ('01a-{id}', '{id}', 'ready', '{status}', 'daemon', '2026-12-01T10:00:00.000Z',
+                     {step});",
+            test_pin().model
+        ))
+        .await;
+}
+
+async fn until(h: &Harness, id: &str, status: TaskStatus) {
+    eventually(TIMEOUT, "the task to reach its status", || async {
+        let task = h.store.get_task(id).await;
+        task.is_ok_and(|task| task.status() == status)
+    })
+    .await;
+}
+
+/// Let the agent of `task` on `h` finish its one step.
+async fn finish(h: &Harness, task: &str) {
+    let task = h.store.get_task(task).await.unwrap();
+    let session = h.step_session(&task, "develop").await;
+    h.complete_step(&task, &session, "It is built.").await;
+}
+
+/// Both daemons of a linked goal are upgraded with its work under way
+/// (goal-and-task-lifecycle, "Linked task after the upgrade", "Unsent linked
+/// task at the upgrade", "Linked goal after the upgrade").
+#[tokio::test]
+async fn a_running_linked_task_ends_after_the_upgrade() {
+    let (source, host) = (Release::new().await, Release::new().await);
+    for release in [&source, &host] {
+        release.forge_repository("widgets", "main").await;
+    }
+    old_goal(&source, "ship", None).await;
+    old_goal(&host, "linked", Some("ship")).await;
+    let sent = "host, far_goal_id, far_task_id";
+    for (here, there) in [("store", "far-store"), ("page", "far-page")] {
+        let link = format!("'far', 'linked', '{there}'");
+        old_task(&source, "ship", here, "in_progress", (sent, &link)).await;
+        let link = ("origin_task_id", &*format!("'{here}'"));
+        old_task(&host, "linked", there, "in_progress", link).await;
+    }
+    // The host never got this one: it waits for the first.
+    old_task(&source, "ship", "route", "pending", ("host", "'far'")).await;
+    source
+        .run(
+            "INSERT INTO task_dependencies (task_id, depends_on_task_id) VALUES ('route', 'store')",
+        )
+        .await;
+
+    let p = pair_upgraded(&source, &host).await;
+    let (local, far) = (&p.local, &p.far);
+    for id in ["store", "page", "route"] {
+        let task: TaskDto = local.get(&format!("/v1/tasks/{id}")).await;
+        assert_eq!(task.parent_id.as_deref(), Some("ship"));
+        assert_eq!((task.goal_id, task.host.as_str()), (None, "far"));
+    }
+    assert_eq!(
+        local.store.get_task("route").await.unwrap().status(),
+        TaskStatus::Pending
+    );
+
+    // A cancel here cancels on the host, and the report of an end arrives.
+    let _: TaskDto = local
+        .json(post("/v1/tasks/page/cancel"), StatusCode::OK)
+        .await;
+    until(far, "far-page", TaskStatus::Cancelled).await;
+    let mirror = far.store.get_task("far-store").await.unwrap();
+    let session = far.step_session(&mirror, "develop").await;
+    let refused: ErrorBody = far
+        .json(
+            as_session(
+                "/v1/tasks/far-store/posts",
+                &session.id,
+                json!({"to": "orchestrator", "body": "Hello."}),
+            ),
+            StatusCode::BAD_REQUEST,
+        )
+        .await;
+    assert!(
+        refused.error.message.contains("legacy mirror"),
+        "{refused:?}"
+    );
+    finish(far, "far-store").await;
+    until(local, "store", TaskStatus::Finished).await;
+
+    // The linked goal is a task of the host, which ends with its subtasks.
+    until(far, "linked", TaskStatus::Finished).await;
+
+    // The unsent one goes to the host under its own id, in no linked goal.
+    until(far, "route", TaskStatus::InProgress).await;
+    let route: TaskDto = far.get("/v1/tasks/route").await;
+    assert_eq!(route.description, "The ticket of route.");
+    assert_eq!(route.parent_id.as_deref(), Some("ship"));
+    assert!(far.store.list_goals(&[]).await.unwrap().is_empty());
+    assert_eq!(
+        local.store.get_task("ship").await.unwrap().status(),
+        TaskStatus::InProgress
+    );
+    finish(far, "route").await;
+    until(local, "route", TaskStatus::Finished).await;
+    until(local, "ship", TaskStatus::Finished).await;
+
+    // The deletion of the tree takes each copy on the host.
+    let (status, body) = local.send(delete("/v1/tasks/ship")).await;
+    assert!(status.is_success(), "{}", String::from_utf8_lossy(&body));
+    for id in ["far-store", "far-page", "route"] {
+        assert!(far.store.get_task(id).await.is_err(), "{id} is deleted");
+    }
 }

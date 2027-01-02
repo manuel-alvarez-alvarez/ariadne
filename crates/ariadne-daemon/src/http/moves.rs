@@ -84,6 +84,11 @@ async fn run(
         return Err(ApiError::forbidden("task belongs to another goal"));
     }
     let reference = state.store.source_task_reference(&id).await?;
+    if reference.is_none() && task.host.is_some() {
+        return Err(ApiError::conflict(
+            "a far task of a linked goal cannot move; cancel it and create it again",
+        ));
+    }
     let dto = task_dto_of(&state.store, task.clone()).await?;
     let goal = match &task.goal_id {
         Some(goal) => Some(state.store.get_goal(goal).await?),
@@ -312,6 +317,15 @@ pub(super) async fn send_unplaced(state: &AppState, task: &Task, to: &str) -> Ap
     Ok(())
 }
 
+/// Send legacy far task `task`, which its host never got, to that host as a
+/// worker draft (goal-and-task-lifecycle, "Unsent linked task at the upgrade").
+/// The host authorizes nothing yet: its follower does, when the task can start.
+pub(crate) async fn send_legacy(state: &AppState, task: &Task) -> ApiResult<()> {
+    let _placing = state.placement.clone().lock_owned().await;
+    let host = task.host.clone().unwrap_or_default();
+    send_unplaced(state, task, &host).await
+}
+
 /// The error code of a `409` that is no refusal: the old worker may have
 /// revoked its copy, and the move waits for the host's answer (hosts).
 pub(crate) const MOVE_PENDING: &str = "move_pending";
@@ -383,11 +397,6 @@ async fn check_movable(
             "the task has a subtask, \"{}\"; a task with a subtask cannot move",
             subtask.title
         )));
-    }
-    if reference.is_none() && task.host.is_some() {
-        return Err(ApiError::conflict(
-            "a far task of a linked goal cannot move; cancel it and create it again",
-        ));
     }
     if task.origin_task_id.is_some() {
         return Err(ApiError::conflict(

@@ -24,6 +24,7 @@ mod explanations;
 mod far_tasks;
 mod fleet;
 mod forge;
+mod goal_conversion;
 mod goal_parts;
 mod goals;
 mod hosts;
@@ -382,6 +383,7 @@ impl Store {
         store.convert_workflows().await?;
         store.seed_builtin_skills().await?;
         store.seed_builtin_workflows().await?;
+        store.replace_planned_goals().await?;
         store.seed_builtin_dashboards().await?;
         Ok(store)
     }

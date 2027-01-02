@@ -20,12 +20,14 @@ pub struct FarTaskState {
 }
 
 impl Store {
-    /// The far tasks on `host` whose goal is not over, oldest first.
+    /// The far tasks on `host` whose goal is not over, and those that are
+    /// subtasks, oldest first. A subtask that ended with its parent still owes
+    /// its host the cancel.
     pub async fn list_far_tasks(&self, host: &str) -> Result<Vec<Task>> {
-        // Only the goals that are not over: their far tasks are followed.
         Ok(sqlx::query_as::<_, Task>(
             "SELECT * FROM tasks WHERE host = ?
-               AND goal_id IN (SELECT id FROM goals WHERE status IN ('planning', 'active'))
+               AND (parent_id IS NOT NULL
+                    OR goal_id IN (SELECT id FROM goals WHERE status IN ('planning', 'active')))
              ORDER BY id",
         )
         .bind(host)
@@ -309,14 +311,13 @@ impl Store {
         let wait = (!state.status.is_terminal())
             .then_some(state.reason.as_deref())
             .flatten();
-        let goal: crate::Goal = Self::fetch_by_in_tx(
-            &mut tx,
-            "goal",
-            "goals",
-            task.goal_id.as_deref().unwrap_or_default(),
+        let over: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM goals WHERE id = ? AND status IN ('completed', 'cancelled'))",
         )
+        .bind(&task.goal_id)
+        .fetch_one(&mut *tx)
         .await?;
-        if is_final(&task, &goal) {
+        if over || ended(&task) {
             // The state stays final, but a fresh snapshot makes it fresh.
             let cleared = fresh && task.is_host_unreachable();
             if cleared {
@@ -441,9 +442,16 @@ impl Store {
     }
 }
 
-/// Whether the state of a far task is final on the goal's daemon: the task
-/// is `finished` or `cancelled`, or its goal is over.
-pub fn is_final(task: &Task, goal: &crate::Goal) -> bool {
+/// Whether the state of far task `task` is final on this daemon: it is
+/// `finished` or `cancelled`, or its goal is over. A subtask of a parent that
+/// ended has ended too.
+pub fn is_final(task: &Task, goal: Option<&crate::Goal>) -> bool {
+    ended(task)
+        || goal.is_some_and(|goal| {
+            matches!(goal.status(), GoalStatus::Completed | GoalStatus::Cancelled)
+        })
+}
+
+fn ended(task: &Task) -> bool {
     matches!(task.status(), TaskStatus::Finished | TaskStatus::Cancelled)
-        || matches!(goal.status(), GoalStatus::Completed | GoalStatus::Cancelled)
 }

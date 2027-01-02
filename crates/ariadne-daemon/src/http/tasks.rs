@@ -1193,8 +1193,15 @@ pub(super) async fn delete(
     }
     state.store.check_task_deletable(&task).await?;
     delete_far_subtasks(&state, &id).await?;
-    if let (Some(host), Some(far_id)) = (&task.host, &task.far_task_id) {
-        delete_far(&state, host, &format!("/v1/tasks/{far_id}")).await?;
+    // The legacy far tasks of the tree: the task itself, and each linked
+    // subtask of a task from a goal.
+    for id in state.store.tree_task_ids(&id).await? {
+        let task = state.store.get_task(&id).await?;
+        if state.store.source_task_reference(&id).await?.is_none()
+            && let (Some(host), Some(far_id)) = (&task.host, &task.far_task_id)
+        {
+            delete_far(&state, host, &format!("/v1/tasks/{far_id}")).await?;
+        }
     }
     delete_here(&state, &id).await
 }

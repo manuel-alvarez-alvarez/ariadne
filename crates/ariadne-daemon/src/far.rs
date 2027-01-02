@@ -81,6 +81,7 @@ pub fn start(state: &AppState, timeouts: Timeouts) -> FarTasks {
         holds: Arc::default(),
         reopen: Arc::default(),
         store: state.store.clone(),
+        state: state.clone(),
         events: state.events.clone(),
         sched: state.sched_tx.clone(),
         launcher: state.launcher.clone(),
@@ -176,6 +177,8 @@ struct Ctx {
     /// (daemon-link, "Ring positions", "Replay after a resume").
     reopen: Arc<Mutex<HashSet<String>>>,
     store: Store,
+    /// What the send of a legacy far task as a worker draft needs.
+    state: AppState,
     events: crate::bus::EventBus,
     sched: Option<mpsc::UnboundedSender<SchedEvent>>,
     /// Where a worker agent's post reaches the orchestrator session
@@ -956,6 +959,18 @@ impl Follower<'_> {
             Some(Instant::now() + self.ctx.timeouts.far_retry)
         };
         for task in tasks {
+            // The host of a legacy subtask ends no goal with its parent.
+            if task.is_subtask()
+                && task.status() == TaskStatus::Cancelled
+                && let Some(far_id) = &task.far_task_id
+            {
+                match self.owes_cancel(&task, far_id).await {
+                    Ok(()) => {}
+                    Err(Unsent::Left) => return None,
+                    Err(_) => retry = Some(Instant::now() + self.ctx.timeouts.far_retry),
+                }
+                continue;
+            }
             match self.free(&task).await {
                 Ok(true) => {}
                 Ok(false) => continue,
@@ -975,6 +990,16 @@ impl Follower<'_> {
             }
         }
         retry
+    }
+
+    /// Cancel legacy far task `task`, cancelled here, on its host, which knows
+    /// it as `far_id`, unless the host ended it already.
+    async fn owes_cancel(&self, task: &Task, far_id: &str) -> Result<(), Unsent> {
+        let status = self.ctx.store.far_task_host_status(&task.id).await?;
+        if status.is_some_and(|status| status.is_terminal()) {
+            return Ok(());
+        }
+        self.cancel_far(&task.id, far_id).await
     }
 
     async fn close_goals(&self) -> bool {
@@ -1020,18 +1045,21 @@ impl Follower<'_> {
     }
 
     /// Whether a far task is free to start: not yet sent, `pending` in an
-    /// `active` goal, and every task it depends on merged, on any host.
+    /// `active` goal or under a parent that waits for its subtasks, and every
+    /// task it depends on merged, on any host.
     async fn free(&self, task: &Task) -> ariadne_store::Result<bool> {
         if task.far_task_id.is_some() || task.status() != TaskStatus::Pending {
             return Ok(false);
         }
-        let goal = self
-            .ctx
-            .store
-            .get_goal(task.goal_id.as_deref().unwrap_or_default())
-            .await?;
-        Ok(goal.status() == GoalStatus::Active
-            && self.ctx.store.task_dependencies_merged(&task.id).await?)
+        let store = &self.ctx.store;
+        let starts = match store.parent_of(task).await? {
+            Some(parent) => parent.waits_for_subtasks() && parent.step == task.parent_step,
+            None => {
+                let goal = task.goal_id.as_deref().unwrap_or_default();
+                store.get_goal(goal).await?.status() == GoalStatus::Active
+            }
+        };
+        Ok(starts && store.task_dependencies_merged(&task.id).await?)
     }
 
     async fn refused(&self, task: &Task, reason: &str) {
@@ -1057,12 +1085,10 @@ impl Follower<'_> {
         }
     }
 
-    /// Create the task on the host, in the linked goal of its goal there.
+    /// Create the task on the host, in the linked goal of its goal there. A
+    /// subtask goes as a worker draft, and makes no linked goal.
     async fn dispatch(&self, task: &Task) -> Result<(), Unsent> {
         let store = &self.ctx.store;
-        let goal = store
-            .get_goal(task.goal_id.as_deref().unwrap_or_default())
-            .await?;
         let local = store
             .list_repositories()
             .await?
@@ -1091,6 +1117,12 @@ impl Follower<'_> {
         if let Some(far) = made {
             return self.remember(task, &far).await;
         }
+        if task.is_subtask() {
+            return self.send_draft(task).await;
+        }
+        let goal = store
+            .get_goal(task.goal_id.as_deref().unwrap_or_default())
+            .await?;
         self.check_named_base(goal.base_branch.is_some())?;
         let paired = self
             .fenced(host_repositories(local, &self.client))
@@ -1159,6 +1191,30 @@ impl Follower<'_> {
         // The goal of the task the host answers: a repeated create answers
         // the task it already holds, in the goal it is in.
         self.remember(task, &far).await
+    }
+
+    /// Send legacy far task `task`, which the host never got, as a worker draft
+    /// (goal-and-task-lifecycle, "Unsent linked task at the upgrade"). The send
+    /// runs to its end also where the host leaves `ready` meanwhile: it records
+    /// the draft first, and gives up one that it cannot finish.
+    async fn send_draft(&self, task: &Task) -> Result<(), Unsent> {
+        let (state, legacy) = (self.ctx.state.clone(), task.clone());
+        let send =
+            tokio::spawn(async move { crate::http::moves::send_legacy(&state, &legacy).await });
+        let sent = self
+            .fenced(send)
+            .await
+            .ok_or(Unsent::Left)?
+            .map_err(|error| Unsent::Unanswered(error.to_string()))?;
+        if let Err(error) = sent {
+            let message = error.body.error.message;
+            return Err(match error.status.is_client_error() {
+                true => Unsent::Refused(message),
+                false => Unsent::Unanswered(message),
+            });
+        }
+        self.send_ended(&task.id, true).await;
+        Ok(())
     }
 
     async fn remember(&self, task: &Task, far: &TaskDto) -> Result<(), Unsent> {

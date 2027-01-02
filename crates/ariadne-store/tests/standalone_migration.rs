@@ -1,4 +1,5 @@
 //! Upgrade tasks while preserving existing goal and remote records.
+use ariadne_core::{Actor, TaskStatus};
 use ariadne_store::Store;
 
 #[tokio::test]
@@ -37,7 +38,7 @@ async fn an_upgrade_preserves_goal_tasks_and_accepts_a_null_goal() {
     pool.close().await;
     let store = Store::open(&path).await.unwrap();
     let old = store.get_task("old").await.unwrap();
-    assert_eq!(old.goal_id.as_deref(), Some("goal"));
+    assert_eq!(old.parent_id.as_deref(), Some("goal"));
     assert_eq!(old.branch, "old-branch");
     let pool = sqlx::SqlitePool::connect(&format!("sqlite://{}", path.display()))
         .await
@@ -47,7 +48,11 @@ async fn an_upgrade_preserves_goal_tasks_and_accepts_a_null_goal() {
     let invalid = sqlx::query("INSERT INTO tasks (id,goal_id,repo_id,title,description,branch,created_at,updated_at) VALUES ('invalid','unknown','repo','Invalid','Instructions','invalid-branch','then','then')").execute(&pool).await.unwrap_err();
     assert!(invalid.to_string().contains("task needs a local goal"));
     pool.close().await;
-    store.delete_goal("goal").await.unwrap();
+    store
+        .transition_task("goal", TaskStatus::Cancelled, Actor::User, None, None)
+        .await
+        .unwrap();
+    store.delete_task("goal").await.unwrap();
     assert!(store.get_task("old").await.is_err());
     assert!(store.get_task("new").await.is_ok());
 }

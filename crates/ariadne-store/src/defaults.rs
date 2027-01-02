@@ -411,6 +411,11 @@ pub fn pr_operation_workflow(operation: ariadne_core::workflow::PrOperation) -> 
     }
 }
 
+/// The workflow name of each task that the upgrade made from a goal. Ariadne
+/// fixes its one step, so no workflow of the catalog has the name (workflows,
+/// "Reserved name of a task from a goal").
+pub(crate) const GOAL_TASK_WORKFLOW: &str = "plan-build";
+
 /// Whether `name` is reserved for the tasks of a pull request operation.
 pub(crate) fn is_pr_operation_workflow(name: &str) -> bool {
     name == PR_REVIEW_WORKFLOW || name == PR_BABYSIT_WORKFLOW

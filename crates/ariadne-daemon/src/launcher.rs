@@ -382,7 +382,8 @@ impl Launcher {
         let repository = match &session.task_id {
             Some(task_id) => {
                 let task = self.store.get_task(task_id).await?;
-                task_branch = Some(task.branch.clone());
+                // A task from a goal has no branch to name.
+                task_branch = Some(task.branch.clone()).filter(|branch| !branch.is_empty());
                 Some(self.store.get_repository(&task.repo_id).await?)
             }
             // A pull request session works in its request's repository, on
@@ -733,13 +734,8 @@ impl Launcher {
             Some(&agent.id),
         )
         .await?;
-        let repo = self.store.get_repository(&task.repo_id).await?;
-        let worktree = self
-            .task_worktree(
-                task,
-                &repo,
-                task.worktree_path.as_deref().map(PathBuf::from),
-            )
+        let (cwd, worktree) = self
+            .agent_place(task, task.worktree_path.as_deref().map(PathBuf::from))
             .await?;
         let previous = self.resumable_session(&task.id, &agent.id).await?;
         let (session, internal) = match previous {
@@ -750,7 +746,7 @@ impl Launcher {
             {
                 (
                     self.store
-                        .restart_session(&previous.id, Some(&worktree.display().to_string()))
+                        .restart_session(&previous.id, worktree.as_deref())
                         .await?,
                     Some(internal),
                 )
@@ -764,14 +760,14 @@ impl Launcher {
                         task_agent_id: Some(agent.id.clone()),
                         model: agent.model.clone(),
                         effort: agent.effort.clone(),
-                        worktree_path: Some(worktree.display().to_string()),
+                        worktree_path: worktree,
                         pull_request_id: None,
                     })
                     .await?,
                 None,
             ),
         };
-        let ctx = self.spawn_ctx(&session, worktree, String::new()).await?;
+        let ctx = self.spawn_ctx(&session, cwd, String::new()).await?;
         let mut plan = match internal {
             Some(internal) => plan_resume(&ctx, &internal, "")?,
             None => plan_spawn(&ctx)?,
@@ -957,7 +953,28 @@ impl Launcher {
         goal: &Goal,
     ) -> Result<bool, StoreError> {
         Ok(goal.origin_goal_id.is_some()
+            || task.origin_task_id.is_some()
             || self.store.remote_task_context(&task.id).await?.is_some())
+    }
+
+    /// Where an agent of `task` works, and the worktree that its session
+    /// records. That is the worktree of the task, and for a task that the
+    /// upgrade made from a goal the primary checkout, which no session records:
+    /// the cleanup of a task removes each worktree of its sessions
+    /// (repositories-branches-and-worktrees, "Place of the agent of a task from
+    /// a goal").
+    async fn agent_place(
+        &self,
+        task: &Task,
+        keep: Option<PathBuf>,
+    ) -> Result<(PathBuf, Option<String>)> {
+        let repo = self.store.get_repository(&task.repo_id).await?;
+        if task.branch.is_empty() {
+            return Ok((PathBuf::from(repo.path), None));
+        }
+        let worktree = Box::pin(self.task_worktree(task, &repo, keep)).await?;
+        let recorded = worktree.display().to_string();
+        Ok((worktree, Some(recorded)))
     }
 
     /// The task's one worktree, checked out on its branch: created on the
@@ -1004,6 +1021,12 @@ impl Launcher {
         if !worktree.exists() {
             let goal = self.store.task_goal(task).await?;
             let base = self.store.task_base_branch(task).await?;
+            // A subtask of a task from a goal lands on the named base of that
+            // goal (goal-and-task-lifecycle, "Base in effect of a subtask").
+            let named_base = match self.store.parent_of(task).await? {
+                Some(parent) if parent.branch.is_empty() => parent.base_branch.is_some(),
+                _ => goal.base_branch.is_some(),
+            };
             let repo_path = Path::new(&repo.path);
             std::fs::create_dir_all(worktree.parent().unwrap())?;
             if self.uses_worker_base(task, &goal).await? {
@@ -1015,7 +1038,7 @@ impl Launcher {
                         &task.branch,
                         &base,
                         remote,
-                        goal.base_branch.is_some(),
+                        named_base,
                     )
                     .await?;
             } else {
@@ -1023,7 +1046,7 @@ impl Launcher {
                 // unborn base of the repository, never on a named base that is
                 // gone (repositories-branches-and-worktrees, "Named base that is
                 // gone at a start").
-                if goal.base_branch.is_some()
+                if named_base
                     && !self
                         .git
                         .has_base(repo_path, &base, &repo.base_branch)
@@ -1535,11 +1558,9 @@ impl Launcher {
         if work.is_none() && !steps.is_empty() {
             anyhow::bail!("the agent's column is not one of the task's");
         }
-        let repo = self.store.get_repository(&task.repo_id).await?;
-        let worktree = self
-            .task_worktree(
+        let (cwd, worktree) = self
+            .agent_place(
                 &task,
-                &repo,
                 task.worktree_path
                     .clone()
                     .or_else(|| old.worktree_path.clone())
@@ -1567,8 +1588,8 @@ impl Launcher {
             ),
         };
         Ok(SwitchPlan {
-            worktree: Some(worktree.display().to_string()),
-            cwd: worktree,
+            worktree,
+            cwd,
             briefing: Some(briefing),
             resume: Some(resume),
         })
@@ -1829,6 +1850,7 @@ impl Launcher {
         // repository directory is gone went with it.
         if delete_branch
             && task.status() == TaskStatus::Finished
+            && !task.branch.is_empty()
             && task.branch != repo.base_branch
             && repo_path.is_dir()
             && !self

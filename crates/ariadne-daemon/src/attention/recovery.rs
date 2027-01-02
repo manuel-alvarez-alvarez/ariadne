@@ -273,7 +273,12 @@ async fn step_agent_has_answered_for(
     {
         return Ok(true);
     }
-    if !store.subtask_failure_told(transition_id).await? {
+    // A goal with no orchestrator gave a step with no agent, so nobody is
+    // told (workflows, "Steps of a task from a goal").
+    if store.current_column_agent(&parent).await?.is_none() {
+        return Ok(true);
+    }
+    if !store.subtask_failure_told(&task.id, transition_id).await? {
         return Ok(false);
     }
     // The agent that was told is still in the turn that carries the news,

@@ -273,7 +273,10 @@ async fn deliver(
         };
         // A worker-protocol task names its source goal as its origin too:
         // only a linked goal without a source context is a legacy mirror.
-        if source.is_none() && state.store.task_goal(task).await?.origin_goal_id.is_some() {
+        if source.is_none()
+            && (task.origin_task_id.is_some()
+                || state.store.task_goal(task).await?.origin_goal_id.is_some())
+        {
             return Err(ApiError::bad_request(format!(
                 "task {id} is a legacy mirror of a task on another host, and a post does not reach its orchestrator."
             )));
