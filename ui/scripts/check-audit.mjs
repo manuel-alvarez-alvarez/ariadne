@@ -57,7 +57,9 @@ function main() {
   try {
     if (decide(JSON.parse(stdout))) {
       const ids = ALLOWLIST.map((entry) => entry.id).join(", ")
-      console.log(`npm audit: only the allowlisted ${ids} (ui/AGENTS.md) is outstanding; passing.`)
+      console.log(
+        `npm audit: only the allowlisted ${ids} (ui/DEPENDENCIES.md) is outstanding; passing.`,
+      )
       process.exit(0)
     }
   } catch {

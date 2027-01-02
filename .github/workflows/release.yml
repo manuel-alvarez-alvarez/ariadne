@@ -161,7 +161,7 @@ jobs:
         run: npm ci
 
       # `npm run build` in `ui/` (`beforeBuildCommand` below) builds this
-      # package too (`ui/AGENTS.md`), so its own dependencies — Perses and
+      # package too (`ui/dashboard/AGENTS.md`), so its own dependencies — Perses and
       # its plugins — have to be installed before that runs, the same as
       # `ui/`'s own just above; neither package is an npm workspace of the
       # other, so one `npm ci` never reaches the other's tree.

@@ -238,7 +238,7 @@ jobs:
       # in `package.json` carries every transitive fix `npm audit fix` could
       # not apply on its own; `scripts/check-audit.mjs` wraps the bare
       # command so the one finding with no such fix does not fail CI on its
-      # own, both explained in `ui/AGENTS.md`.
+      # own, both explained in `ui/DEPENDENCIES.md`.
       - name: Audit dependencies
         run: npm run check:audit
 

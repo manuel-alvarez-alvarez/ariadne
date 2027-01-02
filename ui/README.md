@@ -156,7 +156,7 @@ and the full URL.
 | `npm run build` | typecheck + production bundle into `dist/`, then `dashboard/`'s own build into `dist/dashboard/` |
 | `npm run typecheck` | `tsc -b`, no emit |
 | `npm run test` | Vitest, once (`test:watch` to keep it running) |
-| `npm run test:browser` | the browser tests, in headless Chromium and WebKit (see `AGENTS.md`, "Browser tests") |
+| `npm run test:browser` | the browser tests, in headless Chromium and WebKit (see `TESTING.md`, "Browser tests") |
 | `npm run lint` | Biome lint + format check |
 | `npm run lint:fix` | Biome, applying safe fixes |
 | `npm run format` | Biome formatter only |
@@ -274,8 +274,7 @@ because the platform was sniffed wrong is worse than one that answers to both.
 Only a printed hint, such as a row of the keyboard shortcuts sheet, picks a side
 (`shortcutLabel` in `src/lib/shortcuts.ts`).
 
-See [`AGENTS.md`](AGENTS.md#keyboard) for how chords are bound and guarded, and
-for the command palette.
+See [`AGENTS.md`](AGENTS.md#keyboard) for how chords are bound and guarded.
 
 ### Keep the overview available
 

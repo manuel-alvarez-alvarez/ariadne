@@ -38,8 +38,8 @@ is a file an agent may never see.
 - [`scripts/AGENTS.md`](scripts/AGENTS.md) — the installer and uninstaller,
   their shared step output, and the tests that drive them.
 - [`ui/AGENTS.md`](ui/AGENTS.md) — Ariadne Desktop under `ui/`: its layout, how
-  it calls the daemon, query keys, the event stream, routes, keyboard chords,
-  the shadcn setup, and the npm commands that check it.
+  it calls the daemon, the npm commands that check it, and a table of the files
+  beside the code that hold the rules of each area. Read the one you need.
 
 Before changing anything, read the surrounding code and match its style,
 naming and tooling.
