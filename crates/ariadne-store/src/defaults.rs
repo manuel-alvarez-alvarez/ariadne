@@ -381,9 +381,15 @@ const fn builtin_workflow(name: &'static str, document: &'static str) -> Builtin
     BuiltinWorkflow { name, document }
 }
 
-/// The workflow a repository registered without one runs its goals on. A
-/// repository whose default leaves the catalog moves onto it too.
-pub const DEFAULT_WORKFLOW: &str = "develop-review-land";
+/// The workflow of a repository that is registered without one
+/// (repositories-branches-and-worktrees, "Default workflow of a new
+/// repository"). A repository whose default leaves the catalog moves onto it
+/// too ("Default workflow at the upgrade").
+pub const DEFAULT_WORKFLOW: &str = "specification";
+
+/// The shipped workflow for a small change that needs no specification
+/// (workflows, "The develop-review-land workflow").
+const SMALL_CHANGE_WORKFLOW: &str = "develop-review-land";
 
 /// The name a review task (reviewing-a-request) records as its workflow. No
 /// workflow of the catalog has it: the task's one column is
@@ -448,12 +454,22 @@ pub fn pr_operation_step(
     }
 }
 
-/// The workflow Ariadne ships. It lands a task as the repository of the task
-/// says: on the base branch itself, or by a request a human merges or closes.
-pub const BUILTIN_WORKFLOWS: [BuiltinWorkflow; 1] = [builtin_workflow(
-    DEFAULT_WORKFLOW,
-    include_str!("../workflows/develop-review-land.yaml"),
-)];
+/// The two workflows Ariadne ships (workflows, "No other shipped workflow").
+/// `specification` is for a change of behavior: a specification is written,
+/// reviewed and approved, subtasks build it, and a validation proves the
+/// result. `develop-review-land` is for a small change that needs none. Each
+/// lands a task as the repository of the task says: on the base branch
+/// itself, or by a request a human merges or closes.
+pub const BUILTIN_WORKFLOWS: [BuiltinWorkflow; 2] = [
+    builtin_workflow(
+        DEFAULT_WORKFLOW,
+        include_str!("../workflows/specification.yaml"),
+    ),
+    builtin_workflow(
+        SMALL_CHANGE_WORKFLOW,
+        include_str!("../workflows/develop-review-land.yaml"),
+    ),
+];
 
 /// The document Ariadne ships under `name`, or `None` where it ships none —
 /// which is every workflow the user wrote, and those carry their own text.
@@ -632,26 +648,54 @@ pub fn explainer_briefing_prompt() -> &'static str {
 pub const EXPLAINER_PLACEHOLDERS: [&str; 5] =
     ["title", "about", "worktree_path", "base_sha", "head_sha"];
 
-/// Orchestrator seat text: what the seat owes, and no step of the playbook.
+/// The seat text of the orchestrator: the agent of a fan-out step, which
+/// splits its task into subtasks and attends them
+/// (prompts-and-simplified-technical-english, "Orchestrator seat text").
 ///
-/// The playbook — the phases from reading the goal to closing it — is the
-/// [`ORCHESTRATION_SKILL`] document, which the launcher loads for every
-/// orchestrator session the way a task agent's skills reach it: indexed
-/// beside this text, written into the run directory. So the playbook is
-/// editable and resettable like any shipped skill, and this text is
-/// Ariadne's own like the agent's. The skill names no Ariadne word: the
-/// tool of each step, `write_plan` among them, the form of the plan document
-/// and the model rules are
-/// the skill's orchestrator supplement
-/// (prompts-and-simplified-technical-english, "Supplement of a skill and a
-/// seat").
+/// The playbook — the steps from reading the task to the end of its
+/// subtasks — is the [`ORCHESTRATION_SKILL`] document, which the agent is
+/// staffed on as each other step agent is staffed on its skills. So the
+/// playbook is editable and resettable like any shipped skill, and this text
+/// is Ariadne's own like the agent's. The skill names no Ariadne word: the
+/// tool of each step and the model rules are the skill's orchestrator
+/// supplement (prompts-and-simplified-technical-english, "Supplement of a
+/// skill and a seat").
 ///
-/// What is owed is what no skill edit is allowed to take away: the plan is
-/// made *with* the user — the orchestrator is the one seat that talks to
-/// them — it writes no code, and a point it cannot settle goes to the user
-/// rather than being decided alone. How to ask is the session rules'
-/// (mcp-tool-surface), which every seat reads, so this text names no tool.
-const ORCHESTRATOR_SYSTEM_PROMPT: &str = r#"Never write code. Plan the goal with the user. Decide no open point alone. Ask the user before you agree to a spec. A stage is a column. Your instructions are the briefing."#;
+/// What is owed is what no skill edit is allowed to take away: the
+/// orchestrator writes no code and changes no file, a point of the
+/// specification that it cannot settle goes back with the work and is not
+/// decided alone, and the user is asked only when a subtask cannot go on.
+/// How to ask is the session rules' (mcp-tool-surface), which every seat
+/// reads, so this text names no question tool.
+///
+/// The rest binds the plain words of its skills to the Ariadne words they
+/// stand for ("Ties of the orchestrator seat text"): the requester, a stage,
+/// the instructions, the report, and the two step calls that pass the work
+/// and return it. The requester here is the user, for a task with no parent.
+/// [`subtask_orchestrator_system_prompt`] is the text of each other
+/// orchestrator.
+const ORCHESTRATOR_SYSTEM_PROMPT: &str = r#"Never write code. Change no file. Decide no open point of the specification alone. Ask the user only when a subtask cannot go on. The requester is the user. A stage is a column. Your instructions are the briefing. The report is the column report. Pass the work with `complete_step`. Return the work with `fail_step`."#;
+
+/// The requester line of [`ORCHESTRATOR_SYSTEM_PROMPT`], and the line that
+/// [`subtask_orchestrator_system_prompt`] has in its place.
+const ORCHESTRATOR_REQUESTER_USER: &str = "The requester is the user.";
+const ORCHESTRATOR_REQUESTER_ORCHESTRATOR: &str =
+    "The requester is the orchestrator of your task. Reach it with `post_to_session`.";
+
+/// The seat text of an orchestrator whose task has an orchestrator of its
+/// own: the agent of a fan-out step of a subtask
+/// (prompts-and-simplified-technical-english, "Requester by the parent of a
+/// task"). It is the orchestrator's seat text with the one line that names
+/// the requester changed, so the two texts stay one text.
+pub fn subtask_orchestrator_system_prompt() -> &'static str {
+    static TEXT: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+        ORCHESTRATOR_SYSTEM_PROMPT.replace(
+            ORCHESTRATOR_REQUESTER_USER,
+            ORCHESTRATOR_REQUESTER_ORCHESTRATOR,
+        )
+    });
+    &TEXT
+}
 
 /// The one task seat text: what the agent of a column owes, whatever the
 /// column is. The work of the column is its skills'; what each of the three
@@ -1101,8 +1145,11 @@ pub(crate) mod tests {
         // the step calls (prompts-and-simplified-technical-english, "Agent seat
         // text"). It rose to 4450 with the two texts of the explainer
         // (explanations), and came down to 4150 when the `explainer` skill took
-        // their rules.
-        const GRAND_TOTAL: usize = 4150;
+        // their rules. It rose to 4300 with the orchestrator seat text, which
+        // is the text of the agent of a fan-out step now
+        // (prompts-and-simplified-technical-english, "Ties of the orchestrator
+        // seat text").
+        const GRAND_TOTAL: usize = 4300;
 
         // A cap per seat. The orchestrator's carried its playbook up to
         // 1750; the playbook is the `orchestration` skill now, and 200 holds
@@ -1116,9 +1163,14 @@ pub(crate) mod tests {
         // seat rather than per skill. It rose to 1000 for the turn-end rule and
         // the `reason` and `body` field names: a model that guesses a field or
         // ends a turn with no call stalls the task or burns a refused call.
+        // The orchestrator's rose from 200 to 350: its agent works a step now,
+        // so the text ties the report and the two step calls that pass the
+        // work and return it, and it names the requester, which the agent
+        // seat text paid for before ("Ties of the orchestrator seat text",
+        // "Requester by the parent of a task").
         let system_cap = |seat: Seat| match seat {
             Seat::Agent => 1000,
-            Seat::Orchestrator => 200,
+            Seat::Orchestrator => 350,
             Seat::Reviewer => 400,
             Seat::Keeper => 400,
             Seat::Explainer => 100,
@@ -1214,11 +1266,13 @@ pub(crate) mod tests {
     /// every other Ariadne word, the quiet submit, the `stat` and `path` of
     /// the diff, and the resubmit after a refused location. The orchestrator
     /// seat's `orchestration`
-    /// supplement is 2,800: the tool of each playbook step, from
-    /// `list_hosts` to `complete_goal`, the model rules, which name the
-    /// column ranks, `local` and the ACP agents, and 950 for the form of the
-    /// plan document (plan-documents), which the orchestrator writes from this
-    /// text alone. The skill dropped all of it to name no Ariadne word. The
+    /// supplement is 1,900: the tool of each playbook step, from
+    /// `list_hosts` to `fail_step`, and the model rules, which name the
+    /// column ranks, `local` and the ACP agents. The skill dropped all of it
+    /// to name no Ariadne word. The cap came down from 2,800 by the 950 of
+    /// the form of the plan document, which no agent writes now, and it has
+    /// 50 more for the two step calls (prompts-and-simplified-technical-english,
+    /// "Caps of the orchestration supplement"). The
     /// explainer seat's `explainer` supplement is 180: the call that reads the
     /// diff with its two filters, and the call that submits. The
     /// `openspec` supplement is 600 in each of its two seats: the pinned
@@ -1226,17 +1280,17 @@ pub(crate) mod tests {
     /// `spec-review` supplement is 300 and its `validation` supplement is 350:
     /// the two step calls of each, and the commit of the close before the
     /// pass. The total is
-    /// 8,880, the thirteen caps with a sentence of room: it rose from 3,750 by
-    /// 1,850 and 950 for the orchestrator, 50 for the reviewer's retry rule,
+    /// 7,980, the thirteen caps with a sentence of room: it rose from 3,750 by
+    /// 1,900 for the orchestrator, 50 for the reviewer's retry rule,
     /// 100 for the diff filters, 180 for the explainer, 1,200 for
     /// `openspec` and 650 for the review and the validation of a
     /// specification. A new pair needs a
     /// cap of its own here, argued the same way, and the total holds them all.
     #[test]
     fn supplement_size_caps_hold() {
-        const TOTAL: usize = 8_880;
+        const TOTAL: usize = 7_980;
         let cap = |skill: &str, seat: Seat| match (skill, seat) {
-            (ORCHESTRATION_SKILL, Seat::Orchestrator) => 2_800,
+            (ORCHESTRATION_SKILL, Seat::Orchestrator) => 1_900,
             ("code-review", Seat::Agent) => 300,
             ("code-review", Seat::Reviewer) => 200,
             (PR_REVIEWER_SKILL, Seat::Reviewer) => 1_150,
@@ -1290,7 +1344,7 @@ pub(crate) mod tests {
             );
         }
         let orchestrator = skill_supplement(ORCHESTRATION_SKILL, Seat::Orchestrator).unwrap();
-        for call in ["`list_hosts`", "`write_plan`", "`complete_goal`"] {
+        for call in ["`list_hosts`", "`create_task`", "`complete_step`"] {
             assert!(
                 orchestrator.contains(call),
                 "the orchestrator supplement and {call}"
@@ -1462,13 +1516,14 @@ pub(crate) mod tests {
     }
 
     /// A rule that holds for one seat is stated in that seat's prompt, and
-    /// only there: the two step calls are the agent's, the plan is the
-    /// orchestrator's, and the request is the pull request reviewer's.
+    /// only there: the call that gives a task up is the agent's, the ban on
+    /// code is the orchestrator's, and the request is the pull request
+    /// reviewer's. The two step calls are of the two seats that work a step:
+    /// the agent and the orchestrator.
     #[test]
     fn a_seat_rule_is_stated_in_its_own_prompt_alone() {
         for (owner, rule) in [
-            (Seat::Agent, "`complete_step`"),
-            (Seat::Agent, "`fail_step`"),
+            (Seat::Agent, "Call `fail_task`"),
             (Seat::Orchestrator, "Never write code"),
             (Seat::Reviewer, "Commit nothing and push nothing"),
         ] {
@@ -1478,6 +1533,16 @@ pub(crate) mod tests {
                     prompt.matches(rule).count(),
                     usize::from(seat == owner),
                     "the {} prompt and \"{rule}\"",
+                    seat.as_str()
+                );
+            }
+        }
+        for call in ["`complete_step`", "`fail_step`"] {
+            for seat in Seat::ALL {
+                assert_eq!(
+                    default_system_prompt(seat).contains(call),
+                    matches!(seat, Seat::Agent | Seat::Orchestrator),
+                    "the {} prompt and {call}",
                     seat.as_str()
                 );
             }
@@ -1529,7 +1594,11 @@ pub(crate) mod tests {
     fn the_agreed_texts_ship_word_for_word() {
         assert_eq!(
             default_system_prompt(Seat::Orchestrator),
-            "Never write code. Plan the goal with the user. Decide no open point alone. Ask the user before you agree to a spec. A stage is a column. Your instructions are the briefing."
+            "Never write code. Change no file. Decide no open point of the specification alone. Ask the user only when a subtask cannot go on. The requester is the user. A stage is a column. Your instructions are the briefing. The report is the column report. Pass the work with `complete_step`. Return the work with `fail_step`."
+        );
+        assert_eq!(
+            subtask_orchestrator_system_prompt(),
+            "Never write code. Change no file. Decide no open point of the specification alone. Ask the user only when a subtask cannot go on. The requester is the orchestrator of your task. Reach it with `post_to_session`. A stage is a column. Your instructions are the briefing. The report is the column report. Pass the work with `complete_step`. Return the work with `fail_step`."
         );
         assert_eq!(
             default_system_prompt(Seat::Agent),
@@ -1641,28 +1710,29 @@ pub(crate) mod tests {
     ];
 
     /// The call of each playbook step, in the order the steps run: the
-    /// hosts, the skills, the models, the plan document, the tasks after its
-    /// approval, the posts, the failed tasks and the end of the goal. The skill names no
+    /// hosts, the skills, the models, the subtasks, the pass of the step, the
+    /// posts, the failed subtasks and the return of a specification that
+    /// cannot be built. The skill names no
     /// tool, so the orchestrator seat's `orchestration` supplement holds
     /// these in this order, and the seat text holds none
     /// (prompts-and-simplified-technical-english, "Calls of the orchestration
     /// phases").
     pub(crate) const PLAYBOOK_CALLS: [&str; 10] = [
-        "Call `list_hosts` once for the goal.",
-        "Call `list_skills` once for the goal.",
+        "Call `list_hosts` once for the task.",
+        "Call `list_skills` once for the task.",
         "Call `list_models` once for each ready host.",
-        "Read the plan document with `read_plan`. Write it with `write_plan`",
-        "Correct each problem that `write_plan` returns. Then end the turn.",
-        "After the approval, add a task with `create_task`.",
+        "Create each subtask with `create_task`.",
+        "Then call `complete_step`, with one line for each subtask in `reason`.",
+        "Read a task with `get_task` before a post.",
         "Answer an agent with `post_to_session`.",
-        "Retry a failed task with `retry_task`, rewrite it with `update_task`, or cancel it with `cancel_task`.",
+        "Retry a failed subtask with `retry_task`, rewrite it with `update_task`, or cancel it with `cancel_task`.",
         "Move a struggling agent with `switch_session`, to a model one rank up.",
-        "Call `complete_goal` when every task is done.",
+        "Where the specification cannot be built, call `fail_step` with the defect in `reason`.",
     ];
 
     /// The supplement holds the call of each step in the order the skill
-    /// runs the steps. A call out of order is an orchestrator that writes
-    /// the plan before it knows the hosts.
+    /// runs the steps. A call out of order is an orchestrator that creates
+    /// a subtask before it knows the hosts.
     #[test]
     fn the_orchestration_supplement_holds_each_steps_call_in_order() {
         let supplement = skill_supplement(ORCHESTRATION_SKILL, Seat::Orchestrator).unwrap();
@@ -1694,23 +1764,26 @@ pub(crate) mod tests {
         );
     }
 
-    /// The orchestrator ends its turn after a plan with no problems, reads a task
-    /// with `get_task` before it posts to its agent or moves it, takes each
-    /// question an agent sends for the user to the user, posts the answer
-    /// back, and asks the user before it agrees to an agent's spec
-    /// (prompts-and-simplified-technical-english, "Owner of asking the user").
-    /// The spec rule is the seat's to owe, and the rest are calls, so they are
-    /// the supplement's.
+    /// The orchestrator reads a task with `get_task` before it posts to its
+    /// agent or moves it, takes each question an agent sends for the user to
+    /// the user, and posts the answer back. It decides no point of the
+    /// specification alone: it returns the work
+    /// (prompts-and-simplified-technical-english, "Orchestrator seat text").
+    /// The rule about the specification is the seat's to owe, and the rest are
+    /// calls, so they are the supplement's.
     #[test]
-    fn the_orchestrator_relays_an_agents_question_and_asks_before_it_agrees_to_a_spec() {
+    fn the_orchestrator_relays_an_agents_question_and_decides_no_point_alone() {
         let seat = default_system_prompt(Seat::Orchestrator);
-        assert!(
-            seat.contains("Ask the user before you agree to a spec."),
-            "{seat}"
-        );
+        for rule in [
+            "Change no file.",
+            "Decide no open point of the specification alone.",
+            "Ask the user only when a subtask cannot go on.",
+            "Return the work with `fail_step`.",
+        ] {
+            assert!(seat.contains(rule), "the seat text and \"{rule}\"");
+        }
         let supplement = skill_supplement(ORCHESTRATION_SKILL, Seat::Orchestrator).unwrap();
         for rule in [
-            "Correct each problem that `write_plan` returns. Then end the turn.",
             "Read a task with `get_task` before a post.",
             "Ask the user each question an agent asks of the user.",
             "Post the answer to the agent.",
@@ -1754,17 +1827,22 @@ pub(crate) mod tests {
         }
     }
 
-    /// The plan document is the one way to plan (plan-documents): the
-    /// supplement names the call that reads it and the one that writes it, and
-    /// no text names a call that starts a plan, since only the user's approval
-    /// does. The skill names no tool, so it writes the document in plain words
-    /// (prompts-and-simplified-technical-english, "Plain words of a shipped
-    /// skill").
+    /// The orchestrator writes no plan document: its plan is the subtasks
+    /// that it creates. The supplement names no plan call, no call that ends
+    /// a goal and no form of a document (planning-a-goal, "Steps of the
+    /// supplement"). The one text that still names a plan call is the resume
+    /// of the orchestrator of a goal, which goes with the goal.
     #[test]
-    fn the_orchestrator_is_briefed_with_the_plan_document_and_no_other_plan_call() {
+    fn the_orchestration_supplement_names_no_plan_call() {
         let supplement = skill_supplement(ORCHESTRATION_SKILL, Seat::Orchestrator).unwrap();
-        for call in ["`read_plan`", "`write_plan`"] {
-            assert!(supplement.contains(call), "{supplement}");
+        for gone in [
+            "`read_plan`",
+            "`write_plan`",
+            "`complete_goal`",
+            "```",
+            "# Plan",
+        ] {
+            assert!(!supplement.contains(gone), "{gone}: {supplement}");
         }
         for (name, text) in all_defaults()
             .into_iter()
@@ -1780,59 +1858,11 @@ pub(crate) mod tests {
                 .filter(|call| call.ends_with("_plan"))
             {
                 assert!(
-                    ["read_plan", "write_plan"].contains(&call),
+                    name == PromptKind::OrchestratorResume.as_str() && call == "read_plan",
                     "the {name} names `{call}`"
                 );
             }
         }
-    }
-
-    /// The form of the plan document in the supplement is the form that the
-    /// check of a save takes (plan-documents): the form with its placeholders
-    /// filled in parses with no problem, and each field of it reaches the task.
-    #[test]
-    fn the_form_of_the_plan_document_in_the_supplement_parses() {
-        let supplement = skill_supplement(ORCHESTRATION_SKILL, Seat::Orchestrator).unwrap();
-        let form = supplement.split("```\n").nth(1).expect("the form");
-        let filled = form
-            .replace("# Plan: <goal title>", "# Plan: Ship it")
-            .replace(
-                "## Task <key>: <title>",
-                "## Task base: First\n### Objective\nA base.\n### Criteria\n1. One.\n\
-                 ### Interfaces\n### Out of scope\n### Agents\n#### develop\nModel: a:m\n\n\
-                 ## Task top: Second",
-            )
-            .replace("Host: <name>", "Host: local")
-            .replace("<key>, <key>", "base")
-            .replace(
-                "### Objective\n### Criteria\n### Int",
-                "### Objective\nA top.\n### Criteria\n1. Two.\n### Int",
-            )
-            .replace("<column>", "develop")
-            .replace("<agent>:<model>", "a:m")
-            .replace("<effort>", "high")
-            .replace("<skill>, <skill>", "coding, review")
-            .replace("<text>", "Read the spec.");
-        assert!(!filled.contains('<'), "{filled}");
-        let (document, problems) = ariadne_core::plan_document::parse(&filled);
-        assert_eq!(problems, [], "{filled}");
-        let task = &document.tasks[1];
-        assert_eq!(task.depends_on, ["base"]);
-        assert_eq!(task.host.as_ref().unwrap().value, "local");
-        let agent = &task.agents[0];
-        assert_eq!(agent.model.as_ref().unwrap().value, "a:m");
-        assert_eq!(agent.effort.as_ref().unwrap().value, "high");
-        assert_eq!(agent.skills.as_ref().unwrap().value, ["coding", "review"]);
-        assert_eq!(agent.brief.as_deref(), Some("Read the spec."));
-    }
-
-    /// A goal has one repository: the form of the plan document has no line
-    /// for it, and no rule asks the orchestrator to name it.
-    #[test]
-    fn the_plan_form_has_no_repository_line() {
-        let supplement = skill_supplement(ORCHESTRATION_SKILL, Seat::Orchestrator).unwrap();
-        assert!(!supplement.contains("Repository:"), "{supplement}");
-        assert!(!supplement.contains("Name the repository"), "{supplement}");
     }
 
     /// The orchestrator's own texts name no forge: which way a task lands is
@@ -1920,7 +1950,15 @@ pub(crate) mod tests {
                     "{} stages {skill}, which nothing ships",
                     workflow.name
                 );
-                assert_ne!(SkillSeat::of(skill), SkillSeat::Orchestrator);
+                // Only a fan-out step names the skill of the orchestrator
+                // (workflows, "Step that can name orchestration").
+                assert_eq!(
+                    SkillSeat::of(skill) == SkillSeat::Orchestrator,
+                    named.fans_out,
+                    "{} names {skill} in {}",
+                    workflow.name,
+                    named.step
+                );
                 // Only the review operation's own column loads it.
                 assert_ne!(skill, PR_REVIEWER_SKILL, "{} stages {skill}", workflow.name);
             }
@@ -1930,51 +1968,55 @@ pub(crate) mod tests {
     /// The shipped workflows give each column only the capability bands that
     /// its work earns. These bands are the catalog contract, not a parser
     /// example: changing one changes which configured models can staff it.
+    /// The last step of each list runs in the session of its first step
+    /// (workflows, "Last column of a shipped workflow").
     #[test]
     fn shipped_workflow_rank_bands_match_the_catalog_contract() {
-        let expected = [(
-            DEFAULT_WORKFLOW,
-            vec![
-                vec![
-                    ModelRank::Fast,
-                    ModelRank::Balanced,
-                    ModelRank::Frontier,
-                    ModelRank::Flagship,
-                ],
-                vec![
-                    ModelRank::Balanced,
-                    ModelRank::Frontier,
-                    ModelRank::Flagship,
-                ],
-                vec![],
-            ],
-        )];
+        use ModelRank::{Balanced, Fast, Flagship, Frontier};
+        use ariadne_core::workflow::{WorkflowEntry, WorkflowStep};
 
-        for (name, bands) in expected {
-            let document = default_workflow_document(name).unwrap();
-            let workflow = ariadne_core::workflow::parse(document).unwrap();
-            let steps: Vec<_> = workflow
-                .steps
+        fn steps(entries: &[WorkflowEntry]) -> Vec<&WorkflowStep> {
+            entries
                 .iter()
                 .map(|entry| match entry {
-                    ariadne_core::workflow::WorkflowEntry::Step(step) => step,
-                    include => panic!("{name} has {include:?}"),
+                    WorkflowEntry::Step(step) => &**step,
+                    include => panic!("a shipped workflow has {include:?}"),
                 })
-                .collect();
-            assert_eq!(
-                steps.last().unwrap().session.as_deref(),
-                Some("develop"),
-                "{name} last column session"
-            );
-            assert_eq!(
-                steps
-                    .iter()
-                    .map(|step| step.ranks.clone())
-                    .collect::<Vec<_>>(),
-                bands,
-                "{name} rank bands"
-            );
+                .collect()
         }
+        let bands = |steps: &[&WorkflowStep]| -> Vec<Vec<ModelRank>> {
+            steps.iter().map(|step| step.ranks.clone()).collect()
+        };
+        let small = vec![
+            vec![Fast, Balanced, Frontier, Flagship],
+            vec![Balanced, Frontier, Flagship],
+            vec![],
+        ];
+
+        let document = default_workflow_document(SMALL_CHANGE_WORKFLOW).unwrap();
+        let workflow = ariadne_core::workflow::parse(document).unwrap();
+        let top = steps(&workflow.steps);
+        assert_eq!(top.last().unwrap().session.as_deref(), Some("develop"));
+        assert_eq!(bands(&top), small);
+
+        let document = default_workflow_document(DEFAULT_WORKFLOW).unwrap();
+        let workflow = ariadne_core::workflow::parse(document).unwrap();
+        let top = steps(&workflow.steps);
+        assert_eq!(top.last().unwrap().session.as_deref(), Some("specify"));
+        assert_eq!(
+            bands(&top),
+            [
+                vec![Frontier, Flagship],
+                vec![Balanced, Frontier, Flagship],
+                vec![Frontier, Flagship],
+                vec![Frontier, Flagship],
+                vec![],
+            ]
+        );
+        let plan = top.iter().find(|step| step.id == "plan").unwrap();
+        let subflow = steps(plan.subflow.as_deref().expect("the subflow of plan"));
+        assert_eq!(subflow.last().unwrap().session.as_deref(), Some("develop"));
+        assert_eq!(bands(&subflow), small);
     }
 
     /// Each operation's one column loads that operation's own skill,

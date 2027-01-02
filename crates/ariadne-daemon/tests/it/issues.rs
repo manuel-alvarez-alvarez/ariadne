@@ -55,7 +55,7 @@ async fn open_issues_are_live_on_every_page_of_the_integrations_host() {
         .json(
             post_json(
                 "/v1/repositories",
-                json!({"path": path, "base_branch": "main"}),
+                json!({"default_workflow": "develop-review-land", "path": path, "base_branch": "main"}),
             ),
             StatusCode::CREATED,
         )

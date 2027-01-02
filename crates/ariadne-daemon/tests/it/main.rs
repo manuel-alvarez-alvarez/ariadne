@@ -85,6 +85,7 @@ mod session_choices;
 mod session_list;
 mod shutdown;
 mod skill_documents;
+mod specification_flow;
 mod ssh_forward;
 mod stacked_dependencies;
 mod stub_lifetime;

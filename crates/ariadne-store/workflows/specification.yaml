@@ -1,0 +1,52 @@
+name: specification
+description: For a change of behavior. A specification is written, reviewed and approved. Subtasks build it. A validation proves the result before it lands.
+steps:
+  - id: specify
+    title: Specify
+    description: Write the specification of the task with the specification tool of the repository. Ask the user each open point. Commit it on the branch of the task.
+    skills: [spec-writing]
+    ranks: [frontier, flagship]
+    gate: committed
+
+  - id: review-spec
+    title: Review specification
+    description: Judge the specification against the task and the repository rules. Fail the step with the changes to make.
+    skills: [spec-review]
+    ranks: [balanced, frontier, flagship]
+    gate: approved
+
+  - id: plan
+    title: Plan
+    description: Split the work list of the specification into subtasks. Create and staff each one. Attend them until each one ends.
+    skills: [orchestration]
+    ranks: [frontier, flagship]
+    subflow:
+      - id: develop
+        title: Develop
+        description: Build the task on its branch and commit it.
+        skills: [coding]
+        ranks: [fast, balanced, frontier, flagship]
+        gate: committed
+      - id: review
+        title: Review
+        description: Judge the change against the task, the specification and the repository rules. Fail the step with the changes to make.
+        skills: [code-review]
+        ranks: [balanced, frontier, flagship]
+      - id: land
+        title: Land
+        description: Land the task on the branch of its parent.
+        session: develop
+        gate: landed
+
+  - id: validate
+    title: Validate
+    description: Run the full checks on the branch of the task. Judge each requirement of the specification. After a pass, close the specification with its tool and commit.
+    skills: [validation]
+    ranks: [frontier, flagship]
+    gate: committed
+
+  - id: land
+    title: Land
+    description: Land the task on the base branch, as the repository says.
+    session: specify
+    gate: landed

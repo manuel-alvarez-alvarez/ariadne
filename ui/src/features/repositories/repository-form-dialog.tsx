@@ -24,6 +24,7 @@
  */
 
 import { zodResolver } from "@hookform/resolvers/zod"
+import { useQuery } from "@tanstack/react-query"
 import type { ComponentProps } from "react"
 import { useCallback, useEffect, useRef, useState } from "react"
 import {
@@ -50,6 +51,7 @@ import {
 } from "@/components/ui/select"
 import { Switch } from "@/components/ui/switch"
 import { Textarea } from "@/components/ui/textarea"
+import { workflowsQueryOptions } from "@/features/workflows/queries"
 import { pickedWorkflow, WorkflowSelect } from "@/features/workflows/workflow-select"
 import { describeError } from "@/lib/format"
 import { forgeCliName, forgeKindLabel, forgeRepositoryLabel } from "./forge"
@@ -113,6 +115,9 @@ const formSchema = z.object({
 
 type RepositoryFormValues = z.infer<typeof formSchema>
 
+/** The workflow that the dialog of a new repository starts on, where the catalog has it. */
+const NEW_REPOSITORY_WORKFLOW = "specification"
+
 const EMPTY_VALUES: RepositoryFormValues = {
   path: "",
   base_branch: "",
@@ -149,7 +154,17 @@ export function RepositoryFormDialog({
     resolver: zodResolver(formSchema),
     defaultValues: EMPTY_VALUES,
   })
-  const { control, formState, handleSubmit, register, reset, setError, setValue, watch } = form
+  const {
+    control,
+    formState,
+    getValues,
+    handleSubmit,
+    register,
+    reset,
+    setError,
+    setValue,
+    watch,
+  } = form
   const forgeEnabled = watch("forge_enabled")
   const webhookEnabled = watch("webhook_enabled")
 
@@ -244,6 +259,19 @@ export function RepositoryFormDialog({
     }
     reset(EMPTY_VALUES)
   }, [open, repository, reset])
+
+  // A new repository starts on the shipped default. The catalog says whether
+  // it exists, so a catalog without it leaves the field empty, and a workflow
+  // that the user picked first stays.
+  const workflows = useQuery({ ...workflowsQueryOptions("local"), enabled: open && !editing })
+  const startsOnDefault =
+    workflows.data?.some(({ name }) => name === NEW_REPOSITORY_WORKFLOW) ?? false
+  useEffect(() => {
+    if (!open || editing || !startsOnDefault) return
+    if (getValues("default_workflow") === "") {
+      setValue("default_workflow", NEW_REPOSITORY_WORKFLOW)
+    }
+  }, [open, editing, startsOnDefault, getValues, setValue])
 
   async function submit(values: RepositoryFormValues) {
     const path = values.path.trim()

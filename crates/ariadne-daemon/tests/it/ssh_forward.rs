@@ -713,7 +713,7 @@ async fn an_ssh_host_clones_a_missing_forge_repository_through_the_forward() {
         .json(
             crate::common::post_json(
                 "/v1/repositories",
-                json!({"path": path.display().to_string()}),
+                json!({"default_workflow": "develop-review-land", "path": path.display().to_string()}),
             ),
             axum::http::StatusCode::CREATED,
         )

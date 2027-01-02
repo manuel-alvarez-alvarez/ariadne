@@ -917,6 +917,144 @@ async fn the_orchestrator_briefing_names_the_subflow() {
     .await;
 }
 
+/// The agent of `plan` of the shipped `specification` is launched with the
+/// orchestrator seat text, then the supplement of `orchestration`, then the
+/// skill index. The supplement gives the calls of the step in their order,
+/// and the agent of `specify` gets none of it
+/// (prompts-and-simplified-technical-english, "Supplement of orchestration";
+/// planning-a-goal, "Agents of the specification workflow").
+#[tokio::test]
+async fn the_orchestration_supplement_has_the_calls_in_order() {
+    use ariadne_store::defaults::{default_system_prompt, skill_supplement};
+
+    let f = crate::specification_flow::flow().await;
+    let (specify, plan) = f.planning().await;
+    let launch = f.h.launch_file(&plan.id).expect("a launch file");
+    let prompt = &launch.system_prompt;
+    let seat_text = default_system_prompt(Seat::Orchestrator).trim();
+    let supplement = skill_supplement("orchestration", Seat::Orchestrator)
+        .expect("the orchestrator seat has an orchestration supplement")
+        .trim();
+    let header = "Your skills. Read the document of a skill before you do the work it covers:";
+    assert!(
+        prompt.starts_with(&format!("{seat_text}\n\n{supplement}\n\n")),
+        "{prompt}"
+    );
+    let (_, index) = prompt.split_once(header).expect("the skill index");
+    assert!(index.contains("\n- orchestration: "), "{index}");
+
+    // Each call of the step, in the order that the agent makes it.
+    let calls = [
+        "`list_hosts`",
+        "`list_skills`",
+        "`list_models`",
+        "`create_task`",
+        "`depends_on`",
+        "`complete_step`",
+        "`get_task`",
+        "`post_to_session`",
+        "`retry_task`",
+        "`update_task`",
+        "`cancel_task`",
+        "`switch_session`",
+        "`fail_step`",
+    ];
+    let mut from = 0;
+    for call in calls {
+        let at = supplement[from..]
+            .find(call)
+            .unwrap_or_else(|| panic!("{call} is not after the call before it: {supplement}"));
+        from += at + call.len();
+    }
+
+    // The MCP server of the session gets the same supplement.
+    let handed = launch.mcp_servers[0]
+        .env
+        .iter()
+        .find(|variable| variable.name == "ARIADNE_SKILL_SUPPLEMENTS")
+        .expect("the supplements of the session");
+    assert!(handed.value.starts_with(supplement), "{}", handed.value);
+
+    // The agent of `specify` has the agent seat, and no text of the
+    // orchestrator.
+    let specify = f.h.launch_file(&specify.id).expect("a launch file");
+    let first = default_system_prompt(Seat::Agent).lines().next().unwrap();
+    assert!(
+        specify.system_prompt.starts_with(first),
+        "{}",
+        specify.system_prompt
+    );
+    assert!(!specify.system_prompt.contains("Never write code."));
+    assert!(!specify.system_prompt.contains(supplement));
+    let (_, index) = specify
+        .system_prompt
+        .split_once(header)
+        .expect("the skill index");
+    assert!(index.contains("\n- spec-writing: "), "{index}");
+    assert!(!index.contains("orchestration"), "{index}");
+}
+
+/// The orchestrator seat text names no plan mode and no plan document, and no
+/// agent of `specification` is launched in plan mode or told of a plan
+/// document (prompts-and-simplified-technical-english, "Orchestrator seat
+/// text"; planning-a-goal, "No plan mode and no plan document").
+#[tokio::test]
+async fn the_orchestrator_seat_text_has_no_plan() {
+    use ariadne_store::defaults::{default_system_prompt, skill_supplement};
+
+    let seat_text = default_system_prompt(Seat::Orchestrator);
+    for sentence in [
+        "Never write code.",
+        "Change no file.",
+        "Decide no open point of the specification alone.",
+        "Pass the work with `complete_step`.",
+        "Return the work with `fail_step`.",
+    ] {
+        assert!(seat_text.contains(sentence), "{sentence}: {seat_text}");
+    }
+    let supplement = skill_supplement("orchestration", Seat::Orchestrator).unwrap();
+    let plan_words = [
+        "plan mode",
+        "plan document",
+        "read_plan",
+        "write_plan",
+        "complete_goal",
+        "ExitPlanMode",
+    ];
+    for text in [seat_text, supplement] {
+        for word in plan_words {
+            assert!(!text.contains(word), "{word}: {text}");
+        }
+        assert!(!text.to_lowercase().contains("the plan"), "{text}");
+    }
+
+    // The four agents of one task: each launch is out of plan mode, and each
+    // text that reached an agent names none of the plan words.
+    let f = crate::specification_flow::flow().await;
+    let (specify, plan) = f.planning().await;
+    f.h.complete_step(&f.task, &plan, "No subtask is open.")
+        .await;
+    let validate = crate::workflow_steps::session_at(&f.h, &f.task, "validate").await;
+    let sessions = f.h.sessions_of(&f.task.id).await;
+    assert_eq!(sessions.len(), 4);
+    assert!(sessions.iter().any(|session| session.id == specify.id));
+    assert!(sessions.iter().any(|session| session.id == validate.id));
+    for session in &sessions {
+        let launch = f.h.launch_file(&session.id).expect("a launch file");
+        assert!(!launch.plan_mode, "{:?} is in plan mode", session.seat());
+        let told = f.h.told(&session.id);
+        for word in plan_words {
+            assert!(!told.contains(word), "{word}: {told}");
+        }
+    }
+    let launch = f.h.launch_file(&plan.id).unwrap();
+    assert!(
+        launch.system_prompt.starts_with(seat_text.trim()),
+        "{}",
+        launch.system_prompt
+    );
+}
+
 /// The agent of a member is briefed on its own part: its title, its
 /// description and its skills, and not those of the parallel step or of
 /// another member (workflows, "Entry into a parallel step").

@@ -780,15 +780,20 @@ fn default_pin() -> AgentPin {
     pin("stub:test-model")
 }
 
+/// The shipped workflow that a goal can run on. A goal runs no subflow, so it
+/// cannot run on `specification`, the default of a new repository.
+const SMALL_CHANGE: &str = "develop-review-land";
+
 /// A registered repository, on a path of its own so goals can be seeded side
-/// by side (one registration per path and base branch).
+/// by side (one registration per path and base branch). Its default workflow
+/// is [`SMALL_CHANGE`], so that a goal with no workflow runs on it.
 async fn seed_repository(store: &Store) -> Repository {
     store
         .create_repository(NewRepository {
             auto_merge: None,
             landing: None,
             specification: None,
-            default_workflow: None,
+            default_workflow: Some(SMALL_CHANGE.into()),
             path: format!("/tmp/repo-{}", ariadne_core::id::new_id()),
             base_branch: "main".into(),
             description: None,
@@ -1076,7 +1081,7 @@ async fn repository_crud_and_unique_path_branch() {
     assert_eq!(repo.path, "/tmp/repo");
     assert_eq!(repo.description.as_deref(), Some("the one repo"));
     // A repository registered without a mode approves on its own, and one
-    // registered without a workflow lands its goals on the base branch.
+    // registered without a workflow is on `specification`.
     assert_eq!(repo.permission_mode(), PermissionMode::Auto);
     assert_eq!(repo.default_workflow, DEFAULT_WORKFLOW);
 
@@ -1240,7 +1245,7 @@ async fn a_goal_created_with_no_workflow_takes_its_repositorys_default() {
     custom_workflow(&store).await;
     let suffix = ariadne_core::id::new_id();
     let by_custom = register(&store, format!("/tmp/a-{suffix}"), Some("custom")).await;
-    let by_shipped = register(&store, format!("/tmp/b-{suffix}"), None).await;
+    let by_shipped = register(&store, format!("/tmp/b-{suffix}"), Some(SMALL_CHANGE)).await;
     let goal_on = |workflow: Option<&str>, repository_id: String| NewGoal {
         base_branch: None,
         workflow: workflow.map(str::to_string),
@@ -1258,7 +1263,7 @@ async fn a_goal_created_with_no_workflow_takes_its_repositorys_default() {
         .create_goal(goal_on(None, by_shipped.id.clone()))
         .await
         .unwrap();
-    assert_eq!(goal.workflow, DEFAULT_WORKFLOW);
+    assert_eq!(goal.workflow, SMALL_CHANGE);
     assert_eq!(
         column_ids(store.goal_steps(&goal.id).await.unwrap()),
         ["develop", "review", "land"]
@@ -1276,10 +1281,10 @@ async fn a_goal_created_with_no_workflow_takes_its_repositorys_default() {
 
     // The named workflow overrides the repository's default.
     let goal = store
-        .create_goal(goal_on(Some(DEFAULT_WORKFLOW), by_custom.id))
+        .create_goal(goal_on(Some(SMALL_CHANGE), by_custom.id))
         .await
         .unwrap();
-    assert_eq!(goal.workflow, DEFAULT_WORKFLOW);
+    assert_eq!(goal.workflow, SMALL_CHANGE);
     assert_eq!(
         column_ids(store.goal_steps(&goal.id).await.unwrap()).last(),
         Some(&"land".to_string())
@@ -6835,7 +6840,7 @@ async fn stepped_goal(store: &Store) -> (Goal, Repository) {
     let goal = store
         .create_goal(NewGoal {
             base_branch: None,
-            workflow: Some(DEFAULT_WORKFLOW.into()),
+            workflow: Some(SMALL_CHANGE.into()),
             title: "Run columns".into(),
             description: "Build a change.".into(),
             issue_url: None,
@@ -7044,7 +7049,7 @@ async fn workflow_snapshots_keep_their_columns_and_a_default_prevents_deletion()
                 auto_merge: None,
                 landing: None,
                 specification: None,
-                default_workflow: Some(DEFAULT_WORKFLOW.into()),
+                default_workflow: Some(SMALL_CHANGE.into()),
                 ..Default::default()
             },
         )
@@ -7433,7 +7438,7 @@ async fn pull_request_operations_run_on_no_workflow_of_the_catalog() {
         .into_iter()
         .map(|w| w.name)
         .collect();
-    assert_eq!(names, ["develop-review-land"]);
+    assert_eq!(names, ["develop-review-land", "specification"]);
     for (name, column) in [("pr-review", "review"), ("pr-babysit", "babysit")] {
         let goal = store
             .create_goal(NewGoal {

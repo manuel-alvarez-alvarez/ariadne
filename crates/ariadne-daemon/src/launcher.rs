@@ -265,25 +265,25 @@ impl Launcher {
         // still open any skill the link carries, and a resume never keeps a
         // stale link behind an empty staffing.
         let skills_dir = link_skills(&run_dir, &self.cfg.skills_dir)?;
-        // The agent of a step has the agent's texts, and so has the agent of
-        // a fan-out step, whose seat is the orchestrator's
-        // (goal-and-task-lifecycle, "Orchestrator of a subtask").
+        // The agent of a step has the texts of its seat: the agent's, or the
+        // orchestrator's for the agent of a fan-out step (planning-a-goal,
+        // "Agents of the specification workflow"). Its requester is a fact
+        // of its task.
         let step_agent = session.pull_request_id.is_none() && session.is_step_agent();
         let user_requester = step_agent && self.user_is_requester(session).await?;
         let system_prompt = match session.pull_request_id {
             Some(_) => prompts::pull_request_system_prompt(seat, &skills, Some(&skills_dir)),
             None if step_agent => {
-                prompts::step_system_prompt(user_requester, &skills, Some(&skills_dir))
+                prompts::step_system_prompt(seat, user_requester, &skills, Some(&skills_dir))
             }
             None => prompts::system_prompt(seat, &skills, Some(&skills_dir)),
         };
         let skill_index = prompts::skill_index(&skills, Some(&skills_dir));
-        let text_seat = match session.pull_request_id {
-            Some(_) => prompts::pull_request_seat(seat),
-            None if step_agent => Seat::Agent,
-            None => seat,
+        let skill_supplements = match session.pull_request_id {
+            Some(_) => prompts::skill_supplements(prompts::pull_request_seat(seat), &skills),
+            None if step_agent => prompts::step_skill_supplements(seat, &skills),
+            None => prompts::skill_supplements(seat, &skills),
         };
-        let skill_supplements = prompts::skill_supplements(text_seat, &skills);
         let tool_env = SpecificationTool::ALL
             .into_iter()
             .filter(|tool| skills.iter().any(|skill| skill.name == tool.as_str()))

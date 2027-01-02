@@ -25,7 +25,7 @@ async fn goal(h: &Harness, name: &str) -> GoalDto {
         .json(
             post_json(
                 "/v1/repositories",
-                serde_json::json!({"path": repo.display().to_string(),
+                serde_json::json!({"default_workflow": "develop-review-land", "path": repo.display().to_string(),
                                    "base_branch": "main"}),
             ),
             StatusCode::CREATED,

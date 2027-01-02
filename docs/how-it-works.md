@@ -2,16 +2,19 @@
 
 Ariadne turns a goal into finished work without taking over your checkout.
 The daemon drives an orchestrator and, for every task, one agent per column
-of the goal's workflow that has its own session — two in each shipped
-workflow, `develop` and `review` — each as an ACP session; a task's columns all work in
-its own git worktree.
+of the goal's workflow that has its own session — two in
+`develop-review-land`, `develop` and `review` — each as an ACP session; a task's columns all work in
+its own git worktree. A task can also run with no goal, on the
+[`specification` workflow](#from-task-to-change-with-a-specification).
 
 ## From goal to change
 
 1. Register a repository and create a goal with a discovered model, and
    optionally a workflow. A model is written `<agent-id>:<model-id>`;
    `ariadne models ls` provides the valid names. A goal with no workflow of
-   its own takes the default workflow of its repository.
+   its own takes the default workflow of its repository. A goal cannot run on
+   `specification`, the default of a new repository: name
+   `develop-review-land` for the goal, or set it as the default.
 2. Connect to the orchestrator with `ariadne goal attach <goal-id>`. It asks
    about anything the goal leaves open. Your answers are console input, not
    commands for an underlying agent CLI. After your last answer it writes the
@@ -24,7 +27,7 @@ its own git worktree.
    turns.
 4. A task walks its workflow's columns in order, one agent per column
    except a last column that runs in the develop session, sharing one
-   branch and one worktree throughout. In the two shipped workflows a task
+   branch and one worktree throughout. In `develop-review-land` a task
    has two agents and two sessions: `develop` and `review`. The current column's
    agent calls `complete_step`, with a reason, to move the task to the next
    column or finish it from the last one; it calls `fail_step` to send the
@@ -50,6 +53,49 @@ Every task the orchestrator writes is one ticket, in four sections.
 `## Objective` names one outcome. `## Criteria` is a numbered list of
 outcomes. `## Interfaces` names any contract with another task.
 `## Out of scope` draws the task's boundaries.
+
+## From task to change with a specification
+
+`specification` is the default workflow of a new repository, for a change of
+behavior. A task runs on it with no goal and no plan document: the
+specification is the plan, and you approve it before any code is written.
+Create the task with one agent for each of four steps:
+
+```sh
+ariadne task create -d "Add notes to a host" --repo ~/projects/api \
+    --workflow specification \
+    --agent specify=claude-acp:<model-id> --agent review-spec=codex-acp:<model-id> \
+    --agent plan=claude-acp:<model-id> --agent validate=codex-acp:<model-id>
+```
+
+The task then walks five steps on one branch, in one worktree:
+
+1. `specify`. The agent asks you each point that the description leaves open.
+   It writes the specification with the
+   [specification tool](configuration.md#options-of-a-repository) of the
+   repository, and commits it on the branch of the task.
+2. `review-spec`. A second agent judges the specification, and a failure
+   returns the task to `specify` with the changes to make. After a pass, the
+   task waits for you. `ariadne task approve <task-id>` lets it go on, and
+   `ariadne task send-back <task-id> --note "..."` returns it to `specify`.
+3. `plan`. The agent of this step is the orchestrator of the task. It creates
+   one subtask for each part of the work list of the specification, staffs
+   each one, and attends them until each one ends. It writes no file and makes
+   no commit. Each subtask runs `develop`, `review` and `land` on a branch of
+   its own, and lands as one squashed commit on the branch of the task.
+4. `validate`. An agent runs the full checks on the branch of the task and
+   judges each requirement of the specification. A failure returns the task to
+   `plan`, where the orchestrator creates subtasks for the defects. After a
+   pass, the same agent closes the specification with its tool and commits.
+5. `land`. The session of `specify` lands the whole task as the repository
+   says: one squash merge onto the base branch, or one request that it keeps
+   until a human merges it.
+
+The task has four agents and four sessions. No agent of it is in plan mode.
+See [The specification workflow](workflows.md#the-specification-workflow) for
+the gate of each step, and
+[A step with subtasks](workflows.md#a-step-with-subtasks) for how a subtask
+starts and lands.
 
 ## Name a base branch
 

@@ -836,9 +836,8 @@ fn the_orchestration_skill_staffs_one_agent_per_column_and_asks_no_reviewer_ques
     }
     let supplement = orchestration_supplement();
     for phrase in [
-        "Call `list_skills` once for the goal. Give an agent only skills it lists.",
+        "Call `list_skills` once for the task. Give an agent only skills it lists.",
         "Call `list_models` once for each ready host.",
-        "Staff one agent on every column that takes one.",
         "Write each brief as `brief`.",
     ] {
         assert!(
@@ -969,10 +968,10 @@ fn the_orchestration_skill_writes_outcomes_and_leaves_the_tests() {
 fn the_orchestration_skill_leaves_the_host_of_a_task_to_the_daemon() {
     let prompt = orchestration_supplement();
     for sentence in [
-        "Call `list_hosts` once for the goal.",
+        "Call `list_hosts` once for the task.",
         "Call `list_models` once for each ready host.",
         "Staff models that at least one ready host lists.",
-        "Omit the host unless the task must run on one host.",
+        "Omit the host unless the subtask must run on one host.",
     ] {
         assert!(
             prompt.contains(sentence),
@@ -1006,7 +1005,7 @@ fn the_orchestrator_staffs_each_column_on_its_rank() {
         "Assess each task's scope and complexity case by case.",
         "Keep every choice within the column's permitted ranks.",
         "For routine or uncertain work, choose the smallest capable model and effort.",
-        "Choose a more powerful eligible model only where the task demands justify it, and state why in the decisions.",
+        "Choose a more powerful eligible model only where the task demands justify it, and state why in the report.",
         "Where a column names no ranks, take the lowest rank and effort that finish the work.",
         "Staff `local` only where the user names it.",
     ] {
@@ -1021,8 +1020,8 @@ fn the_orchestrator_staffs_each_column_on_its_rank() {
 /// what that agent is blind to, so the playbook pairs a task's coding
 /// and review columns on different ACP agents where one is eligible at
 /// the review column's rank, and otherwise falls back to the review
-/// column's normal rank-based choice, and says so in the decisions of the
-/// plan. ACP agents are Ariadne's, so the rule is the
+/// column's normal rank-based choice, and says so in the report of its
+/// step. ACP agents are Ariadne's, so the rule is the
 /// orchestrator seat's `orchestration` supplement
 /// (prompts-and-simplified-technical-english, "Supplement of a skill and a
 /// seat").
@@ -1032,7 +1031,7 @@ fn the_orchestration_skill_requires_independent_providers_for_coding_and_review(
     for sentence in [
         "Give a task's coding and review columns models of different ACP agents, where one is eligible.",
         "With none, take the review column's normal rank-based choice, even from the coding column's agent.",
-        "Write in the decisions that independent review was unavailable.",
+        "Write in the report that independent review was unavailable.",
     ] {
         assert!(
             prompt.contains(sentence),

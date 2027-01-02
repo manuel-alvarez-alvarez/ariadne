@@ -270,6 +270,68 @@ async fn a_reviewer_of_a_specification_gets_the_skill_of_its_tool() {
     }
 }
 
+/// The skills of each agent of a task on `specification` that names none, in
+/// a repository on `openspec`: the skills of its step, then the skill of the
+/// landing where its session works a landing step, then the skill of the tool
+/// (specification-tools, "Skill of a specification tool"; planning-a-goal,
+/// "Agents of the specification workflow"). The agent of `specify` works the
+/// last `land`, so it alone holds the skill of the landing.
+#[tokio::test]
+async fn the_agent_of_specify_holds_its_three_skills_in_order() {
+    use common::post_json;
+    use serde_json::json;
+
+    let h = harness().await;
+    for (landing, landing_skill) in [("merge", "merge"), ("pr", "pr-babysit")] {
+        let repo: serde_json::Value = h
+            .json(
+                post_json(
+                    "/v1/repositories",
+                    json!({"path": h.git_repo(&format!("by-{landing}")).display().to_string(),
+                           "landing": landing}),
+                ),
+                StatusCode::CREATED,
+            )
+            .await;
+        assert_eq!(repo["default_workflow"], "specification");
+        assert_eq!(repo["specification"], "openspec");
+        let agents: Vec<serde_json::Value> = ["specify", "review-spec", "plan", "validate"]
+            .iter()
+            .map(|step| json!({"step": step, "model": test_pin().model}))
+            .collect();
+        let task: TaskDto = h
+            .json(
+                post_json(
+                    "/v1/tasks",
+                    json!({"title": "Add host notes", "repo_id": repo["id"], "host": "local",
+                           "workflow": "specification", "agents": agents}),
+                ),
+                StatusCode::CREATED,
+            )
+            .await;
+        let held: Vec<(&str, Vec<&str>)> = task
+            .agents
+            .iter()
+            .map(|agent| {
+                (
+                    agent.step.as_str(),
+                    agent.skills.iter().map(String::as_str).collect(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            held,
+            [
+                ("specify", vec!["spec-writing", landing_skill, "openspec"]),
+                ("review-spec", vec!["spec-review", "openspec"]),
+                ("plan", vec!["orchestration", "openspec"]),
+                ("validate", vec!["validation", "openspec"]),
+            ],
+            "{landing}"
+        );
+    }
+}
+
 /// A second tool is its entry, which is the value of the option, and a skill
 /// of the same name: the staffing reads the name from the repository and knows
 /// no tool (specification-tools, "One entry for each tool").

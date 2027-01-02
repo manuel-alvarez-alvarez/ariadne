@@ -775,7 +775,7 @@ async fn the_cleanup_keeps_a_branch_that_is_a_base_of_unfinished_work() {
         .json(
             post_json(
                 "/v1/repositories",
-                json!({"path": path, "base_branch": "next"}),
+                json!({"default_workflow": "develop-review-land", "path": path, "base_branch": "next"}),
             ),
             StatusCode::CREATED,
         )

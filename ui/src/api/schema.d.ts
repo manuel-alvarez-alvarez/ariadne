@@ -4926,7 +4926,7 @@ export interface components {
             base_branch?: string | null;
             /**
              * @description The workflow a new goal in this repository runs on where its request
-             *     names none. Omit for `develop-review-land`.
+             *     names none. Omit for `specification`.
              */
             default_workflow?: string | null;
             description?: string | null;

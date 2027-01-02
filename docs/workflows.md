@@ -5,7 +5,9 @@ of the goal is staffed one agent per column, except a column that runs in
 another column's session, and it walks the columns on one
 branch, in one worktree, until the last column's gate lets it finish.
 
-Ariadne ships one workflow, [`develop-review-land`](#the-shipped-workflow).
+Ariadne ships two workflows. [`specification`](#the-specification-workflow) is
+for a change of behavior, and
+[`develop-review-land`](#the-develop-review-land-workflow) is for a small change.
 A pull request review or babysit runs on no workflow: it is
 [one task with one fixed column](#pull-request-reviews-and-babysits).
 `ariadne workflow` manages the catalog the way `ariadne skill` manages
@@ -243,11 +245,39 @@ No goal and no task runs on it until you save a YAML document over it.
 A [host](hosts.md) of an earlier release gets no workflow from this one.
 Update Ariadne on that host.
 
-## The shipped workflow
+## The specification workflow
 
-`develop-review-land` is the document shown above, and the default workflow of
-a repository that names none. Its `land` column lands the task as the
-repository says. The column runs in the `develop` session, so a task has two
+`specification` is the default workflow of a repository that names none. A task
+on it gets a specification first, which you approve. Subtasks then build it, and
+a validation proves the result before the task lands. `ariadne workflow show
+specification` prints the document. It has five steps:
+
+| Step | Who works it | What it does | What ends it |
+| --- | --- | --- | --- |
+| `specify` | An agent with `spec-writing` | It asks you each open point, writes the specification with the tool of the repository, and commits it on the branch of the task. | The gate `committed`. |
+| `review-spec` | An agent with `spec-review` | It judges the specification. A failure returns the task to `specify`. | [Your approval](#approval-of-a-step). A send back returns the task to `specify` with your note. |
+| `plan` | An agent with `orchestration`, on the orchestrator seat | It creates and staffs one subtask for each part of the work list, and attends them. It writes no file and makes no commit. | Each subtask is finished or cancelled. |
+| `validate` | An agent with `validation` | It runs the full checks and judges each requirement. A failure returns the task to `plan`, and the orchestrator creates subtasks for the defects. After a pass, it closes the specification and commits. | The gate `committed`. |
+| `land` | The session of `specify` | It lands the task as the repository says. | The gate `landed`. |
+
+Each subtask runs `develop`, `review` and `land`, as
+[A step with subtasks](#a-step-with-subtasks) says, and lands on the branch of
+the task. The task has four agents and four sessions. Ariadne adds the skill of
+the [specification tool](configuration.md#options-of-a-repository) to each
+agent that reads or writes the specification, and the skill of the landing to
+the agent of `specify`.
+
+No agent of this workflow is in plan mode, and none writes a plan document. The
+specification is the plan, and you approve it at `review-spec`.
+
+A goal cannot run on `specification`, as
+[What a goal does not run](#what-a-goal-does-not-run) says. Name
+`develop-review-land` for a goal, or set it as the default of the repository.
+
+## The develop-review-land workflow
+
+`develop-review-land` is the document shown above. Its `land` column lands the
+task as the repository says. The column runs in the `develop` session, so a task has two
 agents and two sessions: one for `develop` and `land`, and one for `review`.
 When `review` fails the step back to `develop`, the develop session continues.
 
@@ -272,7 +302,7 @@ fast-forwards again after you answer.
 
 Earlier releases shipped `develop-review-merge` and `develop-review-pr`. The
 upgrade removes each one that you did not change, and a repository that used it
-by default gets `develop-review-land`. One that you changed stays as your own
+by default gets `specification`. One that you changed stays as your own
 workflow. A task that started on a removed workflow keeps its columns and ends
 on them.
 
@@ -334,7 +364,7 @@ the next column, or finishes from the last one:
 | `pushed` | The remote holds the branch's current tip. |
 | `merged` | The supplied merge commit, and the task's branch, are both ancestors of the base branch. |
 | `request-merged` | A fresh read of the forge says the task's pull request merged. |
-| `landed` | The check of `merged` or of `request-merged`, by the [landing of the task](#the-shipped-workflow). |
+| `landed` | The check of `merged` or of `request-merged`, by the [landing of the task](#the-develop-review-land-workflow). |
 | `approved` | You approved the step. See [Approval of a step](#approval-of-a-step). |
 
 `approved` can stand beside `committed` or `pushed`, as
@@ -420,7 +450,7 @@ kanban preview beside it.
 
 ## The default and the override
 
-A repository has a default workflow, `develop-review-land` until you set
+A repository has a default workflow, `specification` until you set
 another:
 
 ```sh

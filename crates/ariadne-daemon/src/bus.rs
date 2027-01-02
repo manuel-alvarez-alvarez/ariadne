@@ -728,7 +728,8 @@ mod tests {
                 auto_merge: None,
                 landing: None,
                 specification: None,
-                default_workflow: None,
+                // A goal runs no subflow, so it cannot run on `specification`.
+                default_workflow: Some("develop-review-land".into()),
                 path: "/tmp/probe".into(),
                 base_branch: "main".into(),
                 description: None,

@@ -974,7 +974,10 @@ impl Live {
         .await;
         let repo: serde_json::Value = live
             .client
-            .post_json("/v1/repositories", &json!({"path": checkout}))
+            .post_json(
+                "/v1/repositories",
+                &json!({"default_workflow": "develop-review-land", "path": checkout}),
+            )
             .await
             .unwrap();
         let goal: serde_json::Value = live

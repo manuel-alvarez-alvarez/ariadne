@@ -97,22 +97,36 @@ pub(crate) fn system_prompt(seat: Seat, skills: &[Skill], skills_dir: Option<&Pa
     with_skills(seat, default_system_prompt(seat), skills, skills_dir)
 }
 
-/// The system layer of the agent of a step: the agent's seat text, with the
-/// user as the requester where the task has no orchestrator
+/// The system layer of the agent of a step: the text of its seat, with the
+/// requester that the task gives it
 /// (prompts-and-simplified-technical-english, "Requester by the parent of a
 /// task"), then the supplements and the index as [`system_prompt`] builds
-/// them. The agent of a fan-out step has this text too, until the orchestrator
-/// has a seat text of a step of its own.
+/// them. `seat` is `agent`, or `orchestrator` for the agent of a fan-out step
+/// (planning-a-goal, "Agents of the specification workflow").
 pub(crate) fn step_system_prompt(
+    seat: Seat,
     user_requester: bool,
     skills: &[Skill],
     skills_dir: Option<&Path>,
 ) -> String {
-    let text = match user_requester {
-        true => ariadne_store::defaults::user_requester_system_prompt(),
-        false => default_system_prompt(Seat::Agent),
+    use ariadne_store::defaults::{
+        subtask_orchestrator_system_prompt, user_requester_system_prompt,
     };
-    with_skills(Seat::Agent, text, skills, skills_dir)
+    let text = match (seat, user_requester) {
+        (Seat::Orchestrator, true) => default_system_prompt(Seat::Orchestrator),
+        (Seat::Orchestrator, false) => subtask_orchestrator_system_prompt(),
+        (_, true) => user_requester_system_prompt(),
+        (_, false) => default_system_prompt(Seat::Agent),
+    };
+    [
+        text.trim().to_string(),
+        step_skill_supplements(seat, skills),
+        skill_index(skills, skills_dir),
+    ]
+    .into_iter()
+    .filter(|part| !part.is_empty())
+    .collect::<Vec<_>>()
+    .join("\n\n")
 }
 
 /// The seat whose text a session beside a request runs under
@@ -170,6 +184,28 @@ pub(crate) fn skill_supplements(seat: Seat, skills: &[Skill]) -> String {
         .iter()
         .filter(|skill| skill.is_builtin())
         .filter_map(|skill| skill_supplement(&skill.name, seat))
+        .map(str::trim)
+        .collect::<Vec<_>>()
+        .join("\n\n")
+}
+
+/// The supplements of the agent of a step in `seat`, in the order of its
+/// staffing. The agent of a fan-out step has the `orchestrator` seat and
+/// works a step as each other step agent does. So a skill with no supplement
+/// for the orchestrator gives it the one of the `agent` seat: the step calls
+/// of `merge` or of `validation`, where the session of that agent works such
+/// a step too.
+pub(crate) fn step_skill_supplements(seat: Seat, skills: &[Skill]) -> String {
+    skills
+        .iter()
+        .filter(|skill| skill.is_builtin())
+        .filter_map(|skill| {
+            skill_supplement(&skill.name, seat).or_else(|| {
+                (seat == Seat::Orchestrator)
+                    .then(|| skill_supplement(&skill.name, Seat::Agent))
+                    .flatten()
+            })
+        })
         .map(str::trim)
         .collect::<Vec<_>>()
         .join("\n\n")

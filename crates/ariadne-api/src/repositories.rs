@@ -172,7 +172,7 @@ fn present<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Option<u32>>
 pub struct CreateRepositoryRequest {
     pub auto_merge: Option<bool>,
     /// The workflow a new goal in this repository runs on where its request
-    /// names none. Omit for `develop-review-land`.
+    /// names none. Omit for `specification`.
     #[serde(default)]
     pub default_workflow: Option<String>,
     /// Absolute path of an existing git work tree.

@@ -85,7 +85,7 @@ only through the tools its session lists — never a shell.
 ## How a landing column keeps its request
 
 A task that lands by a request does not finish when its request opens. Its
-landing column is gated on `landed`, with the [landing](workflows.md#the-shipped-workflow)
+landing column is gated on `landed`, with the [landing](workflows.md#the-develop-review-land-workflow)
 `pr`, or on `request-merged` in a workflow of your own.
 That column's agent keeps the request until a human or GitHub merges it, or a human closes it,
 with the `pr-babysit` skill. Opening it needs the

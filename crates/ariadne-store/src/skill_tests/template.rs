@@ -338,8 +338,9 @@ fn every_skill_obeys_the_template() {
 #[test]
 fn each_rule_is_stated_in_exactly_one_briefing() {
     // The step calls, the hook rule and the stop rule belong to the
-    // agent seat text. The end of a plan belongs to the orchestrator
-    // seat's orchestration supplement. The worktree scope and the plan-with-the-user rule belong
+    // agent seat text. The pass of a fan-out step belongs to the orchestrator
+    // seat's orchestration supplement. The worktree scope and the rule about
+    // an open point of the specification belong
     // to the agent and orchestrator seat texts: a skill that repeated
     // either, as `merge` and `orchestration` once did, is the mistake
     // this guards against.
@@ -348,9 +349,9 @@ fn each_rule_is_stated_in_exactly_one_briefing() {
         "Call `fail_step` when",
         "Never pass `--no-verify` or `-n` to git",
         "After three failed attempts at one fix, stop.",
-        "Correct each problem that `write_plan` returns.",
+        "Then call `complete_step`, with one line for each subtask",
         "Work only in the task's worktree",
-        "Plan the goal with the user",
+        "Decide no open point of the specification alone",
         "return the work with `fail_step`",
         "The requester is the orchestrator.",
     ] {

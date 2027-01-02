@@ -234,14 +234,219 @@ async fn a_workflow_that_only_tasks_name_is_free_to_delete() {
     assert_eq!(kept.steps.len(), 1);
 }
 
-/// The catalog ships one ordinary workflow, whose last step lands the task as
+/// The text of `specification` that the user agreed to, word for word: the
+/// head and the five steps of `workflows`, from "The specification workflow"
+/// to "The last land step".
+const AGREED_SPECIFICATION: &str = "name: specification
+description: For a change of behavior. A specification is written, reviewed and approved. Subtasks build it. A validation proves the result before it lands.
+steps:
+  - id: specify
+    title: Specify
+    description: Write the specification of the task with the specification tool of the repository. Ask the user each open point. Commit it on the branch of the task.
+    skills: [spec-writing]
+    ranks: [frontier, flagship]
+    gate: committed
+
+  - id: review-spec
+    title: Review specification
+    description: Judge the specification against the task and the repository rules. Fail the step with the changes to make.
+    skills: [spec-review]
+    ranks: [balanced, frontier, flagship]
+    gate: approved
+
+  - id: plan
+    title: Plan
+    description: Split the work list of the specification into subtasks. Create and staff each one. Attend them until each one ends.
+    skills: [orchestration]
+    ranks: [frontier, flagship]
+    subflow:
+      - id: develop
+        title: Develop
+        description: Build the task on its branch and commit it.
+        skills: [coding]
+        ranks: [fast, balanced, frontier, flagship]
+        gate: committed
+      - id: review
+        title: Review
+        description: Judge the change against the task, the specification and the repository rules. Fail the step with the changes to make.
+        skills: [code-review]
+        ranks: [balanced, frontier, flagship]
+      - id: land
+        title: Land
+        description: Land the task on the branch of its parent.
+        session: develop
+        gate: landed
+
+  - id: validate
+    title: Validate
+    description: Run the full checks on the branch of the task. Judge each requirement of the specification. After a pass, close the specification with its tool and commit.
+    skills: [validation]
+    ranks: [frontier, flagship]
+    gate: committed
+
+  - id: land
+    title: Land
+    description: Land the task on the base branch, as the repository says.
+    session: specify
+    gate: landed
+";
+
+/// Ariadne ships `specification` with the agreed text, and no workflow but it
+/// and `develop-review-land`. A task on it takes four agents, and none for
+/// the last `land` (workflows, "The specification workflow", "The specify
+/// step", "The review-spec step", "The plan step", "Subflow of the plan
+/// step", "The validate step", "The last land step", "No other shipped
+/// workflow").
+#[tokio::test]
+async fn the_specification_workflow_is_the_agreed_one() {
+    use ariadne_core::models::ModelRank::{Balanced, Fast, Flagship, Frontier};
+
+    let h = harness().await;
+    let listed: Vec<WorkflowDto> = h.get("/v1/workflows").await;
+    let names: Vec<&str> = listed.iter().map(|w| w.name.as_str()).collect();
+    assert_eq!(names, ["develop-review-land", "specification"]);
+
+    let shipped: WorkflowDto = h.get("/v1/workflows/specification").await;
+    assert!(shipped.builtin);
+    assert!(shipped.invalid.is_none());
+    assert_eq!(shipped.document, AGREED_SPECIFICATION);
+    assert_eq!(
+        shipped.description.as_deref(),
+        Some(
+            "For a change of behavior. A specification is written, reviewed and approved. \
+             Subtasks build it. A validation proves the result before it lands."
+        )
+    );
+
+    // The five steps, as the daemon reads them: the skills, the ranks, the
+    // session and the gates of each.
+    let read = |entries: &[WorkflowEntryDto]| -> Vec<_> {
+        (0..entries.len())
+            .map(|n| {
+                let step = step(entries, n);
+                (
+                    step.id.clone(),
+                    step.skills.clone(),
+                    step.ranks.clone(),
+                    step.session.clone(),
+                    step.gates.clone(),
+                )
+            })
+            .collect()
+    };
+    let names = |skills: &[&str]| skills.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    assert_eq!(
+        read(&shipped.steps),
+        [
+            (
+                "specify".to_string(),
+                names(&["spec-writing"]),
+                vec![Frontier, Flagship],
+                None,
+                vec![StepGate::Committed]
+            ),
+            (
+                "review-spec".to_string(),
+                names(&["spec-review"]),
+                vec![Balanced, Frontier, Flagship],
+                None,
+                vec![StepGate::Approved]
+            ),
+            (
+                "plan".to_string(),
+                names(&["orchestration"]),
+                vec![Frontier, Flagship],
+                None,
+                vec![]
+            ),
+            (
+                "validate".to_string(),
+                names(&["validation"]),
+                vec![Frontier, Flagship],
+                None,
+                vec![StepGate::Committed]
+            ),
+            (
+                "land".to_string(),
+                names(&[]),
+                vec![],
+                Some("specify".to_string()),
+                vec![StepGate::Landed]
+            ),
+        ]
+    );
+    let plan = step(&shipped.steps, 2);
+    assert_eq!(plan.form, StepForm::Agent);
+    let subflow = plan.subflow.as_deref().expect("the subflow of plan");
+    assert_eq!(
+        read(subflow),
+        [
+            (
+                "develop".to_string(),
+                names(&["coding"]),
+                vec![Fast, Balanced, Frontier, Flagship],
+                None,
+                vec![StepGate::Committed]
+            ),
+            (
+                "review".to_string(),
+                names(&["code-review"]),
+                vec![Balanced, Frontier, Flagship],
+                None,
+                vec![]
+            ),
+            (
+                "land".to_string(),
+                names(&[]),
+                vec![],
+                Some("develop".to_string()),
+                vec![StepGate::Landed]
+            ),
+        ]
+    );
+    // Each skill that it names is a shipped skill.
+    for (_, skills, ..) in read(&shipped.steps).into_iter().chain(read(subflow)) {
+        for skill in skills {
+            let (status, _) = h.send(get(&format!("/v1/skills/{skill}"))).await;
+            assert_eq!(status, StatusCode::OK, "{skill}");
+        }
+    }
+
+    // A task takes one agent for each of the four steps, and none for `land`.
+    let repo = h.repository(&h.git_repo("specification-agents")).await;
+    let staffed = |steps: &[&str]| {
+        let agents: Vec<_> = steps
+            .iter()
+            .map(|step| serde_json::json!({"step": step, "model": "stub:test-model"}))
+            .collect();
+        post_json(
+            "/v1/tasks",
+            serde_json::json!({"title": "Add host notes", "repo_id": repo.id, "host": "local",
+                               "workflow": "specification", "agents": agents}),
+        )
+    };
+    let four = ["specify", "review-spec", "plan", "validate"];
+    let message = refused(
+        &h,
+        staffed(&["specify", "review-spec", "plan", "validate", "land"]),
+        StatusCode::BAD_REQUEST,
+    )
+    .await;
+    assert!(message.contains("land"), "{message}");
+    assert!(message.contains("specify"), "{message}");
+    let task: TaskDto = h.json(staffed(&four), StatusCode::CREATED).await;
+    let steps: Vec<&str> = task.agents.iter().map(|a| a.step.as_str()).collect();
+    assert_eq!(steps, four);
+}
+
+/// The catalog ships the small workflow, whose last step lands the task as
 /// its repository says (workflows, "The develop-review-land workflow").
 #[tokio::test]
 async fn the_shipped_catalog_has_develop_review_land() {
     let h = harness().await;
     let listed: Vec<WorkflowDto> = h.get("/v1/workflows").await;
     let names: Vec<&str> = listed.iter().map(|w| w.name.as_str()).collect();
-    assert_eq!(names, ["develop-review-land"]);
+    assert_eq!(names, ["develop-review-land", "specification"]);
     let shipped = &listed[0];
     assert!(shipped.builtin);
     assert!(shipped.description.is_some());
@@ -386,7 +591,7 @@ async fn the_catalog_holds_no_pull_request_operation_workflow() {
     let h = harness().await;
     let listed: Vec<WorkflowDto> = h.get("/v1/workflows").await;
     let names: Vec<&str> = listed.iter().map(|w| w.name.as_str()).collect();
-    assert_eq!(names, ["develop-review-land"]);
+    assert_eq!(names, ["develop-review-land", "specification"]);
 
     let repo = h.git_repo("pr-operation-default");
     let registered: RepositoryDto = h

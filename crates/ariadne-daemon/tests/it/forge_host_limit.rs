@@ -21,7 +21,7 @@ async fn repo_on(h: &Harness, host: &str, owner: &str, name: &str) -> String {
         .json(
             post_json(
                 "/v1/repositories",
-                json!({"path": path, "forge": {"enabled": true}}),
+                json!({"default_workflow": "develop-review-land", "path": path, "forge": {"enabled": true}}),
             ),
             StatusCode::CREATED,
         )

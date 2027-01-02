@@ -15,7 +15,9 @@ use ariadne_daemon::timeouts::Timeouts;
 use crate::common::{Harness, TIMEOUT, acp, as_session, eventually, harness, post, post_json, sh};
 use crate::workflow_steps::{gated_task, session_at};
 
-const SPECIFICATION: &str = "name: specification
+/// Three steps with the `approved` gate on the second. The shipped
+/// `specification` has the name, so this one has a name of its own.
+const APPROVAL: &str = "name: approval
 steps:
   - id: specify
     title: Specify
@@ -26,14 +28,14 @@ steps:
     title: Plan
 ";
 
-/// A task of its own on the three steps of [`SPECIFICATION`].
+/// A task of its own on the three steps of [`APPROVAL`].
 pub(crate) async fn specified(h: &Harness) -> Task {
     let repo = h.repository(&h.git_repo("approval-repo")).await;
     let _: Value = h
         .json(
             post_json(
                 "/v1/workflows",
-                json!({"name": "specification", "document": SPECIFICATION}),
+                json!({"name": "approval", "document": APPROVAL}),
             ),
             StatusCode::CREATED,
         )
@@ -47,7 +49,7 @@ pub(crate) async fn specified(h: &Harness) -> Task {
             post_json(
                 "/v1/tasks",
                 json!({"title": "Add host notes", "repo_id": repo.id, "host": "local",
-                       "workflow": "specification", "agents": agents}),
+                       "workflow": "approval", "agents": agents}),
             ),
             StatusCode::CREATED,
         )

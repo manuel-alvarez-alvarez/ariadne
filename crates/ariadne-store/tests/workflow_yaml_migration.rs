@@ -117,7 +117,7 @@ async fn a_second_open_changes_nothing() {
         rows
     };
     let first = catalog().await;
-    assert_eq!(first.len(), 3);
+    assert_eq!(first.len(), 4);
     assert_eq!(catalog().await, first);
 }
 

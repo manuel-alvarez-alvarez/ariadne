@@ -464,7 +464,7 @@ async fn repository_setup_copies_this_machines_host_key_to_the_worker() {
         .json(
             post_json(
                 "/v1/repositories",
-                json!({"path":source,"base_branch":"main"}),
+                json!({"default_workflow": "develop-review-land", "path":source,"base_branch":"main"}),
             ),
             axum::http::StatusCode::CREATED,
         )
@@ -570,7 +570,7 @@ async fn repository_setup_result(
         .json(
             post_json(
                 "/v1/repositories",
-                json!({"path":source,"base_branch":"main"}),
+                json!({"default_workflow": "develop-review-land", "path":source,"base_branch":"main"}),
             ),
             axum::http::StatusCode::CREATED,
         )
@@ -632,7 +632,7 @@ async fn selected_repositories_clone_only_committed_files_and_retry_registration
         .json(
             post_json(
                 "/v1/repositories",
-                json!({"path":source_path,"base_branch":"main"}),
+                json!({"default_workflow": "develop-review-land", "path":source_path,"base_branch":"main"}),
             ),
             axum::http::StatusCode::CREATED,
         )
@@ -648,7 +648,7 @@ async fn selected_repositories_clone_only_committed_files_and_retry_registration
         .json(
             post_json(
                 "/v1/repositories",
-                json!({"path":source_path,"base_branch":"main"}),
+                json!({"default_workflow": "develop-review-land", "path":source_path,"base_branch":"main"}),
             ),
             axum::http::StatusCode::CREATED,
         )
@@ -733,7 +733,7 @@ async fn selected_repositories_reuse_an_existing_worker_checkout() {
         .json(
             post_json(
                 "/v1/repositories",
-                json!({"path":reused_path,"base_branch":"main"}),
+                json!({"default_workflow": "develop-review-land", "path":reused_path,"base_branch":"main"}),
             ),
             axum::http::StatusCode::CREATED,
         )

@@ -297,7 +297,8 @@ agent makes it on the branch of the task.
 At the upgrade, a repository whose default workflow is `develop-review-pr` gets
 the landing `pr`. Each other repository gets `merge`. Each repository gets
 `openspec`. The upgrade removes `develop-review-merge` and `develop-review-pr`:
-see [The shipped workflow](workflows.md#the-shipped-workflow).
+see [The develop-review-land workflow](workflows.md#the-develop-review-land-workflow).
+A repository whose default workflow was one of the two gets `specification`.
 
 The landing is read when a task is created. A change of it reaches no task that
 exists.

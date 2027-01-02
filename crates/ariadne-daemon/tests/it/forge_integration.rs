@@ -31,7 +31,7 @@ async fn register(h: &Harness, path: &str, branch: &str) -> RepositoryDto {
     h.json(
         post_json(
             "/v1/repositories",
-            json!({"path": path, "base_branch": branch}),
+            json!({"default_workflow": "develop-review-land", "path": path, "base_branch": branch}),
         ),
         StatusCode::CREATED,
     )
@@ -427,7 +427,7 @@ async fn concurrent_registrations_that_enable_leave_no_repository_for_the_loser(
     let register_enabled = |branch: &str| {
         h.send(post_json(
             "/v1/repositories",
-            json!({"path": path, "base_branch": branch, "forge": {"enabled": true}}),
+            json!({"default_workflow": "develop-review-land", "path": path, "base_branch": branch, "forge": {"enabled": true}}),
         ))
     };
     let ((a, _), (b, _), ()) = tokio::join!(

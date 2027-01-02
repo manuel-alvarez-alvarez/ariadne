@@ -73,7 +73,7 @@ async fn enabled_repository(h: &crate::common::Harness) -> String {
         .json(
             post_json(
                 "/v1/repositories",
-                json!({"path": path, "forge": {"enabled": true}}),
+                json!({"default_workflow": "develop-review-land", "path": path, "forge": {"enabled": true}}),
             ),
             StatusCode::CREATED,
         )

@@ -1544,9 +1544,14 @@ impl Harness {
         repo
     }
 
-    /// A registered repository at `path`, on the default workflow: a
+    /// A registered repository at `path`, on `develop-review-land`: a
     /// directory that exists, since an orchestrator is started in it, but only
     /// the tests that start a column's agent ever have git look at it.
+    ///
+    /// The default of a new repository is `specification`, which a goal
+    /// cannot run on and which takes four agents. The tests of one task or
+    /// one goal need the three steps of the small workflow, so the harness
+    /// names it. A test of the default registers its repository itself.
     pub(crate) async fn repository(&self, path: &Path) -> Repository {
         std::fs::create_dir_all(path).unwrap();
         self.store
@@ -1554,7 +1559,7 @@ impl Harness {
                 auto_merge: None,
                 landing: None,
                 specification: None,
-                default_workflow: None,
+                default_workflow: Some("develop-review-land".into()),
                 path: path.display().to_string(),
                 base_branch: "main".into(),
                 description: None,

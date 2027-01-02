@@ -93,7 +93,7 @@ async fn enable(h: &crate::common::Harness) -> String {
         .json(
             post_json(
                 "/v1/repositories",
-                json!({"path":path,"forge":{"enabled":true}}),
+                json!({"default_workflow": "develop-review-land", "path":path,"forge":{"enabled":true}}),
             ),
             StatusCode::CREATED,
         )
@@ -974,7 +974,7 @@ async fn a_switched_off_webhook_registers_no_hook_for_a_new_repository() {
         .json(
             post_json(
                 "/v1/repositories",
-                json!({"path":path,"forge":{"enabled":true,"webhook":false}}),
+                json!({"default_workflow": "develop-review-land", "path":path,"forge":{"enabled":true,"webhook":false}}),
             ),
             StatusCode::CREATED,
         )

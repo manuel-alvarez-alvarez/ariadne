@@ -104,7 +104,7 @@ pub(crate) enum RepoCommand {
 
         /// Run new goals through this workflow by default, where their own
         /// `goal create` line leaves `--workflow` out (default:
-        /// develop-review-land)
+        /// specification)
         #[arg(long, add = clap_complete::engine::ArgValueCandidates::new(crate::complete::workflow_names))]
         workflow: Option<String>,
         /// Where finished work goes: a squash merge onto the base, or a

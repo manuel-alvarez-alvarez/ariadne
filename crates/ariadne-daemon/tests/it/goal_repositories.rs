@@ -43,7 +43,7 @@ async fn register(h: &Harness, path: &Path, base_branch: &str) -> RepositoryDto 
     h.json(
         post_json(
             "/v1/repositories",
-            serde_json::json!({"path": path.display().to_string(),
+            serde_json::json!({"default_workflow": "develop-review-land", "path": path.display().to_string(),
                                "base_branch": base_branch}),
         ),
         StatusCode::CREATED,

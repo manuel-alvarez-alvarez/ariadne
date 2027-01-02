@@ -632,7 +632,7 @@ pub(crate) async fn forge_repository(h: &Harness, dir: &str, owner_name: &str) -
     h.json(
         post_json(
             "/v1/repositories",
-            json!({"path": path.display().to_string()}),
+            json!({"default_workflow": "develop-review-land", "path": path.display().to_string()}),
         ),
         StatusCode::CREATED,
     )

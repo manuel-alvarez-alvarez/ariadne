@@ -261,7 +261,7 @@ async fn the_same_path_and_branch_cannot_be_registered_twice() {
 }
 
 /// A repository supplies the workflow for a goal that does not name one.
-/// A repository created without one is on `develop-review-land`. A
+/// A repository created without one is on `specification`. A
 /// goal that does name one keeps it, and an edit of the repository changes
 /// neither goal: a goal snapshots its workflow when it is created.
 #[tokio::test]
@@ -301,7 +301,7 @@ async fn a_repository_defaults_new_goals_without_changing_existing_ones() {
         )
         .await;
     assert_eq!(
-        second.default_workflow, "develop-review-land",
+        second.default_workflow, "specification",
         "a repository that names no workflow is on the shipped default"
     );
 
@@ -413,7 +413,7 @@ async fn an_unknown_default_workflow_is_refused_by_name() {
         err.error.message
     );
     let kept: RepositoryDto = h.get(&format!("/v1/repositories/{}", created.id)).await;
-    assert_eq!(kept.default_workflow, "develop-review-land");
+    assert_eq!(kept.default_workflow, "specification");
 }
 
 /// A repository answers its sessions' permission requests with `auto` until
@@ -484,6 +484,39 @@ async fn edit(h: &common::Harness, id: &str, body: serde_json::Value) -> Reposit
         StatusCode::OK,
     )
     .await
+}
+
+/// A repository registered with no default workflow is on `specification`.
+/// A repository registered or edited with another default has that one
+/// (repositories-branches-and-worktrees, "Default workflow of a new
+/// repository").
+#[tokio::test]
+async fn a_new_repository_is_on_specification() {
+    let h = harness().await;
+    let created = registered(&h, serde_json::json!({})).await;
+    assert_eq!(created.default_workflow, "specification");
+    let read: RepositoryDto = h.get(&format!("/v1/repositories/{}", created.id)).await;
+    assert_eq!(read.default_workflow, "specification");
+
+    let edited = edit(
+        &h,
+        &created.id,
+        serde_json::json!({"default_workflow": "develop-review-land"}),
+    )
+    .await;
+    assert_eq!(edited.default_workflow, "develop-review-land");
+    let other = h.git_repo("other");
+    let named: RepositoryDto = h
+        .json(
+            post_json(
+                "/v1/repositories",
+                serde_json::json!({"path": other.display().to_string(),
+                                   "default_workflow": "develop-review-land"}),
+            ),
+            StatusCode::CREATED,
+        )
+        .await;
+    assert_eq!(named.default_workflow, "develop-review-land");
 }
 
 #[tokio::test]

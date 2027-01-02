@@ -10574,7 +10574,7 @@
               "string",
               "null"
             ],
-            "description": "The workflow a new goal in this repository runs on where its request\nnames none. Omit for `develop-review-land`."
+            "description": "The workflow a new goal in this repository runs on where its request\nnames none. Omit for `specification`."
           },
           "description": {
             "type": [

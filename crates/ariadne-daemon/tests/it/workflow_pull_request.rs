@@ -1128,7 +1128,7 @@ async fn repository_auto_merge_http_round_trip() {
             crate::common::post_json(
                 "/v1/repositories",
                 json!({
-                    "path": path, "auto_merge": true,
+                    "default_workflow": "develop-review-land", "path": path, "auto_merge": true,
                 }),
             ),
             StatusCode::CREATED,

@@ -75,9 +75,9 @@ every task. Read it, edit it, and approve it in the app. Nothing runs until you 
 A task steps through its workflow's columns in order — build, review, finish — failing a step back for changes rather than passing broken work on.
 </td>
 <td width="50%" valign="top">
-<h4>🚢 One shipped workflow, and your own</h4>
-<code>develop-review-land</code> lands each task as its repository says: a squash merge onto
-the base branch, or a request that it keeps until a human merges it. It runs two agents: the <code>develop</code> agent also lands the task, and the <code>review</code> agent judges it. Write your own in a plain-text document, column by column.
+<h4>🚢 Two shipped workflows, and your own</h4>
+<code>specification</code> writes a specification that you approve, builds it with subtasks, and validates the result. <code>develop-review-land</code> is for a small change: the <code>develop</code> agent builds and lands the task, and the <code>review</code> agent judges it. Each one lands as the repository says: a squash merge onto
+the base branch, or a request that it keeps until a human merges it. Write your own in a plain-text document, column by column.
 </td>
 </tr>
 <tr>

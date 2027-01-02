@@ -76,7 +76,8 @@ async fn an_upgrade_keeps_two_active_linked_goals_of_one_origin() {
             auto_merge: None,
             landing: None,
             specification: None,
-            default_workflow: None,
+            // A goal runs no subflow, so it cannot run on `specification`.
+            default_workflow: Some("develop-review-land".into()),
             path: dir.path().join("repo").display().to_string(),
             base_branch: "main".into(),
             description: None,

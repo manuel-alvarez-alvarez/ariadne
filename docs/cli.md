@@ -1091,8 +1091,8 @@ See [AI gateways](ai-gateways.md) for the key, the decision models, and other ho
 ## Custom workflows
 
 A workflow is a linear kanban of columns a goal's tasks step through, one
-agent per column. Ariadne ships one, `develop-review-land`;
-`ariadne workflow` manages the catalog the way `ariadne
+agent per column. Ariadne ships two, `specification` and
+`develop-review-land`; `ariadne workflow` manages the catalog the way `ariadne
 skill` manages skills — a shipped one is reset rather than deleted, one of
 your own is deleted rather than reset. See [Workflows](workflows.md) for the
 document syntax and what each gate checks.

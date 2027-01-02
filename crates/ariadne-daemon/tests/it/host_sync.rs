@@ -5757,7 +5757,7 @@ async fn a_host_of_the_release_before_gets_no_option_and_one_problem() {
     );
     let kept = repository_of(&far, &theirs.id).await;
     assert_eq!(kept.permission_mode, PermissionMode::Ask);
-    assert_eq!(kept.default_workflow, "develop-review-land");
+    assert_eq!(kept.default_workflow, "specification");
     assert_eq!(kept.landing, Landing::Merge);
     assert!(workflow_on(&far, "first-flow").await.is_none());
     let seen = writes.lock().unwrap().clone();

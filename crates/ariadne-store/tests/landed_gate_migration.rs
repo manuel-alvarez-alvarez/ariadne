@@ -96,17 +96,23 @@ async fn columns(store: &Store, id: &str) -> Vec<(String, Vec<StepGate>)> {
         .collect()
 }
 
+/// A repository whose default workflow leaves the catalog is on
+/// `specification`, and keeps the landing of the workflow that it had
+/// (repositories-branches-and-worktrees, "Default workflow at the upgrade").
 #[tokio::test]
-async fn a_removed_default_moves_to_its_replacement() {
+async fn a_removed_default_moves_to_specification() {
     let dir = tempfile::tempdir().unwrap();
     let path = before_the_landing(dir.path(), None).await;
     // The second open finds the upgrade done and changes nothing.
     for _ in 0..2 {
         let store = Store::open(&path).await.unwrap();
-        assert_eq!(names(&store).await, ["develop-review-land", "mine"]);
+        assert_eq!(
+            names(&store).await,
+            ["develop-review-land", "mine", "specification"]
+        );
         for (id, workflow, landing) in [
-            ("by-merge", "develop-review-land", Landing::Merge),
-            ("by-request", "develop-review-land", Landing::Pr),
+            ("by-merge", "specification", Landing::Merge),
+            ("by-request", "specification", Landing::Pr),
             ("own", "mine", Landing::Merge),
         ] {
             let repository = store.get_repository(id).await.unwrap();
@@ -125,7 +131,12 @@ async fn a_changed_document_stays() {
 
     assert_eq!(
         names(&store).await,
-        ["develop-review-land", "develop-review-pr", "mine"]
+        [
+            "develop-review-land",
+            "develop-review-pr",
+            "mine",
+            "specification"
+        ]
     );
     let edited = store.get_workflow("develop-review-pr").await.unwrap();
     assert!(!edited.is_builtin());
