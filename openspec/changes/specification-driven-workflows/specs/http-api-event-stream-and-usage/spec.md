@@ -550,6 +550,26 @@ The `parent_id` of a remote subtask SHALL name the parent on the source.
 - **WHEN** a client reads a remote subtask on its worker
 - **THEN** `parent_id` is the task of the source daemon
 
+### Requirement: Title of the parent of a remote task
+`TaskDto` SHALL carry the optional string `parent_title`. On the worker of a
+subtask of another daemon it is the title of the parent as the source sent it,
+because the worker does not have the parent. It is null for each other task,
+whose parent a client reads by its `parent_id`. A client takes an absent field as
+null, because a daemon of the release before sends none.
+
+#### Scenario: A remote subtask
+- **GIVEN** a draft whose source names the parent "Source parent"
+- **WHEN** a client reads the task on its worker
+- **THEN** `parent_title` is "Source parent"
+
+#### Scenario: A task with no parent
+- **WHEN** a client reads a remote task whose source names no parent
+- **THEN** `parent_title` is null
+
+#### Scenario: A subtask of a parent on this daemon
+- **WHEN** a client reads a subtask on the daemon that has its parent
+- **THEN** `parent_title` is null
+
 ### Requirement: No parent on a worker
 Reads, transitions, usage, sessions and diffs of a remote subtask SHALL NOT
 require its parent on the worker.

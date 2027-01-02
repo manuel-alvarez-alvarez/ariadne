@@ -275,7 +275,7 @@ async fn a_post_to_an_agent_held_by_its_question_says_it_waits_on_the_question()
     h.agent.reprogram(asking(json!({})));
     let cast = cast(&h).await;
     let (session, question) = asked(&h, &cast).await;
-    let orchestrator = h.orchestrator_session(&cast.goal).await;
+    let orchestrator = h.orchestrator_session(&cast.parent).await;
 
     let (status, receipt) = h
         .send(common::as_session(

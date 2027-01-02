@@ -6,11 +6,9 @@ use std::ops::ControlFlow;
 
 use tracing::{debug, info, warn};
 
-use ariadne_core::{
-    Actor, AttentionReason, GoalStatus, PromptKind, Seat, SessionStatus, TaskStatus,
-};
+use ariadne_core::{Actor, AttentionReason, PromptKind, Seat, SessionStatus, TaskStatus};
 use ariadne_store::{
-    AgentSession, GoalStep, MergeConflict, SessionFilter, Store, StoreError, Task, TaskAgent,
+    AgentSession, MergeConflict, SessionFilter, Store, StoreError, Task, TaskAgent, TaskStep,
     TaskTransition,
 };
 
@@ -31,7 +29,7 @@ struct PartWork<'a> {
 /// The reads of one pass that each agent of the current step shares.
 struct TaskPass<'a> {
     task: &'a Task,
-    steps: &'a [GoalStep],
+    steps: &'a [TaskStep],
     transitions: &'a [TaskTransition],
     sessions: &'a [AgentSession],
 }
@@ -104,8 +102,8 @@ const UPSTREAM_WAIT: &str = "waits for every upstream request to merge";
 impl super::Scheduler {
     pub(super) async fn reconcile_task(&mut self, task_id: &str) -> anyhow::Result<()> {
         let task = self.store.get_task(task_id).await?;
-        let goal = self.store.task_goal(&task).await?;
-        if goal.status() != GoalStatus::Active {
+        // A draft runs only once its source authorized it (hosts).
+        if self.store.task_is_draft(&task.id).await? {
             return Ok(());
         }
         // The task of a pull request operation has no branch, no worktree
@@ -195,9 +193,7 @@ impl super::Scheduler {
                 // what stopped it, and the user can retry it once the
                 // dependency has landed. Only the terminal endings count — a
                 // dependency retried and working again is one this task can
-                // still wait for. A goal being cancelled never reaches here:
-                // its tasks are cancelled by `reconcile_goal`, and this pass
-                // returns above as soon as the goal is no longer active.
+                // still wait for.
                 if self.fail_blocked(&task).await? {
                     return Ok(());
                 }
@@ -273,8 +269,8 @@ impl super::Scheduler {
             }
             // A task starts on its first column and walks every one of them,
             // so each needs its agent before the first is started. The store
-            // refuses a staffing that leaves one out once the goal runs, and
-            // the approval of a plan and a retry refuse by name; what reaches here
+            // refuses a staffing that leaves one out, and a retry refuses by
+            // name; what reaches here
             // unstaffed is a task a database from before workflows carried
             // (0023). It fails naming the column rather than spending its
             // launch budget on an agent that is not there, and the retry is
@@ -515,8 +511,8 @@ impl super::Scheduler {
                 // attempt like a launch that never got off the ground.
                 // Without that, a CLI that exits the moment it starts — a
                 // dialog nobody answered, a folder it will not open — is a
-                // task that starts an agent every tick for as long as its
-                // goal is active, and says so to nobody.
+                // task that starts an agent every tick for as long as it
+                // runs, and says so to nobody.
                 if let Some(last) = sessions
                     .iter()
                     .rev()
@@ -781,19 +777,24 @@ impl super::Scheduler {
         true
     }
 
-    /// The sessions for this seat whose agent is still running, as the
-    /// runtime answers for it. Their number decides whether to spawn.
+    /// The orchestrator of task `task_id` whose agent is still running, if it
+    /// has one.
+    pub(super) async fn live_orchestrator(&self, task_id: &str) -> Option<AgentSession> {
+        let live = self.live_sessions(task_id, Seat::Orchestrator).await;
+        live.ok()?.into_iter().next()
+    }
+
+    /// The sessions of this seat of task `task_id` whose agent is still
+    /// running, as the runtime answers for it.
     pub(super) async fn live_sessions(
         &self,
-        goal_id: &str,
-        task_id: Option<&str>,
+        task_id: &str,
         seat: Seat,
     ) -> anyhow::Result<Vec<AgentSession>> {
         let sessions = self
             .store
             .list_sessions(SessionFilter {
-                goal_id: Some(goal_id.to_string()),
-                task_id: task_id.map(str::to_string),
+                task_id: Some(task_id.to_string()),
                 live_only: true,
                 ..Default::default()
             })
@@ -932,7 +933,7 @@ impl super::Scheduler {
                 TaskStatus::Ready | TaskStatus::InProgress => started,
                 _ => false,
             };
-            if waits && (task.goal_id.is_none() || candidate.goal_id == task.goal_id) {
+            if waits {
                 out.push(candidate.id);
             }
         }
@@ -1038,9 +1039,8 @@ mod tests {
     use super::*;
     use crate::launcher::previous_report;
 
-    fn column(id: &str, ordinal: i64) -> ariadne_store::GoalStep {
-        ariadne_store::GoalStep {
-            goal_id: "01goal".into(),
+    fn column(id: &str, ordinal: i64) -> ariadne_store::TaskStep {
+        ariadne_store::TaskStep {
             ordinal,
             id: id.into(),
             title: id.into(),
@@ -1114,7 +1114,6 @@ mod tests {
             title_session_id: None,
             step: None,
             id: id.into(),
-            goal_id: Some("01goal".into()),
             repo_id: "01repo".into(),
             title: title.into(),
             description: String::new(),
@@ -1127,7 +1126,6 @@ mod tests {
             created_at: String::new(),
             updated_at: String::new(),
             host: None,
-            far_goal_id: None,
             far_task_id: None,
             host_unreachable: 0,
             origin_task_id: None,

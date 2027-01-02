@@ -98,19 +98,19 @@ pub(super) async fn create(
     Json(req): Json<CreateRemoteTaskRequest>,
 ) -> ApiResult<(StatusCode, Json<TaskDto>)> {
     source_only(&headers)?;
-    let source = req.source_goal.clone();
-    let source_daemon = source
-        .as_ref()
-        .map(|s| s.daemon_id.clone())
-        .or(req.source_daemon_id.clone())
-        .unwrap_or_default();
+    // A source of the release before names itself beside what it sends of its
+    // own records, and its repeated create still reads.
+    let older = req.older_source_goal.as_ref();
+    let source_daemon = older
+        .and_then(|named| named.get("daemon_id")?.as_str())
+        .or(req.source_daemon_id.as_deref())
+        .unwrap_or_default()
+        .to_string();
     if id.is_empty()
         || !id.bytes().all(|b| b.is_ascii_alphanumeric())
         || id.len() > 128
         || req.title.trim().is_empty()
         || source_daemon.trim().is_empty()
-        || source.as_ref().is_some_and(|s| s.goal_id.trim().is_empty())
-        || (source.is_some() && req.workflow.steps.is_empty())
         || (req.workflow.name.is_empty() != req.workflow.steps.is_empty())
     {
         return Err(ApiError::bad_request(
@@ -120,7 +120,7 @@ pub(super) async fn create(
     if req
         .title_source
         .as_deref()
-        .is_some_and(|origin| source.is_some() || !matches!(origin, "daemon" | "agent"))
+        .is_some_and(|origin| !matches!(origin, "daemon" | "agent"))
     {
         return Err(ApiError::bad_request(
             "invalid title source for the remote task",
@@ -148,11 +148,13 @@ pub(super) async fn create(
             ));
         }
     }
-    if req.parent.as_ref().is_some_and(|parent| {
-        source.is_some() || parent.id.trim().is_empty() || parent.step.trim().is_empty()
-    }) {
+    if req
+        .parent
+        .as_ref()
+        .is_some_and(|parent| parent.id.trim().is_empty() || parent.step.trim().is_empty())
+    {
         return Err(ApiError::bad_request(
-            "the parent of a subtask has an id, a title and a step, and no goal beside it",
+            "the parent of a subtask has an id, a title and a step",
         ));
     }
     let named_worker = match &req.moved {
@@ -217,8 +219,7 @@ pub(super) async fn create(
     }
     let agents = super::tasks::resolve_agents(&state, &req.agents, false).await?;
     let moved = req.moved.clone();
-    let goal_id = source.as_ref().map_or("", |s| s.goal_id.as_str());
-    let steps = super::convert::saved_steps(goal_id, &req.workflow.steps)?;
+    let steps = super::convert::saved_steps(&req.workflow.steps)?;
     let (task, created) = state
         .store
         .create_remote_task(NewRemoteTask {
@@ -226,24 +227,12 @@ pub(super) async fn create(
             repo_id: req.repo_id,
             base_branch: req.base_branch,
             landing,
-            title: req.title.clone(),
+            title: req.title,
             title_source: req.title_source,
             title_session_id: req.title_session_id,
-            description: req.description.clone(),
+            description: req.description,
             issue_url: req.issue_url,
             source_daemon_id: source_daemon,
-            source_goal_id: source
-                .as_ref()
-                .map(|s| s.goal_id.clone())
-                .unwrap_or_default(),
-            source_title: source
-                .as_ref()
-                .map(|s| s.title.clone())
-                .unwrap_or_else(|| req.title.clone()),
-            source_description: source
-                .as_ref()
-                .map(|s| s.description.clone())
-                .unwrap_or_else(|| req.description.clone()),
             workflow: req.workflow.name,
             steps,
             agents,

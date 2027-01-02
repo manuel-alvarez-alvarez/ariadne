@@ -254,7 +254,6 @@ pub(super) async fn task_base(
     repo: &ariadne_store::Repository,
     task: &Task,
 ) -> ApiResult<String> {
-    let goal = state.store.task_goal(task).await?;
     let base = state.store.task_base_branch(task).await?;
     let git = &state.launcher.git;
     let dir = std::path::Path::new(&repo.path);
@@ -263,7 +262,7 @@ pub(super) async fn task_base(
     if !git.has_commit(dir, &tracking).await.unwrap_or(false) {
         return Ok(base);
     }
-    let ahead = state.launcher.uses_worker_base(task, &goal).await?
+    let ahead = state.launcher.uses_worker_base(task).await?
         || git
             .is_ancestor(dir, &base, &tracking)
             .await

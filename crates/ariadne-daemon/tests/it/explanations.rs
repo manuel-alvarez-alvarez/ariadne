@@ -24,7 +24,7 @@ use ariadne_store::defaults::{
     EXPLAINER_SKILL, default_skill_document, skill_supplement, skill_text,
 };
 use ariadne_store::{
-    AgentPin, AgentSession, NewPullRequest, NewTask, NewTaskAgent, PullRequestAsks, Task,
+    AgentPin, AgentSession, NewPullRequest, NewSubtask, NewTaskAgent, PullRequestAsks, Task,
 };
 
 /// The model a test explains with, which no seat of the task is staffed on.
@@ -58,12 +58,10 @@ impl Changed {
             ),
         );
         let repo = h.repository(&path).await;
-        let goal = h.goal_on(&repo, test_pin()).await;
+        let parent = h.parent_on(&repo, test_pin()).await;
         let mut agents: Vec<NewTaskAgent> = h
-            .store
-            .goal_steps(&goal.id)
+            .subflow(&parent)
             .await
-            .unwrap()
             .into_iter()
             .filter(|step| step.session.is_none())
             .map(|step| {
@@ -77,9 +75,10 @@ impl Changed {
         agents.reverse();
         let task = h
             .store
-            .create_task(NewTask {
-                goal_id: goal.id.clone(),
-                repo_id: repo.id.clone(),
+            .create_subtask(NewSubtask {
+                parent_id: parent.id.clone(),
+                parent_step: None,
+                unplaced: false,
                 title: "Rename the list".into(),
                 description: "The list has a better name.".into(),
                 agents,
@@ -270,7 +269,6 @@ async fn the_explainer_is_a_new_session_in_the_tasks_worktree_with_the_agreed_br
     let (explanation, session) = t.explained().await;
     assert_ne!(session.id, t.author.id);
     assert_eq!(session.seat(), Some(Seat::Explainer));
-    assert_eq!(session.goal_id, None);
     assert_eq!(session.task_agent_id, None);
     assert_eq!(session.worktree_path, t.task.worktree_path);
 
@@ -852,16 +850,16 @@ async fn a_cut_worktree_goes_when_its_explanation_fails() {
 }
 
 #[tokio::test]
-async fn a_cut_worktree_goes_with_the_goal_of_its_task() {
+async fn a_cut_worktree_goes_with_the_parent_of_its_task() {
     let t = Changed::new().await;
     t.remove_worktree();
     let (_, session) = t.explained().await;
     let cut = PathBuf::from(session.worktree_path.as_deref().unwrap());
-    let goal = t.task.goal_id.clone().unwrap();
-    let (status, _) = t.h.send(post(&format!("/v1/goals/{goal}/cancel"))).await;
+    let parent = t.task.parent_id.clone().unwrap();
+    let (status, _) = t.h.send(post(&format!("/v1/tasks/{parent}/cancel"))).await;
     assert!(status.is_success());
     assert!(cut.exists());
-    let (status, _) = t.h.send(delete(&format!("/v1/goals/{goal}"))).await;
+    let (status, _) = t.h.send(delete(&format!("/v1/tasks/{parent}"))).await;
     assert_eq!(status, StatusCode::NO_CONTENT);
     assert!(!cut.exists());
 }
@@ -1198,8 +1196,8 @@ async fn an_explainer_whose_process_is_gone_fails_at_the_next_pass() {
 #[tokio::test]
 async fn a_pass_over_the_task_leaves_what_the_explainer_raised() {
     let t = Changed::on(harness().scheduler().await).await;
-    let goal = t.h.store.get_goal(t.task.goal_id.as_ref().unwrap()).await;
-    t.h.activate(&goal.unwrap()).await;
+    let parent = t.h.store.parent_of(&t.task).await.unwrap().unwrap();
+    t.h.activate(&parent).await;
     // A turn that says nothing more: what an agent reports clears its flag.
     let mut silent = held(&t.h);
     silent["prompts"][0]["updates"] = json!([]);
@@ -1250,13 +1248,13 @@ async fn a_cleanup_ends_the_explainer_only_with_its_worktree() {
 }
 
 #[tokio::test]
-async fn deleting_the_goal_of_a_task_ends_the_explainer_and_removes_the_explanation() {
+async fn deleting_the_parent_of_a_task_ends_the_explainer_and_removes_the_explanation() {
     let t = Changed::new().await;
     let (explanation, session) = t.explained().await;
-    let goal = t.task.goal_id.clone().unwrap();
-    let (status, _) = t.h.send(post(&format!("/v1/goals/{goal}/cancel"))).await;
+    let parent = t.task.parent_id.clone().unwrap();
+    let (status, _) = t.h.send(post(&format!("/v1/tasks/{parent}/cancel"))).await;
     assert!(status.is_success());
-    let (status, _) = t.h.send(delete(&format!("/v1/goals/{goal}"))).await;
+    let (status, _) = t.h.send(delete(&format!("/v1/tasks/{parent}"))).await;
     assert_eq!(status, StatusCode::NO_CONTENT);
     assert!(!t.h.agent_is_running(&session));
     assert!(t.h.store.get_explanation(&explanation.id).await.is_err());

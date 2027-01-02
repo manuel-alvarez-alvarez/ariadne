@@ -1258,7 +1258,7 @@ async fn probe(
             // A probe out of time said nothing about the models. The catalog
             // the store kept for this very command is still the agent's last
             // word, and it stays on offer until an answer replaces it: a busy
-            // machine keeps the models its goals are staffed from.
+            // machine keeps the models its tasks are staffed from.
             if timed_out && let Some(kept) = cached {
                 rejection.catalog = kept.catalog;
                 rejection.version = Some(kept.version);

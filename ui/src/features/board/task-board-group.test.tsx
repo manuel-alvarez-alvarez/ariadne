@@ -219,7 +219,7 @@ const failing = () => errorResponse(500, "internal", "tasks broke")
 const FAR: Partial<TaskDto> = {
   host_daemon_id: "box-daemon",
   execution_context: {
-    source_goal: null,
+    source_parent: null,
     source_daemon_id: "local-daemon",
     execution_owner: "box-daemon",
     workflow: { name: "saved", steps: [] },

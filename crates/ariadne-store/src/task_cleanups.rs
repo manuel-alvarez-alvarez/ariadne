@@ -1,5 +1,5 @@
-//! The record of a completed cleanup of an ended task, and the tasks without
-//! a local goal that the scheduler still has work for
+//! The record of a completed cleanup of an ended task, and the tasks that the
+//! scheduler still has work for
 //! (scheduler-attention-and-watchdogs).
 
 use crate::{Result, Store, Task};
@@ -45,7 +45,7 @@ impl Store {
         )
     }
 
-    /// The tasks without a local goal that the scheduler has work for: each
+    /// The tasks that the scheduler has work for: each
     /// one that has not ended, and each ended one with a live session or with
     /// a cleanup still owed. `wanted` is what a finished task's cleanup takes
     /// down now; one that ended unfinished keeps its worktree and its branch.
@@ -53,12 +53,10 @@ impl Store {
     /// The daemon cleans up nothing for a far task, for the task of a pull
     /// request operation or for a draft that no source authorized, so none
     /// of them owes a cleanup.
-    pub async fn tasks_without_local_goals(&self, wanted: TaskCleanup) -> Result<Vec<Task>> {
+    pub async fn tasks_with_work(&self, wanted: TaskCleanup) -> Result<Vec<Task>> {
         Ok(sqlx::query_as(
             "SELECT t.* FROM tasks t
-             WHERE (t.goal_id IS NULL
-                 OR EXISTS (SELECT 1 FROM remote_task_contexts r WHERE r.task_id = t.id))
-               AND (t.status NOT IN ('finished', 'failed', 'cancelled')
+             WHERE (t.status NOT IN ('finished', 'failed', 'cancelled')
                  OR EXISTS (SELECT 1 FROM agent_sessions s WHERE s.task_id = t.id
                               AND s.status IN ('starting', 'running', 'idle'))
                  OR (t.host IS NULL

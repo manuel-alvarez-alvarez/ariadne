@@ -25,8 +25,6 @@ mod far_tasks;
 mod fleet;
 mod forge;
 mod goal_conversion;
-mod goal_parts;
-mod goals;
 mod hosts;
 mod installed_agents;
 mod members;
@@ -34,7 +32,6 @@ mod merge_conflicts;
 mod model_prices;
 mod models;
 mod permissions;
-mod plan_documents;
 mod pr_operations;
 mod pull_request_comments;
 mod pull_requests;
@@ -74,13 +71,10 @@ pub use explanations::{ExplanationSubject, NewExplanation};
 pub use far_tasks::{FarTaskState, is_final};
 pub use fleet::FleetWork;
 pub use forge::{ForgeWrite, SetForgeIntegration};
-pub use goal_parts::GoalParts;
-pub use goals::NewGoal;
 pub use hosts::StoredHost;
 pub use members::{TaskMember, member_entry};
 pub use merge_conflicts::MergeConflict;
 pub use permissions::NewLearnedPermission;
-pub use plan_documents::{NewPlanRevision, NewPlanTask, PlanApproval, PlanNotice, PlanTaskWork};
 pub use pr_operations::{PrOperationEnd, PrOperationOwner, StartPrOperation, TaskPullRequest};
 pub use pull_request_comments::NewPullRequestComment;
 pub use pull_requests::{NewPullRequest, PullRequestFilter, PullRequestTold};
@@ -101,7 +95,7 @@ pub use task_moves::{MoveHere, MoveSnapshot, RevokedTaskCopy, TaskMove};
 pub use task_parts::{TaskListParts, TaskParts};
 pub use tasks::branch_name;
 pub use tasks::{
-    NewTask, TaskFilter, TaskUpdate, agent_column, agent_parts, staffable_column, staffed_skills,
+    TaskFilter, TaskUpdate, agent_column, agent_parts, staffable_column, staffed_skills,
     unstaffed_columns, works_fan_out,
 };
 pub use titles::creation_title;
@@ -286,7 +280,7 @@ pub struct Store {
     event_order: Arc<tokio::sync::Mutex<()>>,
     attention_order: Arc<tokio::sync::Mutex<()>>,
     /// One lock per request (`repository#number`): what starts, stops and
-    /// reconciles the operation goals of a request holds, so a pass never
+    /// reconciles the operations of a request holds, so a pass never
     /// reads the half of a start the route has not finished
     /// (reviewing-a-request). Shared by every clone.
     pr_locks: Arc<std::sync::Mutex<std::collections::HashMap<String, Arc<pr_operations::PrLock>>>>,

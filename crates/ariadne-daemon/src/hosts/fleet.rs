@@ -13,9 +13,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
-use ariadne_api::fleet::{
-    FLEET_STATE, FleetGoalDto, FleetHostDto, FleetSourceDto, FleetStateDto, FleetTaskDto,
-};
+use ariadne_api::fleet::{FLEET_STATE, FleetHostDto, FleetSourceDto, FleetStateDto, FleetTaskDto};
 use ariadne_api::stream::DomainEvent;
 use ariadne_api::tasks::RemoteTaskProtocol;
 use ariadne_client::{Client, ClientError};
@@ -28,9 +26,8 @@ use tracing::warn;
 use super::Hosts;
 use crate::bus::BusEvent;
 
-/// The most goals and the most tasks a fleet state holds (daemon-link, "Goal
-/// limit of the fleet state", "Task limit of the fleet state").
-const MAX_GOALS: usize = 100;
+/// The most tasks a fleet state holds (daemon-link, "Task limit of the fleet
+/// state").
 const MAX_TASKS: usize = 500;
 /// The longest a title is, in characters (daemon-link, "Title length in the
 /// fleet state").
@@ -43,14 +40,12 @@ const BACKOFF_CAP: Duration = Duration::from_secs(60);
 struct Content {
     source: FleetSourceDto,
     hosts: Vec<FleetHostDto>,
-    goals: Vec<FleetGoalDto>,
     tasks: Vec<FleetTaskDto>,
     truncated: bool,
 }
 
-/// The goals and tasks of the content, and what they cost to read.
+/// The tasks of the content, and what they cost to read.
 struct Work {
-    goals: Vec<FleetGoalDto>,
     tasks: Vec<FleetTaskDto>,
     truncated: bool,
 }
@@ -141,7 +136,6 @@ pub(super) async fn run(hosts: Hosts, mut events: Receiver<BusEvent>) {
                         revision,
                         you: name.clone(),
                         hosts: content.hosts.clone(),
-                        goals: content.goals.clone(),
                         tasks: content.tasks.clone(),
                         truncated: content.truncated,
                     };
@@ -212,20 +206,15 @@ pub(super) async fn run(hosts: Hosts, mut events: Receiver<BusEvent>) {
     }
 }
 
-/// Mark what an event makes stale. Only a change of a goal, a task or a
-/// host can change the content.
+/// Mark what an event makes stale. Only a change of a task or a host
+/// can change the content.
 fn note(event: &DomainEvent, dirty: &mut bool, work_stale: &mut bool) {
     match event {
-        DomainEvent::GoalCreated(_)
-        | DomainEvent::GoalUpdated(_)
-        | DomainEvent::GoalDeleted(_)
-        | DomainEvent::TaskCreated(_)
-        | DomainEvent::TaskUpdated(_)
-        | DomainEvent::TaskDeleted(_) => {
+        DomainEvent::TaskCreated(_) | DomainEvent::TaskUpdated(_) | DomainEvent::TaskDeleted(_) => {
             *dirty = true;
             *work_stale = true;
         }
-        // A task of no goal that was removed or reserved publishes only this.
+        // A reserved subtask that was removed publishes only this.
         DomainEvent::AttentionChanged(_) => {
             *dirty = true;
             *work_stale = true;
@@ -279,23 +268,14 @@ async fn read(
 ) -> Result<Content, ariadne_store::StoreError> {
     let store = &hosts.0.store;
     if stale || work.is_none() {
-        let read = store.fleet_work(MAX_GOALS, MAX_TASKS).await?;
+        let read = store.fleet_work(MAX_TASKS).await?;
         *work = Some(Work {
-            goals: read
-                .goals
-                .iter()
-                .map(|goal| FleetGoalDto {
-                    id: goal.id.clone(),
-                    title: cut(&goal.title),
-                    status: goal.status(),
-                })
-                .collect(),
             tasks: read
                 .tasks
                 .iter()
                 .map(|task| FleetTaskDto {
                     id: task.id.clone(),
-                    goal_id: task.goal_id.clone(),
+                    parent_id: task.parent_id.clone(),
                     title: cut(&task.title),
                     status: task.status(),
                     host: task.host.clone().unwrap_or_else(|| "local".into()),
@@ -325,7 +305,6 @@ async fn read(
                 sync_state: host.sync.state,
             })
             .collect(),
-        goals: work.goals.clone(),
         tasks: work.tasks.clone(),
         truncated: work.truncated,
     })

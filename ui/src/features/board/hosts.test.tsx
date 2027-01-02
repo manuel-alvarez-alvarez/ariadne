@@ -187,6 +187,7 @@ it("shows a far task once under every pick, with no worker copy beside its sourc
     title: "Loose far task",
     host_daemon_id: BOX_ID,
     execution_context: {
+      source_parent: null,
       source_daemon_id: LOCAL_ID,
       execution_owner: BOX_ID,
       workflow: { name: "saved", steps: [] },

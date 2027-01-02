@@ -6,8 +6,8 @@
 //! a pass that arrives late does what the state says now rather than replaying
 //! what it missed.
 //!
-//! The rules are a module each: `goals` and `tasks` for what the two entities
-//! want, `sweeps` for the two passes that see every session whatever it
+//! The rules are a module each: `tasks` and `subtasks` for what a task and its
+//! tree want, `sweeps` for the two passes that see every session whatever it
 //! belongs to, and `quiet` for the watchdog over an agent that stopped
 //! reporting. What the scheduler says to an agent goes out through
 //! [`Scheduler::hand_prompt`].
@@ -16,7 +16,6 @@ mod auto_retry;
 pub(crate) mod auto_switch;
 mod coalesce;
 mod explanations;
-pub(crate) mod goals;
 mod pull_requests;
 mod quiet;
 mod starts;
@@ -30,10 +29,10 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use tokio::sync::mpsc;
-use tracing::{debug, info, warn};
+use tracing::{debug, warn};
 
-use ariadne_core::{GoalStatus, PromptKind, Seat};
-use ariadne_store::{AgentSession, SessionFilter, Store, TaskCleanup, TaskFilter};
+use ariadne_core::{PromptKind, Seat};
+use ariadne_store::{AgentSession, Store, TaskCleanup};
 
 use crate::gitwt::WorkerBaseFetch;
 use crate::launcher::{Launcher, MissingBase};
@@ -51,8 +50,6 @@ pub(crate) use tasks::stacked_upstreams;
 pub enum SchedEvent {
     /// A task's status, reviews or deps changed.
     TaskChanged(String),
-    /// A goal was created, approved or cancelled.
-    GoalChanged(String),
     /// An agent session reported activity.
     SessionEvent(String),
     /// An agent session's process is gone and the runtime has let it go.
@@ -77,8 +74,6 @@ pub enum SchedEvent {
     FullReconcile,
     /// Test support: reconcile every row with this retry clock.
     FullReconcileAt(Instant),
-    /// Test support: make goal-done repeats due on the next reconciliation.
-    GoalDoneRepeatDueForTest,
     /// Test support: answered the moment this event is dequeued, which is
     /// only once every event sent before it has been reconciled to
     /// completion — the loop below awaits each one fully before it asks the
@@ -111,7 +106,7 @@ pub async fn flush_for_test(tx: &mpsc::UnboundedSender<SchedEvent>) {
 /// tick or two.
 pub const START_GRACE_SECS: i64 = 30;
 /// Spawn attempts before the daemon stops trying: per task, after which it is
-/// failed, and per goal, after which its orchestrator is left alone.
+/// failed, and per waiting task, after which its orchestrator is left alone.
 pub const SPAWN_RETRY_BUDGET: u32 = 3;
 /// A process-wide descriptor shortage cannot clear between adjacent scheduler
 /// wakes. Leave time for another task to end before spending another attempt.
@@ -166,9 +161,9 @@ const _: () = assert!(
 pub(crate) struct Scheduler {
     store: Store,
     launcher: Arc<Launcher>,
-    /// Spawn failures per task, and per goal whose orchestrator will not
-    /// start, by the id of whichever it is — the two never collide, and what
-    /// a failure means is the same either way (in-memory: resets on daemon
+    /// Spawn failures per task, and per waiting task whose orchestrator will
+    /// not start, each under its own key — the two never collide, and what a
+    /// failure means is the same either way (in-memory: resets on daemon
     /// restart, which is fine — a restart is exactly when a retry is
     /// warranted).
     spawn_failures: HashMap<String, u32>,
@@ -192,25 +187,11 @@ pub(crate) struct Scheduler {
     /// What the quiet-clock watchdog has done about each session it has had
     /// to act on, by session id (in memory like the map above).
     quiet: HashMap<String, Quiet>,
-    /// What each goal's orchestrator was last told its tasks needed, by goal
-    /// id, so a situation that has not changed is not sent to it every tick.
-    /// In memory like the maps below: a daemon that restarts over a failed
-    /// task tells the orchestrator once more, which is the right way round —
-    /// a wake too many costs a turn, one too few leaves a goal with nobody
-    /// deciding.
-    goal_told: HashMap<String, String>,
-    /// Why each goal's situation was last held back from its orchestrator,
-    /// with the situation, by goal id: what keeps the log to one line per
-    /// reason and situation rather than one per pass.
-    goal_held: HashMap<String, (String, HashSet<String>)>,
-    /// How many times each goal's "Every task is done" message was repeated,
-    /// and when the last one went out, by goal id. In memory like
-    /// `goal_told`.
-    goal_done: HashMap<String, GoalDone>,
-    /// The interval of those repeats.
-    goal_done_repeat: Duration,
     /// Exhausted switches the task's orchestrator has not received yet.
     exhausted_notices: HashMap<String, ExhaustedNotice>,
+    /// The quiet subtasks that the orchestrator of each task was told of, by
+    /// the id of the task. A subtask leaves it when its stall clears.
+    quiet_subtasks_told: HashMap<String, HashSet<String>>,
     /// The wait before each automatic retry of a task
     /// (scheduler-attention-and-watchdogs, "Times of the automatic retries").
     auto_retry_delays: [Duration; 3],
@@ -233,15 +214,6 @@ pub(crate) struct Scheduler {
     prevent_sleep: bool,
 }
 
-/// What the daemon did about a goal whose tasks are all done.
-struct GoalDone {
-    repeats: u32,
-    last: Instant,
-}
-
-/// The most times "Every task is done" is sent again after the first.
-const GOAL_DONE_REPEATS: u32 = 3;
-
 /// Start the scheduler; returns the event sender for the HTTP layer.
 pub fn start(
     store: Store,
@@ -263,11 +235,8 @@ pub fn start(
         dead_launch: HashMap::new(),
         refunded_launch: HashMap::new(),
         quiet: HashMap::new(),
-        goal_told: HashMap::new(),
-        goal_held: HashMap::new(),
-        goal_done: HashMap::new(),
-        goal_done_repeat: timeouts.goal_done_repeat,
         exhausted_notices: HashMap::new(),
+        quiet_subtasks_told: HashMap::new(),
         auto_retry_delays: timeouts.auto_retry_delays,
         pull_request_cleanup_retry: HashMap::new(),
         pull_request_read_retry: HashMap::new(),
@@ -339,14 +308,12 @@ impl Scheduler {
     /// One event off the channel, acted on.
     async fn handle(&mut self, event: SchedEvent, wakes: &mut Coalesced) {
         match event {
-            SchedEvent::TaskChanged(id) => self.reconcile(Target::Task(&id)).await,
-            SchedEvent::GoalChanged(id) => self.reconcile(Target::Goal(&id)).await,
+            SchedEvent::TaskChanged(id) => self.reconcile(&id).await,
             SchedEvent::PullRequestChanged(id) => self.reconcile_pull_request(&id).await,
             SchedEvent::FullReconcile => self.reconcile_all().await,
             SchedEvent::FullReconcileAt(now) => Box::pin(self.reconcile_all_at(now)).await,
             SchedEvent::AgentStopped => self.agent_stopped().await,
             SchedEvent::StartSettleForTest(settle) => self.starts.set_settle(settle),
-            SchedEvent::GoalDoneRepeatDueForTest => self.goal_done_repeat = Duration::ZERO,
             SchedEvent::SessionEvent(id) => {
                 if wakes.wake(&id, tokio::time::Instant::now()) {
                     self.reconcile_session(&id).await;
@@ -399,17 +366,6 @@ async fn window_end(at: Option<tokio::time::Instant>) {
     }
 }
 
-/// What one pass of reconciliation is about.
-///
-/// The two are one pass with a different subject — read the entity, work out
-/// what it wants, act — so they share the one entry point rather than a
-/// logging wrapper each.
-#[derive(Clone, Copy)]
-enum Target<'a> {
-    Goal(&'a str),
-    Task(&'a str),
-}
-
 impl Scheduler {
     /// Hand `text` to a session's agent as a `session/prompt` (acp-runtime):
     /// sent at once when the agent is between turns, and queued in order behind
@@ -432,26 +388,6 @@ impl Scheduler {
         self.handed(session, handed)
     }
 
-    /// [`Self::hand_prompt`] for a goal's own attention briefing
-    /// (needs-attention), tagged with the failed tasks it names so the turn
-    /// that answers it can confirm exactly those once it ends, through the ACP
-    /// driver — never from an ambient session status.
-    fn hand_goal_attention(
-        &mut self,
-        session: &AgentSession,
-        text: String,
-        goal_id: &str,
-        failed_tasks: Vec<(String, String)>,
-    ) -> bool {
-        let handed = self.launcher.acp.send_goal_attention(
-            &session.id,
-            text,
-            goal_id.to_string(),
-            failed_tasks,
-        );
-        self.handed(session, handed)
-    }
-
     /// Whether the runtime took a prompt, with a refused one's nudge given
     /// back.
     pub(super) fn handed(&mut self, session: &AgentSession, handed: anyhow::Result<()>) -> bool {
@@ -467,83 +403,34 @@ impl Scheduler {
         }
     }
 
-    /// One reconciliation, with nowhere to hand an error: the event loop and
-    /// the tick are the only callers, and what they do about a failure is say
-    /// so — and, for a task, count it against the spawn-retry budget, since a
-    /// task whose agent will not start is what that budget is for. A goal
-    /// spends the same budget on its orchestrator, but counts it where the
-    /// spawn fails rather than here: a goal reconciliation has other ways to
-    /// fail — a store that would not answer, a nudge that went nowhere — and
-    /// none of them says anything about whether an orchestrator can be
-    /// started.
-    async fn reconcile(&mut self, target: Target<'_>) {
-        if let Target::Task(id) = target {
-            if self
-                .spawn_retry_at
-                .get(id)
-                .is_some_and(|retry| *retry > tokio::time::Instant::now())
-            {
-                return;
-            }
-            self.spawn_retry_at.remove(id);
+    /// One reconciliation of task `id`, with nowhere to hand an error: the
+    /// event loop and the tick are the only callers, and what they do about a
+    /// failure is say so and count it against the spawn-retry budget, since a
+    /// task whose agent will not start is what that budget is for.
+    async fn reconcile(&mut self, id: &str) {
+        if self
+            .spawn_retry_at
+            .get(id)
+            .is_some_and(|retry| *retry > tokio::time::Instant::now())
+        {
+            return;
         }
+        self.spawn_retry_at.remove(id);
         // On the heap: each caller up to the loop of the scheduler holds this
         // future inline, and a debug build copies it in each of their frames.
-        let failed = match target {
-            Target::Goal(id) => Box::pin(self.reconcile_goal(id)).await.err(),
-            Target::Task(id) => Box::pin(self.reconcile_task(id)).await.err(),
-        };
-        let Some(e) = failed else {
-            if let Target::Task(id) = target {
-                self.spawn_retry_at.remove(id);
-            }
+        let Err(e) = Box::pin(self.reconcile_task(id)).await else {
+            self.spawn_retry_at.remove(id);
             return;
         };
-        match target {
-            Target::Goal(id) => {
-                warn!(goal = %id, error = %format!("{e:#}"), "goal reconciliation failed")
-            }
-            Target::Task(id) => {
-                warn!(task = %id, error = %format!("{e:#}"), "task reconciliation failed");
-                let cost = cost_of(&e, out_of_descriptors());
-                let exhausted = match cost.attempt {
-                    Some(reason) => self.record_spawn_failure(id, &reason).await,
-                    None => false,
-                };
-                if !exhausted && let Some(delay) = cost.wait {
-                    self.spawn_retry_at
-                        .insert(id.to_string(), tokio::time::Instant::now() + delay);
-                }
-            }
-        }
-    }
-
-    /// Kill the live sessions a filter names — all of them, or only those of
-    /// one seat.
-    ///
-    /// Failures are logged and otherwise swallowed: reconciliation carries on
-    /// for the rest of the sessions, and the next tick asks again — but a
-    /// session that will not die has to be visible, or the only symptom is a
-    /// machine that never sleeps.
-    async fn kill_sessions(&self, filter: SessionFilter, seat: Option<Seat>, why: &str) {
-        let sessions = match self.store.list_sessions(filter).await {
-            Ok(sessions) => sessions,
-            Err(e) => {
-                warn!(error = %e, why, "listing the sessions to kill failed");
-                return;
-            }
+        warn!(task = %id, error = %format!("{e:#}"), "task reconciliation failed");
+        let cost = cost_of(&e, out_of_descriptors());
+        let exhausted = match cost.attempt {
+            Some(reason) => self.record_spawn_failure(id, &reason).await,
+            None => false,
         };
-        for session in sessions {
-            if self.launcher.acp.is_user_resumed(&session.id) {
-                continue;
-            }
-            if seat.is_some_and(|wanted| session.seat() != Some(wanted)) {
-                continue;
-            }
-            info!(session = %session.id, seat = ?session.seat, why, "killing session");
-            if let Err(e) = self.launcher.kill_session(&session.id).await {
-                warn!(session = %session.id, error = %e, "killing the session failed");
-            }
+        if !exhausted && let Some(delay) = cost.wait {
+            self.spawn_retry_at
+                .insert(id.to_string(), tokio::time::Instant::now() + delay);
         }
     }
 
@@ -553,8 +440,7 @@ impl Scheduler {
 
     /// Run every periodic pass, using `now` for pull-request retry waits.
     ///
-    /// The goals go first. Then every task and request goes in the order of
-    /// its rank, so the work that waited first starts first
+    /// Every task and request goes in the order of its rank, so the work that waited first starts first
     /// (scheduler-attention-and-watchdogs, "Order of waiting work").
     async fn reconcile_all_at(&mut self, now: Instant) {
         self.starts.begin_pass();
@@ -577,7 +463,7 @@ impl Scheduler {
                         self.auto_switch_exhausted(&session).await;
                     }
                 }
-                Item::Task(id) => self.reconcile(Target::Task(&id)).await,
+                Item::Task(id) => self.reconcile(&id).await,
                 Item::PullRequest(id) => self.reconcile_pull_request_on_tick(&id, now).await,
             }
         }
@@ -585,72 +471,26 @@ impl Scheduler {
         let _ = crate::attention::collect(&self.store, &self.launcher).await;
     }
 
-    /// Reconcile every goal, and queue every task of the active ones for the
-    /// full pass, with each task without a local goal that has work left.
+    /// Queue every task that has work left for the full pass
+    /// (scheduler-attention-and-watchdogs, "Queue of an ended task").
     async fn queue_tasks(&mut self) {
         let settings = self.launcher.cfg.live_settings();
         let wanted = TaskCleanup {
             worktrees: settings.delete_merged_worktrees,
             branch: settings.delete_merged_worktrees && settings.delete_merged_branches,
         };
-        match self.store.tasks_without_local_goals(wanted).await {
+        match self.store.tasks_with_work(wanted).await {
             Ok(tasks) => {
                 for task in tasks {
                     self.starts.queue(Rank::of_task(&task), Item::Task(task.id));
                 }
             }
-            Err(error) => warn!(%error, "reconcile: listing tasks without local goals failed"),
-        }
-        let goals = match self.store.list_goals(&[]).await {
-            Ok(goals) => goals,
-            Err(e) => {
-                warn!(error = %e, "reconcile: listing goals failed");
-                return;
-            }
-        };
-        for goal in goals {
-            self.reconcile(Target::Goal(&goal.id)).await;
-            if goal.status() == GoalStatus::Active {
-                let tasks = match self
-                    .store
-                    .list_tasks(TaskFilter {
-                        goal_id: Some(goal.id.clone()),
-                        status: None,
-                    })
-                    .await
-                {
-                    Ok(tasks) => tasks,
-                    Err(e) => {
-                        warn!(goal = %goal.id, error = %e, "reconcile: listing tasks failed");
-                        continue;
-                    }
-                };
-                // Tasks with live sessions are reconciled even when
-                // terminal, so a crash between merge/cancel and cleanup
-                // still converges on the next tick.
-                let live_task_ids: std::collections::HashSet<String> = self
-                    .store
-                    .list_sessions(SessionFilter {
-                        goal_id: Some(goal.id.clone()),
-                        live_only: true,
-                        ..Default::default()
-                    })
-                    .await
-                    .unwrap_or_default()
-                    .into_iter()
-                    .filter_map(|s| s.task_id)
-                    .collect();
-                for task in tasks {
-                    if !task.status().is_terminal() || live_task_ids.contains(&task.id) {
-                        self.starts.queue(Rank::of_task(&task), Item::Task(task.id));
-                    }
-                }
-            }
+            Err(error) => warn!(%error, "reconcile: listing the tasks with work failed"),
         }
     }
 
-    /// One pass over what the session's own wakes are about: its task, or its
-    /// goal where it belongs to no task.
+    /// One pass over what the session's own wakes are about: its task, or
+    /// its request.
     ///
     /// The line it logs is how often that pass runs, which is what the
     /// coalescing of the wakes (`coalesce`) is measured by: an agent's events
@@ -672,14 +512,13 @@ impl Scheduler {
             return;
         }
         self.auto_switch_exhausted(&session).await;
-        match (&session.task_id, &session.goal_id, &session.pull_request_id) {
+        match (&session.pull_request_id, &session.task_id) {
             // A request's own session is the request's to reconcile, even
-            // where an operation's goal and task stand behind it
+            // where an operation's task stands behind it
             // (reviewing-a-request).
-            (_, _, Some(pull_request)) => self.reconcile_pull_request(pull_request).await,
-            (Some(task), _, None) => self.reconcile(Target::Task(task)).await,
-            (None, Some(goal_id), None) => self.reconcile(Target::Goal(goal_id)).await,
-            (None, None, None) => {}
+            (Some(pull_request), _) => self.reconcile_pull_request(pull_request).await,
+            (None, Some(task)) => self.reconcile(task).await,
+            (None, None) => {}
         }
     }
 }
@@ -691,14 +530,13 @@ impl Scheduler {
     /// An agent that comes up and dies without a word is not one more launch
     /// away from working, and the seat it left empty is one the daemon wants
     /// filled: the two together are a loop that starts an agent every tick for
-    /// as long as the goal lives, and the user is never told, because every
+    /// as long as the task lives, and the user is never told, because every
     /// alarm the sweep raises is cleared by the replacement that goes on to
     /// die the same way. So the deaths are counted against the same budget a
     /// spawn that never got off the ground spends, one per launch, and the
     /// caller says what running out of it means for the seat.
-    /// `seat` names the seat the launch was for — the goal for an
-    /// orchestrator, the staffed agent for a column's agent, the request for
-    /// a review session — and `budget` the count it spends, which for every
+    /// `seat` names the seat the launch was for — the staffed agent for a
+    /// column's agent, the request for a review session — and `budget` the count it spends, which for every
     /// agent of a task is the task's own.
     pub(super) fn spent_on_a_dead_launch(
         &mut self,

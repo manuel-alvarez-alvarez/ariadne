@@ -21,7 +21,7 @@ type Seen = Arc<Mutex<Vec<(String, Value)>>>;
 
 fn task() -> Value {
     json!({
-        "id": "01JTASK0000000000000000000", "goal_id": null, "repo_id": REPO,
+        "id": "01JTASK0000000000000000000", "repo_id": REPO,
         "title": "t", "description": "", "status": "pending", "agents": [],
         "depends_on": [], "branch": "b", "worktree_path": null, "stalled": false,
         "merge_commit": null, "pr_url": null, "reason": null, "workflow": null,
@@ -490,13 +490,7 @@ async fn a_subtask_names_its_parent() {
     assert_eq!(sent["agents"][0]["step"], "develop");
     assert_eq!(sent["agents"][1]["step"], "review");
     // The parent gives each of these, and the daemon refuses an unknown key.
-    for key in [
-        "repo_id",
-        "base_branch",
-        "parent_step",
-        "depends_on",
-        "goal_id",
-    ] {
+    for key in ["repo_id", "base_branch", "parent_step", "depends_on"] {
         assert!(sent.get(key).is_none(), "{key}: {sent}");
     }
     assert!(sent.get("workflow").is_none_or(Value::is_null), "{sent}");

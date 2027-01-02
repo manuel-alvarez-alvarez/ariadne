@@ -24,7 +24,7 @@ use super::*;
 /// supplement maps returning and passing the work to `fail_step` and
 /// `complete_step`, and the reviewer seat's hands the round to
 /// `pr-reviewer`, since a review session (reviewing-a-request) loads this skill
-/// beside it — 18 of 48 review goals did in November 2026 — and has neither
+/// beside it — 18 of 48 reviews did in November 2026 — and has neither
 /// tool.
 #[test]
 fn the_review_skill_reviews_in_place_and_ends_on_a_step_call() {
@@ -176,7 +176,7 @@ fn the_review_skill_judges_a_spec_and_a_hot_path_by_their_lenses() {
 
 /// One verdict per column: `code-review` ends the column, and
 /// `architecture-review` adds one line to the verdict of the skill loaded
-/// beside it, and names no step call. Of 23 staffings over 158 goals, 22
+/// beside it, and names no step call. Of 23 staffings, 22
 /// sat beside `code-review` and none stood alone, so the skill holds no
 /// branch for that case. Of 18 tasks, 17 ended on a pass line, each in a
 /// form of its own, so the line has one shape and a diff that changes no

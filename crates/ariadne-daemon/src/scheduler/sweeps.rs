@@ -122,8 +122,8 @@ impl super::Scheduler {
     /// waiting on an answer whatever its row still says. Retiring a session clears
     /// the flag as it goes (`set_session_status`); this is what heals the
     /// rows that were already stale when the daemon started, and it is not
-    /// the same question as the one above — an exited orchestrator of a goal
-    /// still being planned is very much owed, which is what the sweep before
+    /// the same question as the one above — an exited agent of a
+    /// column under way is very much owed, which is what the sweep before
     /// this one raises as `disconnected`.
     pub(super) async fn stale_attention_sweep(&self) {
         let Ok(flagged) = self

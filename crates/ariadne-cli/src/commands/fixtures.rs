@@ -26,7 +26,7 @@ pub(crate) const WORKFLOW: &str = "develop-review-land";
 
 /// A task in progress, titled after its own id, with one agent staffed on
 /// its `develop` column.
-pub(crate) fn task(id: &str, goal_id: &str) -> TaskDto {
+pub(crate) fn task(id: &str) -> TaskDto {
     TaskDto {
         issue_url: None,
         title_source: None,
@@ -37,7 +37,8 @@ pub(crate) fn task(id: &str, goal_id: &str) -> TaskDto {
         step: None,
         operation: None,
         id: id.into(),
-        goal_id: Some(goal_id.into()),
+        older_source_goal: None,
+        parent_title: None,
         parent_id: None,
         parent_step: None,
         subtasks: Vec::new(),
@@ -72,10 +73,9 @@ pub(crate) fn task(id: &str, goal_id: &str) -> TaskDto {
 /// A running session: a column agent's when it names a task, an
 /// orchestrator's when it does not, and one the daemon has raised no
 /// attention flag for.
-pub(crate) fn session(id: &str, goal_id: &str, task_id: Option<&str>) -> SessionDto {
+pub(crate) fn session(id: &str, task_id: Option<&str>) -> SessionDto {
     SessionDto {
         id: id.into(),
-        goal_id: Some(goal_id.into()),
         task_id: task_id.map(Into::into),
         seat: Some(match task_id {
             Some(_) => Seat::Agent,

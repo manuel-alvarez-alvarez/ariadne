@@ -25,13 +25,14 @@ pub struct ScheduledRetry {
     pub due_at: String,
 }
 
-/// What the orchestrator of a task's goal is owed about one retry.
+/// What the orchestrator of a subtask's parent is owed about one retry.
 #[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
 pub struct RetryNotice {
     /// The identity of this notice, unique for each one written.
     pub id: String,
     pub task_id: String,
-    pub goal_id: String,
+    /// The task whose orchestrator is told.
+    pub parent_id: String,
     pub title: String,
     pub attempt: u32,
     /// `scheduled` or `started`.
@@ -135,8 +136,7 @@ impl Store {
     pub async fn due_auto_retries(&self, at: DateTime<Utc>) -> Result<Vec<String>> {
         Ok(sqlx::query_scalar(
             "SELECT r.task_id FROM task_auto_retries r JOIN tasks t ON t.id = r.task_id
-             LEFT JOIN goals g ON g.id = t.goal_id
-             WHERE r.due_at IS NOT NULL AND r.due_at <= ? AND (g.id IS NULL OR g.status NOT IN ('completed', 'cancelled'))
+             WHERE r.due_at IS NOT NULL AND r.due_at <= ?
              ORDER BY r.due_at",
         )
         .bind(stamp(at))
@@ -168,9 +168,7 @@ impl Store {
         let mut tx = self.w().begin().await?;
         let attempt: Option<i64> = sqlx::query_scalar(
             "SELECT r.attempts FROM task_auto_retries r JOIN tasks t ON t.id = r.task_id
-             LEFT JOIN goals g ON g.id = t.goal_id
-             WHERE r.task_id = ? AND r.due_at IS NOT NULL AND r.due_at <= ?
-               AND (g.id IS NULL OR g.status NOT IN ('completed', 'cancelled'))",
+             WHERE r.task_id = ? AND r.due_at IS NOT NULL AND r.due_at <= ?",
         )
         .bind(task_id)
         .bind(stamp(at))
@@ -242,10 +240,10 @@ impl Store {
     /// The retry notices not yet handed to an orchestrator.
     pub async fn pending_retry_notices(&self) -> Result<Vec<RetryNotice>> {
         Ok(sqlx::query_as::<_, RetryNotice>(
-            "SELECT n.id, n.task_id, t.goal_id, t.title, n.attempt, n.kind, n.of_total, n.due_at, n.reason
+            "SELECT n.id, n.task_id, t.parent_id, t.title, n.attempt, n.kind, n.of_total, n.due_at, n.reason
              FROM task_auto_retry_notices n JOIN tasks t ON t.id = n.task_id
-             JOIN goals g ON g.id = t.goal_id
-             WHERE g.status NOT IN ('completed', 'cancelled') AND n.claimed = 0 ORDER BY n.rowid",
+             JOIN tasks p ON p.id = t.parent_id
+             WHERE p.status = 'in_progress' AND n.claimed = 0 ORDER BY n.rowid",
         )
         .fetch_all(self.r())
         .await?)

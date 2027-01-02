@@ -1,20 +1,19 @@
-//! The link stream and the dispatch of `daemon-link`, part A: the goal's daemon
+//! The link stream and the dispatch of `daemon-link`, part A: the source daemon
 //! follows each host on one filtered stream that resumes from a cursor, and
 //! sends a host only the requests that are due.
 //!
 //! The two daemons of [`crate::far_tasks`]: the far one behind a [`Front`]
-//! that counts each request by its kind, and the goal's daemon with the
+//! that counts each request by its kind, and the source with the
 //! host `far`. A raw stream opened on the front reads what the far daemon
 //! sends a source.
 
 use std::sync::atomic::Ordering;
 
-use ariadne_api::goals::GoalDto;
 use ariadne_api::hosts::{HostDto, HostStatus};
-use ariadne_api::stream::{DomainEvent, HeartbeatDto, LinkDto};
+use ariadne_api::stream::{DomainEvent, HeartbeatDto, LinkDto, TaskUpdatedDto};
 use ariadne_api::tasks::TaskDto;
 use ariadne_client::{Client, SseEvent, SseStream};
-use ariadne_core::{Actor, GoalStatus, SessionStatus, TaskStatus};
+use ariadne_core::{Actor, SessionStatus, TaskStatus};
 use ariadne_daemon::timeouts::Timeouts;
 use axum::http::StatusCode;
 use serde_json::{Value, json};
@@ -22,13 +21,13 @@ use serde_json::{Value, json};
 use crate::common::{Harness, QUIET, RUNS_OUT, TIMEOUT, eventually, post, post_json};
 use crate::far_tasks::posts::{posting, worker_posts_to_orchestrator};
 use crate::far_tasks::{
-    Pair, activate, back, create_task, far_task, forge_repository, go_away, goal_on, held_body,
-    host, linked_goals, merge_on_far, pair, pair_037, pair_setup, pair_timed, pair_timeouts,
-    start_on_far, task, task_body, until_far_is, until_sent,
+    Pair, activate, back, create_task, far_task, forge_repository, go_away, host, made_before,
+    merge_on_far, mirrored, pair, pair_037, pair_setup, pair_timed, pair_timeouts, parent_in,
+    start_on_far, task, task_body, until_far_is,
 };
 
 /// A pair with these timeouts of the far daemon, where not the harness's
-/// own, and of the goal's daemon, whose far task workers run.
+/// own, and of the source, whose far task workers run.
 async fn timed(far: Option<Timeouts>, local: Timeouts) -> Pair {
     let p = pair_timed(false, far, local).await;
     ariadne_daemon::far::start(&p.local.state, p.local.timeouts);
@@ -40,27 +39,39 @@ async fn start_draft(far: &Harness, id: &str) {
     far.store.start_first_step(id).await.unwrap();
 }
 
-/// A pair with a goal on the goal's daemon, and the repository on both.
-async fn setup(p: Pair) -> (Pair, GoalDto) {
+/// A pair with a parent on the source, and the repository on both.
+async fn setup(p: Pair) -> (Pair, TaskDto) {
     let repo = forge_repository(&p.local, "source", "owner/link").await;
     forge_repository(&p.far, "worker", "owner/link").await;
-    let goal = goal_on(&p.local, &repo).await;
-    (p, goal)
+    let parent = parent_in(&p.local, &repo).await;
+    (p, parent)
 }
 
-/// A worker draft of the goal's daemon on `far`: a source reference.
-async fn draft(p: &Pair, goal: &GoalDto, title: &str, dependencies: &[&str]) -> TaskDto {
+/// A worker draft of the source on `far`: a source reference.
+async fn draft(p: &Pair, parent: &TaskDto, title: &str, dependencies: &[&str]) -> TaskDto {
     let extra = json!({"host":"far", "depends_on": dependencies});
-    let extra = held_body(&p.local, goal, extra).await;
     p.local
         .json(
-            post_json(
-                &format!("/v1/goals/{}/tasks", goal.id),
-                task_body(goal, title, &p.model, extra),
-            ),
+            post_json("/v1/tasks", task_body(parent, title, &p.model, extra)),
             StatusCode::CREATED,
         )
         .await
+}
+
+/// Two events of `parent`, which leave it as it was.
+async fn more_events(p: &Pair, parent: &TaskDto) {
+    for wait in [Some("Waiting: a test"), None] {
+        p.local.store.set_task_wait(&parent.id, wait).await.unwrap();
+    }
+}
+
+/// Wait until the source has the answer to its send of legacy task `id`.
+async fn until_recorded(p: &Pair, id: &str) {
+    eventually(TIMEOUT, "the send recorded", async || {
+        let reference = p.local.store.source_task_reference(id).await.unwrap();
+        reference.is_some_and(|reference| reference.request.is_none())
+    })
+    .await;
 }
 
 async fn daemon_id(h: &Harness) -> String {
@@ -197,7 +208,7 @@ async fn heartbeat_at(stream: &mut SseStream, at_least: u64) -> String {
     }
 }
 
-/// The `after` of the last stream the goal's daemon opened.
+/// The `after` of the last stream the source opened.
 fn last_after(p: &Pair) -> Option<String> {
     let queries = p.front.stream_queries.lock().unwrap();
     let query = queries.last()?;
@@ -207,7 +218,7 @@ fn last_after(p: &Pair) -> Option<String> {
         .map(str::to_string)
 }
 
-/// Cut the link stream of the goal's daemon, and wait until it tried to
+/// Cut the link stream of the source, and wait until it tried to
 /// open it again.
 async fn cut(p: &Pair) {
     let opened = p.front.count("stream");
@@ -230,7 +241,7 @@ async fn uncut(p: &Pair) {
     .await;
 }
 
-/// Wait until the goal's daemon holds `id` in `status`.
+/// Wait until the source holds `id` in `status`.
 async fn until_status(p: &Pair, id: &str, status: TaskStatus) {
     eventually(TIMEOUT, "the status here", async || {
         task(&p.local, id).await.status == status
@@ -256,11 +267,11 @@ async fn worker_request_observation_excludes_digest_but_keeps_actions_and_reads(
     // Use a stable log range so unrelated background traffic cannot affect this claim.
     let mut recorded = p.front.seen.lock().unwrap();
     let from = recorded.len();
-    recorded.extend(["digest", "authorize", "read task", "list goals"]);
+    recorded.extend(["digest", "authorize", "read task", "find task"]);
     drop(recorded);
     assert_eq!(
         requests_since(&p, from),
-        ["authorize", "read task", "list goals"]
+        ["authorize", "read task", "find task"]
     );
 }
 
@@ -271,8 +282,8 @@ fn seen(p: &Pair) -> usize {
 #[tokio::test]
 async fn an_old_host_keeps_the_health_checks_and_the_full_reads() {
     let p = pair_037().await;
-    let (p, goal) = setup(p).await;
-    let source = draft(&p, &goal, "Old host", &[]).await;
+    let (p, parent) = setup(p).await;
+    let source = draft(&p, &parent, "Old host", &[]).await;
     // The health checks run while the stream is open: no link stands in.
     let health = p.front.count("health");
     p.local
@@ -301,24 +312,22 @@ async fn an_old_host_keeps_the_health_checks_and_the_full_reads() {
 
 #[tokio::test]
 async fn a_link_stream_sends_only_the_frames_of_its_source() {
-    let (p, goal) = setup(pair().await).await;
+    let (p, parent) = setup(pair().await).await;
     let source = daemon_id(&p.local).await;
     let mut raw = open_raw(&p, &source, None).await;
     let (_, link) = until_link(&mut raw).await;
     assert!(!link.resumed);
 
     // A task of this source.
-    let mine = draft(&p, &goal, "Mine", &[]).await;
+    let mine = draft(&p, &parent, "Mine", &[]).await;
     // A legacy mirror task: it records no source, so every source gets it.
-    let legacy = create_task(
-        &p.local,
-        &goal,
-        task_body(&goal, "Legacy", &p.model, json!({"host": "far"})),
-    )
-    .await;
-    activate(&p.local, &goal).await;
-    let legacy_far = far_task(&p.far, &goal, "Legacy").await;
-    // A task of another source, and a task of the far daemon's own goal.
+    let (_, legacy_far) = mirrored(&p, &parent, "Legacy").await;
+    // The create of it can be on the stream before it was marked as a mirror.
+    let wait = Some("Waiting: a test");
+    let far = &p.far.store;
+    far.set_task_wait(&legacy_far.id, wait).await.unwrap();
+    activate(&p.local, &parent).await;
+    // A task of another source, and a task of the far daemon's own parent.
     let worker_repo = p.far.store.list_repositories().await.unwrap()[0].clone();
     let other: TaskDto = p
         .far
@@ -330,7 +339,6 @@ async fn a_link_stream_sends_only_the_frames_of_its_source() {
                         "repo_id": worker_repo.id,
                         "title": "Theirs",
                         "landing": "merge",
-                        "source_goal": null,
                         "source_daemon_id": "another-source",
                         "workflow": {"name": "", "steps": []},
                         "agents": [{"model": p.model}],
@@ -342,11 +350,11 @@ async fn a_link_stream_sends_only_the_frames_of_its_source() {
         )
         .await;
     let own_repo = forge_repository(&p.far, "own", "owner/own").await;
-    let own_goal = goal_on(&p.far, &own_repo).await;
+    let own_parent = parent_in(&p.far, &own_repo).await;
     let own = create_task(
         &p.far,
-        &own_goal,
-        task_body(&own_goal, "Own", &p.model, json!({})),
+        &own_parent,
+        task_body(&own_parent, "Own", &p.model, json!({})),
     )
     .await;
     // Hosts: the far daemon itself, and another host of it.
@@ -392,7 +400,6 @@ async fn a_link_stream_sends_only_the_frames_of_its_source() {
             assert!(frame.id.as_deref().is_some_and(|id| id.contains('-')));
         }
     }
-    let _ = legacy;
 }
 
 #[tokio::test]
@@ -416,7 +423,7 @@ async fn a_session_frame_is_followed_by_its_task_and_no_read() {
         seq(session.id.as_deref().unwrap()) + 1
     );
 
-    // The goal's daemon shows the session with no read of the task.
+    // The source shows the session with no read of the task.
     let relayed = format!("far~{}~{}", s.task.id, s.worker.id);
     first_event(&mut local_events, |event| match event {
         DomainEvent::SessionUpdated(session) if session.id == relayed => Some(()),
@@ -453,8 +460,8 @@ async fn a_break_between_a_session_frame_and_its_task_frame_resumes_with_the_tas
 
 #[tokio::test]
 async fn a_reconnect_replays_the_missed_frames_from_the_cursor() {
-    let (p, goal) = setup(pair().await).await;
-    let source = draft(&p, &goal, "Replayed", &[]).await;
+    let (p, parent) = setup(pair().await).await;
+    let source = draft(&p, &parent, "Replayed", &[]).await;
     let reads = p.front.count("read task");
     cut(&p).await;
     p.far
@@ -535,8 +542,8 @@ async fn a_change_during_the_replay_is_sent_once_and_in_order() {
 
 #[tokio::test]
 async fn a_new_worker_of_the_same_host_resumes_from_the_cursor() {
-    let (p, goal) = setup(pair().await).await;
-    let source = draft(&p, &goal, "New worker", &[]).await;
+    let (p, parent) = setup(pair().await).await;
+    let source = draft(&p, &parent, "New worker", &[]).await;
     let far = host(&p.local, "far").await;
     let opened = p.front.count("stream");
     // The worker of `far` ends, and a new one starts for the same host.
@@ -589,7 +596,7 @@ async fn a_replay_never_sends_a_post_again() {
     );
 }
 
-/// Make the goal's daemon open its link stream with a cursor that the ring
+/// Make the source open its link stream with a cursor that the ring
 /// no longer holds, while `while_cut` runs.
 async fn lose_the_cursor(p: &Pair, while_cut: impl AsyncFnOnce()) {
     cut(p).await;
@@ -599,9 +606,9 @@ async fn lose_the_cursor(p: &Pair, while_cut: impl AsyncFnOnce()) {
 
 #[tokio::test]
 async fn a_reconnect_that_is_not_resumed_reads_the_open_tasks_in_one_request() {
-    let (p, goal) = setup(pair().await).await;
-    let first = draft(&p, &goal, "First", &[]).await;
-    let second = draft(&p, &goal, "Second", &[]).await;
+    let (p, parent) = setup(pair().await).await;
+    let first = draft(&p, &parent, "First", &[]).await;
+    let second = draft(&p, &parent, "Second", &[]).await;
     let reads = p.front.count("read task");
     lose_the_cursor(&p, async || {
         for id in [&first.id, &second.id] {
@@ -622,8 +629,8 @@ async fn a_reconnect_that_is_not_resumed_reads_the_open_tasks_in_one_request() {
 
 #[tokio::test]
 async fn a_change_during_the_batched_read_is_applied_after_it() {
-    let (p, goal) = setup(pair().await).await;
-    let source = draft(&p, &goal, "Changed during the read", &[]).await;
+    let (p, parent) = setup(pair().await).await;
+    let source = draft(&p, &parent, "Changed during the read", &[]).await;
     lose_the_cursor(&p, async || {}).await;
     p.front.hold("batch read");
     uncut(&p).await;
@@ -655,8 +662,8 @@ async fn a_change_during_the_batched_read_is_applied_after_it() {
 
 #[tokio::test]
 async fn the_batched_read_takes_at_most_500_ids() {
-    let (p, goal) = setup(pair().await).await;
-    let known = draft(&p, &goal, "Known", &[]).await;
+    let (p, parent) = setup(pair().await).await;
+    let known = draft(&p, &parent, "Known", &[]).await;
     let mut ids: Vec<String> = (0..499).map(|n| format!("missing{n}")).collect();
     ids.insert(1, known.id.clone());
     let read: Value = p
@@ -705,8 +712,8 @@ async fn openapi_carries_the_batched_read() {
 
 #[tokio::test]
 async fn host_unreachable_clears_after_the_replay_or_the_batched_read() {
-    let (p, goal) = setup(pair().await).await;
-    let source = draft(&p, &goal, "Away", &[]).await;
+    let (p, parent) = setup(pair().await).await;
+    let source = draft(&p, &parent, "Away", &[]).await;
     let clear = async || {
         eventually(TIMEOUT, "host_unreachable cleared", async || {
             !task(&p.local, &source.id).await.host_unreachable
@@ -740,8 +747,8 @@ async fn host_unreachable_clears_after_the_replay_or_the_batched_read() {
 #[tokio::test]
 async fn a_heartbeat_moves_the_cursor_of_a_quiet_source() {
     let p = timed(Some(beating()), pair_timeouts()).await;
-    let (p, goal) = setup(p).await;
-    let source = draft(&p, &goal, "Quiet", &[]).await;
+    let (p, parent) = setup(p).await;
+    let source = draft(&p, &parent, "Quiet", &[]).await;
     let mut raw = open_raw(&p, "a-quiet-observer", None).await;
     let (_, link) = until_link(&mut raw).await;
     let start = seq(&link.cursor);
@@ -761,8 +768,8 @@ async fn a_heartbeat_moves_the_cursor_of_a_quiet_source() {
 
 #[tokio::test]
 async fn a_drop_before_the_replay_is_done_keeps_the_cursor() {
-    let (p, goal) = setup(pair().await).await;
-    let source = draft(&p, &goal, "Dropped replay", &[]).await;
+    let (p, parent) = setup(pair().await).await;
+    let source = draft(&p, &parent, "Dropped replay", &[]).await;
     cut(&p).await;
     let before = last_after(&p);
     p.far
@@ -811,8 +818,8 @@ async fn a_drop_before_the_replay_is_done_keeps_the_cursor() {
 
 #[tokio::test]
 async fn a_drop_before_the_batched_read_is_done_keeps_the_cursor() {
-    let (p, goal) = setup(pair().await).await;
-    let source = draft(&p, &goal, "Dropped read", &[]).await;
+    let (p, parent) = setup(pair().await).await;
+    let source = draft(&p, &parent, "Dropped read", &[]).await;
     lose_the_cursor(&p, async || {}).await;
     let before = last_after(&p).expect("a cursor");
     // The answer of the first read is lost.
@@ -843,8 +850,8 @@ async fn the_opening_heartbeat_does_not_move_the_cursor() {
 
 #[tokio::test]
 async fn the_cursor_never_moves_back_after_kept_frames() {
-    let (p, goal) = setup(pair().await).await;
-    let source = draft(&p, &goal, "Kept", &[]).await;
+    let (p, parent) = setup(pair().await).await;
+    let source = draft(&p, &parent, "Kept", &[]).await;
     lose_the_cursor(&p, async || {}).await;
     p.front.hold("batch read");
     uncut(&p).await;
@@ -974,11 +981,11 @@ async fn the_health_checks_start_again_when_the_link_stream_closes() {
 
 #[tokio::test]
 async fn a_local_task_change_reaches_only_its_host_with_no_list() {
-    let (p, goal) = setup(pair().await).await;
-    draft(&p, &goal, "On far", &[]).await;
-    // A goal of this daemon alone, with a local task.
+    let (p, parent) = setup(pair().await).await;
+    draft(&p, &parent, "On far", &[]).await;
+    // A parent of this daemon alone, with a local subtask.
     let repo = forge_repository(&p.local, "alone", "owner/alone").await;
-    let alone = goal_on(&p.local, &repo).await;
+    let alone = parent_in(&p.local, &repo).await;
     let from = seen(&p);
     let local_task = create_task(
         &p.local,
@@ -1003,31 +1010,30 @@ async fn a_local_task_change_reaches_only_its_host_with_no_list() {
         )
         .await
         .unwrap();
-    // The far task's goal changes: its host acts on that goal alone.
-    activate(&p.local, &goal).await;
+    // The parent of the far task changes: its host acts on that tree alone.
+    activate(&p.local, &parent).await;
     tokio::time::sleep(QUIET).await;
     let sent = requests_since(&p, from);
-    assert!(!sent.contains(&"list goals"), "{sent:?}");
     assert!(!sent.contains(&"read task"), "{sent:?}");
     assert!(!sent.contains(&"find task"), "{sent:?}");
 }
 
 #[tokio::test]
 async fn a_merged_dependency_reaches_the_host_of_the_task_that_waits() {
-    let (p, goal) = setup(pair().await).await;
+    let (p, parent) = setup(pair().await).await;
     let first = create_task(
         &p.local,
-        &goal,
+        &parent,
         task_body(
-            &goal,
+            &parent,
             "Here first",
             &crate::common::test_pin().model,
             json!({"host": "local"}),
         ),
     )
     .await;
-    let waits = draft(&p, &goal, "Waits on far", &[&first.id]).await;
-    activate(&p.local, &goal).await;
+    let waits = draft(&p, &parent, "Waits on far", &[&first.id]).await;
+    activate(&p.local, &parent).await;
     tokio::time::sleep(QUIET).await;
     assert_eq!(
         p.front.count("authorize"),
@@ -1065,9 +1071,9 @@ async fn a_merged_dependency_reaches_the_host_of_the_task_that_waits() {
 
 #[tokio::test]
 async fn a_routed_event_sends_only_a_due_action() {
-    let (p, goal) = setup(pair().await).await;
-    let source = draft(&p, &goal, "Authorized once", &[]).await;
-    activate(&p.local, &goal).await;
+    let (p, parent) = setup(pair().await).await;
+    let source = draft(&p, &parent, "Authorized once", &[]).await;
+    activate(&p.local, &parent).await;
     eventually(TIMEOUT, "the authorization", async || {
         let far: TaskDto = p.far.get(&format!("/v1/tasks/{}", source.id)).await;
         far.execution_context.unwrap().authorized
@@ -1080,18 +1086,14 @@ async fn a_routed_event_sends_only_a_due_action() {
             .is_some_and(|c| c.authorized)
     })
     .await;
-    // More events of the goal: nothing is due.
+    // More events of the parent: nothing is due.
     let from = seen(&p);
-    p.local
-        .store
-        .set_goal_status(&goal.id, GoalStatus::Active)
-        .await
-        .unwrap();
+    more_events(&p, &parent).await;
     let local_task = create_task(
         &p.local,
-        &goal,
+        &parent,
         task_body(
-            &goal,
+            &parent,
             "Another",
             &crate::common::test_pin().model,
             json!({"host": "local"}),
@@ -1116,9 +1118,9 @@ async fn a_routed_event_sends_only_a_due_action() {
 
 #[tokio::test]
 async fn a_mirror_write_sends_nothing_back_to_its_host() {
-    let (p, goal) = setup(pair().await).await;
-    let source = draft(&p, &goal, "Mirrored", &[]).await;
-    activate(&p.local, &goal).await;
+    let (p, parent) = setup(pair().await).await;
+    let source = draft(&p, &parent, "Mirrored", &[]).await;
+    activate(&p.local, &parent).await;
     eventually(TIMEOUT, "the authorization cached here", async || {
         task(&p.local, &source.id)
             .await
@@ -1133,46 +1135,11 @@ async fn a_mirror_write_sends_nothing_back_to_its_host() {
     assert_eq!(requests_since(&p, from), Vec::<&str>::new());
 }
 
-/// A legacy far task sent and merged on far, with its goal ended here.
-async fn ended_legacy_goal(p: &Pair, goal: &GoalDto) -> GoalDto {
-    let task = create_task(
-        &p.local,
-        goal,
-        task_body(goal, "Legacy", &p.model, json!({"host": "far"})),
-    )
-    .await;
-    activate(&p.local, goal).await;
-    let sent = far_task(&p.far, goal, "Legacy").await;
-    until_sent(&p.local, &task, &sent).await;
-    start_on_far(&p.far, &sent.id).await;
-    merge_on_far(&p.far, &sent.id, "l3gacy").await;
-    until_status(p, &task.id, TaskStatus::Finished).await;
-    linked_goals(&p.far, goal).await.remove(0)
-}
-
-#[tokio::test]
-async fn a_legacy_linked_goal_ends_by_its_recorded_id() {
-    let (p, goal) = setup(pair().await).await;
-    let linked = ended_legacy_goal(&p, &goal).await;
-    p.local
-        .store
-        .end_goal(&goal.id, GoalStatus::Completed)
-        .await
-        .unwrap();
-    eventually(TIMEOUT, "the linked goal completed on far", async || {
-        let far: GoalDto = p.far.get(&format!("/v1/goals/{}", linked.id)).await;
-        far.status == GoalStatus::Completed
-    })
-    .await;
-    assert_eq!(p.front.count("end goal"), 1);
-    assert_eq!(p.front.count("list goals"), 0);
-}
-
 #[tokio::test]
 async fn a_conflict_reads_that_one_task_again() {
-    let (p, goal) = setup(pair().await).await;
-    let source = draft(&p, &goal, "Finishes first", &[]).await;
-    activate(&p.local, &goal).await;
+    let (p, parent) = setup(pair().await).await;
+    let source = draft(&p, &parent, "Finishes first", &[]).await;
+    activate(&p.local, &parent).await;
     eventually(TIMEOUT, "the authorization cached here", async || {
         task(&p.local, &source.id)
             .await
@@ -1199,40 +1166,15 @@ async fn a_conflict_reads_that_one_task_again() {
     .await;
     until_status(&p, &source.id, TaskStatus::Finished).await;
     assert_eq!(p.front.count("read task"), reads + 1);
-    assert_eq!(p.front.count("list goals"), 0);
-}
-
-#[tokio::test]
-async fn a_lost_goal_end_is_confirmed_by_the_goal_id() {
-    let (p, goal) = setup(pair().await).await;
-    let linked = ended_legacy_goal(&p, &goal).await;
-    // The host ends the goal, and its answer is lost.
-    p.front.lose_next("end goal");
-    p.local
-        .store
-        .end_goal(&goal.id, GoalStatus::Completed)
-        .await
-        .unwrap();
-    eventually(TIMEOUT, "the goal read by its id", async || {
-        p.front.count("read goal") >= 1
-    })
-    .await;
-    let far: GoalDto = p.far.get(&format!("/v1/goals/{}", linked.id)).await;
-    assert_eq!(far.status, GoalStatus::Completed);
-    let ends = p.front.count("end goal");
-    // `far_retry` is shorter than the listen: a retry would come in it.
-    tokio::time::sleep(QUIET).await;
-    assert_eq!(p.front.count("end goal"), ends, "the end is confirmed");
-    assert_eq!(p.front.count("list goals"), 0);
 }
 
 #[tokio::test]
 async fn each_open_of_the_stream_makes_one_pass_over_the_host() {
-    let (p, goal) = setup(pair().await).await;
-    let source = draft(&p, &goal, "Sent on the pass", &[]).await;
+    let (p, parent) = setup(pair().await).await;
+    let source = draft(&p, &parent, "Sent on the pass", &[]).await;
     go_away(&p).await;
     // While the host is away, the task becomes free to authorize.
-    activate(&p.local, &goal).await;
+    activate(&p.local, &parent).await;
     tokio::time::sleep(QUIET).await;
     assert_eq!(p.front.count("authorize"), 0);
     // The first authorization is not answered: it is tried again.
@@ -1254,7 +1196,7 @@ async fn part_a_works_on_a_host_without_the_digest_and_the_fleet_routes() {
     // A far daemon with part A alone: no digest route, no fleet route.
     p.front.absent.lock().unwrap().extend(["digest", "fleet"]);
     ariadne_daemon::far::start(&p.local.state, p.local.timeouts);
-    let (p, goal) = setup(p).await;
+    let (p, parent) = setup(p).await;
     let front = Client::tcp(format!("http://{}", p.address));
     for route in ["/v1/sync/digest", "/v1/fleet"] {
         let answer = front.get_json::<Value>(route).await;
@@ -1263,7 +1205,7 @@ async fn part_a_works_on_a_host_without_the_digest_and_the_fleet_routes() {
             "{route}: {answer:?}"
         );
     }
-    let source = draft(&p, &goal, "Linked", &[]).await;
+    let source = draft(&p, &parent, "Linked", &[]).await;
     let stream = p
         .front
         .stream_queries
@@ -1289,8 +1231,8 @@ async fn a_stream_that_opens_again_in_the_same_ready_agrees_once() {
     let p = pair_setup(false).await;
     p.front.absent.lock().unwrap().push("fleet");
     ariadne_daemon::far::start(&p.local.state, p.local.timeouts);
-    let (p, goal) = setup(p).await;
-    draft(&p, &goal, "Agreed", &[]).await;
+    let (p, parent) = setup(p).await;
+    draft(&p, &parent, "Agreed", &[]).await;
     eventually(TIMEOUT, "the fleet push refused", async || {
         p.front.count("fleet") > 0
     })
@@ -1342,16 +1284,9 @@ async fn a_burst_past_the_bus_capacity_keeps_the_ring() {
 
 #[tokio::test]
 async fn an_older_snapshot_of_a_legacy_task_writes_nothing() {
-    let (p, goal) = setup(pair().await).await;
-    let legacy = create_task(
-        &p.local,
-        &goal,
-        task_body(&goal, "Legacy", &p.model, json!({"host": "far"})),
-    )
-    .await;
-    activate(&p.local, &goal).await;
-    let sent = far_task(&p.far, &goal, "Legacy").await;
-    until_sent(&p.local, &legacy, &sent).await;
+    let (p, parent) = setup(pair().await).await;
+    let (legacy, sent) = mirrored(&p, &parent, "Legacy").await;
+    activate(&p.local, &parent).await;
     let older: TaskDto = p.far.get(&format!("/v1/tasks/{}", sent.id)).await;
     start_on_far(&p.far, &sent.id).await;
     until_status(&p, &legacy.id, TaskStatus::InProgress).await;
@@ -1377,12 +1312,12 @@ async fn a_request_longer_than_the_silence_bound_keeps_the_host_ready() {
         ..pair_timeouts()
     };
     let p = timed(Some(beating()), local).await;
-    let (p, goal) = setup(p).await;
-    let source = draft(&p, &goal, "Slow", &[]).await;
+    let (p, parent) = setup(p).await;
+    let source = draft(&p, &parent, "Slow", &[]).await;
     let mut local_events = p.local.bus.subscribe();
     // The authorization waits longer than `host_unanswered`.
     p.front.hold("authorize");
-    activate(&p.local, &goal).await;
+    activate(&p.local, &parent).await;
     eventually(TIMEOUT, "the authorization waits", async || {
         p.front.waiting() > 0
     })
@@ -1412,51 +1347,12 @@ async fn a_request_longer_than_the_silence_bound_keeps_the_host_ready() {
 }
 
 #[tokio::test]
-async fn a_lost_send_of_an_ended_goal_is_recorded_and_its_goal_ended() {
-    // No retry comes while the test runs: the end of the goal recovers it.
-    let local = Timeouts {
-        far_retry: TIMEOUT,
-        ..pair_timeouts()
-    };
-    let p = timed(None, local).await;
-    let (p, goal) = setup(p).await;
-    let legacy = create_task(
-        &p.local,
-        &goal,
-        task_body(&goal, "Lost send", &p.model, json!({"host": "far"})),
-    )
-    .await;
-    // The host makes the task, and its answer is lost.
-    p.front.lose_next("create task");
-    activate(&p.local, &goal).await;
-    far_task(&p.far, &goal, "Lost send").await;
-    eventually(TIMEOUT, "the answer lost", async || {
-        p.front.answers("create task") > 0
-    })
-    .await;
-    p.local
-        .store
-        .end_goal(&goal.id, GoalStatus::Cancelled)
-        .await
-        .unwrap();
-    let linked = linked_goals(&p.far, &goal).await.remove(0);
-    eventually(TIMEOUT, "the linked goal cancelled on far", async || {
-        let far: GoalDto = p.far.get(&format!("/v1/goals/{}", linked.id)).await;
-        far.status == GoalStatus::Cancelled
-    })
-    .await;
-    assert_eq!(p.front.count("list goals"), 0);
-    let recorded = p.local.store.get_task(&legacy.id).await.unwrap();
-    assert_eq!(recorded.far_goal_id.as_deref(), Some(linked.id.as_str()));
-}
-
-#[tokio::test]
 async fn an_action_conflict_reads_that_one_task_again() {
-    let (p, goal) = setup(pair().await).await;
-    let source = draft(&p, &goal, "Conflicted", &[]).await;
+    let (p, parent) = setup(pair().await).await;
+    let source = draft(&p, &parent, "Conflicted", &[]).await;
     let reads = p.front.count("read task");
     p.front.conflict_next("authorize");
-    activate(&p.local, &goal).await;
+    activate(&p.local, &parent).await;
     eventually(
         TIMEOUT,
         "the one task read after the conflict",
@@ -1465,16 +1361,9 @@ async fn an_action_conflict_reads_that_one_task_again() {
     .await;
     tokio::time::sleep(QUIET).await;
     assert_eq!(p.front.count("read task"), reads + 1);
-    assert_eq!(p.front.count("list goals"), 0);
-    // The read shows the task still waits: the next event of its goal
+    // The read shows the task still waits: the next event of its parent
     // authorizes it.
-    for status in [GoalStatus::Planning, GoalStatus::Active] {
-        p.local
-            .store
-            .set_goal_status(&goal.id, status)
-            .await
-            .unwrap();
-    }
+    more_events(&p, &parent).await;
     eventually(TIMEOUT, "the authorization", async || {
         let far: TaskDto = p.far.get(&format!("/v1/tasks/{}", source.id)).await;
         far.execution_context.unwrap().authorized
@@ -1483,34 +1372,70 @@ async fn an_action_conflict_reads_that_one_task_again() {
     assert_eq!(p.front.count("read task"), reads + 1);
 }
 
-/// A legacy far task whose send waits on the answer of its create: the far
-/// daemon made the task, and this daemon does not know it yet.
-async fn held_send(p: &Pair, goal: &GoalDto, title: &str) -> (TaskDto, TaskDto) {
-    p.front.hold_after("create task");
-    let legacy = create_task(
-        &p.local,
-        goal,
-        task_body(goal, title, &p.model, json!({"host": "far"})),
-    )
-    .await;
-    activate(&p.local, goal).await;
-    let made = far_task(&p.far, goal, title).await;
+/// [`made_before`], with its send under way: the send looks for what the host
+/// made, and the answer of the host waits.
+async fn held_send(p: &Pair, parent: &TaskDto, title: &str) -> (TaskDto, TaskDto) {
+    p.front.hold_after("find task");
+    let (legacy, made) = made_before(p, parent, title).await;
+    let waits = p.local.store.get_task(&parent.id).await.unwrap();
+    if waits.waits_for_subtasks() {
+        more_events(p, parent).await;
+    } else {
+        activate(&p.local, parent).await;
+    }
     eventually(TIMEOUT, "the answer waits", async || p.front.waiting() > 0).await;
     (legacy, made)
 }
 
+/// Wait until this daemon knows which task of the host legacy task `id` is.
+async fn until_mapped(p: &Pair, id: &str) {
+    eventually(TIMEOUT, "the send recorded", async || {
+        let task = p.local.store.get_task(id).await.unwrap();
+        task.far_task_id.is_some()
+    })
+    .await;
+}
+
+/// An event is built before the ring takes it, and a later state of its task can
+/// be in the ring by then, as after a session event. The frame of that event
+/// says what the host holds now, so the source never goes back to an agent
+/// that ended.
+#[tokio::test]
+async fn a_late_event_of_a_task_sends_no_older_state() {
+    let (p, parent) = setup(pair().await).await;
+    let made = draft(&p, &parent, "Overtaken", &[]).await;
+    let mut raw = open_raw(&p, &daemon_id(&p.local).await, None).await;
+    until_link(&mut raw).await;
+    let older = task(&p.far, &made.id).await;
+    let wait = Some("Waiting: on the host");
+    p.far.store.set_task_wait(&made.id, wait).await.unwrap();
+    frame_of(&mut raw, &made.id).await;
+
+    p.far.bus.publish(ariadne_daemon::bus::BusEvent {
+        task_id: Some(made.id.clone()),
+        recorded: None,
+        event: DomainEvent::TaskUpdated(TaskUpdatedDto {
+            task: older,
+            transition: None,
+        }),
+    });
+    let frame = next_of(&mut raw, "task_updated").await;
+    let update: TaskUpdatedDto = serde_json::from_str(&frame.data).unwrap();
+    assert_eq!(update.task.id, made.id);
+    assert_eq!(update.task.reason.as_deref(), wait);
+}
+
 #[tokio::test]
 async fn a_frame_before_a_held_send_answer_is_kept() {
-    let (p, goal) = setup(pair().await).await;
-    let (legacy, made) = held_send(&p, &goal, "Held answer").await;
+    let (p, parent) = setup(pair().await).await;
+    let (legacy, made) = held_send(&p, &parent, "Held answer").await;
     // The host moves the task on; its frame comes before the answer.
     let mut raw = open_raw(&p, &daemon_id(&p.local).await, None).await;
     until_link(&mut raw).await;
     start_on_far(&p.far, &made.id).await;
     next_of(&mut raw, "task_updated").await;
     tokio::time::sleep(QUIET).await;
-    // The send reads its task once it records it: the frame it could not
-    // write is in that read.
+    // The frame that had no task here comes again with the replay.
     p.front.release();
     until_status(&p, &legacy.id, TaskStatus::InProgress).await;
     // The older answer does not take the place of the newer frame, and the
@@ -1531,11 +1456,11 @@ async fn a_frame_before_a_held_send_answer_is_kept() {
 
 #[tokio::test]
 async fn concurrent_writes_of_a_legacy_task_keep_the_newest_snapshot() {
-    let (p, goal) = setup(pair().await).await;
+    let (p, parent) = setup(pair().await).await;
     let legacy = create_task(
         &p.local,
-        &goal,
-        task_body(&goal, "Raced", &p.model, json!({"host": "far"})),
+        &parent,
+        task_body(&parent, "Raced", &p.model, json!({"host": "far"})),
     )
     .await;
     let state = |step: &str| ariadne_store::FarTaskState {
@@ -1571,28 +1496,19 @@ async fn concurrent_writes_of_a_legacy_task_keep_the_newest_snapshot() {
 
 #[tokio::test]
 async fn a_cancel_during_a_send_reaches_the_task_the_host_made() {
-    let (p, goal) = setup(pair().await).await;
-    // A sibling on the same linked goal, sent before: its answer is in
+    let (p, parent) = setup(pair().await).await;
+    // A sibling in the same tree, sent before: its answer is in
     // before the next answer is held.
     let sibling = create_task(
         &p.local,
-        &goal,
-        task_body(&goal, "Sibling", &p.model, json!({"host": "far"})),
+        &parent,
+        task_body(&parent, "Sibling", &p.model, json!({"host": "far"})),
     )
     .await;
-    activate(&p.local, &goal).await;
-    far_task(&p.far, &goal, "Sibling").await;
-    eventually(TIMEOUT, "the sibling recorded", async || {
-        p.local
-            .store
-            .get_task(&sibling.id)
-            .await
-            .unwrap()
-            .far_task_id
-            .is_some()
-    })
-    .await;
-    let (legacy, made) = held_send(&p, &goal, "Cancelled in flight").await;
+    activate(&p.local, &parent).await;
+    far_task(&p.far, "Sibling").await;
+    until_recorded(&p, &sibling.id).await;
+    let (legacy, made) = held_send(&p, &parent, "Cancelled in flight").await;
     p.local
         .json::<TaskDto>(
             post(&format!("/v1/tasks/{}/cancel", legacy.id)),
@@ -1604,9 +1520,7 @@ async fn a_cancel_during_a_send_reaches_the_task_the_host_made() {
         task(&p.far, &made.id).await.status == TaskStatus::Cancelled
     })
     .await;
-    let linked = linked_goals(&p.far, &goal).await.remove(0);
-    assert_eq!(linked.status, GoalStatus::Active);
-    let sibling_far = far_task(&p.far, &goal, "Sibling").await;
+    let sibling_far = far_task(&p.far, "Sibling").await;
     assert_ne!(sibling_far.status, TaskStatus::Cancelled);
 }
 
@@ -1618,23 +1532,23 @@ async fn a_cancel_after_a_lost_send_answer_reaches_the_task_the_host_made() {
         ..pair_timeouts()
     };
     let p = timed(None, local).await;
-    let (p, goal) = setup(p).await;
+    let (p, parent) = setup(p).await;
     let legacy = create_task(
         &p.local,
-        &goal,
+        &parent,
         task_body(
-            &goal,
+            &parent,
             "Lost then cancelled",
             &p.model,
             json!({"host": "far"}),
         ),
     )
     .await;
-    p.front.lose_next("create task");
-    activate(&p.local, &goal).await;
-    let made = far_task(&p.far, &goal, "Lost then cancelled").await;
+    p.front.lose_next("create remote task");
+    activate(&p.local, &parent).await;
+    let made = far_task(&p.far, "Lost then cancelled").await;
     eventually(TIMEOUT, "the answer lost", async || {
-        p.front.answers("create task") > 0
+        p.front.answers("create remote task") > 0
     })
     .await;
     p.local
@@ -1647,23 +1561,13 @@ async fn a_cancel_after_a_lost_send_answer_reaches_the_task_the_host_made() {
         task(&p.far, &made.id).await.status == TaskStatus::Cancelled
     })
     .await;
-    let linked = linked_goals(&p.far, &goal).await.remove(0);
-    assert_eq!(linked.status, GoalStatus::Active);
-    assert_eq!(p.front.count("list goals"), 0);
 }
 
 #[tokio::test]
 async fn a_local_cancel_after_the_record_reaches_the_host() {
-    let (p, goal) = setup(pair().await).await;
-    let legacy = create_task(
-        &p.local,
-        &goal,
-        task_body(&goal, "Cancelled here", &p.model, json!({"host": "far"})),
-    )
-    .await;
-    activate(&p.local, &goal).await;
-    let made = far_task(&p.far, &goal, "Cancelled here").await;
-    until_sent(&p.local, &legacy, &made).await;
+    let (p, parent) = setup(pair().await).await;
+    let (legacy, made) = mirrored(&p, &parent, "Cancelled here").await;
+    activate(&p.local, &parent).await;
     // The cancel of the route lands after the send checked the task: only
     // the local task is cancelled.
     p.local
@@ -1675,8 +1579,6 @@ async fn a_local_cancel_after_the_record_reaches_the_host() {
         task(&p.far, &made.id).await.status == TaskStatus::Cancelled
     })
     .await;
-    let linked = linked_goals(&p.far, &goal).await.remove(0);
-    assert_eq!(linked.status, GoalStatus::Active);
     // The host's status is recorded: no cancel is sent again.
     let cancels = p.front.count("cancel task");
     tokio::time::sleep(QUIET).await;
@@ -1685,16 +1587,9 @@ async fn a_local_cancel_after_the_record_reaches_the_host() {
 
 #[tokio::test]
 async fn a_cancel_of_a_task_the_host_lost_is_sent_once() {
-    let (p, goal) = setup(pair().await).await;
-    let legacy = create_task(
-        &p.local,
-        &goal,
-        task_body(&goal, "Lost there", &p.model, json!({"host": "far"})),
-    )
-    .await;
-    activate(&p.local, &goal).await;
-    let made = far_task(&p.far, &goal, "Lost there").await;
-    until_sent(&p.local, &legacy, &made).await;
+    let (p, parent) = setup(pair().await).await;
+    let (legacy, made) = mirrored(&p, &parent, "Lost there").await;
+    activate(&p.local, &parent).await;
     // The host answers the cancel with 404: it has no such task.
     p.front.absent.lock().unwrap().push("cancel task");
     p.local
@@ -1715,14 +1610,8 @@ async fn a_cancel_of_a_task_the_host_lost_is_sent_once() {
         .stream_frames
         .send(Box::leak(frame.into_boxed_str()));
     tokio::time::sleep(QUIET).await;
-    // More events of the goal: the cancel is due no more.
-    for status in [GoalStatus::Planning, GoalStatus::Active] {
-        p.local
-            .store
-            .set_goal_status(&goal.id, status)
-            .await
-            .unwrap();
-    }
+    // More events of the parent: the cancel is due no more.
+    more_events(&p, &parent).await;
     tokio::time::sleep(QUIET).await;
     assert_eq!(p.front.count("cancel task"), 1);
 }
@@ -1751,21 +1640,20 @@ fn ok_pressure() -> ariadne_api::hosts::HostPressureDto {
 }
 
 #[tokio::test]
-async fn a_refused_send_with_an_active_goal_holds_nothing_back() {
-    let (p, goal) = setup(pair().await).await;
-    // The host refuses the task after it made the linked goal.
-    p.front.conflict_next("create task");
+async fn a_refused_send_with_an_open_parent_holds_nothing_back() {
+    let (p, parent) = setup(pair().await).await;
+    p.front.conflict_next("create remote task");
     let legacy = create_task(
         &p.local,
-        &goal,
-        task_body(&goal, "Refused", &p.model, json!({"host": "far"})),
+        &parent,
+        task_body(&parent, "Refused", &p.model, json!({"host": "far"})),
     )
     .await;
-    activate(&p.local, &goal).await;
+    activate(&p.local, &parent).await;
     until_status(&p, &legacy.id, TaskStatus::Failed).await;
     assert_eq!(
-        p.local.store.get_goal(&goal.id).await.unwrap().status(),
-        GoalStatus::Active
+        p.local.store.get_task(&parent.id).await.unwrap().status(),
+        TaskStatus::InProgress
     );
     // A later frame moves the cursor: its load shows here once written.
     let mut raw = open_raw(&p, "an-observer", None).await;
@@ -1808,18 +1696,18 @@ async fn a_cancelled_task_is_fresh_after_its_send_recovers() {
         far_retry: TIMEOUT,
         ..pair_timeouts()
     };
-    let (p, goal) = setup(timed(None, local).await).await;
+    let (p, parent) = setup(timed(None, local).await).await;
     let legacy = create_task(
         &p.local,
-        &goal,
-        task_body(&goal, "Recovered", &p.model, json!({"host": "far"})),
+        &parent,
+        task_body(&parent, "Recovered", &p.model, json!({"host": "far"})),
     )
     .await;
-    p.front.lose_next("create task");
-    activate(&p.local, &goal).await;
-    let made = far_task(&p.far, &goal, "Recovered").await;
+    p.front.lose_next("create remote task");
+    activate(&p.local, &parent).await;
+    let made = far_task(&p.far, "Recovered").await;
     eventually(TIMEOUT, "the answer lost", async || {
-        p.front.answers("create task") > 0
+        p.front.answers("create remote task") > 0
     })
     .await;
     // The host goes away, the task is cancelled here, and the host is back.
@@ -1850,10 +1738,10 @@ async fn a_cancelled_task_is_fresh_after_its_send_recovers() {
 
 #[tokio::test]
 async fn a_held_frame_holds_the_cursor_and_its_task_stale_until_the_replay() {
-    let (p, goal) = setup(pair().await).await;
+    let (p, parent) = setup(pair().await).await;
     // A task with no held frame: fresh once a catch-up is over.
-    let sentinel = draft(&p, &goal, "Sentinel", &[]).await;
-    let (legacy, made) = held_send(&p, &goal, "Held frame").await;
+    let sentinel = draft(&p, &parent, "Sentinel", &[]).await;
+    let (legacy, made) = held_send(&p, &parent, "Held frame").await;
     // The recovery read of the send waits too: it would clear the stale flag
     // before the assertion below. `release` lets it and the create go.
     p.front.hold_before("find task");
@@ -1891,27 +1779,14 @@ async fn a_held_frame_holds_the_cursor_and_its_task_stale_until_the_replay() {
 
 #[tokio::test]
 async fn an_old_host_send_ends_at_its_answer_with_no_read() {
-    let (p, goal) = setup(pair_037().await).await;
-    let legacy = create_task(
-        &p.local,
-        &goal,
-        task_body(&goal, "Old send", &p.model, json!({"host": "far"})),
-    )
-    .await;
+    let (p, parent) = setup(pair_037().await).await;
+    let (legacy, _) = made_before(&p, &parent, "Old send").await;
     let reads = p.front.count("read task");
-    activate(&p.local, &goal).await;
-    eventually(TIMEOUT, "the send recorded", async || {
-        p.local
-            .store
-            .get_task(&legacy.id)
-            .await
-            .unwrap()
-            .far_task_id
-            .is_some()
-    })
-    .await;
+    activate(&p.local, &parent).await;
+    until_mapped(&p, &legacy.id).await;
     tokio::time::sleep(QUIET).await;
-    assert_eq!(p.front.count("read task"), reads);
+    // The look for what the host made reads the task, and nothing after it.
+    assert_eq!(p.front.count("read task"), reads + 1);
 }
 
 /// The ring position of the next frame of host task `id` on `raw`.
@@ -1926,9 +1801,9 @@ async fn frame_of(raw: &mut SseStream, id: &str) -> String {
 
 #[tokio::test]
 async fn a_held_send_stays_stale_across_a_stream_that_did_not_resume() {
-    let (p, goal) = setup(pair().await).await;
-    let sentinel = draft(&p, &goal, "Sentinel", &[]).await;
-    let (legacy, made) = held_send(&p, &goal, "Held across").await;
+    let (p, parent) = setup(pair().await).await;
+    let sentinel = draft(&p, &parent, "Sentinel", &[]).await;
+    let (legacy, made) = held_send(&p, &parent, "Held across").await;
     let mut raw = open_raw(&p, &daemon_id(&p.local).await, None).await;
     until_link(&mut raw).await;
     start_on_far(&p.far, &made.id).await;
@@ -1987,9 +1862,9 @@ async fn a_held_send_stays_stale_across_a_stream_that_did_not_resume() {
 
 #[tokio::test]
 async fn an_evicted_wait_does_not_make_a_recovered_send_stale() {
-    let (p, goal) = setup(pair().await).await;
-    let sentinel = draft(&p, &goal, "Sentinel", &[]).await;
-    let (legacy, made) = held_send(&p, &goal, "Held across").await;
+    let (p, parent) = setup(pair().await).await;
+    let sentinel = draft(&p, &parent, "Sentinel", &[]).await;
+    let (legacy, made) = held_send(&p, &parent, "Held across").await;
     let mut raw = open_raw(&p, &daemon_id(&p.local).await, None).await;
     until_link(&mut raw).await;
     p.far
@@ -2049,16 +1924,7 @@ async fn an_evicted_wait_does_not_make_a_recovered_send_stale() {
     );
     // The send ends: it records the task as the host has it now.
     p.front.release();
-    eventually(TIMEOUT, "the recovered mapping", async || {
-        p.local
-            .store
-            .get_task(&legacy.id)
-            .await
-            .unwrap()
-            .far_task_id
-            .is_some()
-    })
-    .await;
+    until_mapped(&p, &legacy.id).await;
     assert_eq!(task(&p.local, &legacy.id).await.reason, None);
     eventually(TIMEOUT, "fresh once the send is over", async || {
         !task(&p.local, &legacy.id).await.host_unreachable
@@ -2073,47 +1939,34 @@ async fn a_deleted_task_releases_its_hold() {
         far_retry: TIMEOUT,
         ..pair_timeouts()
     };
-    let (p, goal) = setup(timed(None, local).await).await;
-    let legacy = create_task(
-        &p.local,
-        &goal,
-        task_body(&goal, "Deleted", &p.model, json!({"host": "far"})),
-    )
-    .await;
-    // The answer of the send is lost, and the host's tasks cannot be
-    // found: the send stays under way.
-    p.front.lose_next("create task");
-    // The send waits after its first look for what the host made; each
-    // later look goes unanswered.
-    p.front.hold_before("create goal");
-    activate(&p.local, &goal).await;
-    eventually(TIMEOUT, "the send waits", async || p.front.waiting() > 0).await;
+    let (p, parent) = setup(timed(None, local).await).await;
+    let (legacy, made) = made_before(&p, &parent, "Deleted").await;
+    // The host does not say what it made: the send stays under way.
     p.front
         .refuse
         .lock()
         .unwrap()
         .extend(std::iter::repeat_n("find task", 50));
-    p.front.release();
-    let made = far_task(&p.far, &goal, "Deleted").await;
-    eventually(TIMEOUT, "the answer lost", async || {
-        p.front.answers("create task") > 0
+    activate(&p.local, &parent).await;
+    eventually(TIMEOUT, "the send under way", async || {
+        p.front.count("find task") > 0
     })
     .await;
     let mut raw = open_raw(&p, &daemon_id(&p.local).await, None).await;
     until_link(&mut raw).await;
     start_on_far(&p.far, &made.id).await;
     let held = frame_of(&mut raw, &made.id).await;
-    // The goal is cancelled and deleted here, with the task.
+    // The parent is cancelled and deleted here, with the task.
     p.local
-        .json::<GoalDto>(
-            post(&format!("/v1/goals/{}/cancel", goal.id)),
+        .json::<TaskDto>(
+            post(&format!("/v1/tasks/{}/cancel", parent.id)),
             StatusCode::OK,
         )
         .await;
     let (status, _) = p
         .local
         .send(
-            axum::http::Request::delete(format!("/v1/goals/{}", goal.id))
+            axum::http::Request::delete(format!("/v1/tasks/{}", parent.id))
                 .body(axum::body::Body::empty())
                 .unwrap(),
         )
@@ -2156,8 +2009,8 @@ async fn a_deleted_task_releases_its_hold() {
 
 #[tokio::test]
 async fn a_wait_changed_as_the_answer_was_made_is_replayed() {
-    let (p, goal) = setup(pair().await).await;
-    let (legacy, made) = held_send(&p, &goal, "Waits there").await;
+    let (p, parent) = setup(pair().await).await;
+    let (legacy, made) = held_send(&p, &parent, "Waits there").await;
     // The host holds the task back after it made the answer: the wait
     // moves no `updated_at`.
     let mut raw = open_raw(&p, &daemon_id(&p.local).await, None).await;
@@ -2188,9 +2041,9 @@ async fn a_wait_changed_as_the_answer_was_made_is_replayed() {
 
 #[tokio::test]
 async fn a_frame_held_during_the_batched_read_holds_the_cursor() {
-    let (p, goal) = setup(pair().await).await;
-    let sentinel = draft(&p, &goal, "Sentinel", &[]).await;
-    let (legacy, made) = held_send(&p, &goal, "Held in the batch").await;
+    let (p, parent) = setup(pair().await).await;
+    let sentinel = draft(&p, &parent, "Sentinel", &[]).await;
+    let (legacy, made) = held_send(&p, &parent, "Held in the batch").await;
     // The ring loses the cursor; the next stream reads the open tasks in a
     // batch, and its send waits on its look for what the host made.
     p.front.hold_before("find task");
@@ -2223,8 +2076,8 @@ async fn a_frame_held_during_the_batched_read_holds_the_cursor() {
 
 #[tokio::test]
 async fn an_answer_and_its_mapping_commit_together() {
-    // The goal stays in planning: no worker sends the tasks.
-    let (p, goal) = setup(pair().await).await;
+    // The parent plans still: no worker sends the subtasks.
+    let (p, parent) = setup(pair().await).await;
     let state = ariadne_store::FarTaskState {
         status: TaskStatus::InProgress,
         step: None,
@@ -2238,9 +2091,9 @@ async fn an_answer_and_its_mapping_commit_together() {
     for polls in 1.. {
         let legacy = create_task(
             &p.local,
-            &goal,
+            &parent,
             task_body(
-                &goal,
+                &parent,
                 &format!("Answer {polls}"),
                 &p.model,
                 json!({"host": "far"}),
@@ -2252,7 +2105,6 @@ async fn an_answer_and_its_mapping_commit_together() {
         let done = {
             let record = p.local.store.record_far_task(
                 &legacy.id,
-                "a-linked-goal",
                 &far_id,
                 &state,
                 "2026-12-02T00:00:00.000Z",
@@ -2285,68 +2137,7 @@ async fn an_answer_and_its_mapping_commit_together() {
 }
 
 #[tokio::test]
-async fn a_frame_during_the_look_for_what_the_host_made_is_held() {
-    let (p, goal) = setup(pair().await).await;
-    let legacy = create_task(
-        &p.local,
-        &goal,
-        task_body(&goal, "Made before", &p.model, json!({"host": "far"})),
-    )
-    .await;
-    // The host made the task before, and this daemon holds no record of a
-    // send of it, as after a restart of this daemon.
-    let repos: Vec<ariadne_api::repositories::RepositoryDto> = p.far.get("/v1/repositories").await;
-    let far_goal = goal_on(&p.far, &repos[0]).await;
-    activate(&p.far, &far_goal).await;
-    let agents = far_goal
-        .steps
-        .iter()
-        .filter(|step| step.session.is_none())
-        .map(|step| {
-            ariadne_store::NewTaskAgent::new(
-                &step.id,
-                Vec::<String>::new(),
-                crate::common::test_pin(),
-            )
-        })
-        .collect();
-    let (made, _) = p
-        .far
-        .store
-        .create_linked_task(
-            ariadne_store::NewTask {
-                goal_id: far_goal.id.clone(),
-                repo_id: repos[0].id.clone(),
-                title: "Made before".into(),
-                description: String::new(),
-                agents,
-                depends_on: vec![],
-            },
-            &legacy.id,
-        )
-        .await
-        .unwrap();
-    // The send finds it, and the answer waits; the host moves the task on
-    // meanwhile.
-    p.front.hold_after("find task");
-    activate(&p.local, &goal).await;
-    eventually(TIMEOUT, "the answer waits", async || p.front.waiting() > 0).await;
-    let mut raw = open_raw(&p, &daemon_id(&p.local).await, None).await;
-    until_link(&mut raw).await;
-    start_on_far(&p.far, &made.id).await;
-    frame_of(&mut raw, &made.id).await;
-    tokio::time::sleep(QUIET).await;
-    p.front.release();
-    // The older answer does not take the place of the frame.
-    until_status(&p, &legacy.id, TaskStatus::InProgress).await;
-    eventually(TIMEOUT, "fresh after the replay", async || {
-        !task(&p.local, &legacy.id).await.host_unreachable
-    })
-    .await;
-}
-
-#[tokio::test]
-async fn a_reservation_without_a_goal_is_tried_again() {
+async fn a_reservation_with_no_parent_is_tried_again() {
     let p = pair().await;
     let repo = forge_repository(&p.local, "source", "owner/link").await;
     forge_repository(&p.far, "worker", "owner/link").await;

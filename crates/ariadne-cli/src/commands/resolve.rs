@@ -217,8 +217,8 @@ pub(crate) fn row(id: impl Into<String>, label: impl Into<String>) -> Row {
 tokio::task_local! {
     /// Set while `--host all` merges a list: a whole id is then looked up on
     /// the host like a short one, so a host that lacks it fails with not-found
-    /// instead of answering an empty list (command-line-interface, "Filter ID
-    /// that a host lacks").
+    /// instead of answering an empty list (command-line-interface, "Filter of an
+    /// ID that a host lacks").
     pub(crate) static CHECK_WHOLE_IDS: bool;
 }
 
@@ -404,7 +404,6 @@ mod tests {
                 id: id.into(),
                 agent_id: "codex-acp".into(),
                 title: Some("Continue work".into()),
-                goal_id: None,
                 task_id: None,
                 seat: None,
                 task_agent_id: None,
@@ -673,7 +672,7 @@ mod tests {
 
     /// No session list without a task filter holds the session of a
     /// task on another host, so a lookup would refuse its id (hosts, "Worker
-    /// sessions in a filtered list").
+    /// sessions in a list of a task").
     #[tokio::test]
     async fn a_far_session_id_resolves_without_a_lookup() {
         const FAR: &str = "far~01mb4q9zdmra71vqreqctmtwre~01mb4qbhhd7f79jgcv4cf4gc8k";

@@ -378,8 +378,8 @@ pub(crate) async fn launch(h: &Harness, id: &str) -> anyhow::Result<AgentSession
         model: format!("{id}:old-model"),
         effort: None,
     };
-    let goal = h.goal_on(&repo, pin).await;
-    h.launcher.spawn_orchestrator(&goal.id).await
+    let parent = h.parent_on(&repo, pin).await;
+    h.start_orchestrator(&parent).await
 }
 
 /// The stub's process of `session`, once it runs.
@@ -1413,8 +1413,8 @@ async fn a_launch_records_the_agent_version_of_its_session() {
     let session = launch(&h, "goose").await.unwrap();
     let session = h.store.get_session(&session.id).await.unwrap();
     assert_eq!(session.agent_version.as_deref(), Some("1.0.0"));
-    let (goal, _) = h.goal().await;
-    let custom = h.launcher.spawn_orchestrator(&goal.id).await.unwrap();
+    let (parent, _) = h.parent().await;
+    let custom = h.start_orchestrator(&parent).await.unwrap();
     let custom = h.store.get_session(&custom.id).await.unwrap();
     assert_eq!(custom.agent_version, None);
 }
@@ -1740,7 +1740,7 @@ async fn an_uninstall_keeps_the_flags_the_pins_and_the_model_settings() {
         model: "goose:old-model".into(),
         effort: None,
     };
-    h.goal_on(&repo, pin).await;
+    h.parent_on(&repo, pin).await;
 
     let removed: AcpAgentDto = h
         .json(delete(&uri("goose", "install")), StatusCode::OK)
@@ -1971,10 +1971,10 @@ async fn an_available_agent_has_no_flags_no_models_and_no_pin() {
     let request = put_json("/v1/agents/goose", json!({"extra_flags": []}));
     h.error(request, StatusCode::BAD_REQUEST).await;
     let repo = h.repository(&h.git_repo("repo")).await;
-    let goal = json!({"title": "Ship it", "repository_id": repo.id, "model": "goose:any",
-                      "linked": {"origin_goal_id": "01arz3ndektsv4rrffq69g5fav"}});
+    let task = json!({"title": "Ship it", "repo_id": repo.id, "host": "local",
+                      "workflow": "develop-review-land", "agents": common::staffed("goose:any")});
     let refusal = h
-        .error(post_json("/v1/goals", goal), StatusCode::BAD_REQUEST)
+        .error(post_json("/v1/tasks", task), StatusCode::BAD_REQUEST)
         .await;
     let command = "ariadne agent install goose";
     assert!(refusal.error.message.contains(command), "{refusal:?}");

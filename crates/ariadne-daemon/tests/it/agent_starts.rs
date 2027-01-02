@@ -13,12 +13,12 @@ use std::time::Duration;
 
 use ariadne_api::hosts::{HostLimitsDto, HostStatsDto};
 use ariadne_api::tasks::TaskDto;
-use ariadne_core::{Actor, GoalStatus, Seat, SessionStatus, TaskStatus};
+use ariadne_core::{Actor, Seat, SessionStatus, TaskStatus};
 use ariadne_daemon::scheduler::{
     QUIET_FLAG_SECS, QUIET_NUDGE_SECS, QUIET_RELAUNCH_SECS, SPAWN_RETRY_BUDGET, SchedEvent,
 };
 use ariadne_daemon::timeouts::Timeouts;
-use ariadne_store::{AgentSession, NewGoal, NewTask, NewTaskAgent, SessionFilter, Task};
+use ariadne_store::{AgentSession, SessionFilter, Task};
 use axum::http::StatusCode;
 use serde_json::{Value, json};
 
@@ -94,46 +94,19 @@ async fn paced_harness(settle: Duration) -> Harness {
         .await
 }
 
-/// `count` tasks of one active goal, oldest first, that no event told the
+/// `count` subtasks of one parent, oldest first, that no event told the
 /// scheduler about.
 async fn tasks(h: &Harness, count: usize) -> Vec<Task> {
     let path = h.git_repo("starts-repo");
     let repo = h.repository(&path).await;
-    let goal = h
-        .store
-        .create_goal(NewGoal {
-            base_branch: None,
-            title: "Run the tasks".into(),
-            description: "Build and land the changes.".into(),
-            issue_url: None,
-            repository_id: repo.id.clone(),
-            pin: test_pin(),
-            workflow: Some("develop-review-land".into()),
-        })
-        .await
-        .unwrap();
+    let parent = h.parent_on(&repo, test_pin()).await;
     let mut tasks = Vec::new();
     for n in 1..=count {
-        let agents = ["develop", "review"]
-            .into_iter()
-            .map(|step| NewTaskAgent::new(step, Vec::<String>::new(), test_pin()))
-            .collect();
-        tasks.push(
-            h.store
-                .create_task(NewTask {
-                    goal_id: goal.id.clone(),
-                    repo_id: repo.id.clone(),
-                    title: format!("Task {n}"),
-                    description: "Commit the change.".into(),
-                    agents,
-                    depends_on: vec![],
-                })
-                .await
-                .unwrap(),
-        );
+        let title = format!("Task {n}");
+        tasks.push(h.task_on(&parent, &repo, &title, test_pin()).await);
     }
     h.store
-        .set_goal_status(&goal.id, GoalStatus::Active)
+        .pass_fan_out_step(&parent.id, "plan", "The work is split.")
         .await
         .unwrap();
     tasks
@@ -402,20 +375,14 @@ async fn an_agent_that_stops_frees_its_place_for_the_next_task() {
     let h = paced_harness(Duration::ZERO).await;
     push_agent_limit(&h, 1).await;
     let release = h.at("release");
-    // Every prompt is held, the orchestrator's briefing too.
+    // Every prompt is held, that of the orchestrator too.
     hold_turns(&h, "", &release);
     let tasks = tasks(&h, 2).await;
+    let parent = h.store.parent_of(&tasks[0]).await.unwrap().unwrap();
+    let orchestrator = h.start_orchestrator(&parent).await.unwrap();
     sample(&h, CALM);
     full_pass(&h).await;
     until_started(&h, &[&tasks[0]]).await;
-    let orchestrator = h
-        .store
-        .list_sessions(SessionFilter::default())
-        .await
-        .unwrap()
-        .into_iter()
-        .find(|s| s.seat() == Some(Seat::Orchestrator))
-        .expect("the goal has its orchestrator");
     assert_eq!(
         h.session_status(&orchestrator).await,
         SessionStatus::Running

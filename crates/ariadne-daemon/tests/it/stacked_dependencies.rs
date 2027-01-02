@@ -16,16 +16,13 @@ use ariadne_core::{Actor, Landing, TaskStatus};
 use ariadne_daemon::acp::AcpRuntime;
 use ariadne_daemon::launcher::Launcher;
 use ariadne_daemon::scheduler::{self, SchedEvent};
-use ariadne_store::{
-    AgentSession, Goal, NewGoal, NewTask, NewTaskAgent, RepositoryUpdate, SessionFilter, Store,
-    Task,
-};
+use ariadne_store::{AgentSession, RepositoryUpdate, SessionFilter, Store, Task};
 use serde_json::json;
 
 use common::{Harness, TIMEOUT, as_session, eventually, harness, next_event, sh, test_pin};
 
 /// Upstream tasks and one task that depends on all of them, on an active
-/// goal that runs `workflow` in a real repository.
+/// parent that runs `workflow` in a real repository.
 struct Stack {
     h: Harness,
     path: PathBuf,
@@ -37,7 +34,7 @@ async fn stack(landing: Landing, upstreams: &[&str]) -> Stack {
     stack_on(landing, upstreams, None).await
 }
 
-/// A [`stack`] whose goal names `base`.
+/// A [`stack`] whose parent names `base`.
 async fn stack_on(landing: Landing, upstreams: &[&str], base: Option<&str>) -> Stack {
     stack_in(harness().scheduler().await, landing, upstreams, base).await
 }
@@ -52,25 +49,16 @@ async fn stack_in(h: Harness, landing: Landing, upstreams: &[&str], base: Option
     if landing == Landing::Pr {
         h.land_by_request(&repo.id).await;
     }
-    let goal = h
-        .store
-        .create_goal(NewGoal {
-            base_branch: base.map(Into::into),
-            title: "Ship the UI".into(),
-            description: "desc".into(),
-            issue_url: None,
-            repository_id: repo.id.clone(),
-            pin: test_pin(),
-            workflow: None,
-        })
-        .await
-        .unwrap();
+    let parent = match base {
+        Some(base) => h.parent_on_base(&repo, None, base).await,
+        None => h.parent_on(&repo, test_pin()).await,
+    };
     let mut tasks = Vec::new();
     for title in upstreams {
-        tasks.push(h.task_on(&goal, &repo, title, test_pin()).await);
+        tasks.push(h.task_on(&parent, &repo, title, test_pin()).await);
     }
-    let dependent = dependent_on(&h, &goal, &tasks).await;
-    h.activate(&goal).await;
+    let dependent = dependent_on(&h, &parent, &tasks).await;
+    h.activate(&parent).await;
     Stack {
         h,
         path,
@@ -79,27 +67,12 @@ async fn stack_in(h: Harness, landing: Landing, upstreams: &[&str], base: Option
     }
 }
 
-async fn dependent_on(h: &Harness, goal: &Goal, tasks: &[Task]) -> Task {
-    let agents = h
-        .store
-        .goal_steps(&goal.id)
+async fn dependent_on(h: &Harness, parent: &Task, tasks: &[Task]) -> Task {
+    let repo = h.store.get_repository(&parent.repo_id).await.unwrap();
+    let title = "Drive what the upstreams built";
+    let upstreams: Vec<&Task> = tasks.iter().collect();
+    h.task_after(parent, &repo, title, test_pin(), &upstreams)
         .await
-        .unwrap()
-        .into_iter()
-        .filter(|step| step.session.is_none())
-        .map(|step| NewTaskAgent::new(step.id, Vec::<String>::new(), test_pin()))
-        .collect();
-    h.store
-        .create_task(NewTask {
-            goal_id: goal.id.clone(),
-            repo_id: goal.repository_id.clone(),
-            title: "Drive what the upstreams built".into(),
-            description: "do things".into(),
-            agents,
-            depends_on: tasks.iter().map(|t| t.id.clone()).collect(),
-        })
-        .await
-        .unwrap()
 }
 
 /// The session of `task`'s agent on `step`, once it has had its briefing.
@@ -272,8 +245,8 @@ async fn land(s: &Stack, upstream: &Task, extra: &str) {
 async fn upstream_branches_that_conflict_start_the_dependent_with_the_conflict() {
     let s = stack(Landing::Pr, &["Paint it red", "Paint it blue"]).await;
     let h = &s.h;
-    let goal = h.store.task_goal(&s.dependent).await.unwrap();
-    let last = dependent_on(h, &goal, std::slice::from_ref(&s.dependent)).await;
+    let parent = h.store.parent_of(&s.dependent).await.unwrap().unwrap();
+    let last = dependent_on(h, &parent, std::slice::from_ref(&s.dependent)).await;
     pass_review(h, &s.upstreams[0], "color", "red").await;
     pass_review(h, &s.upstreams[1], "color", "blue").await;
 
@@ -430,8 +403,8 @@ async fn a_merge_that_an_agent_left_open_survives_the_retry() {
 async fn a_base_that_conflicts_goes_to_the_agent_of_the_request_column() {
     let s = stack(Landing::Pr, &["Build the engine"]).await;
     let h = &s.h;
-    let goal = h.store.task_goal(&s.dependent).await.unwrap();
-    let last = dependent_on(h, &goal, std::slice::from_ref(&s.dependent)).await;
+    let parent = h.store.parent_of(&s.dependent).await.unwrap().unwrap();
+    let last = dependent_on(h, &parent, std::slice::from_ref(&s.dependent)).await;
     pass_review(h, &s.upstreams[0], "engine", "v1").await;
     pass_review(h, &s.dependent, "driver", "v1").await;
     land(&s, &s.upstreams[0], "echo main > driver").await;
@@ -502,13 +475,11 @@ impl Daemon {
             .spawn(async move {
                 let store = Store::open_prepared(&db).await.unwrap();
                 let bus = ariadne_daemon::bus::start(store.clone());
-                let acp = AcpRuntime::new(store.clone())
-                    .with_events(bus.clone())
-                    .with_places(
-                        cfg.root.clone(),
-                        env!("CARGO_BIN_EXE_ariadned").into(),
-                        Some("none".into()),
-                    );
+                let acp = AcpRuntime::new(store.clone()).with_places(
+                    cfg.root.clone(),
+                    env!("CARGO_BIN_EXE_ariadned").into(),
+                    Some("none".into()),
+                );
                 let launcher = Arc::new(Launcher {
                     forge_poll: Default::default(),
                     cfg,
@@ -750,15 +721,15 @@ async fn old_tasks_stack_only_in_the_same_repository() {
         .await
         .unwrap();
     h.land_by_request(&home.id).await;
-    let goal = h.goal_running(&home, test_pin(), None).await;
+    let parent = h.parent_running(&home, test_pin(), None).await;
     let upstream = h
-        .task_on(&goal, &home, "Build the engine", test_pin())
+        .task_on(&parent, &home, "Build the engine", test_pin())
         .await;
     let upstream = h.legacy_task_repository(&upstream.id, &other.id).await;
-    let same = dependent_on(&h, &goal, std::slice::from_ref(&upstream)).await;
+    let same = dependent_on(&h, &parent, std::slice::from_ref(&upstream)).await;
     let same = h.legacy_task_repository(&same.id, &other.id).await;
-    let different = dependent_on(&h, &goal, std::slice::from_ref(&upstream)).await;
-    h.activate(&goal).await;
+    let different = dependent_on(&h, &parent, std::slice::from_ref(&upstream)).await;
+    h.activate(&parent).await;
 
     pass_review(&h, &upstream, "engine", "v1").await;
     h.step_session(&upstream, "land").await;
@@ -957,46 +928,14 @@ async fn a_retry_with_new_dependencies_keeps_what_the_task_started_on() {
     let path = h.git_repo("widgets");
     let repo = h.repository(&path).await;
     h.land_by_request(&repo.id).await;
-    let goal = h
-        .store
-        .create_goal(NewGoal {
-            base_branch: None,
-            workflow: None,
-            issue_url: None,
-            title: "Ship the UI".into(),
-            description: "desc".into(),
-            repository_id: repo.id.clone(),
-            pin: test_pin(),
-        })
-        .await
-        .unwrap();
+    let parent = h.parent_on(&repo, test_pin()).await;
     let first = h
-        .task_on(&goal, &repo, "Build the engine", test_pin())
+        .task_on(&parent, &repo, "Build the engine", test_pin())
         .await;
     let second = h
-        .task_on(&goal, &repo, "Build the wheels", test_pin())
+        .task_on(&parent, &repo, "Build the wheels", test_pin())
         .await;
-    let agents = h
-        .store
-        .goal_steps(&goal.id)
-        .await
-        .unwrap()
-        .into_iter()
-        .filter(|step| step.session.is_none())
-        .map(|step| NewTaskAgent::new(step.id, Vec::<String>::new(), test_pin()))
-        .collect();
-    let dependent = h
-        .store
-        .create_task(NewTask {
-            goal_id: goal.id.clone(),
-            repo_id: repo.id.clone(),
-            title: "Drive what the upstreams built".into(),
-            description: "do things".into(),
-            agents,
-            depends_on: vec![first.id.clone()],
-        })
-        .await
-        .unwrap();
+    let dependent = dependent_on(&h, &parent, std::slice::from_ref(&first)).await;
     let go = async |to: TaskStatus| {
         let actor = Actor::Daemon;
         h.store
@@ -1020,7 +959,7 @@ async fn a_retry_with_new_dependencies_keeps_what_the_task_started_on() {
     assert_eq!(dto(&h, &dependent).await.stacked_on, vec![first.id.clone()]);
 }
 
-/// A stacked task of a goal with a named base starts on that base with the
+/// A stacked subtask of a parent with a named base starts on that base with the
 /// upstream merged in, and its request column takes that base in, not the base
 /// branch of the repository.
 #[tokio::test]

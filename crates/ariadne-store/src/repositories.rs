@@ -11,7 +11,7 @@ use crate::{Change, Repository, Result, SetForgeIntegration, Store, StoreError, 
 #[derive(Debug, Clone)]
 pub struct NewRepository {
     pub auto_merge: Option<bool>,
-    /// The workflow a new goal in this repository runs on where its request
+    /// The workflow a new task in this repository runs on where its request
     /// names none. None = `specification`.
     pub default_workflow: Option<String>,
     /// Absolute path of the checkout.
@@ -186,18 +186,15 @@ impl Store {
         Ok(repository)
     }
 
-    /// Delete a repository; fails with `Conflict` while a goal or a task
-    /// still references it, naming which, as [`Store::delete_skill`] does.
+    /// Delete a repository; fails with `Conflict` while a task still
+    /// references it, naming which, as [`Store::delete_skill`] does.
     pub async fn delete_repository(&self, id: &str) -> Result<()> {
         self.get_repository(id).await?;
-        let (goals, tasks): (i64, i64) = sqlx::query_as(
-            "SELECT (SELECT COUNT(*) FROM goals WHERE repository_id = ?1),
-                    (SELECT COUNT(*) FROM task_index WHERE repo_id = ?1)",
-        )
-        .bind(id)
-        .fetch_one(self.r())
-        .await?;
-        let referenced = plural_list(&[(goals, "goal", "goals"), (tasks, "task", "tasks")]);
+        let tasks: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM task_index WHERE repo_id = ?")
+            .bind(id)
+            .fetch_one(self.r())
+            .await?;
+        let referenced = plural_list(&[(tasks, "task", "tasks")]);
         if !referenced.is_empty() {
             return Err(StoreError::Conflict(format!(
                 "repository {id} is still used by {referenced}"

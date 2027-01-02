@@ -43,13 +43,14 @@ async fn listed(args: &[&str], attention: AttentionListDto) -> Output {
         workflow: None,
         steps: Vec::new(),
         execution_context: None,
+        older_source_goal: None,
+        parent_title: None,
         parent_id: None,
         parent_step: None,
         subtasks: Vec::new(),
         members: Vec::new(),
         tree_usage: Default::default(),
         id: "dismissed-task".into(),
-        goal_id: Some("goal".into()),
         repo_id: "repo".into(),
         title: "Dismissed failure".into(),
         description: String::new(),
@@ -82,7 +83,6 @@ async fn listed(args: &[&str], attention: AttentionListDto) -> Output {
         serde_json::from_value(json!({
             "id": id,
             "agent_id": "stub",
-            "goal_id": "goal",
             "status": status,
             "attention_reason": "waiting_permission",
             "attention_since": "2026-01-01T00:00:00Z",
@@ -259,7 +259,6 @@ async fn selecting_only_ids_omits_attention_details_and_keeps_partial_warnings()
         id: "affected-task".into(),
         label: "Affected task title".into(),
         task_id: None,
-        goal_id: None,
     }];
     let output = listed(&["--columns", "id"], list).await;
     assert!(output.status.success(), "{:?}", output);
@@ -284,7 +283,6 @@ async fn selected_attention_columns_follow_the_requested_order() {
             id: label.into(),
             label: label.into(),
             task_id: None,
-            goal_id: None,
         })
         .collect();
     let output = listed(&["--columns", "task,reason,title,id"], list).await;
@@ -358,7 +356,6 @@ async fn an_approval_item_names_its_two_commands() {
             id: "01task".into(),
             label: "Add host notes".into(),
             task_id: None,
-            goal_id: None,
         }],
         target: AttentionTarget::Task {
             task_id: "01task".into(),

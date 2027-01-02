@@ -1842,7 +1842,7 @@ async fn hold_review_comments(
 /// Ask Ariadne to review any open request on the model the user picks,
 /// or stop asking (reviewing-a-request). Authorship and GitHub review
 /// assignments do not restrict the ask. Asking starts one staffed task for the
-/// review, with no goal and no orchestrator, in one `review` column that
+/// review, with no orchestrator, in one `review` column that
 /// Ariadne fixes: the model must be ranked inside that column's band, else 400.
 /// Asking again keeps the open task and moves its pin and skills. The session
 /// waits while the request is a draft. A review of the user's own request posts
@@ -1948,7 +1948,7 @@ pub(super) async fn ask_review(
             return Ok(Json(forge_pull_dto(&id, pull, role, false)));
         }
     };
-    // The review is one staffed task with no goal (reviewing-a-request).
+    // The review is one staffed task with no parent (reviewing-a-request).
     // Starting keeps the open task where one is, so a repeat only moves its pin
     // and skills; the task exists before the ask is written, so a scheduler
     // pass that reads the ask finds its owner. A stop writes the ask first, so
@@ -2073,7 +2073,7 @@ async fn check_operation_band(
 
 /// Ask Ariadne to keep any open request by hand on the model the user
 /// picks, or stop asking (babysitting-a-request-by-hand), regardless of its
-/// author. Asking starts one staffed task for the babysit, with no goal and no
+/// author. Asking starts one staffed task for the babysit, with no
 /// orchestrator, in one `babysit` column that Ariadne fixes: the model must be
 /// ranked inside that column's band, else 400. Asking again keeps the open task
 /// and moves its pin and skills. A request a task already keeps is refused to
@@ -2180,7 +2180,7 @@ pub(super) async fn ask_babysit(
             return Ok(Json(forge_pull_dto(&id, pull, role, false)));
         }
     };
-    // The babysit is one staffed task with no goal
+    // The babysit is one staffed task with no parent
     // (babysitting-a-request-by-hand). Starting keeps the open task where one
     // is, so a repeat only moves its pin and skills; the task exists before the
     // ask is written, so a scheduler pass that reads the ask finds its owner. A

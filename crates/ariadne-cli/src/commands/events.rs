@@ -260,7 +260,6 @@ fn snapshot_path(filters: &Filters) -> Result<String> {
                 tree: filters.tree.clone(),
                 before: None,
                 order: Some(EventOrder::Desc),
-                ..Default::default()
             },
             page: Page {
                 after: None,
@@ -314,7 +313,7 @@ fn frame_lines(frame: &SseEvent) -> Vec<Line> {
         }
         _ => domain_event(frame)
             .as_ref()
-            .and_then(domain_line)
+            .map(domain_line)
             .into_iter()
             .collect(),
     }
@@ -473,11 +472,10 @@ fn word(value: &impl serde::Serialize) -> String {
     word.as_str().unwrap_or_default().to_string()
 }
 
-/// One domain event as a line. A goal event and a plan document event have no
-/// line: this command names only tasks.
-fn domain_line(event: &DomainEvent) -> Option<Line> {
+/// One domain event as a line.
+fn domain_line(event: &DomainEvent) -> Line {
     let kind = event.kind().to_string();
-    Some(match event {
+    match event {
         DomainEvent::AttentionChanged(_) => Line {
             at: String::new(),
             kind,
@@ -674,10 +672,6 @@ fn domain_line(event: &DomainEvent) -> Option<Line> {
             session: None,
             status: None,
         },
-        DomainEvent::GoalCreated(_)
-        | DomainEvent::GoalUpdated(_)
-        | DomainEvent::GoalDeleted(_)
-        | DomainEvent::PlanDocumentUpdated(_) => return None,
         DomainEvent::IssuesChanged(i) => Line {
             at: String::new(),
             kind,
@@ -715,7 +709,7 @@ fn domain_line(event: &DomainEvent) -> Option<Line> {
             session: None,
             status: None,
         },
-    })
+    }
 }
 
 fn task_line(kind: String, t: &TaskDto, state: String) -> Line {
@@ -819,7 +813,7 @@ mod tests {
 
     /// The line of an event that has one.
     fn shown(event: &DomainEvent) -> Line {
-        domain_line(event).expect("a line")
+        domain_line(event)
     }
 
     fn task() -> TaskDto {
@@ -828,7 +822,7 @@ mod tests {
             title: "Wire the screen".into(),
             status: TaskStatus::InProgress,
             updated_at: AT.into(),
-            ..fixtures::task("01TASK", "01GOAL")
+            ..fixtures::task("01TASK")
         }
     }
 
@@ -836,7 +830,7 @@ mod tests {
         SessionDto {
             status: SessionStatus::Running,
             last_activity_at: Some(AT.into()),
-            ..fixtures::session("01SESS", "01GOAL", Some("01TASK"))
+            ..fixtures::session("01SESS", Some("01TASK"))
         }
     }
 
@@ -1002,8 +996,6 @@ mod tests {
                 .collect::<Vec<_>>(),
             ["<time> · task_created · 01TASK · Wire the screen [in_progress]"]
         );
-        let deleted = frame("goal_deleted", serde_json::json!({"id": "01GOAL"}));
-        assert_eq!(frame_lines(&deleted), []);
     }
 
     /// A recorded agent event, which the listing answers with its payload,
@@ -1149,7 +1141,7 @@ mod tests {
                 .collect::<Vec<_>>(),
             ["<time> · task_created · 01TASK · Wire the screen [in_progress]"]
         );
-        assert!(frame_lines(&frame("goal_reticulated", serde_json::json!({}))).is_empty());
+        assert!(frame_lines(&frame("task_reticulated", serde_json::json!({}))).is_empty());
     }
 
     #[test]

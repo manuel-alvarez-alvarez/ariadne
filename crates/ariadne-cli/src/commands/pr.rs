@@ -205,7 +205,7 @@ fn ariadne_label(r: &PullRequestDto) -> String {
 }
 
 /// What `pr inspect` prints: a hand-written block in a reading order, the
-/// body last after a `---` line, the way `goal inspect` prints a
+/// body last after a `---` line, the way `task inspect` prints a
 /// description.
 fn inspect_rows(row: &PullRequestDto) -> Vec<(&'static str, Kv)> {
     vec![
@@ -1217,7 +1217,6 @@ mod tests {
             id: id.into(),
             agent_id: "stub".into(),
             title: None,
-            goal_id: None,
             task_id: None,
             seat: None,
             task_agent_id: None,
@@ -1378,7 +1377,7 @@ mod tests {
 
     /// `pr inspect` prints its fields in a fixed reading order, each key
     /// lowercase space-separated words, the body last after a `---` line —
-    /// the way `goal inspect` prints its description.
+    /// the way `task inspect` prints its description.
     #[test]
     fn pr_inspect_prints_readable_keys_in_order_with_the_body_last() {
         let mut pull: PullRequestDto = serde_json::from_value(row()).unwrap();

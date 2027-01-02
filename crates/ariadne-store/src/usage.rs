@@ -1,5 +1,5 @@
-//! Token-usage repository: what each session spent, and the rollups a task
-//! and a goal are read with.
+//! Token-usage repository: what each session spent, and the rollups that a
+//! task is read with.
 //!
 //! One row per `(session_id, source)`, holding that transcript's cumulative
 //! totals — see `migrations/0001_init.sql` for what a source is and why a
@@ -155,9 +155,8 @@ impl Store {
     /// none where it added nothing: below zero where the agent reports less
     /// than was computed, so the steps of a session add up to its cost.
     ///
-    /// A report that does move it is announced three times over — the
-    /// session, the task that owns it where there is one, and the goal —
-    /// since each of those carries the rollup in its own fat event, and a
+    /// A report that does move it is announced two times — the session, and
+    /// the task that owns it where there is one — since each of those carries the rollup in its own fat event, and a
     /// watcher holding a stale task would otherwise never hear that its
     /// figures moved.
     pub async fn upsert_session_usage(
@@ -385,14 +384,6 @@ impl Store {
         self.publish(Change::SessionUpdated(session.clone()));
         if let Some(task_id) = &session.task_id {
             self.publish_task_update(task_id, 1).await?;
-        }
-        if let Some(goal_id) = &session.goal_id
-            && match &session.task_id {
-                Some(id) => self.remote_task_context(id).await?.is_none(),
-                None => true,
-            }
-        {
-            self.publish_goal_update(goal_id).await?;
         }
         Ok(Some(moved))
     }

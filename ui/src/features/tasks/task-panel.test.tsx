@@ -294,7 +294,7 @@ function aWorkerCopy(overrides: Partial<TaskDto> = {}): TaskDto {
     parent_step: "plan",
     step: "build",
     execution_context: {
-      source_goal: null,
+      source_parent: null,
       source_daemon_id: "source",
       execution_owner: "worker",
       workflow: { name: "saved", steps: [aStep({ id: "build", title: "Saved build" })] },
@@ -338,19 +338,20 @@ it("reads the parent of a worker's copy from its source, and opens it there", as
   expect(location.url).toBe("/tasks?task=parent-1")
 })
 
-it("names the parent of a worker's copy by the title that the daemon gives", async () => {
+it("names the parent of a worker's copy by its saved title, beside the saved workflow", async () => {
   stubHosts(
     {
       local: { "/v1/remote-tasks/protocol": { protocol: "remote-tasks-v1", daemon_id: "worker" } },
     },
     [LOCAL],
   )
-  const task = aWorkerCopy({ parent_title: "Ship the widget" })
+  const task = aWorkerCopy({ parent_title: "Source parent" })
   renderScreen(<TaskPanel host="local" taskId={task.id} onClose={() => {}} />, {
     seed: (client) => client.setQueryData(qk.tasks.detail("local", task.id), task),
   })
   const breadcrumb = await screen.findByRole("navigation", { name: "Breadcrumb" })
-  expect(breadcrumb.textContent).toContain("Ship the widget")
+  expect(breadcrumb.textContent).toContain("Source parent")
+  expect(await screen.findByText("Saved build")).toBeTruthy()
 })
 
 it.each([
@@ -383,7 +384,7 @@ it("keeps remote task progress while cancellation is pending", async () => {
     status: "in_progress",
     host: "worker",
     execution_context: {
-      source_goal: null,
+      source_parent: null,
       source_daemon_id: "source",
       execution_owner: "worker",
       workflow: { name: "saved", steps: [] },

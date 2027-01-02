@@ -9,7 +9,7 @@ use ariadne_api::tasks::{
 };
 use ariadne_core::workflow::StepGate;
 use ariadne_core::{Actor, MemberStatus, TaskStatus};
-use ariadne_store::{GoalStep, PassedCompletion, Task, TaskMember, failure_target};
+use ariadne_store::{PassedCompletion, Task, TaskMember, TaskStep, failure_target};
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 
@@ -56,7 +56,7 @@ async fn end_member(
     state: &AppState,
     ctx: &CallCtx,
     task: &Task,
-    step: &GoalStep,
+    step: &TaskStep,
     to: MemberStatus,
     reason: &str,
 ) -> ApiResult<Json<TaskDto>> {
@@ -91,7 +91,7 @@ fn gate_failed(message: impl Into<String>) -> ApiError {
 async fn check_gate(
     state: &AppState,
     task: &Task,
-    step: &GoalStep,
+    step: &TaskStep,
     merge_commit: Option<&str>,
     no_change: bool,
 ) -> ApiResult<Option<String>> {
@@ -161,11 +161,10 @@ async fn check_gate(
                 .ok_or_else(|| gate_failed("provide the merge commit on the base branch"))?;
             let parent = branched_parent(state, task).await?;
             let branch = state.store.task_base_branch(task).await?;
-            let goal = state.store.task_goal(task).await?;
             let remote = match repo.forge.as_ref() {
                 Some(forge) => Some(forge.remote.as_str()),
-                None if goal.base_branch.is_some()
-                    && state.launcher.uses_worker_base(task, &goal).await? =>
+                None if state.launcher.names_base(task).await?
+                    && state.launcher.uses_worker_base(task).await? =>
                 {
                     Some("origin")
                 }

@@ -779,8 +779,8 @@ enum Read {
 }
 
 /// A list on every ready host, read at the same time and drawn as one list
-/// in registry order (command-line-interface, "List on all hosts", "Filter ID
-/// that a host lacks"). A host that lacks the ID of a filter adds no rows; each
+/// in registry order (command-line-interface, "List on all hosts", "Filter of
+/// an ID that a host lacks"). A host that lacks the ID of a filter adds no rows; each
 /// other host that cannot answer gets a warning.
 async fn merge_lists(
     cli: &Cli,
@@ -857,7 +857,7 @@ async fn merge_lists(
             .flat_map(|(host, listing)| {
                 listing.task_values().iter().filter_map(|task| {
                     let context = task.get("execution_context")?;
-                    let source = context.pointer("/source_goal/daemon_id")?.as_str()?;
+                    let source = context.get("source_daemon_id")?.as_str()?;
                     if identities.get(host).map(String::as_str) != Some(source) {
                         return None;
                     }
@@ -873,10 +873,7 @@ async fn merge_lists(
                 let Some(context) = task.get("execution_context") else {
                     return true;
                 };
-                let Some(source) = context
-                    .pointer("/source_goal/daemon_id")
-                    .and_then(Value::as_str)
-                else {
+                let Some(source) = context.get("source_daemon_id").and_then(Value::as_str) else {
                     return true;
                 };
                 let Some(owner) = context.get("execution_owner").and_then(Value::as_str) else {

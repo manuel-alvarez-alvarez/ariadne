@@ -7,11 +7,11 @@ use ariadne_api::error::ErrorBody;
 use ariadne_core::{Seat, SessionStatus};
 use ariadne_store::AgentSession;
 
-/// A goal on the source, its worker-protocol task in its first column on the
+/// A parent on the source, its worker-protocol subtask in its first column on the
 /// worker, and a live, idle worker session for that column.
 pub(crate) struct Posting {
     pub(crate) p: Pair,
-    pub(crate) goal: GoalDto,
+    pub(crate) parent: TaskDto,
     pub(crate) task: TaskDto,
     pub(crate) worker: AgentSession,
 }
@@ -19,14 +19,18 @@ pub(crate) struct Posting {
 pub(crate) async fn posting(p: Pair) -> Posting {
     let repo = forge_repository(&p.local, "source", "owner/posts").await;
     forge_repository(&p.far, "worker", "owner/posts").await;
-    let goal = goal_on(&p.local, &repo).await;
-    p.local.takes_tasks(&goal.id).await;
+    let parent = parent_in(&p.local, &repo).await;
     let task: TaskDto = p
         .local
         .json(
             post_json(
-                &format!("/v1/goals/{}/tasks", goal.id),
-                task_body(&goal, "Post across hosts", &p.model, json!({"host":"far"})),
+                "/v1/tasks",
+                task_body(
+                    &parent,
+                    "Post across hosts",
+                    &p.model,
+                    json!({"host":"far"}),
+                ),
             ),
             StatusCode::CREATED,
         )
@@ -45,30 +49,24 @@ pub(crate) async fn posting(p: Pair) -> Posting {
     let worker_task = p.far.store.get_task(&task.id).await.unwrap();
     p.far.advance(&worker_task, TaskStatus::InProgress).await;
     let worker_task = p.far.store.get_task(&task.id).await.unwrap();
-    let worker_goal = p.far.store.task_goal(&worker_task).await.unwrap();
     let worker = p
         .far
-        .session(
-            &worker_goal,
-            Some(&worker_task),
-            Seat::Agent,
-            &task.agents[0].id,
-        )
+        .session(&worker_task, Seat::Agent, &task.agents[0].id)
         .await;
     p.far.agent_runs(&worker).await;
     p.far.set_status(&worker, SessionStatus::Idle).await;
     Posting {
         p,
-        goal,
+        parent,
         task,
         worker,
     }
 }
 
-/// A live, idle orchestrator session of the source goal.
+/// A live, idle orchestrator session of the source parent.
 async fn source_orchestrator(s: &Posting) -> AgentSession {
-    let goal = s.p.local.store.get_goal(&s.goal.id).await.unwrap();
-    let orchestrator = s.p.local.orchestrator_session(&goal).await;
+    let parent = s.p.local.store.get_task(&s.parent.id).await.unwrap();
+    let orchestrator = s.p.local.orchestrator_session(&parent).await;
     s.p.local.agent_runs(&orchestrator).await;
     s.p.local
         .set_status(&orchestrator, SessionStatus::Idle)
@@ -222,7 +220,7 @@ async fn a_worker_agent_posts_to_the_source_orchestrator_as_a_turn() {
 #[tokio::test]
 async fn the_source_tells_a_worker_agent_that_its_post_was_dropped() {
     let s = posting(pair().await).await;
-    // The source goal has no live orchestrator session.
+    // The source parent has no live orchestrator session.
     worker_posts_to_orchestrator(&s, "Which fixture applies?").await;
     eventually(
         TIMEOUT,
@@ -403,15 +401,15 @@ async fn the_worker_refuses_a_post_while_no_stream_of_the_source_is_open() {
 async fn the_source_refuses_a_post_to_a_legacy_mirror_task() {
     let p = pair().await;
     let repo = forge_repository(&p.local, "source", "owner/mirror").await;
-    let goal = goal_on(&p.local, &repo).await;
+    let parent = parent_in(&p.local, &repo).await;
     let mirror = create_task(
         &p.local,
-        &goal,
-        task_body(&goal, "Mirror", &p.model, json!({"host":"far"})),
+        &parent,
+        task_body(&parent, "Mirror", &p.model, json!({"host":"far"})),
     )
     .await;
-    let source_goal = p.local.store.get_goal(&goal.id).await.unwrap();
-    let orchestrator = p.local.orchestrator_session(&source_goal).await;
+    let source_parent = p.local.store.get_task(&parent.id).await.unwrap();
+    let orchestrator = p.local.orchestrator_session(&source_parent).await;
 
     let (status, message) = post_from(
         &p.local,

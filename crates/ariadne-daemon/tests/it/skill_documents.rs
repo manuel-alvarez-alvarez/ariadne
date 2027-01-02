@@ -13,12 +13,12 @@ use axum::http::StatusCode;
 
 use ariadne_api::skills::{SkillDto, SkillSeat};
 use ariadne_api::tasks::TaskDto;
-use ariadne_core::{Actor, GoalStatus, Landing, Seat, TaskStatus};
+use ariadne_core::{Actor, Landing, Seat, TaskStatus};
 use ariadne_store::defaults::{
     BUILTIN_SKILLS, ORCHESTRATION_SKILL, PR_BABYSIT_SKILL, default_skill_document,
     default_system_prompt, skill_text,
 };
-use ariadne_store::{AgentSession, NewSkill, NewTask, NewTaskAgent, Store, Task};
+use ariadne_store::{AgentSession, NewSkill, Store, Task};
 
 use common::{Harness, delete, get, harness, post, post_json, put_json};
 
@@ -137,10 +137,10 @@ async fn a_skill_of_your_own_is_deleted_rather_than_reset() {
     assert_eq!(status, StatusCode::NOT_FOUND);
 }
 
-/// A skill a nonterminal goal's agent still loads is a 409; the same delete
-/// succeeds once that goal ends, since nothing more will ever staff from it.
+/// A skill that an agent of a task that has not ended still loads is a 409; the
+/// same delete succeeds once that task ends, since nothing more will load it.
 #[tokio::test]
-async fn a_skill_is_freed_for_deletion_once_the_goal_loading_it_ends() {
+async fn a_skill_is_freed_for_deletion_once_the_task_loading_it_ends() {
     let h = harness().await;
     h.store
         .create_skill(NewSkill {
@@ -150,30 +150,19 @@ async fn a_skill_is_freed_for_deletion_once_the_goal_loading_it_ends() {
         })
         .await
         .unwrap();
-    let (goal, repo) = h.goal().await;
+    let cast = h.cast().await;
     h.store
-        .create_task(NewTask {
-            goal_id: goal.id.clone(),
-            repo_id: repo.id.clone(),
-            title: "Shape it".into(),
-            description: "do things".into(),
-            agents: vec![NewTaskAgent::new(
-                "develop",
-                ["api-design"],
-                common::test_pin(),
-            )],
-            depends_on: vec![],
-        })
+        .set_agent_skills(&cast.develop().id, &["api-design".into()])
         .await
         .unwrap();
 
     let (status, _) = h.send(delete("/v1/skills/api-design")).await;
     assert_eq!(status, StatusCode::CONFLICT);
 
-    h.store
-        .end_goal(&goal.id, GoalStatus::Completed)
-        .await
-        .unwrap();
+    let (status, _) = h
+        .send(post(&format!("/v1/tasks/{}/cancel", cast.parent.id)))
+        .await;
+    assert_eq!(status, StatusCode::OK);
 
     let (status, _) = h.send(delete("/v1/skills/api-design")).await;
     assert_eq!(status, StatusCode::NO_CONTENT);
@@ -452,8 +441,8 @@ async fn a_shipped_skill_cannot_be_deleted() {
 #[tokio::test]
 async fn an_orchestrator_session_indexes_the_orchestration_skill() {
     let h = harness().await;
-    let goal = h.planning_goal().await;
-    let session = h.launcher.spawn_orchestrator(&goal.id).await.unwrap();
+    let parent = h.planning_parent().await;
+    let session = h.start_orchestrator(&parent).await.unwrap();
 
     let run_dir = h.launcher.cfg.run_dir.join(&session.id);
     let system = h
@@ -503,9 +492,9 @@ async fn an_orchestrator_session_indexes_the_orchestration_skill() {
 #[tokio::test]
 async fn an_edited_orchestration_skill_reaches_the_next_launch() {
     let h = harness().await;
-    let goal = h.planning_goal().await;
+    let parent = h.planning_parent().await;
 
-    let first = h.launcher.spawn_orchestrator(&goal.id).await.unwrap();
+    let first = h.start_orchestrator(&parent).await.unwrap();
 
     const EDITED: &str = "---\nname: orchestration\ndescription: our playbook\n---\nAsk twice.\n";
     h.store
@@ -538,7 +527,7 @@ async fn an_edited_orchestration_skill_reaches_the_next_launch() {
     );
     h.launcher.kill_session(&first.id).await.unwrap();
 
-    let second = h.launcher.spawn_orchestrator(&goal.id).await.unwrap();
+    let second = h.start_orchestrator(&parent).await.unwrap();
     let document = h
         .launcher
         .cfg
@@ -555,7 +544,7 @@ async fn an_edited_orchestration_skill_reaches_the_next_launch() {
 }
 
 /// The session of the agent of column `step`, once the scheduler has started
-/// it: the goal is active and the task in progress, and the daemon moves it
+/// it: the parent waits for the task, which is in progress, and the daemon moves it
 /// forward to that column.
 async fn column_session(h: &Harness, task: &Task, step: &str) -> AgentSession {
     h.advance_to(task, step).await;

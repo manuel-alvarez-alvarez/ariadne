@@ -22,22 +22,39 @@ struct Replacement {
 impl Store {
     /// Make the new task of each goal that the upgrade found in planning, and
     /// remove its record in the same transaction, so no open makes a second
-    /// one. Run after the workflows are seeded: the task runs on
-    /// `specification`.
+    /// one. The table of the records goes with the last one. Run after the
+    /// workflows are seeded: the task runs on `specification`.
     pub(crate) async fn replace_planned_goals(&self) -> Result<()> {
+        let recorded: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name = 'goal_replacements')",
+        )
+        .fetch_one(self.w())
+        .await?;
+        if !recorded {
+            return Ok(());
+        }
         let due: Vec<Replacement> =
             sqlx::query_as("SELECT * FROM goal_replacements ORDER BY goal_id")
                 .fetch_all(self.w())
                 .await?;
+        let mut left = false;
         for replacement in due {
             let mut tx = self.w().begin().await?;
             match Self::replace_planned_goal_in_tx(&mut tx, &replacement).await {
                 Ok(()) => tx.commit().await?,
                 // A document of the user that cannot run. The record stays,
                 // and the open after its repair makes the task.
-                Err(StoreError::Invalid(_)) => tx.rollback().await?,
+                Err(StoreError::Invalid(_)) => {
+                    tx.rollback().await?;
+                    left = true;
+                }
                 Err(error) => return Err(error),
             }
+        }
+        if !left {
+            sqlx::query("DROP TABLE goal_replacements")
+                .execute(self.w())
+                .await?;
         }
         Ok(())
     }
@@ -66,10 +83,10 @@ impl Store {
             .collect::<Result<Vec<_>>>()?;
         let id = &replacement.task_id;
         sqlx::query(
-            "INSERT INTO tasks (id, goal_id, repo_id, title, description, status, branch,
+            "INSERT INTO tasks (id, repo_id, title, description, status, branch,
                                 created_at, updated_at, title_source, base_branch, landing,
                                 issue_url)
-             VALUES (?1, NULL, ?2, ?3, ?4, 'ready', ?5, ?6, ?6, ?7, ?8, ?9, ?10)",
+             VALUES (?1, ?2, ?3, ?4, 'ready', ?5, ?6, ?6, ?7, ?8, ?9, ?10)",
         )
         .bind(id)
         .bind(&goal.repo_id)

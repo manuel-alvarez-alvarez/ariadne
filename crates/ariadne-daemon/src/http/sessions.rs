@@ -13,7 +13,7 @@ use super::convert::session_dto_of;
 use super::error::{ApiError, ApiResult, Json};
 use crate::acp_sessions::{Filter, QueryError};
 
-/// List Ariadne sessions, newest activity first. A goal or task filter
+/// List Ariadne sessions, newest activity first. A task filter
 /// adds the worker sessions of its far tasks, under their `far~` ids (hosts).
 #[utoipa::path(get, path = "/v1/sessions", tag = "sessions",
     params(SessionPageQuery),
@@ -62,8 +62,8 @@ pub(super) async fn get(
 /// attach to, which is this one either way — relaunched under its own id, or
 /// untouched when its agent turned out to be alive already.
 ///
-/// A missing worktree falls back to the repository checkout. A completed
-/// goal stays completed while its session runs again.
+/// A missing worktree falls back to the repository checkout. A finished
+/// task stays finished while its session runs again.
 #[utoipa::path(post, path = "/v1/sessions/{id}/resume", tag = "sessions",
     params(("id" = String, Path, description = "session id")),
     responses((status = 200, body = SessionDto), (status = 404), (status = 409)))]
@@ -137,7 +137,7 @@ pub(super) async fn set_config(
 ///
 /// A user may switch manually to a disabled manual-only model. An agent
 /// session must switch only to a model automatic staffing can use. A session
-/// of a cancelled goal is refused.
+/// of a cancelled task is refused.
 #[utoipa::path(post, path = "/v1/sessions/{id}/switch", tag = "sessions",
     operation_id = "switch_session",
     params(("id" = String, Path, description = "session id")),
@@ -155,11 +155,9 @@ pub(super) async fn switch(
         let ctx = task_ctx(&state.store, &headers, task_id).await?;
         let task = state.store.get_task(task_id).await?;
         if let Some(reference) = state.store.source_task_reference(task_id).await? {
-            super::source_tasks::check_scope(&ctx, &reference)?;
-            if let Some(goal) = &task.goal_id
-                && state.store.get_goal(goal).await?.status() == ariadne_core::GoalStatus::Cancelled
-            {
-                return Err(ApiError::conflict("the source goal is cancelled"));
+            super::caller::ensure_task_scope(&ctx, &reference.id)?;
+            if reference.cancel_requested != 0 {
+                return Err(ApiError::conflict("the task is cancelled"));
             }
         }
         let host = task
@@ -233,11 +231,11 @@ pub(super) async fn switch(
         )
         .await?
     };
-    if session.goal_id.is_some()
-        && state.store.session_goal(&session).await?.status() == ariadne_core::GoalStatus::Cancelled
+    if let Some(task_id) = &session.task_id
+        && state.store.get_task(task_id).await?.status() == ariadne_core::TaskStatus::Cancelled
     {
         return Err(ApiError::conflict(
-            "cannot switch a session of a cancelled goal",
+            "cannot switch a session of a cancelled task",
         ));
     }
     let switched = state
@@ -246,37 +244,4 @@ pub(super) async fn switch(
         .await
         .map_err(|error| ApiError::conflict(format!("{error:#}")))?;
     Ok(Json(session_dto_of(&state.store, switched).await?))
-}
-
-/// Body of the internal debug-spawn endpoint.
-#[derive(Debug, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct DebugSpawnRequest {
-    pub seat: ariadne_core::Seat,
-    pub goal_id: Option<String>,
-}
-
-/// Manually spawn an orchestrator session (debug/testing path). Not part of
-/// the public OpenAPI surface: the scheduler starts every column's agent,
-/// and the pull request scheduler every review session.
-pub(super) async fn debug_spawn(
-    State(state): State<AppState>,
-    Json(req): Json<DebugSpawnRequest>,
-) -> ApiResult<Json<SessionDto>> {
-    use ariadne_core::Seat;
-    let session = match req.seat {
-        Seat::Orchestrator => {
-            let goal = req
-                .goal_id
-                .ok_or_else(|| ApiError::bad_request("goal_id required"))?;
-            state.launcher.spawn_orchestrator(&goal).await
-        }
-        Seat::Agent | Seat::Reviewer | Seat::Keeper | Seat::Explainer => {
-            return Err(ApiError::conflict(
-                "the scheduler starts the current column agent and every review or keeper session; an explanation starts its explainer",
-            ));
-        }
-    }
-    .map_err(|e| ApiError::conflict(e.to_string()))?;
-    Ok(Json(session_dto_of(&state.store, session).await?))
 }

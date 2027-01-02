@@ -13,22 +13,26 @@
 use crate::common;
 
 use ariadne_api::stream::DomainEvent;
-use ariadne_core::{Actor, GoalStatus, SessionStatus, TaskStatus};
+use ariadne_core::{Actor, SessionStatus, TaskStatus};
 use ariadne_store::AgentSession;
 use axum::http::StatusCode;
 
 use common::{Cast, Harness, QUIET, TIMEOUT, eventually, harness, heard_from, next_event};
 
-/// A task in its first column for real: a repo on disk, the goal active and
+/// A task in its first column for real: a repo on disk, the parent waiting and
 /// the task in progress, its agents carrying `model` at the moment it was
 /// created — so that is what every column's agent is pinned to.
 async fn in_progress(h: &Harness, model: &str) -> Cast {
     h.git_repo("repo");
     let cast = h.cast_pinned(model).await;
-    let goal = h.activate(&cast.goal).await;
+    let parent = h.activate(&cast.parent).await;
     h.advance(&cast.task, TaskStatus::InProgress).await;
     let task = h.store.get_task(&cast.task.id).await.unwrap();
-    Cast { goal, task, ..cast }
+    Cast {
+        parent,
+        task,
+        ..cast
+    }
 }
 
 /// The same, from the fixture whose first column's agent has already run
@@ -36,10 +40,17 @@ async fn in_progress(h: &Harness, model: &str) -> Cast {
 /// worktree is already on disk.
 async fn resumable_in_progress(h: &Harness) -> (Cast, AgentSession) {
     let (cast, session) = h.resumable_agent().await;
-    let goal = h.activate(&cast.goal).await;
+    let parent = h.activate(&cast.parent).await;
     h.advance(&cast.task, TaskStatus::InProgress).await;
     let task = h.store.get_task(&cast.task.id).await.unwrap();
-    (Cast { goal, task, ..cast }, session)
+    (
+        Cast {
+            parent,
+            task,
+            ..cast
+        },
+        session,
+    )
 }
 
 /// Start the agent of the task's first column, the way the scheduler does
@@ -231,41 +242,6 @@ async fn a_retry_after_a_staffing_edit_starts_a_new_session_on_the_new_pin() {
             .map(|s| s.id.as_str())
             .collect::<Vec<_>>(),
         [first.id.as_str(), retried.id.as_str()]
-    );
-}
-
-/// And for the orchestrator, whose pin is the goal's: a respawn plans on the
-/// agent and model the goal was created with, whatever happened in between.
-#[tokio::test]
-async fn an_orchestrator_respawn_stays_on_the_goals_pin() {
-    let h = harness().await;
-    let repo = h.repository(&h.at("repo")).await;
-    let goal = h
-        .goal_on(
-            &repo,
-            ariadne_store::AgentPin {
-                model: "stub:opus".into(),
-                effort: None,
-            },
-        )
-        .await;
-    let goal = goal.id;
-
-    let first = h.launcher.spawn_orchestrator(&goal).await.unwrap();
-    assert_eq!(first.model, "stub:opus");
-
-    h.launcher.kill_session(&first.id).await.unwrap();
-
-    let second = h.launcher.spawn_orchestrator(&goal).await.unwrap();
-    assert_ne!(
-        second.id, first.id,
-        "an orchestrator respawn is a fresh session"
-    );
-    assert_eq!(second.model, "stub:opus");
-    assert_eq!(
-        launched_model(&h, &second.id),
-        "opus",
-        "the respawn read something other than the goal's pin"
     );
 }
 
@@ -617,25 +593,55 @@ async fn reviving_a_session_revives_it_in_place() {
     );
 }
 
+/// A finished task starts no new work, so its session revives, and the task and
+/// its parent stay finished (agent-launch, "Revive for a finished task").
 #[tokio::test]
-async fn a_session_of_a_completed_goal_revives_and_the_goal_stays_completed() {
-    let h = harness().scheduler().await;
+async fn a_session_of_a_finished_task_revives_and_the_task_stays_finished() {
+    let h = harness().await;
     let (cast, session) = h.resumable_agent().await;
+    h.activate(&cast.parent).await;
+    h.advance_to(&cast.task, "land").await;
     h.store
-        .set_goal_status(&cast.goal.id, GoalStatus::Completed)
+        .transition_task(
+            &cast.task.id,
+            TaskStatus::Finished,
+            Actor::Daemon,
+            None,
+            Some("cafe1234"),
+        )
         .await
         .unwrap();
-    h.notify_goal(&cast.goal.id);
-    h.flush_scheduler().await;
+    h.store
+        .end_fan_out_step(&cast.parent.id)
+        .await
+        .unwrap()
+        .expect("each subtask ended");
     let revived = h.launcher.revive_session(&session.id, None).await.unwrap();
-    h.notify_goal(&cast.goal.id);
-    h.flush_scheduler().await;
     assert_eq!(revived.id, session.id);
     assert!(h.launcher.acp.is_running(&session.id));
-    assert_eq!(
-        h.store.get_goal(&cast.goal.id).await.unwrap().status(),
-        GoalStatus::Completed
-    );
+    for id in [&cast.task.id, &cast.parent.id] {
+        assert_eq!(h.status(id).await, TaskStatus::Finished);
+    }
+}
+
+/// The user gave the work up, so no agent of it comes back: not that of the
+/// task, and not the orchestrator of its parent (agent-launch, "No revive for
+/// a cancelled task").
+#[tokio::test]
+async fn a_cancelled_task_is_not_revived() {
+    let h = harness().await;
+    let (cast, session) = h.resumable_agent().await;
+    let orchestrator = h.orchestrator_session(&cast.parent).await;
+    h.make_resumable(&cast.parent, &orchestrator).await;
+    h.set_status(&orchestrator, SessionStatus::Exited).await;
+    h.cancel(&cast.parent.id).await;
+    for session in [&session, &orchestrator] {
+        let refused = h.launcher.revive_session(&session.id, None).await;
+        let refused = refused.unwrap_err().to_string();
+        assert!(refused.contains("cancelled"), "{refused}");
+        assert!(!h.launcher.acp.is_running(&session.id));
+        assert_eq!(h.session_status(session).await, SessionStatus::Exited);
+    }
 }
 
 #[tokio::test]

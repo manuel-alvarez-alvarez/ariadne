@@ -347,7 +347,7 @@ async fn a_gateway_row_keeps_the_rank_local_and_takes_the_switch() {
 async fn session_on(h: &Harness, model: &str) -> AgentSession {
     h.git_repo("repo");
     let cast = h.cast_pinned(model).await;
-    h.activate(&cast.goal).await;
+    h.activate(&cast.parent).await;
     h.advance(&cast.task, TaskStatus::InProgress).await;
     let session = h.start_agent(&cast.task, "develop").await;
     h.launcher
@@ -470,7 +470,7 @@ async fn a_launch_the_gateway_cannot_serve_fails_with_the_reason() {
     select(&h, &["tiny", QWEN]).await;
     h.git_repo("repo");
     let cast = h.cast_pinned("claude-acp:omlx/tiny").await;
-    h.activate(&cast.goal).await;
+    h.activate(&cast.parent).await;
     h.advance(&cast.task, TaskStatus::InProgress).await;
     let start = || async {
         let error = h
@@ -673,7 +673,7 @@ async fn the_error_of_a_failed_session_carries_no_key() {
     select(&h, &[QWEN]).await;
     h.git_repo("repo");
     let cast = h.cast_pinned(ROW).await;
-    h.activate(&cast.goal).await;
+    h.activate(&cast.parent).await;
     h.advance(&cast.task, TaskStatus::InProgress).await;
     let session = h.start_agent(&cast.task, "develop").await;
     h.launcher
@@ -743,7 +743,7 @@ async fn a_permission_choice_carries_no_key_and_still_matches() {
     .await;
     let cast = h.cast_pinned(ROW).await;
     h.set_permission_mode(&cast.repo, PermissionMode::Ai).await;
-    h.activate(&cast.goal).await;
+    h.activate(&cast.parent).await;
     let mut events = h.bus.subscribe();
     let asked = prompted(&h, &cast.task).await;
     eventually(TIMEOUT, "the permission attention", || async {
@@ -774,7 +774,7 @@ async fn a_permission_choice_carries_no_key_and_still_matches() {
 
     let again = h
         .task_on(
-            &cast.goal,
+            &cast.parent,
             &cast.repo,
             "again",
             AgentPin {
@@ -820,7 +820,7 @@ async fn the_snapshot_of_a_running_turn_carries_no_key() {
     }]))
     .await;
     let cast = h.cast_pinned(ROW).await;
-    h.activate(&cast.goal).await;
+    h.activate(&cast.parent).await;
     let session = prompted(&h, &cast.task).await;
     let path = format!("/v1/sessions/{}/trajectory", session.id);
     eventually(TIMEOUT, "the open text in the snapshot", || async {
@@ -854,7 +854,7 @@ async fn an_open_question_carries_no_key() {
     }]))
     .await;
     let cast = h.cast_pinned(ROW).await;
-    h.activate(&cast.goal).await;
+    h.activate(&cast.parent).await;
     let session = prompted(&h, &cast.task).await;
     let path = format!("/v1/sessions/{}/questions", session.id);
     eventually(TIMEOUT, "the open question", || async {

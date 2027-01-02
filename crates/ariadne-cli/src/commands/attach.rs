@@ -521,7 +521,6 @@ mod tests {
             id: id.into(),
             agent_id: agent_id.into(),
             title: Some("Continue this work".into()),
-            goal_id: Some("01GOAL".into()),
             task_id: None,
             seat: Some(Seat::Orchestrator),
             task_agent_id: None,
@@ -571,13 +570,12 @@ mod tests {
                     fixtures::agent("01A", "develop", &["coding"]),
                     fixtures::agent("01B", "review", &["code-review"]),
                 ],
-                ..fixtures::task("01TASK", "01GOAL")
+                ..fixtures::task("01TASK")
             })
         }
 
         fn column_session(id: &str, agent: &str, live: bool) -> SessionEntryDto {
             let mut entry = entry(id, "codex-acp");
-            entry.goal_id = Some("01GOAL".into());
             entry.task_id = Some("01TASK".into());
             entry.seat = Some(Seat::Agent);
             entry.task_agent_id = Some(agent.into());
@@ -605,12 +603,12 @@ mod tests {
         }
 
         async fn one_session(Path(id): Path<String>) -> Json<SessionDto> {
-            Json(session(&id, "01GOAL", Some("01TASK")))
+            Json(session(&id, Some("01TASK")))
         }
 
         async fn resume(State(api): State<Api>, Path(id): Path<String>) -> Json<SessionDto> {
             api.resumed.lock().unwrap().push(id.clone());
-            Json(session(&id, "01GOAL", Some("01TASK")))
+            Json(session(&id, Some("01TASK")))
         }
 
         for live in [true, false] {
@@ -669,12 +667,12 @@ mod tests {
                         ..fixtures::agent("01B", "review", &["code-review"])
                     },
                 ],
-                ..fixtures::task("01TASK", "01GOAL")
+                ..fixtures::task("01TASK")
             })
         }
 
         async fn one_session(Path(id): Path<String>) -> Json<SessionDto> {
-            Json(session(&id, "01GOAL", Some("01TASK")))
+            Json(session(&id, Some("01TASK")))
         }
 
         let app = Router::new()
@@ -728,7 +726,7 @@ mod tests {
             *api.0.lock().unwrap() = Some(id.clone());
             Json(SessionDto {
                 status: SessionStatus::Running,
-                ..session(&id, "01GOAL", Some("01TASK"))
+                ..session(&id, Some("01TASK"))
             })
         }
 
@@ -790,7 +788,7 @@ mod tests {
 
         async fn kill(State(api): State<Api>, Path(id): Path<String>) -> Json<SessionDto> {
             api.killed.lock().unwrap().push(id.clone());
-            Json(session(&id, "01GOAL", None))
+            Json(session(&id, None))
         }
 
         let api = Api {
@@ -871,7 +869,7 @@ mod tests {
             };
             Ok(Json(SessionDto {
                 status,
-                ..session(&id, "01GOAL", task)
+                ..session(&id, task)
             }))
         }
 
@@ -909,7 +907,7 @@ mod tests {
             api.resumed.lock().unwrap().push(id.clone());
             Json(SessionDto {
                 status: SessionStatus::Running,
-                ..session(&id, "01GOAL", None)
+                ..session(&id, None)
             })
         }
 
@@ -929,7 +927,7 @@ mod tests {
 
         async fn kill(State(api): State<Api>, Path(id): Path<String>) -> Json<SessionDto> {
             api.killed.lock().unwrap().push(id.clone());
-            Json(session(&id, "01GOAL", None))
+            Json(session(&id, None))
         }
 
         let api = Api::default();
@@ -1005,7 +1003,7 @@ mod tests {
 
         async fn kill(State(api): State<Api>, Path(id): Path<String>) -> Json<SessionDto> {
             api.killed.lock().unwrap().push(id.clone());
-            Json(session(&id, "01GOAL", None))
+            Json(session(&id, None))
         }
 
         let api = Api::default();
@@ -1017,7 +1015,7 @@ mod tests {
         let address = listener.local_addr().unwrap();
         let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
         let client = Client::tcp(format!("http://{address}"));
-        let revived = session("01REVIVED", "01GOAL", None);
+        let revived = session("01REVIVED", None);
 
         attach_to_revived_with(
             &client,

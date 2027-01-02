@@ -4887,7 +4887,7 @@ mod tests {
         );
 
         let mut row: ariadne_api::sessions::SessionDto = serde_json::from_value(json!({
-            "id": "session", "goal_id": null, "task_id": null, "seat": null,
+            "id": "session", "task_id": null, "seat": null,
             "task_agent_id": null, "step": null, "model": "stub:m", "effort": null,
             "internal_session_id": null, "worktree_path": null, "status": "idle",
             "attention_reason": null, "attention_since": null, "last_activity_at": null,
@@ -4913,7 +4913,7 @@ mod tests {
     /// pinned to `stub:m` at `high`.
     fn a_row() -> ariadne_api::sessions::SessionDto {
         serde_json::from_value(json!({
-            "id": "session", "goal_id": "g", "task_id": "t", "seat": "agent",
+            "id": "session", "task_id": "t", "seat": "agent",
             "task_agent_id": "a", "step": "develop", "model": "stub:m", "effort": "high",
             "internal_session_id": null, "worktree_path": null, "status": "idle",
             "attention_reason": null, "attention_since": null, "last_activity_at": null,

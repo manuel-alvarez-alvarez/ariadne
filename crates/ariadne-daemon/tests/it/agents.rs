@@ -13,7 +13,7 @@ use axum::http::StatusCode;
 use ariadne_api::agents::AgentConfigDto;
 use ariadne_api::tasks::TaskDto;
 use ariadne_core::{SkillScope, TaskStatus};
-use ariadne_store::{Goal, NewSkill, NewTask, NewTaskAgent, NewWorkflow};
+use ariadne_store::{NewSkill, NewSubtask, NewTaskAgent, NewWorkflow, Task};
 
 use common::acp::{script, stub_acp_agent};
 use common::{Harness, STUB, TIMEOUT, eventually, get, harness, heard_from, put_json, test_pin};
@@ -134,7 +134,7 @@ async fn a_launch_takes_its_flags_from_the_agent_config() {
         )
         .await;
     let (cast, _) = h.resumable_agent().await;
-    h.activate(&cast.goal).await;
+    h.activate(&cast.parent).await;
     h.advance(&cast.task, TaskStatus::InProgress).await;
     let task = h.store.get_task(&cast.task.id).await.unwrap();
 
@@ -187,13 +187,14 @@ async fn a_launch_takes_its_flags_from_the_agent_config() {
 }
 
 /// The names of the skills that the one agent of a new task holds, staffed on
-/// `named` in the repository of `goal`.
-async fn skills_of_a_task(h: &Harness, goal: &Goal, named: &[&str]) -> Vec<String> {
+/// `named` below `parent`.
+async fn skills_of_a_task(h: &Harness, parent: &Task, named: &[&str]) -> Vec<String> {
     let task = h
         .store
-        .create_task(NewTask {
-            goal_id: goal.id.clone(),
-            repo_id: goal.repository_id.clone(),
+        .create_subtask(NewSubtask {
+            parent_id: parent.id.clone(),
+            parent_step: None,
+            unplaced: false,
             title: "Specify".into(),
             description: "Write it.".into(),
             agents: vec![NewTaskAgent::new(
@@ -212,8 +213,8 @@ async fn skills_of_a_task(h: &Harness, goal: &Goal, named: &[&str]) -> Vec<Strin
     task.agents[0].skills.clone()
 }
 
-/// A goal on a workflow with the one column `build`, which names no skill.
-async fn goal_with_one_column(h: &Harness) -> Goal {
+/// A parent whose subtasks run the one column `build`, which names no skill.
+async fn parent_of_one_column(h: &Harness) -> Task {
     h.store
         .create_workflow(NewWorkflow {
             name: "bare".into(),
@@ -222,7 +223,7 @@ async fn goal_with_one_column(h: &Harness) -> Goal {
         .await
         .unwrap();
     let repo = h.repository(&h.git_repo("repo")).await;
-    h.goal_running(&repo, test_pin(), Some("bare")).await
+    h.parent_running(&repo, test_pin(), Some("bare")).await
 }
 
 /// The daemon adds the skill of the repository's tool after the skills of an
@@ -232,7 +233,7 @@ async fn goal_with_one_column(h: &Harness) -> Goal {
 #[tokio::test]
 async fn an_agent_of_the_specification_gets_the_skill_of_its_tool() {
     let h = harness().await;
-    let goal = goal_with_one_column(&h).await;
+    let parent = parent_of_one_column(&h).await;
     for (named, held) in [
         (
             &["spec-writing", "merge"][..],
@@ -242,10 +243,10 @@ async fn an_agent_of_the_specification_gets_the_skill_of_its_tool() {
         (&["coding", "merge"], &["coding", "merge"]),
         (&["code-review"], &["code-review"]),
     ] {
-        assert_eq!(skills_of_a_task(&h, &goal, named).await, held);
+        assert_eq!(skills_of_a_task(&h, &parent, named).await, held);
     }
 
-    let session = h.launcher.spawn_orchestrator(&goal.id).await.unwrap();
+    let session = h.start_orchestrator(&parent).await.unwrap();
     let system = h.launch_file(&session.id).unwrap().system_prompt;
     let playbook = system.find("- orchestration: ").expect("the playbook");
     let tool = system.find("- openspec: ").expect("the skill of the tool");
@@ -258,7 +259,7 @@ async fn an_agent_of_the_specification_gets_the_skill_of_its_tool() {
 #[tokio::test]
 async fn a_reviewer_of_a_specification_gets_the_skill_of_its_tool() {
     let h = harness().await;
-    let goal = goal_with_one_column(&h).await;
+    let parent = parent_of_one_column(&h).await;
     for (named, held) in [
         (&["spec-review"][..], &["spec-review", "openspec"][..]),
         (
@@ -266,7 +267,7 @@ async fn a_reviewer_of_a_specification_gets_the_skill_of_its_tool() {
             &["validation", "coding", "openspec"],
         ),
     ] {
-        assert_eq!(skills_of_a_task(&h, &goal, named).await, held);
+        assert_eq!(skills_of_a_task(&h, &parent, named).await, held);
     }
 }
 
@@ -338,7 +339,7 @@ async fn the_agent_of_specify_holds_its_three_skills_in_order() {
 #[tokio::test]
 async fn a_second_tool_is_one_entry() {
     let h = harness().await;
-    let goal = goal_with_one_column(&h).await;
+    let parent = parent_of_one_column(&h).await;
     h.store
         .create_skill(NewSkill {
             name: "second-tool".into(),
@@ -347,11 +348,11 @@ async fn a_second_tool_is_one_entry() {
         })
         .await
         .unwrap();
-    h.set_specification_tool(&goal.repository_id, "second-tool")
+    h.set_specification_tool(&parent.repo_id, "second-tool")
         .await;
 
     assert_eq!(
-        skills_of_a_task(&h, &goal, &["spec-writing"]).await,
+        skills_of_a_task(&h, &parent, &["spec-writing"]).await,
         ["spec-writing", "second-tool"]
     );
 }
@@ -364,14 +365,14 @@ async fn an_agent_with_openspec_sends_no_telemetry() {
     let h = harness().discover_agents().await;
     let (cast, _) = h.resumable_agent().await;
     let task = h.store.get_task(&cast.task.id).await.unwrap();
-    h.activate(&cast.goal).await;
+    h.activate(&cast.parent).await;
     h.advance(&cast.task, TaskStatus::InProgress).await;
     let develop = h
         .launcher
         .start_step_agent(&task, cast.develop())
         .await
         .unwrap();
-    let orchestrator = h.launcher.spawn_orchestrator(&cast.goal.id).await.unwrap();
+    let orchestrator = h.start_orchestrator(&cast.parent).await.unwrap();
     for (session, expected) in [(&develop, None), (&orchestrator, Some("0".to_string()))] {
         eventually(TIMEOUT, "the launch", || async {
             !h.agent.openspec_telemetry_for(&session.id).is_empty()

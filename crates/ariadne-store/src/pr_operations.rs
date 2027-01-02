@@ -1,7 +1,7 @@
 //! The task of one pull request operation (reviewing-a-request,
 //! babysitting-a-request-by-hand).
 //!
-//! Ariadne's work on a request is one goal-less task: one open task per
+//! Ariadne's work on a request is one task: one open task per
 //! request and operation, one agent on the one column Ariadne fixes for the
 //! operation ([`crate::defaults::pr_operation_step`]). The task names the
 //! request by value (`task_pull_requests`), so the link outlives the
@@ -173,9 +173,9 @@ impl Store {
         let title = format!("{verb} PR #{}: {}", new.number, new.title);
         let description = format!("{verb} pull request {} until it merges or closes.", new.url);
         sqlx::query(
-            "INSERT INTO tasks (id, goal_id, repo_id, title, description, status, branch,
+            "INSERT INTO tasks (id, repo_id, title, description, status, branch,
                                 created_at, updated_at, landing)
-             VALUES (?, NULL, ?, ?, ?, 'pending', ?, ?, ?,
+             VALUES (?, ?, ?, ?, 'pending', ?, ?, ?,
                      (SELECT landing FROM repositories WHERE id = ?))",
         )
         .bind(&id)
@@ -205,7 +205,7 @@ impl Store {
             .execute(&mut *tx)
             .await?;
         let column = crate::defaults::pr_operation_step(new.operation);
-        let step = crate::GoalStep::of(0, &column);
+        let step = crate::TaskStep::of(0, &column);
         Self::save_steps_in_tx(&mut tx, &id, std::slice::from_ref(&step)).await?;
         Self::staff_agents_in_tx(
             &mut tx,
@@ -295,7 +295,7 @@ impl Store {
 
     /// The lock of one request's operations. Hold it across a start or a
     /// stop, and across the part of a scheduler pass that acts on an
-    /// operation's goal, so no pass reads a start or a stop half written.
+    /// operation's task, so no pass reads a start or a stop half written.
     /// Not reentrant: take it once, and never hold it across a call that
     /// takes it again.
     pub async fn pr_operation_lock(

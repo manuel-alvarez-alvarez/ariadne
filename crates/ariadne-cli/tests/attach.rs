@@ -33,7 +33,6 @@ fn session_json(id: &str, status: &str) -> Value {
     json!({
         "id": id,
         "agent_id": "codex-acp",
-        "goal_id": "01m00000000000000000000001",
         "task_id": null,
         "seat": "orchestrator",
         "model": "codex-acp:model",
@@ -446,7 +445,7 @@ async fn a_step_flag_opens_a_member() {
         let form =
             |id: &str| json!({"id": id, "title": id, "description": "", "skills": [], "ranks": []});
         Json(json!({
-            "id": id, "goal_id": null, "repo_id": "r", "title": "t", "description": "",
+            "id": id, "repo_id": "r", "title": "t", "description": "",
             "status": "in_progress", "step": "checks", "workflow": "checked",
             "steps": [{
                 "form": "parallel", "id": "checks", "title": "Checks", "description": "",
@@ -582,7 +581,7 @@ async fn a_task_opens_the_agent_that_asks() {
                    "model": "codex-acp:model", "effort": null, "session_id": session})
         };
         Json(json!({
-            "id": id, "goal_id": null, "repo_id": "r", "title": "t", "description": "",
+            "id": id, "repo_id": "r", "title": "t", "description": "",
             "status": "in_progress", "step": stub.step, "workflow": "checked",
             "steps": [column(stub.step), column("build")],
             "agents": [agent(stub.step, ASKING), agent("build", OTHER)],

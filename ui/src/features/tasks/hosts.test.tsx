@@ -166,7 +166,7 @@ it("opens the parent of a worker's subtask on the host that dispatched it", asyn
     parent_id: parent.id,
     parent_step: "deliver",
     execution_context: {
-      source_goal: null,
+      source_parent: null,
       source_daemon_id: "source-id",
       execution_owner: "worker-id",
       workflow: { name: "saved", steps: [] },
@@ -207,7 +207,7 @@ it("edits a worker draft using its saved workflow", async () => {
     ...TASK,
     status: "pending",
     execution_context: {
-      source_goal: null,
+      source_parent: null,
       source_daemon_id: "source-id",
       execution_owner: "worker-id",
       workflow: {
@@ -242,7 +242,7 @@ it("labels a named source task with the client's worker alias", async () => {
     ...TASK,
     host: "gpu",
     execution_context: {
-      source_goal: null,
+      source_parent: null,
       source_daemon_id: "source-id",
       execution_owner: "worker-id",
       workflow: { name: "saved", steps: [] },

@@ -10,15 +10,13 @@ use crate::usage::TokenUsageDto;
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct SessionDto {
     pub id: String,
-    pub goal_id: Option<String>,
-    /// None for an orchestrator or a PR session.
+    /// None for a PR session.
     pub task_id: Option<String>,
     pub seat: Option<Seat>,
-    /// The staffed agent this session runs; None for an orchestrator or PR session.
+    /// The staffed agent this session runs; None for a PR session.
     pub task_agent_id: Option<String>,
     /// The workflow column `task_agent_id` works, where the session still has
-    /// one; null for an orchestrator, a PR session, or an agent its task
-    /// no longer staffs.
+    /// one; null for a PR session, or an agent its task no longer staffs.
     pub step: Option<String>,
     /// Model requested at launch, `<agent>:<model>`: the registry agent the
     /// session runs on, and the model of it.
@@ -97,13 +95,11 @@ pub struct SessionEntryDto {
     pub id: String,
     /// The registry agent this conversation runs on (`GET /v1/acp-agents`).
     pub agent_id: String,
-    /// What this session is about: its task's title, the goal's title behind
-    /// an orchestrator, or the PR review's title.
+    /// What this session is about: the title of its task or of its request.
     pub title: Option<String>,
-    pub goal_id: Option<String>,
     pub task_id: Option<String>,
     pub seat: Option<Seat>,
-    /// The staffed agent this session runs; None for an orchestrator or PR session.
+    /// The staffed agent this session runs; None for a PR session.
     pub task_agent_id: Option<String>,
     /// The workflow column that agent works (`SessionDto.step`).
     #[serde(default)]
@@ -161,8 +157,6 @@ pub struct SessionPageDto {
 /// its own.
 #[derive(Debug, Clone, Default, Deserialize, Serialize, IntoParams)]
 pub struct SessionListQuery {
-    /// Filter by goal id.
-    pub goal: Option<String>,
     /// Filter by task id.
     pub task: Option<String>,
     /// Filter by a task and each subtask below it. Refused beside `task`.
@@ -178,8 +172,6 @@ pub struct SessionListQuery {
 pub struct SessionPageQuery {
     /// Only sessions of this registry agent (`GET /v1/acp-agents`).
     pub agent: Option<String>,
-    /// Filter by goal id.
-    pub goal: Option<String>,
     /// Filter by task id.
     pub task: Option<String>,
     /// Filter by a task and each subtask below it. Refused beside `task`.

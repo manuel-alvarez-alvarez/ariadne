@@ -12,16 +12,29 @@ pub struct TaskDto {
     /// Present for worker-owned remote tasks. Null for local and legacy tasks.
     #[serde(default)]
     pub execution_context: Option<TaskExecutionContext>,
-    /// The column of its goal's workflow the task is in while it is
+    /// The column of its workflow that the task is in while it is
     /// `in_progress`; null before its first column and once it has ended.
     pub step: Option<String>,
     pub id: String,
-    pub goal_id: Option<String>,
+    /// What a source of the release before reads as the goal of the task. Only
+    /// the report of a task that such a source sent has it
+    /// (http-api-event-stream-and-usage, "Report of a far task between two
+    /// releases").
+    #[serde(default, rename = "goal_id", skip_serializing_if = "Option::is_none")]
+    #[schema(ignore)]
+    pub older_source_goal: Option<String>,
     /// The id of the task that this subtask belongs to. Null for a task with
     /// no parent.
     #[serde(default)]
     #[schema(required = true)]
     pub parent_id: Option<String>,
+    /// The title of the parent as the source sent it, for a subtask that this
+    /// daemon runs for another one: the parent is a task of the source. Null
+    /// for each other task, whose parent a client reads by its id. A daemon of
+    /// the release before sends none.
+    #[serde(default)]
+    #[schema(example = "Add search")]
+    pub parent_title: Option<String>,
     /// The fan-out step of the parent that the subtask belongs to. Null for
     /// a task with no parent.
     #[serde(default)]
@@ -38,10 +51,10 @@ pub struct TaskDto {
     pub steps: Vec<crate::workflows::WorkflowStepDto>,
     /// The pull request operation the task runs (reviewing-a-request,
     /// babysitting-a-request-by-hand), or null for an ordinary task. Such a
-    /// task belongs to no goal.
+    /// task has no parent.
     #[serde(default)]
     pub operation: Option<ariadne_core::workflow::PrOperation>,
-    /// Id of the repository the task works in, one of its goal's.
+    /// Id of the repository the task works in.
     pub repo_id: String,
     pub title: String,
     /// Where the title came from when the user omitted it.
@@ -57,8 +70,8 @@ pub struct TaskDto {
     #[schema(required = true, example = "https://github.com/acme/widgets/issues/12")]
     pub issue_url: Option<String>,
     pub status: TaskStatus,
-    /// The agents staffed on the task, one per column of its goal's
-    /// workflow, in the order the orchestrator listed them. What each one can
+    /// The agents staffed on the task, one per column of its workflow, in the
+    /// order that the create listed them. What each one can
     /// do is the skills it carries.
     pub agents: Vec<TaskAgentDto>,
     /// Ids of tasks that must finish before this one starts.
@@ -72,9 +85,8 @@ pub struct TaskDto {
     /// The branch every column works on, in the one worktree the task has.
     pub branch: String,
     /// The base in effect, which the branch starts from and lands on: the
-    /// base branch named at the create of the goal, or of a task without a
-    /// goal, else the base branch of the repository as it stands now. Empty
-    /// only from a daemon of an older release, which sends none.
+    /// branch of the parent, or the base branch named at the create, else the
+    /// base branch of the repository as it stands now. Empty only from a daemon of an older release, which sends none.
     #[serde(default)]
     #[schema(required = true, example = "main")]
     pub base_branch: String,
@@ -105,7 +117,7 @@ pub struct TaskDto {
     /// the response only.
     pub pr_url: Option<String>,
     /// Why a `failed` or `cancelled` task ended — an agent's own `fail_task`
-    /// reason, a dependency that never landed, a cancelled goal. For a task
+    /// reason, a dependency that never landed, a cancelled parent. For a task
     /// that has not ended, why it waits to start or to start its next
     /// column, for example "Waiting: host malvarez is over capacity (memory
     /// 92 %)" (hosts). While `wait` is `approval`, the report of the agent
@@ -121,7 +133,7 @@ pub struct TaskDto {
     pub tree_usage: TokenUsageDto,
     pub created_at: String,
     pub updated_at: String,
-    /// The host the task runs on: `local` for a task on the goal's own
+    /// The host the task runs on: `local` for a task on this
     /// daemon, else the name of a host (`GET /v1/hosts`).
     #[serde(default = "local_host")]
     #[schema(example = "local")]
@@ -168,12 +180,12 @@ pub struct SubtaskCountDto {
     pub failed: u64,
 }
 
-/// The host of a task that names none: the goal's own daemon.
+/// The host of a task that names none: this daemon.
 pub(crate) fn local_host() -> String {
     LOCAL_HOST.into()
 }
 
-/// The name of the goal's own daemon as a task's host.
+/// The name of this daemon as a task's host.
 pub const LOCAL_HOST: &str = "local";
 
 /// What a task cost, by who spent it: one entry per agent that has a session
@@ -248,7 +260,7 @@ pub struct TaskAgentDto {
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct AgentAssignment {
-    /// The id of the workflow column this agent works, one of the goal's
+    /// The id of the workflow column this agent works, one of the task's
     /// columns. A task takes one agent per column, and a column named twice
     /// is refused. Omitted only for the one agent of a task with no workflow.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -293,33 +305,11 @@ impl AgentAssignment {
     }
 }
 
+/// Replace a provisional title with the owning agent's title.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
-pub struct CreateTaskRequest {
+pub struct SetTitleRequest {
     pub title: String,
-    #[serde(default)]
-    pub description: String,
-    /// Repository id. Defaults to the goal's repository.
-    pub repo_id: Option<String>,
-    /// The agents to staff: one per column of the goal's workflow, each with
-    /// its own model. A column left out is refused by its name.
-    pub agents: Vec<AgentAssignment>,
-    /// Task ids this task depends on.
-    #[serde(default)]
-    pub depends_on: Vec<String>,
-    /// The host to run the task on: `local` for this daemon, else a `ready`
-    /// host of `GET /v1/hosts`. Omitted = the daemon places the task on the
-    /// best eligible host when the task can start; a task with an `origin_task_id` stays on this
-    /// daemon. New remote tasks become worker drafts during planning. The
-    /// source authorizes execution after the approval and the dependencies.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schema(example = "worker")]
-    pub host: Option<String>,
-    /// On a linked goal only: the id of the far task on the goal's daemon
-    /// that this task runs. The goal holds one task for each. A repeated
-    /// create answers `200` with the task the goal already holds.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub origin_task_id: Option<String>,
 }
 
 /// Body of `POST /v1/tasks/{id}/move`: the host a task with no running agent
@@ -388,16 +378,10 @@ pub struct TaskTransitionDto {
 
 #[derive(Debug, Clone, Default, Deserialize, Serialize, IntoParams)]
 pub struct TaskListQuery {
-    /// List tasks without a goal.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub no_goal: bool,
-    /// List the tasks of the goals that are planning or active, ended tasks
-    /// too, and each tree whose task with no goal and no parent is pending,
-    /// ready or in progress, with each subtask of it, ended ones too.
+    /// List each tree whose task with no parent is pending, ready or in
+    /// progress, with each subtask of it, ended ones too.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub live: bool,
-    /// Filter by goal id.
-    pub goal: Option<String>,
     /// List the tasks with no parent.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub top: bool,
@@ -410,7 +394,7 @@ pub struct TaskListQuery {
     /// Filter by status.
     pub status: Option<TaskStatus>,
     /// The task that runs this far task of another daemon (hosts), in whatever
-    /// goal and status: one task at most.
+    /// status: one task at most.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origin_task_id: Option<String>,
     /// Max tasks in the page (default 50, cap 200).
@@ -432,9 +416,6 @@ impl TaskListQuery {
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct TaskRowDto {
     pub id: String,
-    /// Absent for a task with no goal.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub goal_id: Option<String>,
     /// The parent of a subtask (`TaskDto.parent_id`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent_id: Option<String>,
@@ -449,7 +430,7 @@ pub struct TaskRowDto {
     /// The column the task is in while it is `in_progress`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub step: Option<String>,
-    /// The columns of a task that has no goal here to read them from.
+    /// The columns of the task (`TaskDto.steps`), in short.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub steps: Vec<TaskRowStepDto>,
     /// What the one agent of a task with no workflow runs on. Absent for a
@@ -576,20 +557,12 @@ pub struct TaskRowAgentDto {
 pub struct TaskRowContext {
     /// Persistent daemon ID of the worker that owns execution.
     pub execution_owner: String,
-    /// Absent for a task that has no goal.
+    /// The parent on the source. Absent for a task with no parent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub source_goal: Option<TaskRowGoal>,
-    /// The source of a task that has no goal.
+    pub source_parent: Option<RemoteTaskParent>,
+    /// The daemon that the task belongs to.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_daemon_id: Option<String>,
-}
-
-/// The goal of a worker's task, on the daemon that owns the goal.
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-pub struct TaskRowGoal {
-    pub daemon_id: String,
-    pub goal_id: String,
-    pub title: String,
 }
 
 impl RemoteTaskProtocol {
@@ -649,15 +622,10 @@ impl TaskRowDto {
             host_daemon_id: Some(task.host_daemon_id).filter(|id| id != daemon_id),
             execution_context: task.execution_context.map(|context| TaskRowContext {
                 execution_owner: context.execution_owner,
-                source_goal: context.source_goal.map(|goal| TaskRowGoal {
-                    daemon_id: goal.daemon_id,
-                    goal_id: goal.goal_id,
-                    title: goal.title,
-                }),
+                source_parent: context.source_parent,
                 source_daemon_id: context.source_daemon_id,
             }),
             id: task.id,
-            goal_id: task.goal_id,
             title: task.title,
             status: task.status,
             step: task.step,
@@ -741,16 +709,6 @@ pub struct SendBackRequest {
     pub note: String,
 }
 
-/// Durable source identity. Connection aliases and tunnel addresses are not identities.
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-#[serde(deny_unknown_fields)]
-pub struct SourceGoalReference {
-    pub daemon_id: String,
-    pub goal_id: String,
-    pub title: String,
-    pub description: String,
-}
-
 /// Saved workflow columns; catalog edits do not change these columns.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
@@ -759,13 +717,27 @@ pub struct TaskWorkflowContext {
     pub steps: Vec<crate::workflows::WorkflowStepDto>,
 }
 
-/// Worker context sufficient for task inspection without a local goal.
+/// Worker context sufficient for task inspection with no task for the parent.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct TaskExecutionContext {
-    /// Null for a task that has no goal.
-    pub source_goal: Option<SourceGoalReference>,
+    /// The parent on the source. Null for a task with no parent.
+    #[serde(default)]
+    #[schema(required = true)]
+    pub source_parent: Option<RemoteTaskParent>,
+    /// The goal that a source of the release before named in its draft, as it
+    /// sent it: that source checks it on each report
+    /// (http-api-event-stream-and-usage, "Report of a far task between two
+    /// releases"). Absent for each other task.
+    #[serde(
+        default,
+        rename = "source_goal",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schema(ignore)]
+    pub older_source_goal: Option<serde_json::Value>,
+    /// The persistent daemon ID of the source. A connection alias or a tunnel
+    /// address is no identity.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    /// Source identity for goal-less work. Goal work uses source_goal.daemon_id.
     pub source_daemon_id: Option<String>,
     /// Persistent daemon ID of the worker that owns execution.
     pub execution_owner: String,
@@ -807,10 +779,18 @@ pub struct CreateRemoteTaskRequest {
     /// The issue that the task came from. Needs `task-tree-v1`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub issue_url: Option<String>,
-    /// Null for a task that has no goal.
-    pub source_goal: Option<SourceGoalReference>,
+    /// The goal of a source of the release before. A new draft of such a source
+    /// is refused, and the repeated create of an older one still reads (hosts,
+    /// "Draft of a source of an older release").
+    #[serde(
+        default,
+        rename = "source_goal",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schema(ignore)]
+    pub older_source_goal: Option<serde_json::Value>,
+    /// The persistent daemon ID of the source.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    /// Source identity for goal-less work. Goal work uses source_goal.daemon_id.
     pub source_daemon_id: Option<String>,
     pub workflow: TaskWorkflowContext,
     pub agents: Vec<AgentAssignment>,
@@ -960,7 +940,7 @@ pub const SOURCE_DEPENDENCY_CONTROLS: &str = "source-dependency-controls-v1";
 /// a copy with `POST /v1/remote-tasks/{id}/revoke` (hosts).
 pub const TASK_MOVES: &str = "task-moves-v1";
 
-/// A worker takes and fetches the named base of a remote draft or linked goal.
+/// A worker takes and fetches the named base of a remote draft.
 pub const NAMED_BASE: &str = "named-base-v1";
 
 /// The worker accepts title provenance for standalone tasks.
@@ -1049,4 +1029,28 @@ pub struct CreateStandaloneTaskRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(example = "release/2.1")]
     pub base_branch: Option<String>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::TaskDto;
+
+    /// A report of a daemon of the release before has no base, and the goal
+    /// that it names is read past.
+    #[test]
+    fn a_task_of_an_older_daemon_is_read() {
+        let task: TaskDto = serde_json::from_value(serde_json::json!({
+            "id": "task", "goal_id": "goal", "repo_id": "repo", "title": "Search",
+            "description": "", "status": "pending", "step": null, "agents": [],
+            "depends_on": [], "branch": "search", "worktree_path": null, "stalled": false,
+            "merge_commit": null, "pr_url": null, "reason": null,
+            "usage": {"total": {"input_tokens": 0, "cached_input_tokens": 0, "output_tokens": 0},
+                      "agents": []},
+            "created_at": "then", "updated_at": "then",
+        }))
+        .unwrap();
+        assert_eq!(task.base_branch, "");
+        assert_eq!((task.parent_id, task.parent_title), (None, None));
+        assert_eq!(task.older_source_goal.as_deref(), Some("goal"));
+    }
 }

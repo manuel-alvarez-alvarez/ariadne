@@ -503,7 +503,7 @@ describe("task lists", () => {
   it("reads each task above a far subtask again, and the lists that show one", () => {
     const far = {
       execution_context: {
-        source_goal: null,
+        source_parent: null,
         source_daemon_id: "source",
         execution_owner: "worker",
         workflow: { name: "saved", steps: [] },

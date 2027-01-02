@@ -44,13 +44,11 @@ pub(super) async fn call_ctx(store: &Store, headers: &HeaderMap) -> ApiResult<Ca
         // The agent of a fan-out step is a step agent on its own task. It
         // is the orchestrator of the subtasks of its step alone, which
         // [`task_ctx`] gives it.
-        Some(Seat::Orchestrator) if session.orchestrates_task() => Actor::Agent,
-        Some(Seat::Orchestrator) => Actor::Orchestrator,
         // A review or keeper session (reviewing-a-request,
         // babysitting-a-request-by-hand) acts on its request alone, through the
         // request routes; on a task it has the authority of an agent that works
         // none, which is what every task route then refuses.
-        Some(Seat::Agent | Seat::Reviewer | Seat::Keeper | Seat::Explainer) => Actor::Agent,
+        Some(_) => Actor::Agent,
     };
     Ok(CallCtx {
         actor,

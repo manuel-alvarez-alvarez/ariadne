@@ -1,4 +1,4 @@
-//! `task ls` shows the host of each task of a goal (command-line-interface,
+//! `task ls` shows the host of each task (command-line-interface,
 //! "Host column of the task list" to "Projected task shown once").
 use ariadne_api::tasks::{TaskDto, TaskPageDto, TaskRowDto, TaskUsageDto};
 use ariadne_core::TaskStatus;
@@ -18,6 +18,8 @@ fn task(id: &str, title: &str, host: &str, host_unreachable: bool) -> Value {
         workflow: None,
         steps: Vec::new(),
         execution_context: None,
+        older_source_goal: None,
+        parent_title: None,
         parent_id: None,
         parent_step: None,
         subtasks: Vec::new(),
@@ -26,7 +28,6 @@ fn task(id: &str, title: &str, host: &str, host_unreachable: bool) -> Value {
         step: None,
         operation: None,
         id: id.into(),
-        goal_id: Some("01GOAL".into()),
         repo_id: "01REPO".into(),
         title: title.into(),
         description: String::new(),
@@ -247,10 +248,10 @@ async fn all_hosts_keep_the_daemon_host_first_and_name_each_task_host_second() {
 }
 
 #[tokio::test]
-async fn inspect_remote_task_without_a_worker_goal() {
+async fn inspect_remote_task_with_the_steps_of_its_source() {
     let mut remote = task("01REMOTE", "remote-task", "build", true);
     remote["execution_context"] = json!({
-        "source_goal": {"daemon_id":"source", "goal_id":"01GOAL", "title":"Source", "description":""},
+        "source_daemon_id": "source",
         "execution_owner":"worker", "workflow":{"name":"saved-flow", "steps":[{"id":"build", "title":"Saved build", "description":"", "skills":[], "ranks":[]}]},
         "revision":1, "authorized":true, "authorized_revision":1
     });
@@ -278,7 +279,7 @@ async fn inspect_remote_task_without_a_worker_goal() {
 #[tokio::test]
 async fn all_hosts_show_a_projected_task_once() {
     let mut remote = task("01REMOTE", "unique-remote", "local", false);
-    remote["execution_context"] = json!({"source_goal":{"daemon_id":"source", "goal_id":"01GOAL", "title":"Source", "description":""}, "execution_owner":"worker", "workflow":{"name":"saved", "steps":[]}, "revision":1, "authorized":true, "authorized_revision":1});
+    remote["execution_context"] = json!({"source_daemon_id":"source", "execution_owner":"worker", "workflow":{"name":"saved", "steps":[]}, "revision":1, "authorized":true, "authorized_revision":1});
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let worker_endpoint = format!("http://{}", listener.local_addr().unwrap());
     let worker_task = remote.clone();

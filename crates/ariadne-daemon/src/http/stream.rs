@@ -99,7 +99,7 @@ pub(super) async fn stream(
         )),
         None => None,
     };
-    let (goal, task) = (q.goal, q.task);
+    let task = q.task;
     // Open before the stream returns, so a post sent once the source holds
     // this stream finds it.
     let posts = q
@@ -151,7 +151,7 @@ pub(super) async fn stream(
                 }
                 // Filtered out: keep waiting rather than end the stream.
                 event
-                    .matches(goal.as_deref(), task.as_deref())
+                    .matches(task.as_deref())
                     .then(|| sse::identified_event(event.event.kind(), event.event.payload()))
             },
             move |missed| {

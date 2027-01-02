@@ -187,8 +187,8 @@ pub(crate) fn render_table(
 /// across every group at once, so a header lands in the same place in each of
 /// them.
 ///
-/// `ariadne attention` prints a section per goal, and fitting each section on
-/// its own is what made its columns jump between two goals of one screen.
+/// Fitting each section on its own is what made the columns jump between two
+/// sections of one screen.
 /// The groups come back in the order they were given, one string each.
 pub(crate) fn render_groups(
     columns: &[Column],

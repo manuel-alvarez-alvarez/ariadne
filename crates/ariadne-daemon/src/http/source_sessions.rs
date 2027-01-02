@@ -17,11 +17,10 @@ use super::{
 /// How many far tasks of one host the listing reads at once.
 const LIST_READS: usize = 8;
 
-/// The far tasks whose worker sessions a listing adds: those of its goal, of
-/// its one task, or of a task with each subtask below it.
+/// The far tasks whose worker sessions a listing adds: those of its
+/// one task, or of a task with each subtask below it.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct FarScope<'a> {
-    pub(crate) goal: Option<&'a str>,
     pub(crate) task: Option<&'a str>,
     pub(crate) tree: Option<&'a str>,
 }
@@ -35,24 +34,14 @@ pub(super) async fn list(
     scope: FarScope<'_>,
 ) -> ApiResult<(Vec<SessionEntryDto>, Vec<String>)> {
     let tasks = match (scope.task, scope.tree) {
-        (Some(task), _) => Some(vec![task.to_string()]),
-        (None, Some(tree)) => Some(state.store.tree_task_ids(tree).await?),
-        (None, None) => None,
-    };
-    let references = match (scope.goal, tasks) {
-        (goal, Some(tasks)) => {
-            let mut references = Vec::new();
-            for task in tasks {
-                references.extend(state.store.source_task_reference(&task).await?);
-            }
-            references.retain(|reference: &SourceTaskReference| {
-                goal.is_none_or(|goal| reference.goal_id == goal)
-            });
-            references
-        }
-        (Some(goal), None) => state.store.goal_source_task_references(goal).await?,
+        (Some(task), _) => vec![task.to_string()],
+        (None, Some(tree)) => state.store.tree_task_ids(tree).await?,
         (None, None) => Vec::new(),
     };
+    let mut references = Vec::new();
+    for task in tasks {
+        references.extend(state.store.source_task_reference(&task).await?);
+    }
     let mut hosts: BTreeMap<String, Vec<SourceTaskReference>> = BTreeMap::new();
     for reference in references {
         hosts
@@ -108,8 +97,6 @@ async fn host_rows(
                         .into_iter()
                         .map(|mut entry| {
                             entry.id = format!("far~{}~{}", reference.id, entry.id);
-                            entry.goal_id =
-                                (!reference.goal_id.is_empty()).then(|| reference.goal_id.clone());
                             entry.task_id = Some(reference.id.clone());
                             entry.host = reference.host.clone();
                             entry.host_daemon_id = reference.worker_id.clone();
@@ -155,7 +142,6 @@ async fn task_rows(
 
 /// `GET /v1/events` of a far session (`far~TASK~SESSION`), or of a far task
 /// with no session, read from the worker under the source scope (hosts).
-/// The worker holds no source goal, so `goal` is checked here and not sent.
 pub(super) async fn events(
     state: &AppState,
     headers: &axum::http::HeaderMap,
@@ -165,15 +151,22 @@ pub(super) async fn events(
     page: ariadne_api::Page,
 ) -> ApiResult<Response> {
     let ctx = super::caller::task_ctx(&state.store, headers, &reference.id).await?;
-    super::source_tasks::check_scope(&ctx, &reference)?;
+    super::caller::ensure_task_scope(&ctx, &reference.id)?;
     if query
         .task
         .as_deref()
         .is_some_and(|task| task != reference.id)
-        || query
-            .goal
-            .as_deref()
-            .is_some_and(|goal| goal != reference.goal_id)
+    {
+        return Ok(axum::Json(Vec::<AgentEventDto>::new()).into_response());
+    }
+    // The worker holds no parent of this task, so `tree` is read here and not
+    // sent.
+    if let Some(tree) = &query.tree
+        && !state
+            .store
+            .tree_task_ids(tree)
+            .await?
+            .contains(&reference.id)
     {
         return Ok(axum::Json(Vec::<AgentEventDto>::new()).into_response());
     }
@@ -245,7 +238,7 @@ pub(super) async fn route(
     suffix: &str,
 ) -> ApiResult<Response> {
     let ctx = super::caller::task_ctx(&state.store, request.headers(), &reference.id).await?;
-    super::source_tasks::check_scope(&ctx, &reference)?;
+    super::caller::ensure_task_scope(&ctx, &reference.id)?;
     if request.method() != Method::GET
         && !matches!(
             ctx.actor,
@@ -264,11 +257,9 @@ pub(super) async fn route(
     }
     if request.method() != Method::GET
         && !matches!(suffix, "kill" | "console/cancel")
-        && !reference.goal_id.is_empty()
-        && state.store.get_goal(&reference.goal_id).await?.status()
-            == ariadne_core::GoalStatus::Cancelled
+        && reference.cancel_requested != 0
     {
-        return Err(ApiError::conflict("the source goal is cancelled"));
+        return Err(ApiError::conflict("the task is cancelled"));
     }
     let client = super::tasks::far_client(state, &reference.host)?;
     let session: SessionDto = client

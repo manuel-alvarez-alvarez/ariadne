@@ -1,13 +1,13 @@
 //! Workflow repository.
 //!
 //! A workflow is an ordered list of steps that a task walks from its first
-//! commit to its landing. Every goal runs on one. Ariadne ships its own
+//! commit to its landing. Every task runs on one. Ariadne ships its own
 //! (`defaults::BUILTIN_WORKFLOWS`) and the user adds and edits their own, the
 //! same way a skill is: a built-in is stored with a `NULL` document while it
 //! runs on the text Ariadne ships, and a reset is a `NULL` rather than a copy
 //! of the default.
 //!
-//! Goals and tasks save their workflow columns, so a workflow that they alone
+//! Tasks save their workflow columns, so a workflow that they alone
 //! name is free to delete. A repository default and an include of another
 //! workflow each keep a reference to the catalog name that blocks a deletion.
 
@@ -20,7 +20,7 @@ use crate::defaults::{
     is_pr_operation_workflow,
 };
 use crate::query::Filtered;
-use crate::{Change, GoalStep, Result, SkillSeat, Store, StoreError, Workflow, not_found, now};
+use crate::{Change, Result, SkillSeat, Store, StoreError, TaskStep, Workflow, not_found, now};
 
 #[derive(Debug, Clone)]
 pub struct NewWorkflow {
@@ -65,7 +65,7 @@ impl Store {
     /// workflow of the user's own where somebody wrote a document over it, or
     /// dropped outright where nothing did. A repository whose default is
     /// dropped gets [`DEFAULT_WORKFLOW`] (repositories-branches-and-worktrees,
-    /// "Default workflow at the upgrade"). Each goal and each task keeps the
+    /// "Default workflow at the upgrade"). Each task keeps the
     /// name and the columns that it saved.
     pub(crate) async fn seed_builtin_workflows(&self) -> Result<()> {
         let mut tx = self.w().begin().await?;
@@ -160,7 +160,7 @@ impl Store {
         let catalog = catalog_of(&self.list_workflows().await?);
         Ok(workflow
             .task_steps(&catalog)
-            .is_ok_and(|steps| steps.iter().any(GoalStep::fans_out)))
+            .is_ok_and(|steps| steps.iter().any(TaskStep::fans_out)))
     }
 
     pub async fn list_workflows(&self) -> Result<Vec<Workflow>> {
@@ -225,7 +225,7 @@ impl Store {
     /// reset rather than removed.
     ///
     /// A repository naming it as its default blocks the delete, and so does
-    /// an include of another workflow. A goal or a task naming it does not:
+    /// an include of another workflow. A task naming it does not:
     /// each of them saved its columns.
     ///
     /// The check and the delete run in the one transaction that commits them,
@@ -315,7 +315,7 @@ impl Store {
                 ),
             )));
         }
-        // The goals of a pull request operation record these names, and no
+        // The tasks of a pull request operation record these names, and no
         // workflow of the catalog runs them (reviewing-a-request,
         // babysitting-a-request-by-hand).
         if is_pr_operation_workflow(name) {
@@ -410,37 +410,11 @@ impl Workflow {
     /// subflow and each parallel step with its members (workflows, "Expansion
     /// of an include"). Refused where the document does not parse, and where
     /// its expansion breaks a rule.
-    pub(crate) fn task_steps(&self, catalog: &WorkflowCatalog) -> Result<Vec<GoalStep>> {
+    pub(crate) fn task_steps(&self, catalog: &WorkflowCatalog) -> Result<Vec<TaskStep>> {
         let steps = catalog
             .expand(&self.readable()?)
             .map_err(|e| StoreError::Invalid(format!("workflow {} cannot run: {e}", self.name)))?;
         Ok(saved_list(&steps.iter().collect::<Vec<_>>()))
-    }
-
-    /// The columns that a goal on this workflow saves. A goal runs agent steps
-    /// alone: its orchestrator creates each of its tasks.
-    pub(crate) fn goal_columns(&self) -> Result<Vec<GoalStep>> {
-        let refused = |part: String| {
-            StoreError::Invalid(format!(
-                "a goal on the workflow {} cannot run {part}; create a task on it",
-                self.name
-            ))
-        };
-        let parsed = self.readable()?;
-        let steps = parsed.steps.iter().map(|entry| match entry {
-            WorkflowEntry::Include(include) => {
-                Err(refused(format!("the include of {}", include.workflow)))
-            }
-            WorkflowEntry::Step(step) if !step.members.is_empty() => Err(refused(format!(
-                "the parallel list of the step {}",
-                step.id
-            ))),
-            WorkflowEntry::Step(step) if step.subflow.is_some() => {
-                Err(refused(format!("the subflow of the step {}", step.id)))
-            }
-            WorkflowEntry::Step(step) => Ok(step.as_ref()),
-        });
-        Ok(saved_list(&steps.collect::<Result<Vec<_>>>()?))
     }
 
     fn readable(&self) -> Result<workflow::Workflow> {
@@ -454,12 +428,12 @@ impl Workflow {
 }
 
 /// The saved form of a list of expanded `steps`.
-fn saved_list(steps: &[&WorkflowStep]) -> Vec<GoalStep> {
+fn saved_list(steps: &[&WorkflowStep]) -> Vec<TaskStep> {
     steps
         .iter()
         .enumerate()
         .map(|(ordinal, step)| {
-            let mut saved = GoalStep::of(ordinal, step);
+            let mut saved = TaskStep::of(ordinal, step);
             saved.subflow = step.subflow.as_ref().map(|subflow| {
                 // An expanded list holds no include.
                 let steps: Vec<&WorkflowStep> = subflow

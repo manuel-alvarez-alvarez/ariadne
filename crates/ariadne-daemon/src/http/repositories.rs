@@ -325,7 +325,7 @@ pub(super) fn bad(e: impl std::fmt::Display) -> ApiError {
     ApiError::bad_request(e.to_string())
 }
 
-/// An absolute path, the first of the checks goal creation makes before it
+/// An absolute path, the first of the checks task creation makes before it
 /// writes a repo down.
 pub(super) fn repo_path(raw: &str) -> Result<PathBuf, ApiError> {
     let path = PathBuf::from(raw);

@@ -30,7 +30,7 @@ pub enum Exit {
     Usage = 2,
     /// Nothing answered at the endpoint.
     Unreachable = 3,
-    /// No goal, task, session, repository or profile of that name.
+    /// No task, session, repository or profile of that name.
     NotFound = 4,
     /// The daemon refused: the thing is not in a state that allows it.
     Conflict = 5,
@@ -399,7 +399,7 @@ mod tests {
         assert_eq!(exit(&Failure::usage("refusing").err()), Exit::Usage);
         assert_eq!(exit(&Failure::not_found("no task").err()), Exit::NotFound);
         assert_eq!(
-            exit(&Failure::conflict("goal is planning").err()),
+            exit(&Failure::conflict("task is running").err()),
             Exit::Conflict,
             "a refusal we saw coming exits as the daemon's own would have"
         );

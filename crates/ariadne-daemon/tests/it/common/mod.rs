@@ -42,8 +42,8 @@ use ariadne_api::stream::DomainEvent;
 use ariadne_core::acp::LaunchConfig;
 use ariadne_core::models::agent_of;
 use ariadne_core::{
-    Actor, AttentionReason, ForgeKind, GoalStatus, Landing, PermissionMode, Seat, SessionStatus,
-    TaskStatus,
+    Actor, AttentionReason, ForgeKind, Landing, PermissionMode, Seat, SessionStatus, TaskStatus,
+    TaskWait,
 };
 use ariadne_daemon::acp::AcpLaunch;
 use ariadne_daemon::acp_discovery::IndexFetch;
@@ -59,9 +59,9 @@ use ariadne_daemon::telemetry::{self, Telemetry};
 use ariadne_daemon::timeouts::Timeouts;
 use ariadne_daemon::transcript::TranscriptHomes;
 use ariadne_store::{
-    AgentPin, AgentSession, Goal, NewAgentEvent, NewGoal, NewRepository, NewSession, NewTask,
-    NewTaskAgent, Repository, RepositoryUpdate, SessionFilter, SetForgeIntegration, Store, Task,
-    TaskAgent, TaskFilter,
+    AgentPin, AgentSession, NewAgentEvent, NewRepository, NewSession, NewStandaloneTask,
+    NewSubtask, NewTaskAgent, NewWorkflow, Repository, RepositoryUpdate, SessionFilter,
+    SetForgeIntegration, Store, Task, TaskAgent,
 };
 
 /// How long a test waits for something the daemon does off the request path —
@@ -612,7 +612,6 @@ impl HarnessBuilder {
             self.timeouts,
             transcript_homes(dir.path()),
         )
-        .with_events(bus.clone())
         .with_places(
             config.root.clone(),
             std::path::PathBuf::from(env!("CARGO_BIN_EXE_ariadned")),
@@ -699,7 +698,6 @@ impl HarnessBuilder {
             agent_registry,
             ai_permissions,
             reply_locks: Default::default(),
-            plan_locks: Default::default(),
             base_fetches: ariadne_daemon::base_fetch::BaseFetches::new(
                 self.timeouts.base_fetch_reuse,
             ),
@@ -1320,13 +1318,7 @@ impl Harness {
                     .unwrap()
                     .repository_id
             }
-            (None, None) => {
-                self.store
-                    .get_goal_repository(session.goal_id.as_deref().unwrap())
-                    .await
-                    .unwrap()
-                    .id
-            }
+            (None, None) => panic!("the session names no task and no request"),
         };
         let cwd = session
             .worktree_path
@@ -1379,7 +1371,6 @@ impl Harness {
                 repository_id,
                 repository_path: String::new(),
                 permission_mode: PermissionMode::Auto,
-                orchestrated_goal: None,
                 default_mode: false,
             })
             .await
@@ -1462,13 +1453,13 @@ impl Harness {
 
 // -- seeding ----------------------------------------------------------------
 
-/// One goal with one task, the repository behind it, and the agents staffed
-/// on the task: one per column of the goal's workflow, in column order.
+/// One parent with one subtask, the repository behind them, and the agents
+/// staffed on the subtask: one per column of its workflow, in column order.
 ///
-/// The orchestrator is not among them: a goal has exactly one, it is the one
-/// agent type Ariadne defines, and nothing staffs it.
+/// The orchestrator is not among them: it is the agent of the one step of the
+/// parent.
 pub(crate) struct Cast {
-    pub goal: Goal,
+    pub parent: Task,
     pub task: Task,
     pub repo: Repository,
     /// The agents of the task, one per column, in column order.
@@ -1566,10 +1557,9 @@ impl Harness {
     /// directory that exists, since an orchestrator is started in it, but only
     /// the tests that start a column's agent ever have git look at it.
     ///
-    /// The default of a new repository is `specification`, which a goal
-    /// cannot run on and which takes four agents. The tests of one task or
-    /// one goal need the three steps of the small workflow, so the harness
-    /// names it. A test of the default registers its repository itself.
+    /// The default of a new repository is `specification`, which takes four
+    /// agents. The tests of one task need the three steps of the small
+    /// workflow, so the harness names it. A test of the default registers its repository itself.
     pub(crate) async fn repository(&self, path: &Path) -> Repository {
         std::fs::create_dir_all(path).unwrap();
         self.store
@@ -1601,6 +1591,17 @@ impl Harness {
             .unwrap();
     }
 
+    /// Let the subtask `id` land by a request, as the upgrade leaves the task of
+    /// a goal whose repository lands so: a subtask of this release lands on the
+    /// branch of its parent.
+    pub(crate) async fn task_lands_by_request(&self, id: &str) {
+        sqlx::query("UPDATE tasks SET landing = 'pr' WHERE id = ?")
+            .bind(id)
+            .execute(&self.db)
+            .await
+            .unwrap();
+    }
+
     /// Set how a repository's sessions answer their permission requests.
     pub(crate) async fn set_permission_mode(&self, repo: &Repository, mode: PermissionMode) {
         self.store
@@ -1618,70 +1619,132 @@ impl Harness {
             .unwrap();
     }
 
-    /// A goal still in planning, on a repository of its own, pinned to the
-    /// stub as [`Self::cast`] pins its own, on the repository's default
+    /// A parent on its one step `plan`, whose agent has still to pass it, on a
+    /// repository of its own. Each subtask runs the repository's default
     /// workflow.
-    pub(crate) async fn goal(&self) -> (Goal, Repository) {
+    pub(crate) async fn parent(&self) -> (Task, Repository) {
         let repo = self.repository(&self.at("repo")).await;
-        let goal = self.goal_on(&repo, test_pin()).await;
-        (goal, repo)
+        let parent = self.parent_on(&repo, test_pin()).await;
+        (parent, repo)
     }
 
-    /// A goal on `repo`'s default workflow.
-    pub(crate) async fn goal_on(&self, repo: &Repository, pin: AgentPin) -> Goal {
-        self.goal_running(repo, pin, None).await
+    /// The same on `repo`, with its orchestrator on `pin`.
+    pub(crate) async fn parent_on(&self, repo: &Repository, pin: AgentPin) -> Task {
+        self.parent_running(repo, pin, None).await
     }
 
-    /// A goal on the named workflow: None is what a goal gets when its
-    /// creator says nothing, which is its repository's default.
-    pub(crate) async fn goal_running(
+    /// The same, where each subtask runs the named workflow: None is the
+    /// default of the repository.
+    pub(crate) async fn parent_running(
         &self,
         repo: &Repository,
         pin: AgentPin,
         workflow: Option<&str>,
-    ) -> Goal {
-        self.store
-            .create_goal(NewGoal {
-                base_branch: None,
-                workflow: workflow.map(str::to_string),
-                issue_url: None,
-                title: "Ship the UI".into(),
-                description: "desc".into(),
-                repository_id: repo.id.clone(),
-                pin,
-            })
-            .await
-            .unwrap()
+    ) -> Task {
+        self.make_parent(NewStandaloneTask {
+            repo_id: repo.id.clone(),
+            title: "Ship the UI".into(),
+            description: "desc".into(),
+            workflow: workflow.map(str::to_string),
+            agents: vec![NewTaskAgent::new("plan", Vec::<String>::new(), pin)],
+            base_branch: None,
+            issue_url: None,
+        })
+        .await
     }
 
-    /// A goal as an earlier release created it from `body`, and as the route of
-    /// the goal answers it. No route creates one any more, so it is written in
-    /// the store.
-    pub(crate) async fn create_goal<T: serde::de::DeserializeOwned>(
+    /// The same on the named base `base`, which each subtask lands on too.
+    pub(crate) async fn parent_on_base(
         &self,
-        body: serde_json::Value,
-    ) -> T {
-        let text = |field: &str| body[field].as_str().map(str::to_string);
-        let goal = self
-            .store
-            .create_goal(NewGoal {
-                base_branch: text("base_branch"),
-                workflow: text("workflow"),
-                issue_url: text("issue_url"),
-                title: text("title").unwrap_or_default(),
-                description: text("description").unwrap_or_default(),
-                repository_id: text("repository_id").unwrap(),
-                pin: AgentPin {
-                    model: text("model").unwrap(),
-                    effort: text("effort"),
-                },
+        repo: &Repository,
+        workflow: Option<&str>,
+        base: &str,
+    ) -> Task {
+        self.make_parent(NewStandaloneTask {
+            repo_id: repo.id.clone(),
+            title: "Ship the UI".into(),
+            description: "desc".into(),
+            workflow: workflow.map(str::to_string),
+            agents: vec![NewTaskAgent::new("plan", Vec::<String>::new(), test_pin())],
+            base_branch: Some(base.into()),
+            issue_url: None,
+        })
+        .await
+    }
+
+    /// The parent that `body`, a body of `POST /v1/tasks`, asks for, as the
+    /// route of the task answers it. Its one agent is the orchestrator, and
+    /// `workflow` names the one that each subtask runs.
+    pub(crate) async fn create_parent<T: DeserializeOwned>(&self, body: serde_json::Value) -> T {
+        let text = |value: &serde_json::Value| value.as_str().map(str::to_string);
+        let pin = AgentPin {
+            model: text(&body["agents"][0]["model"]).unwrap(),
+            effort: text(&body["agents"][0]["effort"]),
+        };
+        let parent = self
+            .make_parent(NewStandaloneTask {
+                repo_id: text(&body["repo_id"]).unwrap(),
+                title: text(&body["title"]).unwrap_or_default(),
+                description: text(&body["description"]).unwrap_or_default(),
+                workflow: text(&body["workflow"]),
+                agents: vec![NewTaskAgent::new("plan", Vec::<String>::new(), pin)],
+                base_branch: text(&body["base_branch"]),
+                issue_url: text(&body["issue_url"]),
             })
-            .await
-            .unwrap();
+            .await;
         if self.sched.is_some() {
-            self.notify_goal(&goal.id);
+            self.notify(&parent.id);
         }
-        self.get(&format!("/v1/goals/{}", goal.id)).await
+        self.get(&format!("/v1/tasks/{}", parent.id)).await
+    }
+
+    /// A parent in the shape that the upgrade gives one
+    /// (goal-and-task-lifecycle, "Goal at the upgrade"): one fan-out step,
+    /// and no branch of its own, so that a subtask lands on the base branch
+    /// of the repository. `new.workflow` names the one that each subtask runs.
+    async fn make_parent(&self, mut new: NewStandaloneTask) -> Task {
+        let workflow = match new.workflow.take() {
+            Some(workflow) => workflow,
+            None => {
+                let repo = self.store.get_repository(&new.repo_id).await.unwrap();
+                repo.default_workflow
+            }
+        };
+        let around = format!("around-{workflow}");
+        if self.store.get_workflow(&around).await.is_err() {
+            self.store
+                .create_workflow(NewWorkflow {
+                    name: around.clone(),
+                    document: format!(
+                        "name: {around}\nsteps:\n  - id: plan\n    title: Plan\n    \
+                         skills: [orchestration]\n    subflow:\n      - include: {workflow}\n"
+                    ),
+                })
+                .await
+                .unwrap();
+        }
+        new.workflow = Some(around.clone());
+        let task = self.store.create_standalone_task(new).await.unwrap();
+        self.store.delete_workflow(&around).await.unwrap();
+        // The bus has read the row of the create before the rest of it is
+        // written behind the store's back.
+        sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+            "BEGIN IMMEDIATE;
+             UPDATE tasks SET status = 'in_progress', step = 'plan', branch = '' WHERE id = '{id}';
+             UPDATE task_workflows SET workflow = 'plan-build' WHERE task_id = '{id}';
+             INSERT INTO task_transitions
+                 (id, task_id, from_status, to_status, actor, reason, created_at, to_step)
+             VALUES ('{entry}', '{id}', 'ready', 'in_progress', 'daemon',
+                     'The task starts.', '{at}', 'plan');
+             COMMIT;",
+            id = task.id,
+            entry = ariadne_core::id::new_id(),
+            at = task.created_at,
+        )))
+        .execute(&self.db)
+        .await
+        .unwrap();
+        self.store.get_task(&task.id).await.unwrap()
     }
 
     /// A task with no workflow as an earlier release created it from the body
@@ -1734,52 +1797,86 @@ impl Harness {
         self.store.get_task(task_id).await.unwrap()
     }
 
-    /// A task on a goal, staffed with one agent per column of the goal's
+    /// A subtask of `parent`, staffed with one agent per column of its
     /// workflow, each on the column's own skills and on `pin`.
     pub(crate) async fn task_on(
         &self,
-        goal: &Goal,
+        parent: &Task,
         repo: &Repository,
         title: &str,
         pin: AgentPin,
     ) -> Task {
-        let agents = self
-            .store
-            .goal_steps(&goal.id)
-            .await
-            .unwrap()
-            .into_iter()
+        self.task_after(parent, repo, title, pin, &[]).await
+    }
+
+    /// The same, which starts after each task of `depends_on`.
+    pub(crate) async fn task_after(
+        &self,
+        parent: &Task,
+        repo: &Repository,
+        title: &str,
+        pin: AgentPin,
+        depends_on: &[&Task],
+    ) -> Task {
+        let steps = self.subflow(parent).await;
+        let agents = ariadne_store::agent_parts(&steps)
             .filter(|step| step.session.is_none())
-            .map(|step| NewTaskAgent::new(step.id, Vec::<String>::new(), pin.clone()))
+            .map(|step| NewTaskAgent::new(&step.id, Vec::<String>::new(), pin.clone()))
             .collect();
-        self.store
-            .create_task(NewTask {
-                goal_id: goal.id.clone(),
-                repo_id: repo.id.clone(),
+        let task = self
+            .store
+            .create_subtask(NewSubtask {
+                parent_id: parent.id.clone(),
+                parent_step: None,
                 title: title.into(),
                 description: "do things".into(),
                 agents,
-                depends_on: vec![],
+                depends_on: depends_on.iter().map(|task| task.id.clone()).collect(),
+                unplaced: false,
             })
             .await
-            .unwrap()
+            .unwrap();
+        // The upgrade gives a task of a goal the landing of its repository.
+        let repo = self.store.get_repository(&repo.id).await.unwrap();
+        if repo.landing == Landing::Pr.as_str() {
+            self.task_lands_by_request(&task.id).await;
+            for agent in self.store.list_task_agents(&task.id).await.unwrap() {
+                let step = steps.iter().find(|step| step.id == agent.step).unwrap();
+                let skills = ariadne_store::staffed_skills(&steps, step, Landing::Pr, vec![]);
+                let skills = skills.unwrap();
+                self.store
+                    .set_agent_skills(&agent.id, &skills)
+                    .await
+                    .unwrap();
+            }
+        }
+        if task.repo_id != repo.id {
+            return self.legacy_task_repository(&task.id, &repo.id).await;
+        }
+        self.store.get_task(&task.id).await.unwrap()
     }
 
-    /// A goal still in planning, with a repository behind it and nothing else:
-    /// no task, so nothing but the orchestrator is under reconciliation.
-    pub(crate) async fn planning_goal(&self) -> Goal {
-        let (goal, _repo) = self.goal().await;
-        goal
+    /// The steps that each subtask of `parent` runs.
+    pub(crate) async fn subflow(&self, parent: &Task) -> Vec<ariadne_store::TaskStep> {
+        let mut steps = self.store.task_steps(parent).await.unwrap();
+        steps.remove(0).subflow.expect("the step has a subflow")
     }
 
-    /// A goal in planning with one task on it, and the agents staffed on that
-    /// task: the shape most tests start from.
+    /// A parent with no subtask: nothing but its orchestrator is under
+    /// reconciliation.
+    pub(crate) async fn planning_parent(&self) -> Task {
+        let (parent, _repo) = self.parent().await;
+        parent
+    }
+
+    /// A parent on its step `plan` with one subtask, and the agents staffed
+    /// on that subtask: the shape most tests start from.
     pub(crate) async fn cast(&self) -> Cast {
         self.cast_pinned(&test_pin().model).await
     }
 
-    /// The same on another model: what a goal and a task's agents run on is
-    /// what they were pinned to when they were created.
+    /// The same on another model: what the agents run on is what they were
+    /// pinned to when they were created.
     pub(crate) async fn cast_pinned(&self, model: &str) -> Cast {
         let pin = AgentPin {
             model: model.to_string(),
@@ -1789,15 +1886,16 @@ impl Harness {
     }
 
     async fn cast_of(&self, pin: AgentPin, landing: Landing) -> Cast {
-        let repo = self.repository(&self.at("repo")).await;
+        let mut repo = self.repository(&self.at("repo")).await;
         if landing == Landing::Pr {
             self.land_by_request(&repo.id).await;
+            repo = self.store.get_repository(&repo.id).await.unwrap();
         }
-        let goal = self.goal_running(&repo, pin.clone(), None).await;
-        let task = self.task_on(&goal, &repo, "task", pin).await;
+        let parent = self.parent_on(&repo, pin.clone()).await;
+        let task = self.task_on(&parent, &repo, "task", pin).await;
         let agents = self.store.list_task_agents(&task.id).await.unwrap();
         Cast {
-            goal,
+            parent,
             task,
             repo,
             agents,
@@ -1814,8 +1912,8 @@ impl Harness {
         self.store.set_agent_pin(agent_id, &pin).await.unwrap();
     }
 
-    /// The same, with the goal out of planning: reconciliation only acts on an
-    /// active goal.
+    /// The same, where the orchestrator passed its step: a subtask starts only
+    /// then.
     ///
     /// Returns only once the bus has published every seeding change — the pump
     /// preserves commit order, so seeing the last one means the earlier ones
@@ -1829,108 +1927,80 @@ impl Harness {
     pub(crate) async fn active_cast_landing(&self, landing: Landing) -> Cast {
         let mut rx = self.bus.subscribe();
         let mut cast = self.cast_of(test_pin(), landing).await;
-        cast.goal = self.activate(&cast.goal).await;
-        next_event(
-            &mut rx,
-            |e| matches!(&e.event, DomainEvent::GoalUpdated(g) if g.status == GoalStatus::Active),
-        )
+        cast.parent = self.activate(&cast.parent).await;
+        next_event(&mut rx, |e| {
+            matches!(&e.event, DomainEvent::TaskUpdated(updated)
+                if updated.task.id == cast.parent.id
+                    && updated.task.wait == Some(TaskWait::Subtasks))
+        })
         .await;
         cast
     }
 
-    /// Wakes a harness built with [`HarnessBuilder::scheduler`] about every
-    /// task of the goal, the way the approval of a plan does: a goal's
-    /// own reconciliation keeps its orchestrator, but starts none of its
-    /// tasks, so the wake that matters here is per task, not per goal.
-    pub(crate) async fn activate(&self, goal: &Goal) -> Goal {
-        let goal = self
+    /// The orchestrator passed the step of `parent`, which then waits for its
+    /// subtasks. Wakes a harness built with [`HarnessBuilder::scheduler`]
+    /// about each subtask. A parent with no subtask gets the wait alone: the
+    /// pass of its step would end it. A scheduler ends such a wait too, so
+    /// there a failed subtask that nobody answers for keeps the step open.
+    pub(crate) async fn activate(&self, parent: &Task) -> Task {
+        if self.sched.is_some() && self.store.subtasks(&parent.id).await.unwrap().is_empty() {
+            let repo = self.store.get_repository(&parent.repo_id).await.unwrap();
+            let open = self
+                .task_on(parent, &repo, "Keeps the step open", test_pin())
+                .await;
+            let failed = TaskStatus::Failed;
+            self.store
+                .transition_task(&open.id, failed, Actor::Daemon, None, None)
+                .await
+                .unwrap();
+            self.store
+                .set_task_orchestrator_given_up(&parent.id, false)
+                .await
+                .unwrap();
+        }
+        let subtasks = self.store.subtasks(&parent.id).await.unwrap();
+        if subtasks.is_empty() {
+            sqlx::query("UPDATE tasks SET wait = 'subtasks' WHERE id = ?")
+                .bind(&parent.id)
+                .execute(&self.db)
+                .await
+                .unwrap();
+            return self.store.get_task(&parent.id).await.unwrap();
+        }
+        let parent = self
             .store
-            .set_goal_status(&goal.id, GoalStatus::Active)
+            .pass_fan_out_step(&parent.id, "plan", "The work is split.")
             .await
             .unwrap();
         if self.sched.is_some() {
-            let tasks = self
-                .store
-                .list_tasks(TaskFilter {
-                    goal_id: Some(goal.id.clone()),
-                    status: None,
-                })
-                .await
-                .unwrap();
-            for task in tasks {
+            for task in subtasks {
                 self.notify(&task.id);
             }
         }
-        goal
+        parent
     }
 
-    /// The goal takes a task from `POST /v1/goals/{id}/tasks`: it is active,
-    /// as the approval of its plan leaves it (plan-documents).
-    pub(crate) async fn takes_tasks(&self, goal: &str) {
-        let goal = self.store.get_goal(goal).await.unwrap();
-        if goal.status() == GoalStatus::Planning {
-            self.activate(&goal).await;
-        }
+    /// The user cancels the task `id`, and each open subtask below it.
+    pub(crate) async fn cancel(&self, id: &str) {
+        self.store
+            .transition_task(id, TaskStatus::Cancelled, Actor::User, None, None)
+            .await
+            .unwrap();
     }
 
     /// A session of `seat`, as the launcher would have created it — a row,
     /// with no agent process under it until [`Self::agent_runs`] starts one.
-    pub(crate) async fn session(
-        &self,
-        goal: &Goal,
-        task: Option<&Task>,
-        seat: Seat,
-        agent_id: &str,
-    ) -> AgentSession {
-        self.new_session(goal, task, seat, Some(agent_id)).await
-    }
-
-    /// The session of a column's agent on `task`: a row, with no agent
-    /// process under it until [`Self::agent_runs`] starts one.
-    pub(crate) async fn agent_session(&self, cast: &Cast, step: &str) -> AgentSession {
-        self.session(
-            &cast.goal,
-            Some(&cast.task),
-            Seat::Agent,
-            &cast.agent(step).id,
-        )
-        .await
-    }
-
-    /// An orchestrator session on a goal of its own, on a repository named
-    /// after `name`: the least a test that only cares about one session
-    /// needs, and two names for two of them.
-    pub(crate) async fn lone_session(&self, name: &str) -> AgentSession {
-        let repo = self.repository(&self.at(&format!("repo-{name}"))).await;
-        let goal = self.goal_on(&repo, test_pin()).await;
-        // An orchestrator is staffed on no task, so its session carries no
-        // agent.
-        self.orchestrator_session(&goal).await
-    }
-
-    /// An orchestrator session on `goal`.
-    pub(crate) async fn orchestrator_session(&self, goal: &Goal) -> AgentSession {
-        self.new_session(goal, None, Seat::Orchestrator, None).await
-    }
-
-    async fn new_session(
-        &self,
-        goal: &Goal,
-        task: Option<&Task>,
-        seat: Seat,
-        agent_id: Option<&str>,
-    ) -> AgentSession {
+    pub(crate) async fn session(&self, task: &Task, seat: Seat, agent_id: &str) -> AgentSession {
         // A tree of its own per session, really there: what a resume comes
         // back in, and what a test can take away to see what happens when it
         // is not.
-        let worktree = self.worktree_of(agent_id.unwrap_or(&goal.id));
+        let worktree = self.at(&format!("wt-{}", &agent_id[agent_id.len() - 4..]));
         std::fs::create_dir_all(&worktree).unwrap();
         self.store
             .create_session(NewSession {
-                goal_id: Some(goal.id.clone()),
-                task_id: task.map(|t| t.id.clone()),
+                task_id: Some(task.id.clone()),
                 seat: Some(seat),
-                task_agent_id: agent_id.map(str::to_string),
+                task_agent_id: Some(agent_id.to_string()),
                 model: test_pin().model,
                 effort: None,
                 worktree_path: Some(worktree.display().to_string()),
@@ -1940,14 +2010,44 @@ impl Harness {
             .unwrap()
     }
 
-    fn worktree_of(&self, id: &str) -> PathBuf {
-        self.at(&format!("wt-{}", &id[id.len() - 4..]))
+    /// The session of a column's agent on `task`: a row, with no agent
+    /// process under it until [`Self::agent_runs`] starts one.
+    pub(crate) async fn agent_session(&self, cast: &Cast, step: &str) -> AgentSession {
+        self.session(&cast.task, Seat::Agent, &cast.agent(step).id)
+            .await
+    }
+
+    /// An orchestrator session on a parent of its own, on a repository named
+    /// after `name`: the least a test that only cares about one session
+    /// needs, and two names for two of them.
+    pub(crate) async fn lone_session(&self, name: &str) -> AgentSession {
+        let repo = self.repository(&self.at(&format!("repo-{name}"))).await;
+        let parent = self.parent_on(&repo, test_pin()).await;
+        self.orchestrator_session(&parent).await
+    }
+
+    /// A session of the orchestrator of `parent`: of the agent of its step.
+    pub(crate) async fn orchestrator_session(&self, parent: &Task) -> AgentSession {
+        let agents = self.store.list_task_agents(&parent.id).await.unwrap();
+        self.session(parent, Seat::Orchestrator, &agents[0].id)
+            .await
+    }
+
+    /// Start the orchestrator of `parent`, the way the scheduler starts the
+    /// agent of its step, and give it a first turn.
+    pub(crate) async fn start_orchestrator(&self, parent: &Task) -> anyhow::Result<AgentSession> {
+        let agents = self.store.list_task_agents(&parent.id).await.unwrap();
+        let session = self.launcher.start_step_agent(parent, &agents[0]).await?;
+        self.launcher
+            .acp
+            .send_prompt(&session.id, "Split the work.".into())?;
+        Ok(session)
     }
 
     /// Take the agent of one column off a task, the way a database written
     /// before workflows leaves a column of a migrated task with none (0023).
-    /// Straight SQL: the store refuses an edit that leaves a column out once
-    /// the goal runs, which is the point — it is the state the daemon has to
+    /// Straight SQL: the store refuses an edit that leaves a column out,
+    /// which is the point — it is the state the daemon has to
     /// cope with, not one it is asked to produce.
     pub(crate) async fn unstaff_column(&self, task: &Task, step: &str) {
         sqlx::query("DELETE FROM task_agents WHERE task_id = ? AND step = ?")
@@ -2149,7 +2249,7 @@ impl Harness {
         let wanted = steps
             .iter()
             .position(|s| s.id == step)
-            .unwrap_or_else(|| panic!("the goal has no column {step}"));
+            .unwrap_or_else(|| panic!("the task has no column {step}"));
         loop {
             let current = self.store.get_task(&task.id).await.unwrap().step;
             let at = steps
@@ -2232,7 +2332,7 @@ impl Harness {
         let column = steps
             .iter()
             .find(|s| s.id == step)
-            .unwrap_or_else(|| panic!("the goal has no column {step}"));
+            .unwrap_or_else(|| panic!("the task has no column {step}"));
         let briefing = self
             .launcher
             .step_first_briefing(&task, column, "")
@@ -2420,11 +2520,6 @@ impl Harness {
         self.wake(SchedEvent::PullRequestChanged(pull_request_id.to_string()));
     }
 
-    /// The same about a goal: what a status change sends.
-    pub(crate) fn notify_goal(&self, goal_id: &str) {
-        self.wake(SchedEvent::GoalChanged(goal_id.to_string()));
-    }
-
     /// Block until every event sent to the scheduler before this call has
     /// been reconciled to completion. A test that forces one pass to fail —
     /// a closed prompt channel, a branch that does not exist yet — sends
@@ -2450,12 +2545,11 @@ impl Harness {
         self.store.get_task(task_id).await.unwrap().status()
     }
 
-    /// Every session a goal has ever had, live or not — an orchestrator's
-    /// included, which is the one no task lists.
-    pub(crate) async fn sessions_of_goal(&self, goal_id: &str) -> Vec<AgentSession> {
+    /// Every session that a parent and its subtasks have ever had, live or not.
+    pub(crate) async fn sessions_of_tree(&self, parent_id: &str) -> Vec<AgentSession> {
         self.store
             .list_sessions(SessionFilter {
-                goal_id: Some(goal_id.to_string()),
+                tree_id: Some(parent_id.to_string()),
                 ..Default::default()
             })
             .await
@@ -2569,12 +2663,12 @@ impl Harness {
         .unwrap();
     }
 
-    /// A mirror of a far task in `goal_id`, as the source keeps it (hosts): its
+    /// A mirror of a far subtask of `parent_id`, as the source keeps it (hosts): its
     /// last move to another status was at `moved_at`.
     pub(crate) async fn mirrored_task(
         &self,
         id: &str,
-        goal_id: &str,
+        parent_id: &str,
         repo_id: &str,
         moved_at: &str,
         status: &str,
@@ -2583,11 +2677,12 @@ impl Harness {
             "execution_context": {"revision": 1}});
         sqlx::query(
             "INSERT INTO source_task_references
-             (id, goal_id, repo_id, host, worker_id, cache, stale, progress_at, created_at, updated_at)
-             VALUES (?, ?, ?, 'far', 'w', ?, 0, ?, ?, ?)",
+             (id, parent_id, parent_step, subtask_ordinal, repo_id, host, worker_id, cache, stale,
+              progress_at, created_at, updated_at)
+             VALUES (?, NULLIF(?, ''), 'plan', 0, ?, 'far', 'w', ?, 0, ?, ?, ?)",
         )
         .bind(id)
-        .bind(goal_id)
+        .bind(parent_id)
         .bind(repo_id)
         .bind(cache.to_string())
         .bind(moved_at)
@@ -2598,47 +2693,29 @@ impl Harness {
         .unwrap();
     }
 
-    /// `count` goals in planning, made by one write, each created at a time
-    /// after any goal a test makes: `bulk-goal-001` is the oldest.
-    pub(crate) async fn bulk_goals(&self, count: u32, repo_id: &str) {
-        sqlx::query(
-            "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?)
-             INSERT INTO goals (id, title, description, status, created_at, updated_at,
-                                model, workflow, repository_id)
-             SELECT printf('bulk-goal-%03d', i), 'Goal', 'd', 'planning',
-                    printf('2099-01-01T%02d:%02d:00.000Z', i / 60, i % 60),
-                    printf('2099-01-01T%02d:%02d:00.000Z', i / 60, i % 60),
-                    'stub:test-model', 'shared-flow', ? FROM n",
-        )
-        .bind(count)
-        .bind(repo_id)
-        .execute(&self.db)
-        .await
-        .unwrap();
-    }
-
-    /// `count` mirrors of far tasks in `goal_id`, made by one write, as
-    /// [`Self::bulk_goals`] makes goals: `bulk-task-001` is the oldest.
-    pub(crate) async fn bulk_mirrored_tasks(&self, count: u32, goal_id: &str, repo_id: &str) {
+    /// `count` mirrors of far subtasks of `parent_id`, made by one write, each
+    /// created after any task a test makes: `bulk-task-001` is the oldest.
+    pub(crate) async fn bulk_mirrored_tasks(&self, count: u32, parent_id: &str, repo_id: &str) {
         sqlx::query(
             "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?)
              INSERT INTO source_task_references
-               (id, goal_id, repo_id, host, worker_id, cache, stale, created_at, updated_at)
-             SELECT printf('bulk-task-%03d', i), ?, ?, 'far', 'w',
+               (id, parent_id, parent_step, subtask_ordinal, repo_id, host, worker_id, cache, stale,
+                created_at, updated_at)
+             SELECT printf('bulk-task-%03d', i), ?, 'plan', i, ?, 'far', 'w',
                     json_object('id', printf('bulk-task-%03d', i), 'title', printf('task %03d', i),
                                 'description', 'd', 'status', 'in_progress'),
                     0, printf('2099-01-01T%02d:%02d:00.000Z', i / 60, i % 60),
                     printf('2099-01-01T%02d:%02d:00.000Z', i / 60, i % 60) FROM n",
         )
         .bind(count)
-        .bind(goal_id)
+        .bind(parent_id)
         .bind(repo_id)
         .execute(&self.db)
         .await
         .unwrap();
     }
 
-    /// `task` waits for `on`, as two tasks of one goal do.
+    /// `task` waits for `on`, as two subtasks of one parent do.
     pub(crate) async fn mirrored_dependency(&self, task: &str, on: &str) {
         sqlx::query("INSERT INTO task_dependencies (task_id, depends_on_task_id) VALUES (?, ?)")
             .bind(task)
@@ -2785,26 +2862,6 @@ impl Harness {
             .unwrap();
     }
 
-    /// Make the next write of this goal's confirmed-failures column fail,
-    /// the way a transient database error would, until
-    /// [`Self::stop_rejecting_goal_confirm`] undoes it. A trigger rather
-    /// than a closed connection: the rest of the store, this write's own
-    /// caller included, has to go on working around it.
-    pub(crate) async fn reject_goal_confirm(&self, goal_id: &str) {
-        // Safe: `goal_id` is this module's own `new_id()`, lowercase ULID
-        // characters only, used here as both a literal and part of an
-        // identifier because `CREATE TRIGGER` takes no bind parameters.
-        sqlx::query(sqlx::AssertSqlSafe(format!(
-            "CREATE TRIGGER reject_goal_confirm_{goal_id}
-             BEFORE UPDATE OF orchestrator_answered_failed_task_ids ON goals
-             WHEN NEW.id = '{goal_id}'
-             BEGIN SELECT RAISE(ABORT, 'rejected for test'); END;"
-        )))
-        .execute(&self.db)
-        .await
-        .unwrap();
-    }
-
     /// Make every write of an agent event of `kind` fail, the way a
     /// transient database error would, while the rest of the store goes on
     /// working.
@@ -2818,17 +2875,6 @@ impl Harness {
              BEFORE INSERT ON agent_events
              WHEN NEW.kind = '{kind}'
              BEGIN SELECT RAISE(ABORT, 'rejected for test'); END;"
-        )))
-        .execute(&self.db)
-        .await
-        .unwrap();
-    }
-
-    /// Undo [`Self::reject_goal_confirm`]: the next write of this goal's
-    /// confirmed-failures column succeeds again.
-    pub(crate) async fn stop_rejecting_goal_confirm(&self, goal_id: &str) {
-        sqlx::query(sqlx::AssertSqlSafe(format!(
-            "DROP TRIGGER reject_goal_confirm_{goal_id}"
         )))
         .execute(&self.db)
         .await

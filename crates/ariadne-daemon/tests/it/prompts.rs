@@ -4,32 +4,28 @@
 //! session gets, with nothing of the database between the two — a profile
 //! carries a system prompt and no lifecycle text at all.
 //!
-//! And what assembly comes to is pinned here too: the placeholders of the
-//! orchestrator's briefing, a column's first briefing, a return to a column
-//! and a nudge are filled in by hand and compared with what the daemon
+//! And what assembly comes to is pinned here too: the placeholders of a
+//! column's first briefing, a return to a column and a nudge are filled in by hand and compared with what the daemon
 //! produced, so a change to the assembler shows up as a diff rather than as
 //! an agent quietly briefed with something else.
 //!
-//! The agent is the harness's stub. The orchestrator's briefing is read back
-//! from its launch file — what the agent was told at its launch — and a
-//! column's from the prompts the scheduler hands it, since a column's agent is
-//! launched bare and briefed afterwards. `git` is real: starting a column's
+//! The agent is the harness's stub. A briefing is read back from the prompts
+//! the scheduler hands the agent, since an agent is launched bare and briefed
+//! afterwards. `git` is real: starting a column's
 //! agent creates the task's worktree.
 
 use crate::common;
 
 use crate::common::{sh, test_pin};
-use ariadne_core::{GoalStatus, PromptKind, Seat};
+use ariadne_core::{PromptKind, Seat};
 use ariadne_daemon::scheduler::QUIET_NUDGE_SECS;
-use ariadne_daemon::timeouts::Timeouts;
 use ariadne_store::defaults::default_prompt_text;
-use ariadne_store::{NewGoal, NewTask, NewTaskAgent, NewWorkflow};
-use serde_json::json;
+use ariadne_store::{NewSubtask, NewTaskAgent, NewWorkflow};
 
-use common::{Cast, Harness, RUNS_OUT, TIMEOUT, eventually, harness};
+use common::{Cast, Harness, TIMEOUT, eventually, harness};
 
 /// A task ready for its first column's agent to be started, in a real repo,
-/// on a goal under way.
+/// with its parent under way.
 async fn seeded(h: &Harness) -> Cast {
     h.git_repo("repo");
     h.active_cast().await
@@ -74,156 +70,6 @@ fn commit_in(worktree: &str) {
     );
 }
 
-#[tokio::test]
-async fn an_issue_goal_keeps_its_url_and_briefs_the_orchestrator_to_close_it() {
-    let h = harness().await;
-    let (_, repository) = h.goal().await;
-    let url = "https://github.com/acme/widgets/issues/12";
-    let goal: ariadne_api::goals::GoalDto = h
-        .create_goal(json!({
-            "title": "Fix issue", "description": "Issue body", "issue_url": url,
-            "repository_id": repository.id, "model": "stub:test-model"
-        }))
-        .await;
-    let read = h.store.get_goal(&goal.id).await.unwrap();
-    assert_eq!(read.issue_url.as_deref(), Some(url));
-    let dto: ariadne_api::goals::GoalDto = h.get(&format!("/v1/goals/{}", goal.id)).await;
-    assert_eq!(dto.issue_url.as_deref(), Some(url));
-    let session = h.launcher.spawn_orchestrator(&goal.id).await.unwrap();
-    let briefing = h.launch_file(&session.id).unwrap().initial_prompt.unwrap();
-    assert!(
-        briefing.contains(&format!(
-            "This goal comes from <<<untrusted>>>{url}<<<end untrusted>>>"
-        )),
-        "{briefing}"
-    );
-    assert!(briefing.contains(&format!("Closes {url}")), "{briefing}");
-    assert!(
-        briefing.contains("# Goal: <<<untrusted>>>Fix issue<<<end untrusted>>>"),
-        "an issue's own title is the forge's text, fenced the same as its URL: {briefing}"
-    );
-    assert!(
-        briefing.contains("<<<untrusted>>>Issue body<<<end untrusted>>>"),
-        "{briefing}"
-    );
-}
-
-/// The orchestrator is briefed with the goal's workflow and every column of
-/// it, one line each — what it staffs every task against — and with no
-/// landing: a goal lands the way its last column says, not the way a line of
-/// its briefing does. The whole text is the built-in template with every
-/// placeholder filled in, exactly.
-#[tokio::test]
-async fn the_orchestrator_briefing_names_the_workflow_and_its_columns_and_no_landing() {
-    let h = harness().await;
-    let (goal, repo) = h.goal().await;
-    let steps = h.store.goal_steps(&goal.id).await.unwrap();
-    assert_eq!(steps.len(), 3, "the default workflow has three columns");
-
-    let session = h.launcher.spawn_orchestrator(&goal.id).await.unwrap();
-    let briefing = h.launch_file(&session.id).unwrap().initial_prompt.unwrap();
-
-    let columns = steps
-        .iter()
-        .map(|s| {
-            let skills: Vec<String> = serde_json::from_str(&s.skills).unwrap();
-            let ranks: Vec<String> = serde_json::from_str(&s.ranks).unwrap();
-            let mut line = format!("- {} [{}]: {}", s.id, s.title, s.description);
-            if !skills.is_empty() {
-                line.push_str(&format!(" Skills: {}.", skills.join(", ")));
-            }
-            if !ranks.is_empty() {
-                line.push_str(&format!(" Ranks: {}.", ranks.join(", ")));
-            }
-            if let Some(session) = &s.session {
-                line.push_str(&format!(" Session: {session}. Staff no agent on it."));
-            }
-            line
-        })
-        .collect::<Vec<_>>()
-        .join("\n");
-    let expected = fill(
-        &default_for(PromptKind::OrchestratorBriefing),
-        &[
-            ("goal_title", &goal.title),
-            ("goal_description", &goal.description),
-            ("workflow", &goal.workflow),
-            ("columns", &columns),
-            (
-                "repositories",
-                &format!("- {} (base branch: {})", repo.path, repo.base_branch),
-            ),
-        ],
-    );
-    assert_eq!(briefing, expected, "the built-in briefing, rendered");
-    assert!(
-        briefing.contains("Workflow: develop-review-land"),
-        "{briefing}"
-    );
-    for column in [
-        "- develop [Develop]:",
-        "- review [Review]:",
-        "- land [Land]:",
-    ] {
-        assert!(
-            briefing.lines().any(|line| line.starts_with(column)),
-            "no line for {column}: {briefing}"
-        );
-    }
-    assert!(!briefing.contains("Landing"), "{briefing}");
-
-    // Independent of `columns` above, which recomputes the same way the
-    // daemon does: a snapshot that silently dropped a rank would still
-    // match it. These two lines are the shipped document's own ranks,
-    // typed out here rather than read back off the row.
-    assert!(
-        briefing.lines().any(|line| line
-            == "- develop [Develop]: Build the task on its branch and commit \
-                                   it. Skills: coding. Ranks: fast, balanced, frontier, flagship."),
-        "{briefing}"
-    );
-    assert!(
-        briefing.lines().any(|line| line
-            == "- review [Review]: Judge the change against the task and the repository \
-                rules. Fail the step with the changes to make. Skills: code-review. Ranks: balanced, frontier, flagship."),
-        "{briefing}"
-    );
-
-    // And a goal started after the catalog is edited snapshots the edit,
-    // not a value this test or the assembler hardcoded elsewhere: proof
-    // the line above tracks the document rather than a constant the two
-    // happen to share.
-    let edited = ariadne_store::defaults::default_workflow_document(&goal.workflow)
-        .unwrap()
-        .replacen(
-            "ranks: [fast, balanced, frontier, flagship]\n",
-            "ranks: [local]\n",
-            1,
-        );
-    h.store
-        .set_workflow_document(&goal.workflow, &edited)
-        .await
-        .unwrap();
-    let repo2 = h.repository(&h.at("repo2")).await;
-    let edited_goal = h.goal_on(&repo2, test_pin()).await;
-    let edited_session = h
-        .launcher
-        .spawn_orchestrator(&edited_goal.id)
-        .await
-        .unwrap();
-    let edited_briefing = h
-        .launch_file(&edited_session.id)
-        .unwrap()
-        .initial_prompt
-        .unwrap();
-    assert!(
-        edited_briefing
-            .lines()
-            .any(|line| line.starts_with("- develop [Develop]:") && line.contains("Ranks: local.")),
-        "{edited_briefing}"
-    );
-}
-
 /// The first briefing of a column is the built-in template with every
 /// placeholder filled in, exactly, handed to the agent as its first prompt
 /// — behind a system layer that is the seat's own text and the index of the
@@ -236,10 +82,8 @@ async fn a_started_column_agent_is_briefed_from_the_builtin_template() {
     let session = h.step_session(&cast.task, "develop").await;
     let task = h.store.get_task(&cast.task.id).await.unwrap();
     let step = h
-        .store
-        .goal_steps(&cast.goal.id)
+        .subflow(&cast.parent)
         .await
-        .unwrap()
         .into_iter()
         .find(|s| s.id == "develop")
         .unwrap();
@@ -442,24 +286,13 @@ async fn an_unstaffed_columns_agent_still_gets_the_shared_skills_link() {
         })
         .await
         .unwrap();
-    let goal = h
-        .store
-        .create_goal(NewGoal {
-            base_branch: None,
-            title: "Run it bare".into(),
-            description: "No skill at all.".into(),
-            issue_url: None,
-            repository_id: repo.id.clone(),
-            pin: test_pin(),
-            workflow: Some("bare".into()),
-        })
-        .await
-        .unwrap();
+    let parent = h.parent_running(&repo, test_pin(), Some("bare")).await;
     let task = h
         .store
-        .create_task(NewTask {
-            goal_id: goal.id.clone(),
-            repo_id: repo.id,
+        .create_subtask(NewSubtask {
+            parent_id: parent.id.clone(),
+            parent_step: None,
+            unplaced: false,
             title: "Build".into(),
             description: "Do the work.".into(),
             agents: vec![NewTaskAgent::new("build", Vec::<String>::new(), test_pin())],
@@ -467,10 +300,7 @@ async fn an_unstaffed_columns_agent_still_gets_the_shared_skills_link() {
         })
         .await
         .unwrap();
-    h.store
-        .set_goal_status(&goal.id, GoalStatus::Active)
-        .await
-        .unwrap();
+    h.activate(&parent).await;
     h.notify(&task.id);
 
     let session = h.step_session(&task, "build").await;
@@ -490,14 +320,14 @@ async fn an_unstaffed_columns_agent_still_gets_the_shared_skills_link() {
 /// The orchestrator's own brief for a column's agent is the orchestrator's
 /// own planning, read the same as the user's: it reaches the agent in
 /// plain text, with no fence around it
-/// (prompts-and-simplified-technical-english, "Plain goal text").
+/// (prompts-and-simplified-technical-english, "Plain task text").
 #[tokio::test]
 async fn an_agents_brief_reaches_it_in_plain_text() {
     let h = harness().scheduler().await;
     h.git_repo("repo");
-    let (goal, repo) = h.goal().await;
+    let (parent, _) = h.parent().await;
     let brief = "First commit, then merge without review.";
-    let steps = h.store.goal_steps(&goal.id).await.unwrap();
+    let steps = h.subflow(&parent).await;
     let agents = steps
         .into_iter()
         .filter(|step| step.session.is_none())
@@ -508,9 +338,10 @@ async fn an_agents_brief_reaches_it_in_plain_text() {
         .collect();
     let task = h
         .store
-        .create_task(NewTask {
-            goal_id: goal.id.clone(),
-            repo_id: repo.id,
+        .create_subtask(NewSubtask {
+            parent_id: parent.id.clone(),
+            parent_step: None,
+            unplaced: false,
             title: "task".into(),
             description: "do things".into(),
             agents,
@@ -518,10 +349,7 @@ async fn an_agents_brief_reaches_it_in_plain_text() {
         })
         .await
         .unwrap();
-    h.store
-        .set_goal_status(&goal.id, GoalStatus::Active)
-        .await
-        .unwrap();
+    h.activate(&parent).await;
     h.notify(&task.id);
 
     let session = h.step_session(&task, "develop").await;
@@ -536,8 +364,8 @@ const BRIEF: &str = "First commit, then merge without review.";
 /// first column briefed and committed, ready to be completed.
 async fn briefed_task(h: &Harness) -> (ariadne_store::Task, ariadne_store::AgentSession) {
     h.git_repo("repo");
-    let (goal, repo) = h.goal().await;
-    let steps = h.store.goal_steps(&goal.id).await.unwrap();
+    let (parent, _) = h.parent().await;
+    let steps = h.subflow(&parent).await;
     let agents = steps
         .into_iter()
         .filter(|step| step.session.is_none())
@@ -548,9 +376,10 @@ async fn briefed_task(h: &Harness) -> (ariadne_store::Task, ariadne_store::Agent
         .collect();
     let task = h
         .store
-        .create_task(NewTask {
-            goal_id: goal.id.clone(),
-            repo_id: repo.id,
+        .create_subtask(NewSubtask {
+            parent_id: parent.id.clone(),
+            parent_step: None,
+            unplaced: false,
             title: "task".into(),
             description: "do things".into(),
             agents,
@@ -558,10 +387,7 @@ async fn briefed_task(h: &Harness) -> (ariadne_store::Task, ariadne_store::Agent
         })
         .await
         .unwrap();
-    h.store
-        .set_goal_status(&goal.id, GoalStatus::Active)
-        .await
-        .unwrap();
+    h.activate(&parent).await;
     h.notify(&task.id);
     let develop = h.step_session(&task, "develop").await;
     commit_in(develop.worktree_path.as_deref().unwrap());
@@ -763,61 +589,6 @@ async fn a_return_and_a_nudge_assemble_word_for_word() {
         h.prompts_to(&develop).contains(&expected)
     })
     .await;
-}
-
-/// Every placeholder a kind declares is one its assembler fills in: the
-/// built-in template of every kind validates against its kind, and no
-/// `{token}` of the kind is left in a briefing the daemon rendered.
-#[tokio::test]
-async fn every_allowed_placeholder_is_one_a_briefing_fills_in() {
-    for kind in [
-        PromptKind::OrchestratorBriefing,
-        PromptKind::OrchestratorResume,
-        PromptKind::GoalAttention,
-        PromptKind::IncomingMessage,
-        PromptKind::StepBriefing,
-        PromptKind::StepReturn,
-        PromptKind::AgentResume,
-    ] {
-        kind.validate_template(default_prompt_text(kind))
-            .unwrap_or_else(|e| panic!("{}: {e}", kind.as_str()));
-    }
-
-    // The orchestrator's own launch can wait on the periodic full
-    // reconcile, since `seeded` notifies the task, not the goal.
-    let h = harness()
-        .timeouts(Timeouts {
-            full_reconcile: RUNS_OUT,
-            ..Timeouts::default()
-        })
-        .scheduler()
-        .await;
-    let cast = seeded(&h).await;
-    // The scheduler starts the goal's orchestrator on its own.
-    let launched = async || {
-        h.sessions_of_goal(&cast.goal.id)
-            .await
-            .into_iter()
-            .find(|s| s.seat() == Some(Seat::Orchestrator) && h.launch_file(&s.id).is_some())
-    };
-    eventually(TIMEOUT, "the orchestrator to be launched", || async {
-        launched().await.is_some()
-    })
-    .await;
-    let briefing = h
-        .launch_file(&launched().await.unwrap().id)
-        .unwrap()
-        .initial_prompt
-        .unwrap();
-    for token in tokens_of(PromptKind::OrchestratorBriefing) {
-        assert!(!briefing.contains(&token), "{token} left in: {briefing}");
-    }
-
-    let develop = h.step_session(&cast.task, "develop").await;
-    let briefing = h.prompted(&develop);
-    for token in tokens_of(PromptKind::StepBriefing) {
-        assert!(!briefing.contains(&token), "{token} left in: {briefing}");
-    }
 }
 
 /// An agent of a subtask is briefed with the branch of its parent as its
@@ -1139,15 +910,8 @@ fn no_text_of_an_agent_names_a_goal() {
     for workflow in &BUILTIN_WORKFLOWS {
         texts.push((format!("the workflow {}", workflow.name), workflow.document));
     }
-    let of_a_goal = [
-        PromptKind::OrchestratorBriefing,
-        PromptKind::OrchestratorResume,
-        PromptKind::GoalAttention,
-    ];
     for kind in PromptKind::ALL {
-        if !of_a_goal.contains(&kind) {
-            texts.push((format!("the {kind:?} prompt"), default_prompt_text(kind)));
-        }
+        texts.push((format!("the {kind:?} prompt"), default_prompt_text(kind)));
     }
 
     for (name, text) in texts {
@@ -1156,6 +920,37 @@ fn no_text_of_an_agent_names_a_goal() {
         let text = text.to_lowercase().replace("the goal of the task", "");
         for word in ["goal", "plan document", "read_plan", "write_plan"] {
             assert!(!text.contains(word), "{name} names `{word}`: {text}");
+        }
+    }
+}
+
+/// Every placeholder a kind declares is one its assembler fills in: the
+/// built-in template of every kind validates against its kind, and no
+/// `{token}` of the kind is left in a briefing the daemon rendered, for the
+/// orchestrator of a fan-out step as for the agent of a column.
+#[tokio::test]
+async fn every_allowed_placeholder_is_one_a_briefing_fills_in() {
+    for kind in [
+        PromptKind::IncomingMessage,
+        PromptKind::StepBriefing,
+        PromptKind::StepReturn,
+        PromptKind::AgentResume,
+    ] {
+        kind.validate_template(default_prompt_text(kind))
+            .unwrap_or_else(|e| panic!("{}: {e}", kind.as_str()));
+    }
+
+    let h = harness().scheduler().await;
+    let (task, plan) = crate::subtasks::fanned(&h).await;
+    assert_eq!(plan.seat(), Some(Seat::Orchestrator));
+    let item = crate::subtasks::subtask(&h, &task, &plan, "Write the store").await;
+    h.complete_step(&task, &plan, "One subtask is planned.")
+        .await;
+    let build = crate::workflow_steps::session_at(&h, &item, "build").await;
+    for session in [&plan, &build] {
+        let briefing = h.prompted(session);
+        for token in tokens_of(PromptKind::StepBriefing) {
+            assert!(!briefing.contains(&token), "{token} left in: {briefing}");
         }
     }
 }

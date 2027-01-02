@@ -17,10 +17,12 @@ use ariadne_api::HealthResponse;
 use ariadne_api::hosts::{HostColor, HostDto, HostStatus, PressureLevel};
 use ariadne_api::stream::DomainEvent;
 use ariadne_api::tasks::TaskDto;
-use ariadne_core::{GoalStatus, TaskStatus};
+use ariadne_core::TaskStatus;
 use ariadne_daemon::scheduler::{QUIET_RELAUNCH_SECS, SPAWN_RETRY_BUDGET, SchedEvent};
 use ariadne_daemon::timeouts::Timeouts;
-use ariadne_store::{AgentSession, NewGoal, NewTask, NewTaskAgent, SessionFilter, Task};
+use ariadne_store::{
+    AgentSession, NewStandaloneTask, NewSubtask, NewTaskAgent, SessionFilter, Task,
+};
 use axum::http::StatusCode;
 use serde_json::{Value, json};
 
@@ -82,23 +84,11 @@ pub(crate) async fn push_limits(h: &Harness, limits: Value) {
     assert_eq!(applied["state"], "in_sync", "{applied}");
 }
 
-/// A task of an active goal on the develop-review-land workflow.
+/// A subtask on the develop-review-land workflow, whose parent waits for it.
 async fn stepped(h: &Harness) -> Task {
     let path = h.git_repo("load-repo");
     let repo = h.repository(&path).await;
-    let goal = h
-        .store
-        .create_goal(NewGoal {
-            base_branch: None,
-            title: "Run the columns".into(),
-            description: "Build and land a change.".into(),
-            issue_url: None,
-            repository_id: repo.id.clone(),
-            pin: test_pin(),
-            workflow: Some("develop-review-land".into()),
-        })
-        .await
-        .unwrap();
+    let parent = h.parent_on(&repo, test_pin()).await;
     let agents = ["develop", "review"]
         .into_iter()
         .map(|step| {
@@ -109,9 +99,10 @@ async fn stepped(h: &Harness) -> Task {
         .collect();
     let task = h
         .store
-        .create_task(NewTask {
-            goal_id: goal.id.clone(),
-            repo_id: repo.id,
+        .create_subtask(NewSubtask {
+            parent_id: parent.id.clone(),
+            parent_step: None,
+            unplaced: false,
             title: "Build the feature".into(),
             description: "Commit the change.".into(),
             agents,
@@ -119,10 +110,7 @@ async fn stepped(h: &Harness) -> Task {
         })
         .await
         .unwrap();
-    h.store
-        .set_goal_status(&goal.id, GoalStatus::Active)
-        .await
-        .unwrap();
+    h.activate(&parent).await;
     h.notify(&task.id);
     task
 }
@@ -498,35 +486,20 @@ async fn the_first_sample_is_in_before_the_scheduler_starts() {
         })
         .await
         .unwrap();
-    let goal = store
-        .create_goal(NewGoal {
-            base_branch: None,
-            title: "Run the columns".into(),
-            description: "Build and land a change.".into(),
-            issue_url: None,
-            repository_id: repo.id.clone(),
-            pin: test_pin(),
-            workflow: Some("develop-review-land".into()),
-        })
-        .await
-        .unwrap();
     let agents = ["develop", "review"]
         .into_iter()
         .map(|step| NewTaskAgent::new(step, Vec::<String>::new(), test_pin()))
         .collect();
     let task = store
-        .create_task(NewTask {
-            goal_id: goal.id.clone(),
-            repo_id: repo.id,
+        .create_standalone_task(NewStandaloneTask {
+            repo_id: repo.id.clone(),
             title: "Build the feature".into(),
             description: "Commit the change.".into(),
+            workflow: Some("develop-review-land".into()),
             agents,
-            depends_on: vec![],
+            base_branch: None,
+            issue_url: None,
         })
-        .await
-        .unwrap();
-    store
-        .set_goal_status(&goal.id, GoalStatus::Active)
         .await
         .unwrap();
     store.close().await;

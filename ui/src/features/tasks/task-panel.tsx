@@ -273,7 +273,7 @@ function TaskHeader({
 }) {
   const parentId = task.parent_id
   const context = task.execution_context
-  const source = useSourceHost(context?.source_daemon_id ?? context?.source_goal?.daemon_id)
+  const source = useSourceHost(context?.source_daemon_id)
   const identities = useDaemonIdentities(!!context)
   // Both daemons of a far task list it: its source, and the worker that runs it.
   const onWorker = !!context && identities.get(host) === context.execution_owner
@@ -358,9 +358,7 @@ function TaskHeader({
             <StatusBadge label={status.label} tone={status.badge} hint={status.hint} />
           )}
           {onWorker && !source.isPending && !source.host ? (
-            <span>
-              source {context.source_daemon_id ?? context.source_goal?.daemon_id} unavailable
-            </span>
+            <span>source {context.source_daemon_id} unavailable</span>
           ) : null}
           {task.stalled && <StalledBadge />}
           <StackedLinks host={host} task={task} />

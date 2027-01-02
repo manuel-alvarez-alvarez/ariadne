@@ -1,10 +1,10 @@
 //! Source coordination for tasks owned by a persistent worker.
 use ariadne_api::tasks::{
-    CreateRemoteTaskRequest, RemoteTaskParent, SourceGoalReference, TaskDto, TaskWorkflowContext,
+    AgentAssignment, CreateRemoteTaskRequest, RemoteTaskParent, TaskDto, TaskWorkflowContext,
 };
 use ariadne_core::{Landing, TaskStatus, id::new_id};
 use ariadne_store::defaults::specification_tool_skill;
-use ariadne_store::{Goal, SourceTaskReference, Store, StoreError, Task};
+use ariadne_store::{SourceTaskReference, Store, StoreError, Task};
 use axum::http::StatusCode;
 use serde_json::{Value, json};
 
@@ -23,10 +23,13 @@ pub(super) struct Draft {
     connection: Connection,
 }
 
-/// The work that a far task belongs to, as its draft tells it.
+/// A far task before its worker has it, as its draft tells it.
 #[derive(Default)]
 pub(super) struct Work<'a> {
-    pub(super) goal: Option<&'a Goal>,
+    pub(super) title: String,
+    pub(super) description: String,
+    pub(super) agents: Vec<AgentAssignment>,
+    pub(super) depends_on: Vec<String>,
     /// The parent of a subtask.
     pub(super) parent: Option<RemoteTaskParent>,
     /// The base that the draft names (hosts, "Base of a worker draft").
@@ -43,10 +46,12 @@ pub(super) async fn draft(
     work: Work<'_>,
     repo_id: &str,
     host: &str,
-    request: ariadne_api::tasks::CreateTaskRequest,
 ) -> ApiResult<Draft> {
     let Work {
-        goal,
+        title,
+        description,
+        mut agents,
+        depends_on: dependencies,
         parent,
         base_branch,
         workflow,
@@ -56,21 +61,10 @@ pub(super) async fn draft(
         name: String::new(),
         steps: Vec::new(),
     });
-    let ariadne_api::tasks::CreateTaskRequest {
-        title,
-        description,
-        mut agents,
-        depends_on: dependencies,
-        ..
-    } = request;
-    let (title, title_source) = if goal.is_none() {
-        ariadne_store::creation_title(&title, &description)?
-    } else {
-        (&*title, None)
-    };
+    let (title, title_source) = ariadne_store::creation_title(&title, &description)?;
     let connection = Connection::new(state, host);
     let client = super::tasks::far_client(state, host)?;
-    let protocol = worker_protocol(state, host, &client, goal.is_none()).await?;
+    let protocol = worker_protocol(state, host, &client).await?;
     check_named_base_support(host, &protocol, base_branch.is_some())?;
     check_title_support(host, &protocol, title_source)?;
     check_issue_support(host, &protocol, issue_url.is_some())?;
@@ -87,9 +81,6 @@ pub(super) async fn draft(
     let worker_repo = paired
         .get(repo_id)
         .ok_or_else(|| ApiError::conflict("worker repository is unavailable"))?;
-    if let Some(goal) = goal {
-        check_active_staffing(&state.store, goal, &agents).await?;
-    }
     let repository = state.store.get_repository(repo_id).await?;
     // A subtask lands by a squash merge, whatever its repository says.
     let landing = match &parent {
@@ -109,13 +100,8 @@ pub(super) async fn draft(
         description: description.clone(),
         issue_url,
         agents,
-        source_daemon_id: goal.is_none().then_some(source_id.clone()),
-        source_goal: goal.map(|goal| SourceGoalReference {
-            daemon_id: source_id.clone(),
-            goal_id: goal.id.clone(),
-            title: goal.title.clone(),
-            description: goal.description.clone(),
-        }),
+        source_daemon_id: Some(source_id),
+        older_source_goal: None,
         workflow,
         moved: None,
         parent: parent.clone(),
@@ -123,7 +109,7 @@ pub(super) async fn draft(
     };
     let id = new_id();
     let timestamp = chrono::Utc::now().to_rfc3339();
-    let cache = json!({"id":id,"goal_id":goal.map(|g| &g.id),"repo_id":repo_id,"title":title,"title_source":title_source,"description":description,"issue_url":request.issue_url,
+    let cache = json!({"id":id,"repo_id":repo_id,"title":title,"title_source":title_source,"description":description,"issue_url":request.issue_url,
         "workflow": (!request.workflow.name.is_empty()).then_some(&request.workflow.name), "steps": request.workflow.steps,
         "parent_id": parent.as_ref().map(|p| &p.id), "parent_step": parent.as_ref().map(|p| &p.step),
         "status":"pending","step":null,"branch":"","landing":landing,"agents":[],"depends_on":dependencies,
@@ -133,7 +119,6 @@ pub(super) async fn draft(
     Ok(Draft {
         reference: SourceTaskReference {
             id: id.clone(),
-            goal_id: goal.map(|g| g.id.clone()).unwrap_or_default(),
             repo_id: repo_id.into(),
             base_branch: request.base_branch.clone(),
             landing: landing.as_str().into(),
@@ -179,7 +164,7 @@ pub(super) fn name_tool_skill(
     agents: &mut [ariadne_api::tasks::AgentAssignment],
 ) -> ApiResult<Vec<String>> {
     let mut held = Vec::new();
-    let steps = super::convert::saved_steps("", &workflow.steps)?;
+    let steps = super::convert::saved_steps(&workflow.steps)?;
     for agent in agents {
         let named = agent.skills.clone();
         let mut skills = match ariadne_store::agent_parts(&steps)
@@ -353,13 +338,11 @@ async fn taken_by_another(
 }
 
 /// What the daemon of `host` says it runs far tasks by. Refused where it
-/// cannot take a new one from this daemon, or, where `goal_less`, one with no
-/// goal.
+/// cannot take a new one from this daemon.
 pub(super) async fn worker_protocol(
     state: &AppState,
     host: &str,
     client: &ariadne_client::Client,
-    goal_less: bool,
 ) -> ApiResult<ariadne_api::tasks::RemoteTaskProtocol> {
     let protocol: ariadne_api::tasks::RemoteTaskProtocol = client
         .get_json("/v1/remote-tasks/protocol")
@@ -398,11 +381,10 @@ pub(super) async fn worker_protocol(
             ariadne_api::tasks::TASK_TREE
         )));
     }
-    if goal_less
-        && !protocol
-            .capabilities
-            .iter()
-            .any(|c| c == "goal-less-tasks-v1")
+    if !protocol
+        .capabilities
+        .iter()
+        .any(|c| c == "goal-less-tasks-v1")
     {
         return Err(ApiError::conflict(format!(
             "upgrade Ariadne on host {host}: goal-less-tasks-v1 is required"
@@ -479,9 +461,10 @@ pub(crate) fn reference_dto(
         serde_json::from_str(&reference.cache).map_err(|e| StoreError::Invalid(e.to_string()))?;
     // The source owns the landing: a worker of an older release answers none.
     dto.landing = reference.landing.parse().map_err(StoreError::Invalid)?;
-    // So is the parent, which an old worker does not report either. It can
-    // still name the goal that the parent was before the upgrade.
-    dto.goal_id = Some(reference.goal_id).filter(|goal| !goal.is_empty());
+    // So is the parent, which an old worker does not report either. The source
+    // has a record of it, which gives its title.
+    dto.older_source_goal = None;
+    dto.parent_title = None;
     dto.parent_id = reference.parent_id;
     dto.parent_step = reference.parent_step;
     // The worker is done, and the branch of the parent lacks the squash
@@ -582,24 +565,6 @@ pub(super) async fn create_far_subtask(
         StatusCode::CREATED,
         Json(project(&state.store, &task).await?),
     ))
-}
-
-/// Refuse a session that is no orchestrator of far task `reference`: the one
-/// of its goal, or the agent of the fan-out step of its parent, which
-/// [`super::caller::task_ctx`] makes its orchestrator.
-pub(super) fn check_scope(
-    ctx: &super::caller::CallCtx,
-    reference: &SourceTaskReference,
-) -> ApiResult<()> {
-    super::caller::ensure_task_scope(ctx, &reference.id)?;
-    if ctx
-        .session
-        .as_ref()
-        .is_some_and(|s| s.goal_id.as_deref().unwrap_or_default() != reference.goal_id)
-    {
-        return Err(ApiError::forbidden("the task belongs to another goal"));
-    }
-    Ok(())
 }
 
 pub(super) async fn forward(
@@ -704,7 +669,7 @@ async fn route(
         ));
     }
     let ctx = super::caller::task_ctx(&state.store, request.headers(), id).await?;
-    check_scope(&ctx, &reference)?;
+    super::caller::ensure_task_scope(&ctx, &reference.id)?;
     if !matches!(
         ctx.actor,
         ariadne_core::Actor::User | ariadne_core::Actor::Orchestrator
@@ -806,10 +771,6 @@ async fn route(
         let update: ariadne_api::tasks::UpdateTaskRequest =
             serde_json::from_slice(&bytes).map_err(|e| ApiError::bad_request(e.to_string()))?;
         if let Some(assignments) = &update.agents {
-            if !reference.goal_id.is_empty() {
-                let goal = state.store.get_goal(&reference.goal_id).await?;
-                check_active_staffing(&state.store, &goal, assignments).await?;
-            }
             let repo = state.store.get_repository(&reference.repo_id).await?;
             super::tasks::check_host(
                 state,
@@ -951,24 +912,4 @@ impl Connection {
                 .and_then(crate::hosts::ready_endpoint)
                 == self.endpoint
     }
-}
-
-async fn check_active_staffing(
-    store: &Store,
-    goal: &Goal,
-    agents: &[ariadne_api::tasks::AgentAssignment],
-) -> ApiResult<()> {
-    if goal.status() != ariadne_core::GoalStatus::Active {
-        return Ok(());
-    }
-    let steps = store.goal_steps(&goal.id).await?;
-    let staffed: Vec<String> = agents.iter().filter_map(|a| a.step.clone()).collect();
-    let missing = ariadne_store::unstaffed_columns(&steps, &staffed);
-    if !missing.is_empty() {
-        return Err(ApiError::conflict(format!(
-            "staff every column before adding active work: {}",
-            missing.join(", ")
-        )));
-    }
-    Ok(())
 }

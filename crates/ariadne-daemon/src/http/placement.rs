@@ -6,7 +6,7 @@ use std::collections::HashMap;
 
 use ariadne_api::hosts::{HostDto, HostKind, HostStatus, PressureLevel};
 use ariadne_api::tasks::LOCAL_HOST;
-use ariadne_store::{GoalStep, Repository, Store, StoreError, Task};
+use ariadne_store::{Repository, Store, StoreError, Task, TaskStep};
 use futures_util::future::join_all;
 
 use super::AppState;
@@ -40,12 +40,10 @@ pub struct Needs<'a> {
     pub repo: &'a Repository,
     /// The models it staffs.
     pub models: &'a [String],
-    /// It has no goal.
-    pub goal_less: bool,
     /// A task with a title of the daemon needs a far host that takes it.
     pub title_source: Option<&'a str>,
-    /// The base branch that the task or its goal names, or the branch of the
-    /// parent of a subtask.
+    /// The base branch that the task names, or the branch of the parent of a
+    /// subtask.
     pub named_base: Option<&'a str>,
     /// It has a fan-out step, so this daemon alone can take it: each of its
     /// subtasks can then go to each host (hosts, "Task with a fan-out step
@@ -70,19 +68,13 @@ pub(super) async fn named_base(store: &Store, task: &Task) -> Result<Option<Stri
     if let Some(parent) = store.parent_of(task).await? {
         return Ok(subtask_base(&parent));
     }
-    if task.base_branch.is_some() {
-        return Ok(task.base_branch.clone());
-    }
-    match &task.goal_id {
-        Some(goal) => Ok(store.get_goal(goal).await?.base_branch),
-        None => Ok(None),
-    }
+    Ok(task.base_branch.clone())
 }
 
 /// Whether the saved steps of `task` hold a fan-out step.
 pub(super) async fn fans_out(store: &Store, task: &Task) -> Result<bool, StoreError> {
     let steps = store.task_steps(task).await?;
-    Ok(steps.iter().any(GoalStep::fans_out))
+    Ok(steps.iter().any(TaskStep::fans_out))
 }
 
 /// Whether some host can run a task with `needs`, now or once its hold lifts:
@@ -221,7 +213,7 @@ async fn far_capable(state: &AppState, name: &str, needs: Needs<'_>) -> Result<(
     let far = async {
         check_host_models(state, name, needs.repo, needs.models, true).await?;
         let client = far_client(state, name)?;
-        let protocol = worker_protocol(state, name, &client, needs.goal_less).await?;
+        let protocol = worker_protocol(state, name, &client).await?;
         super::moves::check_takes_moves(name, &protocol)?;
         check_named_base_support(name, &protocol, needs.named_base.is_some())?;
         check_title_support(name, &protocol, needs.title_source)?;

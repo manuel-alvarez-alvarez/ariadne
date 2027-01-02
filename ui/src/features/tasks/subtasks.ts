@@ -35,15 +35,12 @@ export function hasFanOut(
 }
 
 /**
- * What a subtask calls its parent. `read` is the title that the host of the
- * parent gave. A worker's copy can have neither that host nor its own title for
- * the parent, and then says what its source saved.
+ * What a subtask calls its parent. A worker's copy carries the title that its
+ * source saved. `read` is the title that the host of the parent gave. A copy on
+ * a daemon of the release before can have neither.
  */
-export function parentTitle(
-  task: Pick<TaskDto, "parent_title" | "execution_context">,
-  read: string | undefined,
-): string {
-  return task.parent_title ?? read ?? task.execution_context?.source_goal?.title ?? "Parent task"
+export function parentTitle(task: Pick<TaskDto, "parent_title">, read: string | undefined): string {
+  return task.parent_title ?? read ?? "Parent task"
 }
 
 /**

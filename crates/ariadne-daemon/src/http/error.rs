@@ -157,13 +157,13 @@ mod tests {
     #[test]
     fn a_conflict_message_does_not_repeat_its_code() {
         let err = ApiError::from(StoreError::Conflict(
-            "profile 01A is still used by 1 goal".into(),
+            "profile 01A is still used by 1 task".into(),
         ));
         assert_eq!(err.status, StatusCode::CONFLICT);
         assert_eq!(err.body.error.code, "conflict");
         assert_eq!(
             err.body.error.message,
-            "profile 01A is still used by 1 goal"
+            "profile 01A is still used by 1 task"
         );
     }
 

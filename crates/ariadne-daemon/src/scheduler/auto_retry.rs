@@ -2,7 +2,6 @@
 //! agent, after a capped backoff (scheduler-attention-and-watchdogs, "Automatic
 //! retry").
 
-use ariadne_core::Seat;
 use ariadne_store::RetryNotice;
 use tracing::{info, warn};
 
@@ -36,7 +35,7 @@ impl super::Scheduler {
                 {
                     Ok(Some((task, attempt))) => {
                         info!(task = %task_id, attempt, "ran an automatic retry");
-                        self.reconcile(super::Target::Task(&task.id)).await;
+                        self.reconcile(&task.id).await;
                     }
                     Ok(None) => {}
                     Err(error) => {
@@ -48,20 +47,14 @@ impl super::Scheduler {
         self.tell_retry_notices().await;
     }
 
-    /// Hand each notice the store holds to the live orchestrator of its
-    /// goal, and forget it once handed.
+    /// Hand each notice the store holds to the live orchestrator of the
+    /// parent, and forget it once handed.
     pub(super) async fn tell_retry_notices(&mut self) {
         let Ok(notices) = self.store.pending_retry_notices().await else {
             return;
         };
         for notice in notices {
-            let Ok(orchestrators) = self
-                .live_sessions(&notice.goal_id, None, Seat::Orchestrator)
-                .await
-            else {
-                continue;
-            };
-            let Some(orchestrator) = orchestrators.first() else {
+            let Some(orchestrator) = self.live_orchestrator(&notice.parent_id).await else {
                 continue;
             };
             // The store claims the notice as the prompt goes out and forgets
@@ -71,7 +64,7 @@ impl super::Scheduler {
                 notice.id.clone(),
                 notice_text(&notice),
             );
-            self.handed(orchestrator, sent);
+            self.handed(&orchestrator, sent);
         }
     }
 }
@@ -121,7 +114,7 @@ mod tests {
                 let text = notice_text(&RetryNotice {
                     id: "n".into(),
                     task_id: "t".into(),
-                    goal_id: "g".into(),
+                    parent_id: "g".into(),
                     title: "Build the widget importer".into(),
                     attempt: 1,
                     kind: kind.into(),

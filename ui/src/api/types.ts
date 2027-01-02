@@ -25,10 +25,7 @@ export type PermissionMode = Schemas["PermissionMode"]
 export type Landing = Schemas["Landing"]
 export type SpecificationTool = Schemas["SpecificationTool"]
 
-export type TaskDto = Schemas["TaskDto"] & {
-  /** The title of the parent of a worker's copy, which an older daemon does not send. */
-  parent_title?: string
-}
+export type TaskDto = Schemas["TaskDto"]
 export type TaskPageDto = Schemas["TaskPageDto"]
 export type TaskRowDto = Schemas["TaskRowDto"]
 export type AgentAssignment = Schemas["AgentAssignment"]

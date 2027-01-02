@@ -1,7 +1,7 @@
 //! Store integration tests against a temp-file SQLite database.
 
 use ariadne_core::{
-    Actor, AttentionReason, GoalStatus, PermissionMode, Seat, SessionStatus, TaskStatus, TokenUsage,
+    Actor, AttentionReason, PermissionMode, Seat, SessionStatus, TaskStatus, TokenUsage,
 };
 use ariadne_store::defaults::DEFAULT_WORKFLOW;
 use ariadne_store::*;
@@ -540,11 +540,10 @@ async fn a_repository_row_wins_over_an_all_row_of_another_repository() {
 }
 
 #[tokio::test]
-async fn a_loose_session_round_trips_without_a_goal_task_or_seat() {
+async fn a_loose_session_round_trips_without_a_task_or_seat() {
     let (store, dir) = test_store().await;
     let session = store
         .create_session(NewSession {
-            goal_id: None,
             task_id: None,
             seat: None,
             task_agent_id: None,
@@ -563,7 +562,6 @@ async fn a_loose_session_round_trips_without_a_goal_task_or_seat() {
     let store = Store::open(dir.path().join("test.db")).await.unwrap();
     let session = store.get_session(&session.id).await.unwrap();
     assert_eq!(session.model, "stub:test-model");
-    assert_eq!(session.goal_id, None);
     assert_eq!(session.task_id, None);
     assert_eq!(session.seat(), None);
     assert_eq!(session.internal_session_id.as_deref(), Some("outside-1"));
@@ -651,7 +649,6 @@ async fn the_schema_names_agents_by_registry_id_alone() {
         columns,
         [
             "id",
-            "goal_id",
             "task_id",
             "seat",
             "task_agent_id",
@@ -718,7 +715,6 @@ async fn agent_install_records_survive_reopening() {
         store.put_synced_agent_set(set).await.unwrap();
     }
     let new_session = || NewSession {
-        goal_id: None,
         task_id: None,
         seat: None,
         task_agent_id: None,
@@ -780,13 +776,36 @@ fn default_pin() -> AgentPin {
     pin("stub:test-model")
 }
 
-/// The shipped workflow that a goal can run on. A goal runs no subflow, so it
-/// cannot run on `specification`, the default of a new repository.
+/// The shipped workflow for a small change, whose three steps each subtask of
+/// [`FAN`] runs.
 const SMALL_CHANGE: &str = "develop-review-land";
 
-/// A registered repository, on a path of its own so goals can be seeded side
+/// The workflow of each parent here. Its one step creates subtasks.
+const FAN: &str = "name: fan
+steps:
+  - id: plan
+    title: Plan
+    skills: [orchestration]
+    subflow:
+      - id: develop
+        title: Develop
+        description: Build the task on its branch and commit it.
+        skills: [coding]
+        gate: committed
+      - id: review
+        title: Review
+        description: Judge the change.
+        skills: [code-review]
+      - id: land
+        title: Land
+        description: Land the task.
+        session: develop
+        gate: landed
+";
+
+/// A registered repository, on a path of its own so parents can be seeded side
 /// by side (one registration per path and base branch). Its default workflow
-/// is [`SMALL_CHANGE`], so that a goal with no workflow runs on it.
+/// is [`SMALL_CHANGE`].
 async fn seed_repository(store: &Store) -> Repository {
     store
         .create_repository(NewRepository {
@@ -803,28 +822,48 @@ async fn seed_repository(store: &Store) -> Repository {
         .unwrap()
 }
 
-async fn seed_goal(store: &Store) -> (Goal, Repository) {
+/// A parent in progress on the one step of `document`, and its repository. The workflow is created where it is new.
+async fn seed_parent_on(store: &Store, name: &str, document: &str) -> (Task, Repository) {
     let repo = seed_repository(store).await;
-    let goal = store
-        .create_goal(NewGoal {
-            base_branch: None,
-            workflow: None,
-            issue_url: None,
-            title: "Test goal".into(),
+    if store.get_workflow(name).await.is_err() {
+        store
+            .create_workflow(NewWorkflow {
+                name: name.into(),
+                document: document.into(),
+            })
+            .await
+            .unwrap();
+    }
+    let parent = store
+        .create_standalone_task(NewStandaloneTask {
+            repo_id: repo.id.clone(),
+            title: "Test parent".into(),
             description: "desc".into(),
-            repository_id: repo.id.clone(),
-            pin: default_pin(),
+            workflow: Some(name.into()),
+            agents: vec![NewTaskAgent::new(
+                "plan",
+                Vec::<String>::new(),
+                default_pin(),
+            )],
+            base_branch: None,
+            issue_url: None,
         })
         .await
         .unwrap();
-    (goal, repo)
+    store.start_first_step(&parent.id).await.unwrap();
+    (store.get_task(&parent.id).await.unwrap(), repo)
 }
 
-/// The ramp almost every test starts on: a fresh database holding one goal,
-/// the repository that goal works in, and one task on it.
+/// A parent on [`FAN`].
+async fn seed_parent(store: &Store) -> (Task, Repository) {
+    seed_parent_on(store, "fan", FAN).await
+}
+
+/// The ramp almost every test starts on: a fresh database holding one parent,
+/// the repository that it works in, and one subtask of it.
 struct World {
     store: Store,
-    goal: Goal,
+    parent: Task,
     repo: Repository,
     task: Task,
     /// Kept for its Drop: the database lives in it.
@@ -834,19 +873,18 @@ struct World {
 impl World {
     async fn new() -> Self {
         let (store, dir) = test_store().await;
-        let (goal, repo) = seed_goal(&store).await;
-        let task = seed_task(&store, &goal, &repo, vec![]).await;
+        let (parent, repo) = seed_parent(&store).await;
+        let task = seed_task(&store, &parent, vec![]).await;
         Self {
             store,
-            goal,
+            parent,
             repo,
             task,
             _dir: dir,
         }
     }
 
-    /// A session in this world's goal, on its task unless `task_id` says
-    /// otherwise — an orchestrator's has none.
+    /// A session of the agent `agent_id` of the task `task_id`.
     async fn session(
         &self,
         seat: Seat,
@@ -855,7 +893,6 @@ impl World {
     ) -> AgentSession {
         self.store
             .create_session(NewSession {
-                goal_id: Some(self.goal.id.clone()),
                 task_id: task_id.map(str::to_string),
                 seat: Some(seat),
                 task_agent_id: agent_id.map(str::to_string),
@@ -916,14 +953,11 @@ async fn walk_to(store: &Store, task_id: &str, upto: TaskStatus) -> Task {
     if upto == TaskStatus::InProgress {
         return task;
     }
-    let steps = store
-        .goal_steps(task.goal_id.as_deref().unwrap())
-        .await
-        .unwrap();
+    let steps = store.task_steps(&task).await.unwrap();
     let at = steps
         .iter()
         .position(|step| Some(&step.id) == task.step.as_ref())
-        .expect("a task in progress is in one of its goal's columns");
+        .expect("a task in progress is in one of its columns");
     for next in &steps[at + 1..] {
         store
             .move_step(task_id, &next.id, Actor::Agent, "done here", None)
@@ -954,28 +988,79 @@ async fn agent_of(store: &Store, task: &Task, step: &str) -> TaskAgent {
         .unwrap_or_else(|| panic!("task {} has no agent on {step}", task.id))
 }
 
-/// One agent per column of `goal`'s workflow, each on its column's own
-/// skills and on the default pin.
-async fn column_agents(store: &Store, goal: &Goal) -> Vec<NewTaskAgent> {
-    store
-        .goal_steps(&goal.id)
-        .await
-        .unwrap()
+/// One agent per column that takes one of a subtask of [`FAN`], each on its
+/// column's own skills and on the default pin.
+fn step_agents() -> Vec<NewTaskAgent> {
+    ["develop", "review"]
         .into_iter()
-        .filter(|step| step.session.is_none())
-        .map(|step| NewTaskAgent::new(step.id, Vec::<String>::new(), default_pin()))
+        .map(|step| NewTaskAgent::new(step, Vec::<String>::new(), default_pin()))
         .collect()
 }
 
-async fn seed_task(store: &Store, goal: &Goal, repo: &Repository, deps: Vec<String>) -> Task {
+/// [`step_agents`], with the agent of `develop` on `skill` alone.
+fn develop_on(skill: &str) -> Vec<NewTaskAgent> {
+    let mut agents = step_agents();
+    agents[0].skills = vec![skill.into()];
+    agents
+}
+
+/// Cancel `parent` and delete it with each of its subtasks.
+async fn delete_tree(store: &Store, parent: &Task) {
+    let sessions = store
+        .list_sessions(SessionFilter {
+            tree_id: Some(parent.id.clone()),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    for session in sessions {
+        store
+            .set_session_status(&session.id, SessionStatus::Exited)
+            .await
+            .unwrap();
+    }
     store
-        .create_task(NewTask {
-            goal_id: goal.id.clone(),
-            repo_id: repo.id.clone(),
-            title: "task".into(),
-            description: "do things".into(),
-            agents: column_agents(store, goal).await,
+        .transition_task(&parent.id, TaskStatus::Cancelled, Actor::User, None, None)
+        .await
+        .unwrap();
+    store.delete_task(&parent.id).await.unwrap();
+}
+
+/// A new task with no parent on `workflow`, whose one step is `build`.
+fn new_build_task(repo: &Repository, workflow: &str) -> NewStandaloneTask {
+    NewStandaloneTask {
+        repo_id: repo.id.clone(),
+        title: "Test task".into(),
+        description: "desc".into(),
+        workflow: Some(workflow.into()),
+        agents: vec![NewTaskAgent::new(
+            "build",
+            Vec::<String>::new(),
+            default_pin(),
+        )],
+        base_branch: None,
+        issue_url: None,
+    }
+}
+
+/// A new subtask of `parent` on `agents`.
+fn new_subtask(parent: &Task, title: &str, agents: Vec<NewTaskAgent>) -> NewSubtask {
+    NewSubtask {
+        parent_id: parent.id.clone(),
+        parent_step: None,
+        title: title.into(),
+        description: "do things".into(),
+        agents,
+        depends_on: vec![],
+        unplaced: false,
+    }
+}
+
+async fn seed_task(store: &Store, parent: &Task, deps: Vec<String>) -> Task {
+    store
+        .create_subtask(NewSubtask {
             depends_on: deps,
+            ..new_subtask(parent, "task", step_agents())
         })
         .await
         .unwrap()
@@ -1221,186 +1306,71 @@ async fn repository_crud_and_unique_path_branch() {
     ));
 }
 
-/// How a goal's tasks run is its workflow, chosen once for the whole goal
-/// and snapshotted into its columns. A goal created with no workflow takes
-/// the default workflow of its repository. A goal can name a different one.
-#[tokio::test]
-async fn a_goal_created_with_no_workflow_takes_its_repositorys_default() {
-    async fn register(store: &Store, path: String, default_workflow: Option<&str>) -> Repository {
-        store
-            .create_repository(NewRepository {
-                auto_merge: None,
-                landing: None,
-                specification: None,
-                default_workflow: default_workflow.map(str::to_string),
-                path,
-                base_branch: "main".into(),
-                description: None,
-                permission_mode: None,
-            })
-            .await
-            .unwrap()
-    }
-    let (store, _dir) = test_store().await;
-    custom_workflow(&store).await;
-    let suffix = ariadne_core::id::new_id();
-    let by_custom = register(&store, format!("/tmp/a-{suffix}"), Some("custom")).await;
-    let by_shipped = register(&store, format!("/tmp/b-{suffix}"), Some(SMALL_CHANGE)).await;
-    let goal_on = |workflow: Option<&str>, repository_id: String| NewGoal {
-        base_branch: None,
-        workflow: workflow.map(str::to_string),
-        issue_url: None,
-        title: "Ship it".into(),
-        description: String::new(),
-        repository_id,
-        pin: default_pin(),
-    };
-    let column_ids = |steps: Vec<GoalStep>| steps.into_iter().map(|s| s.id).collect::<Vec<_>>();
-
-    // Nothing said, one repository: the goal runs on that repository's
-    // default, and its columns are that workflow's.
-    let goal = store
-        .create_goal(goal_on(None, by_shipped.id.clone()))
-        .await
-        .unwrap();
-    assert_eq!(goal.workflow, SMALL_CHANGE);
-    assert_eq!(
-        column_ids(store.goal_steps(&goal.id).await.unwrap()),
-        ["develop", "review", "land"]
-    );
-
-    let goal = store
-        .create_goal(goal_on(None, by_custom.id.clone()))
-        .await
-        .unwrap();
-    assert_eq!(goal.workflow, "custom");
-    assert_eq!(
-        column_ids(store.goal_steps(&goal.id).await.unwrap()),
-        ["build"]
-    );
-
-    // The named workflow overrides the repository's default.
-    let goal = store
-        .create_goal(goal_on(Some(SMALL_CHANGE), by_custom.id))
-        .await
-        .unwrap();
-    assert_eq!(goal.workflow, SMALL_CHANGE);
-    assert_eq!(
-        column_ids(store.goal_steps(&goal.id).await.unwrap()).last(),
-        Some(&"land".to_string())
-    );
-
-    // And a name nothing answers to refuses the whole creation.
-    assert!(matches!(
-        store
-            .create_goal(goal_on(Some("no-such-workflow"), by_shipped.id))
-            .await,
-        Err(StoreError::NotFound {
-            entity: "workflow",
-            ..
-        })
-    ));
-    assert_eq!(store.list_goals(&[]).await.unwrap().len(), 3);
-}
-
-#[tokio::test]
-async fn a_goal_reads_its_repository_live() {
-    let (store, _dir) = test_store().await;
-    let api = seed_repository(&store).await;
-
-    let goal = store
-        .create_goal(NewGoal {
-            base_branch: None,
-            workflow: None,
-            issue_url: None,
-            title: "Goal".into(),
-            description: "desc".into(),
-            repository_id: api.id.clone(),
-            pin: default_pin(),
-        })
-        .await
-        .unwrap();
-    assert_eq!(goal.repository_id, api.id);
-    let task = seed_task(&store, &goal, &api, vec![]).await;
-
-    // Editing the repository moves the goal and the task with it.
-    store
-        .update_repository(
-            &api.id,
-            RepositoryUpdate {
-                base_branch: Some("trunk".into()),
-                ..Default::default()
-            },
-        )
-        .await
-        .unwrap();
-    let repository = store.get_goal_repository(&goal.id).await.unwrap();
-    assert_eq!(repository.id, api.id);
-    assert_eq!(repository.base_branch, "trunk");
-    let listed = store.list_goals(&[]).await.unwrap();
-    assert_eq!(listed[0].repository_id, api.id);
-    let of_task = store.get_repository(&task.repo_id).await.unwrap();
-    assert_eq!(of_task.base_branch, "trunk");
-}
-
-#[tokio::test]
-async fn a_goal_needs_a_repository_that_exists() {
-    let (store, _dir) = test_store().await;
-    let repo = seed_repository(&store).await;
-    let new_goal = |repository_id: String| NewGoal {
-        base_branch: None,
-        workflow: None,
-        issue_url: None,
-        title: "Goal".into(),
-        description: "desc".into(),
-        repository_id,
-        pin: default_pin(),
-    };
-
-    assert!(matches!(
-        store.create_goal(new_goal("nosuchrepo".into())).await,
-        Err(StoreError::NotFound {
-            entity: "repository",
-            ..
-        })
-    ));
-    // The unknown id refused the whole creation: no half-written goal.
-    assert!(store.list_goals(&[]).await.unwrap().is_empty());
-
-    // A new task uses the repository of its goal.
-    let goal = store.create_goal(new_goal(repo.id)).await.unwrap();
-    let unrelated = seed_repository(&store).await;
-    assert!(matches!(
-        store
-            .create_task(NewTask {
-                goal_id: goal.id.clone(),
-                repo_id: unrelated.id,
-                title: "task".into(),
-                description: "do things".into(),
-                agents: column_agents(&store, &goal).await,
-                depends_on: vec![],
-            })
-            .await,
-        Err(StoreError::Invalid(_))
-    ));
-}
-
-/// Deleting a repository out from under a goal would leave it pointing at
+/// Deleting a repository out from under a task would leave it pointing at
 /// nothing, so the refusal names who is holding it.
 #[tokio::test]
-async fn a_repository_a_goal_holds_cannot_be_deleted() {
+async fn a_repository_a_task_holds_cannot_be_deleted() {
     let w = World::new().await;
 
     let err = w.store.delete_repository(&w.repo.id).await.unwrap_err();
     let StoreError::Conflict(message) = err else {
         panic!("expected a conflict, got {err:?}");
     };
-    assert!(message.contains("1 goal"), "{message}");
-    assert!(message.contains("1 task"), "{message}");
+    assert!(message.contains("2 tasks"), "{message}");
 
-    // Nothing holds it once the goal (and with it the task) is gone.
-    w.store.delete_goal(&w.goal.id).await.unwrap();
+    // Nothing holds it once the parent (and with it the subtask) is gone.
+    delete_tree(&w.store, &w.parent).await;
     w.store.delete_repository(&w.repo.id).await.unwrap();
+}
+
+/// A task that starts on the branch of an upstream gets its host only while
+/// that upstream stands where it was read: one that went back meanwhile takes
+/// the start with it, and a finish does not (goal-and-task-lifecycle, "Start on
+/// the upstream branches").
+#[tokio::test]
+async fn a_task_gets_no_host_once_its_upstream_went_back() {
+    let w = World::new().await;
+    let upstream = walk_to(&w.store, &w.task.id, TaskStatus::InProgress).await;
+    let first = upstream.step.clone().unwrap();
+    let to = |step: &'static str| {
+        w.store
+            .move_step(&upstream.id, step, Actor::Daemon, "on", None)
+    };
+    to("review").await.unwrap();
+    let read = w.store.get_task(&upstream.id).await.unwrap();
+    let waiting = async |title: &str| {
+        let task = w
+            .store
+            .create_subtask(NewSubtask {
+                unplaced: true,
+                depends_on: vec![upstream.id.clone()],
+                ..new_subtask(&w.parent, title, step_agents())
+            })
+            .await
+            .unwrap();
+        let snapshot = ariadne_store::MoveSnapshot::of(&task);
+        (task.id, snapshot)
+    };
+    let place = async |(id, snapshot): &(String, ariadne_store::MoveSnapshot)| {
+        let upstreams = std::slice::from_ref(&read);
+        w.store.place_task_here(id, snapshot, upstreams).await
+    };
+
+    let task = waiting("went back").await;
+    w.store
+        .move_step(&upstream.id, &first, Actor::Daemon, "again", None)
+        .await
+        .unwrap();
+    assert!(matches!(place(&task).await, Err(StoreError::Conflict(_))));
+    assert!(w.store.task_unplaced(&task.0).await.unwrap());
+
+    to("review").await.unwrap();
+    place(&task).await.unwrap();
+    assert!(!w.store.task_unplaced(&task.0).await.unwrap());
+
+    let other = waiting("finished").await;
+    walk_to(&w.store, &upstream.id, TaskStatus::Finished).await;
+    place(&other).await.unwrap();
 }
 
 /// A task branch reads like a contributor's: the title, slugged and clipped to
@@ -1411,12 +1381,13 @@ async fn task_branch_is_named_after_the_title() {
     let w = World::new().await;
     let task = w
         .store
-        .create_task(NewTask {
-            goal_id: w.goal.id.clone(),
-            repo_id: w.repo.id.clone(),
+        .create_subtask(NewSubtask {
+            parent_id: w.parent.id.clone(),
+            parent_step: None,
+            unplaced: false,
             title: "Fix the merging briefing: real fetch/rebase".into(),
             description: "d".into(),
-            agents: column_agents(&w.store, &w.goal).await,
+            agents: step_agents(),
             depends_on: vec![],
         })
         .await
@@ -1706,34 +1677,11 @@ async fn illegal_transitions_are_rejected_and_unaudited() {
     );
 }
 
-/// Nothing caps how many tasks a goal takes. How a goal breaks down is what
-/// the orchestrator settles with the user before it writes any of them, so a
-/// number enforced here could only refuse a plan they had already agreed.
-#[tokio::test]
-async fn a_goal_takes_as_many_tasks_as_its_plan_calls_for() {
-    let (store, _dir) = test_store().await;
-    let (goal, repo) = seed_goal(&store).await;
-    for _ in 0..12 {
-        seed_task(&store, &goal, &repo, vec![]).await;
-    }
-    assert_eq!(
-        store
-            .list_tasks(TaskFilter {
-                goal_id: Some(goal.id.clone()),
-                ..Default::default()
-            })
-            .await
-            .unwrap()
-            .len(),
-        12
-    );
-}
-
 #[tokio::test]
 async fn dependencies_gate_and_reject_cycles() {
     let w = World::new().await;
     let (store, a) = (&w.store, &w.task);
-    let b = seed_task(store, &w.goal, &w.repo, vec![a.id.clone()]).await;
+    let b = seed_task(store, &w.parent, vec![a.id.clone()]).await;
 
     assert!(store.task_dependencies_merged(&a.id).await.unwrap());
     assert!(!store.task_dependencies_merged(&b.id).await.unwrap());
@@ -1764,7 +1712,7 @@ async fn dependencies_gate_and_reject_cycles() {
 async fn a_dependency_that_ended_unmerged_is_reported_as_blocking() {
     let w = World::new().await;
     let (store, dep) = (&w.store, &w.task);
-    let task = seed_task(store, &w.goal, &w.repo, vec![dep.id.clone()]).await;
+    let task = seed_task(store, &w.parent, vec![dep.id.clone()]).await;
     let blocked = async || {
         store
             .task_dependencies_blocked(&task.id)
@@ -1794,8 +1742,8 @@ async fn a_dependency_that_ended_unmerged_is_reported_as_blocking() {
     assert_eq!(blocked().await, None);
 
     // And a cancelled dependency is as final as a failed one.
-    let cancelled = seed_task(store, &w.goal, &w.repo, vec![]).await;
-    let waiting = seed_task(store, &w.goal, &w.repo, vec![cancelled.id.clone()]).await;
+    let cancelled = seed_task(store, &w.parent, vec![]).await;
+    let waiting = seed_task(store, &w.parent, vec![cancelled.id.clone()]).await;
     store
         .transition_task(
             &cancelled.id,
@@ -1828,10 +1776,10 @@ fn retry_delays() -> [std::time::Duration; 3] {
 
 /// A failed task that waits for its automatic retry is on its way, so what
 /// depends on it waits; once the retries are spent it is as final as a failure.
-/// An ended goal keeps no automatic retry (scheduler-attention-and-watchdogs,
-/// "Retry of an ended goal").
+/// An ended task keeps no automatic retry (scheduler-attention-and-watchdogs,
+/// "Retry of an ended task").
 #[tokio::test]
-async fn a_cancelled_goal_keeps_no_automatic_retry() {
+async fn a_cancelled_task_keeps_no_automatic_retry() {
     let w = World::new().await;
     let store = &w.store;
     walk_to(store, &w.task.id, TaskStatus::InProgress).await;
@@ -1840,7 +1788,7 @@ async fn a_cancelled_goal_keeps_no_automatic_retry() {
         .await
         .unwrap();
     store
-        .end_goal(&w.goal.id, ariadne_core::GoalStatus::Cancelled)
+        .transition_task(&w.task.id, TaskStatus::Cancelled, Actor::User, None, None)
         .await
         .unwrap();
     let later = retry_clock() + std::time::Duration::from_secs(3600);
@@ -1855,7 +1803,7 @@ async fn a_cancelled_goal_keeps_no_automatic_retry() {
     );
     assert_eq!(
         store.get_task(&w.task.id).await.unwrap().status(),
-        TaskStatus::Failed
+        TaskStatus::Cancelled
     );
 }
 
@@ -1863,7 +1811,7 @@ async fn a_cancelled_goal_keeps_no_automatic_retry() {
 async fn a_dependency_that_waits_for_an_automatic_retry_blocks_nothing() {
     let w = World::new().await;
     let (store, dep) = (&w.store, &w.task);
-    let task = seed_task(store, &w.goal, &w.repo, vec![dep.id.clone()]).await;
+    let task = seed_task(store, &w.parent, vec![dep.id.clone()]).await;
     let blocked = async || {
         store
             .task_dependencies_blocked(&task.id)
@@ -2110,7 +2058,7 @@ async fn a_manual_retry_a_cancel_or_an_edit_removes_the_automatic_retry() {
 async fn setting_the_dependencies_of_a_ready_task_downgrades_it_with_audit() {
     let w = World::new().await;
     let (store, dep) = (&w.store, &w.task);
-    let task = seed_task(store, &w.goal, &w.repo, vec![]).await;
+    let task = seed_task(store, &w.parent, vec![]).await;
 
     store
         .transition_task(&task.id, TaskStatus::Ready, Actor::Daemon, None, None)
@@ -2884,9 +2832,9 @@ async fn a_task_is_stalled_while_one_of_its_agents_is() {
     store.restart_session(&author.id, None).await.unwrap();
     assert!(!store.get_task(&task.id).await.unwrap().is_stalled());
 
-    // An orchestrator has no task to project onto, and says so on its own row.
-    // An orchestrator is staffed on no task, so its session carries no agent.
-    let alone = w.session(Seat::Orchestrator, None, None).await;
+    // A session with no task has none to project onto, and says so on its own
+    // row.
+    let alone = w.session(Seat::Keeper, None, None).await;
     store
         .set_session_attention(&alone.id, AttentionReason::Stalled)
         .await
@@ -3181,77 +3129,11 @@ async fn a_status_is_only_written_for_the_launch_it_was_decided_for() {
     );
 }
 
-/// Every status a goal can be in survives the round trip through SQLite,
-/// whose `CHECK` on the column is a second copy of the enum: a status the
-/// constraint has not been told about is not a wrong answer but a write that
-/// fails.
 #[tokio::test]
-async fn every_goal_status_round_trips_through_the_database() {
-    let (store, _dir) = test_store().await;
-    let (goal, _) = seed_goal(&store).await;
-
-    for status in GoalStatus::ALL {
-        assert_eq!(
-            store
-                .set_goal_status(&goal.id, status)
-                .await
-                .unwrap()
-                .status(),
-            status,
-            "{}",
-            status.as_str()
-        );
-    }
-}
-
-#[tokio::test]
-async fn list_goals_filters_by_any_of_the_given_statuses() {
-    let (store, _dir) = test_store().await;
-    let (planning, _) = seed_goal(&store).await;
-    let (active, _) = seed_goal(&store).await;
-    let (cancelled, _) = seed_goal(&store).await;
-    store
-        .set_goal_status(&active.id, GoalStatus::Active)
-        .await
-        .unwrap();
-    store
-        .set_goal_status(&cancelled.id, GoalStatus::Cancelled)
-        .await
-        .unwrap();
-
-    let ids = |goals: Vec<Goal>| goals.into_iter().map(|g| g.id).collect::<Vec<_>>();
-
-    // No statuses is no filter at all.
-    assert_eq!(ids(store.list_goals(&[]).await.unwrap()).len(), 3);
-    assert_eq!(
-        ids(store.list_goals(&[GoalStatus::Active]).await.unwrap()),
-        vec![active.id.clone()]
-    );
-    // Several statuses match a goal in any of them, still ordered by id.
-    let mut expected = vec![active.id.clone(), cancelled.id.clone()];
-    expected.sort();
-    assert_eq!(
-        ids(store
-            .list_goals(&[GoalStatus::Active, GoalStatus::Cancelled])
-            .await
-            .unwrap()),
-        expected
-    );
-    assert_eq!(
-        ids(store.list_goals(&[GoalStatus::Completed]).await.unwrap()),
-        Vec::<String>::new()
-    );
-    assert_eq!(
-        ids(store.list_goals(&[GoalStatus::Planning]).await.unwrap()),
-        vec![planning.id]
-    );
-}
-
-#[tokio::test]
-async fn goal_cascade_delete_cleans_children() {
+async fn deleting_a_parent_deletes_its_subtasks() {
     let w = World::new().await;
 
-    w.store.delete_goal(&w.goal.id).await.unwrap();
+    delete_tree(&w.store, &w.parent).await;
     assert!(matches!(
         w.store.get_task(&w.task.id).await,
         Err(StoreError::NotFound { .. })
@@ -3360,8 +3242,8 @@ async fn a_dropped_shipped_skill_leaves_an_existing_database_on_reopen() {
     let path = dir.path().join("test.db");
 
     let store = Store::open(&path).await.unwrap();
-    let (goal, repo) = seed_goal(&store).await;
-    let task = seed_task(&store, &goal, &repo, vec![]).await;
+    let (parent, _) = seed_parent(&store).await;
+    let task = seed_task(&store, &parent, vec![]).await;
     drop(store);
 
     // The era of a larger catalog, reproduced: three built-ins this release
@@ -3456,8 +3338,8 @@ async fn an_old_staffing_on_pull_request_keeps_its_row_and_reads_as_empty() {
     let path = dir.path().join("test.db");
 
     let store = Store::open(&path).await.unwrap();
-    let (goal, repo) = seed_goal(&store).await;
-    let task = seed_task(&store, &goal, &repo, vec![]).await;
+    let (parent, _) = seed_parent(&store).await;
+    let task = seed_task(&store, &parent, vec![]).await;
     drop(store);
 
     // The era that shipped `pull-request`, reproduced: a row this release no
@@ -3510,7 +3392,7 @@ async fn an_old_staffing_on_pull_request_keeps_its_row_and_reads_as_empty() {
 }
 
 /// Once the last task naming a dropped skill has ended, nothing staffs from it
-/// again, also while its goal is open, so the next open drops that staffing and the row with
+/// again, also while its parent is open, so the next open drops that staffing and the row with
 /// it, rather than keep an empty skill for good. The task's other skills stay.
 #[tokio::test]
 async fn a_dropped_skill_only_an_ended_task_names_leaves_on_reopen() {
@@ -3518,8 +3400,8 @@ async fn a_dropped_skill_only_an_ended_task_names_leaves_on_reopen() {
     let path = dir.path().join("test.db");
 
     let store = Store::open(&path).await.unwrap();
-    let (goal, repo) = seed_goal(&store).await;
-    let task = seed_task(&store, &goal, &repo, vec![]).await;
+    let (parent, _) = seed_parent(&store).await;
+    let task = seed_task(&store, &parent, vec![]).await;
     drop(store);
 
     let pool = sqlx::SqlitePool::connect(&format!("sqlite://{}", path.display()))
@@ -3586,9 +3468,9 @@ async fn a_merged_skill_hands_its_staffings_to_the_skill_that_absorbed_it() {
         let path = dir.path().join("test.db");
 
         let store = Store::open(&path).await.unwrap();
-        let (goal, repo) = seed_goal(&store).await;
-        let both = seed_task(&store, &goal, &repo, vec![]).await;
-        let alone = seed_task(&store, &goal, &repo, vec![]).await;
+        let (parent, _) = seed_parent(&store).await;
+        let both = seed_task(&store, &parent, vec![]).await;
+        let alone = seed_task(&store, &parent, vec![]).await;
         drop(store);
 
         // Reproduce both a duplicate staffing and a staffing of the old skill alone.
@@ -3652,12 +3534,12 @@ async fn a_merged_skill_hands_its_staffings_to_the_skill_that_absorbed_it() {
     }
 }
 
-/// A workflow the user wrote and an active goal on it can both name a skill
+/// A workflow the user wrote and an open task on it can both name a skill
 /// that merged into another. Reopening the database rewrites both to the
 /// absorbing skill before the merged one is pruned: the workflow still reads
-/// and saves, and the goal's columns still staff.
+/// and saves, and the columns of the task still staff.
 #[tokio::test]
-async fn a_merged_skill_is_renamed_in_workflow_documents_and_goal_columns_on_open() {
+async fn a_merged_skill_is_renamed_in_workflow_documents_and_task_columns_on_open() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("test.db");
 
@@ -3673,22 +3555,14 @@ async fn a_merged_skill_is_renamed_in_workflow_documents_and_goal_columns_on_ope
         })
         .await
         .unwrap();
-    let goal = store
-        .create_goal(NewGoal {
-            base_branch: None,
-            workflow: Some("custom-wf".into()),
-            issue_url: None,
-            title: "Test goal".into(),
-            description: "desc".into(),
-            repository_id: repo.id.clone(),
-            pin: default_pin(),
-        })
+    let task = store
+        .create_standalone_task(new_build_task(&repo, "custom-wf"))
         .await
         .unwrap();
     drop(store);
 
     // The database as a release before the merge left it: the workflow and
-    // the active goal's column still name the skills that merged. Opening
+    // the column of the open task still name the skills that merged. Opening
     // the store prunes a skill nothing staffs, so the old rows are not
     // seeded; the names alone are what the open must rewrite.
     let pool = sqlx::SqlitePool::connect(&format!("sqlite://{}", path.display()))
@@ -3699,14 +3573,9 @@ async fn a_merged_skill_is_renamed_in_workflow_documents_and_goal_columns_on_ope
         .execute(&pool)
         .await
         .unwrap();
-    sqlx::query("UPDATE goal_steps SET skills = ? WHERE goal_id = ?")
+    sqlx::query("UPDATE remote_task_steps SET skills = ? WHERE task_id = ?")
         .bind(r#"["refactoring","coding","performance-review"]"#)
-        .bind(&goal.id)
-        .execute(&pool)
-        .await
-        .unwrap();
-    sqlx::query("UPDATE goals SET status = 'active' WHERE id = ?")
-        .bind(&goal.id)
+        .bind(&task.id)
         .execute(&pool)
         .await
         .unwrap();
@@ -3727,11 +3596,11 @@ async fn a_merged_skill_is_renamed_in_workflow_documents_and_goal_columns_on_ope
         .await
         .expect("the rewritten workflow saves again");
 
-    let steps = store.goal_steps(&goal.id).await.unwrap();
+    let steps = store.task_steps(&task).await.unwrap();
     assert_eq!(steps.len(), 1);
     assert_eq!(
         steps[0].skills, r#"["coding","code-review"]"#,
-        "the active goal's column names the absorbing skills"
+        "the column of the open task names the absorbing skills"
     );
     assert!(
         matches!(
@@ -3801,8 +3670,8 @@ async fn a_user_skill_called_explainer_moves_to_a_free_name_with_its_work() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("test.db");
     let store = Store::open(&path).await.unwrap();
-    let (goal, repo) = seed_goal(&store).await;
-    let task = seed_task(&store, &goal, &repo, vec![]).await;
+    let (parent, repo) = seed_parent(&store).await;
+    let task = seed_task(&store, &parent, vec![]).await;
     store
         .create_workflow(NewWorkflow {
             name: "custom-wf".into(),
@@ -3841,7 +3710,8 @@ async fn a_user_skill_called_explainer_moves_to_a_free_name_with_its_work() {
                 document = '---\nname: explainer\ndescription: mine\n---\nname: explainer stays\n'
           WHERE name = 'explainer'",
         "UPDATE task_agent_skills SET skill_name = 'explainer' WHERE skill_name = 'coding'",
-        "UPDATE goal_steps SET skills = '[\"explainer\",\"merge\"]' WHERE ordinal = 0",
+        "UPDATE remote_task_steps SET skills = '[\"explainer\",\"merge\"]'
+          WHERE ordinal = 0 AND fan_out = ''",
         "UPDATE workflows SET document = replace(document, 'coding', 'explainer, coding')
           WHERE name = 'custom-wf'",
         "UPDATE pull_requests SET review_skills = '[\"coding\",\"explainer\"]',
@@ -3870,7 +3740,7 @@ async fn a_user_skill_called_explainer_moves_to_a_free_name_with_its_work() {
         let loaded = store.agent_skills(&author.id).await.unwrap();
         assert_eq!(loaded[0].name, "explainer-custom-2");
         assert_eq!(loaded[0].summary(), "mine");
-        let steps = store.goal_steps(&goal.id).await.unwrap();
+        let steps = store.task_steps(&task).await.unwrap();
         assert_eq!(steps[0].skills, r#"["explainer-custom-2","merge"]"#);
         let workflow = store.get_workflow("custom-wf").await.unwrap();
         let document = workflow.document.unwrap();
@@ -3903,16 +3773,17 @@ async fn a_user_skill_called_explainer_moves_to_a_free_name_with_its_work() {
 #[tokio::test]
 async fn an_agent_is_written_on_the_pin_it_was_given_whole() {
     let (store, _dir) = test_store().await;
-    let (goal, repo) = seed_goal(&store).await;
+    let (parent, _) = seed_parent(&store).await;
 
     let pinned = AgentPin {
         model: "codex-acp:gpt-5.6-luna".into(),
         effort: Some("max".into()),
     };
     let task = store
-        .create_task(NewTask {
-            goal_id: goal.id.clone(),
-            repo_id: repo.id.clone(),
+        .create_subtask(NewSubtask {
+            parent_id: parent.id.clone(),
+            parent_step: None,
+            unplaced: false,
             title: "Staffed".into(),
             description: "do things".into(),
             agents: vec![
@@ -4182,7 +4053,6 @@ async fn a_fresh_database_already_has_every_column_the_old_chain_added() {
 
     let session = store
         .create_session(NewSession {
-            goal_id: None,
             task_id: None,
             seat: Some(Seat::Keeper),
             task_agent_id: None,
@@ -4244,7 +4114,7 @@ async fn fresh_usage_survives_deletion_of_the_latest_event() {
         .upsert_session_usage(&survivor.id, "source", usage(12, 0, 0))
         .await
         .unwrap();
-    w.store.delete_goal(&w.goal.id).await.unwrap();
+    delete_tree(&w.store, &w.parent).await;
     let event = w
         .store
         .create_event(NewAgentEvent {
@@ -4375,146 +4245,7 @@ async fn a_session_that_has_reported_nothing_reads_as_zeros() {
     );
 }
 
-/// A goal's usage is grouped by seat rather than by agent — its orchestrator,
-/// and the agents of every column of every task in one entry — and its
-/// orchestrator counts: an orchestrator session belongs to no task, so
-/// nothing under a task would ever have found it.
-#[tokio::test]
-async fn a_goals_usage_is_grouped_by_seat_and_counts_its_orchestrator() {
-    let w = World::new().await;
-    let orchestrator = w.session(Seat::Orchestrator, None, None).await;
-    let developer = w.agent_session().await;
-    let reviewer = w.review_session().await;
-
-    for (session, spent) in [
-        (&orchestrator, usage(40, 30, 8)),
-        (&developer, usage(100, 80, 10)),
-        (&reviewer, usage(20, 10, 4)),
-    ] {
-        w.store
-            .upsert_session_usage(&session.id, "/x.jsonl", spent)
-            .await
-            .unwrap();
-    }
-
-    let mut parts = w
-        .store
-        .goal_parts(std::slice::from_ref(&w.goal.id))
-        .await
-        .unwrap();
-    let grouped = parts.seats.remove(&w.goal.id).unwrap();
-    assert_eq!(
-        grouped,
-        vec![
-            SeatUsage {
-                seat: Seat::Agent,
-                usage: usage(120, 90, 14),
-            },
-            SeatUsage {
-                seat: Seat::Orchestrator,
-                usage: usage(40, 30, 8),
-            },
-        ]
-    );
-    assert_eq!(
-        grouped.iter().map(|r| r.usage).sum::<TokenUsage>(),
-        usage(160, 120, 22),
-        "the goal's total is every session under it, the orchestrator included"
-    );
-}
-
-/// Many goals are read in one go, and what each one gets is what reading it
-/// alone gets: its columns and each task's agents with
-/// their skills and what they spent. Nothing of one goal leaks into another,
-/// and a goal with no task reads as one with none.
-#[tokio::test]
-async fn the_parts_of_many_goals_are_what_each_goal_reads_alone() {
-    let w = World::new().await;
-    let (other, other_repo) = seed_goal(&w.store).await;
-    let other_task = seed_task(&w.store, &other, &other_repo, vec![]).await;
-    let (empty, _) = seed_goal(&w.store).await;
-    let developer = w.agent_session().await;
-    w.store
-        .upsert_session_usage(&developer.id, "/x.jsonl", usage(100, 80, 10))
-        .await
-        .unwrap();
-    let reviewer = agent_of(&w.store, &other_task, "review").await;
-    let other_session = w
-        .store
-        .create_session(NewSession {
-            goal_id: Some(other.id.clone()),
-            task_id: Some(other_task.id.clone()),
-            seat: Some(Seat::Agent),
-            task_agent_id: Some(reviewer.id.clone()),
-            model: "stub:test-model".into(),
-            effort: None,
-            worktree_path: Some("/tmp/wt".into()),
-            pull_request_id: None,
-        })
-        .await
-        .unwrap();
-    w.store
-        .upsert_session_usage(&other_session.id, "/x.jsonl", usage(7, 0, 3))
-        .await
-        .unwrap();
-
-    let column_ids = |steps: Vec<GoalStep>| steps.into_iter().map(|s| s.id).collect::<Vec<_>>();
-    let ids = [w.goal.id.clone(), other.id.clone(), empty.id.clone()];
-    let mut parts = w.store.goal_parts(&ids).await.unwrap();
-    for goal_id in &ids {
-        let steps = column_ids(w.store.goal_steps(goal_id).await.unwrap());
-        assert_eq!(column_ids(parts.steps.remove(goal_id).unwrap()), steps);
-
-        let tasks = w
-            .store
-            .list_tasks(TaskFilter {
-                goal_id: Some(goal_id.clone()),
-                ..Default::default()
-            })
-            .await
-            .unwrap();
-        let read = parts.tasks.remove(goal_id).unwrap_or_default();
-        assert_eq!(
-            read.iter().map(|t| t.task_id.clone()).collect::<Vec<_>>(),
-            tasks.iter().map(|t| t.id.clone()).collect::<Vec<_>>()
-        );
-        for (task, read) in tasks.iter().zip(read) {
-            let mut agents = Vec::new();
-            for agent in w.store.list_task_agents(&task.id).await.unwrap() {
-                let skills: Vec<String> = w
-                    .store
-                    .agent_skills(&agent.id)
-                    .await
-                    .unwrap()
-                    .into_iter()
-                    .map(|s| s.name)
-                    .collect();
-                agents.push((agent.id, skills));
-            }
-            let read_agents: Vec<(String, Vec<String>)> = read
-                .agents
-                .into_iter()
-                .map(|(agent, skills)| (agent.id, skills))
-                .collect();
-            assert_eq!(read_agents, agents);
-            assert_eq!(read.usage, w.store.task_usage(&task.id).await.unwrap());
-            assert!(read.unstaffed_skills.is_empty());
-        }
-    }
-    assert!(
-        parts.seats.remove(&empty.id).is_none(),
-        "a goal with no session spent nothing"
-    );
-    assert_eq!(
-        parts.seats.remove(&other.id).unwrap(),
-        vec![SeatUsage {
-            seat: Seat::Agent,
-            usage: usage(7, 0, 3),
-        }]
-    );
-}
-
-/// Usage belongs to the session that spent it: deleting the goal takes the
+/// Usage belongs to the session that spent it: deleting its task takes the
 /// sessions with it, and the rows keyed on them go too rather than outliving
 /// the id that names them.
 #[tokio::test]
@@ -4527,7 +4258,7 @@ async fn usage_goes_when_the_session_it_belonged_to_does() {
         .unwrap();
     assert_eq!(usage_rows(&w._dir).await, 1);
 
-    w.store.delete_goal(&w.goal.id).await.unwrap();
+    delete_tree(&w.store, &w.parent).await;
     assert_eq!(usage_rows(&w._dir).await, 0);
 }
 
@@ -4762,7 +4493,7 @@ async fn a_fresh_database_is_seeded_with_every_shipped_skill_on_its_own_text() {
 #[tokio::test]
 async fn a_skill_an_agent_still_loads_cannot_be_deleted() {
     let (store, _dir) = test_store().await;
-    let (goal, repo) = seed_goal(&store).await;
+    let (parent, _) = seed_parent(&store).await;
     store
         .create_skill(NewSkill {
             name: "api-design".into(),
@@ -4772,12 +4503,13 @@ async fn a_skill_an_agent_still_loads_cannot_be_deleted() {
         .await
         .unwrap();
     store
-        .create_task(NewTask {
-            goal_id: goal.id.clone(),
-            repo_id: repo.id.clone(),
+        .create_subtask(NewSubtask {
+            parent_id: parent.id.clone(),
+            parent_step: None,
+            unplaced: false,
             title: "Shape it".into(),
             description: "do things".into(),
-            agents: vec![NewTaskAgent::new("develop", ["api-design"], default_pin())],
+            agents: develop_on("api-design"),
             depends_on: vec![],
         })
         .await
@@ -4791,7 +4523,7 @@ async fn a_skill_an_agent_still_loads_cannot_be_deleted() {
 }
 
 /// A skill a workflow's own column still names cannot be deleted, even where
-/// no goal and no agent has ever loaded it: a goal created on that workflow
+/// no agent has ever loaded it: a task created on that workflow
 /// later would snapshot the column onto a skill already gone.
 #[tokio::test]
 async fn a_skill_a_workflow_column_still_names_cannot_be_deleted() {
@@ -4821,14 +4553,13 @@ async fn a_skill_a_workflow_column_still_names_cannot_be_deleted() {
     );
 }
 
-/// A skill no workflow names any more, but a goal already snapshotted onto
-/// its columns, still cannot be deleted: staffing a task on that goal reads
+/// A skill no workflow names any more, but the saved subflow of an open task
+/// still does, cannot be deleted: staffing a subtask of that task reads
 /// the snapshot, not the catalog, and would fail naming a skill nobody can
 /// explain the loss of.
 #[tokio::test]
-async fn a_skill_a_goals_snapshot_still_names_cannot_be_deleted() {
+async fn a_skill_the_saved_steps_of_a_task_still_name_cannot_be_deleted() {
     let (store, _dir) = test_store().await;
-    let repo = seed_repository(&store).await;
     store
         .create_skill(NewSkill {
             name: "custom-check".into(),
@@ -4837,35 +4568,13 @@ async fn a_skill_a_goals_snapshot_still_names_cannot_be_deleted() {
         })
         .await
         .unwrap();
-    store
-        .create_workflow(NewWorkflow {
-            name: "custom-wf".into(),
-            document:
-                "name: custom-wf\nsteps:\n  - id: build\n    title: Build\n    description: Do the work.\n    skills: [custom-check]\n"
-                    .into(),
-        })
-        .await
-        .unwrap();
-    store
-        .create_goal(NewGoal {
-            base_branch: None,
-            workflow: Some("custom-wf".into()),
-            issue_url: None,
-            title: "Test goal".into(),
-            description: "desc".into(),
-            repository_id: repo.id.clone(),
-            pin: default_pin(),
-        })
-        .await
-        .unwrap();
+    let document = "name: custom-wf\nsteps:\n  - id: plan\n    title: Plan\n    subflow:\n      - id: build\n        title: Build\n        skills: [custom-check]\n";
+    let (parent, _) = seed_parent_on(&store, "custom-wf", document).await;
 
-    // The workflow no longer names it, but the goal's own snapshot still
-    // does, and no task has staffed it yet.
+    // The workflow no longer names it, but the saved steps of the task still
+    // do, and no agent loads it yet.
     store
-        .set_workflow_document(
-            "custom-wf",
-            "name: custom-wf\nsteps:\n  - id: build\n    title: Build\n    description: Do the work.\n",
-        )
+        .set_workflow_document("custom-wf", &document.replace("custom-check", "coding"))
         .await
         .unwrap();
 
@@ -4874,16 +4583,26 @@ async fn a_skill_a_goals_snapshot_still_names_cannot_be_deleted() {
         matches!(refused, Err(StoreError::Conflict(_))),
         "{refused:?}"
     );
+
+    // An ended task staffs nothing any more.
+    store
+        .transition_task(&parent.id, TaskStatus::Cancelled, Actor::User, None, None)
+        .await
+        .unwrap();
+    store
+        .delete_skill("custom-check")
+        .await
+        .expect("a skill named only by an ended task is free to delete");
 }
 
-/// A skill a goal's snapshot names, and an agent of that goal still loads,
-/// is freed the moment the goal ends: nothing more will ever staff from a
-/// terminal goal's snapshot, so the references that blocked the delete while
-/// it was running stop counting once it is `completed` or `cancelled`.
+/// A skill that an agent of a task loads is freed the moment the task ends:
+/// nothing starts that agent again, so the reference that blocked the delete
+/// while the task was open stops counting once it is `finished` or
+/// `cancelled`.
 #[tokio::test]
-async fn a_skill_named_only_by_a_terminal_goals_snapshot_and_agent_can_be_deleted() {
+async fn a_skill_named_only_by_the_agent_of_an_ended_task_can_be_deleted() {
     let (store, _dir) = test_store().await;
-    let (goal, repo) = seed_goal(&store).await;
+    let (parent, _) = seed_parent(&store).await;
     store
         .create_skill(NewSkill {
             name: "api-design".into(),
@@ -4892,13 +4611,14 @@ async fn a_skill_named_only_by_a_terminal_goals_snapshot_and_agent_can_be_delete
         })
         .await
         .unwrap();
-    store
-        .create_task(NewTask {
-            goal_id: goal.id.clone(),
-            repo_id: repo.id.clone(),
+    let task = store
+        .create_subtask(NewSubtask {
+            parent_id: parent.id.clone(),
+            parent_step: None,
+            unplaced: false,
             title: "Shape it".into(),
             description: "do things".into(),
-            agents: vec![NewTaskAgent::new("develop", ["api-design"], default_pin())],
+            agents: develop_on("api-design"),
             depends_on: vec![],
         })
         .await
@@ -4907,18 +4627,18 @@ async fn a_skill_named_only_by_a_terminal_goals_snapshot_and_agent_can_be_delete
     let refused = store.delete_skill("api-design").await;
     assert!(
         matches!(refused, Err(StoreError::Conflict(_))),
-        "a nonterminal goal's agent still blocks the delete: {refused:?}"
+        "the agent of an open task still blocks the delete: {refused:?}"
     );
 
     store
-        .end_goal(&goal.id, GoalStatus::Completed)
+        .transition_task(&task.id, TaskStatus::Cancelled, Actor::User, None, None)
         .await
         .unwrap();
 
     store
         .delete_skill("api-design")
         .await
-        .expect("a skill named only by a terminal goal's snapshot and agent is free to delete");
+        .expect("a skill named only by the agent of an ended task is free to delete");
     assert!(matches!(
         store.get_skill("api-design").await,
         Err(StoreError::NotFound { .. })
@@ -4998,11 +4718,11 @@ async fn concurrent_workflow_creation_and_skill_deletion_never_both_succeed() {
     }
 }
 
-/// Creating a goal reads the workflow it starts on, the same reference a
+/// Creating a task reads the workflow it starts on, the same reference a
 /// workflow save or a skill deletion checks: racing all three never leaves
-/// a goal's own snapshot naming a skill that does not exist.
+/// the saved steps of a task naming a skill that does not exist.
 #[tokio::test]
-async fn concurrent_goal_creation_never_outruns_a_workflow_edit_or_skill_deletion() {
+async fn concurrent_task_creation_never_outruns_a_workflow_edit_or_skill_deletion() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("race.db");
     let store = Store::open(&path).await.unwrap();
@@ -5037,15 +4757,7 @@ async fn concurrent_goal_creation_never_outruns_a_workflow_edit_or_skill_deletio
         "name: custom-flow\nsteps:\n  - id: build\n    title: Build\n    description: Do the work.\n",
     );
     let delete = store.delete_skill("custom-check");
-    let create = store.create_goal(NewGoal {
-        base_branch: None,
-        workflow: Some("custom-flow".into()),
-        issue_url: None,
-        title: "Test goal".into(),
-        description: "desc".into(),
-        repository_id: repo.id.clone(),
-        pin: default_pin(),
-    });
+    let create = store.create_standalone_task(new_build_task(&repo, "custom-flow"));
     let calls = async { tokio::join!(edit, delete, create) };
     tokio::pin!(calls);
     // A QUIET listen, as above: the calls wait on the lock, and nothing says
@@ -5061,19 +4773,19 @@ async fn concurrent_goal_creation_never_outruns_a_workflow_edit_or_skill_deletio
     lock.close().await;
 
     if deleted.is_ok() {
-        if let Ok(goal) = created {
-            let steps = store.goal_steps(&goal.id).await.unwrap();
+        if let Ok(task) = created {
+            let steps = store.task_steps(&task).await.unwrap();
             assert!(
                 !steps.iter().any(|s| s.skills.contains("custom-check")),
-                "the skill was deleted, so the new goal must not snapshot it"
+                "the skill was deleted, so the new task must not name it"
             );
         }
-    } else if let Ok(goal) = created {
-        let steps = store.goal_steps(&goal.id).await.unwrap();
+    } else if let Ok(task) = created {
+        let steps = store.task_steps(&task).await.unwrap();
         if steps.iter().any(|s| s.skills.contains("custom-check")) {
             assert!(
                 store.get_skill("custom-check").await.is_ok(),
-                "a goal that snapshotted the skill means the deletion must have been refused"
+                "a task that names the skill means the deletion must have been refused"
             );
         }
     }
@@ -5084,15 +4796,16 @@ async fn concurrent_goal_creation_never_outruns_a_workflow_edit_or_skill_deletio
 #[tokio::test]
 async fn an_agent_cannot_be_staffed_on_a_skill_nothing_answers_to() {
     let (store, _dir) = test_store().await;
-    let (goal, repo) = seed_goal(&store).await;
+    let (parent, _) = seed_parent(&store).await;
 
     let refused = store
-        .create_task(NewTask {
-            goal_id: goal.id.clone(),
-            repo_id: repo.id.clone(),
+        .create_subtask(NewSubtask {
+            parent_id: parent.id.clone(),
+            parent_step: None,
+            unplaced: false,
             title: "Guess".into(),
             description: "do things".into(),
-            agents: vec![NewTaskAgent::new("develop", ["telepathy"], default_pin())],
+            agents: develop_on("telepathy"),
             depends_on: vec![],
         })
         .await;
@@ -5107,19 +4820,16 @@ async fn an_agent_cannot_be_staffed_on_a_skill_nothing_answers_to() {
 #[tokio::test]
 async fn a_task_agent_cannot_be_staffed_on_the_orchestrators_skill() {
     let (store, _dir) = test_store().await;
-    let (goal, repo) = seed_goal(&store).await;
+    let (parent, _) = seed_parent(&store).await;
 
     let refused = store
-        .create_task(NewTask {
-            goal_id: goal.id.clone(),
-            repo_id: repo.id.clone(),
+        .create_subtask(NewSubtask {
+            parent_id: parent.id.clone(),
+            parent_step: None,
+            unplaced: false,
             title: "Plan it".into(),
             description: "do things".into(),
-            agents: vec![NewTaskAgent::new(
-                "develop",
-                ["orchestration"],
-                default_pin(),
-            )],
+            agents: develop_on("orchestration"),
             depends_on: vec![],
         })
         .await;
@@ -5129,7 +4839,7 @@ async fn a_task_agent_cannot_be_staffed_on_the_orchestrators_skill() {
 
     // The same door is closed on a re-staff: a column's agent cannot be
     // moved onto it either.
-    let task = seed_task(&store, &goal, &repo, vec![]).await;
+    let task = seed_task(&store, &parent, vec![]).await;
     let reviewer = agent_of(&store, &task, "review").await;
     let refused = store
         .set_agent_skills(&reviewer.id, &["orchestration".to_string()])
@@ -5148,20 +4858,21 @@ async fn a_task_agent_cannot_be_staffed_on_the_orchestrators_skill() {
 #[tokio::test]
 async fn a_task_agent_cannot_be_staffed_on_the_reviewer_sessions_skill() {
     let (store, _dir) = test_store().await;
-    let (goal, repo) = seed_goal(&store).await;
+    let (parent, _) = seed_parent(&store).await;
     let refused = store
-        .create_task(NewTask {
-            goal_id: goal.id.clone(),
-            repo_id: repo.id.clone(),
+        .create_subtask(NewSubtask {
+            parent_id: parent.id.clone(),
+            parent_step: None,
+            unplaced: false,
             title: "Watch it".into(),
             description: "do things".into(),
-            agents: vec![NewTaskAgent::new("develop", ["pr-reviewer"], default_pin())],
+            agents: develop_on("pr-reviewer"),
             depends_on: vec![],
         })
         .await;
     let message = format!("{:?}", refused.expect_err("the reviewer session's skill"));
     assert!(message.contains("loaded by Ariadne itself"), "{message}");
-    let task = seed_task(&store, &goal, &repo, vec![]).await;
+    let task = seed_task(&store, &parent, vec![]).await;
     let author = agent_of(&store, &task, "develop").await;
     assert!(matches!(
         store
@@ -5186,20 +4897,21 @@ async fn a_task_agent_cannot_be_staffed_on_the_reviewer_sessions_skill() {
 #[tokio::test]
 async fn a_task_agent_cannot_be_staffed_on_the_explainer_sessions_skill() {
     let (store, _dir) = test_store().await;
-    let (goal, repo) = seed_goal(&store).await;
+    let (parent, _) = seed_parent(&store).await;
     let refused = store
-        .create_task(NewTask {
-            goal_id: goal.id.clone(),
-            repo_id: repo.id.clone(),
+        .create_subtask(NewSubtask {
+            parent_id: parent.id.clone(),
+            parent_step: None,
+            unplaced: false,
             title: "Explain it".into(),
             description: "do things".into(),
-            agents: vec![NewTaskAgent::new("develop", ["explainer"], default_pin())],
+            agents: develop_on("explainer"),
             depends_on: vec![],
         })
         .await;
     let message = format!("{:?}", refused.expect_err("the explainer session's skill"));
     assert!(message.contains("loaded by Ariadne itself"), "{message}");
-    let task = seed_task(&store, &goal, &repo, vec![]).await;
+    let task = seed_task(&store, &parent, vec![]).await;
     let author = agent_of(&store, &task, "develop").await;
     assert!(matches!(
         store
@@ -5327,7 +5039,7 @@ async fn an_edit_replaces_the_whole_column_staffing() {
         .update_task(
             &w.task.id,
             TaskUpdate {
-                agents: Some(column_agents(store, &w.goal).await),
+                agents: Some(step_agents()),
                 ..Default::default()
             },
         )
@@ -5363,34 +5075,12 @@ async fn an_edit_replaces_the_whole_column_staffing() {
             .collect::<Vec<_>>()
     );
 
-    // Failed: editable again, which is how a column a failed task lacks an
-    // agent on is staffed before the retry.
+    // Failed: editable again, before the retry.
     store
         .transition_task(&w.task.id, TaskStatus::Failed, Actor::Daemon, None, None)
         .await
         .unwrap();
-    store
-        .update_task(
-            &w.task.id,
-            TaskUpdate {
-                agents: Some(vec![NewTaskAgent::new(
-                    "develop",
-                    Vec::<String>::new(),
-                    default_pin(),
-                )]),
-                ..Default::default()
-            },
-        )
-        .await
-        .unwrap();
     let failed = w.task().await;
-    assert_eq!(store.unstaffed_columns(&failed).await.unwrap(), ["review"]);
-    // The develop agent kept its row through the edit that dropped the other
-    // column.
-    assert_eq!(
-        store.list_task_agents(&w.task.id).await.unwrap()[0].id,
-        before[0].id
-    );
     store
         .update_task(
             &w.task.id,
@@ -5406,20 +5096,10 @@ async fn an_edit_replaces_the_whole_column_staffing() {
         agent_of(store, &failed, "develop").await.model,
         "codex-acp:gpt-5.6-terra"
     );
-    // The columns staffed again are new rows: their agents had gone with the
-    // edit that left them out.
-    let again = store.list_task_agents(&w.task.id).await.unwrap();
-    assert_eq!(again[0].id, before[0].id);
-    assert!(
-        again[1..]
-            .iter()
-            .all(|a| before.iter().all(|b| b.id != a.id))
-    );
-
-    // A column whose agent has a session behind it cannot be
-    // left out: dropping the agent would drop them.
+    // No column can be left out, so the session of its agent stays.
+    let reviewer = agent_of(store, &failed, "review").await;
     let review_session = w
-        .session(Seat::Agent, Some(&again[1].id), Some(&w.task.id))
+        .session(Seat::Agent, Some(&reviewer.id), Some(&w.task.id))
         .await;
     let refused = store
         .update_task(
@@ -5435,7 +5115,7 @@ async fn an_edit_replaces_the_whole_column_staffing() {
         )
         .await;
     assert!(
-        matches!(&refused, Err(StoreError::Conflict(message)) if message.contains("column review")),
+        matches!(&refused, Err(StoreError::Invalid(message)) if message.contains("none staffs review")),
         "{refused:?}"
     );
     assert_eq!(store.list_task_agents(&w.task.id).await.unwrap().len(), 2);
@@ -5541,14 +5221,15 @@ async fn stored_payloads(dir: &tempfile::TempDir) -> Vec<(Vec<u8>, String)> {
     rows
 }
 
-/// An event of a deleted goal is readable by nobody, so none of them is
-/// kept. The orchestrator's is the one this turns on: its session carries no
-/// task, so a task cascade never reached it and the row outlived its goal
-/// for good.
+/// An event of a deleted task is readable by nobody, so none of them is kept:
+/// not of the task, and not of a subtask that goes with it.
 #[tokio::test]
-async fn deleting_a_goal_leaves_no_event_of_its_sessions_or_its_tasks() {
+async fn deleting_a_parent_leaves_no_event_of_its_sessions_or_its_subtasks() {
     let w = World::new().await;
-    let orchestrator = w.session(Seat::Orchestrator, None, None).await;
+    let plan = agent_of(&w.store, &w.parent, "plan").await;
+    let orchestrator = w
+        .session(Seat::Orchestrator, Some(&plan.id), Some(&w.parent.id))
+        .await;
     let author = w.agent_session().await;
     for session in [&orchestrator, &author] {
         w.store
@@ -5573,11 +5254,11 @@ async fn deleting_a_goal_leaves_no_event_of_its_sessions_or_its_tasks() {
         .unwrap();
     assert_eq!(stored_payloads(&w._dir).await.len(), 3);
 
-    w.store.delete_goal(&w.goal.id).await.unwrap();
+    delete_tree(&w.store, &w.parent).await;
 
     assert!(
         stored_payloads(&w._dir).await.is_empty(),
-        "the goal took every event of its sessions and its tasks with it"
+        "the task took every event of its sessions and its subtasks with it"
     );
 }
 
@@ -6091,7 +5772,6 @@ async fn a_pull_request_row_keeps_its_identity_and_origin_and_its_sessions_outli
     );
     let session = store
         .create_session(NewSession {
-            goal_id: None,
             task_id: None,
             seat: Some(ariadne_core::Seat::Reviewer),
             task_agent_id: None,
@@ -6148,7 +5828,6 @@ async fn deleting_a_request_is_refused_where_an_ask_landed_since_the_read() {
     let (store, _dir, row) = store_with_my_pull_request().await;
     let session = store
         .create_session(NewSession {
-            goal_id: None,
             task_id: None,
             seat: Some(ariadne_core::Seat::Keeper),
             task_agent_id: None,
@@ -6833,82 +6512,45 @@ async fn a_workflow_save_refuses_the_orchestrators_skill_and_the_reviewer_sessio
         .unwrap();
 }
 
-/// A goal that names the shipped `develop-review-land` workflow outright,
-/// on a repository of its own.
-async fn stepped_goal(store: &Store) -> (Goal, Repository) {
-    let repo = seed_repository(store).await;
-    let goal = store
-        .create_goal(NewGoal {
-            base_branch: None,
-            workflow: Some(SMALL_CHANGE.into()),
-            title: "Run columns".into(),
-            description: "Build a change.".into(),
-            issue_url: None,
-            repository_id: repo.id.clone(),
-            pin: default_pin(),
-        })
-        .await
-        .unwrap();
-    (goal, repo)
-}
-
-/// One agent per column of `develop-review-land`, each on its column's own
-/// skills.
-fn step_agents() -> Vec<NewTaskAgent> {
-    ["develop", "review"]
-        .into_iter()
-        .map(|step| NewTaskAgent::new(step, Vec::<String>::new(), default_pin()))
-        .collect()
-}
-
-/// A staffing is checked against the goal's columns: an agent on a column
-/// the workflow has not got is refused, naming the column and listing the
-/// ones there are, and so is a column staffed twice — and a refused staffing
-/// writes no task. An agent staffed with no skills of its own takes its
-/// column's. While the goal is planned a column may be left unstaffed: the
-/// orchestrator staffs a plan task by task, so `create_task` accepts a
-/// partial staffing and `unstaffed_columns` names what is missing, in column
-/// order, for the plan and the retry that refuse to start on it. Once the
-/// goal runs, a task is runnable as soon as it is written or edited, so a
-/// create or an edit that leaves a column unstaffed is refused by name.
+/// A staffing is checked against the steps of the subflow: an agent on a
+/// column that it has not got is refused, naming the column and listing the
+/// ones there are, and so are a column staffed twice and a column with no
+/// agent — and a refused staffing writes no task. An agent staffed with no
+/// skills of its own takes its column's.
 #[tokio::test]
-async fn a_staffing_names_the_goals_columns_once_each_and_may_leave_some_for_later() {
+async fn a_staffing_names_each_column_of_the_subflow_once() {
     let (store, _dir) = test_store().await;
-    let (goal, repo) = stepped_goal(&store).await;
-    let new = |agents| NewTask {
-        goal_id: goal.id.clone(),
-        repo_id: repo.id.clone(),
-        title: "Build".into(),
-        description: "Build it.".into(),
-        agents,
-        depends_on: vec![],
+    let (parent, _) = seed_parent(&store).await;
+    let refused = async |agents| {
+        let new = new_subtask(&parent, "Build", agents);
+        format!("{:?}", store.create_subtask(new).await.unwrap_err())
     };
 
     let mut unknown = step_agents();
     unknown[1].step = "publish".into();
-    let refused = format!("{:?}", store.create_task(new(unknown)).await.unwrap_err());
-    assert!(refused.contains("unknown column publish"), "{refused}");
-    assert!(refused.contains("develop, review, land"), "{refused}");
+    let message = refused(unknown).await;
+    assert!(message.contains("unknown column publish"), "{message}");
+    assert!(message.contains("develop, review, land"), "{message}");
     let mut duplicate = step_agents();
     duplicate[1].step = "develop".into();
-    let refused = format!("{:?}", store.create_task(new(duplicate)).await.unwrap_err());
-    assert!(refused.contains("develop is staffed twice"), "{refused}");
+    let message = refused(duplicate).await;
+    assert!(message.contains("develop is staffed twice"), "{message}");
+    let message = refused(step_agents().split_off(1)).await;
+    assert!(message.contains("none staffs develop"), "{message}");
+    let message = refused(vec![]).await;
+    assert!(message.contains("none staffs develop, review"), "{message}");
     assert!(
-        store
-            .list_tasks(TaskFilter {
-                goal_id: Some(goal.id.clone()),
-                ..Default::default()
-            })
-            .await
-            .unwrap()
-            .is_empty(),
+        store.subtasks(&parent.id).await.unwrap().is_empty(),
         "a refused staffing writes no task"
     );
 
     // Empty skills inherit the column's; named skills are the agent's own.
     let mut named = step_agents();
     named[0].skills = vec!["coding".into(), "research".into()];
-    let task = store.create_task(new(named)).await.unwrap();
+    let task = store
+        .create_subtask(new_subtask(&parent, "Build", named))
+        .await
+        .unwrap();
     let skills_of = async |step: &str| -> Vec<String> {
         let agent = agent_of(&store, &task, step).await;
         store
@@ -6923,79 +6565,24 @@ async fn a_staffing_names_the_goals_columns_once_each_and_may_leave_some_for_lat
     assert_eq!(skills_of("review").await, ["code-review"]);
     assert!(store.unstaffed_columns(&task).await.unwrap().is_empty());
 
-    // A partial staffing is accepted, and what it lacks is named in column
-    // order, whatever order the agents were given in.
-    let partial = store
-        .create_task(new(vec![NewTaskAgent::new(
-            "review",
-            Vec::<String>::new(),
-            default_pin(),
-        )]))
-        .await
-        .unwrap();
-    assert_eq!(
-        store.unstaffed_columns(&partial).await.unwrap(),
-        ["develop"]
-    );
-    let mut reversed = step_agents();
-    reversed.reverse();
-    reversed.remove(0);
-    let gapped = store.create_task(new(reversed)).await.unwrap();
-    assert_eq!(store.unstaffed_columns(&gapped).await.unwrap(), ["review"]);
-    let empty = store.create_task(new(vec![])).await.unwrap();
-    assert_eq!(
-        store.unstaffed_columns(&empty).await.unwrap(),
-        ["develop", "review"]
-    );
-
-    // On an active goal nothing may be left for later: a task written then
-    // starts as soon as its dependencies allow.
-    store
-        .set_goal_status(&goal.id, GoalStatus::Active)
-        .await
-        .unwrap();
-    let refused = format!(
-        "{:?}",
-        store
-            .create_task(new(vec![NewTaskAgent::new(
-                "review",
-                Vec::<String>::new(),
-                default_pin(),
-            )]))
-            .await
-            .unwrap_err()
-    );
-    assert!(refused.contains("none staffs develop"), "{refused}");
-    assert!(refused.contains("active"), "{refused}");
-    let refused = format!(
-        "{:?}",
+    // An edit is held to the same rule.
+    let edit = async |agents| {
         store
             .update_task(
                 &task.id,
                 TaskUpdate {
-                    agents: Some(vec![NewTaskAgent::new(
-                        "develop",
-                        Vec::<String>::new(),
-                        default_pin(),
-                    )]),
+                    agents: Some(agents),
                     ..Default::default()
                 },
             )
             .await
-            .unwrap_err()
-    );
-    assert!(refused.contains("none staffs review"), "{refused}");
+    };
+    let mut first = step_agents();
+    first.truncate(1);
+    let message = format!("{:?}", edit(first).await.unwrap_err());
+    assert!(message.contains("none staffs review"), "{message}");
     assert!(store.unstaffed_columns(&task).await.unwrap().is_empty());
-    store
-        .update_task(
-            &task.id,
-            TaskUpdate {
-                agents: Some(step_agents()),
-                ..Default::default()
-            },
-        )
-        .await
-        .unwrap();
+    edit(step_agents()).await.unwrap();
     assert!(store.unstaffed_columns(&task).await.unwrap().is_empty());
 }
 
@@ -7021,17 +6608,8 @@ async fn workflow_snapshots_keep_their_columns_and_a_default_prevents_deletion()
         store.delete_workflow("custom").await,
         Err(StoreError::WorkflowInUse(_))
     ));
-    let make = || NewGoal {
-        base_branch: None,
-        workflow: None,
-        title: "Keep columns".into(),
-        description: "Use the default.".into(),
-        issue_url: None,
-        repository_id: repo.id.clone(),
-        pin: default_pin(),
-    };
-    let goal = store.create_goal(make()).await.unwrap();
-    assert_eq!(goal.workflow, "custom");
+    let make = || new_build_task(&repo, "custom");
+    let task = store.create_standalone_task(make()).await.unwrap();
     store
         .set_workflow_document(
             "custom",
@@ -7039,9 +6617,11 @@ async fn workflow_snapshots_keep_their_columns_and_a_default_prevents_deletion()
         )
         .await
         .unwrap();
-    assert_eq!(store.goal_steps(&goal.id).await.unwrap()[0].id, "build");
-    let later = store.create_goal(make()).await.unwrap();
-    assert_eq!(store.goal_steps(&later.id).await.unwrap()[0].id, "other");
+    assert_eq!(store.task_steps(&task).await.unwrap()[0].id, "build");
+    let mut other = make();
+    other.agents[0].step = "other".into();
+    let later = store.create_standalone_task(other).await.unwrap();
+    assert_eq!(store.task_steps(&later).await.unwrap()[0].id, "other");
     store
         .update_repository(
             &repo.id,
@@ -7056,18 +6636,6 @@ async fn workflow_snapshots_keep_their_columns_and_a_default_prevents_deletion()
         .await
         .unwrap();
     store.delete_workflow("custom").await.unwrap();
-    let agent = NewTaskAgent::new("build", Vec::<String>::new(), default_pin());
-    let task = store
-        .create_task(NewTask {
-            goal_id: goal.id,
-            repo_id: repo.id,
-            title: "Keep request".into(),
-            description: "Wait for merge.".into(),
-            agents: vec![agent],
-            depends_on: vec![],
-        })
-        .await
-        .unwrap();
     let agent = &store.list_task_agents(&task.id).await.unwrap()[0];
     assert_eq!(
         store.agent_skills(&agent.id).await.unwrap()[0].name,
@@ -7075,13 +6643,13 @@ async fn workflow_snapshots_keep_their_columns_and_a_default_prevents_deletion()
     );
 }
 
-/// A goal creation and a delete of its workflow, issued together, run one
+/// A task creation and a delete of its workflow, issued together, run one
 /// after the other on the one writer connection. Where the delete wins, no
-/// goal names the workflow. Where the creation wins, the goal keeps the
+/// task names the workflow. Where the creation wins, the task keeps the
 /// columns that it saved, and the delete succeeds too (workflows, "Workflow in
 /// use at a delete").
 #[tokio::test]
-async fn a_goal_created_during_a_workflow_deletion_keeps_its_columns() {
+async fn a_task_created_during_a_workflow_deletion_keeps_its_columns() {
     let (store, _dir) = test_store().await;
     let repo = seed_repository(&store).await;
     store
@@ -7095,22 +6663,15 @@ async fn a_goal_created_during_a_workflow_deletion_keeps_its_columns() {
         .unwrap();
 
     let delete = store.delete_workflow("custom-flow");
-    let create = store.create_goal(NewGoal {
-        base_branch: None,
-        workflow: Some("custom-flow".into()),
-        issue_url: None,
-        title: "Test goal".into(),
-        description: "desc".into(),
-        repository_id: repo.id.clone(),
-        pin: default_pin(),
-    });
+    let create = store.create_standalone_task(new_build_task(&repo, "custom-flow"));
     let (deleted, created) = tokio::join!(delete, create);
     deleted.unwrap();
     assert!(store.get_workflow("custom-flow").await.is_err());
     match created {
-        Ok(goal) => {
-            assert_eq!(goal.workflow, "custom-flow");
-            assert_eq!(store.goal_steps(&goal.id).await.unwrap()[0].id, "build");
+        Ok(task) => {
+            let workflow = store.task_workflow(&task.id).await.unwrap();
+            assert_eq!(workflow.as_deref(), Some("custom-flow"));
+            assert_eq!(store.task_steps(&task).await.unwrap()[0].id, "build");
         }
         Err(refused) => assert!(
             matches!(
@@ -7151,22 +6712,23 @@ async fn invalid_stored_column_skills_refuse_staffing_without_writing_a_task() {
     use sqlx::Connection;
 
     let (store, dir) = test_store().await;
-    let (goal, repo) = stepped_goal(&store).await;
+    let (parent, _) = seed_parent(&store).await;
     let mut db = sqlx::SqliteConnection::connect(&format!(
         "sqlite://{}",
         dir.path().join("test.db").display()
     ))
     .await
     .unwrap();
-    sqlx::query("UPDATE goal_steps SET skills = '{}' WHERE goal_id = ? AND id = 'develop'")
-        .bind(&goal.id)
+    sqlx::query("UPDATE remote_task_steps SET skills = '{}' WHERE task_id = ? AND id = 'develop'")
+        .bind(&parent.id)
         .execute(&mut db)
         .await
         .unwrap();
     let error = store
-        .create_task(NewTask {
-            goal_id: goal.id.clone(),
-            repo_id: repo.id,
+        .create_subtask(NewSubtask {
+            parent_id: parent.id.clone(),
+            parent_step: None,
+            unplaced: false,
             title: "Build".into(),
             description: "Use valid skills.".into(),
             agents: step_agents(),
@@ -7176,16 +6738,7 @@ async fn invalid_stored_column_skills_refuse_staffing_without_writing_a_task() {
         .unwrap_err();
     assert!(matches!(error, StoreError::Invalid(_)));
     assert!(error.to_string().contains("develop"));
-    assert!(
-        store
-            .list_tasks(TaskFilter {
-                goal_id: Some(goal.id),
-                ..Default::default()
-            })
-            .await
-            .unwrap()
-            .is_empty()
-    );
+    assert!(store.subtasks(&parent.id).await.unwrap().is_empty());
 }
 
 fn review_start(repository_id: &str, model: &str, skills: &[&str]) -> StartPrOperation {
@@ -7200,11 +6753,11 @@ fn review_start(repository_id: &str, model: &str, skills: &[&str]) -> StartPrOpe
     }
 }
 
-/// A review start makes no goal: one goal-less task already in the fixed
+/// A review start makes one task with no parent, already in the fixed
 /// `review` column, linked to its request, with one agent that loads
 /// `pr-reviewer` and the picked skills.
 #[tokio::test]
-async fn a_review_start_makes_one_goal_less_task_in_its_column() {
+async fn a_review_start_makes_one_task_in_its_column() {
     use ariadne_core::workflow::PrOperation;
     let (store, _dir) = test_store().await;
     let repo = seed_repository(&store).await;
@@ -7213,8 +6766,7 @@ async fn a_review_start_makes_one_goal_less_task_in_its_column() {
         .await
         .unwrap();
     assert!(created);
-    assert_eq!(owner.task.goal_id, None);
-    assert!(store.list_goals(&[]).await.unwrap().is_empty());
+    assert_eq!(owner.task.parent_id, None);
     assert_eq!(owner.task.title, "Review PR #7: Add widgets");
     assert_eq!(owner.task.status(), TaskStatus::InProgress);
     assert_eq!(owner.task.step.as_deref(), Some("review"));
@@ -7424,7 +6976,7 @@ async fn a_closed_request_leaves_its_failed_task_open_until_the_next_start() {
 
 /// A pull request operation runs on no workflow of the catalog
 /// (reviewing-a-request, babysitting-a-request-by-hand): the catalog lists
-/// neither name, no goal or repository default names either, a workflow of the
+/// neither name, no task or repository default names either, a workflow of the
 /// user's own cannot take either name, and each operation's task snapshots its
 /// one fixed column.
 #[tokio::test]
@@ -7440,18 +6992,10 @@ async fn pull_request_operations_run_on_no_workflow_of_the_catalog() {
         .collect();
     assert_eq!(names, ["develop-review-land", "specification"]);
     for (name, column) in [("pr-review", "review"), ("pr-babysit", "babysit")] {
-        let goal = store
-            .create_goal(NewGoal {
-                base_branch: None,
-                workflow: Some(name.into()),
-                title: "A goal".into(),
-                description: "d".into(),
-                issue_url: None,
-                repository_id: repo.id.clone(),
-                pin: default_pin(),
-            })
+        let task = store
+            .create_standalone_task(new_build_task(&repo, name))
             .await;
-        assert!(matches!(goal, Err(StoreError::NotFound { .. })), "{goal:?}");
+        assert!(matches!(task, Err(StoreError::Invalid(_))), "{task:?}");
         let default = store
             .update_repository(
                 &repo.id,
@@ -7530,11 +7074,11 @@ fn babysit_start(repository_id: &str, model: &str, skills: &[&str]) -> StartPrOp
     }
 }
 
-/// A babysit start makes one goal-less task in the `babysit` column with one
+/// A babysit start makes one task with no parent in the `babysit` column with one
 /// agent that loads `pr-babysit` and the picked skills. A review of the same
 /// request is a task of its own.
 #[tokio::test]
-async fn a_babysit_start_makes_one_goal_less_task_in_its_column() {
+async fn a_babysit_start_makes_one_task_in_its_column() {
     use ariadne_core::workflow::PrOperation;
     let (store, _dir) = test_store().await;
     let repo = seed_repository(&store).await;
@@ -7543,8 +7087,7 @@ async fn a_babysit_start_makes_one_goal_less_task_in_its_column() {
         .await
         .unwrap();
     assert!(created);
-    assert_eq!(owner.task.goal_id, None);
-    assert!(store.list_goals(&[]).await.unwrap().is_empty());
+    assert_eq!(owner.task.parent_id, None);
     assert_eq!(owner.task.title, "Keep PR #7: Add widgets");
     assert_eq!(
         store
@@ -7734,9 +7277,8 @@ async fn attention_dismissals_survive_reopening_the_database() {
 #[tokio::test]
 async fn attention_migration_preserves_existing_work_in_both_directions() {
     let (store, dir) = test_store().await;
-    let (goal, repo) = seed_goal(&store).await;
-    let task = seed_task(&store, &goal, &repo, vec![]).await;
-    let before_goal = format!("{:?}", store.get_goal(&goal.id).await.unwrap());
+    let (parent, _) = seed_parent(&store).await;
+    let task = seed_task(&store, &parent, vec![]).await;
     let before_task = format!("{:?}", store.get_task(&task.id).await.unwrap());
     let pool = sqlx::SqlitePool::connect_with(
         sqlx::sqlite::SqliteConnectOptions::new().filename(dir.path().join("test.db")),
@@ -7745,31 +7287,27 @@ async fn attention_migration_preserves_existing_work_in_both_directions() {
     .unwrap();
     let reverse = "DROP TRIGGER attention_session_changed;
         DROP TRIGGER attention_task_changed;
-        DROP TRIGGER attention_goal_changed;
         DROP TRIGGER attention_repository_changed;
         DROP TRIGGER attention_pull_request_changed;
         DROP TABLE attention_dismissals;
         DROP TABLE attention_source_versions;
         DROP TABLE attention_observations;";
     sqlx::raw_sql(reverse).execute(&pool).await.unwrap();
-    sqlx::raw_sql(include_str!("../migrations/0007_attention_dismissals.sql"))
+    // The table of one of its triggers is gone since.
+    let (before, rest) = include_str!("../migrations/0007_attention_dismissals.sql")
+        .split_once("CREATE TRIGGER attention_goal_changed")
+        .unwrap();
+    let (_, after) = rest.split_once("END;").unwrap();
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!("{before}{after}")))
         .execute(&pool)
         .await
         .unwrap();
-    assert_eq!(
-        format!("{:?}", store.get_goal(&goal.id).await.unwrap()),
-        before_goal
-    );
     assert_eq!(
         format!("{:?}", store.get_task(&task.id).await.unwrap()),
         before_task
     );
     store.dismiss_attention("test", "occurrence").await.unwrap();
     sqlx::raw_sql(reverse).execute(&pool).await.unwrap();
-    assert_eq!(
-        format!("{:?}", store.get_goal(&goal.id).await.unwrap()),
-        before_goal
-    );
     assert_eq!(
         format!("{:?}", store.get_task(&task.id).await.unwrap()),
         before_task
@@ -8104,7 +7642,6 @@ async fn a_reported_empty_state_is_told_from_no_report() {
 async fn loose_session(store: &Store) -> AgentSession {
     store
         .create_session(NewSession {
-            goal_id: None,
             task_id: None,
             seat: None,
             task_agent_id: None,
@@ -8245,19 +7782,20 @@ async fn auto_merge_attempts_survive_reopen_and_end_with_the_request() {
 /// the worker acknowledged it.
 fn reference(
     id: &str,
-    goal: &Goal,
+    parent: &Task,
     repo: &Repository,
     host: &str,
     worker: &str,
 ) -> SourceTaskReference {
     let cache = serde_json::json!({
-        "id": id, "goal_id": goal.id, "status": "pending", "title": "Moved",
+        "id": id, "parent_id": parent.id, "status": "pending", "title": "Moved",
         "updated_at": "2026-01-01T00:00:00Z",
         "execution_context": {"execution_owner": worker, "revision": 1},
     });
     SourceTaskReference {
         id: id.into(),
-        goal_id: goal.id.clone(),
+        parent_id: Some(parent.id.clone()),
+        parent_step: Some("plan".into()),
         repo_id: repo.id.clone(),
         base_branch: None,
         landing: "merge".into(),
@@ -8291,14 +7829,14 @@ fn reference(
 #[tokio::test]
 async fn a_revoked_copy_of_a_moved_task_never_gets_authorization() {
     let (store, _dir) = test_store().await;
-    let (goal, repo) = seed_goal(&store).await;
+    let (parent, repo) = seed_parent(&store).await;
+    let id = "movedtask";
+    let old = reference(id, &parent, &repo, "old", "w-old");
+    store.reserve_source_task(old.clone(), &[]).await.unwrap();
     store
-        .set_goal_status(&goal.id, GoalStatus::Active)
+        .pass_fan_out_step(&parent.id, "plan", "planned")
         .await
         .unwrap();
-    let id = "movedtask";
-    let old = reference(id, &goal, &repo, "old", "w-old");
-    store.reserve_source_task(old.clone(), &[]).await.unwrap();
 
     store
         .begin_source_move(id, "old", "w-old", &old.cache, "m1", "{}")
@@ -8325,7 +7863,7 @@ async fn a_revoked_copy_of_a_moved_task_never_gets_authorization() {
     );
     let to = SourceTaskReference {
         move_id: "m1".into(),
-        ..reference(id, &goal, &repo, "new", "w-new")
+        ..reference(id, &parent, &repo, "new", "w-new")
     };
     store
         .move_source_task(id, "old", "w-old", &to, false)
@@ -8363,9 +7901,9 @@ async fn a_revoked_copy_of_a_moved_task_never_gets_authorization() {
 #[tokio::test]
 async fn a_move_that_a_stop_ended_waits_for_its_host_or_gives_up_its_draft() {
     let (store, _dir) = test_store().await;
-    let (goal, repo) = seed_goal(&store).await;
+    let (parent, repo) = seed_parent(&store).await;
     let id = "stoppedmove";
-    let old = reference(id, &goal, &repo, "old", "w-old");
+    let old = reference(id, &parent, &repo, "old", "w-old");
     store.reserve_source_task(old.clone(), &[]).await.unwrap();
     let draft = RevokedTaskCopy::new(id, "new", "w-new", "m1");
     store.record_move_draft(&draft).await.unwrap();

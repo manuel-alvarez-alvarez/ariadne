@@ -5,35 +5,20 @@ use crate::common::{
 };
 use ariadne_api::sessions::SessionDto;
 use ariadne_core::SessionStatus;
-use ariadne_core::{Actor, GoalStatus, Landing, Seat, TaskStatus};
+use ariadne_core::{Actor, Landing, Seat, TaskStatus};
 use ariadne_daemon::timeouts::Timeouts;
-use ariadne_store::{
-    AgentSession, NewGoal, NewSession, NewTask, NewTaskAgent, SessionFilter, Task,
-};
+use ariadne_store::{AgentSession, NewSession, NewSubtask, NewTaskAgent, SessionFilter, Task};
 use axum::http::StatusCode;
 use serde_json::{Value, json};
 
 use crate::common::{harness, post_json};
 
-/// A goal created with no workflow runs on its repository's default and
-/// exposes that workflow's columns; one that names a workflow snapshots it.
+/// A task created with no workflow runs on its repository's default and
+/// saves that workflow's columns; one that names a workflow saves those.
 #[tokio::test]
-async fn a_goal_takes_the_repository_default_and_snapshots_its_workflow() {
+async fn a_task_takes_the_repository_default_or_the_workflow_it_names() {
     let h = harness().await;
-    let (defaulted, repo) = h.goal().await;
-    let defaulted: ariadne_api::goals::GoalDto =
-        h.get(&format!("/v1/goals/{}", defaulted.id)).await;
-    assert_eq!(defaulted.workflow, repo.default_workflow);
-    assert_eq!(defaulted.workflow, "develop-review-land");
-    assert_eq!(
-        defaulted
-            .steps
-            .iter()
-            .map(|s| s.id.as_str())
-            .collect::<Vec<_>>(),
-        ["develop", "review", "land"]
-    );
-    assert!(defaulted.usage.agents.is_empty());
+    let repo = h.repository(&h.git_repo("default-repo")).await;
     let _: Value = h
         .json(
             post_json(
@@ -43,23 +28,38 @@ async fn a_goal_takes_the_repository_default_and_snapshots_its_workflow() {
             StatusCode::CREATED,
         )
         .await;
-    let goal: Value = h
-        .create_goal(json!({
-            "title": "Build a change", "description": "Run its workflow.",
-            "repository_id": repo.id, "model": "stub:test-model",
-            "workflow": "by-request"
-        }))
-        .await;
-    assert_eq!(goal["workflow"], "by-request");
-    assert_eq!(
-        goal["steps"]
-            .as_array()
-            .unwrap()
+    for (named, workflow, staffed, steps) in [
+        (
+            None,
+            "develop-review-land",
+            vec!["develop", "review"],
+            vec!["develop", "review", "land"],
+        ),
+        (
+            Some("by-request"),
+            "by-request",
+            vec!["build"],
+            vec!["build", "request"],
+        ),
+    ] {
+        let agents: Vec<Value> = staffed
             .iter()
-            .map(|s| s["id"].as_str().unwrap())
-            .collect::<Vec<_>>(),
-        ["build", "request"]
-    );
+            .map(|step| json!({"step": step, "model": "stub:test-model"}))
+            .collect();
+        let task: ariadne_api::tasks::TaskDto = h
+            .json(
+                post_json(
+                    "/v1/tasks",
+                    json!({"title": "Build a change", "repo_id": repo.id, "host": "local",
+                           "workflow": named, "agents": agents}),
+                ),
+                StatusCode::CREATED,
+            )
+            .await;
+        assert_eq!(task.workflow.as_deref(), Some(workflow));
+        let ids: Vec<&str> = task.steps.iter().map(|s| s.id.as_str()).collect();
+        assert_eq!(ids, steps);
+    }
 }
 
 /// A session's `step` is the workflow column its staffed agent works, read
@@ -81,7 +81,6 @@ async fn a_sessions_step_is_its_staffed_agents_column() {
     let session = h
         .store
         .create_session(NewSession {
-            goal_id: task.goal_id.clone(),
             task_id: Some(task.id.clone()),
             seat: Some(Seat::Agent),
             task_agent_id: Some(agent.id.clone()),
@@ -105,40 +104,18 @@ async fn a_sessions_step_is_its_staffed_agents_column() {
         .unwrap();
     assert_eq!(entry["step"], "develop");
 
-    let orchestrator = h
-        .store
-        .create_session(NewSession {
-            goal_id: task.goal_id.clone(),
-            task_id: None,
-            seat: Some(Seat::Orchestrator),
-            task_agent_id: None,
-            model: "stub:orchestrator-model".into(),
-            effort: None,
-            worktree_path: None,
-            pull_request_id: None,
-        })
-        .await
-        .unwrap();
+    let parent = h.store.parent_of(&task).await.unwrap().unwrap();
+    let orchestrator = h.orchestrator_session(&parent).await;
     let dto: SessionDto = h.get(&format!("/v1/sessions/{}", orchestrator.id)).await;
-    assert_eq!(dto.step, None);
+    assert_eq!(dto.step.as_deref(), Some("plan"));
 }
 
 async fn stepped(h: &Harness) -> Task {
     let path = h.git_repo("steps-repo");
     let repo = h.repository(&path).await;
-    let goal = h
-        .store
-        .create_goal(NewGoal {
-            base_branch: None,
-            title: "Run the columns".into(),
-            description: "Build and land a change.".into(),
-            issue_url: None,
-            repository_id: repo.id.clone(),
-            pin: test_pin(),
-            workflow: Some("develop-review-land".into()),
-        })
-        .await
-        .unwrap();
+    let parent = h
+        .parent_running(&repo, test_pin(), Some("develop-review-land"))
+        .await;
     let agents = ["develop", "review"]
         .into_iter()
         .map(|step| {
@@ -149,9 +126,10 @@ async fn stepped(h: &Harness) -> Task {
         .collect();
     let task = h
         .store
-        .create_task(NewTask {
-            goal_id: goal.id.clone(),
-            repo_id: repo.id,
+        .create_subtask(NewSubtask {
+            parent_id: parent.id.clone(),
+            parent_step: None,
+            unplaced: false,
             title: "Build the feature".into(),
             description: "Commit the change.".into(),
             agents,
@@ -159,10 +137,7 @@ async fn stepped(h: &Harness) -> Task {
         })
         .await
         .unwrap();
-    h.store
-        .set_goal_status(&goal.id, GoalStatus::Active)
-        .await
-        .unwrap();
+    h.activate(&parent).await;
     if h.sched.is_some() {
         h.notify(&task.id);
     }
@@ -520,8 +495,8 @@ async fn a_retry_refuses_a_task_with_an_unstaffed_column_by_name() {
         .await
         .unwrap();
     // The review column has no agent, the way a database written before
-    // workflows leaves a task of a request goal with no agent on `pr`
-    // (0023). No edit produces that on an active goal, so the row goes the
+    // workflows leaves a task that lands by a request with no agent on `pr`
+    // (0023). No edit produces that on an active task, so the row goes the
     // way the migration left it: straight from the table.
     h.unstaff_column(&task, "review").await;
     let unstaffed: Value = h.get(&format!("/v1/tasks/{}", task.id)).await;
@@ -566,7 +541,7 @@ async fn a_retry_refuses_a_task_with_an_unstaffed_column_by_name() {
     assert_eq!(retried["status"], "ready");
 }
 
-/// A task that can start needs an agent on every column. Once its goal runs,
+/// A task that can start needs an agent on every column. Once it can start,
 /// a create or an edit that leaves a column unstaffed is refused by name; a
 /// task that reaches the scheduler unstaffed all the same — one a database
 /// from before workflows carried — fails before it starts, naming the column,
@@ -576,48 +551,23 @@ async fn a_runnable_task_with_an_unstaffed_column_fails_before_it_starts() {
     let h = harness().scheduler().await;
     let path = h.git_repo("steps-repo");
     let repo = h.repository(&path).await;
-    let goal = h
-        .store
-        .create_goal(NewGoal {
-            base_branch: None,
-            title: "Run the columns".into(),
-            description: "Build and land a change.".into(),
-            issue_url: None,
-            repository_id: repo.id.clone(),
-            pin: test_pin(),
-            workflow: Some("develop-review-land".into()),
-        })
-        .await
-        .unwrap();
-    // Written while the goal was planned, with its first column alone.
+    let parent = h
+        .parent_running(&repo, test_pin(), Some("develop-review-land"))
+        .await;
+    // A database from before workflows can hold it with its first column alone.
     let task = h
-        .store
-        .create_task(NewTask {
-            goal_id: goal.id.clone(),
-            repo_id: repo.id.clone(),
-            title: "Build the feature".into(),
-            description: "Commit the change.".into(),
-            agents: vec![NewTaskAgent::new(
-                "develop",
-                Vec::<String>::new(),
-                test_pin(),
-            )],
-            depends_on: vec![],
-        })
-        .await
-        .unwrap();
-    h.store
-        .set_goal_status(&goal.id, GoalStatus::Active)
-        .await
-        .unwrap();
+        .task_on(&parent, &repo, "Build the feature", test_pin())
+        .await;
+    h.unstaff_column(&task, "review").await;
+    h.activate(&parent).await;
 
-    // On the active goal, a create or an edit that leaves a column out is
+    // A create or an edit that leaves a column out is
     // refused by name before anything is written.
     let refused = h
         .error(
             post_json(
-                &format!("/v1/goals/{}/tasks", goal.id),
-                json!({"title": "Another", "description": "", "host": "local", "agents": [
+                "/v1/tasks",
+                json!({"title": "Another", "parent_id": parent.id, "host": "local", "agents": [
                     {"step": "review", "model": "stub:test-model"}
                 ]}),
             ),
@@ -696,11 +646,7 @@ async fn another_column_and_the_orchestrator_cannot_move_a_step() {
         .await
         .unwrap();
     h.store.start_first_step(&task.id).await.unwrap();
-    let goal = h
-        .store
-        .get_goal(task.goal_id.as_deref().unwrap())
-        .await
-        .unwrap();
+    let parent = h.store.parent_of(&task).await.unwrap().unwrap();
     let review = h
         .store
         .list_task_agents(&task.id)
@@ -709,8 +655,8 @@ async fn another_column_and_the_orchestrator_cannot_move_a_step() {
         .into_iter()
         .find(|a| a.step == "review")
         .unwrap();
-    let other = h.session(&goal, Some(&task), Seat::Agent, &review.id).await;
-    let orchestrator = h.orchestrator_session(&goal).await;
+    let other = h.session(&task, Seat::Agent, &review.id).await;
+    let orchestrator = h.orchestrator_session(&parent).await;
     for session in [&other, &orchestrator] {
         for action in ["complete", "fail"] {
             h.error(
@@ -902,25 +848,14 @@ pub(crate) async fn gated_task(h: &Harness, gate: &str) -> (Task, AgentSession) 
         })
         .await
         .unwrap();
-    let goal = h
-        .store
-        .create_goal(NewGoal {
-            base_branch: None,
-            workflow: Some("gated".into()),
-            title: "Gate the result".into(),
-            description: "Check the branch.".into(),
-            issue_url: None,
-            repository_id: repo.id.clone(),
-            pin: test_pin(),
-        })
-        .await
-        .unwrap();
+    let parent = h.parent_running(&repo, test_pin(), Some("gated")).await;
     let agent = NewTaskAgent::new("build", Vec::<String>::new(), test_pin());
     let task = h
         .store
-        .create_task(NewTask {
-            goal_id: goal.id.clone(),
-            repo_id: repo.id,
+        .create_subtask(NewSubtask {
+            parent_id: parent.id.clone(),
+            parent_step: None,
+            unplaced: false,
             title: "Gate".into(),
             description: "Do the work.".into(),
             agents: vec![agent],
@@ -947,7 +882,6 @@ pub(crate) async fn gated_task(h: &Harness, gate: &str) -> (Task, AgentSession) 
     let session = h
         .store
         .create_session(ariadne_store::NewSession {
-            goal_id: Some(goal.id),
             task_id: Some(task.id.clone()),
             seat: Some(Seat::Agent),
             task_agent_id: Some(agent.id),
@@ -1266,27 +1200,18 @@ async fn merge_then_deploy(h: &Harness) -> (Task, AgentSession, AgentSession) {
         })
         .await
         .unwrap();
-    let goal = h
-        .store
-        .create_goal(NewGoal {
-            base_branch: None,
-            workflow: Some("merge-then-deploy".into()),
-            title: "Ship it".into(),
-            description: "Land the change.".into(),
-            issue_url: None,
-            repository_id: repo.id.clone(),
-            pin: test_pin(),
-        })
-        .await
-        .unwrap();
+    let parent = h
+        .parent_running(&repo, test_pin(), Some("merge-then-deploy"))
+        .await;
     let agents = ["merge", "deploy"]
         .map(|step| NewTaskAgent::new(step, Vec::<String>::new(), test_pin()))
         .to_vec();
     let task = h
         .store
-        .create_task(NewTask {
-            goal_id: goal.id.clone(),
-            repo_id: repo.id,
+        .create_subtask(NewSubtask {
+            parent_id: parent.id.clone(),
+            parent_step: None,
+            unplaced: false,
             title: "Ship it".into(),
             description: "Do the work.".into(),
             agents,
@@ -1313,7 +1238,6 @@ async fn merge_then_deploy(h: &Harness) -> (Task, AgentSession, AgentSession) {
     let merge_agent = agents.iter().find(|a| a.step == "merge").unwrap().clone();
     let deploy_agent = agents.iter().find(|a| a.step == "deploy").unwrap().clone();
     let session_on = |agent_id: String| ariadne_store::NewSession {
-        goal_id: Some(goal.id.clone()),
         task_id: Some(task.id.clone()),
         seat: Some(Seat::Agent),
         task_agent_id: Some(agent_id),
@@ -1414,10 +1338,12 @@ async fn any_column_can_fail_the_task_and_usage_and_facts_name_the_column() {
         .find(|a| a["step"] == "review")
         .unwrap();
     assert_eq!(usage["usage"]["input_tokens"], 12);
-    let goal: Value = h
-        .get(&format!("/v1/goals/{}", task.goal_id.as_deref().unwrap()))
+    // The parent counts it in the usage of its tree, and not in its own.
+    let parent: Value = h
+        .get(&format!("/v1/tasks/{}", task.parent_id.as_deref().unwrap()))
         .await;
-    assert!(goal["usage"]["agents"].as_array().unwrap().contains(usage));
+    assert_eq!(parent["tree_usage"]["input_tokens"], 12);
+    assert_eq!(parent["usage"]["total"]["input_tokens"], 0);
     let failed: Value = h
         .json(
             as_session(
@@ -1453,9 +1379,7 @@ async fn openapi_describes_the_step_routes_and_workflow_fields() {
         }
     }
     for (schema, fields) in [
-        ("GoalDto", vec!["workflow", "steps"]),
         ("WorkflowStepDto", vec!["ranks", "gates"]),
-        ("CreateGoalRequest", vec!["workflow"]),
         ("RepositoryDto", vec!["default_workflow"]),
         ("CreateRepositoryRequest", vec!["default_workflow"]),
         ("UpdateRepositoryRequest", vec!["default_workflow"]),
@@ -1464,7 +1388,6 @@ async fn openapi_describes_the_step_routes_and_workflow_fields() {
         ("AgentAssignment", vec!["step"]),
         ("UpdateTaskRequest", vec!["agents"]),
         ("TaskTransitionDto", vec!["from_step", "to_step"]),
-        ("GoalUsageDto", vec!["agents"]),
         ("TaskUsageDto", vec!["agents"]),
         ("AgentUsageDto", vec!["step"]),
         ("CompleteStepRequest", vec!["reason", "merge_commit"]),
@@ -1508,7 +1431,7 @@ async fn openapi_describes_the_step_routes_and_workflow_fields() {
 }
 
 #[tokio::test]
-async fn the_orchestrator_reads_the_workflow_and_agents_load_their_own_skills() {
+async fn agents_load_their_own_skills() {
     let h = harness().await;
     let task = stepped(&h).await;
     let agents = h
@@ -1533,25 +1456,6 @@ async fn the_orchestrator_reads_the_workflow_and_agents_load_their_own_skills() 
         )
         .await
         .unwrap();
-    let orchestrator = h
-        .launcher
-        .spawn_orchestrator(task.goal_id.as_deref().unwrap())
-        .await
-        .unwrap();
-    let briefing = h
-        .launch_file(&orchestrator.id)
-        .unwrap()
-        .initial_prompt
-        .unwrap();
-    assert!(briefing.contains("Workflow: develop-review-land"));
-    for column in [
-        "- develop [Develop]:",
-        "- review [Review]:",
-        "- land [Land]:",
-    ] {
-        assert!(briefing.lines().any(|line| line.starts_with(column)));
-    }
-    assert!(!briefing.contains("Landing:"));
     let _scheduler =
         ariadne_daemon::scheduler::start(h.store.clone(), h.launcher.clone(), false, h.timeouts);
     let develop = session_at(&h, &task, "develop").await;
@@ -1580,9 +1484,9 @@ async fn an_invalid_stored_gate_refuses_completion_without_moving_the_task() {
     .await
     .unwrap();
     sqlx::query(
-        r#"UPDATE goal_steps SET gates = '["unknown"]' WHERE goal_id = ? AND id = 'develop'"#,
+        r#"UPDATE remote_task_steps SET gates = '["unknown"]' WHERE task_id = ? AND id = 'develop'"#,
     )
-    .bind(&task.goal_id)
+    .bind(&task.id)
     .execute(&mut db)
     .await
     .unwrap();
@@ -1609,7 +1513,7 @@ async fn an_invalid_stored_gate_refuses_completion_without_moving_the_task() {
 }
 
 #[tokio::test]
-async fn invalid_stored_columns_return_goal_errors() {
+async fn invalid_stored_columns_return_task_errors() {
     use sqlx::Connection;
 
     let h = harness().await;
@@ -1625,11 +1529,11 @@ async fn invalid_stored_columns_return_goal_errors() {
         ("[]", r#"["unknown"]"#, r#"["committed"]"#, "ranks"),
         ("[]", r#"["fast"]"#, r#"["unknown"]"#, "gate"),
     ] {
-        sqlx::query("UPDATE goal_steps SET skills = ?, ranks = ?, gates = ? WHERE goal_id = ? AND id = 'develop'")
-            .bind(skills).bind(ranks).bind(gate).bind(&task.goal_id).execute(&mut db).await.unwrap();
+        sqlx::query("UPDATE remote_task_steps SET skills = ?, ranks = ?, gates = ? WHERE task_id = ? AND id = 'develop'")
+            .bind(skills).bind(ranks).bind(gate).bind(&task.id).execute(&mut db).await.unwrap();
         let refused = h
             .error(
-                crate::common::get(&format!("/v1/goals/{}", task.goal_id.as_deref().unwrap())),
+                crate::common::get(&format!("/v1/tasks/{}", task.id)),
                 StatusCode::BAD_REQUEST,
             )
             .await;
@@ -1677,24 +1581,13 @@ async fn held_turn(h: &Harness, ignores_cancel: bool) -> (Task, AgentSession, st
         })
         .await
         .unwrap();
-    let goal = h
-        .store
-        .create_goal(NewGoal {
-            base_branch: None,
-            workflow: Some("single".into()),
-            title: "End the task".into(),
-            description: "Do the work.".into(),
-            issue_url: None,
-            repository_id: repo.id.clone(),
-            pin: test_pin(),
-        })
-        .await
-        .unwrap();
+    let parent = h.parent_running(&repo, test_pin(), Some("single")).await;
     let task = h
         .store
-        .create_task(NewTask {
-            goal_id: goal.id.clone(),
-            repo_id: repo.id,
+        .create_subtask(NewSubtask {
+            parent_id: parent.id.clone(),
+            parent_step: None,
+            unplaced: false,
             title: "Build".into(),
             description: "Do the work.".into(),
             agents: vec![NewTaskAgent::new("build", Vec::<String>::new(), test_pin())],
@@ -1702,10 +1595,13 @@ async fn held_turn(h: &Harness, ignores_cancel: bool) -> (Task, AgentSession, st
         })
         .await
         .unwrap();
-    h.store
-        .set_goal_status(&goal.id, GoalStatus::Active)
-        .await
-        .unwrap();
+    // A second one, on hold, keeps the parent open: the end of a parent takes
+    // the agents of its subtasks down.
+    let next = h
+        .task_after(&parent, &repo, "Next", test_pin(), &[&task])
+        .await;
+    h.unstaff_column(&next, "build").await;
+    h.activate(&parent).await;
     h.notify(&task.id);
     let session = session_at(h, &task, "build").await;
     eventually(TIMEOUT, "the briefing turn to be held", || async {
@@ -1871,15 +1767,15 @@ async fn a_cancelled_task_kills_its_running_turn_at_once() {
     .await;
 }
 
-/// A user's cancel of a goal kills its task agent mid-turn at once.
+/// A user's cancel of a parent kills the agent of its subtask mid-turn at once.
 #[tokio::test]
-async fn a_cancelled_goal_kills_its_running_turn_at_once() {
+async fn a_cancelled_parent_kills_the_running_turn_of_its_subtask_at_once() {
     let h = patient_harness().await;
     let (task, session, _release) = held_in_its_turn(&h).await;
     let _: Value = h
         .json(
             post_json(
-                &format!("/v1/goals/{}/cancel", task.goal_id.as_deref().unwrap()),
+                &format!("/v1/tasks/{}/cancel", task.parent_id.as_deref().unwrap()),
                 json!({}),
             ),
             StatusCode::OK,
@@ -1914,19 +1810,7 @@ pub(crate) async fn shared_task(h: &Harness) -> Task {
     shared_workflow(h).await;
     let path = h.git_repo("shared-repo");
     let repo = h.repository(&path).await;
-    let goal = h
-        .store
-        .create_goal(NewGoal {
-            base_branch: None,
-            title: "Run a shared column".into(),
-            description: "Check the change in the session that built it.".into(),
-            issue_url: None,
-            repository_id: repo.id.clone(),
-            pin: test_pin(),
-            workflow: Some("shared".into()),
-        })
-        .await
-        .unwrap();
+    let parent = h.parent_running(&repo, test_pin(), Some("shared")).await;
     let agents = ["develop", "land"]
         .into_iter()
         .map(|step| {
@@ -1937,9 +1821,10 @@ pub(crate) async fn shared_task(h: &Harness) -> Task {
         .collect();
     let task = h
         .store
-        .create_task(NewTask {
-            goal_id: goal.id.clone(),
-            repo_id: repo.id,
+        .create_subtask(NewSubtask {
+            parent_id: parent.id.clone(),
+            parent_step: None,
+            unplaced: false,
             title: "Build the feature".into(),
             description: "Commit the change.".into(),
             agents,
@@ -1947,10 +1832,7 @@ pub(crate) async fn shared_task(h: &Harness) -> Task {
         })
         .await
         .unwrap();
-    h.store
-        .set_goal_status(&goal.id, GoalStatus::Active)
-        .await
-        .unwrap();
+    h.activate(&parent).await;
     if h.sched.is_some() {
         h.notify(&task.id);
     }
@@ -1960,21 +1842,14 @@ pub(crate) async fn shared_task(h: &Harness) -> Task {
 /// A column with `session:` takes no agent: the create and update routes
 /// refuse one and name the column. The agent of the named column holds its
 /// own skills, then the shared column's, once each; explicit skills replace
-/// its own column's alone. The column counts as staffed, so the active
-/// goal takes the task.
+/// its own column's alone. The column counts as staffed, so the create
+/// takes the task.
 #[tokio::test]
 async fn a_column_with_a_session_takes_no_agent_and_its_skills_join_the_named_columns_agent() {
     let h = harness().await;
     shared_workflow(&h).await;
     let path = h.git_repo("shared-staffing");
     let repo = h.repository(&path).await;
-    let goal: Value = h
-        .create_goal(json!({"title": "Ship it", "repository_id": repo.id,
-                       "model": "stub:test-model", "workflow": "shared"}))
-        .await;
-    let goal_id = goal["id"].as_str().unwrap();
-    h.activate(&h.store.get_goal(goal_id).await.unwrap()).await;
-    let tasks = format!("/v1/goals/{goal_id}/tasks");
     let staffing = |check: bool| {
         let mut agents = vec![
             json!({"step": "develop", "model": "stub:test-model"}),
@@ -1988,8 +1863,9 @@ async fn a_column_with_a_session_takes_no_agent_and_its_skills_join_the_named_co
     let refused = h
         .error(
             post_json(
-                &tasks,
-                json!({"title": "Do it", "host": "local", "agents": staffing(true)}),
+                "/v1/tasks",
+                json!({"title": "Do it", "repo_id": repo.id, "workflow": "shared",
+                       "host": "local", "agents": staffing(true)}),
             ),
             StatusCode::BAD_REQUEST,
         )
@@ -2003,8 +1879,9 @@ async fn a_column_with_a_session_takes_no_agent_and_its_skills_join_the_named_co
     let task: Value = h
         .json(
             post_json(
-                &tasks,
-                json!({"title": "Do it", "host": "local", "agents": staffing(false)}),
+                "/v1/tasks",
+                json!({"title": "Do it", "repo_id": repo.id, "workflow": "shared",
+                       "host": "local", "agents": staffing(false)}),
             ),
             StatusCode::CREATED,
         )
@@ -2161,12 +2038,8 @@ async fn a_column_with_a_session_runs_in_the_session_of_the_named_columns_agent(
 async fn a_post_to_a_column_with_a_session_reaches_the_shared_session() {
     let h = harness().scheduler().await;
     let (task, develop) = in_shared_column(&h).await;
-    let goal = h
-        .store
-        .get_goal(task.goal_id.as_deref().unwrap())
-        .await
-        .unwrap();
-    let orchestrator = h.orchestrator_session(&goal).await;
+    let parent = h.store.parent_of(&task).await.unwrap().unwrap();
+    let orchestrator = h.orchestrator_session(&parent).await;
     let _: Value = h
         .json(
             as_session(
@@ -2261,7 +2134,7 @@ async fn a_switch_of_the_shared_session_applies_in_each_of_its_columns() {
     );
 }
 
-/// A task of the shipped workflow with no goal, on `repo_id`.
+/// A task of the shipped workflow, on `repo_id`.
 async fn shipped_task(h: &Harness, repo_id: &str, skills: &[&str]) -> Value {
     let model = test_pin().model;
     h.json(
@@ -2345,11 +2218,7 @@ async fn a_task_keeps_the_landing_of_its_creation() {
 
     // No request of a task names a landing.
     let doc: Value = h.get("/api-docs/openapi.json").await;
-    for request in [
-        "CreateTaskRequest",
-        "CreateStandaloneTaskRequest",
-        "UpdateTaskRequest",
-    ] {
+    for request in ["CreateStandaloneTaskRequest", "UpdateTaskRequest"] {
         let fields = &doc["components"]["schemas"][request]["properties"];
         assert!(fields.is_object(), "{request}");
         assert!(fields.get("landing").is_none(), "{request}: {fields}");

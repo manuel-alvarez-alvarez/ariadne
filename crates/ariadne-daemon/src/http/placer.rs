@@ -12,7 +12,7 @@ use std::sync::Mutex;
 use ariadne_api::hosts::HostStatus;
 use ariadne_api::stream::DomainEvent;
 use ariadne_api::tasks::LOCAL_HOST;
-use ariadne_core::{GoalStatus, TaskStatus};
+use ariadne_core::TaskStatus;
 use ariadne_store::{MoveSnapshot, StoreError, Task};
 use tokio::sync::{Notify, broadcast::error::RecvError};
 use tokio::task::JoinHandle;
@@ -120,8 +120,7 @@ async fn place(state: &AppState, id: &str) -> Result<Placed, StoreError> {
     if task.status() != TaskStatus::Ready || !state.store.task_unplaced(id).await? {
         return Ok(Placed::Done);
     }
-    let goal = state.store.task_goal(&task).await?;
-    if goal.status() != GoalStatus::Active {
+    if state.store.task_is_draft(id).await? {
         return Ok(Placed::Done);
     }
     let repo = state.store.get_repository(&task.repo_id).await?;
@@ -134,22 +133,21 @@ async fn place(state: &AppState, id: &str) -> Result<Placed, StoreError> {
         .collect();
     // A task that starts on the branches of its upstreams starts where those
     // branches are (goal-and-task-lifecycle, "Start on the upstream branches").
-    let mut exclude: Vec<String> = if state.store.task_dependencies_merged(id).await? {
-        Vec::new()
-    } else if stacked_upstreams(&state.store, &task).await?.is_none() {
+    let (upstreams, mut exclude) = if state.store.task_dependencies_merged(id).await? {
+        (Vec::new(), Vec::new())
+    } else if let Some(upstreams) = stacked_upstreams(&state.store, &task).await? {
+        let hosts = state.hosts.list().into_iter().map(|host| host.name);
+        (upstreams, hosts.filter(|host| host != LOCAL_HOST).collect())
+    } else {
         // An upstream ended or went back since the task was ready: the task
         // cannot start now, and the scheduler takes it from here.
         state.notify_scheduler(id);
         return Ok(Placed::Done);
-    } else {
-        let hosts = state.hosts.list().into_iter().map(|host| host.name);
-        hosts.filter(|host| host != LOCAL_HOST).collect()
     };
     let base = named_base(&state.store, &task).await?;
     let needs = Needs {
         repo: &repo,
         models: &models,
-        goal_less: task.goal_id.is_none(),
         title_source: task.title_source.as_deref(),
         named_base: base.as_deref(),
         local_only: fans_out(&state.store, &task).await?,
@@ -189,7 +187,7 @@ async fn place(state: &AppState, id: &str) -> Result<Placed, StoreError> {
             exclude.extend(refused.iter().map(|refusal| refusal.host.clone()));
             continue;
         }
-        let error = match give(state, &task, &host).await {
+        let error = match give(state, &task, &upstreams, &host).await {
             Ok(()) => {
                 info!(task = %id, %host, "the task has its host");
                 state.store.set_task_wait(id, None).await?;
@@ -206,6 +204,14 @@ async fn place(state: &AppState, id: &str) -> Result<Placed, StoreError> {
                 state.launcher.placements.ask(id);
                 return Ok(Placed::Done);
             }
+            // So did the move of an upstream.
+            Ok(now)
+                if !upstreams.is_empty()
+                    && stacked_upstreams(&state.store, &now).await?.is_none() =>
+            {
+                state.launcher.placements.ask(id);
+                return Ok(Placed::Done);
+            }
             Ok(_) => {}
         }
         warn!(task = %id, %host, %error, "the host did not take the task");
@@ -217,11 +223,14 @@ async fn place(state: &AppState, id: &str) -> Result<Placed, StoreError> {
     }
 }
 
-/// Record `host` as the host of `task`, or why it did not take the task.
-async fn give(state: &AppState, task: &Task, host: &str) -> Result<(), String> {
+/// Record `host` as the host of `task`, which starts on the branches of
+/// `upstreams`, or why it did not take the task. A task with upstreams goes to
+/// no other host than this one.
+async fn give(state: &AppState, task: &Task, upstreams: &[Task], host: &str) -> Result<(), String> {
     if host == LOCAL_HOST {
         let snapshot = MoveSnapshot::of(task);
-        return match state.store.place_task_here(&task.id, &snapshot).await {
+        let store = &state.store;
+        return match store.place_task_here(&task.id, &snapshot, upstreams).await {
             Ok(_) => Ok(()),
             Err(error) => Err(error.to_string()),
         };

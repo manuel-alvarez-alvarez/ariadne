@@ -1020,6 +1020,32 @@ state, the protocol, the checkout, the skills, the models and the efforts.
 - **THEN** the create is refused with the reason, and no subtask is made on
   either daemon
 
+### Requirement: Wait before process replacement
+The worker SHALL wait for admitted tasks and active turns before it replaces its
+process. A task that waits for its subtasks or for its approval runs no agent
+(see "Tasks that are not active"), and SHALL NOT hold the drain. Each subtask of
+it that runs holds the drain, and so does each active turn.
+
+#### Scenario: A turn in flight
+- **WHEN** a turn runs
+- **THEN** the worker does not replace its process yet
+
+#### Scenario: A parent with a queued subtask
+- **GIVEN** a parent that waits for its subtasks, with one subtask that
+  maintenance keeps queued and none that runs
+- **WHEN** no turn is active
+- **THEN** the drain is ready
+
+#### Scenario: A parent with a running subtask
+- **GIVEN** a parent that waits for its subtasks
+- **WHEN** maintenance starts while one of its subtasks is `in_progress`
+- **THEN** the worker waits for that subtask
+
+#### Scenario: A task at its approval
+- **GIVEN** a task that waits on an `approved` gate
+- **WHEN** maintenance starts and no turn is active
+- **THEN** the drain is ready
+
 ### Requirement: Records of legacy mirrors
 A legacy mirror is a far task from before the worker draft protocol, which its
 host already has. An existing one SHALL retain its local execution records

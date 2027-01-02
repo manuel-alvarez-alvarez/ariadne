@@ -215,20 +215,10 @@ async fn a_task_request_with_no_forge_answer_reads_the_named_base() {
     let second = push(&path);
     stub.reprogram(script(&Shown::open(&second)));
     let repo = repository(&h, &path).await;
-    let goal: Value = h
-        .create_goal(
-            json!({"title": "Ship it", "repository_id": repo, "model": PIN,
-                       "base_branch": "release"}),
-        )
-        .await;
-    let goal = h
-        .store
-        .get_goal(goal["id"].as_str().unwrap())
-        .await
-        .unwrap();
     let record = h.store.get_repository(&repo).await.unwrap();
+    let parent = h.parent_on_base(&record, None, "release").await;
     let task = h
-        .task_on(&goal, &record, "Keep", crate::common::test_pin())
+        .task_on(&parent, &record, "Keep", crate::common::test_pin())
         .await;
     h.advance(&task, ariadne_core::TaskStatus::InProgress).await;
     let task = h.store.get_task(&task.id).await.unwrap();
@@ -255,7 +245,6 @@ async fn a_task_request_with_no_forge_answer_reads_the_named_base() {
     );
     h.store
         .create_session(ariadne_store::NewSession {
-            goal_id: Some(goal.id),
             task_id: Some(task.id),
             seat: Some(ariadne_core::Seat::Agent),
             task_agent_id: Some(agent.id),

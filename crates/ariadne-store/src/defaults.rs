@@ -12,10 +12,10 @@
 //! states what a seat owes, from its first read to the call that ends its
 //! turn, and says nothing about the work itself — what an agent can do comes
 //! from its skills. A skill states how one kind of work is done; for the
-//! orchestrator that work is Ariadne's own planning loop, so its playbook is
-//! a skill too ([`ORCHESTRATION_SKILL`]). A workflow column states what its
+//! orchestrator that work is the split of a task into subtasks, so its
+//! playbook is a skill too ([`ORCHESTRATION_SKILL`]). A workflow column states what its
 //! agent does with the task, and the skills it does it with. A briefing
-//! template carries the values of one goal, task or column and whatever is
+//! template carries the values of one task or column and whatever is
 //! only true of this moment — the reason a task came back to a column — and
 //! nothing of the playbook that reached the agent. A resume is a nudge: where
 //! the work stands and what ends it. What every session is told alike — that
@@ -94,7 +94,7 @@ pub const PR_REVIEWER_SKILL: &str = "pr-reviewer";
 pub const EXPLAINER_SKILL: &str = "explainer";
 
 /// The skills a fresh database is seeded with, grouped by what they are for:
-/// orchestrating a goal, producing work, reviewing it, explaining it,
+/// orchestrating a task, producing work, reviewing it, explaining it,
 /// operating what it produced, and the specification tools.
 ///
 /// The catalog is the whole of what an agent can be, so adding a skill here is
@@ -542,7 +542,7 @@ pub fn default_system_prompt(seat: Seat) -> &'static str {
 }
 
 /// The seat text of an agent whose requester is the user: the agent of a
-/// task with no parent and no goal, which has no orchestrator
+/// task with no parent, which has no orchestrator above it
 /// (prompts-and-simplified-technical-english, "Requester by the parent of a
 /// task"). It is the agent's seat text with the two lines that name the
 /// orchestrator changed, so the two texts stay one text.
@@ -566,9 +566,6 @@ const REQUESTER_USER: &str =
 /// briefed with, the same for every agent.
 pub fn default_prompt_text(kind: PromptKind) -> &'static str {
     match kind {
-        PromptKind::OrchestratorBriefing => ORCHESTRATOR_BRIEFING,
-        PromptKind::OrchestratorResume => ORCHESTRATOR_RESUME,
-        PromptKind::GoalAttention => GOAL_ATTENTION,
         PromptKind::IncomingMessage => INCOMING_MESSAGE,
         PromptKind::StepBriefing => STEP_BRIEFING,
         PromptKind::StepReturn => STEP_RETURN,
@@ -811,60 +808,6 @@ const EXPLAINER_BRIEFING: &str = r#"# Explain this change: {title}
 - Head: {head_sha}
 
 Explain this change. Then end your turn."#;
-
-/// Initial briefing of an orchestrator session: the goal, its workflow with
-/// every column, and the repository it works in.
-///
-/// No numbers. How many tasks a goal takes is what the conversation with the
-/// user settles (planning-a-goal), and a cap written down before that
-/// conversation could only be a guess the orchestrator then has to plan around.
-///
-/// The workflow is settled before planning starts — at the goal, not asked
-/// task by task — so it is read here rather than asked for. Its columns are
-/// what every task is staffed against, one agent each, which is why they are
-/// in the one text that starts the plan.
-const ORCHESTRATOR_BRIEFING: &str = r#"# Goal: {goal_title}
-
-{goal_description}
-
-Workflow: {workflow}
-{columns}
-
-## Repository
-{repositories}"#;
-
-/// What an orchestrator that has gone quiet is picked up with, in both
-/// situations there are.
-///
-/// While the goal is in planning it stands somewhere between the questions
-/// and a plan document with no problems, and the document says which. So the
-/// nudge starts with a read and names both halves of the work: one that named
-/// the document alone would push it past an open question, and one that named
-/// a question alone would push it to ask again over an answer it has.
-///
-/// Once the goal is active the orchestrator is the one agent that outlives
-/// its own hand-off, and what it is woken for is on the tasks: one that
-/// failed, one that has gone quiet, or a goal with nothing left to do.
-const ORCHESTRATOR_RESUME: &str = r#"Continue "{goal_title}". In planning, read the document with `read_plan`. Finish the questions and the document. Then stop. When the goal is under way, read `list_tasks`."#;
-
-/// What the orchestrator of a goal under way is woken with.
-///
-/// The orchestrator outlives its own hand-off: it stays up for the whole
-/// goal, so the user can ask it anything and so the daemon has somebody to
-/// tell when a task needs a decision. That decision is the point of this
-/// text — a task that failed can be retried, rewritten or given up on, and
-/// only the orchestrator holds the plan those choices are made against. A
-/// retry starts on the first column and needs an agent on every column,
-/// which a task moved onto a workflow may lack.
-///
-/// The tasks are rendered by the scheduler that noticed them, one line each,
-/// because what happened is the daemon's to say and what to do about it is
-/// not.
-const GOAL_ATTENTION: &str = r#"The tasks of "{goal_title}" need you:
-
-{tasks}
-
-Read them with `list_tasks`. Retry, rewrite or cancel each failed task. Post to the agent of a quiet task with `post_to_session`, or switch its model. A post can be refused. The refusal gives the reason. Call `complete_goal` when every task is done."#;
 
 /// What one agent said to another, as it reaches the recipient's agent.
 ///
@@ -1179,7 +1122,7 @@ pub(crate) mod tests {
             Seat::Explainer => 100,
         };
         let cap = |kind: PromptKind| match kind {
-            PromptKind::OrchestratorResume | PromptKind::AgentResume => 200,
+            PromptKind::AgentResume => 200,
             _ => 300,
         };
 
@@ -1590,8 +1533,8 @@ pub(crate) mod tests {
     }
 
     /// Every text this ticket gave word for word is the text that ships: the
-    /// five seat texts, the end of the keeper briefing, the explainer briefing, the last line of a step briefing, an incoming message,
-    /// the end of a goal attention and the switch notice
+    /// five seat texts, the end of the keeper briefing, the explainer briefing, the last line of a step briefing, an incoming message
+    /// and the switch notice
     /// (prompts-and-simplified-technical-english).
     #[test]
     fn the_agreed_texts_ship_word_for_word() {
@@ -1643,9 +1586,6 @@ pub(crate) mod tests {
             default_prompt_text(PromptKind::IncomingMessage),
             "Message from {from}:\n\n{body}\n\nIf the message asks a question, answer it{answer_to}. Then go on with your work."
         );
-        assert!(default_prompt_text(PromptKind::GoalAttention).ends_with(
-            "Read them with `list_tasks`. Retry, rewrite or cancel each failed task. Post to the agent of a quiet task with `post_to_session`, or switch its model. A post can be refused. The refusal gives the reason. Call `complete_goal` when every task is done."
-        ));
         assert_eq!(
             exhausted_switch_notice(),
             "The {column} agent of \"{task_title}\" moved from {old} to {new}. The old model ran out. Tell the user."
@@ -1795,56 +1735,14 @@ pub(crate) mod tests {
         }
     }
 
-    /// An orchestrator is nudged in the situation its goal stands in, and
-    /// there are two: a plan being written, and a goal under way. A resume
-    /// that asked for the document alone would push an orchestrator past an
-    /// open question; one that named planning alone would leave a running
-    /// goal unattended.
-    #[test]
-    fn the_orchestrator_nudge_fits_the_planning_and_the_goal_under_way() {
-        let resume = default_prompt_text(PromptKind::OrchestratorResume);
-        for phase in [
-            "In planning, read the document with `read_plan`",
-            "Finish the questions and the document. Then stop",
-            "When the goal is under way, read `list_tasks`",
-        ] {
-            assert!(
-                resume.contains(phase),
-                "the orchestrator resume and \"{phase}\""
-            );
-        }
-    }
-
-    /// A woken orchestrator is told its three choices for each task, and
-    /// what ends the goal.
-    #[test]
-    fn the_goal_attention_names_the_three_choices_and_the_end() {
-        let text = default_prompt_text(PromptKind::GoalAttention);
-        for rule in [
-            "Read them with `list_tasks`.",
-            "Retry, rewrite or cancel each failed task.",
-            "Post to the agent of a quiet task with `post_to_session`, or switch its model. A post can be refused. The refusal gives the reason.",
-            "Call `complete_goal` when every task is done.",
-        ] {
-            assert!(text.contains(rule), "the goal attention and \"{rule}\"");
-        }
-    }
-
     /// The orchestrator writes no plan document: its plan is the subtasks
-    /// that it creates. The supplement names no plan call, no call that ends
-    /// a goal and no form of a document (planning-a-goal, "Steps of the
-    /// supplement"). The one text that still names a plan call is the resume
-    /// of the orchestrator of a goal, which goes with the goal.
+    /// that it creates. The supplement names no plan call and no form of a
+    /// document (planning-a-goal, "Steps of the supplement"), and no shipped
+    /// text names a plan call.
     #[test]
     fn the_orchestration_supplement_names_no_plan_call() {
         let supplement = skill_supplement(ORCHESTRATION_SKILL, Seat::Orchestrator).unwrap();
-        for gone in [
-            "`read_plan`",
-            "`write_plan`",
-            "`complete_goal`",
-            "```",
-            "# Plan",
-        ] {
+        for gone in ["`read_plan`", "`write_plan`", "```", "# Plan"] {
             assert!(!supplement.contains(gone), "{gone}: {supplement}");
         }
         for (name, text) in all_defaults()
@@ -1854,17 +1752,9 @@ pub(crate) mod tests {
         {
             // The backticked names are every other span of a default: what
             // the odd ones hold is what an agent is told to call.
-            for call in text
-                .split('`')
-                .skip(1)
-                .step_by(2)
-                .filter(|call| call.ends_with("_plan"))
-            {
-                assert!(
-                    name == PromptKind::OrchestratorResume.as_str() && call == "read_plan",
-                    "the {name} names `{call}`"
-                );
-            }
+            let calls = text.split('`').skip(1).step_by(2);
+            let of_a_plan: Vec<&str> = calls.filter(|call| call.ends_with("_plan")).collect();
+            assert!(of_a_plan.is_empty(), "the {name} names {of_a_plan:?}");
         }
     }
 
@@ -1896,24 +1786,9 @@ pub(crate) mod tests {
         }
     }
 
-    /// The orchestrator briefing names the workflow and its columns where it
-    /// used to name a landing, and nothing of the pipeline the columns took
-    /// over.
-    #[test]
-    fn the_orchestrator_briefing_names_the_workflow_and_its_columns() {
-        let briefing = default_prompt_text(PromptKind::OrchestratorBriefing);
-        assert!(
-            briefing.contains("Workflow: {workflow}\n{columns}"),
-            "{briefing}"
-        );
-        for gone in ["landing", "Landing", "author", "reviewer"] {
-            assert!(!briefing.contains(gone), "{briefing}");
-        }
-    }
-
     /// Each shipped workflow is named once and parses, and it names
     /// only skills the catalog ships: a column staged on a skill
-    /// nothing ships would refuse every task of its goal.
+    /// nothing ships would refuse every task on it.
     #[test]
     fn every_shipped_workflow_parses_and_stages_shipped_skills() {
         let mut names: Vec<&str> = BUILTIN_WORKFLOWS.iter().map(|w| w.name).collect();

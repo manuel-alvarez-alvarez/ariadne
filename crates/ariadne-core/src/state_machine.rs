@@ -6,8 +6,8 @@
 //!
 //! The actors are *seats*, not identities: an agent is generic, and what it
 //! knows how to do comes from the skills it loads. A seat says only where an
-//! agent sits — the orchestrator of a goal, or the agent of one column of a
-//! task's workflow — which is the whole of what this table needs to know
+//! agent sits — the orchestrator of a task, or the agent of one column of its
+//! workflow — which is the whole of what this table needs to know
 //! about it. The columns themselves move with [`check_step_move`]: a task
 //! stays `in_progress` from its first column to its last, and the status
 //! moves only at the two ends.

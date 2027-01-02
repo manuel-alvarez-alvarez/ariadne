@@ -6,7 +6,6 @@ use serde_json::{Value, json};
 
 use ariadne_api::stream::DomainEvent;
 use ariadne_core::{Actor, TaskStatus};
-use ariadne_store::{NewTask, NewTaskAgent, Task};
 
 use crate::common::{
     Harness, TIMEOUT, as_session, delete, eventually_some, get, harness, next_event, post,
@@ -36,26 +35,23 @@ async fn remove(h: &Harness, id: &str) {
     );
 }
 
-/// The task and its session go, its goal and the other task stay, and the
+/// The task and its session go, its parent and the other task stay, and the
 /// stream says so.
 #[tokio::test]
-async fn a_failed_task_of_a_running_goal_is_deleted() {
+async fn a_failed_subtask_of_a_running_parent_is_deleted() {
     let h = harness().await;
     let repo = h.repository(&h.git_repo("repo")).await;
-    let goal = h.goal_on(&repo, test_pin()).await;
-    let task = h.task_on(&goal, &repo, "Broken", test_pin()).await;
-    let other = h.task_on(&goal, &repo, "Other", test_pin()).await;
+    let parent = h.parent_on(&repo, test_pin()).await;
+    let task = h.task_on(&parent, &repo, "Broken", test_pin()).await;
+    let other = h.task_on(&parent, &repo, "Other", test_pin()).await;
     let agent = &h.store.list_task_agents(&task.id).await.unwrap()[0];
-    let session = h
-        .session(&goal, Some(&task), ariadne_core::Seat::Agent, &agent.id)
-        .await;
+    let session = h.session(&task, ariadne_core::Seat::Agent, &agent.id).await;
     h.agent_runs(&session).await;
     fail(&h, &task.id).await;
 
     let mut rx = h.bus.subscribe();
     remove(&h, &task.id).await;
     let event = next_event(&mut rx, |e| e.event.kind() == "task_deleted").await;
-    assert_eq!(event.goal_id.as_deref(), Some(goal.id.as_str()));
     assert_eq!(event.task_id.as_deref(), Some(task.id.as_str()));
     let DomainEvent::TaskDeleted(gone) = event.event else {
         unreachable!("matched on kind above");
@@ -69,7 +65,7 @@ async fn a_failed_task_of_a_running_goal_is_deleted() {
     ] {
         h.error(get(&path), StatusCode::NOT_FOUND).await;
     }
-    let _: Value = h.get(&format!("/v1/goals/{}", goal.id)).await;
+    let _: Value = h.get(&format!("/v1/tasks/{}", parent.id)).await;
     let _: Value = h.get(&format!("/v1/tasks/{}", other.id)).await;
 }
 
@@ -77,8 +73,8 @@ async fn a_failed_task_of_a_running_goal_is_deleted() {
 async fn a_task_that_has_not_ended_is_refused_until_it_is_cancelled() {
     let h = harness().await;
     let repo = h.repository(&h.git_repo("repo")).await;
-    let goal = h.goal_on(&repo, test_pin()).await;
-    let task = h.task_on(&goal, &repo, "Waiting", test_pin()).await;
+    let parent = h.parent_on(&repo, test_pin()).await;
+    let task = h.task_on(&parent, &repo, "Waiting", test_pin()).await;
     let path = format!("/v1/tasks/{}", task.id);
     let refused = h.error(delete(&path), StatusCode::CONFLICT).await;
     assert!(refused.error.message.contains("cancel it before"));
@@ -95,20 +91,11 @@ async fn a_task_that_has_not_ended_is_refused_until_it_is_cancelled() {
 async fn a_task_that_another_one_waits_for_is_refused() {
     let h = harness().await;
     let repo = h.repository(&h.git_repo("repo")).await;
-    let goal = h.goal_on(&repo, test_pin()).await;
-    let task = h.task_on(&goal, &repo, "First", test_pin()).await;
-    let waiting: Task = h
-        .store
-        .create_task(NewTask {
-            goal_id: goal.id.clone(),
-            repo_id: repo.id.clone(),
-            title: "Second".into(),
-            description: "then this".into(),
-            agents: vec![NewTaskAgent::new("develop", ["coding"], test_pin())],
-            depends_on: vec![task.id.clone()],
-        })
-        .await
-        .unwrap();
+    let parent = h.parent_on(&repo, test_pin()).await;
+    let task = h.task_on(&parent, &repo, "First", test_pin()).await;
+    let waiting = h
+        .task_after(&parent, &repo, "Second", test_pin(), &[&task])
+        .await;
     fail(&h, &task.id).await;
     let refused = h
         .error(
@@ -128,10 +115,10 @@ async fn a_task_that_another_one_waits_for_is_refused() {
     assert_eq!(left["depends_on"], json!([]));
 }
 
-/// A task with no goal: no agent deletes it, its worktree and its branch stay,
+/// A task with no parent: no agent deletes it, its worktree and its branch stay,
 /// and the `live` list leaves it out once it failed.
 #[tokio::test]
-async fn a_failed_task_with_no_goal_leaves_the_live_list_and_keeps_its_work() {
+async fn a_failed_task_with_no_parent_leaves_the_live_list_and_keeps_its_work() {
     let h = harness().scheduler().await;
     let repo = h.repository(&h.git_repo("repo")).await;
     let created: Value = h

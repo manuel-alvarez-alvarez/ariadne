@@ -1180,7 +1180,7 @@ mod tests {
         TaskDto {
             title: "Add the frobnicator".into(),
             branch: "add-the-frobnicator-01task".into(),
-            ..fixtures::task("01TASK", "01GOAL")
+            ..fixtures::task("01TASK")
         }
     }
 
@@ -1682,7 +1682,6 @@ mod tests {
             report: None,
         };
         let t = TaskDto {
-            goal_id: None,
             workflow: Some("checked".into()),
             step: Some("checks".into()),
             steps: vec![

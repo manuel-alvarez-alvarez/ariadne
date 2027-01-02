@@ -56,22 +56,17 @@ pub(super) async fn post_to_session(
         return Err(ApiError::bad_request("a post needs a body"));
     }
     let task = state.store.get_task(&id).await?;
-    if sender.goal_id.as_deref() != task.goal_id.as_deref() {
-        return Err(ApiError::bad_request(format!(
-            "task {id} is a task of another tree, so you cannot post to it"
-        )));
-    }
-    match (&sender.task_id, &task.goal_id) {
-        // A task with no goal posts inside its tree: the task with no parent
-        // above it, and each task below that one.
-        (Some(own), None) => {
+    // A post goes inside the tree of its sender: the task with no parent above
+    // it, and each task below that one.
+    match &sender.task_id {
+        Some(own) => {
             if state.store.top_task_id(own).await? != state.store.top_task_id(&id).await? {
                 return Err(ApiError::bad_request(format!(
                     "task {id} is a task of another tree, so you cannot post to it"
                 )));
             }
         }
-        _ => ensure_task_scope(&ctx, &id)
+        None => ensure_task_scope(&ctx, &id)
             .map_err(|_| ApiError::bad_request(format!("task {id} is not your own task")))?,
     }
     if let Some(reference) = state.store.source_task_reference(&id).await? {
@@ -146,7 +141,7 @@ impl Sender<'_> {
 
 /// Where the address `orchestrator` reaches for a task of this daemon.
 enum Orchestrator {
-    /// A live orchestrator session of the goal.
+    /// The live session of the agent of the fan-out step above the task.
     Local(Box<AgentSession>),
     /// The source orchestrator of a worker-protocol task, by the daemon ID
     /// of the source.
@@ -169,7 +164,7 @@ async fn deliver(
     // current column, each with a live session that is not the sender's own.
     let orchestrator = match (&source, sender) {
         // The orchestrator of a subtask is the agent of its fan-out step, in
-        // its parent. A task with no parent and no goal has none.
+        // its parent. A task with no parent has none.
         _ if task.is_subtask() => match step_orchestrator(&state.store, task).await? {
             Some(agent) => live_session(
                 state,
@@ -190,23 +185,7 @@ async fn deliver(
             .source_posts
             .is_open(&context.source_daemon_id)
             .then(|| Orchestrator::Source(context.source_daemon_id.clone())),
-        _ if task.goal_id.is_none() => None,
-        (_, Sender::Source(_)) => None,
-        (Some(context), _) => state
-            .source_posts
-            .is_open(&context.source_daemon_id)
-            .then(|| Orchestrator::Source(context.source_daemon_id.clone())),
-        (None, _) => live_session(
-            state,
-            SessionFilter {
-                goal_id: task.goal_id.clone(),
-                live_only: true,
-                ..Default::default()
-            },
-            |s| s.seat() == Some(Seat::Orchestrator) && !sender.is(s),
-        )
-        .await?
-        .map(|session| Orchestrator::Local(Box::new(session))),
+        _ => None,
     };
     // A column with `session:` is worked by the agent of the column it names,
     // and a post to it reaches that agent's session (workflows).
@@ -271,12 +250,7 @@ async fn deliver(
                 "you cannot post to your own session. {working}"
             )));
         };
-        // A worker-protocol task names its source goal as its origin too:
-        // only a linked goal without a source context is a legacy mirror.
-        if source.is_none()
-            && (task.origin_task_id.is_some()
-                || state.store.task_goal(task).await?.origin_goal_id.is_some())
-        {
+        if source.is_none() && task.origin_task_id.is_some() {
             return Err(ApiError::bad_request(format!(
                 "task {id} is a legacy mirror of a task on another host, and a post does not reach its orchestrator."
             )));
@@ -361,12 +335,10 @@ async fn deliver(
             "your orchestrator".to_string(),
             "to `orchestrator`".to_string(),
         ),
-        // The orchestrator of a goal, and the agent of the fan-out step that
-        // the task belongs to. On each other task, that agent is the agent of
+        // The agent of the fan-out step that the task belongs to. On each other task, that agent is the agent of
         // its column.
         Sender::Session(session)
-            if session.seat() == Some(Seat::Orchestrator)
-                && (!session.orchestrates_task() || session.task_id == task.parent_id) =>
+            if session.seat() == Some(Seat::Orchestrator) && session.task_id == task.parent_id =>
         {
             (
                 "your orchestrator".to_string(),

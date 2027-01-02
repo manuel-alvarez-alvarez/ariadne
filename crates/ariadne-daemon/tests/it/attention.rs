@@ -12,7 +12,6 @@ use ariadne_store::{AgentPin, AgentSession, NewSession};
 use crate::common::forge::stub_forge_cli;
 use crate::common::test_pin;
 use crate::common::{Harness, RUNS_OUT, TIMEOUT, as_session, eventually, harness, with_forge};
-use crate::plan_documents::{by, clean_plan, save, saved};
 
 #[tokio::test]
 async fn an_idle_turn_raises_no_attention_item() {
@@ -88,24 +87,39 @@ async fn permission_events_only_create_items_while_waiting_for_a_person() {
     assert!(list.items.is_empty());
 }
 
-/// Confirm, directly through the store's own persisted evidence, that this
-/// goal's orchestrator has had a turn on exactly this task's current
-/// failure — the same state `acp::serve_with_input` writes once a real
-/// `Delivery::GoalAttention` turn ends. Setup for tests about causes other
-/// than the orchestrator gate itself, which has its own dedicated tests
-/// below (`a_failed_tasks_item_waits_for_its_orchestrator_to_actually_have_a_turn_on_it`
-/// and its siblings).
-async fn confirm_told(h: &Harness, goal_id: &str, task: &ariadne_store::Task) {
-    let transition_id = h
-        .store
-        .latest_transition_to(&task.id, TaskStatus::Failed)
-        .await
-        .unwrap()
-        .expect("a task reported failed has a transition to failed on record");
-    h.store
-        .confirm_goal_orchestrator_answered(goal_id, &[(task.id.clone(), transition_id)])
-        .await
-        .unwrap();
+/// Record, directly through the store, that the orchestrator had its turn on
+/// the failure of each of `tasks` that stands now: what the driver writes once
+/// the turn that carried the news ends. Setup for tests about causes other than
+/// that turn, which has tests of its own below.
+async fn confirm_told(h: &Harness, tasks: &[&str]) {
+    let mut failures = Vec::new();
+    for task in tasks {
+        let transition = h
+            .store
+            .latest_transition_to(task, TaskStatus::Failed)
+            .await
+            .unwrap();
+        failures.push(transition.expect("a failed task has its transition on record"));
+    }
+    h.store.confirm_subtask_failures(&failures).await.unwrap();
+}
+
+/// A session of the orchestrator of `parent`, on `model`.
+fn orchestrator_row(agent: &str, parent: &ariadne_store::Task, model: &str) -> NewSession {
+    NewSession {
+        task_id: Some(parent.id.clone()),
+        seat: Some(Seat::Orchestrator),
+        task_agent_id: Some(agent.to_string()),
+        model: model.into(),
+        effort: None,
+        worktree_path: None,
+        pull_request_id: None,
+    }
+}
+
+async fn orchestrator_agent(h: &Harness, parent: &ariadne_store::Task) -> String {
+    let agents = h.store.list_task_agents(&parent.id).await.unwrap();
+    agents[0].id.clone()
 }
 
 /// Nothing stuck answers an empty, `complete` list, and the route is in the
@@ -137,7 +151,7 @@ async fn a_descriptor_limit_failure_is_a_resource_item() {
         )
         .await
         .unwrap();
-    confirm_told(&h, &cast.goal.id, &failed).await;
+    confirm_told(&h, &[failed.id.as_str()]).await;
 
     let list: AttentionListDto = h.get("/v1/attention").await;
     assert_eq!(list.items.len(), 1);
@@ -158,14 +172,12 @@ async fn a_descriptor_limit_failure_is_a_resource_item() {
 #[tokio::test]
 async fn two_tasks_sharing_a_descriptor_limit_failure_are_one_grouped_item() {
     let h = harness().await;
-    let first = h.cast().await;
+    let first = h.active_cast().await;
     let second = h
-        .task_on(&first.goal, &first.repo, "second", test_pin())
+        .task_on(&first.parent, &first.repo, "second", test_pin())
         .await;
-    let mut failed_tasks = Vec::new();
     for task_id in [&first.task.id, &second.id] {
-        let failed = h
-            .store
+        h.store
             .transition_task(
                 task_id,
                 TaskStatus::Failed,
@@ -175,18 +187,8 @@ async fn two_tasks_sharing_a_descriptor_limit_failure_are_one_grouped_item() {
             )
             .await
             .unwrap();
-        let transition_id = h
-            .store
-            .latest_transition_to(&failed.id, TaskStatus::Failed)
-            .await
-            .unwrap()
-            .expect("a task reported failed has a transition to failed on record");
-        failed_tasks.push((failed.id, transition_id));
     }
-    h.store
-        .confirm_goal_orchestrator_answered(&first.goal.id, &failed_tasks)
-        .await
-        .unwrap();
+    confirm_told(&h, &[&first.task.id, &second.id]).await;
 
     let list: AttentionListDto = h.get("/v1/attention").await;
     assert_eq!(list.items.len(), 1, "{:?}", list.items);
@@ -207,7 +209,7 @@ async fn two_tasks_sharing_a_descriptor_limit_failure_are_one_grouped_item() {
 #[tokio::test]
 async fn a_task_failed_for_another_reason_is_its_own_unknown_item() {
     let h = harness().await;
-    let cast = h.cast().await;
+    let cast = h.active_cast().await;
     let failed = h
         .store
         .transition_task(
@@ -219,7 +221,7 @@ async fn a_task_failed_for_another_reason_is_its_own_unknown_item() {
         )
         .await
         .unwrap();
-    confirm_told(&h, &cast.goal.id, &failed).await;
+    confirm_told(&h, &[failed.id.as_str()]).await;
 
     let list: AttentionListDto = h.get("/v1/attention").await;
     assert_eq!(list.items.len(), 1);
@@ -237,9 +239,9 @@ async fn a_task_failed_for_another_reason_is_its_own_unknown_item() {
 #[tokio::test]
 async fn two_tasks_failed_for_different_reasons_stay_separate_unknown_items() {
     let h = harness().await;
-    let first = h.cast().await;
+    let first = h.active_cast().await;
     let second = h
-        .task_on(&first.goal, &first.repo, "second", test_pin())
+        .task_on(&first.parent, &first.repo, "second", test_pin())
         .await;
     let failed_first = h
         .store
@@ -263,28 +265,7 @@ async fn two_tasks_failed_for_different_reasons_stay_separate_unknown_items() {
         )
         .await
         .unwrap();
-    let transition_first = h
-        .store
-        .latest_transition_to(&failed_first.id, TaskStatus::Failed)
-        .await
-        .unwrap()
-        .expect("a task reported failed has a transition to failed on record");
-    let transition_second = h
-        .store
-        .latest_transition_to(&failed_second.id, TaskStatus::Failed)
-        .await
-        .unwrap()
-        .expect("a task reported failed has a transition to failed on record");
-    h.store
-        .confirm_goal_orchestrator_answered(
-            &first.goal.id,
-            &[
-                (failed_first.id, transition_first),
-                (failed_second.id, transition_second),
-            ],
-        )
-        .await
-        .unwrap();
+    confirm_told(&h, &[&failed_first.id, &failed_second.id]).await;
 
     let list: AttentionListDto = h.get("/v1/attention").await;
     assert_eq!(list.items.len(), 2, "{:?}", list.items);
@@ -302,19 +283,11 @@ async fn two_tasks_failed_for_different_reasons_stay_separate_unknown_items() {
 #[tokio::test]
 async fn an_exhausted_session_on_an_unranked_model_is_a_quota_item() {
     let h = harness().await;
-    let cast = h.cast().await;
+    let cast = h.active_cast().await;
+    let agent = orchestrator_agent(&h, &cast.parent).await;
     let session = h
         .store
-        .create_session(NewSession {
-            goal_id: Some(cast.goal.id.clone()),
-            task_id: None,
-            seat: Some(Seat::Orchestrator),
-            task_agent_id: None,
-            model: "stub:no-such-model".into(),
-            effort: None,
-            worktree_path: None,
-            pull_request_id: None,
-        })
+        .create_session(orchestrator_row(&agent, &cast.parent, "stub:no-such-model"))
         .await
         .unwrap();
     h.store
@@ -339,9 +312,12 @@ async fn an_exhausted_session_on_an_unranked_model_is_a_quota_item() {
     assert_eq!(item.affected.len(), 1);
     assert_eq!(item.affected[0].kind, AttentionSubjectKind::Session);
     assert_eq!(item.affected[0].id, session.id);
-    // A task-less session's affected label names its seat and its own
-    // switch count, not the model — the model is already the grouping key.
-    assert_eq!(item.affected[0].label, "orchestrator (0 switch(es))");
+    // The affected label names the task and the session's own switch count,
+    // not the model — the model is already the grouping key.
+    assert_eq!(
+        item.affected[0].label,
+        format!("{} (0 switch(es))", cast.parent.id)
+    );
     assert_eq!(
         item.target,
         ariadne_api::attention::AttentionTarget::Settings {
@@ -360,7 +336,6 @@ async fn a_quota_items_affected_entry_names_the_sessions_task() {
     let session = h
         .store
         .create_session(NewSession {
-            goal_id: Some(cast.goal.id.clone()),
             task_id: Some(cast.task.id.clone()),
             seat: Some(Seat::Agent),
             task_agent_id: Some(cast.agents[0].id.clone()),
@@ -400,7 +375,6 @@ async fn an_exhausted_session_nobody_is_waiting_on_raises_no_quota_item() {
     let session = h
         .store
         .create_session(NewSession {
-            goal_id: Some(cast.goal.id.clone()),
             task_id: Some(cast.task.id.clone()),
             seat: Some(Seat::Agent),
             task_agent_id: Some(cast.agents[0].id.clone()),
@@ -582,7 +556,7 @@ async fn a_recovery_items_id_is_stable_across_two_reads() {
         )
         .await
         .unwrap();
-    confirm_told(&h, &cast.goal.id, &failed).await;
+    confirm_told(&h, &[failed.id.as_str()]).await;
 
     let first: AttentionListDto = h.get("/v1/attention").await;
     let second: AttentionListDto = h.get("/v1/attention").await;
@@ -597,19 +571,11 @@ async fn a_recovery_items_id_is_stable_across_two_reads() {
 #[tokio::test]
 async fn an_exhausted_session_already_switched_raises_no_quota_item() {
     let h = harness().await;
-    let cast = h.cast().await;
+    let cast = h.active_cast().await;
+    let agent = orchestrator_agent(&h, &cast.parent).await;
     let old = h
         .store
-        .create_session(NewSession {
-            goal_id: Some(cast.goal.id.clone()),
-            task_id: None,
-            seat: Some(Seat::Orchestrator),
-            task_agent_id: None,
-            model: "stub:no-such-model".into(),
-            effort: None,
-            worktree_path: None,
-            pull_request_id: None,
-        })
+        .create_session(orchestrator_row(&agent, &cast.parent, "stub:no-such-model"))
         .await
         .unwrap();
     h.store
@@ -622,16 +588,7 @@ async fn an_exhausted_session_already_switched_raises_no_quota_item() {
         .unwrap();
     h.store
         .create_switched_session(
-            NewSession {
-                goal_id: Some(cast.goal.id.clone()),
-                task_id: None,
-                seat: Some(Seat::Orchestrator),
-                task_agent_id: None,
-                model: "stub:test-model".into(),
-                effort: None,
-                worktree_path: None,
-                pull_request_id: None,
-            },
+            orchestrator_row(&agent, &cast.parent, "stub:test-model"),
             &old.id,
         )
         .await
@@ -641,394 +598,197 @@ async fn an_exhausted_session_already_switched_raises_no_quota_item() {
     assert_eq!(list.items, Vec::new());
 }
 
-/// End to end, through the real scheduler and a stub agent rather than a
-/// hand-written store poke: a failed task raises nothing while its
-/// orchestrator's turn on it is still running, and raises its item only
-/// once that turn actually ends. The stub's own turn is held open on
-/// `wait_for` for exactly this window, so the read taken while it is still
-/// running proves suppression during the gap between delivery and
-/// completion — not merely before delivery and after completion, which a
-/// stamp taken at hand-off time would also have passed.
-#[tokio::test]
-async fn a_failed_tasks_item_stays_suppressed_while_its_orchestrators_turn_on_it_is_still_running()
-{
-    // The status writes below go straight through the store, which wakes the
-    // scheduler about nothing in particular, so the test wakes it itself
-    // about the goal after each. The periodic tick never comes round: each
-    // pass of it would retry the repository's failing launch of the task
-    // agent, and the third would fail the task before the test does.
-    let h = harness()
-        .timeouts(Timeouts {
-            full_reconcile: TIMEOUT * 2,
-            ..Timeouts::default()
-        })
-        .scheduler()
-        .await;
-    let gate = h.dir.path().join("goal-attention-turn");
+/// The script of a stub whose second turn waits on the file it answers, which
+/// is the turn on the news of a subtask for the orchestrator of a passed step.
+fn held_second_turn(h: &Harness, ignores_cancel: bool) -> std::path::PathBuf {
+    let gate = h.dir.path().join("subtask-news-turn");
     let mut script = crate::common::acp::script();
-    script["prompts"]
-        .as_array_mut()
-        .unwrap()
-        .push(serde_json::json!({
-            "updates": [],
-            "wait_for": gate.display().to_string(),
-            "stop_reason": "end_turn",
-        }));
+    let mut turn = serde_json::json!({
+        "updates": [],
+        "wait_for": gate.display().to_string(),
+        "stop_reason": "end_turn",
+    });
+    if ignores_cancel {
+        turn["ignore_cancel"] = true.into();
+    }
+    script["prompts"].as_array_mut().unwrap().push(turn);
     h.agent.reprogram(script);
-
-    let cast = h.cast().await;
-    // `tell_orchestrator` is only reached once the goal is active
-    // (scheduler-attention-and-watchdogs, "Orchestrator of decisions") —
-    // planning only nudges a running orchestrator, it never tells one of a
-    // failed task.
-    h.store
-        .set_goal_status(&cast.goal.id, ariadne_core::GoalStatus::Active)
-        .await
-        .unwrap();
-    h.notify_goal(&cast.goal.id);
-    let orchestrator = async || {
-        h.sessions_of_goal(&cast.goal.id)
-            .await
-            .into_iter()
-            .find(|s| s.seat() == Some(Seat::Orchestrator))
-    };
-    eventually(TIMEOUT, "the orchestrator to be launched", || async {
-        orchestrator().await.is_some()
-    })
-    .await;
-    eventually(TIMEOUT, "the orchestrator's first turn to end", || async {
-        orchestrator()
-            .await
-            .is_some_and(|s| s.status() == SessionStatus::Idle)
-    })
-    .await;
-
-    let before: AttentionListDto = h.get("/v1/attention").await;
-    assert_eq!(before.items, Vec::new(), "not told yet, so still trying");
-
-    h.store
-        .transition_task(
-            &cast.task.id,
-            TaskStatus::Failed,
-            Actor::Daemon,
-            Some("the tests did not pass"),
-            None,
-        )
-        .await
-        .unwrap();
-    h.notify_goal(&cast.goal.id);
-
-    // The prompt was delivered — the turn it started is running — but has
-    // not ended: this is exactly the window a stamp taken at hand-off time
-    // would already have satisfied.
-    eventually(
-        TIMEOUT,
-        "the orchestrator's turn on the failure to start",
-        || async {
-            orchestrator()
-                .await
-                .is_some_and(|s| s.status() == SessionStatus::Running)
-        },
-    )
-    .await;
-    let during: AttentionListDto = h.get("/v1/attention").await;
-    assert_eq!(
-        during.items,
-        Vec::new(),
-        "mid-turn, so still trying: {:?}",
-        during.items
-    );
-
-    std::fs::write(&gate, "go").unwrap();
-
-    eventually(
-        TIMEOUT,
-        "the item to appear once the turn actually ends",
-        || async {
-            let list: AttentionListDto = h.get("/v1/attention").await;
-            list.items.len() == 1
-        },
-    )
-    .await;
+    gate
 }
 
-/// A delivery accepted into the queue — its own turn actually starts,
-/// unlike a write the channel itself refused — but interrupted before
-/// that turn could ever return and confirm it, the same as a crash
-/// mid-turn, must not be lost for good: `goal_told`'s cache alone would
-/// believe it already told this situation, but the persisted confirmed
-/// list never got it. End to end, through the real scheduler and a real
-/// automatic resume, not a hand-written poke: the replacement's own turn
-/// actually ends and confirms the same failure, and its item appears —
-/// proving the delivery was retried, not merely that the attempt was made.
+/// A task that waits for its one subtask, which runs: the task, its
+/// orchestrator, the subtask and the agent of the subtask.
+async fn waiting_on_one(
+    h: &Harness,
+) -> (
+    ariadne_store::Task,
+    AgentSession,
+    ariadne_store::Task,
+    AgentSession,
+) {
+    let (task, plan) = crate::subtasks::fanned(h).await;
+    let item = crate::subtasks::subtask(h, &task, &plan, "Write the store").await;
+    h.complete_step(&task, &plan, "One subtask is planned.")
+        .await;
+    let build = crate::workflow_steps::session_at(h, &item, "build").await;
+    (task, plan, item, build)
+}
+
+/// Whether the orchestrator had its turn on the failure of `subtask`.
+async fn told(h: &Harness, subtask: &str) -> bool {
+    let failure = h
+        .store
+        .latest_transition_to(subtask, TaskStatus::Failed)
+        .await
+        .unwrap()
+        .expect("the subtask failed");
+    h.store
+        .subtask_failure_told(subtask, &failure)
+        .await
+        .unwrap()
+}
+
+/// A failed subtask raises nothing while the turn of its orchestrator on it is
+/// still running, and raises its item once that turn ends (needs-attention,
+/// "Record of a confirmed failure").
 #[tokio::test]
-async fn a_lost_delivery_is_retried_after_resume_and_confirmed_once_its_replacement_answers() {
-    // The status writes below go straight through the store, and nothing an
-    // agent dying mid-turn reports wakes the scheduler about it, so the test
-    // wakes it itself: about the goal after each write, and for the
-    // replacement's launch with one full reconcile after the kill. The
-    // periodic tick never comes round: each pass of it would retry the
-    // repository's failing launch of the task agent, and the third would
-    // fail the task before the test does. The kill must also sit out the
-    // cancel grace rather than resolve it: shortened here, the way
-    // `a_relaunch_after_a_kill_resumes_once_the_killed_agent_is_gone`
-    // (`acp_console.rs`) does for the same reason.
+async fn a_failed_subtasks_item_waits_for_the_end_of_its_orchestrators_turn_on_it() {
+    let h = harness().scheduler().await;
+    let gate = held_second_turn(&h, false);
+    let (_, _, item, build) = waiting_on_one(&h).await;
+    h.fail_step(&item, &build, "The suite does not compile")
+        .await;
+    eventually(TIMEOUT, "the news to reach the held turn", || async {
+        gate.with_extension("reached").exists()
+    })
+    .await;
+
+    assert!(!told(&h, &item.id).await);
+    let during: AttentionListDto = h.get("/v1/attention").await;
+    assert_eq!(during.items, Vec::new(), "the turn can still answer it");
+
+    std::fs::write(&gate, "go").unwrap();
+    eventually(TIMEOUT, "the item after the end of the turn", || async {
+        let list: AttentionListDto = h.get("/v1/attention").await;
+        list.items.len() == 1
+    })
+    .await;
+    assert!(told(&h, &item.id).await);
+}
+
+/// News that reached an agent whose turn never returned, as at a crash, is not
+/// told: the daemon starts the orchestrator again and says it once more
+/// (needs-attention, "Condition to skip a resend").
+#[tokio::test]
+async fn news_lost_with_its_turn_is_told_again_after_the_resume() {
     let h = harness()
         .timeouts(Timeouts {
-            full_reconcile: TIMEOUT * 2,
             cancel_grace: RUNS_OUT,
             ..Timeouts::default()
         })
         .scheduler()
         .await;
-    let gate = h.dir.path().join("goal-attention-turn");
+    // An agent that answers the cancel of the kill would end its turn in
+    // order, and that is no crash.
+    let gate = held_second_turn(&h, true);
+    let (_, plan, item, build) = waiting_on_one(&h).await;
+    h.fail_step(&item, &build, "The suite does not compile")
+        .await;
+    eventually(TIMEOUT, "the news to reach the held turn", || async {
+        gate.with_extension("reached").exists()
+    })
+    .await;
+
     let mut script = crate::common::acp::script();
-    script["prompts"]
-        .as_array_mut()
-        .unwrap()
-        .push(serde_json::json!({
-            "updates": [],
-            "wait_for": gate.display().to_string(),
-            "stop_reason": "end_turn",
-            // Without this, the stub cooperates with the `session/cancel`
-            // the kill sends and answers normally — a graceful end, not the
-            // crash this test means to simulate, which let the confirmation
-            // through often enough to flake CI (e.g. run 39271217812: panic
-            // "a turn that never returned cannot have confirmed anything").
-            "ignore_cancel": true,
-        }));
+    script["stored_sessions"] = serde_json::json!(["stub-session"]);
     h.agent.reprogram(script);
-
-    let cast = h.cast().await;
-    h.store
-        .set_goal_status(&cast.goal.id, ariadne_core::GoalStatus::Active)
-        .await
-        .unwrap();
-    h.notify_goal(&cast.goal.id);
-    let orchestrator = async || {
-        h.sessions_of_goal(&cast.goal.id)
-            .await
-            .into_iter()
-            .find(|s| s.seat() == Some(Seat::Orchestrator))
-    };
-    eventually(TIMEOUT, "the orchestrator to be launched", || async {
-        orchestrator().await.is_some()
+    h.launcher.kill_session(&plan.id).await.unwrap();
+    full_pass(&h).await;
+    eventually(TIMEOUT, "the second turn on the failure", || async {
+        told(&h, &item.id).await
     })
     .await;
-    eventually(TIMEOUT, "the orchestrator's first turn to end", || async {
-        orchestrator()
-            .await
-            .is_some_and(|s| s.status() == SessionStatus::Idle)
+    let news = h.prompts_to(&plan);
+    let news = news
+        .iter()
+        .filter(|prompt| prompt.contains("The suite does not compile"));
+    assert_eq!(news.count(), 2, "it was said again, and not a third time");
+    eventually(TIMEOUT, "the item after the end of the turn", || async {
+        let list: AttentionListDto = h.get("/v1/attention").await;
+        list.items.len() == 1
     })
-    .await;
-    let session = orchestrator().await.unwrap();
-
-    h.store
-        .transition_task(
-            &cast.task.id,
-            TaskStatus::Failed,
-            Actor::Daemon,
-            Some("the tests did not pass"),
-            None,
-        )
-        .await
-        .unwrap();
-    h.notify_goal(&cast.goal.id);
-
-    // Accepted into the queue, and its own turn actually starts: this is
-    // the delivery being accepted, not refused at the channel.
-    eventually(
-        TIMEOUT,
-        "the orchestrator's turn on the failure to start",
-        || async {
-            orchestrator()
-                .await
-                .is_some_and(|s| s.status() == SessionStatus::Running)
-        },
-    )
-    .await;
-
-    // Running means the delivery entered the session queue. Wait until the
-    // stub has received its prompt and paused before killing it, or a fast
-    // kill can arrive before this delivery has a turn to interrupt.
-    eventually(
-        TIMEOUT,
-        "the failed task delivery to reach the held turn",
-        || async { gate.with_extension("reached").exists() },
-    )
-    .await;
-
-    // Interrupted before that turn could ever return: the connection ends
-    // mid-turn, the same as a crash. The confirmation hook in
-    // `acp::serve_with_input` runs only once `prompt_once` returns `Ok`,
-    // which this kill prevents — the held turn never gets there.
-    h.launcher.kill_session(&session.id).await.unwrap();
-    assert!(
-        h.store
-            .get_goal(&cast.goal.id)
-            .await
-            .unwrap()
-            .orchestrator_answered_failed_task_ids
-            .is_none(),
-        "a turn that never returned cannot have confirmed anything"
-    );
-
-    // Nothing in this test means to hold the replacement's own turn open
-    // too: its script starts fresh, with no gate to wait on.
-    h.agent.reprogram(crate::common::acp::script());
-
-    // The scheduler's own liveness handling resumes the dead orchestrator
-    // automatically, on the full reconcile the test now asks for; its
-    // replacement turn actually ends and confirms.
-    h.sched
-        .as_ref()
-        .unwrap()
-        .send(ariadne_daemon::scheduler::SchedEvent::FullReconcile)
-        .unwrap();
-    eventually(
-        TIMEOUT,
-        "the replacement's own turn to actually confirm the failure",
-        || async {
-            h.store
-                .get_goal(&cast.goal.id)
-                .await
-                .unwrap()
-                .orchestrator_answered_failed_task_ids
-                .is_some()
-        },
-    )
-    .await;
-    eventually(
-        TIMEOUT,
-        "the item to appear once the replacement's turn actually ends",
-        || async {
-            let list: AttentionListDto = h.get("/v1/attention").await;
-            list.items.len() == 1
-        },
-    )
     .await;
 }
 
-/// An unrelated turn — one carrying no `Delivery::GoalAttention` at all —
-/// confirms nothing when it ends, end to end through the real scheduler
-/// and a real console turn: the confirmed-list column stays untouched by
-/// it. The loose "any stop on this session promotes whatever is pending"
-/// read this list once took would have confirmed a failure the turn never
-/// carried; this one cannot, because what is written comes from the
-/// delivery that completed, not from the session's ambient status.
+/// A turn that the user started in the console carries no failure, so its end
+/// confirms none, and the news waits for it (needs-attention, "Turn that
+/// carried no failure").
 #[tokio::test]
-async fn an_unrelated_turn_confirms_nothing_it_never_carried() {
-    // The orchestrator's launch waits on the periodic full reconcile: the
-    // status write below, straight through the store, wakes the scheduler
-    // about nothing in particular.
-    let h = harness()
-        .timeouts(Timeouts {
-            full_reconcile: RUNS_OUT,
-            ..Timeouts::default()
-        })
-        .scheduler()
-        .await;
-    let cast = h.cast().await;
-    h.store
-        .set_goal_status(&cast.goal.id, ariadne_core::GoalStatus::Active)
-        .await
-        .unwrap();
-    let orchestrator = async || {
-        h.sessions_of_goal(&cast.goal.id)
-            .await
-            .into_iter()
-            .find(|s| s.seat() == Some(Seat::Orchestrator))
-    };
-    eventually(TIMEOUT, "the orchestrator to be launched", || async {
-        orchestrator().await.is_some()
-    })
-    .await;
-    eventually(TIMEOUT, "the orchestrator's first turn to end", || async {
-        orchestrator()
-            .await
-            .is_some_and(|s| s.status() == SessionStatus::Idle)
-    })
-    .await;
-    let session = orchestrator().await.unwrap();
-
-    // A console message, not a daemon delivery: its turn carries no
-    // `Delivery::GoalAttention`, whatever it ends with.
+async fn an_unrelated_turn_confirms_no_failure() {
+    let h = harness().scheduler().await;
+    let gate = held_second_turn(&h, false);
+    let (_, plan, item, build) = waiting_on_one(&h).await;
     let (status, _) = h
         .send(crate::common::post_json(
-            &format!("/v1/sessions/{}/console/input", session.id),
+            &format!("/v1/sessions/{}/console/input", plan.id),
             serde_json::json!({"text": "hello"}),
         ))
         .await;
     assert_eq!(status, axum::http::StatusCode::NO_CONTENT);
-    eventually(TIMEOUT, "the unrelated turn to end", || async {
-        orchestrator()
-            .await
-            .is_some_and(|s| s.status() == SessionStatus::Idle)
+    eventually(TIMEOUT, "the turn of the user to be held", || async {
+        gate.with_extension("reached").exists()
     })
     .await;
 
-    let goal = h.store.get_goal(&cast.goal.id).await.unwrap();
+    h.fail_step(&item, &build, "The suite does not compile")
+        .await;
+    h.flush_scheduler().await;
+    assert!(!told(&h, &item.id).await);
+    let during: AttentionListDto = h.get("/v1/attention").await;
+    assert_eq!(during.items, Vec::new());
+
+    std::fs::write(&gate, "go").unwrap();
+    eventually(TIMEOUT, "the news after the turn of the user", || async {
+        told(&h, &item.id).await
+    })
+    .await;
+    let prompts = h.prompts_to(&plan);
     assert!(
-        goal.orchestrator_answered_failed_task_ids.is_none(),
-        "an unrelated turn confirmed something: {:?}",
-        goal.orchestrator_answered_failed_task_ids
+        prompts
+            .last()
+            .unwrap()
+            .contains("The suite does not compile"),
+        "{prompts:?}"
     );
 }
 
-/// Confirmation is read by this task's own id, never by whether the goal
-/// has *any* confirmed turn at all: a task the orchestrator was told
-/// nothing about stays out, the same grace every other untold failure
-/// gets, even where the goal's orchestrator has, since being told, had a
-/// turn confirming a *different* failure. A looser read — any confirmed
-/// turn since the goal's last tell answers for every failure it currently
-/// has — would raise this one regardless.
+/// The evidence is the one failure of the one subtask: a turn on another
+/// failure answers nothing for this one (needs-attention, "Evidence of the
+/// orchestrator's answer").
 #[tokio::test]
-async fn a_failed_tasks_item_still_waits_while_only_a_different_failure_was_confirmed() {
+async fn a_failed_subtask_still_waits_where_only_another_failure_was_confirmed() {
     let h = harness().await;
-    let cast = h.cast().await;
-    h.store
-        .create_session(NewSession {
-            goal_id: Some(cast.goal.id.clone()),
-            task_id: None,
-            seat: Some(Seat::Orchestrator),
-            task_agent_id: None,
-            model: test_pin().model,
-            effort: None,
-            worktree_path: None,
-            pull_request_id: None,
-        })
-        .await
-        .unwrap();
-    // A different task's failure was told and confirmed — this task's
-    // never was.
-    h.store
-        .confirm_goal_orchestrator_answered(
-            &cast.goal.id,
-            &[(
-                "01OTHERTASKXXXXXXXXXXXXXXX".into(),
-                "2026-01-01T00:00:00Z".into(),
-            )],
-        )
-        .await
-        .unwrap();
-    h.store
-        .transition_task(
-            &cast.task.id,
-            TaskStatus::Failed,
-            Actor::Daemon,
-            Some("the tests did not pass"),
-            None,
-        )
-        .await
-        .unwrap();
+    let cast = h.active_cast().await;
+    let other = h
+        .task_on(&cast.parent, &cast.repo, "other", test_pin())
+        .await;
+    for id in [&cast.task.id, &other.id] {
+        h.store
+            .transition_task(
+                id,
+                TaskStatus::Failed,
+                Actor::Daemon,
+                Some("the tests did not pass"),
+                None,
+            )
+            .await
+            .unwrap();
+    }
+    confirm_told(&h, &[&other.id]).await;
 
     let list: AttentionListDto = h.get("/v1/attention").await;
-    assert_eq!(
-        list.items,
-        Vec::new(),
-        "never named, so still trying: {:?}",
-        list.items
-    );
+    assert_eq!(list.items.len(), 1, "{:?}", list.items);
+    assert_eq!(list.items[0].affected[0].id, other.id);
 }
 
 /// A confirmed task id does not survive its own task's retry: once told,
@@ -1038,7 +798,7 @@ async fn a_failed_tasks_item_still_waits_while_only_a_different_failure_was_conf
 #[tokio::test]
 async fn an_old_confirmation_does_not_answer_for_a_tasks_second_failure() {
     let h = harness().await;
-    let cast = h.cast().await;
+    let cast = h.active_cast().await;
     let first_failure = h
         .store
         .transition_task(
@@ -1050,7 +810,7 @@ async fn an_old_confirmation_does_not_answer_for_a_tasks_second_failure() {
         )
         .await
         .unwrap();
-    confirm_told(&h, &cast.goal.id, &first_failure).await;
+    confirm_told(&h, &[first_failure.id.as_str()]).await;
     let confirmed: AttentionListDto = h.get("/v1/attention").await;
     assert_eq!(confirmed.items.len(), 1, "the first failure is confirmed");
 
@@ -1085,57 +845,18 @@ async fn an_old_confirmation_does_not_answer_for_a_tasks_second_failure() {
     );
 }
 
-/// An orchestrated goal with no orchestrator session yet — the moment
-/// before `keep_orchestrator`'s first launch — still has automatic
-/// recovery coming: a failed task of that goal raises nothing. Absence of
-/// a session at all is not evidence of a give-up any more than absence of
-/// a *live* one is; only `Goal::orchestrator_given_up_at` is.
-#[tokio::test]
-async fn a_failed_task_raises_nothing_while_its_goal_awaits_its_orchestrators_first_launch() {
-    let h = harness().await;
-    let cast = h.cast().await;
-    // No orchestrator session exists for this goal at all.
-    h.store
-        .transition_task(
-            &cast.task.id,
-            TaskStatus::Failed,
-            Actor::Daemon,
-            Some("the tests did not pass"),
-            None,
-        )
-        .await
-        .unwrap();
-
-    let list: AttentionListDto = h.get("/v1/attention").await;
-    assert_eq!(
-        list.items,
-        Vec::new(),
-        "the orchestrator's first launch may still be coming: {:?}",
-        list.items
-    );
-}
-
-/// A goal whose orchestrator crashed and has no live session this instant,
-/// but has not been given up on, still has automatic recovery coming
-/// (`keep_orchestrator`'s own budget, `scheduler::goals`) — so a failed
-/// task of that goal raises nothing yet. No *live* orchestrator is not the
-/// same as nothing left to try it.
+/// A waiting task whose orchestrator crashed and has no live session this
+/// instant, but has not been given up on, still has automatic recovery coming:
+/// the daemon starts that agent again to tell it. So its failed subtask raises
+/// nothing yet (needs-attention, "Give-up mark of an orchestrator").
 #[tokio::test]
 async fn a_failed_task_raises_nothing_while_its_dead_orchestrator_has_not_been_given_up_on() {
     let h = harness().await;
-    let cast = h.cast().await;
+    let cast = h.active_cast().await;
+    let agent = orchestrator_agent(&h, &cast.parent).await;
     let orchestrator = h
         .store
-        .create_session(NewSession {
-            goal_id: Some(cast.goal.id.clone()),
-            task_id: None,
-            seat: Some(Seat::Orchestrator),
-            task_agent_id: None,
-            model: test_pin().model,
-            effort: None,
-            worktree_path: None,
-            pull_request_id: None,
-        })
+        .create_session(orchestrator_row(&agent, &cast.parent, &test_pin().model))
         .await
         .unwrap();
     h.store
@@ -1157,29 +878,18 @@ async fn a_failed_task_raises_nothing_while_its_dead_orchestrator_has_not_been_g
     assert_eq!(list.items, Vec::new(), "a relaunch may still be coming");
 }
 
-/// The crash flag alone is not a give-up: `retire_disconnected` raises
-/// `AttentionReason::Disconnected` on any crash with work still active,
-/// well before the spawn-retry budget is spent, and the liveness sweep
-/// may still resolve it on its own. A failed task of that goal must not
-/// read that flag as proof recovery gave up — only
-/// `Goal::orchestrator_given_up_at`, the scheduler's own exhausted-budget
-/// decision, is read for that.
+/// The crash flag alone is not a give-up: the daemon can raise
+/// `AttentionReason::Disconnected` well before the spawn-retry budget is spent.
+/// A failed subtask reads only the give-up mark of its parent for that
+/// (needs-attention, "Disconnected flag and give-up").
 #[tokio::test]
 async fn a_failed_task_raises_nothing_while_its_orchestrator_merely_crashed_without_giving_up() {
     let h = harness().await;
-    let cast = h.cast().await;
+    let cast = h.active_cast().await;
+    let agent = orchestrator_agent(&h, &cast.parent).await;
     let orchestrator = h
         .store
-        .create_session(NewSession {
-            goal_id: Some(cast.goal.id.clone()),
-            task_id: None,
-            seat: Some(Seat::Orchestrator),
-            task_agent_id: None,
-            model: test_pin().model,
-            effort: None,
-            worktree_path: None,
-            pull_request_id: None,
-        })
+        .create_session(orchestrator_row(&agent, &cast.parent, &test_pin().model))
         .await
         .unwrap();
     h.store
@@ -1210,108 +920,37 @@ async fn a_failed_task_raises_nothing_while_its_orchestrator_merely_crashed_with
     );
 }
 
-/// Once `scheduler::goals::orchestrator_could_not_start` has actually
-/// given up — the spawn-retry budget spent, `Goal::orchestrator_given_up_at`
-/// stamped — a failed task of that goal raises its own item, same as
-/// always, *and* the orchestrator's own give-up raises a second,
-/// independent item of its own: a task that failed for its own reason and
-/// an orchestrator that will not start are two different problems with
-/// two different actions, and the task's own item carries no "resume the
-/// orchestrator" action for the second one to be dropped in favour of.
+/// A cancelled task no longer needs the orchestrator its give-up item was
+/// about: the item excludes it, rather than carrying an action for work the
+/// user has already called off. The mark itself is left as it stood as history
+/// (needs-attention, "Item for a given-up orchestrator of a waiting task").
 #[tokio::test]
-async fn a_failed_task_raises_its_item_once_its_orchestrator_is_given_up_on() {
+async fn a_cancelled_tasks_orchestrator_give_up_raises_nothing() {
     let h = harness().await;
-    let cast = h.cast().await;
+    let cast = h.active_cast().await;
+    let agent = orchestrator_agent(&h, &cast.parent).await;
     h.store
-        .create_session(NewSession {
-            goal_id: Some(cast.goal.id.clone()),
-            task_id: None,
-            seat: Some(Seat::Orchestrator),
-            task_agent_id: None,
-            model: test_pin().model,
-            effort: None,
-            worktree_path: None,
-            pull_request_id: None,
-        })
+        .create_session(orchestrator_row(&agent, &cast.parent, &test_pin().model))
         .await
         .unwrap();
     h.store
-        .set_goal_orchestrator_given_up(&cast.goal.id, false)
+        .set_task_orchestrator_given_up(&cast.parent.id, false)
         .await
         .unwrap();
-    h.store
-        .transition_task(
-            &cast.task.id,
-            TaskStatus::Failed,
-            Actor::Daemon,
-            Some("the tests did not pass"),
-            None,
-        )
-        .await
-        .unwrap();
-
-    let list: AttentionListDto = h.get("/v1/attention").await;
-    assert_eq!(list.items.len(), 2, "{:?}", list.items);
-    assert!(
-        list.items
-            .iter()
-            .any(|item| item.affected.iter().any(|a| a.id == cast.task.id)),
-        "the task's own item names it: {:?}",
-        list.items
-    );
-    assert!(
-        list.items
-            .iter()
-            .any(|item| item.required_action.contains("resume it")),
-        "the orchestrator's own item names its own action: {:?}",
-        list.items
-    );
-}
-
-/// A cancelled goal no longer needs the orchestrator its give-up item was
-/// about: the item excludes it, rather than carrying a "resume it"
-/// action for work the user has already called off. The mark itself is
-/// left as it stood — a later read of the goal's own history still finds
-/// it — only the active item is excluded.
-#[tokio::test]
-async fn a_cancelled_goals_orchestrator_give_up_raises_nothing() {
-    let h = harness().await;
-    let cast = h.cast().await;
-    h.store
-        .create_session(NewSession {
-            goal_id: Some(cast.goal.id.clone()),
-            task_id: None,
-            seat: Some(Seat::Orchestrator),
-            task_agent_id: None,
-            model: test_pin().model,
-            effort: None,
-            worktree_path: None,
-            pull_request_id: None,
-        })
-        .await
-        .unwrap();
-    h.store
-        .set_goal_orchestrator_given_up(&cast.goal.id, false)
-        .await
-        .unwrap();
-    h.store
-        .set_goal_status(&cast.goal.id, ariadne_core::GoalStatus::Cancelled)
-        .await
-        .unwrap();
+    h.cancel(&cast.parent.id).await;
 
     let list: AttentionListDto = h.get("/v1/attention").await;
     assert_eq!(
         list.items,
         Vec::new(),
-        "a cancelled goal needs no orchestrator any more: {:?}",
+        "a cancelled task needs no orchestrator any more: {:?}",
         list.items
     );
     assert!(
         h.store
-            .get_goal(&cast.goal.id)
+            .task_orchestrator_given_up(&cast.parent.id)
             .await
             .unwrap()
-            .orchestrator_given_up_at
             .is_some(),
         "the mark itself is history, not deleted"
     );
@@ -1354,7 +993,6 @@ async fn a_quota_items_affected_entry_names_a_reviewer_session_by_seat() {
     let session = h
         .store
         .create_session(NewSession {
-            goal_id: None,
             task_id: None,
             seat: Some(Seat::Reviewer),
             task_agent_id: None,
@@ -1386,19 +1024,11 @@ async fn a_quota_items_affected_entry_names_a_reviewer_session_by_seat() {
 #[tokio::test]
 async fn two_sessions_on_the_same_model_blocked_for_different_reasons_stay_separate_items() {
     let h = harness().await;
-    let cast = h.cast().await;
+    let cast = h.active_cast().await;
+    let agent = orchestrator_agent(&h, &cast.parent).await;
     let budget_spent = h
         .store
-        .create_session(NewSession {
-            goal_id: Some(cast.goal.id.clone()),
-            task_id: None,
-            seat: Some(Seat::Orchestrator),
-            task_agent_id: None,
-            model: "stub:shared-model".into(),
-            effort: None,
-            worktree_path: None,
-            pull_request_id: None,
-        })
+        .create_session(orchestrator_row(&agent, &cast.parent, "stub:shared-model"))
         .await
         .unwrap();
     h.store
@@ -1424,7 +1054,6 @@ async fn two_sessions_on_the_same_model_blocked_for_different_reasons_stay_separ
     let second = h
         .store
         .create_session(NewSession {
-            goal_id: Some(cast.goal.id.clone()),
             task_id: Some(cast.task.id.clone()),
             seat: Some(Seat::Agent),
             task_agent_id: Some(cast.agents[0].id.clone()),
@@ -1481,7 +1110,7 @@ async fn retrying_a_failed_task_removes_its_item_without_losing_the_transition()
         )
         .await
         .unwrap();
-    confirm_told(&h, &cast.goal.id, &failed).await;
+    confirm_told(&h, &[failed.id.as_str()]).await;
     let before: AttentionListDto = h.get("/v1/attention").await;
     assert_eq!(before.items.len(), 1);
 
@@ -1523,7 +1152,7 @@ async fn a_recovery_items_id_is_stable_across_a_fresh_store_connection() {
         )
         .await
         .unwrap();
-    confirm_told(&h, &cast.goal.id, &failed).await;
+    confirm_told(&h, &[failed.id.as_str()]).await;
 
     let first = ariadne_daemon::attention::collect(&h.store, &h.launcher).await;
     let reopened = ariadne_store::Store::open(h.dir.path().join("test.db"))
@@ -1727,14 +1356,12 @@ async fn dismissing_permission_does_not_answer_it_and_a_new_prompt_returns() {
 #[tokio::test]
 async fn a_dismissed_group_returns_when_another_task_joins() {
     let h = harness().await;
-    let first = h.cast().await;
+    let first = h.active_cast().await;
     let second = h
-        .task_on(&first.goal, &first.repo, "second", test_pin())
+        .task_on(&first.parent, &first.repo, "second", test_pin())
         .await;
-    let mut failed_tasks = Vec::new();
-    for task_id in [&first.task.id, &second.id] {
-        let failed = h
-            .store
+    for (joined, task_id) in [&first.task.id, &second.id].into_iter().enumerate() {
+        h.store
             .transition_task(
                 task_id,
                 TaskStatus::Failed,
@@ -1744,18 +1371,8 @@ async fn a_dismissed_group_returns_when_another_task_joins() {
             )
             .await
             .unwrap();
-        let transition_id = h
-            .store
-            .latest_transition_to(&failed.id, TaskStatus::Failed)
-            .await
-            .unwrap()
-            .expect("a task reported failed has a transition to failed on record");
-        failed_tasks.push((failed.id, transition_id));
-        h.store
-            .confirm_goal_orchestrator_answered(&first.goal.id, &failed_tasks)
-            .await
-            .unwrap();
-        if failed_tasks.len() == 1 {
+        confirm_told(&h, &[task_id]).await;
+        if joined == 0 {
             let first_list: AttentionListDto = h.get("/v1/attention").await;
             assert_eq!(first_list.items.len(), 1);
             let (status, _) = h
@@ -1769,10 +1386,6 @@ async fn a_dismissed_group_returns_when_another_task_joins() {
             assert!(hidden.items.is_empty());
         }
     }
-    h.store
-        .confirm_goal_orchestrator_answered(&first.goal.id, &failed_tasks)
-        .await
-        .unwrap();
 
     let list: AttentionListDto = h.get("/v1/attention").await;
     assert_eq!(list.items.len(), 1, "{:?}", list.items);
@@ -1904,38 +1517,14 @@ async fn a_cold_forge_cache_does_not_forget_dismissals() {
     );
 }
 
-#[tokio::test]
-async fn recovery_targets_the_goal_even_without_an_alarm_session() {
+async fn dismissed_descriptor_group() -> (Harness, String, String) {
     let h = harness().await;
-    let cast = h.cast().await;
-    h.store
-        .set_goal_orchestrator_given_up(&cast.goal.id, false)
-        .await
-        .unwrap();
-    let list: AttentionListDto = h.get("/v1/attention").await;
-    let item = list
-        .items
-        .iter()
-        .find(|item| item.id == format!("recovery:unknown:orchestrator:{}", cast.goal.id))
-        .expect("the goal's recovery blocker remains visible");
-    assert_eq!(
-        item.target,
-        AttentionTarget::Goal {
-            goal_id: cast.goal.id
-        }
-    );
-}
-
-async fn dismissed_descriptor_group() -> (Harness, String, String, String) {
-    let h = harness().await;
-    let cast = h.cast().await;
+    let cast = h.active_cast().await;
     let second = h
-        .task_on(&cast.goal, &cast.repo, "second", test_pin())
+        .task_on(&cast.parent, &cast.repo, "second", test_pin())
         .await;
-    let mut failed_tasks = Vec::new();
     for task_id in [&cast.task.id, &second.id] {
-        let task = h
-            .store
+        h.store
             .transition_task(
                 task_id,
                 TaskStatus::Failed,
@@ -1945,18 +1534,8 @@ async fn dismissed_descriptor_group() -> (Harness, String, String, String) {
             )
             .await
             .unwrap();
-        let transition = h
-            .store
-            .latest_transition_to(&task.id, TaskStatus::Failed)
-            .await
-            .unwrap()
-            .unwrap();
-        failed_tasks.push((task.id, transition));
     }
-    h.store
-        .confirm_goal_orchestrator_answered(&cast.goal.id, &failed_tasks)
-        .await
-        .unwrap();
+    confirm_told(&h, &[&cast.task.id, &second.id]).await;
     let list: AttentionListDto = h.get("/v1/attention").await;
     assert_eq!(list.items.len(), 1);
     assert_eq!(list.items[0].affected.len(), 2);
@@ -1967,12 +1546,12 @@ async fn dismissed_descriptor_group() -> (Harness, String, String, String) {
         ))
         .await;
     assert_eq!(status, axum::http::StatusCode::NO_CONTENT);
-    (h, cast.goal.id, cast.task.id, second.id)
+    (h, cast.task.id, second.id)
 }
 
 #[tokio::test]
 async fn a_shrinking_dismissed_group_stays_hidden_across_restart() {
-    let (h, _, first, _) = dismissed_descriptor_group().await;
+    let (h, first, _) = dismissed_descriptor_group().await;
     h.store
         .transition_task(&first, TaskStatus::Ready, Actor::User, None, None)
         .await
@@ -1993,13 +1572,12 @@ async fn a_shrinking_dismissed_group_stays_hidden_across_restart() {
 
 #[tokio::test]
 async fn recovered_group_members_return_without_an_intervening_attention_read() {
-    let (h, goal, first, second) = dismissed_descriptor_group().await;
+    let (h, first, second) = dismissed_descriptor_group().await;
     h.store
         .transition_task(&first, TaskStatus::Ready, Actor::User, None, None)
         .await
         .unwrap();
-    let failed = h
-        .store
+    h.store
         .transition_task(
             &first,
             TaskStatus::Failed,
@@ -2009,20 +1587,7 @@ async fn recovered_group_members_return_without_an_intervening_attention_read() 
         )
         .await
         .unwrap();
-    let mut failed_tasks = Vec::new();
-    for id in [&failed.id, &second] {
-        let transition = h
-            .store
-            .latest_transition_to(id, TaskStatus::Failed)
-            .await
-            .unwrap()
-            .unwrap();
-        failed_tasks.push((id.clone(), transition));
-    }
-    h.store
-        .confirm_goal_orchestrator_answered(&goal, &failed_tasks)
-        .await
-        .unwrap();
+    confirm_told(&h, &[&first, &second]).await;
     let returned: AttentionListDto = h.get("/v1/attention").await;
     assert!(returned.complete);
     assert_eq!(returned.items.len(), 1);
@@ -2234,7 +1799,6 @@ async fn kept_by_hand(
     let keeper = h
         .store
         .create_session(NewSession {
-            goal_id: None,
             task_id: None,
             seat: Some(Seat::Keeper),
             task_agent_id: None,
@@ -2389,7 +1953,6 @@ async fn a_review_sessions_escalation_raises_the_same_item_as_a_keepers() {
     let reviewer = h
         .store
         .create_session(NewSession {
-            goal_id: None,
             task_id: None,
             seat: Some(Seat::Reviewer),
             task_agent_id: None,
@@ -2594,184 +2157,6 @@ async fn two_escalated_comments_of_one_thread_at_one_time_raise_one_item() {
     );
 }
 
-#[tokio::test]
-async fn a_planning_turn_without_a_question_needs_console_input() {
-    let h = harness().await;
-    let goal = h.planning_goal().await;
-    let session = h.orchestrator_session(&goal).await;
-    h.ingest(&session, "user_prompt_submit", serde_json::json!({}))
-        .await;
-    h.ingest(
-        &session,
-        "stop",
-        serde_json::json!({"stop_reason": "end_turn"}),
-    )
-    .await;
-    let list: AttentionListDto = h.get("/v1/attention").await;
-    assert_eq!(list.items.len(), 1);
-    assert!(list.items[0].summary.contains("asked in text"));
-    assert!(list.items[0].required_action.contains("console"));
-    h.ingest(&session, "user_prompt_submit", serde_json::json!({}))
-        .await;
-    let list: AttentionListDto = h.get("/v1/attention").await;
-    assert!(list.items.is_empty());
-    h.ingest(&session, "question", serde_json::json!({})).await;
-    h.ingest(&session, "question.resolved", serde_json::json!({}))
-        .await;
-    h.ingest(
-        &session,
-        "stop",
-        serde_json::json!({"stop_reason": "end_turn"}),
-    )
-    .await;
-    let list: AttentionListDto = h.get("/v1/attention").await;
-    assert!(list.items.is_empty());
-    h.ingest(&session, "user_prompt_submit", serde_json::json!({}))
-        .await;
-    h.ingest(
-        &session,
-        "stop",
-        serde_json::json!({"stop_reason": "cancelled"}),
-    )
-    .await;
-    let list: AttentionListDto = h.get("/v1/attention").await;
-    assert!(list.items.is_empty());
-}
-
-#[tokio::test]
-async fn planning_input_clears_when_planning_ends_and_excludes_failed_turns_and_other_seats() {
-    let h = harness().await;
-    let goal = h.planning_goal().await;
-    let session = h.orchestrator_session(&goal).await;
-    h.ingest(&session, "user_prompt_submit", serde_json::json!({}))
-        .await;
-    h.ingest(
-        &session,
-        "stop",
-        serde_json::json!({"stop_reason": "end_turn"}),
-    )
-    .await;
-    let list: AttentionListDto = h.get("/v1/attention").await;
-    assert_eq!(list.items.len(), 1);
-    // The approval of the plan moves the goal out of planning.
-    h.store
-        .set_goal_status(&goal.id, ariadne_core::GoalStatus::Active)
-        .await
-        .unwrap();
-    let list: AttentionListDto = h.get("/v1/attention").await;
-    assert!(list.items.is_empty());
-    h.ingest(&session, "user_prompt_submit", serde_json::json!({}))
-        .await;
-    h.ingest(
-        &session,
-        "stop",
-        serde_json::json!({"stop_reason": "end_turn"}),
-    )
-    .await;
-    let list: AttentionListDto = h.get("/v1/attention").await;
-    assert!(list.items.is_empty());
-
-    let h = harness().await;
-    let planning = h.planning_goal().await;
-    let failed = h.orchestrator_session(&planning).await;
-    h.ingest(&failed, "user_prompt_submit", serde_json::json!({}))
-        .await;
-    h.ingest(&failed, "session_end", serde_json::json!({}))
-        .await;
-    let list: AttentionListDto = h.get("/v1/attention").await;
-    assert!(list.items.is_empty());
-
-    let h = harness().await;
-    let cast = h.cast().await;
-    let agent = h.agent_session(&cast, "develop").await;
-    h.ingest(&agent, "user_prompt_submit", serde_json::json!({}))
-        .await;
-    h.ingest(
-        &agent,
-        "stop",
-        serde_json::json!({"stop_reason": "end_turn"}),
-    )
-    .await;
-    let list: AttentionListDto = h.get("/v1/attention").await;
-    assert!(list.items.is_empty());
-}
-
-/// One planning turn that asks `questions` with the question tool and ends on
-/// `stop_reason`; the attention list after it.
-async fn planning_turn(
-    h: &Harness,
-    session: &AgentSession,
-    questions: usize,
-    stop_reason: &str,
-) -> AttentionListDto {
-    h.ingest(session, "user_prompt_submit", serde_json::json!({}))
-        .await;
-    for _ in 0..questions {
-        h.ingest(session, "question", serde_json::json!({})).await;
-        h.ingest(session, "question.resolved", serde_json::json!({}))
-            .await;
-    }
-    let stop = serde_json::json!({ "stop_reason": stop_reason });
-    h.ingest(session, "stop", stop).await;
-    h.get("/v1/attention").await
-}
-
-/// The turn that writes a plan with no problems asks for the review, whether
-/// it also asked a question or not, and never for an answer in the console.
-#[tokio::test]
-async fn a_planning_turn_that_wrote_a_plan_with_no_problems_asks_for_the_review() {
-    let h = harness().await;
-    let goal = h.planning_goal().await;
-    let session = h.orchestrator_session(&goal).await;
-    let text = clean_plan(&h, &goal.id).await;
-    saved(&h, by(&session, save(&goal.id, 0, &text))).await;
-
-    for questions in [0, 1] {
-        let list = planning_turn(&h, &session, questions, "end_turn").await;
-        assert_eq!(list.items.len(), 1, "{:?}", list.items);
-        let item = &list.items[0];
-        assert_eq!(item.id, format!("plan_ready:{}", session.id));
-        assert_eq!(item.summary, "The plan is ready for your review.");
-        assert!(item.required_action.contains("Plan tab"));
-    }
-
-    // A later save of the user, here one with a problem, does not change it.
-    saved(&h, save(&goal.id, 1, "# Plan")).await;
-    let list: AttentionListDto = h.get("/v1/attention").await;
-    assert_eq!(list.items.len(), 1, "{:?}", list.items);
-    assert_eq!(list.items[0].id, format!("plan_ready:{}", session.id));
-
-    let list = planning_turn(&h, &session, 0, "cancelled").await;
-    assert!(list.items.is_empty(), "{:?}", list.items);
-
-    planning_turn(&h, &session, 0, "end_turn").await;
-    h.activate(&goal).await;
-    let list: AttentionListDto = h.get("/v1/attention").await;
-    assert!(list.items.is_empty(), "{:?}", list.items);
-}
-
-/// The last document of the orchestrator decides: one with a problem is no
-/// plan to review.
-#[tokio::test]
-async fn a_planning_turn_that_left_a_problem_in_the_plan_asks_for_no_review() {
-    let h = harness().await;
-    let goal = h.planning_goal().await;
-    let session = h.orchestrator_session(&goal).await;
-    let text = clean_plan(&h, &goal.id).await;
-    saved(&h, by(&session, save(&goal.id, 0, &text))).await;
-    saved(&h, by(&session, save(&goal.id, 1, "# Plan"))).await;
-
-    let list = planning_turn(&h, &session, 0, "end_turn").await;
-    assert_eq!(list.items.len(), 1, "{:?}", list.items);
-    assert!(list.items[0].summary.contains("asked in text"));
-
-    // A save of the user that corrects it is no plan of the orchestrator.
-    saved(&h, save(&goal.id, 2, &text)).await;
-    let list: AttentionListDto = h.get("/v1/attention").await;
-    assert_eq!(list.items.len(), 1, "{:?}", list.items);
-    assert!(list.items[0].summary.contains("asked in text"));
-}
-
 /// A task that waits for its approval is one item, and each answer ends it
 /// (needs-attention, "Item for a task that waits for its approval").
 #[tokio::test]
@@ -2839,7 +2224,7 @@ async fn a_given_up_orchestrator_has_one_item_on_its_task() {
     assert!(list.items.is_empty(), "{:?}", list.items);
 
     h.store
-        .set_task_orchestrator_given_up(&task.id)
+        .set_task_orchestrator_given_up(&task.id, false)
         .await
         .unwrap();
     let list: AttentionListDto = h.get("/v1/attention").await;

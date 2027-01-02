@@ -39,7 +39,6 @@ impl std::fmt::Display for QueryError {
 /// page it asks for.
 pub(crate) struct Filter {
     agent: Option<String>,
-    goal: Option<String>,
     task: Option<String>,
     tree: Option<String>,
     pull_request: Option<String>,
@@ -94,7 +93,6 @@ impl Filter {
             .then(|| Utc::now() - TimeDelta::days(DEFAULT_WINDOW_DAYS));
         Ok(Self {
             agent: query.agent.clone(),
-            goal: query.goal.clone(),
             task: query.task.clone(),
             tree: query.tree.clone(),
             pull_request: query.pull_request.clone(),
@@ -142,7 +140,6 @@ impl Filter {
     fn of_store(&self, live: &crate::forge::live::LivePulls) -> SessionPageFilter {
         SessionPageFilter {
             rows: SessionFilter {
-                goal_id: self.goal.clone(),
                 task_id: self.task.clone(),
                 tree_id: self.tree.clone(),
                 pull_request_id: self.pull_request.clone(),
@@ -163,12 +160,10 @@ impl Filter {
     }
 
     /// The far tasks whose sessions the listing reads off their workers: none
-    /// without a goal, task or tree filter, and none for a pull
-    /// request filter, which no far session matches.
+    /// without a task or tree filter, and none for a pull request filter, which no far session matches.
     pub(crate) fn far_scope(&self) -> Option<FarScope<'_>> {
-        let narrowed = self.goal.is_some() || self.task.is_some() || self.tree.is_some();
+        let narrowed = self.task.is_some() || self.tree.is_some();
         (self.pull_request.is_none() && narrowed).then_some(FarScope {
-            goal: self.goal.as_deref(),
             task: self.task.as_deref(),
             tree: self.tree.as_deref(),
         })
@@ -226,8 +221,7 @@ pub(crate) async fn title_of(
     {
         return Some(task.title);
     }
-    let goal = session.goal_id.as_ref()?;
-    store.get_goal(goal).await.ok().map(|goal| goal.title)
+    None
 }
 
 /// One row of the listing before the page is cut: what it takes to build the

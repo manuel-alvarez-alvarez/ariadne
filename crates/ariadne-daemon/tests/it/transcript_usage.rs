@@ -39,10 +39,14 @@ fn small_usage() -> Value {
 async fn cast(h: &Harness) -> Cast {
     h.git_repo("repo");
     let cast = h.cast_pinned("stub:test-model").await;
-    let goal = h.activate(&cast.goal).await;
+    let parent = h.activate(&cast.parent).await;
     h.advance(&cast.task, TaskStatus::InProgress).await;
     let task = h.store.get_task(&cast.task.id).await.unwrap();
-    Cast { goal, task, ..cast }
+    Cast {
+        parent,
+        task,
+        ..cast
+    }
 }
 
 /// Start the develop column's agent and hand it one prompt, the way the

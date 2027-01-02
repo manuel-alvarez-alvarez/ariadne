@@ -263,8 +263,8 @@ async fn kept_request(script: Value) -> Kept {
     let path = h.git_repo("repo");
     let repo_row = h.repository(&path).await;
     h.land_by_request(&repo_row.id).await;
-    let goal = h.goal_running(&repo_row, test_pin(), None).await;
-    let task = h.task_on(&goal, &repo_row, "task", test_pin()).await;
+    let parent = h.parent_running(&repo_row, test_pin(), None).await;
+    let task = h.task_on(&parent, &repo_row, "task", test_pin()).await;
     h.advance_to(&task, "land").await;
     let agent_id = h
         .store
@@ -275,9 +275,7 @@ async fn kept_request(script: Value) -> Kept {
         .find(|agent| agent.step == "develop")
         .expect("the request column is staffed")
         .id;
-    let agent = h
-        .session(&goal, Some(&task), ariadne_core::Seat::Agent, &agent_id)
-        .await;
+    let agent = h.session(&task, ariadne_core::Seat::Agent, &agent_id).await;
     sh(
         &path,
         &format!(
@@ -348,10 +346,10 @@ async fn kept_request_running(script: Value) -> Kept {
     // task to its `land` column before it becomes active, then let the real
     // scheduler launch that one keeping agent.
     h.land_by_request(&repo_row.id).await;
-    let goal = h.goal_running(&repo_row, test_pin(), None).await;
-    let task = h.task_on(&goal, &repo_row, "task", test_pin()).await;
+    let parent = h.parent_running(&repo_row, test_pin(), None).await;
+    let task = h.task_on(&parent, &repo_row, "task", test_pin()).await;
     h.advance_to(&task, "land").await;
-    h.activate(&goal).await;
+    h.activate(&parent).await;
     let agent = h.step_session(&task, "land").await;
     let worktree = PathBuf::from(agent.worktree_path.as_deref().unwrap());
     sh(
@@ -888,7 +886,6 @@ async fn the_pr_agent_escalates_a_thread_without_a_forge_call_and_no_other_sessi
     let reviewer = h
         .store
         .create_session(ariadne_store::NewSession {
-            goal_id: None,
             task_id: None,
             seat: Some(ariadne_core::Seat::Reviewer),
             task_agent_id: None,
@@ -931,7 +928,6 @@ async fn the_review_session_escalates_only_a_comment_the_review_posted() {
     let reviewer = h
         .store
         .create_session(ariadne_store::NewSession {
-            goal_id: None,
             task_id: None,
             seat: Some(ariadne_core::Seat::Reviewer),
             task_agent_id: None,

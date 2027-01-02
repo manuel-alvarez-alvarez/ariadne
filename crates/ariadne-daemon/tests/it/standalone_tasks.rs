@@ -1,11 +1,11 @@
-//! Tasks that own a workflow without a goal.
+//! Tasks with no parent.
 use crate::common::{harness, patch_json, post_json, put_json, staffed, test_pin};
 use ariadne_core::{Actor, TaskStatus};
 use axum::http::StatusCode;
 use serde_json::{Value, json};
 
 #[tokio::test]
-async fn a_user_creates_a_ready_task_without_a_goal() {
+async fn a_user_creates_a_ready_task_with_no_parent() {
     let h = harness().await;
     h.store
         .create_workflow(ariadne_store::NewWorkflow {
@@ -28,34 +28,31 @@ async fn a_user_creates_a_ready_task_without_a_goal() {
             StatusCode::CREATED,
         )
         .await;
-    assert!(task["goal_id"].is_null());
+    assert!(task["parent_id"].is_null());
     assert_eq!(task["status"], "ready");
     assert_eq!(task["workflow"], "solo");
     assert!(!task["steps"].as_array().unwrap().is_empty());
-    assert!(h.store.list_goals(&[]).await.unwrap().is_empty());
     tokio::time::timeout(crate::common::TIMEOUT, async {
         loop {
             let event = events.recv().await.unwrap();
             if let ariadne_api::stream::DomainEvent::TaskCreated(dto) = event.event {
                 assert_eq!(dto.id, task["id"].as_str().unwrap());
-                assert!(dto.goal_id.is_none());
-                assert!(event.goal_id.is_none());
+                assert!(dto.parent_id.is_none());
                 break;
             }
         }
     })
     .await
     .unwrap();
-    let goal = h.goal_on(&repo, test_pin()).await;
-    let goal_task = h.task_on(&goal, &repo, "Goal work", test_pin()).await;
-    let ordinary: Value = h.get(&format!("/v1/tasks/{}", goal_task.id)).await;
-    assert_eq!(ordinary["goal_id"], goal.id);
-    assert!(ordinary["workflow"].is_null());
-    assert_eq!(ordinary["steps"], json!([]));
-    let page: Value = h.get("/v1/tasks?no_goal=true").await;
+    let parent = h.parent_on(&repo, test_pin()).await;
+    let subtask = h.task_on(&parent, &repo, "Planned work", test_pin()).await;
+    let read: Value = h.get(&format!("/v1/tasks/{}", subtask.id)).await;
+    assert_eq!(read["parent_id"], parent.id);
+    let page: Value = h.get("/v1/tasks?top=true").await;
     let listed = page["tasks"].as_array().unwrap();
-    assert_eq!(listed.len(), 1);
-    assert_eq!(listed[0]["id"], task["id"]);
+    let mut listed: Vec<_> = listed.iter().map(|row| row["id"].clone()).collect();
+    listed.sort_by_key(|id| *id != task["id"]);
+    assert_eq!(listed, [task["id"].clone(), json!(parent.id)]);
 }
 
 /// A create with no workflow, or with a null one, takes the default of its
@@ -182,13 +179,8 @@ async fn admission_refuses_missing_context_dependencies_and_reserved_workflows()
         let (status, _) = h.send(post_json("/v1/tasks", body)).await;
         assert_eq!(status, StatusCode::BAD_REQUEST);
     }
-    assert!(
-        h.store
-            .list_tasks(Default::default())
-            .await
-            .unwrap()
-            .is_empty()
-    );
+    let tasks = h.store.list_tasks(Default::default()).await.unwrap();
+    assert!(tasks.is_empty(), "{tasks:?}");
 }
 
 #[tokio::test]
@@ -235,7 +227,7 @@ async fn a_refused_dependency_edit_leaves_the_rest_of_the_patch_unsaved() {
 }
 
 #[tokio::test]
-async fn saved_columns_run_without_a_goal_and_cleanup_after_finish() {
+async fn saved_columns_run_with_no_parent_and_cleanup_after_finish() {
     use crate::common::{
         TIMEOUT, as_session, eventually, eventually_some, get, sh, with_forge_enabled,
     };
@@ -263,7 +255,7 @@ async fn saved_columns_run_without_a_goal_and_cleanup_after_finish() {
     assert_eq!(h.send(get(&format!("{path}/diff"))).await.0, StatusCode::OK);
     let session = running["agents"][0]["session_id"].as_str().unwrap();
     let observed: Value = h.get(&format!("/v1/sessions/{session}")).await;
-    assert!(observed["goal_id"].is_null());
+    assert_eq!(observed["task_id"], id);
     let worktree = std::path::Path::new(running["worktree_path"].as_str().unwrap());
     assert_eq!(worktree.parent().unwrap().file_name().unwrap(), "tasks");
     h.json::<Value>(
@@ -358,9 +350,8 @@ async fn saved_columns_run_without_a_goal_and_cleanup_after_finish() {
     .await;
     let ended: Value = h.get(&path).await;
     assert_eq!(ended["status"], "finished");
-    assert!(h.store.list_goals(&[]).await.unwrap().is_empty());
     let sessions = h.store.list_sessions(Default::default()).await.unwrap();
-    assert!(sessions.iter().all(|s| s.goal_id.is_none()));
+    assert!(sessions.iter().all(|s| s.task_id.as_deref() == Some(id)));
 }
 
 #[tokio::test]
@@ -386,11 +377,11 @@ async fn retry_cancel_and_saved_columns_survive_a_restart() {
         .unwrap();
     let reopened = ariadne_store::Store::open(h.at("test.db")).await.unwrap();
     let saved = reopened.get_task(id).await.unwrap();
-    assert!(saved.goal_id.is_none());
+    assert!(saved.parent_id.is_none());
     assert_eq!(reopened.task_steps(&saved).await.unwrap()[0].id, "develop");
     assert!(
         reopened
-            .tasks_without_local_goals(Default::default())
+            .list_tasks(Default::default())
             .await
             .unwrap()
             .iter()
@@ -421,16 +412,15 @@ async fn retry_cancel_and_saved_columns_survive_a_restart() {
         )
         .await;
     assert_eq!(cancelled["status"], "cancelled");
-    assert!(h.store.list_goals(&[]).await.unwrap().is_empty());
 }
 
 #[tokio::test]
-async fn openapi_describes_goal_less_creation_and_task_columns() {
+async fn openapi_describes_the_creation_and_task_columns() {
     let h = harness().await;
     let doc: Value = h.get("/api-docs/openapi.json").await;
     assert!(doc["paths"]["/v1/tasks"]["post"].is_object());
     let properties = &doc["components"]["schemas"]["TaskDto"]["properties"];
-    assert_eq!(properties["goal_id"]["type"], json!(["string", "null"]));
+    assert!(properties.get("goal_id").is_none());
     assert!(properties["workflow"].is_object());
     assert_eq!(properties["steps"]["type"], "array");
     let request = &doc["components"]["schemas"]["CreateStandaloneTaskRequest"];
@@ -464,13 +454,10 @@ async fn openapi_describes_goal_less_creation_and_task_columns() {
     for field in ["depends_on", "parent_id", "parent_step"] {
         assert!(request["properties"].get(field).is_some(), "{field}");
     }
-    assert!(
-        doc["paths"]["/v1/tasks"]["get"]["parameters"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|p| p["name"] == "no_goal")
-    );
+    let filters = doc["paths"]["/v1/tasks"]["get"]["parameters"].as_array();
+    let filters: Vec<_> = filters.unwrap().iter().map(|p| &p["name"]).collect();
+    assert!(filters.contains(&&json!("top")), "{filters:?}");
+    assert!(!filters.contains(&&json!("no_goal")), "{filters:?}");
 }
 
 /// A task with no workflow has no column: its one agent is briefed with the
@@ -714,21 +701,16 @@ async fn an_agent_with_no_step_is_refused_on_a_workflow() {
         .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert!(String::from_utf8_lossy(&bytes).contains("names no step"));
-    let goal = h.goal_on(&repo, test_pin()).await;
-    h.takes_tasks(&goal.id).await;
+    let parent = h.parent_on(&repo, test_pin()).await;
     let (status, bytes) = h
         .send(post_json(
-            &format!("/v1/goals/{}/tasks", goal.id),
-            json!({"title":"Work","host":"local", "repo_id":repo.id,"agents":[{"model":model}]}),
+            "/v1/tasks",
+            json!({"title":"Work","host":"local", "parent_id":parent.id,"agents":[{"model":model}]}),
         ))
         .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert!(String::from_utf8_lossy(&bytes).contains("names no step"));
-    assert!(
-        h.store
-            .list_tasks(Default::default())
-            .await
-            .unwrap()
-            .is_empty()
-    );
+    let tasks = h.store.list_tasks(Default::default()).await.unwrap();
+    let ids: Vec<&str> = tasks.iter().map(|task| task.id.as_str()).collect();
+    assert_eq!(ids, [parent.id.as_str()]);
 }

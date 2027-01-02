@@ -40,6 +40,8 @@ fn task(total: TokenUsageDto) -> TaskDto {
         workflow: None,
         steps: Vec::new(),
         execution_context: None,
+        older_source_goal: None,
+        parent_title: None,
         parent_id: None,
         parent_step: None,
         subtasks: Vec::new(),
@@ -48,7 +50,6 @@ fn task(total: TokenUsageDto) -> TaskDto {
         step: None,
         operation: None,
         id: TASK.into(),
-        goal_id: None,
         repo_id: "01REPO".into(),
         title: "task".into(),
         description: String::new(),
@@ -80,7 +81,7 @@ fn task(total: TokenUsageDto) -> TaskDto {
 
 fn session(usage: TokenUsageDto) -> Value {
     json!({
-        "id": SESSION, "goal_id": null, "task_id": null, "seat": "orchestrator",
+        "id": SESSION, "task_id": null, "seat": "orchestrator",
         "task_agent_id": null, "step": null, "model": "stub:test-model", "effort": null,
         "internal_session_id": null, "worktree_path": null, "status": "running",
         "attention_reason": null, "attention_since": null, "last_activity_at": null,
@@ -97,7 +98,7 @@ async fn ariadne(task: TaskDto, usage: TokenUsageDto, args: &[&str]) -> String {
     let endpoint = format!("http://{}", listener.local_addr().unwrap());
     let session_dto: SessionDto = serde_json::from_value(session(usage)).unwrap();
     let entry: SessionEntryDto = serde_json::from_value(json!({
-        "id": SESSION, "agent_id": "stub", "goal_id": null, "task_id": null,
+        "id": SESSION, "agent_id": "stub", "task_id": null,
         "seat": "orchestrator", "task_agent_id": null, "model": "stub:test-model",
         "effort": null, "internal_session_id": null, "working_directory": null,
         "status": "running", "attention_reason": null, "attention_since": null,

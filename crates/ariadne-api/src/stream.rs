@@ -14,10 +14,8 @@ use utoipa::{IntoParams, ToSchema};
 use crate::ai_gateways::{AiGatewayDto, DecisionModelDto};
 use crate::dashboards::DashboardDto;
 use crate::events::AgentEventSummaryDto;
-use crate::goals::GoalDto;
 use crate::hosts::HostDto;
 use crate::permissions::{AiPermissionsStatusDto, LearnedPermissionDto};
-use crate::plan_documents::PlanDocumentDto;
 use crate::repositories::RepositoryDto;
 use crate::sessions::SessionDto;
 use crate::skills::SkillDto;
@@ -41,7 +39,6 @@ pub struct TaskUpdatedDto {
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct TaskBranchDto {
     pub task_id: String,
-    pub goal_id: Option<String>,
     /// The task branch whose head moved.
     pub branch: String,
     /// Full sha of the commit the branch points at now.
@@ -115,13 +112,6 @@ pub struct ResyncDto {
 #[serde(tag = "event", content = "data", rename_all = "snake_case")]
 pub enum DomainEvent {
     AttentionChanged(serde_json::Value),
-    GoalCreated(GoalDto),
-    /// Covers status changes: approval of the plan, cancel, completion.
-    GoalUpdated(GoalDto),
-    /// A terminal goal was deleted, its tasks with it.
-    GoalDeleted(DeletedDto),
-    /// A new revision of a goal's plan document was saved (plan-documents).
-    PlanDocumentUpdated(PlanDocumentDto),
     TaskCreated(TaskDto),
     /// Covers status transitions, edits, stall flags and worktree changes.
     TaskUpdated(TaskUpdatedDto),
@@ -200,10 +190,6 @@ impl DomainEvent {
     /// SSE `event:` name.
     pub fn kind(&self) -> &'static str {
         match self {
-            Self::GoalCreated(_) => "goal_created",
-            Self::GoalUpdated(_) => "goal_updated",
-            Self::GoalDeleted(_) => "goal_deleted",
-            Self::PlanDocumentUpdated(_) => "plan_document_updated",
             Self::TaskCreated(_) => "task_created",
             Self::TaskUpdated(_) => "task_updated",
             Self::TaskDeleted(_) => "task_deleted",
@@ -254,9 +240,6 @@ impl DomainEvent {
             Self::ExplanationUpdated(e) => json(e),
             Self::ModelRankingUpdated(r) => json(r),
             Self::AttentionChanged(p) => p.clone(),
-            Self::GoalCreated(g) | Self::GoalUpdated(g) => json(g),
-            Self::GoalDeleted(d) => json(d),
-            Self::PlanDocumentUpdated(p) => json(p),
             Self::TaskCreated(t) => json(t),
             Self::TaskUpdated(t) => json(t),
             Self::TaskDeleted(d) => json(d),
@@ -290,8 +273,6 @@ impl DomainEvent {
 /// Filters of `GET /v1/events/stream`.
 #[derive(Debug, Clone, Default, Deserialize, Serialize, IntoParams)]
 pub struct EventStreamQuery {
-    /// Only events belonging to this goal.
-    pub goal: Option<String>,
     /// Only events belonging to this task.
     pub task: Option<String>,
     /// Only events belonging to this task or to a subtask below it. Refused

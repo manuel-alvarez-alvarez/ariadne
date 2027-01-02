@@ -683,7 +683,7 @@ mod tests {
             // The text alone, where the event carries it beside the whole.
             (
                 "user_prompt_submit",
-                json!({"prompt": "You plan one goal.\n\nrun the tests", "text": "run the tests"}),
+                json!({"prompt": "You plan one task.\n\nrun the tests", "text": "run the tests"}),
                 "run the tests",
             ),
             (

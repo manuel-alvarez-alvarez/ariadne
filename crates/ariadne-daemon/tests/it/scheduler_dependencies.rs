@@ -8,7 +8,7 @@
 //!
 //! The scheduler is started after the seeding rather than with the harness,
 //! so that the pass a test asks for is the first one over the state it just
-//! wrote — the exception is the goal-cancellation test, which cancels over
+//! wrote — the exception is the test that cancels the parent, which cancels over
 //! HTTP and wants the handler's own event to reach a scheduler the router
 //! knows about.
 
@@ -18,14 +18,14 @@ use std::ops::Deref;
 
 use ariadne_core::{Actor, TaskStatus};
 use ariadne_daemon::scheduler::{self, SchedEvent};
-use ariadne_store::{Goal, NewTask, NewTaskAgent, Task};
+use ariadne_store::Task;
 
 use common::{Harness, TIMEOUT, eventually, harness, post, test_pin};
 
-/// An active goal with two tasks on it: one the other waits for.
+/// A parent that waits for its two subtasks: one the other waits for.
 struct World {
     h: Harness,
-    goal: Goal,
+    parent: Task,
     /// The dependency: the task the second one is waiting on.
     first: Task,
     /// The dependent: `pending` until the first one finishes.
@@ -45,36 +45,18 @@ impl World {
     }
 
     async fn on(h: Harness) -> World {
-        let (goal, repo) = h.goal().await;
+        let (parent, repo) = h.parent().await;
         let first = h
-            .task_on(&goal, &repo, "Build the engine", test_pin())
+            .task_on(&parent, &repo, "Build the engine", test_pin())
             .await;
-        // Staffed like the first, one agent per column, and waiting on it.
-        let agents = h
-            .store
-            .goal_steps(&goal.id)
-            .await
-            .unwrap()
-            .into_iter()
-            .filter(|step| step.session.is_none())
-            .map(|step| NewTaskAgent::new(step.id, Vec::<String>::new(), test_pin()))
-            .collect();
+        let title = "Drive what the engine built";
         let second = h
-            .store
-            .create_task(NewTask {
-                goal_id: goal.id.clone(),
-                repo_id: repo.id.clone(),
-                title: "Drive what the engine built".into(),
-                description: "do things".into(),
-                agents,
-                depends_on: vec![first.id.clone()],
-            })
-            .await
-            .unwrap();
-        let goal = h.activate(&goal).await;
+            .task_after(&parent, &repo, title, test_pin(), &[&first])
+            .await;
+        let parent = h.activate(&parent).await;
         World {
             h,
-            goal,
+            parent,
             first,
             second,
         }
@@ -304,15 +286,14 @@ async fn a_task_retried_before_its_dependency_finished_waits_for_it() {
     .await;
 }
 
-/// A goal being cancelled cancels every task on it, dependents included: the
-/// rule above never sees them, because a pass over a goal that is no longer
-/// active does nothing at all.
+/// The cancel of a parent cancels every subtask of it, dependents included:
+/// the rule above never sees them.
 #[tokio::test]
-async fn cancelling_the_goal_leaves_every_task_cancelled_and_none_failed() {
+async fn cancelling_the_parent_leaves_every_task_cancelled_and_none_failed() {
     let w = World::on(harness().scheduler().await).await;
 
     let (status, body) = w
-        .send(post(&format!("/v1/goals/{}/cancel", w.goal.id)))
+        .send(post(&format!("/v1/tasks/{}/cancel", w.parent.id)))
         .await;
     assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
 

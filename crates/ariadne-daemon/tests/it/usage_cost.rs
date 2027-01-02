@@ -1,4 +1,4 @@
-//! The cost of a session, a task and a goal (http-api-event-stream-and-usage):
+//! The cost of a session, a task and its parent (http-api-event-stream-and-usage):
 //! a new session of each agent that has prices, the cost an agent reports
 //! itself, and the one cost that usage from before the costs gets when the
 //! daemon starts.
@@ -10,7 +10,6 @@ use std::io::Write;
 use std::path::Path;
 use std::time::Duration;
 
-use ariadne_api::goals::GoalDto;
 use ariadne_api::sessions::SessionDto;
 use ariadne_api::tasks::TaskDto;
 use ariadne_api::usage::TokenUsageDto;
@@ -100,12 +99,16 @@ impl World {
         fetched(&h, price_document()).await;
         h.git_repo("repo");
         let cast = h.cast_pinned(&format!("{agent_id}:{model}")).await;
-        let goal = h.activate(&cast.goal).await;
+        let parent = h.activate(&cast.parent).await;
         h.advance(&cast.task, TaskStatus::InProgress).await;
         let task = h.store.get_task(&cast.task.id).await.unwrap();
         Self {
             h,
-            cast: Cast { goal, task, ..cast },
+            cast: Cast {
+                parent,
+                task,
+                ..cast
+            },
             stub,
             script: scripted,
             _dir: dir,
@@ -282,18 +285,17 @@ async fn a_claude_session_costs_each_request_at_the_price_of_its_own_model() {
     );
     assert_cost(&usage, 2.030405 * 1001.0);
 
-    // The task and the goal hold the same cost, by agent and in total.
+    // The task and its parent hold the same cost.
     let task: TaskDto = w.h.get(&format!("/v1/tasks/{}", w.cast.task.id)).await;
-    let goal: GoalDto = w.h.get(&format!("/v1/goals/{}", w.cast.goal.id)).await;
+    let parent: TaskDto = w.h.get(&format!("/v1/tasks/{}", w.cast.parent.id)).await;
     for total in [
         task.usage.total,
         task.usage.agents[0].usage,
-        goal.usage.total,
-        goal.usage.agents[0].usage,
+        parent.tree_usage,
     ] {
         assert_eq!(total, usage);
     }
-    assert_eq!(goal.usage.orchestrator.cost_usd, None, "it spent nothing");
+    assert_eq!(parent.usage.total.cost_usd, None, "it spent nothing");
 }
 
 /// The report of a turn, as claude-agent-acp 0.120.1 sends it before the
@@ -488,8 +490,8 @@ async fn a_total_of_an_interrupted_turn_with_no_usage_adds_to_the_launch_before(
     let usage = w.usage(&session).await;
     assert_cost(&usage, 8.0);
     let task: TaskDto = w.h.get(&format!("/v1/tasks/{}", w.cast.task.id)).await;
-    let goal: GoalDto = w.h.get(&format!("/v1/goals/{}", w.cast.goal.id)).await;
-    assert_eq!((task.usage.total, goal.usage.total), (usage, usage));
+    let parent: TaskDto = w.h.get(&format!("/v1/tasks/{}", w.cast.parent.id)).await;
+    assert_eq!((task.usage.total, parent.tree_usage), (usage, usage));
 }
 
 /// The line Claude Code ends its transcript with where its process ends in
@@ -539,8 +541,8 @@ async fn a_total_of_an_interrupted_turn_holds_what_the_conversation_saved() {
         let usage = w.usage(&session).await;
         assert_cost(&usage, cost);
         let task: TaskDto = w.h.get(&format!("/v1/tasks/{}", w.cast.task.id)).await;
-        let goal: GoalDto = w.h.get(&format!("/v1/goals/{}", w.cast.goal.id)).await;
-        assert_eq!((task.usage.total, goal.usage.total), (usage, usage));
+        let parent: TaskDto = w.h.get(&format!("/v1/tasks/{}", w.cast.parent.id)).await;
+        assert_eq!((task.usage.total, parent.tree_usage), (usage, usage));
     }
 }
 
@@ -1055,7 +1057,6 @@ async fn a_session_whose_model_has_no_price_has_an_empty_cost() {
 async fn past_session(store: &Store, db: &sqlx::SqlitePool, model: &str) -> String {
     let session = store
         .create_session(NewSession {
-            goal_id: None,
             task_id: None,
             seat: None,
             task_agent_id: None,
@@ -1086,9 +1087,9 @@ async fn spent_before_the_costs(db: &sqlx::SqlitePool, session_id: &str) {
 }
 
 /// The agent's session has past usage and spends more after the upgrade. Its
-/// task and its goal hold both, and say that a part is an estimate.
+/// task and its parent hold both, and say that a part is an estimate.
 #[tokio::test]
-async fn a_task_and_a_goal_that_hold_past_usage_have_an_estimated_cost() {
+async fn a_task_and_a_parent_that_hold_past_usage_have_an_estimated_cost() {
     let mut scripted = script();
     scripted["prompts"] = json!([{"updates": [], "usage": {"inputTokens": 7, "outputTokens": 0}}]);
     let w = World::new("antigravity-acp", "gemini-4-neon", scripted).await;
@@ -1100,18 +1101,17 @@ async fn a_task_and_a_goal_that_hold_past_usage_have_an_estimated_cost() {
     w.h.state.prices.backfill(&w.h.store).await;
 
     let task: TaskDto = w.h.get(&format!("/v1/tasks/{}", w.cast.task.id)).await;
-    let goal: GoalDto = w.h.get(&format!("/v1/goals/{}", w.cast.goal.id)).await;
+    let parent: TaskDto = w.h.get(&format!("/v1/tasks/{}", w.cast.parent.id)).await;
     for total in [
         w.usage(&session).await,
         task.usage.total,
         task.usage.agents[0].usage,
-        goal.usage.total,
-        goal.usage.agents[0].usage,
+        parent.tree_usage,
     ] {
         assert_eq!(total.cost_usd, Some(100007.0));
         assert!(total.cost_estimated, "{total:?}");
     }
-    assert!(!goal.usage.orchestrator.cost_estimated);
+    assert!(!parent.usage.total.cost_estimated);
 }
 
 #[tokio::test]

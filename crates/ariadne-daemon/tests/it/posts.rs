@@ -115,7 +115,7 @@ async fn a_post_reaches_the_live_session_as_a_prompt_and_writes_no_row() {
 async fn the_orchestrator_posts_and_is_posted_to() {
     let h = harness().await;
     let cast = h.active_cast().await;
-    let orchestrator = h.orchestrator_session(&cast.goal).await;
+    let orchestrator = h.orchestrator_session(&cast.parent).await;
     h.agent_runs(&orchestrator).await;
     h.set_status(&orchestrator, SessionStatus::Idle).await;
     let author = h.agent_session(&cast, "develop").await;
@@ -184,21 +184,21 @@ async fn a_post_that_cannot_land_is_refused_with_the_reason() {
     let message = refusal(&h, &uri, &author.id, "develop").await;
     assert!(message.contains("your own session"), "{message}");
 
-    let other_goal = h.goal_on(&cast.repo, common::test_pin()).await;
-    let stranger = h.orchestrator_session(&other_goal).await;
+    let unrelated = h.parent_on(&cast.repo, common::test_pin()).await;
+    let stranger = h.orchestrator_session(&unrelated).await;
     let message = refusal(&h, &uri, &stranger.id, "develop").await;
     assert!(message.contains("another tree"), "{message}");
 }
 
 /// No refusal of a target names a goal (posts-to-a-session, "Targets that a
-/// post refuses"). The id of a task of a goal is no word of the sentence.
+/// post refuses"). The id of a subtask of an upgraded goal is no word of the sentence.
 #[tokio::test]
 async fn a_refused_target_names_no_goal() {
     let h = harness().await;
     let cast = h.active_cast().await;
     let reviewer = h.agent_session(&cast, "review").await;
     h.advance(&cast.task, TaskStatus::InProgress).await;
-    let other = h.goal_on(&cast.repo, common::test_pin()).await;
+    let other = h.parent_on(&cast.repo, common::test_pin()).await;
     let stranger = h.orchestrator_session(&other).await;
     let uri = posts_uri(&cast);
 
@@ -219,7 +219,7 @@ async fn a_refused_target_names_no_goal() {
 async fn a_post_to_a_column_without_a_live_session_names_the_address_that_works() {
     let h = harness().await;
     let cast = h.active_cast().await;
-    let orchestrator = h.orchestrator_session(&cast.goal).await;
+    let orchestrator = h.orchestrator_session(&cast.parent).await;
     h.agent_runs(&orchestrator).await;
     let reviewer = h.agent_session(&cast, "review").await;
     h.advance(&cast.task, TaskStatus::InProgress).await;
@@ -293,59 +293,25 @@ async fn a_post_to_an_agent_in_a_turn_waits_and_arrives_as_the_next_turn() {
     assert_eq!(carrying, 1, "{}", h.prompted(&author));
 }
 
-/// The agent of a legacy mirror task, on the host that runs its linked goal,
-/// cannot post to `orchestrator`, and the refusal says why.
+/// The agent of a legacy mirror task, on the host that runs it, cannot post to
+/// `orchestrator`, and the refusal says why (posts-to-a-session, "Post from a
+/// legacy mirror task").
 #[tokio::test]
 async fn a_post_from_a_legacy_mirror_task_to_its_orchestrator_is_refused() {
     let h = harness().await;
-    let repo = h.repository(&h.at("repo")).await;
-    let goal: ariadne_api::goals::GoalDto = h
-        .json(
-            common::post_json(
-                "/v1/goals",
-                json!({
-                    "title": "Mirrored",
-                    "repository_id": repo.id,
-                    "model": common::test_pin().model,
-                    "linked": {"origin_goal_id": "01arz3ndektsv4rrffq69g5fav"},
-                }),
-            ),
-            StatusCode::CREATED,
-        )
-        .await;
-    let agents: Vec<_> = goal
-        .steps
-        .iter()
-        .filter(|step| step.session.is_none())
-        .map(|step| json!({"step": step.id, "model": common::test_pin().model}))
-        .collect();
-    let task: ariadne_api::tasks::TaskDto = h
-        .json(
-            common::post_json(
-                &format!("/v1/goals/{}/tasks", goal.id),
-                json!({"title": "Mirror", "host": "local", "agents": agents}),
-            ),
-            StatusCode::CREATED,
-        )
-        .await;
-    let goal = h.store.get_goal(&goal.id).await.unwrap();
-    let task = h.store.get_task(&task.id).await.unwrap();
-    let agent = h.store.list_task_agents(&task.id).await.unwrap().remove(0);
-    let author = h
-        .session(&goal, Some(&task), ariadne_core::Seat::Agent, &agent.id)
-        .await;
+    let cast = h.active_cast().await;
+    sqlx::query("UPDATE tasks SET origin_task_id = '01arz3ndektsv4rrffq69g5fav' WHERE id = ?")
+        .bind(&cast.task.id)
+        .execute(&h.db)
+        .await
+        .unwrap();
+    let author = h.agent_session(&cast, "develop").await;
 
-    let message = refusal(
-        &h,
-        &format!("/v1/tasks/{}/posts", task.id),
-        &author.id,
-        "orchestrator",
-    )
-    .await;
+    let message = refusal(&h, &posts_uri(&cast), &author.id, "orchestrator").await;
     assert!(
         message.contains(&format!(
             "task {} is a legacy mirror of a task on another host, and a post does not reach its orchestrator",
-            task.id
+            cast.task.id
         )),
         "{message}"
     );

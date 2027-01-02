@@ -1,15 +1,12 @@
-//! Worker-owned execution context, independent of local goals.
-use crate::{Change, Goal, GoalStep, NewTaskAgent, Result, Store, StoreError, Task, now};
-use ariadne_core::{Actor, GoalStatus, Landing, TaskStatus, id::new_id};
+//! Worker-owned execution context of the tasks that another daemon sent.
+use crate::{Change, NewTaskAgent, Result, Store, StoreError, Task, TaskStep, now};
+use ariadne_core::{Actor, Landing, TaskStatus, id::new_id};
 use sqlx::{Sqlite, Transaction};
 
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct RemoteTaskContext {
     pub task_id: String,
     pub source_daemon_id: String,
-    pub source_goal_id: String,
-    pub source_title: String,
-    pub source_description: String,
     pub workflow: String,
     pub request: String,
     pub revision: i64,
@@ -43,7 +40,7 @@ impl RemoteTaskContext {
     }
 }
 
-/// A task without a goal, as the user creates it.
+/// A task with no parent, as the user creates it.
 #[derive(Debug, Clone)]
 pub struct NewStandaloneTask {
     pub repo_id: String,
@@ -72,12 +69,9 @@ pub struct NewRemoteTask {
     pub description: String,
     pub issue_url: Option<String>,
     pub source_daemon_id: String,
-    pub source_goal_id: String,
-    pub source_title: String,
-    pub source_description: String,
     pub workflow: String,
     pub request: String,
-    pub steps: Vec<GoalStep>,
+    pub steps: Vec<TaskStep>,
     pub agents: Vec<NewTaskAgent>,
     /// Where the source moved the task here (hosts).
     pub moved: Option<RemoteMove>,
@@ -113,7 +107,7 @@ fn parent_json(parent: &Option<RemoteParent>) -> Option<String> {
         .map(|parent| serde_json::to_string(parent).expect("a parent serializes"))
 }
 
-const TASK_STEPS: &str = "SELECT fan_out, parallel, COALESCE(?, '') AS goal_id, ordinal, id, title, description, skills, ranks, session, gates FROM remote_task_steps WHERE task_id = ? UNION ALL SELECT '' AS fan_out, '' AS parallel, goal_id, ordinal, id, title, description, skills, ranks, session, gates FROM goal_steps WHERE goal_id = ? AND NOT EXISTS (SELECT 1 FROM remote_task_steps WHERE task_id = ?) ORDER BY fan_out, ordinal";
+const TASK_STEPS: &str = "SELECT fan_out, parallel, ordinal, id, title, description, skills, ranks, session, gates FROM remote_task_steps WHERE task_id = ? ORDER BY fan_out, ordinal";
 
 /// A saved step with the fan-out step that holds it: the ids from the list of
 /// the task down to that step, with `/` between them. Empty for a step of the
@@ -124,14 +118,14 @@ pub(crate) struct SavedStepRow {
     pub(crate) fan_out: String,
     pub(crate) parallel: String,
     #[sqlx(flatten)]
-    pub(crate) step: GoalStep,
+    pub(crate) step: TaskStep,
 }
 
 /// The steps of one task from its `rows`, each fan-out step with its subflow
 /// and each parallel step with its members.
-pub(crate) fn step_tree(rows: Vec<SavedStepRow>) -> Vec<GoalStep> {
-    type Held = std::collections::HashMap<(String, String), Vec<GoalStep>>;
-    fn list(held: &mut Held, path: &str) -> Option<Vec<GoalStep>> {
+pub(crate) fn step_tree(rows: Vec<SavedStepRow>) -> Vec<TaskStep> {
+    type Held = std::collections::HashMap<(String, String), Vec<TaskStep>>;
+    fn list(held: &mut Held, path: &str) -> Option<Vec<TaskStep>> {
         let mut steps = held.remove(&(path.to_string(), String::new()))?;
         steps.sort_by_key(|step| step.ordinal);
         for step in &mut steps {
@@ -157,7 +151,7 @@ pub(crate) fn step_tree(rows: Vec<SavedStepRow>) -> Vec<GoalStep> {
 }
 
 impl Store {
-    /// The workflow saved on a goal-less task.
+    /// The workflow saved on a task.
     pub async fn task_workflow(&self, id: &str) -> Result<Option<String>> {
         Ok(
             sqlx::query_scalar("SELECT workflow FROM task_workflows WHERE task_id = ?")
@@ -170,7 +164,7 @@ impl Store {
     /// Whether a task has no workflow and so no column: local work that was
     /// created without one.
     pub async fn task_has_no_workflow(&self, task: &Task) -> Result<bool> {
-        Ok(task.goal_id.is_none() && self.task_workflow(&task.id).await?.is_none())
+        Ok(self.task_workflow(&task.id).await?.is_none())
     }
 
     /// Create local work and freeze its columns and staffing in one transaction.
@@ -205,7 +199,7 @@ impl Store {
         let steps = Self::standalone_steps_in_tx(&mut tx, workflow, landing, &mut agents).await?;
         let id = new_id();
         let ts = now();
-        sqlx::query("INSERT INTO tasks (id, goal_id, repo_id, title, description, status, branch, created_at, updated_at, title_source, base_branch, landing, issue_url) VALUES (?, NULL, ?, ?, ?, 'ready', ?, ?, ?, ?, ?, ?, ?)")
+        sqlx::query("INSERT INTO tasks (id, repo_id, title, description, status, branch, created_at, updated_at, title_source, base_branch, landing, issue_url) VALUES (?, ?, ?, ?, 'ready', ?, ?, ?, ?, ?, ?, ?)")
             .bind(&id).bind(&repo_id).bind(title).bind(&description)
             .bind(crate::tasks::branch_name(title, &id)).bind(&ts).bind(&ts).bind(title_source).bind(&base_branch).bind(landing.as_str()).bind(&issue_url).execute(&mut *tx).await?;
         if unplaced {
@@ -232,7 +226,7 @@ impl Store {
     pub(crate) async fn save_steps_in_tx(
         tx: &mut Transaction<'_, Sqlite>,
         id: &str,
-        steps: &[GoalStep],
+        steps: &[TaskStep],
     ) -> Result<()> {
         let mut lists = vec![(String::new(), String::new(), steps)];
         while let Some((fan_out, parallel, steps)) = lists.pop() {
@@ -278,13 +272,13 @@ impl Store {
         Ok(())
     }
 
-    /// Resolve and validate the same workflow snapshot for local and far goal-less admission.
+    /// Resolve and validate the same workflow snapshot for a local and for a far task.
     pub async fn standalone_task_steps(
         &self,
         workflow: Option<&str>,
         landing: Landing,
         agents: &mut [NewTaskAgent],
-    ) -> Result<Vec<GoalStep>> {
+    ) -> Result<Vec<TaskStep>> {
         let mut tx = self.w().begin().await?;
         Self::standalone_steps_in_tx(&mut tx, workflow, landing, agents).await
     }
@@ -294,12 +288,12 @@ impl Store {
         workflow: Option<&str>,
         landing: Landing,
         agents: &mut [NewTaskAgent],
-    ) -> Result<Vec<GoalStep>> {
+    ) -> Result<Vec<TaskStep>> {
         if let Some(workflow) = workflow
             && crate::defaults::is_pr_operation_workflow(workflow)
         {
             return Err(StoreError::Invalid(format!(
-                "workflow {workflow} runs a pull request operation; a goal cannot use it"
+                "workflow {workflow} runs a pull request operation; a task cannot use it"
             )));
         }
         if workflow == Some(crate::defaults::GOAL_TASK_WORKFLOW) {
@@ -309,7 +303,7 @@ impl Store {
                     .into(),
             ));
         }
-        let steps: Vec<GoalStep> = match workflow {
+        let steps: Vec<TaskStep> = match workflow {
             None => Vec::new(),
             Some(workflow) => {
                 let saved: crate::Workflow =
@@ -321,7 +315,7 @@ impl Store {
                 saved.task_steps(&Self::workflow_catalog_in_tx(tx).await?)?
             }
         };
-        Self::check_step_staffing(&steps, landing, agents, Some("active"))?;
+        Self::check_step_staffing(&steps, landing, agents, Some("a task"))?;
         // An agent loads a skill once: the table refuses a second row.
         for agent in agents.iter() {
             let mut named = std::collections::HashSet::new();
@@ -362,6 +356,18 @@ impl Store {
         )
     }
 
+    /// Whether task `id` is the copy of a task of another daemon that its
+    /// source has not authorized: no agent runs on it yet (hosts).
+    pub async fn task_is_draft(&self, id: &str) -> Result<bool> {
+        Ok(sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM remote_task_contexts
+                            WHERE task_id = ? AND authorized_revision IS NULL)",
+        )
+        .bind(id)
+        .fetch_one(self.r())
+        .await?)
+    }
+
     /// The parent on its source of each remote subtask of this worker, by the
     /// id of the subtask.
     pub async fn remote_parents(&self) -> Result<std::collections::HashMap<String, String>> {
@@ -383,82 +389,10 @@ impl Store {
                 .is_some_and(|context| context.parent.is_some()))
     }
 
-    /// Local context or a task's saved source context. This never creates a goal.
-    pub async fn task_goal(&self, task: &Task) -> Result<Goal> {
-        let ctx = match self.remote_task_context(&task.id).await? {
-            Some(ctx) => ctx,
-            None if task.goal_id.is_some() => {
-                return self
-                    .get_goal(task.goal_id.as_deref().expect("goal exists"))
-                    .await;
-            }
-            None => RemoteTaskContext {
-                task_id: task.id.clone(),
-                source_daemon_id: String::new(),
-                source_goal_id: task.id.clone(),
-                source_title: task.title.clone(),
-                source_description: task.description.clone(),
-                workflow: self.task_workflow(&task.id).await?.unwrap_or_default(),
-                request: String::new(),
-                revision: 1,
-                authorized_revision: Some(1),
-                move_id: String::new(),
-                revoked_by: None,
-                parent: None,
-            },
-        };
-        Ok(Goal {
-            repository_id: task.repo_id.clone(),
-            base_branch: task.base_branch.clone(),
-            id: if ctx.source_goal_id.is_empty() {
-                task.id.clone()
-            } else {
-                ctx.source_goal_id.clone()
-            },
-            title: if task.goal_id.is_none() {
-                task.title.clone()
-            } else {
-                ctx.source_title
-            },
-            title_source: None,
-            description: ctx.source_description,
-            workflow: ctx.workflow,
-            status: if ctx.authorized_revision.is_some() {
-                GoalStatus::Active
-            } else {
-                GoalStatus::Planning
-            }
-            .as_str()
-            .into(),
-            orchestrated: false,
-            origin_goal_id: task.goal_id.as_ref().map(|_| ctx.source_goal_id),
-            model: String::new(),
-            effort: None,
-            issue_url: None,
-            created_at: task.created_at.clone(),
-            updated_at: task.updated_at.clone(),
-            orchestrator_answered_failed_task_ids: None,
-            orchestrator_given_up_at: None,
-            orchestrator_given_up_wedged: false,
-        })
-    }
-
-    pub async fn session_goal(&self, session: &crate::AgentSession) -> Result<Goal> {
-        if let Some(id) = &session.task_id {
-            return self.task_goal(&self.get_task(id).await?).await;
-        }
-        self.get_goal(session.goal_id.as_deref().unwrap_or_default())
-            .await
-    }
-
-    /// The steps that `task` walks, in order: its own saved steps, or the
-    /// columns of its goal. A fan-out step holds its subflow, which the task
-    /// itself does not walk.
-    pub async fn task_steps(&self, task: &Task) -> Result<Vec<GoalStep>> {
+    /// The steps that `task` walks, in order: its saved steps. A
+    /// fan-out step holds its subflow, which the task itself does not walk.
+    pub async fn task_steps(&self, task: &Task) -> Result<Vec<TaskStep>> {
         let rows = sqlx::query_as(TASK_STEPS)
-            .bind(&task.goal_id)
-            .bind(&task.id)
-            .bind(&task.goal_id)
             .bind(&task.id)
             .fetch_all(self.r())
             .await?;
@@ -468,11 +402,8 @@ impl Store {
     pub(crate) async fn task_steps_in_tx(
         tx: &mut Transaction<'_, Sqlite>,
         task: &Task,
-    ) -> Result<Vec<GoalStep>> {
+    ) -> Result<Vec<TaskStep>> {
         let rows = sqlx::query_as(TASK_STEPS)
-            .bind(&task.goal_id)
-            .bind(&task.id)
-            .bind(&task.goal_id)
             .bind(&task.id)
             .fetch_all(&mut **tx)
             .await?;
@@ -540,15 +471,14 @@ impl Store {
             Some(moved) => moved.branch.clone(),
             None => crate::tasks::branch_name(&new.title, &new.id),
         };
-        sqlx::query("INSERT INTO remote_task_contexts (task_id, source_daemon_id, source_goal_id, source_title, source_description, workflow, request, move_id, parent) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
-            .bind(&new.id).bind(&new.source_daemon_id).bind(&new.source_goal_id).bind(&new.source_title)
-            .bind(&new.source_description).bind(&new.workflow).bind(&new.request).bind(&move_id)
+        sqlx::query("INSERT INTO remote_task_contexts (task_id, source_daemon_id, workflow, request, move_id, parent) VALUES (?, ?, ?, ?, ?, ?)")
+            .bind(&new.id).bind(&new.source_daemon_id).bind(&new.workflow).bind(&new.request).bind(&move_id)
             .bind(parent_json(&new.parent))
             .execute(&mut *tx).await?;
-        sqlx::query("INSERT INTO tasks (id, goal_id, repo_id, title, description, branch, created_at, updated_at, title_source, title_session_id, base_branch, landing, issue_url) VALUES (?, NULLIF(?, ''), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
-            .bind(&new.id).bind(&new.source_goal_id).bind(&new.repo_id).bind(&new.title).bind(&new.description)
+        sqlx::query("INSERT INTO tasks (id, repo_id, title, description, branch, created_at, updated_at, title_source, title_session_id, base_branch, landing, issue_url) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+            .bind(&new.id).bind(&new.repo_id).bind(&new.title).bind(&new.description)
             .bind(&branch).bind(&ts).bind(&ts).bind(&new.title_source).bind(&new.title_session_id).bind(&new.base_branch).bind(new.landing.as_str()).bind(&new.issue_url).execute(&mut *tx).await?;
-        if new.source_goal_id.is_empty() && !new.workflow.is_empty() {
+        if !new.workflow.is_empty() {
             sqlx::query("INSERT INTO task_workflows (task_id, workflow) VALUES (?, ?)")
                 .bind(&new.id)
                 .bind(&new.workflow)
@@ -589,8 +519,7 @@ impl Store {
         Self::check_step_staffing(&new.steps, new.landing, &mut new.agents, None)?;
         let ts = now();
         let moved = new.moved.take().expect("a replacement is a move");
-        sqlx::query("UPDATE remote_task_contexts SET source_goal_id=?, source_title=?, source_description=?, workflow=?, request=?, revision=revision+1, authorized_revision=NULL, move_id=?, parent=? WHERE task_id=?")
-            .bind(&new.source_goal_id).bind(&new.source_title).bind(&new.source_description)
+        sqlx::query("UPDATE remote_task_contexts SET workflow=?, request=?, revision=revision+1, authorized_revision=NULL, move_id=?, parent=? WHERE task_id=?")
             .bind(&new.workflow).bind(&new.request).bind(&moved.id).bind(parent_json(&new.parent)).bind(&new.id).execute(&mut *tx).await?;
         sqlx::query("UPDATE tasks SET title=?, description=?, branch=?, status='pending', step=NULL, wait=NULL, stalled=0, merge_commit=NULL, pr_url=NULL, updated_at=?, title_source=?, title_session_id=?, base_branch=?, landing=?, issue_url=? WHERE id=?")
             .bind(&new.title).bind(&new.description).bind(&moved.branch).bind(&ts).bind(&new.title_source).bind(&new.title_session_id).bind(&new.base_branch).bind(new.landing.as_str()).bind(&new.issue_url).bind(&new.id)
@@ -608,7 +537,7 @@ impl Store {
             .execute(&mut *tx)
             .await?;
         }
-        if new.source_goal_id.is_empty() && !new.workflow.is_empty() {
+        if !new.workflow.is_empty() {
             sqlx::query("INSERT INTO task_workflows (task_id, workflow) VALUES (?, ?)")
                 .bind(&new.id)
                 .bind(&new.workflow)

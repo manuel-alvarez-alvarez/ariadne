@@ -1,7 +1,7 @@
 //! Repository DTOs.
 //!
 //! A repository is a checkout and a base branch. It also supplies the
-//! workflow that a new goal runs on where its request does not name one.
+//! workflow that a new task runs on where its request does not name one.
 
 use ariadne_core::{ForgeKind, Landing, PermissionMode, SpecificationTool};
 use serde::{Deserialize, Serialize};
@@ -12,7 +12,7 @@ pub struct RepositoryDto {
     #[schema(default = false)]
     #[serde(default)]
     pub auto_merge: bool,
-    /// The workflow a new goal runs on where its request names none, a name
+    /// The workflow a new task runs on where its request names none, a name
     /// of the catalog (`GET /v1/workflows`).
     #[schema(example = "develop-review-land")]
     pub default_workflow: String,
@@ -171,7 +171,7 @@ fn present<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Option<u32>>
 #[serde(deny_unknown_fields)]
 pub struct CreateRepositoryRequest {
     pub auto_merge: Option<bool>,
-    /// The workflow a new goal in this repository runs on where its request
+    /// The workflow a new task in this repository runs on where its request
     /// names none. Omit for `specification`.
     #[serde(default)]
     pub default_workflow: Option<String>,

@@ -57,7 +57,6 @@ impl Store {
         let session = Self::insert_session_in_tx(
             &mut tx,
             NewSession {
-                goal_id: None,
                 task_id: task_id.clone(),
                 seat: Some(Seat::Explainer),
                 task_agent_id: None,

@@ -9,14 +9,20 @@ use crate::far_tasks::{forge_repository, pair, task};
 async fn omitted_and_blank_titles_use_description_text() {
     let h = harness().await;
     let repo = h.repository(&h.git_repo("repo")).await;
-    let goal: Value = h
-        .create_goal(json!({
-            "description": "\n  ## > Plan the rollout\nAnother line",
-            "repository_id": repo.id, "model": test_pin().model
-        }))
+    let task: Value = h
+        .json(
+            post_json(
+                "/v1/tasks",
+                json!({
+                    "host": "local", "description": "\n  ## > Plan the rollout\nAnother line",
+                    "repo_id": repo.id, "agents": crate::common::staffed(&test_pin().model)
+                }),
+            ),
+            StatusCode::CREATED,
+        )
         .await;
-    assert_eq!(goal["title"], "Plan the rollout");
-    assert_eq!(goal["title_source"], "daemon");
+    assert_eq!(task["title"], "Plan the rollout");
+    assert_eq!(task["title_source"], "daemon");
 
     let title = "é".repeat(114);
     let task: Value = h
@@ -112,91 +118,6 @@ fn title_request(path: &str, session: &str, title: &str) -> axum::extract::Reque
     req.headers_mut()
         .insert(ariadne_api::SESSION_HEADER, session.parse().unwrap());
     req
-}
-
-#[tokio::test]
-async fn only_the_owning_orchestrator_can_replace_a_provisional_goal_title_once() {
-    let h = harness().await;
-    let repo = h.repository(&h.git_repo("repo")).await;
-    let goal: ariadne_api::goals::GoalDto = h
-        .create_goal(json!({
-            "description": "First draft", "repository_id": repo.id, "model": test_pin().model
-        }))
-        .await;
-    let owning = h.launcher.spawn_orchestrator(&goal.id).await.unwrap();
-    let briefing = orchestrator_first_prompt(&h, &owning).await;
-    assert!(briefing.contains("Ariadne made the title"));
-    assert_eq!(briefing.matches("`set_title`").count(), 1);
-
-    let named_goal = h.goal_on(&repo, test_pin()).await;
-    let named = h.launcher.spawn_orchestrator(&named_goal.id).await.unwrap();
-    let briefing = orchestrator_first_prompt(&h, &named).await;
-    assert!(!briefing.contains("`set_title`"));
-
-    let path = format!("/v1/goals/{}/title", goal.id);
-    let error = h
-        .error(
-            title_request(&path, &named.id, "Wrong goal"),
-            StatusCode::FORBIDDEN,
-        )
-        .await;
-    assert!(error.error.message.contains("this goal's"));
-
-    let named_path = format!("/v1/goals/{}/title", named_goal.id);
-    let error = h
-        .error(
-            title_request(&named_path, &named.id, "Overwrite"),
-            StatusCode::CONFLICT,
-        )
-        .await;
-    assert!(error.error.message.contains("user or an issue"));
-    let goal_task = h
-        .task_on(&named_goal, &repo, "Planned step", test_pin())
-        .await;
-    let error = h
-        .error(
-            title_request(
-                &format!("/v1/tasks/{}/title", goal_task.id),
-                &named.id,
-                "Overwrite",
-            ),
-            StatusCode::FORBIDDEN,
-        )
-        .await;
-    assert!(error.error.message.contains("task of a goal"));
-
-    let mut stream = h.bus.subscribe();
-    let updated: Value = h
-        .json(
-            title_request(&path, &owning.id, "Plan the release"),
-            StatusCode::OK,
-        )
-        .await;
-    assert_eq!(updated["title"], "Plan the release");
-    assert_eq!(updated["title_source"], "agent");
-    tokio::time::timeout(TIMEOUT, async {
-        while let Ok(event) = stream.recv().await {
-            if let DomainEvent::GoalUpdated(goal) = event.event
-                && goal.id == owning.goal_id.as_deref().unwrap()
-                && goal.title == "Plan the release"
-            {
-                return;
-            }
-        }
-        panic!("goal update stream closed");
-    })
-    .await
-    .unwrap();
-
-    let error = h
-        .error(
-            title_request(&path, &owning.id, "Again"),
-            StatusCode::CONFLICT,
-        )
-        .await;
-    assert!(error.error.message.contains("already set"));
-    let saved: Value = h.get(&format!("/v1/goals/{}", goal.id)).await;
-    assert_eq!(saved["title"], "Plan the release");
 }
 
 #[tokio::test]
@@ -304,73 +225,57 @@ async fn a_standalone_agent_can_only_replace_its_own_daemon_title() {
         .await;
     assert_eq!(renamed.title, "Finish the work");
     assert_eq!(renamed.branch, original.branch);
+    let error = h
+        .error(title_request(&path, &owning, "Again"), StatusCode::CONFLICT)
+        .await;
+    assert!(error.error.message.contains("already set"));
+}
+
+/// The title of a subtask comes from its plan: its orchestrator sets it at the
+/// create, and not with the route of the agent.
+#[tokio::test]
+async fn an_orchestrator_cannot_set_the_title_of_its_subtask() {
+    let h = harness().await;
+    let (parent, repo) = h.parent().await;
+    let subtask = h.task_on(&parent, &repo, "Planned step", test_pin()).await;
+    let orchestrator = h.orchestrator_session(&parent).await;
+    let error = h
+        .error(
+            title_request(
+                &format!("/v1/tasks/{}/title", subtask.id),
+                &orchestrator.id,
+                "Overwrite",
+            ),
+            StatusCode::FORBIDDEN,
+        )
+        .await;
+    assert!(error.error.message.contains("only this task's live agent"));
 }
 
 #[tokio::test]
-async fn openapi_exposes_optional_create_titles_and_the_agent_title_routes() {
+async fn openapi_exposes_optional_create_titles_and_the_agent_title_route() {
     let h = harness().await;
     let doc: Value = h.get("/api-docs/openapi.json").await;
-    for (resource, creation, response) in [
-        ("goals", "CreateGoalRequest", "GoalDto"),
-        ("tasks", "CreateStandaloneTaskRequest", "TaskDto"),
-    ] {
-        let schemas = &doc["components"]["schemas"];
-        assert!(
-            !schemas[creation]["required"]
-                .as_array()
-                .unwrap()
-                .contains(&json!("title"))
-        );
-        assert!(
-            schemas[response]["required"]
-                .as_array()
-                .unwrap()
-                .contains(&json!("title"))
-        );
-        let route = &doc["paths"][format!("/v1/{resource}/{{id}}/title")]["put"];
-        assert_eq!(
-            route["requestBody"]["content"]["application/json"]["schema"]["$ref"],
-            "#/components/schemas/SetTitleRequest"
-        );
-        assert_eq!(
-            route["responses"]["200"]["content"]["application/json"]["schema"]["$ref"],
-            format!("#/components/schemas/{response}")
-        );
-    }
+    let schemas = &doc["components"]["schemas"];
+    let required = |schema: &str| {
+        let fields = schemas[schema]["required"].as_array().unwrap();
+        fields.contains(&json!("title"))
+    };
+    assert!(!required("CreateStandaloneTaskRequest"));
+    assert!(required("TaskDto"));
+    let route = &doc["paths"]["/v1/tasks/{id}/title"]["put"];
+    assert_eq!(
+        route["requestBody"]["content"]["application/json"]["schema"]["$ref"],
+        "#/components/schemas/SetTitleRequest"
+    );
+    assert_eq!(
+        route["responses"]["200"]["content"]["application/json"]["schema"]["$ref"],
+        "#/components/schemas/TaskDto"
+    );
     assert_eq!(
         doc["components"]["schemas"]["SetTitleRequest"]["required"],
         json!(["title"])
     );
-}
-
-#[tokio::test]
-async fn the_first_orchestrator_to_get_a_turn_is_told_to_name_the_goal() {
-    let h = harness().await;
-    let repo = h.repository(&h.git_repo("repo")).await;
-    let goal: ariadne_api::goals::GoalDto = h
-        .create_goal(json!({
-            "description": "First draft", "repository_id": repo.id, "model": test_pin().model
-        }))
-        .await;
-    let mut broken = crate::common::acp::script();
-    broken["protocol_version"] = json!(2);
-    h.agent.reprogram(broken);
-    let failed = h.launcher.spawn_orchestrator(&goal.id).await.unwrap();
-    wait_for_launch_without_a_turn(&h, &failed).await;
-
-    h.agent.reprogram(crate::common::acp::script());
-    let replacement = h.launcher.spawn_orchestrator(&goal.id).await.unwrap();
-    let briefing = orchestrator_first_prompt(&h, &replacement).await;
-    assert_eq!(briefing.matches("`set_title`").count(), 1, "{briefing}");
-
-    h.launcher.kill_session(&replacement.id).await.unwrap();
-    crate::common::eventually(TIMEOUT, "the briefed orchestrator to exit", || async {
-        !h.agent_is_running(&replacement)
-    })
-    .await;
-    let later = h.launcher.spawn_orchestrator(&goal.id).await.unwrap();
-    let briefing = orchestrator_first_prompt(&h, &later).await;
-    assert!(!briefing.contains("`set_title`"), "{briefing}");
 }
 
 #[tokio::test]
@@ -412,16 +317,6 @@ async fn the_first_task_agent_to_get_a_briefing_is_told_to_name_the_task() {
         latest.title_session_id.as_deref(),
         Some(replacement.as_str())
     );
-}
-
-async fn orchestrator_first_prompt(
-    h: &crate::common::Harness,
-    session: &ariadne_store::AgentSession,
-) -> String {
-    eventually_some(TIMEOUT, "the orchestrator's first turn", || async {
-        h.prompts_to(session).into_iter().next()
-    })
-    .await
 }
 
 async fn wait_for_launch_without_a_turn(

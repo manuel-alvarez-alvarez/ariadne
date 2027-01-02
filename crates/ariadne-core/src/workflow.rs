@@ -82,9 +82,9 @@ impl StepGate {
     }
 }
 
-/// The work Ariadne does on one pull request as a goal of its own: one active
-/// goal per request and operation, staffed by one task whose single column
-/// Ariadne fixes for that operation, on no workflow of the catalog
+/// The work Ariadne does on one pull request: one open task per request and
+/// operation, whose single column Ariadne fixes for that operation, on no
+/// workflow of the catalog
 /// (reviewing-a-request, workflows).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]

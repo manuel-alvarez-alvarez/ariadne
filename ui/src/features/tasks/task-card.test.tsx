@@ -414,7 +414,7 @@ it("labels a projected task by worker identity and keeps the source route", asyn
   const worker = aTask({
     host: "gpu",
     execution_context: {
-      source_goal: null,
+      source_parent: null,
       source_daemon_id: "source",
       execution_owner: "worker",
       workflow: { name: "saved", steps: [] },
@@ -452,7 +452,7 @@ it("labels an unknown execution owner as unconfigured after identities resolve",
   const task = aTask({
     host: "gpu",
     execution_context: {
-      source_goal: null,
+      source_parent: null,
       source_daemon_id: "source",
       execution_owner: "unknown-worker",
       workflow: { name: "saved", steps: [] },

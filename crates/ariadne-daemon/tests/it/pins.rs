@@ -1,7 +1,6 @@
-//! What the API says a task's and a goal's agents run on.
+//! What the API says the agents of a task run on.
 //!
-//! The pins live on `task_agents` and `goals`, and the launcher spawns from
-//! them. There is nothing behind a pin to fall back to: what the orchestrator
+//! The pins live on `task_agents`, and the launcher spawns from them. There is nothing behind a pin to fall back to: what the orchestrator
 //! sized an agent at, or what the user chose instead, is the whole of the
 //! answer, and a model is required wherever an agent is pinned — no agent
 //! default stands in for one.
@@ -16,7 +15,6 @@
 use crate::common;
 
 use ariadne_api::SESSION_HEADER;
-use ariadne_api::goals::GoalDto;
 use ariadne_api::models::ModelDto;
 use ariadne_api::tasks::TaskDto;
 
@@ -25,12 +23,29 @@ use axum::http::StatusCode;
 use common::acp::{discovery_settled, registry_home, script, stub_acp_agent};
 use common::{Harness, TIMEOUT, eventually, get, harness, patch_json, post_json, put_json};
 
-/// A goal on `pin`, in a repository of its own.
-async fn goal_on(h: &Harness, pin: serde_json::Value) -> GoalDto {
+/// A parent with its orchestrator on `pin`, in a repository of its own.
+async fn parent_with(h: &Harness, pin: serde_json::Value) -> TaskDto {
     let repo = h.repository(&h.git_repo("repo")).await;
-    let mut body = serde_json::json!({ "title": "Ship it", "repository_id": repo.id });
-    merge(&mut body, pin);
-    h.create_goal(body).await
+    h.create_parent(serde_json::json!({
+        "title": "Ship it", "repo_id": repo.id, "agents": [pin],
+    }))
+    .await
+}
+
+/// Start the orchestrator of `parent`.
+async fn orchestrator(h: &Harness, parent: &TaskDto) -> ariadne_store::AgentSession {
+    let parent = h.store.get_task(&parent.id).await.unwrap();
+    h.start_orchestrator(&parent).await.unwrap()
+}
+
+/// The create of a task in `repo_id` with no parent, whose develop column
+/// runs on `pin`.
+fn create_on(repo_id: &str, pin: serde_json::Value) -> axum::http::Request<axum::body::Body> {
+    post_json(
+        "/v1/tasks",
+        serde_json::json!({ "title": "Ship it", "repo_id": repo_id, "host": "local",
+            "agents": staffing(pin, serde_json::json!({ "model": "stub:model-one" })) }),
+    )
 }
 
 /// The staffing of a task's `develop` and `review` columns, each agent on
@@ -44,19 +59,18 @@ fn staffing(develop: serde_json::Value, review: serde_json::Value) -> serde_json
     serde_json::json!([d, r])
 }
 
-/// A task on `goal`, its `develop` and `review` columns staffed with the
+/// A subtask of `parent`, its `develop` and `review` columns staffed with the
 /// pins given.
 async fn task_on(
     h: &Harness,
-    goal: &GoalDto,
+    parent: &TaskDto,
     develop: serde_json::Value,
     review: serde_json::Value,
 ) -> TaskDto {
-    h.takes_tasks(&goal.id).await;
     h.json(
         post_json(
-            &format!("/v1/goals/{}/tasks", goal.id),
-            serde_json::json!({ "title": "Do the thing", "host": "local",
+            "/v1/tasks",
+            serde_json::json!({ "title": "Do the thing", "parent_id": parent.id, "host": "local",
                 "agents": staffing(develop, review) }),
         ),
         StatusCode::CREATED,
@@ -108,36 +122,33 @@ async fn two_model_harness(dir: &std::path::Path) -> Harness {
     h
 }
 
-/// A goal created on a model plans on it, and the session its orchestrator
-/// is spawned into is launched with it: the registry agent the pin names, and
+/// The orchestrator of a parent runs on the model of its step, and its
+/// session is launched with it: the registry agent the pin names, and
 /// the model half of the pin in the launch file.
 #[tokio::test]
-async fn a_goal_created_with_a_model_plans_on_it() {
+async fn an_orchestrator_runs_on_the_model_of_its_step() {
     let h = harness().await;
-    let goal = goal_on(&h, serde_json::json!({ "model": "stub:model-one" })).await;
-    assert_eq!(goal.model, "stub:model-one");
+    let parent = parent_with(&h, serde_json::json!({ "model": "stub:model-one" })).await;
+    assert_eq!(parent.agents[0].model, "stub:model-one");
 
-    let session = h.launcher.spawn_orchestrator(&goal.id).await.unwrap();
+    let session = orchestrator(&h, &parent).await;
     assert_eq!(session.model, "stub:model-one");
     let launch = h.launch_file(&session.id).expect("a launch file");
     assert_eq!(launch.model, "model-one");
 }
 
-/// A goal or a task with no model at all, an empty one, or the word `default`
+/// A task with no model at all, an empty one, or the word `default`
 /// is refused, and the refusal says a model is required.
 #[tokio::test]
 async fn a_request_with_no_model_is_refused_because_a_model_is_required() {
     let h = harness().await;
     let repo = h.repository(&h.dir.path().join("plain-repo")).await;
 
-    // A goal with the field missing entirely never deserializes: the field is
+    // An agent with the field missing entirely never deserializes: the field is
     // required on the wire.
     let err = h
         .error(
-            post_json(
-                "/v1/goals",
-                serde_json::json!({"linked": {"origin_goal_id": "01arz3ndektsv4rrffq69g5fav"}, "title": "Ship it", "repository_id": repo.id }),
-            ),
+            create_on(&repo.id, serde_json::json!({})),
             StatusCode::UNPROCESSABLE_ENTITY,
         )
         .await;
@@ -152,13 +163,7 @@ async fn a_request_with_no_model_is_refused_because_a_model_is_required() {
     for model in ["", " ", "default", "stub: ", "stub:   "] {
         let err = h
             .error(
-                post_json(
-                    "/v1/goals",
-                    serde_json::json!({"linked": {"origin_goal_id": "01arz3ndektsv4rrffq69g5fav"}, "title": "Ship it",
-                        "repository_id": repo.id,
-                        "model": model,
-                    }),
-                ),
+                create_on(&repo.id, serde_json::json!({ "model": model })),
                 StatusCode::BAD_REQUEST,
             )
             .await;
@@ -169,45 +174,12 @@ async fn a_request_with_no_model_is_refused_because_a_model_is_required() {
         );
     }
 
-    // An agent assignment is held to the same rule: the field is required on
-    // the wire, and the words that used to clear it are refused by the rule.
-    let goal = goal_on(&h, serde_json::json!({ "model": "stub:model-one" })).await;
-    h.takes_tasks(&goal.id).await;
-    for (develop, status) in [
-        (
-            serde_json::json!({ "step": "develop", "skills": ["coding"] }),
-            StatusCode::UNPROCESSABLE_ENTITY,
-        ),
-        (
-            serde_json::json!({ "step": "develop", "skills": ["coding"], "model": "" }),
-            StatusCode::BAD_REQUEST,
-        ),
-        (
-            serde_json::json!({ "step": "develop", "skills": ["coding"], "model": "default" }),
-            StatusCode::BAD_REQUEST,
-        ),
-        (
-            serde_json::json!({ "step": "develop", "skills": ["coding"], "model": "stub: " }),
-            StatusCode::BAD_REQUEST,
-        ),
-    ] {
-        let err = h
-            .error(
-                post_json(
-                    &format!("/v1/goals/{}/tasks", goal.id),
-                    serde_json::json!({ "title": "A task", "agents": [develop] }),
-                ),
-                status,
-            )
-            .await;
-        assert!(err.error.message.contains("model"), "{}", err.error.message);
-    }
-
     // And so is an edit: `default` used to clear the pin, and there is no
     // longer anything to clear it to.
+    let parent = parent_with(&h, serde_json::json!({ "model": "stub:model-one" })).await;
     let task = task_on(
         &h,
-        &goal,
+        &parent,
         serde_json::json!({ "model": "stub:model-two" }),
         serde_json::json!({ "model": "stub:model-one" }),
     )
@@ -258,13 +230,7 @@ async fn a_bare_agent_is_refused_wherever_a_model_is_written() {
 
     let err = h
         .error(
-            post_json(
-                "/v1/goals",
-                serde_json::json!({"linked": {"origin_goal_id": "01arz3ndektsv4rrffq69g5fav"}, "title": "Ship it",
-                    "repository_id": repo.id,
-                    "model": "stub",
-                }),
-            ),
+            create_on(&repo.id, serde_json::json!({ "model": "stub" })),
             StatusCode::BAD_REQUEST,
         )
         .await;
@@ -281,10 +247,10 @@ async fn a_bare_agent_is_refused_wherever_a_model_is_written() {
 #[tokio::test]
 async fn a_task_staffs_each_agent_on_its_own_pin() {
     let h = harness().await;
-    let goal = goal_on(&h, serde_json::json!({ "model": "stub:model-one" })).await;
+    let parent = parent_with(&h, serde_json::json!({ "model": "stub:model-one" })).await;
     let task = task_on(
         &h,
-        &goal,
+        &parent,
         serde_json::json!({ "model": "stub:model-two", "effort": "high" }),
         serde_json::json!({ "model": "stub:model-three" }),
     )
@@ -305,10 +271,10 @@ async fn a_task_staffs_each_agent_on_its_own_pin() {
 #[tokio::test]
 async fn an_edit_moves_the_pin_whole() {
     let h = harness().await;
-    let goal = goal_on(&h, serde_json::json!({ "model": "stub:model-one" })).await;
+    let parent = parent_with(&h, serde_json::json!({ "model": "stub:model-one" })).await;
     let task = task_on(
         &h,
-        &goal,
+        &parent,
         serde_json::json!({ "model": "stub:model-two", "effort": "high" }),
         serde_json::json!({ "model": "stub:model-one" }),
     )
@@ -340,16 +306,9 @@ async fn an_edit_moves_the_pin_whole() {
 async fn a_model_naming_no_agent_is_refused_by_name() {
     let h = harness().await;
     let repo = h.repository(&h.dir.path().join("repo")).await;
-    let goal_with = |pin: serde_json::Value| {
-        let mut body = serde_json::json!({ "title": "Ship it", "repository_id": repo.id,
-            "linked": {"origin_goal_id": "01arz3ndektsv4rrffq69g5fav"} });
-        merge(&mut body, pin);
-        post_json("/v1/goals", body)
-    };
-
     let err = h
         .error(
-            goal_with(serde_json::json!({ "model": "claude-opus-5" })),
+            create_on(&repo.id, serde_json::json!({ "model": "claude-opus-5" })),
             StatusCode::BAD_REQUEST,
         )
         .await;
@@ -364,7 +323,7 @@ async fn a_model_naming_no_agent_is_refused_by_name() {
     // refusal says where the agents are.
     let err = h
         .error(
-            goal_with(serde_json::json!({ "model": "llama:x" })),
+            create_on(&repo.id, serde_json::json!({ "model": "llama:x" })),
             StatusCode::BAD_REQUEST,
         )
         .await;
@@ -382,13 +341,17 @@ async fn a_model_naming_no_agent_is_refused_by_name() {
 #[tokio::test]
 async fn a_model_is_stored_as_typed_whatever_the_catalogs_list() {
     let h = harness().await;
-    let goal = goal_on(&h, serde_json::json!({ "model": "stub:ollama/llama3:8b" })).await;
-    assert_eq!(goal.model, "stub:ollama/llama3:8b");
+    let parent = parent_with(&h, serde_json::json!({ "model": "stub:ollama/llama3:8b" })).await;
+    assert_eq!(parent.agents[0].model, "stub:ollama/llama3:8b");
 
-    let session = h.launcher.spawn_orchestrator(&goal.id).await.unwrap();
+    let session = orchestrator(&h, &parent).await;
     assert_eq!(session.model, "stub:ollama/llama3:8b");
     let launch = h.launch_file(&session.id).expect("a launch file");
     assert_eq!(launch.model, "ollama/llama3:8b");
+
+    let typed = serde_json::json!({ "model": "stub:ollama/llama3:8b" });
+    let task = task_on(&h, &parent, typed.clone(), typed).await;
+    assert_eq!(agent(&task, "develop").model, "stub:ollama/llama3:8b");
 }
 
 /// An effort belongs to a model, so it is checked against the one it will run
@@ -400,13 +363,9 @@ async fn an_effort_is_checked_against_the_model_it_runs_at() {
 
     let err = h
         .error(
-            post_json(
-                "/v1/goals",
-                serde_json::json!({"linked": {"origin_goal_id": "01arz3ndektsv4rrffq69g5fav"}, "title": "Ship it",
-                    "repository_id": repo.id,
-                    "model": "stub:old-model",
-                    "effort": "nonsense",
-                }),
+            create_on(
+                &repo.id,
+                serde_json::json!({ "model": "stub:old-model", "effort": "nonsense" }),
             ),
             StatusCode::BAD_REQUEST,
         )
@@ -425,10 +384,10 @@ async fn an_effort_is_checked_against_the_model_it_runs_at() {
 #[tokio::test]
 async fn an_edit_runs_the_same_model_at_another_effort_and_default_clears_it() {
     let h = harness().await;
-    let goal = goal_on(&h, serde_json::json!({ "model": "stub:model-one" })).await;
+    let parent = parent_with(&h, serde_json::json!({ "model": "stub:model-one" })).await;
     let task = task_on(
         &h,
-        &goal,
+        &parent,
         serde_json::json!({ "model": "stub:model-two", "effort": "high" }),
         serde_json::json!({ "model": "stub:model-one" }),
     )
@@ -467,7 +426,7 @@ async fn an_edit_runs_the_same_model_at_another_effort_and_default_clears_it() {
 }
 
 /// A model the user turned off remains a manual choice, without silently
-/// turning it back on: the goal, task creation, and task edit each keep its
+/// turning it back on: the create and the edit of a task each keep its
 /// disabled state. Automated staffing still uses the filtered MCP catalog.
 #[tokio::test]
 async fn a_model_that_is_turned_off_is_manual_only() {
@@ -476,10 +435,10 @@ async fn a_model_that_is_turned_off_is_manual_only() {
     let off = "stub:old-model";
     let on = "stub:new-model";
 
-    let goal = goal_on(&h, serde_json::json!({ "model": on })).await;
+    let parent = parent_with(&h, serde_json::json!({ "model": on })).await;
     let task = task_on(
         &h,
-        &goal,
+        &parent,
         serde_json::json!({ "model": off }),
         serde_json::json!({ "model": on }),
     )
@@ -495,16 +454,15 @@ async fn a_model_that_is_turned_off_is_manual_only() {
         )
         .await;
 
-    // A manually created goal keeps the disabled choice disabled.
+    // A manually created task keeps the disabled choice disabled.
     let repo = h.repository(&h.git_repo("second")).await;
-    let manual_goal: GoalDto = h
-        .create_goal(serde_json::json!({
-            "title": "Ship it",
-            "repository_id": repo.id,
-            "model": off,
-        }))
+    let manual: TaskDto = h
+        .json(
+            create_on(&repo.id, serde_json::json!({ "model": off })),
+            StatusCode::CREATED,
+        )
         .await;
-    assert_eq!(manual_goal.model, off);
+    assert_eq!(agent(&manual, "develop").model, off);
     let catalog: Vec<ModelDto> = h.json(get("/v1/models"), StatusCode::OK).await;
     assert!(
         !catalog
@@ -529,8 +487,9 @@ async fn a_model_that_is_turned_off_is_manual_only() {
         let _: TaskDto = h
             .json(
                 post_json(
-                    &format!("/v1/goals/{}/tasks", goal.id),
-                    serde_json::json!({ "title": "A task", "host": "local", "agents": agents }),
+                    "/v1/tasks",
+                    serde_json::json!({ "title": "A task", "parent_id": parent.id,
+                        "host": "local", "agents": agents }),
                 ),
                 StatusCode::CREATED,
             )
@@ -552,7 +511,7 @@ async fn a_model_that_is_turned_off_is_manual_only() {
 
     // The orchestrator cannot put the same disabled choice back into a plan,
     // even if it names the id rather than taking the filtered MCP catalog.
-    let orchestrator = h.launcher.spawn_orchestrator(&goal.id).await.unwrap();
+    let orchestrator = orchestrator(&h, &parent).await;
     let mut automatic = patch_json(
         &format!("/v1/tasks/{}", task.id),
         serde_json::json!({
@@ -570,8 +529,8 @@ async fn a_model_that_is_turned_off_is_manual_only() {
 }
 
 /// A discovered catalog id — `<agent-id>:<model>`, the id `GET /v1/models`
-/// serves — pins agents through the public API: the goal and the task take
-/// it, spell it back whole, and the launch it produces runs the registry
+/// serves — pins agents through the public API: each task takes
+/// it, spells it back whole, and the launch it produces runs the registry
 /// agent's command with the bare model half pinned. An id naming no
 /// registry agent stays refused.
 #[tokio::test]
@@ -581,19 +540,19 @@ async fn a_discovered_catalog_id_pins_agents_through_the_api() {
     let h = harness().home(registry_home(&stub)).discover_agents().await;
     discovery_settled(&h, &stub).await;
 
-    // The goal takes the id and spells it back whole.
-    let goal = goal_on(
+    // The parent spells the id back whole.
+    let parent = parent_with(
         &h,
         serde_json::json!({ "model": "stub:old-model", "effort": "low" }),
     )
     .await;
-    assert_eq!(goal.model, "stub:old-model");
-    assert_eq!(goal.effort.as_deref(), Some("low"));
+    assert_eq!(parent.agents[0].model, "stub:old-model");
+    assert_eq!(parent.agents[0].effort.as_deref(), Some("low"));
 
     // So does a task's agent, on creation and on an edit.
     let task = task_on(
         &h,
-        &goal,
+        &parent,
         serde_json::json!({ "model": "stub:old-model" }),
         serde_json::json!({ "model": "stub:old-model", "effort": "low" }),
     )
@@ -615,7 +574,7 @@ async fn a_discovered_catalog_id_pins_agents_through_the_api() {
 
     // The pin reaches the registry command: the orchestrator spawned off it
     // runs the stub, with the bare model and effort halves pinned.
-    let session = h.launcher.spawn_orchestrator(&goal.id).await.unwrap();
+    let session = orchestrator(&h, &parent).await;
     assert_eq!(session.model, "stub:old-model");
     eventually(TIMEOUT, "the stub to be launched and pinned", || async {
         stub.calls_of("session/set_config_option").len() >= 2
@@ -656,13 +615,9 @@ async fn a_discovered_models_effort_choices_bound_its_pin() {
     let repo = h.repository(&h.dir.path().join("plain-repo")).await;
     let err = h
         .error(
-            post_json(
-                "/v1/goals",
-                serde_json::json!({"linked": {"origin_goal_id": "01arz3ndektsv4rrffq69g5fav"}, "title": "Ship it",
-                    "repository_id": repo.id,
-                    "model": "stub:old-model",
-                    "effort": "wild",
-                }),
+            create_on(
+                &repo.id,
+                serde_json::json!({ "model": "stub:old-model", "effort": "wild" }),
             ),
             StatusCode::BAD_REQUEST,
         )
@@ -677,13 +632,18 @@ async fn a_discovered_models_effort_choices_bound_its_pin() {
 
     // A model discovery never listed is free text: the agent is real, and
     // the model and effort halves are handed on as typed.
-    let goal = goal_on(
-        &h,
-        serde_json::json!({ "model": "stub:unlisted-model", "effort": "anything" }),
-    )
-    .await;
-    assert_eq!(goal.model, "stub:unlisted-model");
-    assert_eq!(goal.effort.as_deref(), Some("anything"));
+    let unlisted: TaskDto = h
+        .json(
+            create_on(
+                &repo.id,
+                serde_json::json!({ "model": "stub:unlisted-model", "effort": "anything" }),
+            ),
+            StatusCode::CREATED,
+        )
+        .await;
+    let develop = agent(&unlisted, "develop");
+    assert_eq!(develop.model, "stub:unlisted-model");
+    assert_eq!(develop.effort.as_deref(), Some("anything"));
 }
 
 /// A manually chosen discovered model stays available under the same catalog
@@ -704,12 +664,11 @@ async fn a_discovered_model_turned_off_can_be_manually_pinned() {
         .await;
 
     let repo = h.repository(&h.dir.path().join("plain-repo")).await;
-    let goal: GoalDto = h
-        .create_goal(serde_json::json!({
-            "title": "Ship it",
-            "repository_id": repo.id,
-            "model": "stub:old-model",
-        }))
+    let task: TaskDto = h
+        .json(
+            create_on(&repo.id, serde_json::json!({ "model": "stub:old-model" })),
+            StatusCode::CREATED,
+        )
         .await;
-    assert_eq!(goal.model, "stub:old-model");
+    assert_eq!(agent(&task, "develop").model, "stub:old-model");
 }

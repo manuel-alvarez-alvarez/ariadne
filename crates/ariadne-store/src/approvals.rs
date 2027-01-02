@@ -3,7 +3,7 @@
 
 use ariadne_core::{Actor, TaskStatus, TaskWait};
 
-use crate::{Change, GoalStep, Result, Store, StoreError, Task, TaskTransition};
+use crate::{Change, Result, Store, StoreError, Task, TaskStep, TaskTransition};
 
 /// How the completion that a task waits on passed the gate of its step, for
 /// the second check of that gate at the approval.
@@ -18,7 +18,7 @@ pub struct PassedCompletion {
 /// The step that a failure of step `at` goes to (workflows, "Failure target
 /// of a step"): the nearest step above it that is no parallel step. None where
 /// the step has no agent step above it.
-pub fn failure_target(steps: &[GoalStep], at: usize) -> Option<&GoalStep> {
+pub fn failure_target(steps: &[TaskStep], at: usize) -> Option<&TaskStep> {
     steps
         .get(..at)?
         .iter()
@@ -204,7 +204,7 @@ impl Store {
         .await?)
     }
 
-    fn current_step(task: &Task, steps: &[GoalStep]) -> Result<usize> {
+    fn current_step(task: &Task, steps: &[TaskStep]) -> Result<usize> {
         steps
             .iter()
             .position(|step| Some(&step.id) == task.step.as_ref())

@@ -718,7 +718,7 @@ it("shows a far task once, though its source and its worker both list it", async
     id: "far-task",
     title: "Far loose task",
     execution_context: {
-      source_goal: null,
+      source_parent: null,
       source_daemon_id: "source",
       execution_owner: "worker",
       workflow: { name: "saved", steps: [] },
@@ -837,7 +837,7 @@ it("labels a far task on its row by the host that holds its daemon id, not its e
           title: "Remote",
           host_daemon_id: BOX_ID,
           execution_context: {
-            source_goal: null,
+            source_parent: null,
             source_daemon_id: LOCAL_ID,
             execution_owner: LOCAL_ID,
             workflow: { name: "saved", steps: [] },
@@ -888,7 +888,7 @@ it("labels a far task of an unconfigured worker as an unknown host on its row", 
       title: "Remote",
       host_daemon_id: "unknown-worker",
       execution_context: {
-        source_goal: null,
+        source_parent: null,
         source_daemon_id: "source",
         execution_owner: "unknown-worker",
         workflow: { name: "saved", steps: [] },
@@ -934,7 +934,7 @@ it("withholds far copies and the task count until daemon identities arrive", asy
     id: "far",
     title: "Pending far work",
     execution_context: {
-      source_goal: null,
+      source_parent: null,
       source_daemon_id: "source",
       execution_owner: "worker",
       workflow: { name: "saved", steps: [] },
@@ -960,7 +960,7 @@ it("keeps a far task when another host has no identity", async () => {
     id: "far",
     title: "Kept far work",
     execution_context: {
-      source_goal: null,
+      source_parent: null,
       source_daemon_id: "source",
       execution_owner: "worker",
       workflow: { name: "saved", steps: [] },

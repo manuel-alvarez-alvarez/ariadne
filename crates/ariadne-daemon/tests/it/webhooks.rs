@@ -26,14 +26,14 @@ async fn the_listener_binds_a_separate_random_or_fixed_port_and_serves_no_api() 
     let client = reqwest::Client::new();
     assert_eq!(
         client
-            .get(format!("http://{api_address}/v1/goals"))
+            .get(format!("http://{api_address}/v1/tasks"))
             .send()
             .await
             .unwrap()
             .status(),
         StatusCode::OK
     );
-    for path in ["/v1/goals", "/docs", "/api-docs/openapi.json"] {
+    for path in ["/v1/tasks", "/docs", "/api-docs/openapi.json"] {
         assert_eq!(
             client
                 .get(format!("http://{}{path}", listen.address()))

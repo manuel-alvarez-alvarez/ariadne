@@ -126,26 +126,16 @@ impl Store {
             .await?;
         }
         tx.commit().await?;
-        let goal_id = task.goal_id.filter(|goal| !goal.is_empty());
         for (subtask, parent_id) in tree.drain(..) {
             self.publish(Change::TaskDeleted {
                 id: subtask,
-                goal_id: None,
                 parent_id,
             });
         }
         self.publish(Change::TaskDeleted {
             id: id.to_string(),
-            goal_id: goal_id.clone(),
             parent_id: task.parent_id.clone(),
         });
-        // The goal counts its tasks and their spend. The goal of a worker's
-        // copy is not here.
-        if let Some(goal_id) = goal_id
-            && self.get_goal(&goal_id).await.is_ok()
-        {
-            self.publish_goal_update(&goal_id).await?;
-        }
         Ok(())
     }
 }

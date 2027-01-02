@@ -17,7 +17,6 @@ use crate::http::convert::task_dtos_of;
 pub(crate) async fn items(store: &Store) -> Result<Vec<AttentionItemDto>> {
     let mut waiting = store
         .list_tasks(TaskFilter {
-            goal_id: None,
             status: Some(TaskStatus::InProgress),
         })
         .await?;
@@ -68,7 +67,6 @@ pub(crate) async fn items(store: &Store) -> Result<Vec<AttentionItemDto>> {
                 id: task.id.clone(),
                 label: task.title,
                 task_id: None,
-                goal_id: None,
             }],
             target: AttentionTarget::Task { task_id: task.id },
         });

@@ -4,11 +4,10 @@
 
 use std::str::FromStr;
 
-use ariadne_core::plan_document::{PlanDocumentAuthor, PlanProblem};
 use ariadne_core::workflow::StepGate;
 use ariadne_core::{
-    Actor, AttentionReason, ForgeKind, GoalStatus, Landing, PermissionMode, Seat, SessionStatus,
-    SkillScope, SpecificationTool, TaskStatus, TaskWait,
+    Actor, AttentionReason, ForgeKind, Landing, PermissionMode, Seat, SessionStatus, SkillScope,
+    SpecificationTool, TaskStatus, TaskWait,
 };
 
 use crate::defaults::{
@@ -46,7 +45,6 @@ macro_rules! enum_columns {
 }
 
 enum_columns! {
-    Goal { status: GoalStatus }
     Task {
         status: TaskStatus,
         landing: Landing,
@@ -135,23 +133,6 @@ impl Skill {
     pub fn seat(&self) -> SkillSeat {
         SkillSeat::of(&self.name)
     }
-}
-
-/// One saved revision of the plan document of a goal (plan-documents).
-#[derive(Debug, Clone)]
-pub struct PlanDocument {
-    pub goal_id: String,
-    /// Counts from 1 for each goal.
-    pub revision: i64,
-    pub author: PlanDocumentAuthor,
-    pub text: String,
-    /// What the check of the save found, in the order of the lines.
-    pub problems: Vec<PlanProblem>,
-    /// The revision that the user approved, whichever one this is.
-    pub approved_revision: Option<i64>,
-    /// The highest revision before this one saved by the other author, or
-    /// none where the other author saved none before it.
-    pub other_author_revision: Option<i64>,
 }
 
 /// Where a skill's work sits: the orchestrator's seat, a task agent's, a
@@ -402,7 +383,7 @@ pub struct LearnedPermission {
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct Repository {
     pub auto_merge: bool,
-    /// The workflow a new goal runs on where its request names none
+    /// The workflow a new task runs on where its request names none
     /// (workflows): a name of the catalog.
     pub default_workflow: String,
     pub id: String,
@@ -471,7 +452,7 @@ impl Repository {
     }
 }
 
-/// The model, and optionally the effort, that a goal's orchestrator or one
+/// The model, and optionally the effort, that one
 /// of a task's agents runs on.
 ///
 /// The model is `<agent>:<model>` (`ariadne_core::models::ModelRef`): the id
@@ -495,56 +476,11 @@ impl AgentPin {
 }
 
 #[derive(Debug, Clone, sqlx::FromRow)]
-pub struct Goal {
-    pub repository_id: String,
-    /// The base branch its create named, which never changes. None = the
-    /// base branch of its repository. Read through [`Goal::base_in_effect`].
-    pub base_branch: Option<String>,
-    /// The workflow every task of this goal runs on (workflows): a name of the
-    /// catalog, whose columns the goal snapshotted into its `goal_steps` when
-    /// it was created. Read with [`crate::Store::goal_steps`].
-    pub workflow: String,
-    pub id: String,
-    pub title: String,
-    pub title_source: Option<String>,
-    pub description: String,
-    pub issue_url: Option<String>,
-    pub status: String,
-    /// Whether this goal has an orchestrator for its lifetime.
-    pub orchestrated: bool,
-    /// The goal on the daemon that supplies tasks to this linked goal.
-    pub origin_goal_id: Option<String>,
-    /// Model this goal's orchestrator runs on, `<agent>:<model>`.
-    pub model: String,
-    /// Effort that model is run at. None = whatever the agent runs it at.
-    pub effort: Option<String>,
-    pub created_at: String,
-    pub updated_at: String,
-    /// The goal's failed and stalled task ids, each with the id of the
-    /// `task_transitions` row that moved it to `failed` when the
-    /// orchestrator's own `session/prompt` turn confirmed it (a JSON
-    /// array of `[id, transition id]` pairs). See
-    /// [`crate::Store::confirm_goal_orchestrator_answered`].
-    pub orchestrator_answered_failed_task_ids: Option<String>,
-    /// When `scheduler::goals::orchestrator_could_not_start` gave up on
-    /// this goal's orchestrator, distinct from the `disconnected` flag a
-    /// mere crash raises. `None` while automatic recovery still owns it.
-    pub orchestrator_given_up_at: Option<String>,
-    /// Whether that give-up was the watchdog's own exhausted-relaunch
-    /// decision (`scheduler::quiet::relaunch_wedged`, a session that
-    /// started and then stopped answering) rather than
-    /// `orchestrator_could_not_start`'s (one that never got off the
-    /// ground). Meaningless while `orchestrator_given_up_at` is `None`.
-    pub orchestrator_given_up_wedged: bool,
-}
-
-#[derive(Debug, Clone, sqlx::FromRow)]
 pub struct Task {
     /// The column the task is in while it is `in_progress`; None before its
     /// first column and once it has ended.
     pub step: Option<String>,
     pub id: String,
-    pub goal_id: Option<String>,
     pub repo_id: String,
     pub title: String,
     pub title_source: Option<String>,
@@ -552,9 +488,8 @@ pub struct Task {
     pub description: String,
     pub status: String,
     pub branch: String,
-    /// The base branch the create of a goal-less task named, which never
-    /// changes. None = the base of its goal or of its repository. Read
-    /// through [`crate::Store::task_base_branch`].
+    /// The base branch that the create of a task with no parent named, which
+    /// never changes. None = the base of its repository. Read through [`crate::Store::task_base_branch`].
     pub base_branch: Option<String>,
     pub worktree_path: Option<String>,
     pub stalled: i64,
@@ -573,14 +508,12 @@ pub struct Task {
     pub updated_at: String,
     /// The host a far task runs on (hosts). None for a task on this daemon.
     pub host: Option<String>,
-    /// The linked goal on the host, once the far task is sent there.
-    pub far_goal_id: Option<String>,
     /// The task on the host, once the far task is sent there.
     pub far_task_id: Option<String>,
     /// 1 while the host of a far task is not `ready`.
     pub host_unreachable: i64,
-    /// On a linked goal, the id of the far task on the goal's daemon that
-    /// this task runs.
+    /// On the host of a linked task of the release before, the id of the far
+    /// task on the daemon that sent it.
     pub origin_task_id: Option<String>,
     /// The task that this one is a subtask of. None for a task with no
     /// parent.
@@ -612,7 +545,7 @@ impl Task {
     /// gate is the one of the landing of the task (workflows, "Rules of a
     /// landing step"). None where the step has no such gate, or one that this
     /// release does not know.
-    pub fn gate_of(&self, step: &GoalStep) -> Option<StepGate> {
+    pub fn gate_of(&self, step: &TaskStep) -> Option<StepGate> {
         let gate = step
             .gates()
             .ok()?
@@ -629,7 +562,7 @@ impl Task {
     }
 
     /// Whether `step` of this task keeps a request until it merges.
-    pub fn keeps_request(&self, step: &GoalStep) -> bool {
+    pub fn keeps_request(&self, step: &TaskStep) -> bool {
         self.gate_of(step) == Some(StepGate::RequestMerged)
     }
 
@@ -656,8 +589,8 @@ impl Task {
 /// need; everything about the work itself comes from its skills.
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct TaskAgent {
-    /// The id of the column this agent works, one of the task's goal's
-    /// `goal_steps`.
+    /// The id of the column this agent works, one of the saved
+    /// steps of the task.
     pub step: String,
     pub id: String,
     pub task_id: String,
@@ -677,15 +610,13 @@ pub struct AgentSession {
     /// The location that owns the current agent process.
     pub place: Option<String>,
     pub id: String,
-    pub goal_id: Option<String>,
     pub task_id: Option<String>,
     pub seat: Option<String>,
-    /// The staffed agent this session runs, or None for an orchestrator,
-    /// which no task staffs.
+    /// The staffed agent this session runs, or None for a session that no
+    /// task staffs.
     pub task_agent_id: Option<String>,
     /// Model this session runs on, `<agent>:<model>`. Taken from the pin its
-    /// seat carries — the goal for an orchestrator, the staffed agent
-    /// otherwise — when the session is created, and never rewritten, so no
+    /// seat carries when the session is created, and never rewritten, so no
     /// later edit moves a running conversation onto another model.
     pub model: String,
     /// Effort this session's model is run at, copied off the same pin as
@@ -718,8 +649,8 @@ pub struct AgentSession {
     /// the same seat on another pin, in a new conversation.
     pub switched_from: Option<String>,
     /// The pull request this session watches (pull-requests), or None for a
-    /// session of a goal, a task or nothing at all. A pull request session has
-    /// no goal, no task and no staffed agent.
+    /// session of a task or of nothing at all. A pull request session has no
+    /// task and no staffed agent.
     pub pull_request_id: Option<String>,
     /// The version of the installed agent that this session's process runs
     /// (agent-install). None for a custom agent.
@@ -740,7 +671,7 @@ impl AgentSession {
     }
 
     /// Whether this is the session of the orchestrator of a task: the agent
-    /// of a fan-out step. The orchestrator of a goal has no task.
+    /// of a fan-out step.
     pub fn orchestrates_task(&self) -> bool {
         self.seat() == Some(Seat::Orchestrator) && self.task_id.is_some()
     }
@@ -915,9 +846,8 @@ pub struct PullRequestRow {
     pub reviewer_given_up_at: Option<String>,
     /// Whether that give-up was the watchdog's own exhausted-relaunch
     /// decision rather than `start_pull_request_session`'s own
-    /// spawn-retry exhaustion — the same distinction, for the same
-    /// reason, as `Goal::orchestrator_given_up_wedged`. Meaningless while
-    /// `reviewer_given_up_at` is `None`.
+    /// spawn-retry exhaustion. Meaningless while `reviewer_given_up_at` is
+    /// `None`.
     pub reviewer_given_up_wedged: bool,
     /// When automatic recovery gave up on this request's keeper session.
     /// `None` while automatic recovery still owns that seat.
@@ -1224,10 +1154,9 @@ pub struct PullRequestComment {
     pub from_review: bool,
 }
 
-/// A column captured when a goal starts.
+/// A step that a task saved when it was created.
 #[derive(Debug, Clone, sqlx::FromRow)]
-pub struct GoalStep {
-    pub goal_id: String,
+pub struct TaskStep {
     pub ordinal: i64,
     pub id: String,
     pub title: String,
@@ -1241,19 +1170,19 @@ pub struct GoalStep {
     pub session: Option<String>,
     /// JSON array of the gates of the step, in the order of the document:
     /// none, one, or `approved` with a second one. Read through
-    /// [`Task::gate_of`] and [`GoalStep::needs_approval`].
+    /// [`Task::gate_of`] and [`TaskStep::needs_approval`].
     pub gates: String,
     /// The steps of each subtask of a fan-out step, as the task saved them.
-    /// None for each other step, and for a column of a goal.
+    /// None for each other step.
     #[sqlx(skip)]
-    pub subflow: Option<Vec<GoalStep>>,
+    pub subflow: Option<Vec<TaskStep>>,
     /// The members of a parallel step, in the order of its list, as the task
-    /// saved them. Empty for each other step, and for a column of a goal.
+    /// saved them. Empty for each other step.
     #[sqlx(skip)]
-    pub members: Vec<GoalStep>,
+    pub members: Vec<TaskStep>,
 }
 
-impl GoalStep {
+impl TaskStep {
     /// The gates of the step, in the order of the document. Invalid where the
     /// row names one that this release does not know.
     pub fn gates(&self) -> crate::Result<Vec<StepGate>> {
@@ -1285,8 +1214,8 @@ impl GoalStep {
         !self.members.is_empty()
     }
 
-    /// The row of a step, with its members and with no subflow. Its task or
-    /// its goal comes with the insert.
+    /// The row of a step, with its members and with no subflow. Its task
+    /// comes with the insert.
     pub(crate) fn of(ordinal: usize, step: &ariadne_core::workflow::WorkflowStep) -> Self {
         let members = step.members.iter().enumerate();
         Self {
@@ -1295,7 +1224,6 @@ impl GoalStep {
                 .map(|(ordinal, member)| Self {
                     subflow: None,
                     members: Vec::new(),
-                    goal_id: String::new(),
                     ordinal: ordinal as i64,
                     id: member.id.clone(),
                     title: member.title.clone(),
@@ -1306,7 +1234,6 @@ impl GoalStep {
                     gates: "[]".into(),
                 })
                 .collect(),
-            goal_id: String::new(),
             ordinal: ordinal as i64,
             id: step.id.clone(),
             title: step.title.clone(),

@@ -720,7 +720,6 @@ mod tests {
     fn published(dto: AgentEventDto) -> BusEvent {
         BusEvent {
             event: DomainEvent::AgentEvent(AgentEventSummaryDto::from(&dto)),
-            goal_id: None,
             task_id: None,
             recorded: Some(Arc::new(dto)),
         }
@@ -782,13 +781,12 @@ mod tests {
     /// A session of its own in the store, so its stored events take their
     /// ids from the generator the live events take theirs from.
     async fn session_in(store: &Store) -> String {
-        let repository = store
+        store
             .create_repository(ariadne_store::NewRepository {
                 auto_merge: None,
                 landing: None,
                 specification: None,
-                // A goal runs no subflow, so it cannot run on `specification`.
-                default_workflow: Some("develop-review-land".into()),
+                default_workflow: None,
                 path: "/tmp/probe".into(),
                 base_branch: "main".into(),
                 description: None,
@@ -796,26 +794,10 @@ mod tests {
             })
             .await
             .unwrap();
-        let goal = store
-            .create_goal(ariadne_store::NewGoal {
-                base_branch: None,
-                workflow: None,
-                issue_url: None,
-                title: "probe".into(),
-                description: String::new(),
-                repository_id: repository.id.clone(),
-                pin: ariadne_store::AgentPin {
-                    model: "stub:test-model".into(),
-                    effort: None,
-                },
-            })
-            .await
-            .unwrap();
         store
             .create_session(ariadne_store::NewSession {
-                goal_id: Some(goal.id.clone()),
                 task_id: None,
-                seat: Some(ariadne_core::Seat::Orchestrator),
+                seat: Some(ariadne_core::Seat::Agent),
                 task_agent_id: None,
                 model: "stub:test-model".into(),
                 effort: None,

@@ -424,8 +424,8 @@ async fn no_agent_can_approve() {
     let h = harness().await;
     let (task, agent) = gated_task(&h, "approved").await;
     h.complete_step(&task, &agent, "Ready.").await;
-    let goal = h.store.task_goal(&task).await.unwrap();
-    let orchestrator = h.orchestrator_session(&goal).await;
+    let parent = h.store.parent_of(&task).await.unwrap().unwrap();
+    let orchestrator = h.orchestrator_session(&parent).await;
     for session in [&agent, &orchestrator] {
         for (route, body) in [
             ("approve", json!({})),

@@ -87,7 +87,7 @@ async fn the_orchestrator_may_not_fail_a_task_and_the_task_stays_where_it_was() 
     let h = harness().await;
     let cast = h.active_cast().await;
     h.advance_to(&cast.task, "review").await;
-    let orchestrator = h.orchestrator_session(&cast.goal).await;
+    let orchestrator = h.orchestrator_session(&cast.parent).await;
 
     let refusal = h
         .error(

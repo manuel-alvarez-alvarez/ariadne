@@ -1114,7 +1114,7 @@ mod tests {
             "/v1/sessions/s1",
             get(|| async {
                 axum::Json(json!({
-                    "id": "s1", "goal_id": null, "task_id": null, "seat": "agent",
+                    "id": "s1", "task_id": null, "seat": "agent",
                     "worktree": "/w", "model": "claude-acp:opus", "effort": null,
                     "agent_session_id": null, "status": "running",
                     "created_at": "2026-11-27T10:00:00Z", "updated_at": "2026-11-27T10:00:00Z",
@@ -1144,13 +1144,13 @@ mod tests {
     async fn the_session_is_named_by_its_task_title_seat_and_step() {
         let router = Router::new().route(
             "/v1/tasks/t1",
-            get(|| async { axum::Json(crate::commands::fixtures::task("t1", "g1")) }),
+            get(|| async { axum::Json(crate::commands::fixtures::task("t1")) }),
         );
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
         let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
         let client = Client::tcp(format!("http://{address}"));
-        let row = crate::commands::fixtures::session("s1", "g1", Some("t1"));
+        let row = crate::commands::fixtures::session("s1", Some("t1"));
 
         let name = session_name_of(&client, &row).await;
         server.abort();
@@ -1162,7 +1162,7 @@ mod tests {
     /// session with no task runs on this daemon.
     #[tokio::test]
     async fn the_host_of_the_session_is_the_host_of_its_task() {
-        let mut task = serde_json::to_value(crate::commands::fixtures::task("t1", "g1")).unwrap();
+        let mut task = serde_json::to_value(crate::commands::fixtures::task("t1")).unwrap();
         task["host"] = json!("build");
         let router =
             Router::new().route("/v1/tasks/t1", get(move || async move { axum::Json(task) }));
@@ -1170,8 +1170,8 @@ mod tests {
         let address = listener.local_addr().unwrap();
         let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
         let client = Client::tcp(format!("http://{address}"));
-        let tasked = crate::commands::fixtures::session("s1", "g1", Some("t1"));
-        let untasked = crate::commands::fixtures::session("s2", "g1", None);
+        let tasked = crate::commands::fixtures::session("s1", Some("t1"));
+        let untasked = crate::commands::fixtures::session("s2", None);
 
         let tasked = session_host(&client, &tasked).await;
         let untasked = session_host(&client, &untasked).await;
@@ -1203,11 +1203,11 @@ mod tests {
         let address = listener.local_addr().unwrap();
         let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
         let client = Client::tcp(format!("http://{address}"));
-        let mut pulled = crate::commands::fixtures::session("s1", "g1", Some("t1"));
+        let mut pulled = crate::commands::fixtures::session("s1", Some("t1"));
         pulled.pull_request_id = Some("p1".into());
         pulled.seat = Some(ariadne_core::Seat::Keeper);
         pulled.step = None;
-        let lost = crate::commands::fixtures::session("s2", "g1", Some("gone"));
+        let lost = crate::commands::fixtures::session("s2", Some("gone"));
 
         let pulled = session_name_of(&client, &pulled).await;
         let lost = session_name_of(&client, &lost).await;

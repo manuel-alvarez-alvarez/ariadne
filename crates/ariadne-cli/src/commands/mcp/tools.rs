@@ -15,7 +15,6 @@ use rmcp::model::{CallToolResult, ContentBlock};
 use rmcp::{ErrorData as McpError, schemars, tool, tool_router};
 
 use ariadne_api::explanations::{AnchorDto, AnchorSide, StepDto, SubmitExplanationRequest};
-use ariadne_api::goals::SetTitleRequest;
 use ariadne_api::pull_requests::{
     EscalateCommentRequest, ReplyCommentRequest, ReviewCommentRequest, SubmitReviewRequest,
 };
@@ -507,7 +506,7 @@ impl AriadneMcp {
         let work = self
             .put(
                 &self.task_path(None, "/title")?,
-                &SetTitleRequest { title: req.title },
+                &ariadne_api::tasks::SetTitleRequest { title: req.title },
             )
             .await?;
         json_result(serde_json::json!({"id": work["id"], "title": work["title"]}))
@@ -1964,7 +1963,7 @@ mod tests {
     async fn the_skill_catalog_excludes_orchestrator_only_skills() {
         let (endpoint, seen) = recording_daemon_answering(
             r#"[
-                {"name":"orchestration","seat":"orchestrator","summary":"Plan a goal.","document":"","document_is_default":true,"builtin":true,"created_at":"","updated_at":""},
+                {"name":"orchestration","seat":"orchestrator","summary":"Plan a task.","document":"","document_is_default":true,"builtin":true,"created_at":"","updated_at":""},
                 {"name":"pr-reviewer","seat":"pull_request","summary":"Review.","document":"Review\n\nA document.","document_is_default":true,"builtin":true,"created_at":"","updated_at":""},
                 {"name":"explainer","seat":"explainer","summary":"Explain.","document":"Explain\n\nA document.","document_is_default":true,"builtin":true,"created_at":"","updated_at":""},
                 {"name":"pr-babysit","seat":"task","summary":"Keep a request.","document":"Babysit\n\nA document.","document_is_default":true,"builtin":true,"created_at":"","updated_at":""},

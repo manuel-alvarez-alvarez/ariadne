@@ -33,16 +33,20 @@ use common::{Cast, Harness, TIMEOUT, eventually, harness, post_json};
 async fn briefed_develop(h: &Harness, pin: &str) -> (AgentSession, String) {
     h.git_repo("repo");
     let cast = h.cast_pinned(pin).await;
-    let goal = h.activate(&cast.goal).await;
+    let parent = h.activate(&cast.parent).await;
     h.advance(&cast.task, TaskStatus::InProgress).await;
     let task = h.store.get_task(&cast.task.id).await.unwrap();
-    let cast = Cast { goal, task, ..cast };
+    let cast = Cast {
+        parent,
+        task,
+        ..cast
+    };
     let session = h
         .launcher
         .start_step_agent(&cast.task, cast.develop())
         .await
         .unwrap();
-    let steps = h.store.goal_steps(&cast.goal.id).await.unwrap();
+    let steps = h.subflow(&cast.parent).await;
     let step = steps.iter().find(|s| s.id == "develop").unwrap();
     let briefing = h
         .launcher
@@ -295,7 +299,7 @@ fn as_system_prompt(brief: &str) -> serde_json::Value {
 async fn unprompted_develop(h: &Harness) -> AgentSession {
     h.git_repo("repo");
     let cast = h.cast_pinned("stub:a").await;
-    h.activate(&cast.goal).await;
+    h.activate(&cast.parent).await;
     h.advance(&cast.task, TaskStatus::InProgress).await;
     let task = h.store.get_task(&cast.task.id).await.unwrap();
     let session = h

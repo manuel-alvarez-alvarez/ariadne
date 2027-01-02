@@ -82,14 +82,7 @@ async fn fail_a_second_launch(h: &Harness, session: &AgentSession) {
 async fn running_agent(h: &Harness) -> (Cast, AgentSession) {
     h.git_repo("repo");
     let cast = h.cast().await;
-    let session = h
-        .session(
-            &cast.goal,
-            Some(&cast.task),
-            Seat::Agent,
-            &cast.develop().id,
-        )
-        .await;
+    let session = h.session(&cast.task, Seat::Agent, &cast.develop().id).await;
     h.store
         .set_session_launch(&session.id, LAUNCH)
         .await
@@ -145,7 +138,7 @@ async fn a_finished_task_counts_its_ending_and_times_each_status_it_left() {
         ("status", "finished"),
         ("step", "develop"),
         ("landed", "true"),
-        ("workflow", cast.goal.workflow.as_str()),
+        ("workflow", "plan-build/plan"),
         ("repo", repo.as_str()),
         ("model", "stub:test-model"),
     ];
@@ -240,105 +233,36 @@ async fn a_finished_task_names_the_model_of_its_committed_gate_column() {
     .await;
 }
 
-/// Cancelling a goal counts one ending and one lead time; a second cancel is
-/// refused and counts nothing.
+/// The end of a parent with a subtask is two endings of a task. No series and
+/// no label names a goal (metrics, "Kind attribute").
 #[tokio::test]
-async fn a_cancelled_goal_counts_one_ending() {
+async fn no_metric_names_a_goal() {
     let h = harness().await;
-    let cast = h.cast().await;
-    let path = format!("/v1/goals/{}/cancel", cast.goal.id);
+    let (cast, _session) = running_agent(&h).await;
+    let path = format!("/v1/tasks/{}/cancel", cast.parent.id);
     let (status, _) = h.send(post(&path)).await;
-    assert_eq!(status, StatusCode::OK);
-    let (status, _) = h.send(post(&path)).await;
-    assert_eq!(status, StatusCode::CONFLICT);
-    let ended = [
-        ("status", "cancelled"),
-        ("workflow", cast.goal.workflow.as_str()),
-    ];
-    assert_eq!(h.metric("ariadne.goals.ended", &ended).await, 1.0);
-    assert_eq!(h.metric("ariadne.goal.lead_time_count", &ended).await, 1.0);
-}
-
-#[tokio::test]
-async fn a_goal_is_counted_under_its_repository() {
-    let h = harness().await;
-    let (goal, repo) = h.goal().await;
-    h.repository(&h.at("a-other")).await;
-
-    let (status, _) = h.send(post(&format!("/v1/goals/{}/cancel", goal.id))).await;
-    assert_eq!(status, StatusCode::OK);
-    let name = std::path::Path::new(&repo.path)
-        .file_name()
-        .unwrap()
-        .to_str()
-        .unwrap();
-    assert_eq!(
-        h.metric("ariadne.goals.ended", &[("repo", name)]).await,
-        1.0
-    );
-}
-
-/// An active goal whose one task walked every column and finished.
-async fn finished_goal(h: &Harness) -> Cast {
-    let cast = h.active_cast().await;
-    h.advance_to(&cast.task, "land").await;
-    h.store
-        .transition_task(
-            &cast.task.id,
-            TaskStatus::Finished,
-            Actor::Daemon,
-            None,
-            Some("cafe1234"),
-        )
-        .await
-        .unwrap();
-    cast
-}
-
-/// Completing a goal counts one ending, with its repository.
-#[tokio::test]
-async fn a_completed_goal_counts_one_ending() {
-    let h = harness().await;
-    let cast = finished_goal(&h).await;
-    let (status, _) = h
-        .send(post_json(
-            &format!("/v1/goals/{}/complete", cast.goal.id),
-            json!({}),
-        ))
-        .await;
     assert_eq!(status, StatusCode::OK);
     let repo = repo_label(&cast);
-    assert_eq!(
-        h.metric(
-            "ariadne.goals.ended",
-            &[("status", "completed"), ("repo", repo.as_str())],
-        )
-        .await,
-        1.0
-    );
-}
-
-/// Of a cancel and a completion racing for one goal, one lands and the
-/// other is refused, and one ending is counted.
-#[tokio::test]
-async fn racing_endings_of_one_goal_count_one() {
-    let h = harness().await;
-    let cast = finished_goal(&h).await;
-    let cancel = format!("/v1/goals/{}/cancel", cast.goal.id);
-    let complete = format!("/v1/goals/{}/complete", cast.goal.id);
-    let ((a, _), (b, _), (c, _)) = tokio::join!(
-        h.send(post(&cancel)),
-        h.send(post_json(&complete, json!({}))),
-        h.send(post(&cancel)),
-    );
-    let mut statuses = [a, b, c];
-    statuses.sort();
-    assert_eq!(
-        statuses,
-        [StatusCode::OK, StatusCode::CONFLICT, StatusCode::CONFLICT]
-    );
-    assert_eq!(h.metric("ariadne.goals.ended", &[]).await, 1.0);
-    assert_eq!(h.metric("ariadne.goal.lead_time_count", &[]).await, 1.0);
+    for kind in ["task", "subtask"] {
+        let ended = [
+            ("status", "cancelled"),
+            ("kind", kind),
+            ("repo", repo.as_str()),
+        ];
+        eventually(TIMEOUT, "the ending of each task", || async {
+            h.metric("ariadne.tasks.ended", &ended).await == 1.0
+        })
+        .await;
+    }
+    let series = h.telemetry_store.list_series(&[]).await.unwrap();
+    assert!(!series.is_empty());
+    for series in series {
+        assert!(!series.name.contains("goal"), "{}", series.name);
+        for (key, value) in series.labels.as_object().unwrap() {
+            let label = format!("{key} {value}");
+            assert!(!label.contains("goal"), "{}: {label}", series.name);
+        }
+    }
 }
 
 /// Each usage write counts what it added to each kind of token, by model,
@@ -502,12 +426,10 @@ async fn the_live_state_gauges_read_the_store_on_collection() {
         1.0
     );
     assert_eq!(
-        h.metric(
-            "ariadne.goals.active",
-            &[("status", cast.goal.status.as_str())]
-        )
-        .await,
-        1.0
+        h.metric("ariadne.tasks.active", &[("status", "in_progress")])
+            .await,
+        1.0,
+        "the parent"
     );
     assert_eq!(h.metric("ariadne.sessions.live", &running).await, 1.0);
 
@@ -537,17 +459,17 @@ async fn the_live_state_gauges_read_the_store_on_collection() {
     assert!(h.metric("process.cpu.time", &[]).await > 0.0);
 }
 
-/// A session on no column — the orchestrator's — carries no step.
+/// The session of an orchestrator carries the fan-out step that it attends.
 #[tokio::test]
-async fn a_session_on_no_column_carries_no_step() {
+async fn the_session_of_an_orchestrator_carries_its_fan_out_step() {
     let h = harness().await;
-    let goal = h.planning_goal().await;
-    let orchestrator = h.orchestrator_session(&goal).await;
+    let parent = h.planning_parent().await;
+    let orchestrator = h.orchestrator_session(&parent).await;
     h.set_status(&orchestrator, SessionStatus::Running).await;
     assert_eq!(
         h.metric(
             "ariadne.sessions.live",
-            &[("seat", "orchestrator"), ("step", "none")],
+            &[("seat", "orchestrator"), ("step", "plan")],
         )
         .await,
         1.0
@@ -591,7 +513,7 @@ async fn each_histogram_range_has_its_own_buckets() {
         )
         .await
         .unwrap();
-    let (status, _) = h.send(get("/v1/goals")).await;
+    let (status, _) = h.send(get("/v1/tasks")).await;
     assert_eq!(status, StatusCode::OK);
     ariadne_daemon::metrics::record_forge_poll("repo", "ok", 1.0);
     eventually(TIMEOUT, "the task's lead time", || async {
@@ -673,13 +595,13 @@ async fn the_retention_pass_counts_what_it_deletes() {
 async fn a_request_is_timed_under_its_route_template() {
     let h = harness().await;
     let cast = h.cast().await;
-    let (status, _) = h.send(get(&format!("/v1/goals/{}", cast.goal.id))).await;
+    let (status, _) = h.send(get(&format!("/v1/tasks/{}", cast.parent.id))).await;
     assert_eq!(status, StatusCode::OK);
-    let (status, _) = h.send(get("/v1/goals/nope")).await;
+    let (status, _) = h.send(get("/v1/tasks/nope")).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
     let of = |status| {
         [
-            ("http.route", "/v1/goals/{id}"),
+            ("http.route", "/v1/tasks/{id}"),
             ("http.request.method", "GET"),
             ("http.response.status_code", status),
         ]
@@ -695,7 +617,7 @@ async fn a_request_is_timed_under_its_route_template() {
         1.0
     );
     for labels in h.metric_labels("http.server.request.duration_count").await {
-        assert!(!labels.to_string().contains(&cast.goal.id), "{labels}");
+        assert!(!labels.to_string().contains(&cast.parent.id), "{labels}");
         assert_ne!(labels["http.route"], "/v1/events/stream", "{labels}");
     }
 }
@@ -756,9 +678,9 @@ async fn an_agent_run_counts_its_launch_turns_tools_and_permission() {
     h.git_repo("repo");
     let repo = h.repository(&h.at("repo")).await;
     h.set_permission_mode(&repo, PermissionMode::Ask).await;
-    let goal = h.goal_running(&repo, test_pin(), None).await;
-    let task = h.task_on(&goal, &repo, "task", test_pin()).await;
-    h.activate(&goal).await;
+    let parent = h.parent_running(&repo, test_pin(), None).await;
+    let task = h.task_on(&parent, &repo, "task", test_pin()).await;
+    h.activate(&parent).await;
     h.advance(&task, TaskStatus::InProgress).await;
     h.notify(&task.id);
     eventually(TIMEOUT, "the column agent to start", || async {
@@ -836,7 +758,7 @@ async fn a_requested_switch_counts_the_models_left_and_entered() {
     let h = harness().second_agent().await;
     h.git_repo("repo");
     let cast = h.cast_pinned("stub:a").await;
-    h.activate(&cast.goal).await;
+    h.activate(&cast.parent).await;
     h.advance(&cast.task, TaskStatus::InProgress).await;
     let task = h.store.get_task(&cast.task.id).await.unwrap();
     let old = h

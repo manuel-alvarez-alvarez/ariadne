@@ -132,7 +132,7 @@ mod tests {
                 .unwrap()
         );
         assert!(
-            LabelMatcher::new("path", MatchOp::NotRe, "^/v1/goals/.*")
+            LabelMatcher::new("path", MatchOp::NotRe, "^/v1/hosts/.*")
                 .matches("x", &labels)
                 .unwrap()
         );

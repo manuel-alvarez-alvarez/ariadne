@@ -9,14 +9,12 @@
 
 pub(crate) mod agent_requests;
 pub(crate) mod approvals;
-pub(crate) mod goal_done;
-pub(crate) mod planning;
 pub(crate) mod pull_requests;
 pub(crate) mod questions;
 pub(crate) mod recovery;
 
 use ariadne_api::attention::{AttentionListDto, AttentionSubjectDto, AttentionSubjectKind};
-use ariadne_core::{GoalStatus, Seat, TaskStatus};
+use ariadne_core::{Seat, TaskStatus};
 use ariadne_store::{AgentSession, Result, Store, Task};
 
 use crate::launcher::Launcher;
@@ -28,7 +26,7 @@ pub(crate) use recovery::last_session_error;
 ///
 /// Registering a producer is adding a call here and extending it, the one
 /// extension point this route gives a later task: [`recovery`],
-/// [`agent_requests`] (a live session's own flag), [`approvals`], [`questions`], [`planning`], [`goal_done`] and
+/// [`agent_requests`] (a live session's own flag), [`approvals`], [`questions`] and
 /// [`pull_requests`] are complete (needs-attention). A producer whose read
 /// fails costs the list its `complete` flag rather than its other producers'
 /// items, so a partial read never answers as if nothing were wrong.
@@ -53,20 +51,6 @@ pub(crate) async fn collect_raw(store: &Store, launcher: &Launcher) -> Attention
         Ok(found) => items.extend(found),
         Err(error) => {
             tracing::warn!(%error, "the approval attention producer could not read its evidence");
-            complete = false;
-        }
-    }
-    match planning::items(store).await {
-        Ok(found) => items.extend(found),
-        Err(error) => {
-            tracing::warn!(%error, "the planning attention producer could not read its evidence");
-            complete = false;
-        }
-    }
-    match goal_done::items(store, launcher).await {
-        Ok(found) => items.extend(found),
-        Err(error) => {
-            tracing::warn!(%error, "the goal-done attention producer could not read its evidence");
             complete = false;
         }
     }
@@ -156,18 +140,8 @@ pub async fn work_is_active(store: &Store, session: &AgentSession) -> bool {
                     .await
                     .is_ok_and(|agents| agents.iter().any(|a| &a.id == id))
         }
-        // The goal is the orchestrator's whole job, and it holds that job
-        // for the whole goal: the plan is a hand-off, not an ending. It is
-        // the agent the user talks to about work already running, and the
-        // one the daemon tells when a task needs a decision, so an agent of
-        // its own that vanishes under a goal still going is news.
-        Some(Seat::Orchestrator | Seat::Agent) => matches!(
-            store
-                .get_goal(session.goal_id.as_deref().unwrap_or_default())
-                .await
-                .map(|g| g.status()),
-            Ok(GoalStatus::Planning | GoalStatus::Active)
-        ),
+        // No agent of a task is without the step that it works.
+        Some(Seat::Orchestrator | Seat::Agent) => false,
         // A pull request session, reviewer's or keeper's, works for its
         // request while Ariadne does (reviewing-a-request,
         // babysitting-a-request-by-hand): what it raises is owed until a human
@@ -216,13 +190,7 @@ pub(crate) async fn work_is_active_checked(store: &Store, session: &AgentSession
                     .iter()
                     .any(|a| &a.id == id)
         }
-        Some(Seat::Orchestrator | Seat::Agent) => {
-            let goal_id = session.goal_id.as_deref().unwrap_or_default();
-            matches!(
-                store.get_goal(goal_id).await?.status(),
-                GoalStatus::Planning | GoalStatus::Active
-            )
-        }
+        Some(Seat::Orchestrator | Seat::Agent) => false,
         Some(Seat::Reviewer | Seat::Keeper) => match &session.pull_request_id {
             // A gone request is this seat's own legitimate "not active"
             // (the request merged or closed); any other error is the
@@ -281,10 +249,5 @@ fn session_subject(session: &AgentSession, label: String) -> AttentionSubjectDto
         id: session.id.clone(),
         label,
         task_id: session.task_id.clone(),
-        goal_id: session
-            .task_id
-            .is_none()
-            .then(|| session.goal_id.clone())
-            .flatten(),
     }
 }

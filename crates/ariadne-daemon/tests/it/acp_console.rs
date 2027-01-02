@@ -15,13 +15,12 @@ use axum::http::{Request, StatusCode};
 use serde_json::json;
 
 use ariadne_api::events::AgentEventDto;
-use ariadne_api::goals::GoalDto;
 use ariadne_api::permissions::{LearnedPermissionDto, LearnedPermissionScope};
 use ariadne_api::sessions::SessionDto;
 use ariadne_api::tasks::TaskDto;
 use ariadne_api::usage::TokenUsageDto;
 use ariadne_core::{Actor, AttentionReason, PermissionMode, SessionStatus, TaskStatus};
-use ariadne_store::{AgentPin, EventFilter, NewTask, NewTaskAgent, Store};
+use ariadne_store::{AgentPin, EventFilter, NewSubtask, NewTaskAgent, Store};
 
 use ariadne_api::stream::{DeletedDto, DomainEvent};
 use ariadne_daemon::bus::{BusEvent, EventBus};
@@ -49,6 +48,17 @@ async fn acp_cast(h: &Harness) -> Cast {
         .await
         .unwrap();
     cast
+}
+
+/// Fail the task and its parent, with their agents left as they are.
+async fn left_to_its_agent(h: &Harness, cast: &Cast) {
+    for id in [&cast.task.id, &cast.parent.id] {
+        let why = Some("left to its agent");
+        h.store
+            .transition_task(id, TaskStatus::Failed, Actor::Daemon, why, None)
+            .await
+            .unwrap();
+    }
 }
 
 /// Spawn the task's author against the stub and wait for the initial turn to
@@ -231,8 +241,8 @@ async fn standard_prompt_usage_adds_up_a_launchs_turns_and_rolls_up() {
     assert_eq!(session_usage.usage, with_writes(330, tokens(660, 220, 440)));
     let task: TaskDto = h.get(&format!("/v1/tasks/{}", cast.task.id)).await;
     assert_eq!(task.usage.total, with_writes(330, tokens(660, 220, 440)));
-    let goal: GoalDto = h.get(&format!("/v1/goals/{}", cast.goal.id)).await;
-    assert_eq!(goal.usage.total, with_writes(330, tokens(660, 220, 440)));
+    let parent: TaskDto = h.get(&format!("/v1/tasks/{}", cast.parent.id)).await;
+    assert_eq!(parent.tree_usage, with_writes(330, tokens(660, 220, 440)));
 }
 
 /// A script whose first turn spends `usage` and then holds the turn open on
@@ -735,9 +745,10 @@ async fn ask_raises_attention_and_a_console_answer_unblocks_the_turn() {
     h.set_permission_mode(&cast.repo, PermissionMode::Ask).await;
     let task = h
         .store
-        .create_task(NewTask {
-            goal_id: cast.goal.id.clone(),
-            repo_id: cast.repo.id.clone(),
+        .create_subtask(NewSubtask {
+            parent_id: cast.parent.id.clone(),
+            parent_step: None,
+            unplaced: false,
             title: "Ask before writing".into(),
             description: "do things".into(),
             agents: vec![
@@ -888,7 +899,7 @@ async fn learn_remembers_an_approval_per_repository_across_a_daemon_restart() {
     assert_eq!(denial.output, None, "no model was called");
 
     let asked_again = h
-        .task_on(&cast.goal, &cast.repo, "Ask again", common::test_pin())
+        .task_on(&cast.parent, &cast.repo, "Ask again", common::test_pin())
         .await;
     ready(&h, &asked_again.id).await;
     let allowed = h.start_agent(&asked_again, "develop").await;
@@ -935,7 +946,7 @@ async fn learn_remembers_an_approval_per_repository_across_a_daemon_restart() {
     assert_eq!(options.as_array().unwrap().len(), 2);
 
     let remembered = h
-        .task_on(&cast.goal, &cast.repo, "Use approval", common::test_pin())
+        .task_on(&cast.parent, &cast.repo, "Use approval", common::test_pin())
         .await;
     ready(&h, &remembered.id).await;
     let session = h.start_agent(&remembered, "develop").await;
@@ -982,8 +993,8 @@ async fn widening_a_row_to_all_answers_a_second_repository() {
         model: "stub:test-model".into(),
         effort: None,
     };
-    let goal_b = h.goal_on(&repo_b, pin.clone()).await;
-    let task_b = h.task_on(&goal_b, &repo_b, "task-b", pin.clone()).await;
+    let parent_b = h.parent_on(&repo_b, pin.clone()).await;
+    let task_b = h.task_on(&parent_b, &repo_b, "task-b", pin.clone()).await;
 
     let session_a = asked(&h, &cast_a.task.id).await;
     let (status, _) = h.send(post_console_input(&session_a.id, "command")).await;
@@ -1026,7 +1037,7 @@ async fn widening_a_row_to_all_answers_a_second_repository() {
     };
     assert_eq!(published.scope, LearnedPermissionScope::All);
 
-    let again_b = h.task_on(&goal_b, &repo_b, "task-b-again", pin).await;
+    let again_b = h.task_on(&parent_b, &repo_b, "task-b-again", pin).await;
     ready(&h, &again_b.id).await;
     let session_again = h.start_agent(&again_b, "develop").await;
     eventually(
@@ -1078,7 +1089,7 @@ async fn ai_asks_once_and_remembers_the_approval_as_learn_does() {
     assert_eq!(learned[0].target, "ai");
 
     let again = h
-        .task_on(&cast.goal, &cast.repo, "Ask again", common::test_pin())
+        .task_on(&cast.parent, &cast.repo, "Ask again", common::test_pin())
         .await;
     ready(&h, &again.id).await;
     let remembered = h.start_agent(&again, "develop").await;
@@ -1233,7 +1244,12 @@ async fn family_choice_answers_later_rebase_calls_but_not_other_families() {
         "git rebase --autostash main | tail -5",
     )));
     let second_task = h
-        .task_on(&cast.goal, &cast.repo, "Second rebase", common::test_pin())
+        .task_on(
+            &cast.parent,
+            &cast.repo,
+            "Second rebase",
+            common::test_pin(),
+        )
         .await;
     ready(&h, &second_task.id).await;
     let second = h.start_agent(&second_task, "develop").await;
@@ -1252,7 +1268,7 @@ async fn family_choice_answers_later_rebase_calls_but_not_other_families() {
 
     stub.reprogram(permission_script_for(bash_call("cargo nextest run")));
     let third_task = h
-        .task_on(&cast.goal, &cast.repo, "Other family", common::test_pin())
+        .task_on(&cast.parent, &cast.repo, "Other family", common::test_pin())
         .await;
     asked(&h, &third_task.id).await;
 }
@@ -1289,7 +1305,7 @@ async fn a_family_row_keeps_the_force_tag_guard() {
         "git push --force origin main",
     )));
     let second_task = h
-        .task_on(&cast.goal, &cast.repo, "Force push", common::test_pin())
+        .task_on(&cast.parent, &cast.repo, "Force push", common::test_pin())
         .await;
     let second = asked(&h, &second_task.id).await;
     let request = permission_event(&h, &second.id, "permission_request").await;
@@ -1379,7 +1395,7 @@ async fn a_family_row_does_not_answer_a_chained_command() {
         let cast = &cast;
         async move {
             let task = h
-                .task_on(&cast.goal, &cast.repo, title, common::test_pin())
+                .task_on(&cast.parent, &cast.repo, title, common::test_pin())
                 .await;
             let session = asked(h, &task.id).await;
             let request = permission_event(h, &session.id, "permission_request").await;
@@ -1416,7 +1432,7 @@ async fn once_and_reject_choices_record_once_and_ask_again() {
     );
 
     let second_task = h
-        .task_on(&cast.goal, &cast.repo, "Ask twice", common::test_pin())
+        .task_on(&cast.parent, &cast.repo, "Ask twice", common::test_pin())
         .await;
     let second = asked(&h, &second_task.id).await;
     h.send(post_console_input(&second.id, "reject")).await;
@@ -1441,7 +1457,12 @@ async fn once_and_reject_choices_record_once_and_ask_again() {
     assert_eq!(replies[1]["result"]["outcome"]["optionId"], "no");
 
     let third_task = h
-        .task_on(&cast.goal, &cast.repo, "Ask third time", common::test_pin())
+        .task_on(
+            &cast.parent,
+            &cast.repo,
+            "Ask third time",
+            common::test_pin(),
+        )
         .await;
     asked(&h, &third_task.id).await;
 }
@@ -1489,7 +1510,7 @@ async fn ask_records_the_console_choice_and_never_auto_allows() {
     assert_eq!(learned[0].output, None);
 
     let again = h
-        .task_on(&cast.goal, &cast.repo, "Ask again", common::test_pin())
+        .task_on(&cast.parent, &cast.repo, "Ask again", common::test_pin())
         .await;
     asked(&h, &again.id).await;
 }
@@ -1640,7 +1661,7 @@ async fn a_command_row_answers_only_safe_output_filters() {
     ] {
         stub.reprogram(permission_script_for(bash_call(command)));
         let task = h
-            .task_on(&cast.goal, &cast.repo, title, common::test_pin())
+            .task_on(&cast.parent, &cast.repo, title, common::test_pin())
             .await;
         ready(&h, &task.id).await;
         let session = h.start_agent(&task, "develop").await;
@@ -1664,7 +1685,7 @@ async fn a_command_row_answers_only_safe_output_filters() {
     ] {
         stub.reprogram(permission_script_for(bash_call(command)));
         let task = h
-            .task_on(&cast.goal, &cast.repo, title, common::test_pin())
+            .task_on(&cast.parent, &cast.repo, title, common::test_pin())
             .await;
         let session = asked(&h, &task.id).await;
         assert_eq!(
@@ -1741,7 +1762,7 @@ async fn a_request_without_raw_input_never_auto_allows() {
     assert_eq!(learned[0].selected_option, "yes");
 
     let again = h
-        .task_on(&cast.goal, &cast.repo, "Ask again", common::test_pin())
+        .task_on(&cast.parent, &cast.repo, "Ask again", common::test_pin())
         .await;
     asked(&h, &again.id).await;
 }
@@ -2334,7 +2355,6 @@ async fn a_lagged_trajectory_client_gets_a_resync_and_the_stream_ends() {
             event: DomainEvent::SkillDeleted(DeletedDto {
                 id: format!("skill-{i}"),
             }),
-            goal_id: None,
             task_id: None,
             recorded: None,
         });
@@ -2373,17 +2393,8 @@ async fn a_turn_in_flight_holds_maintenance_until_it_ends() {
     let h = harness().home(registry_home(&stub)).await;
     let cast = acp_cast(&h).await;
     let session = spawned_mid_turn(&h, &cast, &release).await;
-    // The task no longer holds the drain: only the turn is left to.
-    h.store
-        .transition_task(
-            &cast.task.id,
-            TaskStatus::Failed,
-            Actor::Agent,
-            Some("left to its agent"),
-            None,
-        )
-        .await
-        .unwrap();
+    // No task holds the drain now: only the turn is left to.
+    left_to_its_agent(&h, &cast).await;
 
     let held: serde_json::Value = h
         .json(
@@ -2415,17 +2426,8 @@ async fn a_startup_prompt_holds_maintenance_until_its_turn_ends() {
     let cast = acp_cast(&h).await;
     let session = spawned_idle(&h, &cast).await;
     h.launcher.kill_session(&session.id).await.unwrap();
-    // The task no longer holds the drain: only the prompt is left to.
-    h.store
-        .transition_task(
-            &cast.task.id,
-            TaskStatus::Failed,
-            Actor::Agent,
-            Some("left to its agent"),
-            None,
-        )
-        .await
-        .unwrap();
+    // No task holds the drain now: only the prompt is left to.
+    left_to_its_agent(&h, &cast).await;
 
     let held = agent_dir.path().join("load");
     let mut resumed = script();

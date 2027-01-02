@@ -82,8 +82,8 @@ pub struct RemotePostRequest {
 }
 
 /// The `source_post` frame of `GET /v1/events/stream?source=…`: a post of a
-/// worker agent to the orchestrator of its source goal. The worker sends it
-/// on one open stream of that source, live, and never again.
+/// worker agent to the orchestrator of its parent on the source. The worker
+/// sends it on one open stream of that source, live, and never again.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct SourcePostDto {
     pub id: String,

@@ -43,10 +43,7 @@ async fn an_upgrade_preserves_goal_tasks_and_accepts_a_null_goal() {
     let pool = sqlx::SqlitePool::connect(&format!("sqlite://{}", path.display()))
         .await
         .unwrap();
-    sqlx::query("INSERT INTO tasks (id,goal_id,repo_id,title,description,branch,created_at,updated_at) VALUES ('new',NULL,'repo','New work','Instructions','new-branch','then','then')").execute(&pool).await.unwrap();
-    assert!(store.get_task("new").await.unwrap().goal_id.is_none());
-    let invalid = sqlx::query("INSERT INTO tasks (id,goal_id,repo_id,title,description,branch,created_at,updated_at) VALUES ('invalid','unknown','repo','Invalid','Instructions','invalid-branch','then','then')").execute(&pool).await.unwrap_err();
-    assert!(invalid.to_string().contains("task needs a local goal"));
+    sqlx::query("INSERT INTO tasks (id,repo_id,title,description,branch,created_at,updated_at) VALUES ('new','repo','New work','Instructions','new-branch','then','then')").execute(&pool).await.unwrap();
     pool.close().await;
     store
         .transition_task("goal", TaskStatus::Cancelled, Actor::User, None, None)

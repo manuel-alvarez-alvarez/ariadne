@@ -14,7 +14,7 @@ fn latest_version() -> i64 {
 }
 
 /// Creates a database with every migration but the newest applied. With
-/// `dangling`, it also holds a goal repository whose goal does not exist, so
+/// `dangling`, it also holds a saved step whose task does not exist, so
 /// the newest migration starts against a reference with no row.
 async fn database_one_migration_behind(path: &Path, dangling: bool) {
     let behind = MIGRATIONS
@@ -39,8 +39,9 @@ async fn database_one_migration_behind(path: &Path, dangling: bool) {
         .unwrap();
     if dangling {
         sqlx::query(
-            "INSERT INTO goal_steps (goal_id, ordinal, id, title, description, skills, ranks)
-             VALUES ('no-such-goal', 0, 'work', 'Work', '', '[]', '[]')",
+            "INSERT INTO remote_task_steps
+                 (task_id, ordinal, id, title, description, skills, ranks)
+             VALUES ('no-such-task', 0, 'work', 'Work', '', '[]', '[]')",
         )
         .execute(&mut connection)
         .await

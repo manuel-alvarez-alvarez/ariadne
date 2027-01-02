@@ -439,7 +439,6 @@ fn sessions_path(options: &ListOptions, cursor: Option<&str>) -> Result<String> 
             cursor: cursor
                 .map(str::to_string)
                 .or_else(|| options.cursor.clone()),
-            ..Default::default()
         },
     )
 }
@@ -869,7 +868,6 @@ mod tests {
             id: id.into(),
             agent_id: "codex-acp".into(),
             title: Some(format!("Prompt for {id}")),
-            goal_id: Some("01GOAL".into()),
             task_id: None,
             seat: Some(Seat::Orchestrator),
             task_agent_id: None,
@@ -1089,7 +1087,7 @@ mod tests {
                 model: "other-agent:model-x".into(),
                 effort: Some("high".into()),
                 switched_from: Some("01h00000000000000000000001".into()),
-                ..session("01h00000000000000000000002", "goal", None)
+                ..session("01h00000000000000000000002", None)
             })
         }
 
@@ -1186,7 +1184,7 @@ mod tests {
     /// pull request behind a row rather than the listing itself.
     #[test]
     fn step_labels_reads_each_tasks_agents() {
-        let steps = step_labels(&[crate::commands::fixtures::task("01TASK", "01GOAL")]);
+        let steps = step_labels(&[crate::commands::fixtures::task("01TASK")]);
         assert_eq!(steps.get("01DEVELOP").map(String::as_str), Some("develop"));
     }
 
@@ -1260,7 +1258,7 @@ mod tests {
 
     #[test]
     fn an_agent_seat_with_a_step_names_the_step_beside_it() {
-        let s = session("01SESS", "01GOAL", Some("01TASK"));
+        let s = session("01SESS", Some("01TASK"));
         let block = kv_block(&inspect_pairs(&s), &View::plain());
         let line = block.lines().find(|line| line.starts_with("seat")).unwrap();
         assert_eq!(
@@ -1272,7 +1270,7 @@ mod tests {
 
     #[test]
     fn an_orchestrator_seat_names_no_step() {
-        let s = session("01SESS", "01GOAL", None);
+        let s = session("01SESS", None);
         let block = kv_block(&inspect_pairs(&s), &View::plain());
         let line = block.lines().find(|line| line.starts_with("seat")).unwrap();
         assert_eq!(
@@ -1287,7 +1285,7 @@ mod tests {
         let s = SessionDto {
             context_used: Some(20_713),
             context_size: Some(1_000_000),
-            ..session("01SESS", "01GOAL", Some("01TASK"))
+            ..session("01SESS", Some("01TASK"))
         };
         assert!(kv_block(&inspect_pairs(&s), &View::plain()).contains("21k / 1M"));
     }

@@ -11,6 +11,7 @@ use axum::http::StatusCode;
 use serde_json::{Value, json};
 
 use crate::common::forge::{StubForgeCli, answer, request_harness, stub_forge_cli};
+use crate::common::test_pin;
 use crate::common::{
     Harness, RUNS_OUT, TIMEOUT, as_session, assert_quiet, eventually, get, harness, post_json,
     put_json, sh,
@@ -1568,34 +1569,11 @@ async fn asking_is_refused_with_no_model_an_unknown_one_an_untaskable_skill_or_t
     // its row is enough to prove it, with no need to drive a whole task
     // through its own workflow just to set it.
     stub.reprogram(script(&Shown::open(&head)));
-    let goal = h
-        .store
-        .create_goal(ariadne_store::NewGoal {
-            base_branch: None,
-            workflow: None,
-            title: "Widgets".into(),
-            description: "d".into(),
-            issue_url: None,
-            repository_id: repo.clone(),
-            pin: ariadne_store::AgentPin {
-                model: "stub:m".into(),
-                effort: None,
-            },
-        })
-        .await
-        .unwrap();
+    let kept_in = h.store.get_repository(&repo).await.unwrap();
+    let parent = h.parent_on(&kept_in, test_pin()).await;
     let task = h
-        .store
-        .create_task(ariadne_store::NewTask {
-            goal_id: goal.id.clone(),
-            repo_id: repo.clone(),
-            title: "Fix widgets".into(),
-            description: "d".into(),
-            agents: Vec::new(),
-            depends_on: Vec::new(),
-        })
-        .await
-        .unwrap();
+        .task_on(&parent, &kept_in, "Fix widgets", test_pin())
+        .await;
     h.store
         .upsert_pull_request(ariadne_store::NewPullRequest {
             repository_id: repo.clone(),
@@ -1622,12 +1600,12 @@ async fn babysit_task(h: &Harness, repo: &str) -> ariadne_store::Task {
         .expect("the babysit's task")
 }
 
-/// Asking Ariadne to babysit makes one goal-less task in the fixed `babysit`
+/// Asking Ariadne to babysit makes one task in the fixed `babysit`
 /// column, and the keeper session is that task's agent: the task and the
-/// request's own DTO name each other, and no goal or orchestrator exists. A
+/// request's own DTO name each other, and no orchestrator exists. A
 /// repeated ask keeps the task and its session.
 #[tokio::test]
-async fn a_babysit_is_one_goal_less_task_and_a_repeat_keeps_it() {
+async fn a_babysit_is_one_task_and_a_repeat_keeps_it() {
     let stub = stub_forge_cli(json!([]));
     let h = request_harness().forge_cli(&stub).await;
     let (path, head) = checkout(&h);
@@ -1649,8 +1627,6 @@ async fn a_babysit_is_one_goal_less_task_and_a_repeat_keeps_it() {
     let session = idle_keeper(&h, &id).await;
 
     let open = babysit_task(&h, &repo).await;
-    assert!(h.store.list_goals(&[]).await.unwrap().is_empty(), "no goal");
-    assert_eq!(session.goal_id, None);
     assert!(
         h.sessions_of(&open.id)
             .await
@@ -1659,7 +1635,7 @@ async fn a_babysit_is_one_goal_less_task_and_a_repeat_keeps_it() {
         "no orchestrator plans it"
     );
     let task: Value = h.get(&format!("/v1/tasks/{}", open.id)).await;
-    assert_eq!(task["goal_id"], Value::Null);
+    assert_eq!(task["parent_id"], Value::Null);
     assert_eq!(task["status"], "in_progress");
     assert_eq!(task["step"], "babysit");
     assert_eq!(task["operation"], "babysit");
@@ -1681,7 +1657,6 @@ async fn a_babysit_is_one_goal_less_task_and_a_repeat_keeps_it() {
         .await;
     h.flush_scheduler().await;
     assert_eq!(babysit_task(&h, &repo).await.id, open.id);
-    assert!(h.store.list_goals(&[]).await.unwrap().is_empty());
     assert!(h.session_status(&session).await.is_live());
     assert_eq!(sessions(&h, &id).await.len(), 1);
 }
@@ -1989,7 +1964,6 @@ async fn two_babysit_asks_at_once_make_one_task() {
     assert_eq!(a.0, StatusCode::OK);
     assert_eq!(b.0, StatusCode::OK);
     let _ = babysit_task(&h, &repo).await;
-    assert!(h.store.list_goals(&[]).await.unwrap().is_empty());
     assert_eq!(
         h.store.list_tasks(Default::default()).await.unwrap().len(),
         1
@@ -2020,8 +1994,6 @@ async fn a_babysit_and_a_review_of_one_request_are_two_tasks() {
     assert_ne!(babysit.id, review.id);
     assert_eq!(keeper.task_id.as_deref(), Some(babysit.id.as_str()));
     assert_eq!(reviewer.task_id.as_deref(), Some(review.id.as_str()));
-    assert_eq!(keeper.goal_id, None);
-    assert_eq!(reviewer.goal_id, None);
 
     let _: Value = h
         .json(

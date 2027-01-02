@@ -655,7 +655,7 @@ it("links a worker session to its task on the source host, and reads no parent f
     parent_id: "parent-1",
     parent_step: "deliver",
     execution_context: {
-      source_goal: null,
+      source_parent: null,
       source_daemon_id: LOCAL_ID,
       execution_owner: BOX_ID,
       workflow: { name: "saved", steps: [] },
@@ -689,7 +689,7 @@ it("names a worker session by the task's saved workflow", async () => {
     agents: [{ id: "worker-agent", step: "build", skills: [], model: "codex:o3" }],
     steps: [saved],
     execution_context: {
-      source_goal: null,
+      source_parent: null,
       source_daemon_id: "source",
       execution_owner: "worker",
       workflow: { name: "saved", steps: [saved] },

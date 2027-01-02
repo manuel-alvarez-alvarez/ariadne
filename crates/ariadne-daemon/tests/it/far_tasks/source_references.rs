@@ -5,26 +5,25 @@ async fn a_new_remote_task_is_a_worker_draft_while_it_waits() {
     let p = pair().await;
     let source_repo = forge_repository(&p.local, "source", "owner/reference").await;
     let worker_repo = forge_repository(&p.far, "worker", "owner/reference").await;
-    let goal = goal_on(&p.local, &source_repo).await;
-    let extra = held_body(&p.local, &goal, json!({"host":"far"})).await;
+    let parent = parent_in(&p.local, &source_repo).await;
+    let extra = json!({"host":"far"});
     let created: TaskDto = p
         .local
         .json(
             post_json(
-                &format!("/v1/goals/{}/tasks", goal.id),
-                task_body(&goal, "Worker draft", &p.model, extra),
+                "/v1/tasks",
+                task_body(&parent, "Worker draft", &p.model, extra),
             ),
             StatusCode::CREATED,
         )
         .await;
     let worker: TaskDto = p.far.get(&format!("/v1/tasks/{}", created.id)).await;
     assert_eq!(worker.repo_id, worker_repo.id);
-    assert_eq!(worker.goal_id.as_ref(), Some(&goal.id));
+    assert_eq!(worker.parent_id.as_ref(), Some(&parent.id));
     assert!(!worker.execution_context.as_ref().unwrap().authorized);
     assert_eq!(created.id, worker.id);
     assert_eq!(created.host, "far");
     assert_eq!(created.repo_id, source_repo.id);
-    assert!(p.far.store.list_goals(&[]).await.unwrap().is_empty());
     assert!(
         p.local
             .store
@@ -33,27 +32,26 @@ async fn a_new_remote_task_is_a_worker_draft_while_it_waits() {
             .unwrap()
             .is_empty()
     );
-    let listed = p.local.tasks(&format!("/v1/tasks?goal={}", goal.id)).await;
+    let listed = p
+        .local
+        .tasks(&format!("/v1/tasks?parent={}", parent.id))
+        .await;
     assert!(listed.iter().any(|task| task.id == worker.id));
 }
 
-async fn setup() -> (Pair, GoalDto) {
+async fn setup() -> (Pair, TaskDto) {
     let p = pair().await;
     let repo = forge_repository(&p.local, "source", "owner/reference").await;
     forge_repository(&p.far, "worker", "owner/reference").await;
-    let goal = goal_on(&p.local, &repo).await;
-    (p, goal)
+    let parent = parent_in(&p.local, &repo).await;
+    (p, parent)
 }
 
-async fn draft(p: &Pair, goal: &GoalDto, title: &str, dependencies: &[&str]) -> TaskDto {
+async fn draft(p: &Pair, parent: &TaskDto, title: &str, dependencies: &[&str]) -> TaskDto {
     let extra = json!({"host":"far", "depends_on": dependencies});
-    let extra = held_body(&p.local, goal, extra).await;
     p.local
         .json(
-            post_json(
-                &format!("/v1/goals/{}/tasks", goal.id),
-                task_body(goal, title, &p.model, extra),
-            ),
+            post_json("/v1/tasks", task_body(parent, title, &p.model, extra)),
             StatusCode::CREATED,
         )
         .await
@@ -61,12 +59,12 @@ async fn draft(p: &Pair, goal: &GoalDto, title: &str, dependencies: &[&str]) -> 
 
 #[tokio::test]
 async fn source_dependencies_hold_worker_authorization_until_the_plan_and_dependencies_finish() {
-    let (p, goal) = setup().await;
-    let first = draft(&p, &goal, "First", &[]).await;
-    let second = draft(&p, &goal, "Second", &[&first.id]).await;
+    let (p, parent) = setup().await;
+    let first = draft(&p, &parent, "First", &[]).await;
+    let second = draft(&p, &parent, "Second", &[&first.id]).await;
     let held: TaskDto = p.far.get(&format!("/v1/tasks/{}", second.id)).await;
     assert!(!held.execution_context.unwrap().authorized);
-    activate(&p.local, &goal).await;
+    activate(&p.local, &parent).await;
     eventually(TIMEOUT, "first draft authorization", async || {
         let task: TaskDto = p.far.get(&format!("/v1/tasks/{}", first.id)).await;
         task.execution_context.unwrap().authorized
@@ -100,8 +98,8 @@ async fn source_dependencies_hold_worker_authorization_until_the_plan_and_depend
 
 #[tokio::test]
 async fn source_cancellation_waits_for_worker_acknowledgment_after_reconnection() {
-    let (p, goal) = setup().await;
-    let source = draft(&p, &goal, "Cancel later", &[]).await;
+    let (p, parent) = setup().await;
+    let source = draft(&p, &parent, "Cancel later", &[]).await;
     go_away(&p).await;
     let cancelled: TaskDto = p
         .local
@@ -125,9 +123,9 @@ async fn source_cancellation_waits_for_worker_acknowledgment_after_reconnection(
 
 #[tokio::test]
 async fn a_finished_worker_outcome_wins_a_source_cancellation_race() {
-    let (p, goal) = setup().await;
-    let source = draft(&p, &goal, "Finish while disconnected", &[]).await;
-    activate(&p.local, &goal).await;
+    let (p, parent) = setup().await;
+    let source = draft(&p, &parent, "Finish while disconnected", &[]).await;
+    activate(&p.local, &parent).await;
     eventually(TIMEOUT, "authorization", async || {
         task(&p.far, &source.id).await.status == TaskStatus::Ready
     })
@@ -171,9 +169,9 @@ async fn a_finished_worker_outcome_wins_a_source_cancellation_race() {
 
 #[tokio::test]
 async fn source_draft_edits_advance_worker_revision_and_reject_dependency_cycles() {
-    let (p, goal) = setup().await;
-    let first = draft(&p, &goal, "First", &[]).await;
-    let second = draft(&p, &goal, "Second", &[&first.id]).await;
+    let (p, parent) = setup().await;
+    let first = draft(&p, &parent, "First", &[]).await;
+    let second = draft(&p, &parent, "Second", &[&first.id]).await;
     p.local
         .error(
             patch_json(
@@ -201,20 +199,18 @@ async fn source_draft_edits_advance_worker_revision_and_reject_dependency_cycles
 
 #[tokio::test]
 async fn source_sessions_history_diffs_and_usage_resolve_the_worker_identity() {
-    let (p, goal) = setup().await;
-    let source = draft(&p, &goal, "Inspect worker", &[]).await;
-    activate(&p.local, &goal).await;
+    let (p, parent) = setup().await;
+    let source = draft(&p, &parent, "Inspect worker", &[]).await;
+    activate(&p.local, &parent).await;
     eventually(TIMEOUT, "worker authorization", async || {
         task(&p.far, &source.id).await.status == TaskStatus::Ready
     })
     .await;
     let worker_task = p.far.store.get_task(&source.id).await.unwrap();
-    let worker_goal = p.far.store.task_goal(&worker_task).await.unwrap();
     let session = p
         .far
         .session(
-            &worker_goal,
-            Some(&worker_task),
+            &worker_task,
             ariadne_core::Seat::Agent,
             &source.agents[0].id,
         )
@@ -245,10 +241,10 @@ async fn source_sessions_history_diffs_and_usage_resolve_the_worker_identity() {
     assert_eq!(inspected.id, *alias);
     assert_eq!(inspected.task_id.as_deref(), Some(source.id.as_str()));
     assert_eq!(inspected.usage.input_tokens, 20);
-    let goal_read: GoalDto = p.local.get(&format!("/v1/goals/{}", goal.id)).await;
-    assert_eq!(goal_read.usage.total.input_tokens, 20);
-    assert_eq!(goal_read.usage.total.output_tokens, 8);
-    assert_eq!(goal_read.usage.agents[0].agent_id, source.agents[0].id);
+    let tree: TaskDto = p.local.get(&format!("/v1/tasks/{}", parent.id)).await;
+    assert_eq!(tree.usage.total.input_tokens, 0);
+    assert_eq!(tree.tree_usage.input_tokens, 20);
+    assert_eq!(tree.tree_usage.output_tokens, 8);
     let worker_history: Vec<Value> = p
         .far
         .get(&format!("/v1/tasks/{}/transitions", source.id))
@@ -293,39 +289,38 @@ async fn source_sessions_history_diffs_and_usage_resolve_the_worker_identity() {
     );
 }
 
+/// A parent cancelled while the host of its far subtask is away keeps the
+/// request of the cancel. Its deletion is refused until the worker took the
+/// cancel, and then leaves no reference (goal-and-task-lifecycle, "Deletion of
+/// a task with subtasks"; hosts, "Cancellation of a parent with far
+/// subtasks").
 #[tokio::test]
-async fn deleting_a_source_goal_keeps_coordination_until_worker_cancellation_is_acknowledged() {
-    let (p, goal) = setup().await;
-    let source = draft(&p, &goal, "Delete while disconnected", &[]).await;
+async fn a_source_parent_is_deleted_once_the_worker_took_the_cancel_of_its_subtask() {
+    let (p, parent) = setup().await;
+    let source = draft(&p, &parent, "Delete while disconnected", &[]).await;
     go_away(&p).await;
     p.local
-        .json::<GoalDto>(
-            post(&format!("/v1/goals/{}/cancel", goal.id)),
+        .json::<TaskDto>(
+            post(&format!("/v1/tasks/{}/cancel", parent.id)),
             StatusCode::OK,
         )
         .await;
-    let request = axum::http::Request::builder()
-        .method("DELETE")
-        .uri(format!("/v1/goals/{}", goal.id))
-        .body(axum::body::Body::empty())
-        .unwrap();
-    assert_eq!(p.local.send(request).await.0, StatusCode::NO_CONTENT);
-    assert!(
-        p.local
-            .store
-            .source_task_reference(&source.id)
-            .await
+    let delete = || {
+        axum::http::Request::delete(format!("/v1/tasks/{}", parent.id))
+            .body(axum::body::Body::empty())
             .unwrap()
-            .is_some()
-    );
+    };
+    let refused = p.local.error(delete(), StatusCode::CONFLICT).await;
+    assert!(refused.error.message.contains("Delete while disconnected"));
+
     back(&p).await;
-    eventually(
-        TIMEOUT,
-        "worker cancellation after source deletion",
-        async || task(&p.far, &source.id).await.status == TaskStatus::Cancelled,
-    )
+    eventually(TIMEOUT, "the worker to take the cancel", async || {
+        task(&p.far, &source.id).await.status == TaskStatus::Cancelled
+            && task(&p.local, &source.id).await.status == TaskStatus::Cancelled
+    })
     .await;
-    eventually(TIMEOUT, "resolved coordination removed", async || {
+    assert_eq!(p.local.send(delete()).await.0, StatusCode::NO_CONTENT);
+    eventually(TIMEOUT, "the reference to go", async || {
         p.local
             .store
             .source_task_reference(&source.id)
@@ -338,9 +333,9 @@ async fn deleting_a_source_goal_keeps_coordination_until_worker_cancellation_is_
 
 #[tokio::test]
 async fn a_lost_worker_creation_response_replays_one_task_identity() {
-    let (p, goal) = setup().await;
+    let (p, parent) = setup().await;
     p.front.lose_next("create remote task");
-    let source = draft(&p, &goal, "Recover creation", &[]).await;
+    let source = draft(&p, &parent, "Recover creation", &[]).await;
     eventually(TIMEOUT, "creation reservation acknowledged", async || {
         p.local
             .store
@@ -352,11 +347,13 @@ async fn a_lost_worker_creation_response_replays_one_task_identity() {
             .is_none()
     })
     .await;
-    let workers = p.far.tasks(&format!("/v1/tasks?goal={}", goal.id)).await;
+    let workers = p
+        .far
+        .tasks(&format!("/v1/tasks?parent={}", parent.id))
+        .await;
     assert_eq!(workers.len(), 1);
     assert_eq!(workers[0].id, source.id);
     assert!(!workers[0].execution_context.as_ref().unwrap().authorized);
-    assert!(p.far.store.list_goals(&[]).await.unwrap().is_empty());
     assert_eq!(
         task(&p.local, &source.id).await.agents[0].id,
         workers[0].agents[0].id
@@ -365,14 +362,13 @@ async fn a_lost_worker_creation_response_replays_one_task_identity() {
 
 #[tokio::test]
 async fn incompatible_workers_require_an_upgrade_without_creating_records() {
-    let (p, goal) = setup().await;
+    let (p, parent) = setup().await;
     *p.front.protocol_override.lock().unwrap() =
         Some(json!({"protocol":"old","daemon_id":"worker"}));
     let reason = refusal(
         &p.local,
-        &goal,
         task_body(
-            &goal,
+            &parent,
             "Refuse incompatible worker",
             &p.model,
             json!({"host":"far"}),
@@ -381,14 +377,9 @@ async fn incompatible_workers_require_an_upgrade_without_creating_records() {
     )
     .await;
     assert!(reason.contains("upgrade"));
-    assert!(
-        p.local
-            .store
-            .list_tasks(Default::default())
-            .await
-            .unwrap()
-            .is_empty()
-    );
+    let tasks = p.local.store.list_tasks(Default::default()).await.unwrap();
+    let ids: Vec<&str> = tasks.iter().map(|task| task.id.as_str()).collect();
+    assert_eq!(ids, [parent.id.as_str()]);
     assert!(
         p.far
             .store
@@ -401,9 +392,9 @@ async fn incompatible_workers_require_an_upgrade_without_creating_records() {
 
 #[tokio::test]
 async fn stream_loss_marks_progress_stale_until_the_current_worker_is_reconciled() {
-    let (p, goal) = setup().await;
-    let source = draft(&p, &goal, "Follow progress", &[]).await;
-    activate(&p.local, &goal).await;
+    let (p, parent) = setup().await;
+    let source = draft(&p, &parent, "Follow progress", &[]).await;
+    activate(&p.local, &parent).await;
     eventually(TIMEOUT, "authorized progress", async || {
         task(&p.local, &source.id).await.status == TaskStatus::Ready
     })
@@ -439,10 +430,10 @@ async fn dependency_failure_and_retry_preserve_one_authoritative_worker_draft() 
     let p = pair_on(true).await;
     let repo = forge_repository(&p.local, "source", "owner/control").await;
     forge_repository(&p.far, "worker", "owner/control").await;
-    let goal = goal_on(&p.local, &repo).await;
-    p.local.takes_tasks(&goal.id).await;
-    let dependency = draft(&p, &goal, "Dependency", &[]).await;
-    let blocked = draft(&p, &goal, "Blocked", &[&dependency.id]).await;
+    let parent = parent_in(&p.local, &repo).await;
+    let dependency = draft(&p, &parent, "Dependency", &[]).await;
+    let blocked = draft(&p, &parent, "Blocked", &[&dependency.id]).await;
+    activate(&p.local, &parent).await;
     eventually(TIMEOUT, "dependency ready", async || {
         task(&p.far, &dependency.id).await.status == TaskStatus::Ready
     })
@@ -578,15 +569,13 @@ async fn draw_until(
 /// that still serves them.
 #[tokio::test]
 async fn the_retired_console_routes_of_a_worker_session_are_not_forwarded() {
-    let (p, goal) = setup().await;
-    let source = draft(&p, &goal, "Console", &[]).await;
+    let (p, parent) = setup().await;
+    let source = draft(&p, &parent, "Console", &[]).await;
     let worker_task = p.far.store.get_task(&source.id).await.unwrap();
-    let worker_goal = p.far.store.task_goal(&worker_task).await.unwrap();
     let session = p
         .far
         .session(
-            &worker_goal,
-            Some(&worker_task),
+            &worker_task,
             ariadne_core::Seat::Agent,
             &source.agents[0].id,
         )
@@ -617,15 +606,13 @@ async fn the_retired_console_routes_of_a_worker_session_are_not_forwarded() {
 #[tokio::test]
 async fn source_trajectory_stream_and_terminal_connections_reach_the_worker_session() {
     use futures_util::SinkExt;
-    let (p, goal) = setup().await;
-    let source = draft(&p, &goal, "Console", &[]).await;
+    let (p, parent) = setup().await;
+    let source = draft(&p, &parent, "Console", &[]).await;
     let worker_task = p.far.store.get_task(&source.id).await.unwrap();
-    let worker_goal = p.far.store.task_goal(&worker_task).await.unwrap();
     let session = p
         .far
         .session(
-            &worker_goal,
-            Some(&worker_task),
+            &worker_task,
             ariadne_core::Seat::Agent,
             &source.agents[0].id,
         )
@@ -741,15 +728,13 @@ async fn source_trajectory_stream_and_terminal_connections_reach_the_worker_sess
 async fn an_agent_cannot_choose_a_mode_through_the_terminal_of_a_worker_session() {
     use futures_util::SinkExt;
     use tokio_tungstenite::tungstenite::{Message, client::IntoClientRequest};
-    let (p, goal) = setup().await;
-    let source = draft(&p, &goal, "Console", &[]).await;
+    let (p, parent) = setup().await;
+    let source = draft(&p, &parent, "Console", &[]).await;
     let worker_task = p.far.store.get_task(&source.id).await.unwrap();
-    let worker_goal = p.far.store.task_goal(&worker_task).await.unwrap();
     let session = p
         .far
         .session(
-            &worker_goal,
-            Some(&worker_task),
+            &worker_task,
             ariadne_core::Seat::Agent,
             &source.agents[0].id,
         )
@@ -772,8 +757,8 @@ async fn an_agent_cannot_choose_a_mode_through_the_terminal_of_a_worker_session(
         })
         .await
         .unwrap();
-    let source_goal = p.local.store.get_goal(&goal.id).await.unwrap();
-    let orchestrator = p.local.orchestrator_session(&source_goal).await.id;
+    let source_parent = p.local.store.get_task(&parent.id).await.unwrap();
+    let orchestrator = p.local.orchestrator_session(&source_parent).await.id;
     let source_address = Front::default().serve(&p.local).await;
     let mut request = format!(
         "ws://{source_address}/v1/sessions/far~{}~{}/console/terminal",
@@ -825,15 +810,13 @@ async fn an_agent_cannot_choose_a_mode_through_the_terminal_of_a_worker_session(
 /// stream, each naming the session by its alias.
 #[tokio::test]
 async fn source_trajectory_routes_reach_the_worker_session() {
-    let (p, goal) = setup().await;
-    let source = draft(&p, &goal, "Trajectory", &[]).await;
+    let (p, parent) = setup().await;
+    let source = draft(&p, &parent, "Trajectory", &[]).await;
     let worker_task = p.far.store.get_task(&source.id).await.unwrap();
-    let worker_goal = p.far.store.task_goal(&worker_task).await.unwrap();
     let session = p
         .far
         .session(
-            &worker_goal,
-            Some(&worker_task),
+            &worker_task,
             ariadne_core::Seat::Agent,
             &source.agents[0].id,
         )
@@ -1007,8 +990,8 @@ async fn source_trajectory_routes_reach_the_worker_session() {
 
 #[tokio::test]
 async fn changing_the_host_endpoint_cannot_replace_the_recorded_execution_owner() {
-    let (p, goal) = setup().await;
-    let source = draft(&p, &goal, "Keep worker ownership", &[]).await;
+    let (p, parent) = setup().await;
+    let source = draft(&p, &parent, "Keep worker ownership", &[]).await;
     *p.front.protocol_override.lock().unwrap() =
         Some(json!({"protocol":"remote-tasks-v1","daemon_id":"another-daemon"}));
     // The source reads the identity of the host once for each `ready`
@@ -1025,11 +1008,7 @@ async fn changing_the_host_endpoint_cannot_replace_the_recorded_execution_owner(
             StatusCode::CONFLICT,
         )
         .await;
-    p.local
-        .store
-        .set_goal_status(&goal.id, GoalStatus::Planning)
-        .await
-        .unwrap();
+    p.local.store.set_task_wait(&parent.id, None).await.unwrap();
     eventually(TIMEOUT, "owner mismatch is stale", async || {
         task(&p.local, &source.id).await.host_unreachable
     })
@@ -1043,9 +1022,9 @@ async fn changing_the_host_endpoint_cannot_replace_the_recorded_execution_owner(
 
 #[tokio::test]
 async fn source_dependency_edits_need_no_worker_connection_or_local_staffing() {
-    let (p, goal) = setup().await;
-    let first = draft(&p, &goal, "First", &[]).await;
-    let second = draft(&p, &goal, "Second", &[]).await;
+    let (p, parent) = setup().await;
+    let first = draft(&p, &parent, "First", &[]).await;
+    let second = draft(&p, &parent, "Second", &[]).await;
     go_away(&p).await;
     let edited: TaskDto = p
         .local
@@ -1072,15 +1051,13 @@ async fn source_dependency_edits_need_no_worker_connection_or_local_staffing() {
 
 #[tokio::test]
 async fn worker_session_creation_refreshes_source_progress_without_a_usage_report() {
-    let (p, goal) = setup().await;
-    let source = draft(&p, &goal, "Session progress", &[]).await;
+    let (p, parent) = setup().await;
+    let source = draft(&p, &parent, "Session progress", &[]).await;
     let worker_task = p.far.store.get_task(&source.id).await.unwrap();
-    let worker_goal = p.far.store.task_goal(&worker_task).await.unwrap();
     let session = p
         .far
         .session(
-            &worker_goal,
-            Some(&worker_task),
+            &worker_task,
             ariadne_core::Seat::Agent,
             &source.agents[0].id,
         )
@@ -1102,9 +1079,9 @@ async fn reopening_the_source_store_recovers_an_unacknowledged_creation_without_
     let p = pair_setup(false).await;
     let repo = forge_repository(&p.local, "source", "owner/restart").await;
     forge_repository(&p.far, "worker", "owner/restart").await;
-    let goal = goal_on(&p.local, &repo).await;
+    let parent = parent_in(&p.local, &repo).await;
     p.front.lose_next("create remote task");
-    let source = draft(&p, &goal, "Interrupted creation", &[]).await;
+    let source = draft(&p, &parent, "Interrupted creation", &[]).await;
     assert!(
         p.local
             .store
@@ -1136,7 +1113,10 @@ async fn reopening_the_source_store_recovers_an_unacknowledged_creation_without_
             .is_none()
     })
     .await;
-    let workers = p.far.tasks(&format!("/v1/tasks?goal={}", goal.id)).await;
+    let workers = p
+        .far
+        .tasks(&format!("/v1/tasks?parent={}", parent.id))
+        .await;
     assert_eq!(workers.len(), 1);
     assert_eq!(workers[0].id, source.id);
     assert!(!workers[0].execution_context.as_ref().unwrap().authorized);
@@ -1144,8 +1124,8 @@ async fn reopening_the_source_store_recovers_an_unacknowledged_creation_without_
 
 #[tokio::test]
 async fn an_endpoint_change_preserves_the_worker_identity_and_task_reference() {
-    let (p, goal) = setup().await;
-    let source = draft(&p, &goal, "Move endpoint", &[]).await;
+    let (p, parent) = setup().await;
+    let source = draft(&p, &parent, "Move endpoint", &[]).await;
     let endpoint = Front::default().serve(&p.far).await;
     p.local
         .json::<HostDto>(
@@ -1176,16 +1156,12 @@ async fn an_endpoint_change_preserves_the_worker_identity_and_task_reference() {
 }
 
 #[tokio::test]
-async fn goal_completion_includes_referenced_remote_work() {
-    let (p, goal) = setup().await;
-    let source = draft(&p, &goal, "Finish goal work", &[]).await;
-    activate(&p.local, &goal).await;
-    p.local
-        .error(
-            post_json(&format!("/v1/goals/{}/complete", goal.id), json!({})),
-            StatusCode::CONFLICT,
-        )
-        .await;
+async fn the_end_of_a_parent_includes_its_remote_subtasks() {
+    let (p, parent) = setup().await;
+    let source = draft(&p, &parent, "Finish the work", &[]).await;
+    activate(&p.local, &parent).await;
+    let end = async || p.local.store.end_fan_out_step(&parent.id).await.unwrap();
+    assert!(end().await.is_none(), "a remote subtask has still to end");
     eventually(TIMEOUT, "worker ready", async || {
         task(&p.far, &source.id).await.status == TaskStatus::Ready
     })
@@ -1216,22 +1192,15 @@ async fn goal_completion_includes_referenced_remote_work() {
         task(&p.local, &source.id).await.status == TaskStatus::Finished
     })
     .await;
-    let completed: GoalDto = p
-        .local
-        .json(
-            post_json(&format!("/v1/goals/{}/complete", goal.id), json!({})),
-            StatusCode::OK,
-        )
-        .await;
-    assert_eq!(completed.status, GoalStatus::Completed);
-    assert!(p.far.store.list_goals(&[]).await.unwrap().is_empty());
+    assert_eq!(end().await.unwrap().status(), TaskStatus::Finished);
 }
 
 #[tokio::test]
 async fn source_cleanup_preserves_local_branches_that_share_a_worker_task_name() {
-    let (p, goal) = setup().await;
-    let source = draft(&p, &goal, "Worker branch", &[]).await;
-    let path = std::path::Path::new(&goal.repository.path);
+    let (p, parent) = setup().await;
+    let source = draft(&p, &parent, "Worker branch", &[]).await;
+    let repo = p.local.store.get_repository(&parent.repo_id).await.unwrap();
+    let path = std::path::Path::new(&repo.path);
     sh(path, &format!("git branch {}", source.branch));
     p.local
         .launcher
@@ -1247,15 +1216,14 @@ async fn source_cleanup_preserves_local_branches_that_share_a_worker_task_name()
 
 #[tokio::test]
 async fn a_worker_with_creation_only_v1_requires_a_dependency_control_upgrade() {
-    let (p, goal) = setup().await;
+    let (p, parent) = setup().await;
     let protocol: Value = p.far.get("/v1/remote-tasks/protocol").await;
     *p.front.protocol_override.lock().unwrap() =
         Some(json!({"protocol":"remote-tasks-v1","daemon_id":protocol["daemon_id"]}));
     let reason = refusal(
         &p.local,
-        &goal,
         task_body(
-            &goal,
+            &parent,
             "Needs source controls",
             &p.model,
             json!({"host":"far"}),
@@ -1265,14 +1233,9 @@ async fn a_worker_with_creation_only_v1_requires_a_dependency_control_upgrade() 
     .await;
     assert!(reason.contains("upgrade"));
     assert!(reason.contains("source-dependency-controls-v1"));
-    assert!(
-        p.local
-            .store
-            .list_tasks(Default::default())
-            .await
-            .unwrap()
-            .is_empty()
-    );
+    let tasks = p.local.store.list_tasks(Default::default()).await.unwrap();
+    let ids: Vec<&str> = tasks.iter().map(|task| task.id.as_str()).collect();
+    assert_eq!(ids, [parent.id.as_str()]);
     assert!(
         p.far
             .store
@@ -1284,7 +1247,7 @@ async fn a_worker_with_creation_only_v1_requires_a_dependency_control_upgrade() 
 }
 
 #[tokio::test]
-async fn a_goal_less_far_task_has_no_source_goal_and_accepts_cancel_and_retry() {
+async fn a_far_task_with_no_parent_names_none_and_accepts_cancel_and_retry() {
     let p = pair().await;
     let repo = forge_repository(&p.local, "source", "owner/solo").await;
     forge_repository(&p.far, "worker", "owner/solo").await;
@@ -1301,11 +1264,11 @@ async fn a_goal_less_far_task_has_no_source_goal_and_accepts_cancel_and_retry() 
             StatusCode::CREATED,
         )
         .await;
-    assert!(task.goal_id.is_none());
+    assert!(task.parent_id.is_none());
     assert_eq!(task.workflow.as_deref(), Some("develop-review-land"));
     eventually(TIMEOUT, "worker authorization", async || {
         let worker: TaskDto = p.far.get(&format!("/v1/tasks/{}", task.id)).await;
-        assert!(worker.goal_id.is_none());
+        assert!(worker.parent_id.is_none());
         worker.execution_context.unwrap().authorized
     })
     .await;
@@ -1352,61 +1315,10 @@ async fn a_goal_less_far_task_has_no_source_goal_and_accepts_cancel_and_retry() 
         t.status == TaskStatus::Cancelled
     })
     .await;
-    assert!(p.far.store.list_goals(&[]).await.unwrap().is_empty());
 }
 
 #[tokio::test]
-async fn a_goal_less_far_task_wakes_no_goal_reconciliation() {
-    use tracing_subscriber::layer::SubscriberExt;
-
-    let p = pair_on(true).await;
-    let _guard = tracing::subscriber::set_default(
-        tracing_subscriber::registry().with(p.local.telemetry.log_layer()),
-    );
-    let repo = forge_repository(&p.local, "source", "owner/solo").await;
-    forge_repository(&p.far, "worker", "owner/solo").await;
-    let task: TaskDto = p
-        .local
-        .json(
-            post_json(
-                "/v1/tasks",
-                json!({
-                    "title":"Independent remote work", "repo_id":repo.id, "host":"far",
-                    "agents": crate::common::staffed(&p.model)
-                }),
-            ),
-            StatusCode::CREATED,
-        )
-        .await;
-    eventually(TIMEOUT, "worker authorization", async || {
-        let worker: TaskDto = p.far.get(&format!("/v1/tasks/{}", task.id)).await;
-        worker.execution_context.unwrap().authorized
-    })
-    .await;
-    p.far
-        .store
-        .transition_task(&task.id, TaskStatus::InProgress, Actor::Daemon, None, None)
-        .await
-        .unwrap();
-    eventually(TIMEOUT, "source progress", async || {
-        let t: TaskDto = p.local.get(&format!("/v1/tasks/{}", task.id)).await;
-        t.status == TaskStatus::InProgress
-    })
-    .await;
-    p.local.telemetry.flush();
-    let logs: ariadne_api::logs::LogSnapshotResponse = p.local.get("/v1/logs").await;
-    assert!(
-        !logs
-            .lines
-            .iter()
-            .any(|line| line.message.contains("goal reconciliation failed")),
-        "{:#?}",
-        logs.lines
-    );
-}
-
-#[tokio::test]
-async fn goal_less_admission_checks_the_host_and_saves_its_workflow() {
+async fn admission_checks_the_host_and_saves_its_workflow() {
     let p = pair().await;
     let repo = forge_repository(&p.local, "source", "owner/solo").await;
     forge_repository(&p.far, "worker", "owner/solo").await;
@@ -1426,8 +1338,8 @@ async fn goal_less_admission_checks_the_host_and_saves_its_workflow() {
         .json(post_json("/v1/tasks", body.clone()), StatusCode::CREATED)
         .await;
     let worker: TaskDto = p.far.get(&format!("/v1/tasks/{}", task.id)).await;
-    assert!(worker.goal_id.is_none());
-    assert!(worker.execution_context.unwrap().source_goal.is_none());
+    assert!(worker.parent_id.is_none());
+    assert!(worker.execution_context.unwrap().source_parent.is_none());
     assert_eq!(worker.workflow.as_deref(), Some("independent"));
     assert_eq!(worker.steps.len(), 1);
     assert_eq!(worker.steps[0].id, "build");
@@ -1446,7 +1358,7 @@ async fn goal_less_admission_checks_the_host_and_saves_its_workflow() {
 }
 
 #[tokio::test]
-async fn a_goal_less_task_is_refused_on_a_host_that_lacks_its_repository() {
+async fn a_task_with_no_parent_is_refused_on_a_host_that_lacks_its_repository() {
     let p = pair().await;
     let lacking = forge_repository(&p.local, "lacking", "acme/gadgets").await;
     let body = json!({"title":"Gadgets", "repo_id":lacking.id, "host":"far",
@@ -1466,7 +1378,7 @@ async fn a_goal_less_task_is_refused_on_a_host_that_lacks_its_repository() {
 }
 
 #[tokio::test]
-async fn far_goal_less_admission_uses_the_local_workflow_reasons() {
+async fn far_admission_uses_the_local_workflow_reasons() {
     let p = pair().await;
     let repo = forge_repository(&p.local, "source", "owner/admission").await;
     forge_repository(&p.far, "worker", "owner/admission").await;
@@ -1484,17 +1396,17 @@ async fn far_goal_less_admission_uses_the_local_workflow_reasons() {
         (
             "pr-review",
             json!([{"step":"review","model":p.model}]),
-            "workflow pr-review runs a pull request operation; a goal cannot use it",
+            "workflow pr-review runs a pull request operation; a task cannot use it",
         ),
         (
             "pr-babysit",
             json!([{"step":"babysit","model":p.model}]),
-            "workflow pr-babysit runs a pull request operation; a goal cannot use it",
+            "workflow pr-babysit runs a pull request operation; a task cannot use it",
         ),
         (
             "admission",
             json!([{"step":"build","model":p.model}]),
-            "the goal is active, so every column needs an agent; none staffs inspect",
+            "a task starts with its whole staffing, so every column needs an agent; none staffs inspect",
         ),
         (
             "admission",
@@ -1524,12 +1436,12 @@ async fn far_goal_less_admission_uses_the_local_workflow_reasons() {
     }
 }
 
-/// A source goal with one far task that has run on the worker: a live and an
+/// A source parent with one far task that has run on the worker: a live and an
 /// ended worker session of the task, and a live orchestrator session of the
-/// goal on the source.
+/// parent on the source.
 struct Listed {
     p: Pair,
-    goal: GoalDto,
+    parent: TaskDto,
     task: TaskDto,
     live: String,
     ended: String,
@@ -1544,22 +1456,20 @@ async fn listed() -> Listed {
 async fn listed_on(p: Pair) -> Listed {
     let repo = forge_repository(&p.local, "source", "owner/reference").await;
     forge_repository(&p.far, "worker", "owner/reference").await;
-    let goal = goal_on(&p.local, &repo).await;
-    let far_task = draft(&p, &goal, "List worker sessions", &[]).await;
-    activate(&p.local, &goal).await;
+    let parent = parent_in(&p.local, &repo).await;
+    let far_task = draft(&p, &parent, "List worker sessions", &[]).await;
+    activate(&p.local, &parent).await;
     eventually(TIMEOUT, "worker authorization", async || {
         task(&p.far, &far_task.id).await.status == TaskStatus::Ready
     })
     .await;
     let worker_task = p.far.store.get_task(&far_task.id).await.unwrap();
-    let worker_goal = p.far.store.task_goal(&worker_task).await.unwrap();
     let mut worker_sessions = Vec::new();
     for _ in 0..2 {
         let session = p
             .far
             .session(
-                &worker_goal,
-                Some(&worker_task),
+                &worker_task,
                 ariadne_core::Seat::Agent,
                 &far_task.agents[0].id,
             )
@@ -1571,15 +1481,15 @@ async fn listed_on(p: Pair) -> Listed {
         .set_session_status(&worker_sessions[1], ariadne_core::SessionStatus::Exited)
         .await
         .unwrap();
-    let source_goal = p.local.store.get_goal(&goal.id).await.unwrap();
-    let orchestrator = p.local.orchestrator_session(&source_goal).await.id;
+    let source_parent = p.local.store.get_task(&parent.id).await.unwrap();
+    let orchestrator = p.local.orchestrator_session(&source_parent).await.id;
     let alias = |id: &str| format!("far~{}~{id}", far_task.id);
     Listed {
         live: alias(&worker_sessions[0]),
         ended: alias(&worker_sessions[1]),
         orchestrator,
         p,
-        goal,
+        parent,
         task: far_task,
     }
 }
@@ -1595,19 +1505,19 @@ fn sorted_ids(page: &ariadne_api::sessions::SessionPageDto) -> Vec<String> {
 }
 
 #[tokio::test]
-async fn a_goal_or_task_filter_lists_the_worker_sessions_of_far_tasks() {
+async fn a_tree_or_task_filter_lists_the_worker_sessions_of_far_tasks() {
     let l = listed().await;
     let mut expected = vec![l.live.clone(), l.ended.clone(), l.orchestrator.clone()];
     expected.sort();
 
-    let goal = sessions(&l.p.local, &format!("goal={}&all=true", l.goal.id)).await;
-    assert_eq!(sorted_ids(&goal), expected);
-    assert_eq!(goal.total, 3);
-    assert!(goal.unreachable_hosts.is_empty());
+    let parent = sessions(&l.p.local, &format!("tree={}&all=true", l.parent.id)).await;
+    assert_eq!(sorted_ids(&parent), expected);
+    assert_eq!(parent.total, 3);
+    assert!(parent.unreachable_hosts.is_empty());
     let source_id = l.p.local.store.daemon_id().await.unwrap();
     let worker_id = l.p.far.store.daemon_id().await.unwrap();
     assert_ne!(source_id, worker_id);
-    for entry in &goal.sessions {
+    for entry in &parent.sessions {
         if entry.id == l.orchestrator {
             assert_eq!(entry.host, "local");
             assert_eq!(entry.host_daemon_id, source_id);
@@ -1615,10 +1525,9 @@ async fn a_goal_or_task_filter_lists_the_worker_sessions_of_far_tasks() {
             assert_eq!(entry.host, "far", "{}", entry.id);
             assert_eq!(entry.host_daemon_id, worker_id, "{}", entry.id);
             assert_eq!(entry.task_id.as_deref(), Some(l.task.id.as_str()));
-            assert_eq!(entry.goal_id.as_deref(), Some(l.goal.id.as_str()));
         }
     }
-    let ended = goal.sessions.iter().find(|s| s.id == l.ended).unwrap();
+    let ended = parent.sessions.iter().find(|s| s.id == l.ended).unwrap();
     assert_eq!(ended.status, Some(ariadne_core::SessionStatus::Exited));
 
     let task = sessions(&l.p.local, &format!("task={}&all=true", l.task.id)).await;
@@ -1670,13 +1579,12 @@ async fn a_far_task_row_names_the_worker_daemon_and_a_local_task_row_its_own() {
     );
     let on_worker = task(&l.p.far, &l.task.id).await;
     assert_eq!(on_worker.host_daemon_id, worker_id);
-    l.p.local.takes_tasks(&l.goal.id).await;
     let own: TaskDto =
         l.p.local
             .json(
                 post_json(
-                    &format!("/v1/goals/{}/tasks", l.goal.id),
-                    task_body(&l.goal, "Own", &l.p.model, json!({"host": "local"})),
+                    "/v1/tasks",
+                    task_body(&l.parent, "Own", &l.p.model, json!({"host": "local"})),
                 ),
                 StatusCode::CREATED,
             )
@@ -1688,11 +1596,11 @@ async fn a_far_task_row_names_the_worker_daemon_and_a_local_task_row_its_own() {
 #[tokio::test]
 async fn pages_and_total_cover_the_merged_local_and_far_rows() {
     let l = listed().await;
-    let whole = sessions(&l.p.local, &format!("goal={}&all=true", l.goal.id)).await;
+    let whole = sessions(&l.p.local, &format!("tree={}&all=true", l.parent.id)).await;
     let mut walked = Vec::new();
     let mut cursor: Option<String> = None;
     loop {
-        let mut query = format!("goal={}&all=true&limit=1", l.goal.id);
+        let mut query = format!("tree={}&all=true&limit=1", l.parent.id);
         if let Some(cursor) = &cursor {
             query.push_str(&format!("&cursor={cursor}"));
         }
@@ -1716,10 +1624,10 @@ async fn pages_and_total_cover_the_merged_local_and_far_rows() {
 async fn far_rows_stand_between_local_rows_in_the_order_of_their_activity() {
     let l = listed().await;
     let local = &l.p.local;
-    let source_goal = local.store.get_goal(&l.goal.id).await.unwrap();
+    let source_parent = local.store.get_task(&l.parent.id).await.unwrap();
     let mut own = vec![l.orchestrator.clone()];
     for _ in 0..2 {
-        own.push(local.orchestrator_session(&source_goal).await.id);
+        own.push(local.orchestrator_session(&source_parent).await.id);
     }
     let worker_id = |alias: &str| alias.rsplit('~').next().unwrap().to_owned();
     let mut expected = Vec::new();
@@ -1740,7 +1648,7 @@ async fn far_rows_stand_between_local_rows_in_the_order_of_their_activity() {
         let mut walked = Vec::new();
         let mut cursor = String::new();
         loop {
-            let query = format!("goal={}&all=true&limit={limit}{cursor}", l.goal.id);
+            let query = format!("tree={}&all=true&limit={limit}{cursor}", l.parent.id);
             let page = sessions(local, &query).await;
             assert_eq!(page.total, 5);
             walked.extend(page.sessions.into_iter().map(|row| row.id));
@@ -1771,7 +1679,7 @@ async fn far_rows_stand_between_local_rows_in_the_order_of_their_activity() {
     let mut walked = Vec::new();
     let mut cursor = String::new();
     for _ in 0..expected.len() {
-        let query = format!("goal={}&all=true&limit=1{cursor}", l.goal.id);
+        let query = format!("tree={}&all=true&limit=1{cursor}", l.parent.id);
         let page = sessions(local, &query).await;
         walked.extend(page.sessions.into_iter().map(|row| row.id));
         cursor = page
@@ -1780,7 +1688,7 @@ async fn far_rows_stand_between_local_rows_in_the_order_of_their_activity() {
     }
     assert_eq!(walked, expected);
 
-    let agents = sessions(local, &format!("goal={}&all=true&seat=agent", l.goal.id)).await;
+    let agents = sessions(local, &format!("tree={}&all=true&seat=agent", l.parent.id)).await;
     let ids: Vec<&String> = agents.sessions.iter().map(|row| &row.id).collect();
     assert_eq!(ids, [&l.live, &l.ended]);
     assert_eq!(agents.total, 2);
@@ -1790,7 +1698,7 @@ async fn far_rows_stand_between_local_rows_in_the_order_of_their_activity() {
 async fn a_worker_that_does_not_answer_keeps_the_local_rows_and_names_its_host() {
     let l = listed().await;
     go_away(&l.p).await;
-    let page = sessions(&l.p.local, &format!("goal={}&all=true", l.goal.id)).await;
+    let page = sessions(&l.p.local, &format!("tree={}&all=true", l.parent.id)).await;
     assert_eq!(sorted_ids(&page), std::slice::from_ref(&l.orchestrator));
     assert_eq!(page.total, 1);
     assert_eq!(page.unreachable_hosts, ["far"]);
@@ -1814,7 +1722,7 @@ async fn a_worker_that_stalls_its_answer_body_keeps_the_local_rows_and_names_its
     l.p.front.hold("list sessions");
     let page = tokio::time::timeout(
         TIMEOUT,
-        sessions(&l.p.local, &format!("goal={}&all=true", l.goal.id)),
+        sessions(&l.p.local, &format!("tree={}&all=true", l.parent.id)),
     )
     .await
     .expect("the list ends while the worker stalls");
@@ -1901,23 +1809,25 @@ async fn far_session_and_task_events_come_from_the_worker_under_far_ids() {
         ]
     );
 
-    // The source goal is no worker row: a matching goal still answers.
-    let by_goal: Vec<ariadne_api::events::AgentEventDto> =
+    // The source parent is no worker row: its tree still answers.
+    let by_tree: Vec<ariadne_api::events::AgentEventDto> =
         l.p.local
-            .get(&format!("/v1/events?session={}&goal={}", l.live, l.goal.id))
+            .get(&format!(
+                "/v1/events?session={}&tree={}",
+                l.live, l.parent.id
+            ))
             .await;
-    assert_eq!(by_goal.len(), 2);
+    assert_eq!(by_tree.len(), 2);
 }
 
 #[tokio::test]
-async fn far_events_of_another_task_goal_or_session_answer_nothing() {
+async fn far_events_of_another_task_tree_or_session_answer_nothing() {
     let l = listed().await;
     let worker_session = l.live.rsplit('~').next().unwrap().to_owned();
     worker_event(&l, &worker_session, "one").await;
     for query in [
         format!("session={}&task=another-task", l.live),
-        format!("session={}&goal=another-goal", l.live),
-        format!("task={}&goal=another-goal", l.task.id),
+        format!("session={}&tree=another-tree", l.live),
     ] {
         let events: Vec<ariadne_api::events::AgentEventDto> =
             l.p.local.get(&format!("/v1/events?{query}")).await;
@@ -1934,35 +1844,30 @@ fn events_as(query: &str, caller: Option<&str>) -> axum::http::Request<axum::bod
     request.body(axum::body::Body::empty()).unwrap()
 }
 
-/// An agent session of the source on no task.
-async fn source_agent(h: &Harness, goal: &str) -> ariadne_store::AgentSession {
-    h.store
-        .create_session(ariadne_store::NewSession {
-            goal_id: Some(goal.to_owned()),
-            task_id: None,
-            seat: Some(ariadne_core::Seat::Agent),
-            task_agent_id: None,
-            model: crate::common::test_pin().model,
-            effort: None,
-            worktree_path: None,
-            pull_request_id: None,
-        })
-        .await
-        .unwrap()
-}
-
 #[tokio::test]
-async fn far_events_keep_the_scope_of_the_source_task_and_goal() {
+async fn far_events_keep_the_scope_of_the_source_task_and_tree() {
     let l = listed().await;
     // An agent of the source that works on no far task: a far task has no
     // row of its own on the source, so no session can name it.
-    let stranger = source_agent(&l.p.local, &l.goal.id).await;
-    // The orchestrator of another source goal.
     let repos: Vec<RepositoryDto> = l.p.local.get("/v1/repositories").await;
-    let other_goal = goal_on(&l.p.local, &repos[0]).await;
+    let other_parent = parent_in(&l.p.local, &repos[0]).await;
     let other_orchestrator =
         l.p.local
-            .orchestrator_session(&l.p.local.store.get_goal(&other_goal.id).await.unwrap())
+            .orchestrator_session(&l.p.local.store.get_task(&other_parent.id).await.unwrap())
+            .await;
+    let body = task_body(
+        &other_parent,
+        "Elsewhere",
+        &l.p.model,
+        json!({"host": "local"}),
+    );
+    let create = post_json("/v1/tasks", body);
+    let elsewhere: TaskDto = l.p.local.json(create, StatusCode::CREATED).await;
+    let on = l.p.local.store.get_task(&elsewhere.id).await.unwrap();
+    let agent = &elsewhere.agents[0].id;
+    let stranger =
+        l.p.local
+            .session(&on, ariadne_core::Seat::Agent, agent)
             .await;
     for query in [format!("session={}", l.live), format!("task={}", l.task.id)] {
         for caller in [&stranger.id, &other_orchestrator.id] {
@@ -1970,7 +1875,7 @@ async fn far_events_keep_the_scope_of_the_source_task_and_goal() {
                 .error(events_as(&query, Some(caller)), StatusCode::FORBIDDEN)
                 .await;
         }
-        // The source orchestrator of the goal reads them.
+        // The orchestrator of the parent reads them.
         let _: Vec<ariadne_api::events::AgentEventDto> =
             l.p.local
                 .json(events_as(&query, Some(&l.orchestrator)), StatusCode::OK)
@@ -1981,17 +1886,11 @@ async fn far_events_keep_the_scope_of_the_source_task_and_goal() {
 #[tokio::test]
 async fn a_worker_session_of_another_task_is_no_far_event_source() {
     let l = listed().await;
-    let other = draft(&l.p, &l.goal, "Another task", &[]).await;
+    let other = draft(&l.p, &l.parent, "Another task", &[]).await;
     let worker_task = l.p.far.store.get_task(&other.id).await.unwrap();
-    let worker_goal = l.p.far.store.task_goal(&worker_task).await.unwrap();
     let foreign =
         l.p.far
-            .session(
-                &worker_goal,
-                Some(&worker_task),
-                ariadne_core::Seat::Agent,
-                &other.agents[0].id,
-            )
+            .session(&worker_task, ariadne_core::Seat::Agent, &other.agents[0].id)
             .await;
     worker_event(&l, &foreign.id, "not of the task").await;
     l.p.local
@@ -2057,9 +1956,9 @@ async fn only_the_user_starts_an_explanation_of_a_far_task() {
 /// A far task whose agent runs `scripted` on the worker, and the id the source
 /// gives that agent's session.
 async fn agent_on_worker(scripted: Value) -> (Pair, ariadne_store::AgentSession, String) {
-    let (p, goal) = setup().await;
-    let source = draft(&p, &goal, "Far", &[]).await;
-    activate(&p.local, &goal).await;
+    let (p, parent) = setup().await;
+    let source = draft(&p, &parent, "Far", &[]).await;
+    activate(&p.local, &parent).await;
     eventually(TIMEOUT, "the worker draft to be authorized", async || {
         let task: TaskDto = p.far.get(&format!("/v1/tasks/{}", source.id)).await;
         task.execution_context.unwrap().authorized
@@ -2375,7 +2274,6 @@ async fn the_steps_reach_the_source(p: Pair) {
     })
     .await;
     assert_eq!(event.task_id.as_ref(), Some(&l.task.id));
-    assert_eq!(event.goal_id.as_ref(), Some(&l.goal.id));
     let sent = event.event.payload();
     assert_eq!(sent["id"], started.id.as_str());
     assert_eq!(sent["subject_id"], l.task.id.as_str());
@@ -2393,7 +2291,7 @@ async fn the_end_of_a_far_explanation_reaches_the_source_from_an_old_host() {
     the_steps_reach_the_source(pair_037().await).await;
 }
 
-/// A goal-less task on `far` whose first step has the `approved` gate, once
+/// A task with no parent on `far` whose first step has the `approved` gate, once
 /// its agent passed it on the worker and the source shows the wait.
 async fn far_waiting() -> (Pair, TaskDto) {
     let p = pair().await;

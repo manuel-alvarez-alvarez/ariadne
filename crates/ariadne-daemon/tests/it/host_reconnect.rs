@@ -172,7 +172,6 @@ async fn a_ready_forward_takes_one_check_and_a_good_answer_cuts_no_stream() {
         event: DomainEvent::SkillDeleted(DeletedDto {
             id: "published-after-reconnect".into(),
         }),
-        goal_id: None,
         task_id: None,
         recorded: None,
     });

@@ -13,7 +13,7 @@ it("shows a skeleton while the worker identity loads", () => {
   const task = aTask({
     execution_context: {
       execution_owner: "worker",
-      source_goal: null,
+      source_parent: null,
       source_daemon_id: "source",
       workflow: { name: "saved", steps: [] },
       revision: 1,
@@ -42,7 +42,7 @@ it("shows a skeleton while the source of a worker's copy loads", () => {
     parent_step: "deliver",
     execution_context: {
       execution_owner: "worker",
-      source_goal: null,
+      source_parent: null,
       source_daemon_id: "source",
       workflow: { name: "saved", steps: [] },
       revision: 1,

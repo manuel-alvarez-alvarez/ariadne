@@ -180,7 +180,7 @@ export function SessionDetailView({
   })
   // A worker runs a copy of the task: the link goes to the daemon that owns it.
   const origin = task.data?.execution_context
-  const source = useSourceHost(origin?.source_daemon_id ?? origin?.source_goal?.daemon_id)
+  const source = useSourceHost(origin?.source_daemon_id)
   const taskTo = useTaskPanelTo(session.task_id ?? "", source.host ?? host)
   const switchedFromTo = usePanelSessionTo(session.switched_from ?? "")
   const [search, setSearch] = useSearchParams()

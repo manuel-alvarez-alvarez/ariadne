@@ -10,7 +10,7 @@ use sqlx::{Sqlite, Transaction};
 
 use crate::task_parts::{IDS, ids_json};
 use crate::{
-    Change, GoalStep, NewTaskAgent, Result, SourceTaskReference, Store, StoreError, Task,
+    Change, NewTaskAgent, Result, SourceTaskReference, Store, StoreError, Task, TaskStep,
     TaskTransition, not_found, now,
 };
 
@@ -57,10 +57,10 @@ pub struct SubtaskFailure {
 /// the create names none. Refused where the parent is not in progress on it.
 pub(crate) fn fan_out_step<'a>(
     parent: &Task,
-    steps: &'a [GoalStep],
+    steps: &'a [TaskStep],
     named: Option<&str>,
-) -> Result<&'a GoalStep> {
-    if !steps.iter().any(GoalStep::fans_out) {
+) -> Result<&'a TaskStep> {
+    if !steps.iter().any(TaskStep::fans_out) {
         return Err(StoreError::Invalid(format!(
             "task {} has no step with a subflow, so it takes no subtask",
             parent.id
@@ -99,7 +99,7 @@ impl Store {
         &self,
         parent_id: &str,
         parent_step: Option<&str>,
-    ) -> Result<(Task, GoalStep)> {
+    ) -> Result<(Task, TaskStep)> {
         let parent: Task = self.fetch_by("task", "tasks", "id", parent_id).await?;
         let steps = self.task_steps(&parent).await?;
         let step = fan_out_step(&parent, &steps, parent_step)?.clone();
@@ -112,9 +112,9 @@ impl Store {
     pub async fn subtask_steps(
         &self,
         parent: &Task,
-        step: &GoalStep,
+        step: &TaskStep,
         agents: &mut [NewTaskAgent],
-    ) -> Result<(String, Vec<GoalStep>)> {
+    ) -> Result<(String, Vec<TaskStep>)> {
         let subflow = step.subflow.clone().unwrap_or_default();
         Self::check_step_staffing(&subflow, Landing::Merge, agents, Some("a subtask"))?;
         let workflow = self.task_workflow(&parent.id).await?.unwrap_or_default();
@@ -167,10 +167,10 @@ impl Store {
         let id = new_id();
         let ts = now();
         sqlx::query(
-            "INSERT INTO tasks (id, goal_id, repo_id, title, description, status, branch,
+            "INSERT INTO tasks (id, repo_id, title, description, status, branch,
                                 created_at, updated_at, landing, parent_id, parent_step,
                                 subtask_ordinal)
-             VALUES (?1, NULL, ?2, ?3, ?4, 'pending', ?5, ?6, ?6, ?7, ?8, ?9,
+             VALUES (?1, ?2, ?3, ?4, 'pending', ?5, ?6, ?6, ?7, ?8, ?9,
                      (SELECT COALESCE(MAX(subtask_ordinal), -1) + 1 FROM task_index
                        WHERE parent_id = ?8))",
         )
@@ -196,13 +196,7 @@ impl Store {
         Self::save_steps_in_tx(&mut tx, &id, &subflow).await?;
         Self::staff_agents_in_tx(&mut tx, &id, &agents).await?;
         if !depends_on.is_empty() {
-            Self::insert_dependencies(
-                &mut tx,
-                crate::tasks::DependencyScope::Parent(&parent.id),
-                &id,
-                &depends_on,
-            )
-            .await?;
+            Self::insert_dependencies(&mut tx, &parent.id, &id, &depends_on).await?;
         }
         tx.commit().await?;
         let task = self.get_task(&id).await?;
@@ -252,7 +246,7 @@ impl Store {
     pub async fn subtask_counts(
         &self,
         tasks: &[Task],
-        steps: &HashMap<String, Vec<GoalStep>>,
+        steps: &HashMap<String, Vec<TaskStep>>,
     ) -> Result<HashMap<String, Vec<SubtaskCount>>> {
         if tasks.is_empty() {
             return Ok(HashMap::new());
@@ -526,51 +520,35 @@ impl Store {
         Ok(untold)
     }
 
-    /// Mark the failures `transitions` as told, and answer those that this
-    /// call claimed: a failure is one message.
-    pub async fn claim_subtask_failures(&self, transitions: &[String]) -> Result<Vec<String>> {
-        let mut claimed = Vec::new();
+    /// Record that the agent of the fan-out step had its turn on the failures
+    /// `transitions` (needs-attention, "Record of a confirmed failure").
+    pub async fn confirm_subtask_failures(&self, transitions: &[String]) -> Result<()> {
+        let mut confirmed = false;
         let ts = now();
         for transition in transitions {
             if let Some(far) = far_notice(transition) {
-                if self.claim_far_notice(far, transition).await? {
-                    claimed.push(transition.clone());
-                }
+                confirmed |= self.confirm_far_notice(far, transition).await?;
                 continue;
             }
-            let rows = sqlx::query(
+            confirmed |= sqlx::query(
                 "INSERT OR IGNORE INTO subtask_failure_notices (transition_id, told_at)
-                 VALUES (?, ?)",
+                 SELECT id, ? FROM task_transitions WHERE id = ?",
             )
-            .bind(transition)
             .bind(&ts)
+            .bind(transition)
             .execute(self.w())
             .await?
-            .rows_affected();
-            if rows > 0 {
-                claimed.push(transition.clone());
-            }
+            .rows_affected()
+                > 0;
         }
-        Ok(claimed)
-    }
-
-    /// Give back the claims of a message that did not reach its agent.
-    pub async fn release_subtask_failures(&self, transitions: &[String]) -> Result<()> {
-        for transition in transitions {
-            if let Some(far) = far_notice(transition) {
-                self.release_far_notice(far, transition).await?;
-                continue;
-            }
-            sqlx::query("DELETE FROM subtask_failure_notices WHERE transition_id = ?")
-                .bind(transition)
-                .execute(self.w())
-                .await?;
+        if confirmed {
+            self.publish(Change::AttentionChanged);
         }
         Ok(())
     }
 
-    /// Whether the failure `transition` of `subtask` was told to the agent of
-    /// its fan-out step. The notice of a far subtask has a key of its own.
+    /// Whether the agent of its fan-out step had its turn on the failure
+    /// `transition` of `subtask`. The notice of a far subtask has a key of its own.
     pub async fn subtask_failure_told(&self, subtask: &str, transition: &str) -> Result<bool> {
         if let Some(reference) = self.source_task_reference(subtask).await? {
             return Ok(reference.told.as_deref() == Some(&reference.failure_key()));
@@ -616,9 +594,8 @@ impl Store {
         Ok(untold)
     }
 
-    /// Mark `key` as told of far subtask `id`. Answers whether this call did
-    /// it: one notice is one message.
-    async fn claim_far_notice(&self, id: &str, key: &str) -> Result<bool> {
+    /// Record `key` as told of far subtask `id`. Answers whether it is new.
+    async fn confirm_far_notice(&self, id: &str, key: &str) -> Result<bool> {
         Ok(sqlx::query(
             "UPDATE source_task_references SET told = ?1 WHERE id = ?2 AND told IS NOT ?1",
         )
@@ -630,26 +607,18 @@ impl Store {
             > 0)
     }
 
-    /// Give back the claim of `key`, which did not reach its agent.
-    async fn release_far_notice(&self, id: &str, key: &str) -> Result<()> {
-        sqlx::query("UPDATE source_task_references SET told = NULL WHERE id = ? AND told = ?")
-            .bind(id)
-            .bind(key)
-            .execute(self.w())
-            .await?;
-        Ok(())
-    }
-
-    /// Record that the orchestrator of task `task_id` could not start while
-    /// the task waited for its subtasks (scheduler-attention-and-watchdogs,
-    /// "Given-up orchestrator of a waiting task").
-    pub async fn set_task_orchestrator_given_up(&self, task_id: &str) -> Result<()> {
+    /// Record that the orchestrator of task `task_id` could not start, or where
+    /// it is `wedged`, that it stopped answering, while the task waited for its
+    /// subtasks (scheduler-attention-and-watchdogs, "Given-up orchestrator of a
+    /// waiting task"). A mark that stands keeps its time and its cause.
+    pub async fn set_task_orchestrator_given_up(&self, task_id: &str, wedged: bool) -> Result<()> {
         let rows = sqlx::query(
-            "INSERT OR IGNORE INTO task_orchestrator_give_ups (task_id, given_up_at)
-             VALUES (?, ?)",
+            "INSERT OR IGNORE INTO task_orchestrator_give_ups (task_id, given_up_at, wedged)
+             VALUES (?, ?, ?)",
         )
         .bind(task_id)
         .bind(now())
+        .bind(wedged)
         .execute(self.w())
         .await?
         .rows_affected();
@@ -672,10 +641,14 @@ impl Store {
         Ok(())
     }
 
-    /// When the orchestrator of task `task_id` was given up on, if it was.
-    pub async fn task_orchestrator_given_up(&self, task_id: &str) -> Result<Option<String>> {
-        Ok(sqlx::query_scalar(
-            "SELECT given_up_at FROM task_orchestrator_give_ups WHERE task_id = ?",
+    /// When the orchestrator of task `task_id` was given up on, if it was, and
+    /// whether it was wedged.
+    pub async fn task_orchestrator_given_up(
+        &self,
+        task_id: &str,
+    ) -> Result<Option<(String, bool)>> {
+        Ok(sqlx::query_as(
+            "SELECT given_up_at, wedged FROM task_orchestrator_give_ups WHERE task_id = ?",
         )
         .bind(task_id)
         .fetch_optional(self.r())

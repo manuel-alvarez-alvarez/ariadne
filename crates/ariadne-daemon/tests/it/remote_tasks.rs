@@ -1,4 +1,4 @@
-//! Worker tasks retain source context without worker goals.
+//! Worker tasks retain source context without a worker task for its parent.
 use crate::common::{
     TIMEOUT, as_session, eventually, eventually_some, get, harness, patch_json, post_json,
     put_json, test_pin, with_forge_enabled,
@@ -8,12 +8,13 @@ use axum::http::StatusCode;
 use serde_json::{Value, json};
 
 const TASK: &str = "01arz3ndektsv4rrffq69g5fat";
-const GOAL: &str = "01arz3ndektsv4rrffq69g5fav";
+const PARENT: &str = "01arz3ndektsv4rrffq69g5fav";
 
 fn draft(repo: &str) -> Value {
     json!({"repo_id": repo, "title": "Remote work", "description": "Keep source context",
         "landing": "merge",
-        "source_goal": {"daemon_id": "source-daemon", "goal_id": GOAL, "title": "Source goal", "description": "Source instructions"},
+        "source_daemon_id": "source-daemon",
+        "parent": {"id": PARENT, "title": "Source parent", "step": "plan"},
         "workflow": {"name": "saved-workflow", "steps": [
             {"id":"develop", "title":"Develop", "description":"Build", "skills":["coding"], "ranks":[], "gate":null}]},
         "agents": [{"step":"develop", "model":test_pin().model}]})
@@ -92,7 +93,7 @@ async fn a_repeat_of_a_request_of_the_release_before_answers_the_same_task() {
 }
 
 #[tokio::test]
-async fn a_remote_draft_has_context_without_a_worker_goal() {
+async fn a_remote_draft_has_context_without_a_worker_task_for_its_parent() {
     let h = harness().await;
     let repo = h.repository(&h.at("repo")).await;
     let protocol: Value = h.get("/v1/remote-tasks/protocol").await;
@@ -102,10 +103,10 @@ async fn a_remote_draft_has_context_without_a_worker_goal() {
         .json(put_json(&path, draft(&repo.id)), StatusCode::CREATED)
         .await;
     assert_eq!(task["id"], TASK);
-    assert_eq!(task["goal_id"], GOAL);
+    assert_eq!(task["parent_id"], PARENT);
     assert_eq!(
-        task["execution_context"]["source_goal"]["title"],
-        "Source goal"
+        task["execution_context"]["source_parent"]["title"],
+        "Source parent"
     );
     assert_eq!(
         task["execution_context"]["execution_owner"],
@@ -116,9 +117,8 @@ async fn a_remote_draft_has_context_without_a_worker_goal() {
         .json(put_json(&path, draft(&repo.id)), StatusCode::OK)
         .await;
     assert_eq!(task, repeated);
-    h.json::<Value>(get(&format!("/v1/goals/{GOAL}")), StatusCode::NOT_FOUND)
+    h.json::<Value>(get(&format!("/v1/tasks/{PARENT}")), StatusCode::NOT_FOUND)
         .await;
-    assert!(h.store.list_goals(&[]).await.unwrap().is_empty());
     let reopened = ariadne_store::Store::open(h.at("test.db")).await.unwrap();
     assert_eq!(reopened.daemon_id().await.unwrap(), protocol["daemon_id"]);
     assert!(
@@ -130,9 +130,153 @@ async fn a_remote_draft_has_context_without_a_worker_goal() {
             .authorized_revision
             .is_none()
     );
-    assert!(reopened.list_goals(&[]).await.unwrap().is_empty());
     let read: Value = h.get(&format!("/v1/tasks/{TASK}")).await;
     assert_eq!(read["execution_context"]["authorized"], false);
+}
+
+/// The worker has no task for the parent, so the title that the draft named is
+/// the one a reader of this host gets (http-api-event-stream-and-usage, "Title
+/// of the parent of a remote task").
+#[tokio::test]
+async fn a_worker_answers_the_title_of_the_parent_of_a_task() {
+    let h = harness().await;
+    let repo = h.repository(&h.at("theirs")).await;
+    let path = format!("/v1/remote-tasks/{TASK}");
+    let made: Value = h
+        .json(put_json(&path, draft(&repo.id)), StatusCode::CREATED)
+        .await;
+    assert_eq!(made["parent_title"], "Source parent");
+    let read: Value = h.get(&format!("/v1/tasks/{TASK}")).await;
+    assert_eq!(read["parent_title"], "Source parent");
+
+    let mut alone = draft(&repo.id);
+    alone["parent"] = Value::Null;
+    let other = "01arz3ndektsv4rrffq69g5fa1";
+    let made: Value = h
+        .json(
+            put_json(&format!("/v1/remote-tasks/{other}"), alone),
+            StatusCode::CREATED,
+        )
+        .await;
+    assert!(made["parent_title"].is_null(), "{made}");
+
+    // A client reads the parent that is here by its id.
+    let cast = h.cast().await;
+    let here: Value = h.get(&format!("/v1/tasks/{}", cast.task.id)).await;
+    assert_eq!(here["parent_id"], cast.parent.id.as_str());
+    assert!(here["parent_title"].is_null(), "{here}");
+}
+
+/// What a source of the release before reads from the report of a far task.
+#[derive(serde::Deserialize)]
+struct OlderReport {
+    goal_id: Option<String>,
+    status: String,
+    step: Option<String>,
+    reason: Option<String>,
+    branch: String,
+    pr_url: Option<String>,
+    merge_commit: Option<String>,
+    execution_context: OlderContext,
+}
+
+#[derive(serde::Deserialize)]
+struct OlderContext {
+    source_goal: Option<OlderGoal>,
+}
+
+#[derive(serde::Deserialize)]
+struct OlderGoal {
+    daemon_id: String,
+    goal_id: String,
+    title: String,
+    description: String,
+}
+
+/// A far task of a source of the release before runs on after the update of
+/// this worker. That source checks the goal it named on each report
+/// (http-api-event-stream-and-usage, "Report of a far task between two
+/// releases").
+#[tokio::test]
+async fn an_older_source_reads_a_new_report() {
+    use sqlx::Connection;
+    const MERGED: &str = "9fceb02d0ae598e95dc970b74767f19372d61af8";
+
+    let h = harness().await;
+    let repo = h.repository(&h.at("repo")).await;
+    let path = format!("/v1/remote-tasks/{TASK}");
+    let mut body = draft(&repo.id);
+    body.as_object_mut().unwrap().remove("parent");
+    h.json::<Value>(put_json(&path, body), StatusCode::CREATED)
+        .await;
+
+    // The request that the release before stored for this copy.
+    let options = sqlx::sqlite::SqliteConnectOptions::new().filename(h.at("test.db"));
+    let mut db = sqlx::SqliteConnection::connect_with(&options)
+        .await
+        .unwrap();
+    let stored: String =
+        sqlx::query_scalar("SELECT request FROM remote_task_contexts WHERE task_id = ?")
+            .bind(TASK)
+            .fetch_one(&mut db)
+            .await
+            .unwrap();
+    let mut before: Value = serde_json::from_str(&stored).unwrap();
+    let fields = before.as_object_mut().unwrap();
+    for field in ["landing", "source_daemon_id"] {
+        fields.remove(field).unwrap();
+    }
+    fields.insert(
+        "source_goal".into(),
+        json!({"daemon_id": "source-daemon", "goal_id": PARENT, "title": "Source goal",
+               "description": "Source instructions"}),
+    );
+    sqlx::query("UPDATE remote_task_contexts SET request = ? WHERE task_id = ?")
+        .bind(before.to_string())
+        .bind(TASK)
+        .execute(&mut db)
+        .await
+        .unwrap();
+    sqlx::query(
+        "UPDATE tasks SET status = 'failed', step = 'develop',
+                          pr_url = 'https://github.com/acme/widgets/pull/1', merge_commit = ?
+         WHERE id = ?",
+    )
+    .bind(MERGED)
+    .bind(TASK)
+    .execute(&mut db)
+    .await
+    .unwrap();
+    // An end that says why, which is what a report gives as its reason.
+    sqlx::query(
+        "INSERT INTO task_transitions (id, task_id, from_status, to_status, actor, reason, created_at)
+         VALUES ('zz', ?, 'in_progress', 'failed', 'agent', 'It did not build.', '2027-01-01T00:00:00Z')",
+    )
+    .bind(TASK)
+    .execute(&mut db)
+    .await
+    .unwrap();
+
+    let report: OlderReport = h.get(&format!("/v1/tasks/{TASK}")).await;
+    assert_eq!(report.goal_id.as_deref(), Some(PARENT));
+    assert_eq!(report.status, "failed");
+    assert_eq!(report.step.as_deref(), Some("develop"));
+    assert_eq!(report.reason.as_deref(), Some("It did not build."));
+    assert!(!report.branch.is_empty());
+    assert_eq!(
+        report.pr_url.as_deref(),
+        Some("https://github.com/acme/widgets/pull/1")
+    );
+    assert_eq!(report.merge_commit.as_deref(), Some(MERGED));
+    let named = report.execution_context.source_goal.unwrap();
+    assert_eq!(
+        (named.daemon_id.as_str(), named.goal_id.as_str()),
+        ("source-daemon", PARENT)
+    );
+    assert_eq!(
+        (named.title.as_str(), named.description.as_str()),
+        ("Source goal", "Source instructions")
+    );
 }
 
 #[tokio::test]
@@ -164,7 +308,6 @@ async fn authorization_starts_one_saved_workflow_without_a_source_connection() {
     let session = running["agents"][0]["session_id"].as_str().unwrap();
     let observed: Value = h.get(&format!("/v1/sessions/{session}")).await;
     assert_eq!(observed["task_id"], TASK);
-    assert_eq!(observed["goal_id"], GOAL);
     h.store
         .upsert_session_usage(
             session,
@@ -194,7 +337,6 @@ async fn authorization_starts_one_saved_workflow_without_a_source_connection() {
     .await;
     let ended: Value = h.get(&format!("/v1/tasks/{TASK}")).await;
     assert_eq!(ended["status"], "finished");
-    assert!(h.store.list_goals(&[]).await.unwrap().is_empty());
     let history: Vec<Value> = h.get(&format!("/v1/tasks/{TASK}/transitions")).await;
     assert_eq!(
         history
@@ -262,11 +404,7 @@ async fn simultaneous_creation_and_authorization_keep_one_task_and_one_start() {
     let history: Vec<Value> = h.get(&format!("/v1/tasks/{TASK}/transitions")).await;
     assert_eq!(history.len(), 1);
     assert_eq!(
-        h.store
-            .tasks_without_local_goals(Default::default())
-            .await
-            .unwrap()
-            .len(),
+        h.store.list_tasks(Default::default()).await.unwrap().len(),
         1
     );
     let mut conflicting = draft(&repo.id);
@@ -327,18 +465,17 @@ async fn saved_columns_keep_their_gates_and_a_failed_task_can_retry() {
 }
 
 #[tokio::test]
-async fn goal_less_remote_columns_keep_their_gates_and_can_retry() {
+async fn parentless_remote_columns_keep_their_gates_and_can_retry() {
     saved_columns(true).await;
 }
 
-async fn saved_columns(goal_less: bool) {
+async fn saved_columns(parentless: bool) {
     let h = harness().scheduler().await;
     let repo = h.repository(&h.git_repo("repo")).await;
     with_forge_enabled(&h, &repo, false).await;
     let mut body = draft(&repo.id);
-    if goal_less {
-        body["source_goal"] = Value::Null;
-        body["source_daemon_id"] = json!("source-daemon");
+    if parentless {
+        body["parent"] = Value::Null;
     }
 
     body["workflow"]["steps"][0]["gate"] = json!("committed");
@@ -457,7 +594,6 @@ async fn the_remote_protocol_and_context_are_in_the_published_schema() {
         "RemoteTaskProtocol",
         "FailRemoteDependencyRequest",
         "RetryRemoteDependencyRequest",
-        "SourceGoalReference",
         "TaskExecutionContext",
         "TaskWorkflowContext",
     ] {
@@ -703,14 +839,14 @@ async fn a_remote_task_without_a_workflow_finishes_or_fails_at_its_agent_call() 
         let h = harness().scheduler().await;
         let repo = h.repository(&h.git_repo("repo")).await;
         with_forge_enabled(&h, &repo, false).await;
-        let body = json!({"repo_id":repo.id,"title":"Independent work", "source_goal":null,
+        let body = json!({"repo_id":repo.id,"title":"Independent work",
             "landing":"merge",
             "source_daemon_id":"source-daemon", "workflow":{"name":"","steps":[]},
             "agents":[{"model":test_pin().model}]});
         let path = format!("/v1/remote-tasks/{TASK}");
         let draft: Value = h.json(put_json(&path, body), StatusCode::CREATED).await;
-        assert!(draft["goal_id"].is_null());
-        assert!(draft["execution_context"]["source_goal"].is_null());
+        assert!(draft["parent_id"].is_null());
+        assert!(draft["execution_context"]["source_parent"].is_null());
         assert!(draft["workflow"].is_null());
         h.json::<Value>(
             post_json(&format!("{path}/authorize"), json!({"revision":1})),
@@ -914,7 +1050,7 @@ async fn a_worker_runs_a_task_on_the_named_base() {
 }
 
 #[tokio::test]
-async fn a_goal_less_remote_task_compares_with_the_fetched_base() {
+async fn a_parentless_remote_task_compares_with_the_fetched_base() {
     use crate::common::sh;
 
     let h = harness().scheduler().await;
@@ -931,8 +1067,7 @@ async fn a_goal_less_remote_task_compares_with_the_fetched_base() {
         "git update-ref -d refs/remotes/origin/release/2.1",
     );
     let mut body = draft(&repo.id);
-    body["source_goal"] = Value::Null;
-    body["source_daemon_id"] = json!("source-daemon");
+    body["parent"] = Value::Null;
     body["base_branch"] = json!(BASE);
     body["workflow"]["steps"][0]["gate"] = json!("committed");
     start_named_draft(&h, body).await;
@@ -1013,7 +1148,7 @@ async fn a_draft_of_an_older_source_uses_the_repository_base() {
         "git -c user.email=t@t -c user.name=t commit --allow-empty -qm local",
     );
     let mut body = draft(&repo.id);
-    body["source_goal"] = Value::Null;
+    body["parent"] = Value::Null;
     body["source_daemon_id"] = json!("older-source");
     body["workflow"]["steps"][0]["gate"] = json!("committed");
     start_named_draft(&h, body).await;
@@ -1040,19 +1175,18 @@ async fn a_draft_of_an_older_source_uses_the_repository_base() {
 
 #[tokio::test]
 async fn a_draft_carries_the_named_base() {
-    use crate::far_tasks::{forge_repository, named_goal, pair_setup, task, task_body};
+    use crate::far_tasks::{forge_repository, named_parent, pair_setup, task, task_body};
 
     let p = pair_setup(false).await;
     let repo = forge_repository(&p.local, "mine", "acme/widgets").await;
     forge_repository(&p.far, "theirs", "acme/widgets").await;
-    let goal = named_goal(&p.local, &repo).await;
-    p.local.takes_tasks(&goal.id).await;
+    let parent = named_parent(&p.local, &repo).await;
     let planned: ariadne_api::tasks::TaskDto = p
         .local
         .json(
             post_json(
-                &format!("/v1/goals/{}/tasks", goal.id),
-                task_body(&goal, "Goal task", &p.model, json!({"host":"far"})),
+                "/v1/tasks",
+                task_body(&parent, "Subtask", &p.model, json!({"host":"far"})),
             ),
             StatusCode::CREATED,
         )
@@ -1107,19 +1241,18 @@ async fn a_draft_with_no_named_base_has_no_such_field() {
 #[tokio::test]
 async fn a_create_on_a_host_without_named_base_support_is_refused() {
     use crate::far_tasks::{
-        forge_repository, named_goal, pair_setup, task_body, without_named_base_support,
+        forge_repository, named_parent, pair_setup, task_body, without_named_base_support,
     };
 
     let p = pair_setup(false).await;
     without_named_base_support(&p).await;
     let repo = forge_repository(&p.local, "mine", "acme/widgets").await;
     forge_repository(&p.far, "theirs", "acme/widgets").await;
-    let goal = named_goal(&p.local, &repo).await;
-    p.local.takes_tasks(&goal.id).await;
+    let parent = named_parent(&p.local, &repo).await;
     let requests = [
         post_json(
-            &format!("/v1/goals/{}/tasks", goal.id),
-            task_body(&goal, "Goal task", &p.model, json!({"host":"far"})),
+            "/v1/tasks",
+            task_body(&parent, "Subtask", &p.model, json!({"host":"far"})),
         ),
         post_json(
             "/v1/tasks",

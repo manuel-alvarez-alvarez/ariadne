@@ -205,7 +205,7 @@ it("shows a source projection and worker response as one task", async () => {
     id: "remote-task",
     title: "Unique remote task",
     execution_context: {
-      source_goal: null,
+      source_parent: null,
       source_daemon_id: "source",
       execution_owner: "worker",
       workflow: { name: "saved", steps: [] },

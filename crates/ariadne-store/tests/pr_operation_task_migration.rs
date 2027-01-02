@@ -72,7 +72,6 @@ async fn the_upgrade_turns_operation_goals_into_goal_less_tasks() {
     );
 
     let review = store.get_task("review-task").await.unwrap();
-    assert_eq!(review.goal_id, None);
     assert_eq!(review.parent_id, None);
     assert_eq!(review.step.as_deref(), Some("review"));
     let open = store
@@ -89,7 +88,6 @@ async fn the_upgrade_turns_operation_goals_into_goal_less_tasks() {
     assert_eq!(steps.len(), 1);
     assert_eq!(steps[0].id, "review");
     let session = store.get_session("session").await.unwrap();
-    assert_eq!(session.goal_id, None);
     assert_eq!(session.task_id.as_deref(), Some("review-task"));
     assert_eq!(
         store

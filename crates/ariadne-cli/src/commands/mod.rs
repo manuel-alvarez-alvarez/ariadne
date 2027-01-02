@@ -224,10 +224,10 @@ impl Subject {
 /// Ask before something irreversible, and take silence for "no".
 ///
 /// `yes` (`-y`) answers for the caller. A stdin that is not a terminal has
-/// nobody to ask, and used to be taken for a yes: `echo | ariadne goal rm
+/// nobody to ask, and used to be taken for a yes: `echo | ariadne task rm
 /// <id>` and a cron line deleted without ever saying `--yes`. It is refused
 /// instead, the way docker and gh refuse it — the caller writes `--yes` when
-/// that is what they meant. Declining is an error too, so `ariadne goal
+/// that is what they meant. Declining is an error too, so `ariadne task
 /// cancel x && deploy` does not run the second half.
 pub(crate) fn confirm(verb: &str, subject: &Subject, question: &str, yes: bool) -> Result<()> {
     if yes {
@@ -280,7 +280,7 @@ pub(crate) fn agent_label(skills: &[String]) -> String {
     }
 }
 
-/// A column's capability band, as `workflow check` and `goal inspect` show
+/// A column's capability band, as `workflow check` and `task inspect` show
 /// it: every rank it named, joined, or a dash where it named none.
 pub(crate) fn ranks_label(ranks: &[ariadne_core::models::ModelRank]) -> String {
     match ranks.is_empty() {
@@ -439,7 +439,7 @@ mod tests {
     /// `-y` answers for the caller: nothing is read, and nothing blocks.
     #[test]
     fn yes_skips_the_confirmation() {
-        let subject = Subject::new("goal", "Ship the board", "01m15hg1d4j6de91a4amkhsfgt");
+        let subject = Subject::new("task", "Ship the board", "01m15hg1d4j6de91a4amkhsfgt");
         assert!(confirm("delete", &subject, "Delete it?", true).is_ok());
     }
 
@@ -448,12 +448,12 @@ mod tests {
     /// touch and the flag that would have let it.
     #[test]
     fn a_pipe_is_refused_rather_than_taken_for_a_yes() {
-        let subject = Subject::new("goal", "Ship the board", "01m15hg1d4j6de91a4amkhsfgt");
+        let subject = Subject::new("task", "Ship the board", "01m15hg1d4j6de91a4amkhsfgt");
         // Cargo runs tests with stdin closed, which is the case this is about.
         let err = confirm("delete", &subject, "Delete it?", false).expect_err("a refusal");
         assert_eq!(
             err.to_string(),
-            "refusing to delete goal \"Ship the board\" (01m15hg1d4j6de91a4amkhsfgt) \
+            "refusing to delete task \"Ship the board\" (01m15hg1d4j6de91a4amkhsfgt) \
              without --yes: stdin is not a terminal"
         );
         assert_eq!(crate::error::exit(&err), crate::error::Exit::Usage);
@@ -463,7 +463,7 @@ mod tests {
     /// UI put in front of whoever is about to answer it.
     #[test]
     fn a_subject_is_named_by_its_title_and_its_short_id() {
-        let subject = Subject::new("goal", "Ship the board", "01m15hg1d4j6de91a4amkhsfgt");
+        let subject = Subject::new("task", "Ship the board", "01m15hg1d4j6de91a4amkhsfgt");
         assert_eq!(subject.named(), "\"Ship the board\" (…amkhsfgt)");
     }
 
@@ -479,13 +479,13 @@ mod tests {
             query_path(
                 "/v1/tasks",
                 &TaskListQuery {
-                    goal: Some("a b&c".into()),
+                    parent: Some("a b&c".into()),
                     status: Some(TaskStatus::InProgress),
                     ..TaskListQuery::default()
                 }
             )
             .unwrap(),
-            "/v1/tasks?goal=a+b%26c&status=in_progress"
+            "/v1/tasks?parent=a+b%26c&status=in_progress"
         );
         assert_eq!(
             query_path(
@@ -563,7 +563,7 @@ mod tests {
             "01M0R9EPJK7QYAGYCN31E8EF58"
         );
         assert_eq!(path_segment("My Reviewer"), "My%20Reviewer");
-        assert_eq!(path_segment("../goals/01G"), "..%2Fgoals%2F01G");
+        assert_eq!(path_segment("../tasks/01T"), "..%2Ftasks%2F01T");
         assert_eq!(path_segment("a?b#c"), "a%3Fb%23c");
         assert_eq!(path_segment("Revisor Estrícto"), "Revisor%20Estr%C3%ADcto");
     }

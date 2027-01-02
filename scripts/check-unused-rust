@@ -79,9 +79,6 @@ IGNORED = {
     "crates/ariadne-api/src/tasks.rs: TaskRowContext": (
         "the type of the public field `TaskRowDto::execution_context`; utoipa names it (012)"
     ),
-    "crates/ariadne-api/src/tasks.rs: TaskRowGoal": (
-        "the type of the public field `TaskRowContext::source_goal`; utoipa names it (012)"
-    ),
     "crates/ariadne-api/src/trajectory.rs: ModeDto": (
         "the element type of the public field `ModeStateDto::available`; utoipa names it (040)"
     ),

@@ -272,9 +272,9 @@ async fn world_with(
 
     h.git_repo("repo");
     let repo = h.repository(&h.at("repo")).await;
-    let goal = h.goal_on(&repo, test_pin()).await;
-    let task = h.task_on(&goal, &repo, "task", test_pin()).await;
-    h.activate(&goal).await;
+    let parent = h.parent_on(&repo, test_pin()).await;
+    let task = h.task_on(&parent, &repo, "task", test_pin()).await;
+    h.activate(&parent).await;
     h.advance(&task, TaskStatus::InProgress).await;
     let agent = started(&h, &task).await;
     eventually(TIMEOUT, "the failed agent to end", || async {
@@ -540,8 +540,8 @@ async fn a_second_failure_while_one_is_in_flight_is_skipped_not_queued() {
 
     h.git_repo("repo");
     let repo = h.repository(&h.at("repo")).await;
-    let goal = h
-        .goal_on(
+    let parent = h
+        .parent_on(
             &repo,
             AgentPin {
                 model: "first:model".into(),
@@ -551,7 +551,7 @@ async fn a_second_failure_while_one_is_in_flight_is_skipped_not_queued() {
         .await;
     let first_task = h
         .task_on(
-            &goal,
+            &parent,
             &repo,
             "first-task",
             AgentPin {
@@ -562,7 +562,7 @@ async fn a_second_failure_while_one_is_in_flight_is_skipped_not_queued() {
         .await;
     let second_task = h
         .task_on(
-            &goal,
+            &parent,
             &repo,
             "second-task",
             AgentPin {
@@ -571,7 +571,7 @@ async fn a_second_failure_while_one_is_in_flight_is_skipped_not_queued() {
             },
         )
         .await;
-    h.activate(&goal).await;
+    h.activate(&parent).await;
     h.advance(&first_task, TaskStatus::InProgress).await;
     h.advance(&second_task, TaskStatus::InProgress).await;
 
@@ -808,8 +808,8 @@ async fn a_permission_decision_preempts_a_hanging_diagnosis_and_is_not_delayed_b
     let repo = h.repository(&h.at("repo")).await;
     h.set_permission_mode(&repo, PermissionMode::Ai).await;
 
-    let goal = h
-        .goal_on(
+    let parent = h
+        .parent_on(
             &repo,
             AgentPin {
                 model: "failing:model".into(),
@@ -819,7 +819,7 @@ async fn a_permission_decision_preempts_a_hanging_diagnosis_and_is_not_delayed_b
         .await;
     let failing_task = h
         .task_on(
-            &goal,
+            &parent,
             &repo,
             "failing-task",
             AgentPin {
@@ -830,7 +830,7 @@ async fn a_permission_decision_preempts_a_hanging_diagnosis_and_is_not_delayed_b
         .await;
     let asking_task = h
         .task_on(
-            &goal,
+            &parent,
             &repo,
             "asking-task",
             AgentPin {
@@ -839,7 +839,7 @@ async fn a_permission_decision_preempts_a_hanging_diagnosis_and_is_not_delayed_b
             },
         )
         .await;
-    h.activate(&goal).await;
+    h.activate(&parent).await;
     h.advance(&failing_task, TaskStatus::InProgress).await;
     h.advance(&asking_task, TaskStatus::InProgress).await;
 

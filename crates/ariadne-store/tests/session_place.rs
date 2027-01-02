@@ -8,7 +8,6 @@ async fn the_session_place_survives_a_store_restart() {
     let store = Store::open(&path).await.unwrap();
     let session = store
         .create_session(NewSession {
-            goal_id: None,
             task_id: None,
             seat: None,
             task_agent_id: None,

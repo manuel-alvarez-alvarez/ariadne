@@ -12,11 +12,9 @@ use ariadne_api::events::AgentEventDto;
 use ariadne_api::explanations::{
     AnchorSide, ExplanationDto, ExplanationStatus, ExplanationSubjectKind,
 };
-use ariadne_api::goals::{GoalDto, GoalUsageDto, LinkedGoalDto};
 use ariadne_api::permissions::{
     LearnedPermissionDto, LearnedPermissionLevel, LearnedPermissionScope, LearnedPermissionTarget,
 };
-use ariadne_api::plan_documents::{PlanDocumentDto, PlanReviewDto};
 use ariadne_api::repositories::{ForgeDto, RepositoryDto};
 use ariadne_api::sessions::{SessionDto, SessionEntryDto};
 use ariadne_api::skills::{SkillDto, SkillSeat};
@@ -73,15 +71,6 @@ dto! {
         .. id, head_sha, session_id, model, effort, error, created_at, ended_at
     }
 
-    pub(crate) fn plan_document_dto(
-        d: store::PlanDocument,
-        review: Option<PlanReviewDto>,
-    ) -> PlanDocumentDto {
-        author: Some(d.author),
-        review: review,
-        .. goal_id, revision, text, problems, approved_revision, other_author_revision
-    }
-
     pub(crate) fn dashboard_dto(d: store::Dashboard) -> DashboardDto {
         builtin: d.is_builtin(),
         document_is_default: d.document_is_default(),
@@ -125,25 +114,6 @@ dto! {
         webhook_enabled: f.webhook_enabled,
         poll_interval_minutes: f.poll_interval_minutes.and_then(|m| u32::try_from(m).ok()),
         .. host, owner, name, remote, enabled, login
-    }
-
-    /// `repository` is the goal's repository, `usage` its rollup and `steps`
-    /// the columns it snapshotted, all of which the caller loads.
-    fn goal_dto(
-        g: store::Goal,
-        repository: RepositoryDto,
-        usage: GoalUsageDto,
-        steps: Vec<WorkflowStepDto>,
-        base_branch: String,
-    ) -> GoalDto {
-        status: g.status(),
-        linked: g.origin_goal_id.map(|origin_goal_id| LinkedGoalDto { origin_goal_id }),
-        steps: steps,
-        repository: repository,
-        base_branch: base_branch,
-        usage: usage,
-        .. id, title, title_source, description, issue_url, orchestrated, model, effort, workflow,
-           created_at, updated_at
     }
 
     /// `skills` is the agent's skill names in load order, which the caller
@@ -199,7 +169,9 @@ dto! {
         reason: reason,
         landing: t.landing(),
         wait: t.wait(),
-        .. id, goal_id, parent_id, parent_step, repo_id, title, title_source, title_session_id, description, issue_url, branch, worktree_path, step,
+        parent_title: None,
+        older_source_goal: None,
+        .. id, parent_id, parent_step, repo_id, title, title_source, title_session_id, description, issue_url, branch, worktree_path, step,
            merge_commit, pr_url, created_at, updated_at
     }
 
@@ -219,7 +191,7 @@ dto! {
         host_daemon_id: String::new(),
         context_used: s.context_used.and_then(|value| u64::try_from(value).ok()),
         context_size: s.context_size.and_then(|value| u64::try_from(value).ok()),
-        .. id, goal_id, task_id, task_agent_id, model, effort, internal_session_id,
+        .. id, task_id, task_agent_id, model, effort, internal_session_id,
            worktree_path, attention_since,
            last_activity_at, created_at, ended_at, switched_from, pull_request_id
     }
@@ -442,27 +414,31 @@ fn add_execution_context(
 ) -> Result<(), StoreError> {
     // The parent is a task of the source, and this daemon has no record of it
     // (goal-and-task-lifecycle, "Source parent on a worker").
-    if let Some(parent) = remote.parent() {
+    let parent = remote.parent();
+    if let Some(parent) = parent.clone() {
         dto.parent_id = Some(parent.id);
+        dto.parent_title = Some(parent.title);
         dto.parent_step = Some(parent.step);
     }
     let request: ariadne_api::tasks::CreateRemoteTaskRequest =
         serde_json::from_str(&remote.request).map_err(|e| StoreError::Invalid(e.to_string()))?;
     dto.workflow = (!remote.workflow.is_empty()).then(|| remote.workflow.clone());
     dto.steps = request.workflow.steps.clone();
+    // A source of the release before checks what it sent on each report
+    // (http-api-event-stream-and-usage, "Report of a far task between two
+    // releases").
+    let older_source_goal = request.older_source_goal;
+    dto.older_source_goal = older_source_goal
+        .as_ref()
+        .and_then(|named| Some(named.get("goal_id")?.as_str()?.to_string()));
     dto.execution_context = Some(ariadne_api::tasks::TaskExecutionContext {
-        source_daemon_id: remote
-            .source_goal_id
-            .is_empty()
-            .then(|| remote.source_daemon_id.clone()),
-        source_goal: (!remote.source_goal_id.is_empty()).then_some(
-            ariadne_api::tasks::SourceGoalReference {
-                daemon_id: remote.source_daemon_id,
-                goal_id: remote.source_goal_id,
-                title: remote.source_title,
-                description: remote.source_description,
-            },
-        ),
+        source_parent: parent.map(|parent| ariadne_api::tasks::RemoteTaskParent {
+            id: parent.id,
+            title: parent.title,
+            step: parent.step,
+        }),
+        older_source_goal,
+        source_daemon_id: Some(remote.source_daemon_id),
         execution_owner: daemon_id.to_string(),
         workflow: ariadne_api::tasks::TaskWorkflowContext {
             name: remote.workflow,
@@ -507,10 +483,8 @@ pub(crate) fn session_entries(
     sessions
         .into_iter()
         .map(|session| {
-            // The task's own title, the goal's for an orchestrator, or the
-            // title of the request.
+            // The task's own title, or the title of the request.
             let title = of(&parts.task_titles, &session.task_id)
-                .or_else(|| of(&parts.goal_titles, &session.goal_id))
                 .or_else(|| pull_title(session.pull_request_id.as_ref()?));
             let usage = parts.usage.get(&session.id).copied().unwrap_or_default();
             let step = of(&parts.steps, &session.task_agent_id);
@@ -532,7 +506,6 @@ fn session_entry(session: SessionDto, title: Option<String>) -> SessionEntryDto 
         usage: Some(session.usage),
         created_at: Some(session.created_at),
         id: session.id,
-        goal_id: session.goal_id,
         task_id: session.task_id,
         seat: session.seat,
         task_agent_id: session.task_agent_id,
@@ -550,53 +523,6 @@ fn session_entry(session: SessionDto, title: Option<String>) -> SessionEntryDto 
         host: ariadne_api::tasks::LOCAL_HOST.into(),
         host_daemon_id: session.host_daemon_id,
     }
-}
-
-/// [`goal_dto`] with everything it needs loaded: the repository the goal
-/// references, and what every session under it has spent.
-pub(crate) async fn goal_dto_of(store: &Store, goal: store::Goal) -> Result<GoalDto, StoreError> {
-    let mut dtos = goal_dtos_of(store, vec![goal]).await?;
-    Ok(dtos.pop().expect("one goal in, one goal out"))
-}
-
-/// [`goal_dto_of`] for many goals, in the order given. The store reads what
-/// they all need at once ([`Store::goal_parts`]), so the number of queries
-/// stays the same whatever the number of goals, tasks and agents.
-pub(crate) async fn goal_dtos_of(
-    store: &Store,
-    goals: Vec<store::Goal>,
-) -> Result<Vec<GoalDto>, StoreError> {
-    if goals.is_empty() {
-        return Ok(Vec::new());
-    }
-    let ids: Vec<String> = goals.iter().map(|g| g.id.clone()).collect();
-    let mut parts = store.goal_parts(&ids).await?;
-    let repositories = store.list_repositories().await?;
-    goals
-        .into_iter()
-        .map(|goal| {
-            let repository = repositories
-                .iter()
-                .find(|repo| repo.id == goal.repository_id)
-                .ok_or_else(|| {
-                    StoreError::Invalid(format!("goal {} has no repository", goal.id))
-                })?;
-            let base_branch = goal.base_in_effect(repository).to_string();
-            let repository = repository_dto(repository.clone());
-            let usage = goal_usage(
-                parts.seats.remove(&goal.id).unwrap_or_default(),
-                parts.tasks.remove(&goal.id).unwrap_or_default(),
-            );
-            let steps = parts
-                .steps
-                .remove(&goal.id)
-                .unwrap_or_default()
-                .into_iter()
-                .map(step_dto)
-                .collect::<Result<Vec<_>, StoreError>>()?;
-            Ok(goal_dto(goal, repository, usage, steps, base_branch))
-        })
-        .collect()
 }
 
 pub(crate) fn workflow_dto(w: store::Workflow) -> WorkflowDto {
@@ -672,17 +598,14 @@ fn workflow_step_dto(s: WorkflowStep) -> WorkflowStepDto {
 
 /// The steps of a task that another daemon sends, as the store keeps them.
 /// Refused where a step has a part that no engine runs yet.
-pub(super) fn saved_steps(
-    goal_id: &str,
-    steps: &[WorkflowStepDto],
-) -> Result<Vec<store::GoalStep>, StoreError> {
+pub(super) fn saved_steps(steps: &[WorkflowStepDto]) -> Result<Vec<store::TaskStep>, StoreError> {
     steps
         .iter()
         .enumerate()
         .map(|(ordinal, step)| {
             let members = step.members.as_deref().unwrap_or_default();
             let subflow = match &step.subflow {
-                Some(entries) => Some(subflow_steps(goal_id, &step.id, entries)?),
+                Some(entries) => Some(subflow_steps(&step.id, entries)?),
                 None => None,
             };
             let runs = (step.form == StepForm::Parallel) == (members.len() > 1)
@@ -699,8 +622,7 @@ pub(super) fn saved_steps(
                     step.id
                 )));
             }
-            Ok(store::GoalStep {
-                goal_id: goal_id.to_string(),
+            Ok(store::TaskStep {
                 ordinal: ordinal as i64,
                 id: step.id.clone(),
                 title: step.title.clone(),
@@ -713,7 +635,7 @@ pub(super) fn saved_steps(
                 members: members
                     .iter()
                     .enumerate()
-                    .map(|(ordinal, member)| saved_member(goal_id, ordinal, member))
+                    .map(|(ordinal, member)| saved_member(ordinal, member))
                     .collect(),
             })
         })
@@ -723,10 +645,9 @@ pub(super) fn saved_steps(
 /// The subflow of fan-out step `step`, which the source saved with each
 /// inclusion replaced.
 fn subflow_steps(
-    goal_id: &str,
     step: &str,
     entries: &[WorkflowEntryDto],
-) -> Result<Vec<store::GoalStep>, StoreError> {
+) -> Result<Vec<store::TaskStep>, StoreError> {
     let steps: Vec<WorkflowStepDto> = entries
         .iter()
         .map(|entry| match entry {
@@ -744,14 +665,13 @@ fn subflow_steps(
             "the subflow of the step {step} needs steps with unique nonempty ids"
         )));
     }
-    saved_steps(goal_id, &steps)
+    saved_steps(&steps)
 }
 
 /// A member of a parallel step that another daemon sends, as the store keeps
 /// it.
-fn saved_member(goal_id: &str, ordinal: usize, member: &WorkflowMemberDto) -> store::GoalStep {
-    store::GoalStep {
-        goal_id: goal_id.to_string(),
+fn saved_member(ordinal: usize, member: &WorkflowMemberDto) -> store::TaskStep {
+    store::TaskStep {
         ordinal: ordinal as i64,
         id: member.id.clone(),
         title: member.title.clone(),
@@ -765,8 +685,8 @@ fn saved_member(goal_id: &str, ordinal: usize, member: &WorkflowMemberDto) -> st
     }
 }
 
-/// A step that a goal or a task saved, as the API answers it.
-pub(super) fn step_dto(s: store::GoalStep) -> Result<WorkflowStepDto, StoreError> {
+/// A step that a task saved, as the API answers it.
+pub(super) fn step_dto(s: store::TaskStep) -> Result<WorkflowStepDto, StoreError> {
     let invalid = |field| StoreError::Invalid(format!("column {} has invalid {field}", s.id));
     let subflow = match s.subflow.clone() {
         Some(subflow) => Some(
@@ -777,7 +697,7 @@ pub(super) fn step_dto(s: store::GoalStep) -> Result<WorkflowStepDto, StoreError
         ),
         None => None,
     };
-    let member_dto = |member: &store::GoalStep| {
+    let member_dto = |member: &store::TaskStep| {
         Ok(WorkflowMemberDto {
             id: member.id.clone(),
             title: member.title.clone(),
@@ -871,28 +791,6 @@ fn arranged_usage(
     TaskUsageDto {
         total: total.into(),
         agents: listed,
-    }
-}
-
-/// What a goal has spent: its orchestrator, the agents of every column of
-/// every task, and the total of every session under it.
-fn goal_usage(seats: Vec<store::SeatUsage>, tasks: Vec<store::TaskParts>) -> GoalUsageDto {
-    let of = |seat: Seat| -> TokenUsageDto {
-        seats
-            .iter()
-            .filter(|r| r.seat == seat)
-            .map(|r| r.usage)
-            .sum::<TokenUsage>()
-            .into()
-    };
-    let agents = tasks
-        .into_iter()
-        .flat_map(|task| arranged_usage(task.usage, &task.agents, &task.unstaffed_skills).agents)
-        .collect();
-    GoalUsageDto {
-        total: seats.iter().map(|r| r.usage).sum::<TokenUsage>().into(),
-        orchestrator: of(Seat::Orchestrator),
-        agents,
     }
 }
 

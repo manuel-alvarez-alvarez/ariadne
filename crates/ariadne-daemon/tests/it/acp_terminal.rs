@@ -26,7 +26,7 @@ use ariadne_api::sessions::{
     TerminalClientMessage, TerminalKey, TerminalModifier, TerminalMouse, TerminalServerMessage,
 };
 use ariadne_core::{Actor, AttentionReason, PermissionMode, SessionStatus, TaskStatus};
-use ariadne_store::{AgentPin, NewTask, NewTaskAgent};
+use ariadne_store::AgentPin;
 
 use common::acp::{StubAcpAgent, discovery_settled, registry_home, script, stub_acp_agent};
 use common::{Cast, Harness, TIMEOUT, eventually, harness, post, post_json};
@@ -513,21 +513,10 @@ async fn a_key_answers_a_pending_permission_question() {
     let h = harness().home(home_with_stub(&root, &stub)).await;
     let cast = acp_cast(&h).await;
     h.set_permission_mode(&cast.repo, PermissionMode::Ask).await;
+    let title = "Ask before writing";
     let task = h
-        .store
-        .create_task(NewTask {
-            goal_id: cast.goal.id.clone(),
-            repo_id: cast.repo.id.clone(),
-            title: "Ask before writing".into(),
-            description: "do things".into(),
-            agents: vec![
-                NewTaskAgent::new("develop", ["coding"], common::test_pin()),
-                NewTaskAgent::new("review", ["code-review"], common::test_pin()),
-            ],
-            depends_on: vec![],
-        })
-        .await
-        .unwrap();
+        .task_on(&cast.parent, &cast.repo, title, common::test_pin())
+        .await;
     h.store
         .transition_task(&task.id, TaskStatus::Ready, Actor::Daemon, None, None)
         .await

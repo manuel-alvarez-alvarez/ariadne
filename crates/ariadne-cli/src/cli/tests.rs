@@ -1981,7 +1981,7 @@ fn every_permissions_verb_parses() {
         "--location",
         "/Users/user/notes/b.md",
         "--workspace",
-        "/Users/user/.ariadne/worktrees/goal/task",
+        "/Users/user/.ariadne/worktrees/parent/task",
     ])
     .command
     else {
@@ -2000,7 +2000,7 @@ fn every_permissions_verb_parses() {
     );
     assert_eq!(
         workspace.as_deref(),
-        Some("/Users/user/.ariadne/worktrees/goal/task")
+        Some("/Users/user/.ariadne/worktrees/parent/task")
     );
 }
 

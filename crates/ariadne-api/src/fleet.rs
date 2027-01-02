@@ -1,6 +1,6 @@
 //! The fleet state: what a source daemon tells each host about its hosts,
-//! goals and tasks (daemon-link, part C).
-use ariadne_core::{GoalStatus, TaskStatus};
+//! tasks (daemon-link, part C).
+use ariadne_core::TaskStatus;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
@@ -8,7 +8,7 @@ use crate::hosts::{HostColor, HostKind, HostStatus, PressureLevel, SyncState};
 
 /// The capability of `GET /v1/remote-tasks/protocol` of a host that takes
 /// `PUT /v1/fleet`.
-pub const FLEET_STATE: &str = "fleet-state-v1";
+pub const FLEET_STATE: &str = "fleet-state-v2";
 
 /// The source daemon that pushed a fleet state.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
@@ -32,19 +32,12 @@ pub struct FleetHostDto {
     pub sync_state: SyncState,
 }
 
-/// One open goal of the source.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
-pub struct FleetGoalDto {
-    pub id: String,
-    pub title: String,
-    pub status: GoalStatus,
-}
-
 /// One task of the source, and the host that runs it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct FleetTaskDto {
     pub id: String,
-    pub goal_id: Option<String>,
+    /// The parent of a subtask. Null for a task with no parent.
+    pub parent_id: Option<String>,
     pub title: String,
     pub status: TaskStatus,
     /// The host that runs the task as the source names it: `local` for the
@@ -62,9 +55,8 @@ pub struct FleetStateDto {
     /// The name that the source gives the receiving host.
     pub you: String,
     pub hosts: Vec<FleetHostDto>,
-    pub goals: Vec<FleetGoalDto>,
     pub tasks: Vec<FleetTaskDto>,
-    /// True where a goal or a task was left out for the size limit.
+    /// True where a task was left out for the size limit.
     pub truncated: bool,
 }
 

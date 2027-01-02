@@ -9,7 +9,6 @@ pub mod acp;
 pub mod event_facts;
 pub mod id;
 pub mod models;
-pub mod plan_document;
 pub mod probe;
 pub mod state_machine;
 pub mod workflow;
@@ -64,8 +63,8 @@ macro_rules! wire_enum {
 }
 pub(crate) use wire_enum;
 
-/// Where an agent sits: the orchestrator of a goal, the agent of one workflow
-/// column of a task, the reviewer or keeper of a pull request
+/// Where an agent sits: the orchestrator of a task, the agent of one workflow
+/// column of it, the reviewer or keeper of a pull request
 /// (reviewing-a-request, babysitting-a-request-by-hand), or the explainer of a
 /// change (explanations).
 ///
@@ -286,14 +285,6 @@ pub enum PromptKind {
     /// What the agent of the current column is nudged with when it has gone
     /// quiet.
     AgentResume,
-    /// Initial briefing of an orchestrator session.
-    OrchestratorBriefing,
-    /// What an orchestrator that has gone quiet is nudged with.
-    OrchestratorResume,
-    /// What the orchestrator of a goal under way is woken with when its
-    /// tasks need it: one that failed, one that has gone quiet, or a goal
-    /// with nothing left to do.
-    GoalAttention,
     /// What one agent said to another, as the recipient reads it.
     IncomingMessage,
 }
@@ -302,9 +293,6 @@ wire_enum! { PromptKind, "prompt kind", [
     StepBriefing = "step_briefing",
     StepReturn = "step_return",
     AgentResume = "agent_resume",
-    OrchestratorBriefing = "orchestrator_briefing",
-    OrchestratorResume = "orchestrator_resume",
-    GoalAttention = "goal_attention",
     IncomingMessage = "incoming_message",
 ]}
 
@@ -312,15 +300,12 @@ impl PromptKind {
     /// The seats briefed with this prompt.
     pub fn seats(&self) -> &'static [Seat] {
         match self {
-            PromptKind::OrchestratorBriefing
-            | PromptKind::OrchestratorResume
-            | PromptKind::GoalAttention => &[Seat::Orchestrator],
-            // Every seat on a goal can be written to, so every seat on a goal
-            // is briefed with it. A pull request reviewer sits on none.
-            PromptKind::IncomingMessage => &[Seat::Orchestrator, Seat::Agent],
-            PromptKind::StepBriefing | PromptKind::StepReturn | PromptKind::AgentResume => {
-                &[Seat::Agent]
-            }
+            // The two seats of a task: the orchestrator is the agent of a
+            // fan-out step. A pull request reviewer sits on no task.
+            PromptKind::StepBriefing
+            | PromptKind::StepReturn
+            | PromptKind::AgentResume
+            | PromptKind::IncomingMessage => &[Seat::Orchestrator, Seat::Agent],
         }
     }
 
@@ -330,16 +315,10 @@ impl PromptKind {
     /// briefed with texts of their own, which are no lifecycle kind.
     pub fn for_seat(seat: Seat) -> &'static [PromptKind] {
         match seat {
-            Seat::Agent => &[
+            Seat::Orchestrator | Seat::Agent => &[
                 PromptKind::StepBriefing,
                 PromptKind::StepReturn,
                 PromptKind::AgentResume,
-                PromptKind::IncomingMessage,
-            ],
-            Seat::Orchestrator => &[
-                PromptKind::OrchestratorBriefing,
-                PromptKind::OrchestratorResume,
-                PromptKind::GoalAttention,
                 PromptKind::IncomingMessage,
             ],
             Seat::Reviewer | Seat::Keeper | Seat::Explainer => &[],
@@ -355,21 +334,6 @@ impl PromptKind {
     /// Adding a value to a builder means adding its name here.
     pub fn placeholders(&self) -> &'static [&'static str] {
         match self {
-            // The workflow the goal runs on, and its columns one line each:
-            // what the orchestrator staffs every task against.
-            PromptKind::OrchestratorBriefing => &[
-                "goal_title",
-                "goal_description",
-                "workflow",
-                "columns",
-                "repositories",
-            ],
-            // A nudge says what is waiting and nothing else: the orchestrator
-            // it reaches has read the goal already.
-            PromptKind::OrchestratorResume => &["goal_title"],
-            // What the tasks of this goal need: one line each, rendered by
-            // the scheduler that noticed.
-            PromptKind::GoalAttention => &["goal_title", "tasks"],
             // What was said, who said it, the task it is of, and whether to
             // say how to answer.
             PromptKind::IncomingMessage => &["from", "body", "answer_to"],
@@ -502,42 +466,6 @@ fn is_identifier(name: &str) -> bool {
         .next()
         .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
         && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
-}
-
-/// Goal lifecycle status.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
-#[cfg_attr(
-    feature = "clap",
-    derive(clap::ValueEnum),
-    value(rename_all = "kebab-case")
-)]
-#[serde(rename_all = "snake_case")]
-pub enum GoalStatus {
-    /// Orchestrator session active; the plan document being written, and no
-    /// task yet.
-    Planning,
-    /// Plan document approved by the user, or a linked goal; tasks
-    /// executing.
-    Active,
-    /// All tasks finished (or goal-level completion recorded).
-    Completed,
-    Cancelled,
-}
-
-wire_enum! { GoalStatus, "goal status", [
-    Planning = "planning",
-    Active = "active",
-    Completed = "completed",
-    Cancelled = "cancelled",
-]}
-
-impl GoalStatus {
-    /// Nothing more will happen to this goal: what may be deleted, and what
-    /// cancelling refuses.
-    pub fn is_terminal(&self) -> bool {
-        matches!(self, GoalStatus::Completed | GoalStatus::Cancelled)
-    }
 }
 
 /// Agent session lifecycle status.
@@ -730,8 +658,8 @@ mod tests {
     #[test]
     fn a_placeholder_of_another_kind_is_unknown_here() {
         assert!(
-            PromptKind::OrchestratorBriefing
-                .validate_template("Plan {goal_title} for {task_title}.")
+            PromptKind::IncomingMessage
+                .validate_template("Message from {from} about {task_title}.")
                 .is_err()
         );
         // A nudged agent is briefed with less than a fresh one.
@@ -782,7 +710,7 @@ mod tests {
         );
     }
 
-    /// The five seats are the orchestrator of a goal, the agent of a
+    /// The five seats are the orchestrator of a task, the agent of a
     /// column, the reviewer of a pull request, the keeper of one asked for
     /// by hand and the explainer of a change, in that order, and each one
     /// answers to the word the wire spells it with.

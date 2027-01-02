@@ -165,10 +165,10 @@ mod tests {
     /// payload, dispatched by the blank line.
     #[test]
     fn a_frame_is_its_id_its_name_and_its_data() {
-        let wire = "id: 01M15\nevent: goal_created\ndata: {\"id\":\"01G\"}\n\n";
+        let wire = "id: 01M15\nevent: task_created\ndata: {\"id\":\"01T\"}\n\n";
         assert_eq!(
             parse(wire),
-            [event("goal_created", "{\"id\":\"01G\"}", Some("01M15"))]
+            [event("task_created", "{\"id\":\"01T\"}", Some("01M15"))]
         );
     }
 

@@ -299,8 +299,8 @@ fn to_mcp_err(e: ClientError) -> McpError {
 
 /// A result is compact JSON with no empty field: an object field whose value
 /// is `null`, an empty array or an empty object is left out at every depth,
-/// so a reader finds a field only where it holds something. A field of a goal
-/// is left out too: no goal exists for an agent.
+/// so a reader finds a field only where it holds something. The two fields that
+/// only a source of an older version reads are left out too (hosts).
 fn json_result(mut v: serde_json::Value) -> Result<CallToolResult, McpError> {
     drop_unread_fields(&mut v);
     Ok(CallToolResult::success(vec![ContentBlock::text(

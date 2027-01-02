@@ -40,7 +40,7 @@ pub struct WorkflowIncludeDto {
     pub workflow: String,
 }
 
-/// One step of a workflow, or of the saved steps of a goal or a task.
+/// One step of a workflow, or of the saved steps of a task.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, ToSchema)]
 pub struct WorkflowStepDto {
     /// A daemon of the release before gives none: it has agent steps alone.

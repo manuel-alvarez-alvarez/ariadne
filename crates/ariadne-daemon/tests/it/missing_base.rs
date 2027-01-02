@@ -46,7 +46,6 @@ async fn refused(h: &Harness, request: Request<Body>) -> String {
 }
 
 async fn nothing_was_made(h: &Harness) {
-    assert!(h.store.list_goals(&[]).await.unwrap().is_empty());
     let tasks = h.store.list_tasks(Default::default()).await.unwrap();
     assert!(tasks.is_empty());
 }

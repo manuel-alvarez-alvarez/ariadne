@@ -1,22 +1,22 @@
 //! Integration tests for the repository endpoints.
 //!
-//! The contract is that a repository is validated exactly the way a goal's
+//! The contract is that a repository is validated exactly the way a task's
 //! repos are — an absolute path into a real git work tree, on a branch the
 //! checkout knows, born or not — that the same checkout is registered once per
 //! base branch, and that every write reaches the domain-event stream.
 //!
-//! A repository supplies the workflow for a goal created without one.
+//! A repository supplies the workflow for a task created without one.
 
 use crate::common;
 
 use axum::http::StatusCode;
 
-use ariadne_api::goals::GoalDto;
 use ariadne_api::repositories::RepositoryDto;
 use ariadne_api::stream::DomainEvent;
+use ariadne_api::tasks::TaskDto;
 use ariadne_core::{Landing, PermissionMode, SpecificationTool};
 
-use common::{delete, get, harness, next_event, post_json, put_json, sh};
+use common::{delete, get, harness, next_event, post, post_json, put_json, sh};
 
 #[tokio::test]
 async fn crud_round_trip_emits_a_fat_event_per_write() {
@@ -39,9 +39,8 @@ async fn crud_round_trip_emits_a_fat_event_per_write() {
     assert_eq!(created.description.as_deref(), Some("the toy repo"));
 
     // Fat payload: the whole DTO, not just an id to refetch. Repositories are
-    // global, so the event belongs to no goal or task.
+    // global, so the event belongs to no task.
     let event = next_event(&mut rx, |e| e.event.kind() == "repository_created").await;
-    assert_eq!(event.goal_id, None);
     assert_eq!(event.task_id, None);
     let DomainEvent::RepositoryCreated(dto) = event.event else {
         unreachable!("matched on kind above");
@@ -260,12 +259,12 @@ async fn the_same_path_and_branch_cannot_be_registered_twice() {
     .await;
 }
 
-/// A repository supplies the workflow for a goal that does not name one.
-/// A repository created without one is on `specification`. A
-/// goal that does name one keeps it, and an edit of the repository changes
-/// neither goal: a goal snapshots its workflow when it is created.
+/// A repository supplies the workflow for a task that does not name one. A
+/// repository created without one is on `specification`. A task that does name
+/// one keeps it, and an edit of the repository changes neither task: a task
+/// saves its steps when it is created.
 #[tokio::test]
-async fn a_repository_defaults_new_goals_without_changing_existing_ones() {
+async fn a_repository_defaults_new_tasks_without_changing_existing_ones() {
     let h = harness().await;
     let first_path = h.git_repo("a");
     let second_path = h.git_repo("z");
@@ -305,29 +304,38 @@ async fn a_repository_defaults_new_goals_without_changing_existing_ones() {
         "a repository that names no workflow is on the shipped default"
     );
 
-    let goal: GoalDto = h
-        .create_goal(serde_json::json!({
-            "title": "Take the default",
-            "repository_id": created.id,
-            "model": common::test_pin().model,
-        }))
-        .await;
-    assert_eq!(goal.workflow, "by-request");
+    let create = async |body: serde_json::Value| -> TaskDto {
+        h.json(post_json("/v1/tasks", body), StatusCode::CREATED)
+            .await
+    };
+    let model = common::test_pin().model;
+    let defaulted = create(serde_json::json!({
+        "title": "Take the default",
+        "host": "local",
+        "repo_id": created.id,
+        "agents": [{"step": "build", "model": model}],
+    }))
+    .await;
+    assert_eq!(defaulted.workflow.as_deref(), Some("by-request"));
     assert_eq!(
-        goal.steps.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(),
+        defaulted
+            .steps
+            .iter()
+            .map(|s| s.id.as_str())
+            .collect::<Vec<_>>(),
         ["build", "request"],
-        "the goal exposes the columns of the workflow it took"
+        "the task exposes the columns of the workflow it took"
     );
 
-    let explicit: GoalDto = h
-        .create_goal(serde_json::json!({
-            "title": "Keep the choice",
-            "repository_id": created.id,
-            "model": common::test_pin().model,
-            "workflow": "develop-review-land",
-        }))
-        .await;
-    assert_eq!(explicit.workflow, "develop-review-land");
+    let explicit = create(serde_json::json!({
+        "title": "Keep the choice",
+        "host": "local",
+        "repo_id": created.id,
+        "workflow": "develop-review-land",
+        "agents": common::staffed(&model),
+    }))
+    .await;
+    assert_eq!(explicit.workflow.as_deref(), Some("develop-review-land"));
 
     let edited: RepositoryDto = h
         .json(
@@ -340,14 +348,35 @@ async fn a_repository_defaults_new_goals_without_changing_existing_ones() {
         .await;
     assert_eq!(edited.default_workflow, "develop-review-land");
 
-    let unchanged: GoalDto = h.get(&format!("/v1/goals/{}", goal.id)).await;
-    assert_eq!(unchanged.workflow, "by-request");
-    assert_eq!(
-        unchanged.repository.default_workflow, "develop-review-land",
-        "the goal reads its repository live, and its own workflow stays"
-    );
-    let unchanged: GoalDto = h.get(&format!("/v1/goals/{}", explicit.id)).await;
-    assert_eq!(unchanged.workflow, "develop-review-land");
+    for (task, workflow) in [
+        (&defaulted, "by-request"),
+        (&explicit, "develop-review-land"),
+    ] {
+        let unchanged: TaskDto = h.get(&format!("/v1/tasks/{}", task.id)).await;
+        assert_eq!(unchanged.workflow.as_deref(), Some(workflow));
+    }
+}
+
+/// A repository with a task stays, also after the task ended: the task names
+/// it (repositories-branches-and-worktrees, "Delete of a repository in use").
+#[tokio::test]
+async fn a_repository_with_a_task_stays() {
+    let h = harness().await;
+    let cast = h.cast().await;
+    let uri = format!("/v1/repositories/{}", cast.repo.id);
+    h.error(delete(&uri), StatusCode::CONFLICT).await;
+    let (status, _) = h
+        .send(post(&format!("/v1/tasks/{}/cancel", cast.parent.id)))
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    h.error(delete(&uri), StatusCode::CONFLICT).await;
+
+    let (status, _) = h
+        .send(delete(&format!("/v1/tasks/{}", cast.parent.id)))
+        .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (status, _) = h.send(delete(&uri)).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
 }
 
 /// A workflow the catalog does not hold is refused by name, on a create and

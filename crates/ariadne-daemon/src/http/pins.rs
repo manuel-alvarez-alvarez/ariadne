@@ -1,9 +1,9 @@
 //! What a request chose to run on, as the pin the store writes.
 //!
-//! A goal, a task and every reviewer slot carry the model, and where one was
-//! named the effort their agent runs at, pinned when they are created. The
-//! model is one string, `<agent>:<model>` ([`ModelRef`]): the id of an agent
-//! in the ACP registry, and a model of it. Both halves are required — a model
+//! Each agent of a task carries the model, and where one was named the effort
+//! it runs at, pinned when it is created. The model is one string,
+//! `<agent>:<model>` ([`ModelRef`]): the id of an agent in the ACP registry,
+//! and a model of it. Both halves are required — a model
 //! is required wherever an agent is pinned, and no agent default stands in
 //! for one — and a string whose first segment names no registry agent is
 //! refused here. The model half is free text the agent is handed as typed:
@@ -75,15 +75,6 @@ pub(super) fn spelled(model: &str) -> ApiResult<()> {
         .parse::<ModelRef>()
         .map_err(ApiError::bad_request)?;
     Ok(())
-}
-
-/// A model refused for how it is written, before anything it names is looked
-/// up in the store: that a model is missing, or that a string names no
-/// registry agent, is a fact about the request, not about anything beside
-/// it. The whole check is [`chosen`], which also asks the store what the
-/// user has turned off.
-pub(super) fn readable(model: Option<&str>, registry: &AgentRegistry) -> ApiResult<()> {
-    parsed(required(model)?, registry).map(|_| ())
 }
 
 /// The model a request must carry: not absent, not empty — whitespace alone

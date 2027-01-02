@@ -16,7 +16,7 @@ use crate::{AgentPin, Result, Skill, SkillSeat, Store, StoreError, TaskAgent};
 /// One agent to staff on a task, as the orchestrator describes it.
 #[derive(Debug, Clone)]
 pub struct NewTaskAgent {
-    /// The id of the workflow column this agent works, one of the goal's
+    /// The id of the workflow column this agent works, one of the task's
     /// columns. A task takes one agent per column.
     pub step: String,
     /// The skills this agent loads, in the order they reach it. An agent with
@@ -78,7 +78,7 @@ impl Store {
     ///
     /// The skills are written by name, checked by hand against the catalog
     /// rather than by a foreign key the schema no longer carries (a skill
-    /// deleted after its goal ended must stay nameable by the row that
+    /// deleted after its task ended must stay nameable by the row that
     /// already staffed it), so an agent still cannot be staffed on a skill
     /// nothing ships or the user never wrote.
     pub(crate) async fn staff_agents_in_tx(
@@ -241,7 +241,7 @@ impl Store {
         if !own && let Some(why) = skill_seat_refusal(name) {
             return Err(StoreError::Conflict(why));
         }
-        // `skill_name` carries no foreign key (a terminal goal's agent may
+        // `skill_name` carries no foreign key (the agent of an ended task may
         // keep naming a skill already deleted), so a fresh staffing checks the
         // catalog itself rather than letting the database enforce it.
         let exists: Option<String> = sqlx::query_scalar("SELECT name FROM skills WHERE name = ?")

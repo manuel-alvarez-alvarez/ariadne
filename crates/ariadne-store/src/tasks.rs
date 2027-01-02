@@ -7,28 +7,15 @@ use std::collections::{HashMap, HashSet};
 use ariadne_core::id::new_id;
 use ariadne_core::workflow::StepGate;
 use ariadne_core::{
-    Actor, AttentionReason, GoalStatus, Landing, TaskStatus, TransitionError, check_transition,
+    Actor, AttentionReason, Landing, TaskStatus, TransitionError, check_transition,
 };
 
 use crate::query::Filtered;
 use crate::task_parts::{IDS, ids_json};
 use crate::{
-    Change, Goal, GoalStep, NewTaskAgent, Result, Store, StoreError, Task, TaskAgent,
-    TaskTransition, not_found, now,
+    Change, NewTaskAgent, Result, Store, StoreError, Task, TaskAgent, TaskStep, TaskTransition,
+    not_found, now,
 };
-
-#[derive(Debug, Clone)]
-pub struct NewTask {
-    pub goal_id: String,
-    pub repo_id: String,
-    pub title: String,
-    pub description: String,
-    /// The agents to staff: one per column of the goal's workflow. What each
-    /// one can do is the skills it carries, or its column's where it carries
-    /// none.
-    pub agents: Vec<NewTaskAgent>,
-    pub depends_on: Vec<String>,
-}
 
 #[derive(Debug, Clone, Default)]
 pub struct TaskUpdate {
@@ -44,17 +31,8 @@ pub struct TaskUpdate {
     pub depends_on: Option<Vec<String>>,
 }
 
-/// The tasks that a task can depend on: those of its goal, or the subtasks of
-/// its parent (goal-and-task-lifecycle, "Dependencies of a subtask").
-#[derive(Debug, Clone, Copy)]
-pub(crate) enum DependencyScope<'a> {
-    Goal(&'a str),
-    Parent(&'a str),
-}
-
 #[derive(Debug, Clone, Default)]
 pub struct TaskFilter {
-    pub goal_id: Option<String>,
     pub status: Option<TaskStatus>,
 }
 
@@ -133,7 +111,7 @@ fn slug(title: &str) -> String {
 /// Each part of `steps` that one agent works, in column order: each agent step,
 /// and each member of a parallel step in the place of that step (workflows,
 /// "One agent for each column").
-pub fn agent_parts(steps: &[GoalStep]) -> impl Iterator<Item = &GoalStep> {
+pub fn agent_parts(steps: &[TaskStep]) -> impl Iterator<Item = &TaskStep> {
     steps.iter().flat_map(|step| match step.is_parallel() {
         true => step.members.iter().collect(),
         false => vec![step],
@@ -144,7 +122,7 @@ pub fn agent_parts(steps: &[GoalStep]) -> impl Iterator<Item = &GoalStep> {
 /// column order: what a plan cannot start with, and what a retry cannot start
 /// without. A column that names another in `session:` runs in that column's
 /// session and takes no agent of its own (workflows).
-pub fn unstaffed_columns<'a>(steps: &'a [GoalStep], staffed: &[String]) -> Vec<&'a str> {
+pub fn unstaffed_columns<'a>(steps: &'a [TaskStep], staffed: &[String]) -> Vec<&'a str> {
     agent_parts(steps)
         .filter(|step| step.session.is_none() && !staffed.contains(&step.id))
         .map(|step| step.id.as_str())
@@ -154,10 +132,10 @@ pub fn unstaffed_columns<'a>(steps: &'a [GoalStep], staffed: &[String]) -> Vec<&
 /// The column or the member of `steps` that an agent on `column` works, or why
 /// no agent can be staffed on it.
 pub fn staffable_column<'a>(
-    steps: &'a [GoalStep],
+    steps: &'a [TaskStep],
     column: &str,
-) -> std::result::Result<&'a GoalStep, String> {
-    let ids = |parts: Vec<&GoalStep>| {
+) -> std::result::Result<&'a TaskStep, String> {
+    let ids = |parts: Vec<&TaskStep>| {
         let ids: Vec<&str> = parts.iter().map(|part| part.id.as_str()).collect();
         ids.join(", ")
     };
@@ -197,12 +175,12 @@ pub(crate) struct EndedSubtasks {
 /// (workflows). A column with the `landed` gate adds the skill of `landing`,
 /// after the skills of that column (workflows, "Skill of a landing step").
 pub fn staffed_skills(
-    steps: &[GoalStep],
-    step: &GoalStep,
+    steps: &[TaskStep],
+    step: &TaskStep,
     landing: Landing,
     named: Vec<String>,
 ) -> Result<Vec<String>> {
-    let skills_of = |step: &GoalStep| -> Result<Vec<String>> {
+    let skills_of = |step: &TaskStep| -> Result<Vec<String>> {
         serde_json::from_str(&step.skills).map_err(|_| {
             StoreError::Invalid(format!("column {} has an invalid skills list", step.id))
         })
@@ -216,7 +194,7 @@ pub fn staffed_skills(
             skills.push(skill);
         }
     };
-    let lands = |step: &GoalStep| step.has_gate(StepGate::Landed);
+    let lands = |step: &TaskStep| step.has_gate(StepGate::Landed);
     let landing_skill = crate::defaults::landing_skill(landing);
     if lands(step) {
         add(landing_skill.into());
@@ -238,7 +216,7 @@ pub fn staffed_skills(
 /// Whether the agent of column `column` works a fan-out step: its own column,
 /// or one that runs in its session. Such an agent has the orchestrator seat
 /// (skills-and-staffed-agents, "The five seats").
-pub fn works_fan_out(steps: &[GoalStep], column: &str) -> bool {
+pub fn works_fan_out(steps: &[TaskStep], column: &str) -> bool {
     steps
         .iter()
         .any(|s| s.fans_out() && (s.id == column || s.session.as_deref() == Some(column)))
@@ -247,7 +225,7 @@ pub fn works_fan_out(steps: &[GoalStep], column: &str) -> bool {
 /// The column whose agent works `step` (workflows): the column its `session:`
 /// key names, else `step` itself. A step that is no column of `steps` is its
 /// own.
-pub fn agent_column<'a>(steps: &'a [GoalStep], step: &'a str) -> &'a str {
+pub fn agent_column<'a>(steps: &'a [TaskStep], step: &'a str) -> &'a str {
     steps
         .iter()
         .find(|s| s.id == step)
@@ -299,7 +277,7 @@ impl Store {
             return Ok(None);
         };
         let naming = if let Some(session) = session {
-            sqlx::query("UPDATE tasks SET title_session_id=? WHERE id=? AND goal_id IS NULL AND title_source='daemon' AND title_session_id IS NULL")
+            sqlx::query("UPDATE tasks SET title_session_id=? WHERE id=? AND parent_id IS NULL AND title_source='daemon' AND title_session_id IS NULL")
                 .bind(session).bind(task).execute(&mut *tx).await?.rows_affected() != 0
         } else {
             false
@@ -330,33 +308,17 @@ impl Store {
         Ok(())
     }
 
-    /// Check a staffing against the goal's columns: every agent names a
+    /// Check a staffing against the steps of a task: every agent names a
     /// column of the workflow, no column is staffed twice, and an agent with
-    /// no skills of its own inherits its column's. While the goal is still
-    /// being planned a column may be left unstaffed: the approval of the plan
-    /// is where a missing column is named ([`unstaffed_columns`]). Once the goal runs, a task is runnable
-    /// the moment it is written or edited, so a column nobody staffs is
-    /// refused here by name.
-    async fn check_workflow_staffing(
-        &self,
-        goal: &Goal,
-        landing: Landing,
-        agents: &mut [NewTaskAgent],
-    ) -> Result<()> {
-        let steps = self.goal_steps(&goal.id).await?;
-        Self::check_step_staffing(
-            &steps,
-            landing,
-            agents,
-            (goal.status() != GoalStatus::Planning).then_some(goal.status.as_str()),
-        )
-    }
-
+    /// no skills of its own inherits its column's. `owner` names the task
+    /// where it starts with its whole staffing: a column nobody staffs is
+    /// then refused here by name. A draft names none: its authorization finds
+    /// the missing column ([`unstaffed_columns`]).
     pub(crate) fn check_step_staffing(
-        steps: &[GoalStep],
+        steps: &[TaskStep],
         landing: Landing,
         agents: &mut [NewTaskAgent],
-        status: Option<&str>,
+        owner: Option<&str>,
     ) -> Result<()> {
         // A task with no workflow has no column: one agent works all of it.
         if steps.is_empty() {
@@ -378,16 +340,12 @@ impl Store {
             }
             agent.skills = staffed_skills(steps, step, landing, std::mem::take(&mut agent.skills))?;
         }
-        if let Some(status) = status {
+        if let Some(owner) = owner {
             let staffed: Vec<String> = staffed.into_iter().collect();
             let missing = unstaffed_columns(steps, &staffed);
             if !missing.is_empty() {
-                let owner = match status.strip_prefix("a ") {
-                    Some(_) => format!("{status} starts with its whole staffing"),
-                    None => format!("the goal is {status}"),
-                };
                 return Err(StoreError::Invalid(format!(
-                    "{owner}, so every column needs an agent; none staffs {}",
+                    "{owner} starts with its whole staffing, so every column needs an agent; none staffs {}",
                     missing.join(", ")
                 )));
             }
@@ -399,26 +357,13 @@ impl Store {
     /// column order. Empty for a task that can start.
     pub async fn unstaffed_columns(&self, task: &Task) -> Result<Vec<String>> {
         if let Some(reference) = self.source_task_reference(&task.id).await? {
-            let cached: serde_json::Value = serde_json::from_str(&reference.cache)
-                .map_err(|e| StoreError::Invalid(e.to_string()))?;
             if reference.request.is_some() {
                 return Err(StoreError::Conflict(
                     "worker creation is not acknowledged".into(),
                 ));
             }
-            let staffed: Vec<String> = cached["agents"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(|a| a["step"].as_str().map(str::to_owned))
-                .collect();
-            let steps = self
-                .goal_steps(task.goal_id.as_deref().unwrap_or_default())
-                .await?;
-            return Ok(unstaffed_columns(&steps, &staffed)
-                .into_iter()
-                .map(str::to_owned)
-                .collect());
+            // The worker holds the steps and checks its own staffing.
+            return Ok(Vec::new());
         }
         let steps = self.task_steps(task).await?;
         let staffed: Vec<String> = self
@@ -641,24 +586,6 @@ impl Store {
         Ok(transition)
     }
 
-    /// Create a task in `pending`. Checks the staffing against the goal's
-    /// columns, and checks that the dependencies belong to the same goal and
-    /// are acyclic.
-    ///
-    /// Nothing caps how many tasks a goal takes: how a goal breaks down is
-    /// what the orchestrator settles with the user before it writes any of
-    /// them (planning-a-goal), and a number the store enforced afterwards could
-    /// only refuse a plan they had already agreed.
-    pub async fn create_task(&self, new: NewTask) -> Result<Task> {
-        self.create_task_on(new, None, None, false).await
-    }
-
-    /// Create a task as [`Store::create_task`] does, whose host the daemon
-    /// chooses when the task can start (hosts).
-    pub async fn create_unplaced_task(&self, new: NewTask) -> Result<Task> {
-        self.create_task_on(new, None, None, true).await
-    }
-
     /// Whether the daemon has still to choose the host of task `id` (hosts).
     pub async fn task_unplaced(&self, id: &str) -> Result<bool> {
         Ok(
@@ -670,21 +597,40 @@ impl Store {
     }
 
     /// Give unplaced task `id` this daemon as its host (hosts). Refused where
-    /// the task has its host, or changed since `snapshot` was read.
-    pub async fn place_task_here(&self, id: &str, snapshot: &crate::MoveSnapshot) -> Result<Task> {
+    /// the task has its host, or changed since `snapshot` was read, or where
+    /// one of `upstreams`, whose branches the task starts on, left the step it
+    /// was read on with no finish: the task cannot start then
+    /// (goal-and-task-lifecycle, "Start on the upstream branches"). The checks
+    /// and the write are one statement, so no move comes between them.
+    pub async fn place_task_here(
+        &self,
+        id: &str,
+        snapshot: &crate::MoveSnapshot,
+        upstreams: &[Task],
+    ) -> Result<Task> {
+        let upstreams: Vec<_> = upstreams
+            .iter()
+            .map(|upstream| serde_json::json!({"id": upstream.id, "step": upstream.step}))
+            .collect();
         let placed = sqlx::query(
             "DELETE FROM unplaced_tasks WHERE task_id = ?1 AND EXISTS \
-             (SELECT 1 FROM tasks WHERE id = ?1 AND status = ?2 AND updated_at = ?3)",
+             (SELECT 1 FROM tasks WHERE id = ?1 AND status = ?2 AND updated_at = ?3) \
+             AND NOT EXISTS (SELECT 1 FROM json_each(?4) AS read WHERE NOT EXISTS \
+               (SELECT 1 FROM tasks WHERE id = json_extract(read.value, '$.id') \
+                 AND (status = 'finished' OR (status = 'in_progress' \
+                   AND step = json_extract(read.value, '$.step')))))",
         )
         .bind(id)
         .bind(&snapshot.status)
         .bind(&snapshot.updated_at)
+        .bind(serde_json::Value::from(upstreams).to_string())
         .execute(self.w())
         .await?
         .rows_affected();
         if placed == 0 {
             return Err(StoreError::Conflict(
-                "the task changed while its host was chosen; read it again".into(),
+                "the task or an upstream of it changed while its host was chosen; read it again"
+                    .into(),
             ));
         }
         let task = self.get_task(id).await?;
@@ -693,147 +639,6 @@ impl Store {
             transition: None,
         });
         Ok(task)
-    }
-
-    /// Create a far task: a task that runs on `host`, not on this daemon
-    /// (hosts). It is stored as [`Store::create_task`] stores a task, with the
-    /// name of its host.
-    pub async fn create_far_task(&self, new: NewTask, host: &str) -> Result<Task> {
-        self.create_task_on(new, Some(host), None, false).await
-    }
-
-    /// Create the task of a linked goal that runs the far task
-    /// `origin_task_id` of the goal's daemon (hosts). The daemon holds one task
-    /// for each origin task, in whatever goal and status: a repeated create
-    /// answers the task it already holds, and `false`. A linked goal that is
-    /// not `active` takes no new task: the create is a conflict.
-    pub async fn create_linked_task(
-        &self,
-        new: NewTask,
-        origin_task_id: &str,
-    ) -> Result<(Task, bool)> {
-        if let Some(task) = self.linked_task_of(origin_task_id).await? {
-            return Ok((task, false));
-        }
-        match self
-            .create_task_on(new, None, Some(origin_task_id), false)
-            .await
-        {
-            Ok(task) => Ok((task, true)),
-            // Two creates raced: the other one holds the task.
-            Err(StoreError::Db(sqlx::Error::Database(db))) if db.is_unique_violation() => self
-                .linked_task_of(origin_task_id)
-                .await?
-                .map(|task| (task, false))
-                .ok_or_else(|| not_found("task", origin_task_id)),
-            Err(error) => Err(error),
-        }
-    }
-
-    /// The task that runs the far task `origin_task_id` of another daemon,
-    /// in whatever goal and status (hosts).
-    pub async fn linked_task_of(&self, origin_task_id: &str) -> Result<Option<Task>> {
-        Ok(
-            sqlx::query_as::<_, Task>("SELECT * FROM tasks WHERE origin_task_id = ?")
-                .bind(origin_task_id)
-                .fetch_optional(self.r())
-                .await?,
-        )
-    }
-
-    async fn create_task_on(
-        &self,
-        mut new: NewTask,
-        host: Option<&str>,
-        origin_task_id: Option<&str>,
-        unplaced: bool,
-    ) -> Result<Task> {
-        let goal = self.get_goal(&new.goal_id).await?;
-        let landing = self.get_repository(&new.repo_id).await?.landing();
-        self.check_workflow_staffing(&goal, landing, &mut new.agents)
-            .await?;
-        if origin_task_id.is_none() {
-            Self::check_goal_repository(&goal, &new.repo_id)?;
-        }
-
-        let id = new_id();
-        let mut tx = self.w().begin().await?;
-        // A linked goal that ended takes no new task: checked in the write
-        // transaction, so a goal that ends at the same time cannot let one in.
-        // A repeated create of a task it holds is answered before this.
-        if origin_task_id.is_some() {
-            let status: String = sqlx::query_scalar("SELECT status FROM goals WHERE id = ?")
-                .bind(&goal.id)
-                .fetch_one(&mut *tx)
-                .await?;
-            if status != GoalStatus::Active.as_str() {
-                return Err(StoreError::Conflict(format!(
-                    "the linked goal {} is {status}; it takes no more tasks",
-                    goal.id
-                )));
-            }
-        }
-        Self::insert_task_in_tx(&mut tx, &id, &new, landing, host, origin_task_id, unplaced)
-            .await?;
-
-        if !new.depends_on.is_empty() {
-            let scope = DependencyScope::Goal(&goal.id);
-            Self::insert_dependencies(&mut tx, scope, &id, &new.depends_on).await?;
-        }
-
-        tx.commit().await?;
-        let task = self.get_task(&id).await?;
-        self.publish(Change::TaskCreated(task.clone()));
-        Ok(task)
-    }
-
-    /// Refuse a repository that differs from the goal's repository.
-    pub(crate) fn check_goal_repository(goal: &Goal, repo_id: &str) -> Result<()> {
-        if goal.repository_id != repo_id {
-            return Err(StoreError::Invalid(format!(
-                "repo {repo_id} does not belong to goal {}",
-                goal.id
-            )));
-        }
-        Ok(())
-    }
-
-    /// Write a new `pending` task of a goal with its agents. Its dependencies
-    /// are the caller's to write.
-    pub(crate) async fn insert_task_in_tx(
-        tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
-        id: &str,
-        new: &NewTask,
-        landing: Landing,
-        host: Option<&str>,
-        origin_task_id: Option<&str>,
-        unplaced: bool,
-    ) -> Result<()> {
-        let ts = now();
-        sqlx::query(
-            "INSERT INTO tasks (id, goal_id, repo_id, title, description, status, branch,
-                                created_at, updated_at, host, origin_task_id, landing)
-             VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?)",
-        )
-        .bind(id)
-        .bind(&new.goal_id)
-        .bind(&new.repo_id)
-        .bind(&new.title)
-        .bind(&new.description)
-        .bind(branch_name(&new.title, id))
-        .bind(&ts)
-        .bind(&ts)
-        .bind(host)
-        .bind(origin_task_id)
-        .bind(landing.as_str())
-        .execute(&mut **tx)
-        .await?;
-
-        if unplaced {
-            Self::mark_unplaced_in_tx(tx, id).await?;
-        }
-        Self::staff_agents_in_tx(tx, id, &new.agents).await?;
-        Ok(())
     }
 
     pub(crate) async fn mark_unplaced_in_tx(
@@ -868,15 +673,10 @@ impl Store {
         depends_on: &[String],
     ) -> Result<Option<TaskTransition>> {
         let task_id = task.id.as_str();
-        let authorizing: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM source_task_references r WHERE r.id=? AND (r.authorization_revision IS NOT NULL OR r.dependency_failure IS NOT NULL OR r.cancel_requested<>0 OR (r.parent_id IS NULL AND NOT EXISTS(SELECT 1 FROM goals g WHERE g.id=r.goal_id AND g.status IN ('planning','active')))))").bind(task_id).fetch_one(&mut **tx).await?;
+        let authorizing: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM source_task_references r WHERE r.id=? AND (r.authorization_revision IS NOT NULL OR r.dependency_failure IS NOT NULL OR r.cancel_requested<>0))").bind(task_id).fetch_one(&mut **tx).await?;
         if authorizing {
             return Err(StoreError::Conflict(
                 "dependencies cannot change after authorization or source cancellation".into(),
-            ));
-        }
-        if task.goal_id.is_none() && task.parent_id.is_none() && !depends_on.is_empty() {
-            return Err(StoreError::Invalid(
-                "a task with no goal and no parent takes no dependencies".into(),
             ));
         }
         if !depends_on.is_empty()
@@ -891,6 +691,12 @@ impl Store {
                 "remote task dependencies belong to the source daemon".into(),
             ));
         }
+        let parent = task.parent_id.as_deref();
+        if parent.is_none() && !depends_on.is_empty() {
+            return Err(StoreError::Invalid(
+                "a task with no parent takes no dependencies".into(),
+            ));
+        }
         if !matches!(task.status(), TaskStatus::Pending | TaskStatus::Ready) {
             return Err(StoreError::Conflict(format!(
                 "dependencies can only change while pending/ready, task is {}",
@@ -901,11 +707,7 @@ impl Store {
             .bind(task_id)
             .execute(&mut **tx)
             .await?;
-        let scope = match &task.parent_id {
-            Some(parent) => DependencyScope::Parent(parent),
-            None => DependencyScope::Goal(task.goal_id.as_deref().unwrap_or_default()),
-        };
-        Self::insert_dependencies(tx, scope, task_id, depends_on).await?;
+        Self::insert_dependencies(tx, parent.unwrap_or_default(), task_id, depends_on).await?;
         // A task that was already ready may need to wait again.
         Ok(
             if task.status() == TaskStatus::Ready && !depends_on.is_empty() && task.host.is_none() {
@@ -926,11 +728,12 @@ impl Store {
         )
     }
 
-    /// Validate deps exist, belong to `scope`, and introduce no cycle;
-    /// insert them.
+    /// Validate that deps exist, are subtasks of `parent`, as the task is
+    /// (goal-and-task-lifecycle, "Dependencies of a subtask"), and introduce
+    /// no cycle; insert them.
     pub(crate) async fn insert_dependencies(
         tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
-        scope: DependencyScope<'_>,
+        parent: &str,
         task_id: &str,
         depends_on: &[String],
     ) -> Result<()> {
@@ -938,39 +741,27 @@ impl Store {
             if dep == task_id {
                 return Err(StoreError::Invalid("a task cannot depend on itself".into()));
             }
-            let dep_of: Option<(Option<String>, Option<String>)> =
-                sqlx::query_as("SELECT goal_id, parent_id FROM task_index WHERE id = ?")
+            let dep_parent: Option<Option<String>> =
+                sqlx::query_scalar("SELECT parent_id FROM task_index WHERE id = ?")
                     .bind(dep)
                     .fetch_optional(&mut **tx)
                     .await?;
-            let Some((dep_goal, dep_parent)) = dep_of else {
+            let Some(dep_parent) = dep_parent else {
                 return Err(not_found("task", dep));
             };
-            match scope {
-                DependencyScope::Goal(goal_id) if dep_goal.as_deref() != Some(goal_id) => {
-                    return Err(StoreError::Invalid(format!(
-                        "dependency {dep} belongs to a different goal"
-                    )));
-                }
-                DependencyScope::Parent(parent) if dep_parent.as_deref() != Some(parent) => {
-                    return Err(StoreError::Invalid(format!(
-                        "dependency {dep} is no subtask of the same parent"
-                    )));
-                }
-                _ => {}
+            if dep_parent.as_deref() != Some(parent) {
+                return Err(StoreError::Invalid(format!(
+                    "dependency {dep} is no subtask of the same parent"
+                )));
             }
         }
 
         // Cycle check over existing edges plus the new ones.
-        let (column, owner) = match scope {
-            DependencyScope::Goal(goal_id) => ("goal_id", goal_id),
-            DependencyScope::Parent(parent) => ("parent_id", parent),
-        };
-        let rows: Vec<(String, String)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        let rows: Vec<(String, String)> = sqlx::query_as(
             "SELECT td.task_id, td.depends_on_task_id FROM task_dependencies td
-             JOIN task_index t ON t.id = td.task_id WHERE t.{column} = ?"
-        )))
-        .bind(owner)
+             JOIN task_index t ON t.id = td.task_id WHERE t.parent_id = ?",
+        )
+        .bind(parent)
         .fetch_all(&mut **tx)
         .await?;
         let mut edges: HashMap<&str, Vec<&str>> = HashMap::new();
@@ -1044,7 +835,6 @@ impl Store {
 
     pub async fn list_tasks(&self, filter: TaskFilter) -> Result<Vec<Task>> {
         Filtered::new("task_index")
-            .maybe(" AND goal_id = ?", filter.goal_id)
             .maybe(" AND status = ?", filter.status.map(|s| s.as_str()))
             .fetch(self, " ORDER BY id", &[])
             .await
@@ -1052,12 +842,11 @@ impl Store {
 
     /// How many tasks of this daemon run on each host or are free to start
     /// there (hosts), by host name, with `local` for its own. A `pending` task
-    /// counts only where its goal is active and every dependency finished: a
-    /// far task stays `pending` until its worker takes the authorization. A
+    /// counts only where every dependency finished: a far task stays `pending` until its worker takes the authorization. A
     /// subtask counts as `pending` only where its parent lets it start, and a
     /// task that waits for its subtasks or for an approval is not one. A
     /// task with no host yet is not one, and neither is a task that another
-    /// daemon sent here, as a worker draft or in a linked goal, or a subtask
+    /// daemon sent here, now or in the release before, or a subtask
     /// that this daemon made for such a task.
     pub async fn active_tasks_by_host(&self) -> Result<HashMap<String, u64>> {
         let rows: Vec<(String, i64)> = sqlx::query_as(
@@ -1069,7 +858,6 @@ impl Store {
              WHERE ((t.status IN ('ready', 'in_progress') AND t.wait IS NULL) OR (t.status = 'pending' \
                AND (t.parent_id IS NULL OR EXISTS (SELECT 1 FROM task_index p WHERE p.id = t.parent_id \
                  AND p.status = 'in_progress' AND p.step = t.parent_step AND p.wait = 'subtasks')) \
-               AND NOT EXISTS (SELECT 1 FROM goals g WHERE g.id = t.goal_id AND g.status <> 'active') \
                AND NOT EXISTS (SELECT 1 FROM task_dependencies td \
                  JOIN task_index dep ON dep.id = td.depends_on_task_id \
                  WHERE td.task_id = t.id AND dep.status <> 'finished'))) \
@@ -1114,10 +902,8 @@ impl Store {
             // staffing.
             let steps = Self::task_steps_in_tx(&mut tx, &task).await?;
             let draft: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM remote_task_contexts WHERE task_id = ? AND authorized_revision IS NULL)").bind(id).fetch_one(&mut *tx).await?;
-            let goal = self.task_goal(&task).await?;
-            let status =
-                (!draft && goal.status() != GoalStatus::Planning).then_some(goal.status.as_str());
-            Self::check_step_staffing(&steps, task.landing(), agents, status)?;
+            let owner = (!draft).then_some("a task");
+            Self::check_step_staffing(&steps, task.landing(), agents, owner)?;
             Self::restaff_agents_in_tx(&mut tx, id, agents).await?;
         }
         // The dependencies change with the fields or not at all: a refused
@@ -1174,7 +960,7 @@ impl Store {
 
     /// Replace the daemon title once without changing the branch.
     pub async fn set_task_title(&self, id: &str, title: &str) -> Result<Task> {
-        let n = sqlx::query("UPDATE tasks SET title=?, title_source='agent', updated_at=? WHERE id=? AND goal_id IS NULL AND title_source='daemon'")
+        let n = sqlx::query("UPDATE tasks SET title=?, title_source='agent', updated_at=? WHERE id=? AND parent_id IS NULL AND title_source='daemon'")
             .bind(title).bind(now()).bind(id).execute(self.w()).await?.rows_affected();
         let task = self.get_task(id).await?;
         if n == 0 {
@@ -1486,8 +1272,8 @@ impl Store {
     ///
     /// The status is the fact and the transition is the words, so this is
     /// where the two are put back together — what an agent's `fail_task`
-    /// said, what a dependency that never landed said, what cancelled the
-    /// goal. Read off the audit row that recorded it rather than kept in a
+    /// said, what a dependency that never landed said, what cancelled it.
+    /// Read off the audit row that recorded it rather than kept in a
     /// column of its own, which would be a second copy to drift.
     ///
     /// `None` for a task that has not ended that way, and for one that ended
@@ -1951,8 +1737,7 @@ mod tests {
     /// an agent on every column has none to name.
     #[test]
     fn unstaffed_columns_are_named_in_column_order() {
-        let step = |ordinal: i64, id: &str| GoalStep {
-            goal_id: "01goal".into(),
+        let step = |ordinal: i64, id: &str| TaskStep {
             ordinal,
             id: id.into(),
             title: id.into(),

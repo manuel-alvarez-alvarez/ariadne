@@ -10,7 +10,6 @@ use ariadne_api::workflows::{
 };
 use ariadne_core::workflow::StepGate;
 
-use ariadne_api::goals::GoalDto;
 use ariadne_api::repositories::RepositoryDto;
 use ariadne_api::tasks::TaskDto;
 
@@ -58,26 +57,6 @@ fn save(name: &str, document: &str) -> Request<Body> {
         &format!("/v1/workflows/{name}"),
         serde_json::json!({"document": document}),
     )
-}
-
-/// A goal in `planning`, on a workflow named by the caller, on a freshly
-/// registered repository.
-async fn goal_on(h: &Harness, workflow: &str) -> GoalDto {
-    let repo = h.git_repo("goal-on-workflow");
-    let registered: RepositoryDto = h
-        .json(
-            post_json(
-                "/v1/repositories",
-                serde_json::json!({"path": repo.display().to_string(), "base_branch": "main"}),
-            ),
-            StatusCode::CREATED,
-        )
-        .await;
-    h.create_goal(
-        serde_json::json!({"title": "Ship it", "repository_id": registered.id,
-                               "model": "stub:test-model", "workflow": workflow}),
-    )
-    .await
 }
 
 #[tokio::test]
@@ -182,26 +161,16 @@ async fn a_taken_name_is_a_409_and_a_built_in_refuses_delete_and_a_user_one_refu
     assert_eq!(status, StatusCode::CONFLICT);
 }
 
-/// A workflow that only goals and tasks name is free to delete, because each
-/// of them saved its steps. A repository that names it blocks the delete
+/// A workflow that only tasks name is free to delete, because each of them
+/// saved its steps. A repository that names it blocks the delete
 /// (workflows, "Workflow in use at a delete").
 #[tokio::test]
 async fn a_workflow_that_only_tasks_name_is_free_to_delete() {
     let h = harness().await;
     create(&h, "api-design", DOC).await;
-    let goal = goal_on(&h, "api-design").await;
-    let repo = &goal.repository.id;
-    let task: TaskDto = h
-        .json(
-            post_json(
-                "/v1/tasks",
-                serde_json::json!({"title": "Work", "host": "local", "repo_id": repo,
-                    "workflow": "api-design",
-                    "agents": [{"step": "build", "model": "stub:test-model"}]}),
-            ),
-            StatusCode::CREATED,
-        )
-        .await;
+    let registered = h.repository(&h.at("repo")).await;
+    let repo = &registered.id;
+    let task = task_on(&h, repo, "api-design").await;
     let default_of = async |workflow: &str| {
         let _: RepositoryDto = h
             .json(
@@ -224,9 +193,6 @@ async fn a_workflow_that_only_tasks_name_is_free_to_delete() {
     assert_eq!(status, StatusCode::NO_CONTENT);
     let kept: TaskDto = h.get(&format!("/v1/tasks/{}", task.id)).await;
     assert_eq!(kept.workflow.as_deref(), Some("api-design"));
-    assert_eq!(kept.steps.len(), 1);
-    let kept: GoalDto = h.get(&format!("/v1/goals/{}", goal.id)).await;
-    assert_eq!(kept.workflow, "api-design");
     assert_eq!(kept.steps.len(), 1);
 }
 
@@ -506,10 +472,24 @@ async fn the_parse_route_answers_the_steps_of_a_good_document_and_the_line_of_a_
     assert_eq!(err.error.details.unwrap()["line"], 1);
 }
 
+/// A task on `workflow`, whose step `build` is the one that takes an agent.
+async fn task_on(h: &Harness, repo: &str, workflow: &str) -> TaskDto {
+    h.json(
+        post_json(
+            "/v1/tasks",
+            serde_json::json!({"title": "Work", "host": "local", "repo_id": repo,
+                "workflow": workflow,
+                "agents": [{"step": "build", "model": "stub:test-model"}]}),
+        ),
+        StatusCode::CREATED,
+    )
+    .await
+}
+
 const SESSION_DOC: &str = "name: shared\nsteps:\n  - id: build\n    title: Build\n    description: Do the work.\n    skills: [coding]\n  - id: check\n    title: Check\n    description: Check the work.\n    session: build\n";
 
 #[tokio::test]
-async fn a_session_key_reaches_the_parse_route_the_catalog_and_the_goal_snapshot() {
+async fn a_session_key_reaches_the_parse_route_the_catalog_and_the_saved_steps() {
     let h = harness().await;
 
     let parsed: ParsedWorkflowDto = h
@@ -537,10 +517,11 @@ async fn a_session_key_reaches_the_parse_route_the_catalog_and_the_goal_snapshot
     let fetched: WorkflowDto = h.get("/v1/workflows/shared").await;
     assert_eq!(step(&fetched.steps, 1).session.as_deref(), Some("build"));
 
-    let goal = goal_on(&h, "shared").await;
-    let goal: GoalDto = h.get(&format!("/v1/goals/{}", goal.id)).await;
-    assert_eq!(goal.steps[0].session, None);
-    assert_eq!(goal.steps[1].session.as_deref(), Some("build"));
+    let repo = h.repository(&h.at("repo")).await;
+    let task = task_on(&h, &repo.id, "shared").await;
+    let task: TaskDto = h.get(&format!("/v1/tasks/{}", task.id)).await;
+    assert_eq!(task.steps[0].session, None);
+    assert_eq!(task.steps[1].session.as_deref(), Some("build"));
 }
 
 #[tokio::test]
@@ -580,7 +561,7 @@ async fn the_parse_route_refuses_each_bad_session_key_naming_its_line() {
 
 /// The catalog holds no workflow for a pull request operation
 /// (reviewing-a-request, babysitting-a-request-by-hand): neither name is
-/// listed, read or taken by a new workflow, and no ordinary goal or repository
+/// listed, read or taken by a new workflow, and no task and no repository
 /// default can name either.
 #[tokio::test]
 async fn the_catalog_holds_no_pull_request_operation_workflow() {
@@ -612,10 +593,10 @@ async fn the_catalog_holds_no_pull_request_operation_workflow() {
         assert!(status.is_client_error(), "{name}: {status}");
         let (status, _) = h
             .send(post_json(
-                "/v1/goals",
-                serde_json::json!({"title": "Ship it", "repository_id": registered.id,
-                                   "model": "stub:test-model", "workflow": name,
-                                   "linked": {"origin_goal_id": "01arz3ndektsv4rrffq69g5fav"}}),
+                "/v1/tasks",
+                serde_json::json!({"title": "Ship it", "host": "local", "repo_id": registered.id,
+                                   "workflow": name,
+                                   "agents": [{"step": column, "model": "stub:test-model"}]}),
             ))
             .await;
         assert!(status.is_client_error(), "{name}: {status}");
@@ -865,57 +846,6 @@ async fn orchestration_needs_a_subflow() {
             assert!(message.contains(part), "{part} is not in: {message}");
         }
     }
-}
-
-/// A goal runs agent steps alone: its create is refused on each other part, and
-/// the refusal names the part. A task runs each of them.
-#[tokio::test]
-async fn a_form_that_cannot_run_yet_is_refused_at_the_create() {
-    let h = harness().await;
-    let repo = h.repository(&h.at("repo")).await;
-    create(&h, "finish", &flow("finish", &plain("land"))).await;
-    for (name, entries, part) in [
-        (
-            "fan-out",
-            "  - id: plan\n    title: Plan\n    subflow:\n      - id: build\n        title: Build\n",
-            "the subflow of the step plan",
-        ),
-        (
-            "checks",
-            "  - id: build\n    title: Build\n  - id: checks\n    title: Checks\n    parallel:\n      - id: one\n        title: One\n      - id: two\n        title: Two\n",
-            "the parallel list of the step checks",
-        ),
-        ("ship", "  - include: finish\n", "the include of finish"),
-    ] {
-        create(&h, name, &flow(name, entries)).await;
-        for request in [
-            post_json(
-                "/v1/tasks",
-                serde_json::json!({"title": "Work", "host": "local", "repo_id": repo.id,
-                                   "workflow": name, "agents": []}),
-            ),
-            post_json(
-                "/v1/goals",
-                serde_json::json!({"title": "Work", "repository_id": repo.id,
-                                   "model": "stub:test-model", "workflow": name,
-                                   "linked": {"origin_goal_id": "01arz3ndektsv4rrffq69g5fav"}}),
-            ),
-        ] {
-            // The create of the task is refused for its missing agents alone.
-            let of_task = request.uri().path() == "/v1/tasks";
-            let message = refused(&h, request, StatusCode::BAD_REQUEST).await;
-            if of_task {
-                assert!(message.contains("none staffs"), "{message}");
-                continue;
-            }
-            assert!(
-                message.contains(&format!("a goal on the workflow {name} cannot run")),
-                "{message}"
-            );
-            assert!(message.contains(part), "{message}");
-        }
-    }
-    assert!(h.store.list_goals(&[]).await.unwrap().is_empty());
 }
 
 const EACH_FORM: &str = "name: each-form

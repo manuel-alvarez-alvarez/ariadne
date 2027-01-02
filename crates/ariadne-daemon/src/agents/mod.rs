@@ -28,9 +28,6 @@ pub struct SpawnCtx {
     /// every process started under the row, so that what this agent reports
     /// is told apart from what the agent it replaces is still reporting.
     pub launch_id: String,
-    /// The goal the session works for (becomes ARIADNE_GOAL_ID); None for a
-    /// pull request session, which works for no goal.
-    pub goal_id: Option<String>,
     pub task_id: Option<String>,
     /// The pull request a pull request session watches (becomes
     /// ARIADNE_PULL_REQUEST_ID, pull-requests).
@@ -59,9 +56,9 @@ pub struct SpawnCtx {
     /// (prompts-and-simplified-technical-english). Empty for none.
     pub skill_supplements: String,
     /// Whether the requester of the session is the user (becomes
-    /// `ARIADNE_REQUESTER=user`): the agent of a task with no parent and no
-    /// goal (prompts-and-simplified-technical-english, "Requester by the
-    /// parent of a task").
+    /// `ARIADNE_REQUESTER=user`): the agent of a task with no parent
+    /// (prompts-and-simplified-technical-english, "Requester by the parent of
+    /// a task").
     pub user_requester: bool,
     /// What each specification tool whose skill it loads sets in its
     /// environment (specification-tools).
@@ -74,7 +71,7 @@ pub struct SpawnCtx {
     /// skill or not; `None` is only a hand-built context that names no
     /// directory at all, as a hermetic test does.
     pub skills_dir: Option<PathBuf>,
-    /// Task/goal briefing delivered as the first user prompt.
+    /// Task briefing delivered as the first user prompt.
     pub initial_prompt: String,
     /// The model the session is pinned to, as the agent itself names it —
     /// the bare half of the pin, after the registry id. Always passed on: a
@@ -773,9 +770,6 @@ pub(crate) fn base_env(ctx: &SpawnCtx) -> Vec<(String, String)> {
             ctx.socket_path.display().to_string(),
         ),
     ];
-    if let Some(goal) = &ctx.goal_id {
-        env.push(("ARIADNE_GOAL_ID".into(), goal.clone()));
-    }
     if let Some(task) = &ctx.task_id {
         env.push(("ARIADNE_TASK_ID".into(), task.clone()));
     }

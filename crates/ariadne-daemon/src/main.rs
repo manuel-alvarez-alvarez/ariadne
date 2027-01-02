@@ -62,7 +62,7 @@ unknown key stops the daemon rather than being ignored):
                            with (default: the one beside this binary)
   delete_merged_branches   delete a task branch once it has landed (default: true)
   delete_merged_worktrees  delete a task worktree once it has landed, or once
-                           its goal is cancelled or completed (default: true)
+                           its task is cancelled (default: true)
   prevent_sleep            hold off system sleep while a session is live (default: true)
   auto_switch              switch exhausted sessions to another ranked model (default: true)
   exhausted_patterns       message fragments that identify exhausted models
@@ -215,7 +215,6 @@ async fn main() -> Result<()> {
         store: store.clone(),
         git: ariadne_daemon::gitwt::GitManager,
         acp: ariadne_daemon::acp::AcpRuntime::new(store.clone())
-            .with_events(events.clone())
             .with_places(
                 config.root.clone(),
                 std::env::current_exe()?,
@@ -339,7 +338,6 @@ async fn main() -> Result<()> {
         tunnel: tunnel.clone(),
         hosts: hosts.clone(),
         reply_locks: Default::default(),
-        plan_locks: Default::default(),
         base_fetches: Default::default(),
         placement: Default::default(),
         source_posts: Default::default(),

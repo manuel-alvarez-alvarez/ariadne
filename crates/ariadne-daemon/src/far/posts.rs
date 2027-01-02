@@ -2,12 +2,11 @@
 //!
 //! The worker sends each one as a `source_post` frame on the event stream
 //! that this daemon holds open on it. The follower puts it into the live
-//! orchestrator session of the source goal, at once, or drops it.
+//! orchestrator session of the source, at once, or drops it.
 
 use ariadne_api::messages::{RemotePostRequest, SourcePostDto};
 use ariadne_api::tasks::TaskDto;
 use ariadne_client::ClientError;
-use ariadne_core::Seat;
 use ariadne_store::SessionFilter;
 use axum::http::Method;
 use tracing::warn;
@@ -60,43 +59,31 @@ impl Follower<'_> {
             warn!(host = self.host, task = %post.task_id, "a post names a task of another worker");
             return Ok(());
         }
-        // The title as the source goal knows it: the projection of `hosts`,
+        // The title as the source knows it: the projection of `hosts`,
         // "Fields that a projection replaces", takes it from the cached worker
         // task.
         let title = serde_json::from_str::<TaskDto>(&reference.cache)
             .map(|task| task.title)
             .unwrap_or_default();
         // The orchestrator of a subtask is the agent of the fan-out step of its
-        // parent, and that of a goal task is the one of its goal.
-        let (filter, agent) = match &reference.parent_id {
-            Some(parent) => {
-                let task = store.get_task(&reference.id).await.map_err(unreadable)?;
-                let agent = step_orchestrator(store, &task).await.map_err(unreadable)?;
+        // parent. A task with no parent has none.
+        let mut orchestrator = None;
+        if let Some(parent) = &reference.parent_id {
+            let task = store.get_task(&reference.id).await.map_err(unreadable)?;
+            if let Some(agent) = step_orchestrator(store, &task).await.map_err(unreadable)? {
                 let filter = SessionFilter {
                     task_id: Some(parent.clone()),
                     live_only: true,
                     ..Default::default()
                 };
-                (filter, agent)
+                orchestrator = store
+                    .list_sessions(filter)
+                    .await
+                    .map_err(unreadable)?
+                    .into_iter()
+                    .find(|s| s.task_agent_id.as_ref() == Some(&agent));
             }
-            None => {
-                let filter = SessionFilter {
-                    goal_id: Some(reference.goal_id.clone()),
-                    live_only: true,
-                    ..Default::default()
-                };
-                (filter, None)
-            }
-        };
-        let orchestrator = store
-            .list_sessions(filter)
-            .await
-            .map_err(unreadable)?
-            .into_iter()
-            .find(|s| match &reference.parent_id {
-                Some(_) => agent.is_some() && s.task_agent_id == agent,
-                None => s.seat() == Some(Seat::Orchestrator),
-            });
+        }
         let Some(orchestrator) = orchestrator else {
             warn!(host = self.host, task = %reference.id, "the orchestrator has no live session for a post");
             self.tell_dropped(

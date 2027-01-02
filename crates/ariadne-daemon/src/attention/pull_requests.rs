@@ -150,7 +150,6 @@ fn subject(pull: &PullRequest, repo: &str) -> AttentionSubjectDto {
         id: pull.id.clone(),
         label: label(pull, repo),
         task_id: None,
-        goal_id: None,
     }
 }
 

@@ -3,11 +3,9 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use ariadne_core::{GoalStatus, SessionStatus, TaskStatus};
+use ariadne_core::{SessionStatus, TaskStatus};
 use ariadne_daemon::forge::poll::Mode;
-use ariadne_store::{
-    AgentSession, NewGoal, NewTask, NewTaskAgent, NewWorkflow, SessionFilter, Task,
-};
+use ariadne_store::{AgentSession, NewWorkflow, SessionFilter, Task};
 use axum::http::StatusCode;
 use serde_json::{Value, json};
 
@@ -191,45 +189,10 @@ async fn request_column_with_full_reconcile(
     } else {
         "develop-review-land"
     };
-    let goal = h
-        .store
-        .create_goal(NewGoal {
-            base_branch: None,
-            title: "Ship widgets".into(),
-            description: "Build and open a request.".into(),
-            issue_url: None,
-            repository_id: repo.id.clone(),
-            pin: test_pin(),
-            workflow: Some(workflow.into()),
-        })
-        .await
-        .unwrap();
-    let steps: &[&str] = if deploy_after {
-        &["develop", "review", "pr", "deploy"]
-    } else {
-        &["develop", "review"]
-    };
-    let agents = steps
-        .iter()
-        .copied()
-        .map(|step| NewTaskAgent::new(step, Vec::<String>::new(), test_pin()))
-        .collect();
-    let task = h
-        .store
-        .create_task(NewTask {
-            goal_id: goal.id.clone(),
-            repo_id: repo.id.clone(),
-            title: "Build widgets".into(),
-            description: "Commit the widget change.".into(),
-            agents,
-            depends_on: vec![],
-        })
-        .await
-        .unwrap();
-    h.store
-        .set_goal_status(&goal.id, GoalStatus::Active)
-        .await
-        .unwrap();
+    let repo = h.store.get_repository(&repo.id).await.unwrap();
+    let parent = h.parent_running(&repo, test_pin(), Some(workflow)).await;
+    let task = h.task_on(&parent, &repo, "Build widgets", test_pin()).await;
+    h.activate(&parent).await;
     // A script is read when its process starts, so the held prompt is set
     // before the agents launch. Without a column of its own, the request
     // column runs in the develop session: its briefing is the second prompt
@@ -1153,8 +1116,9 @@ async fn repository_auto_merge_http_round_trip() {
     );
 }
 
-/// A goal on the base `next` in a repository on `main`, which runs one column.
-async fn goal_on_next(forge: &StubForgeCli) -> (Harness, ariadne_store::Goal, PathBuf) {
+/// A parent on the base `next` in a repository on `main`, whose subtasks run
+/// one column.
+async fn parent_on_next(forge: &StubForgeCli) -> (Harness, Task, PathBuf) {
     let h = harness().forge_cli(forge).await;
     let path = h.git_repo("widgets");
     let repo = h.repository(&path).await;
@@ -1166,20 +1130,8 @@ async fn goal_on_next(forge: &StubForgeCli) -> (Harness, ariadne_store::Goal, Pa
         })
         .await
         .unwrap();
-    let goal = h
-        .store
-        .create_goal(NewGoal {
-            base_branch: Some("next".into()),
-            title: "Ship widgets".into(),
-            description: "Open a request.".into(),
-            issue_url: None,
-            repository_id: repo.id,
-            pin: test_pin(),
-            workflow: Some("request".into()),
-        })
-        .await
-        .unwrap();
-    (h, goal, path)
+    let parent = h.parent_on_base(&repo, Some("request"), "next").await;
+    (h, parent, path)
 }
 
 fn open_request(task: &Task, session: &AgentSession) -> axum::http::Request<axum::body::Body> {
@@ -1195,10 +1147,10 @@ const COMMIT: &str = "git add . && git -c user.name=Test -c user.email=test@test
 #[tokio::test]
 async fn a_request_opens_onto_the_named_base() {
     let forge = stub_forge_cli(script("OPEN", "unused", &[], &[]));
-    let (h, goal, _) = goal_on_next(&forge).await;
-    let repo = h.store.get_goal_repository(&goal.id).await.unwrap();
-    let task = h.task_on(&goal, &repo, "Build widgets", test_pin()).await;
-    h.activate(&goal).await;
+    let (h, parent, _) = parent_on_next(&forge).await;
+    let repo = h.store.get_repository(&parent.repo_id).await.unwrap();
+    let task = h.task_on(&parent, &repo, "Build widgets", test_pin()).await;
+    h.activate(&parent).await;
     let agent = h.start_agent(&task, "build").await;
     let worktree = std::path::Path::new(agent.worktree_path.as_deref().unwrap());
     sh(
@@ -1222,23 +1174,13 @@ async fn a_request_opens_onto_the_named_base() {
 #[tokio::test]
 async fn base_unmerged_names_the_named_base() {
     let forge = stub_forge_cli(script("OPEN", "unused", &[], &[]));
-    let (h, goal, path) = goal_on_next(&forge).await;
-    let repo = h.store.get_goal_repository(&goal.id).await.unwrap();
-    let upstream = h.task_on(&goal, &repo, "Engine", test_pin()).await;
-    let agents = vec![NewTaskAgent::new("build", Vec::<String>::new(), test_pin())];
+    let (h, parent, path) = parent_on_next(&forge).await;
+    let repo = h.store.get_repository(&parent.repo_id).await.unwrap();
+    let upstream = h.task_on(&parent, &repo, "Engine", test_pin()).await;
     let task = h
-        .store
-        .create_task(NewTask {
-            goal_id: goal.id.clone(),
-            repo_id: repo.id.clone(),
-            title: "Driver".into(),
-            description: "Drive it.".into(),
-            agents,
-            depends_on: vec![upstream.id.clone()],
-        })
-        .await
-        .unwrap();
-    h.activate(&goal).await;
+        .task_after(&parent, &repo, "Driver", test_pin(), &[&upstream])
+        .await;
+    h.activate(&parent).await;
     // The dependent starts on its unfinished upstream, which then lands on
     // `next`.
     let agent = h.start_agent(&task, "build").await;

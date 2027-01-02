@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use ariadne_core::{Actor, SessionStatus, TaskStatus, TaskWait};
-use ariadne_store::{GoalStep, NewWorkflow, SessionFilter, Store, StoreError, Task, TaskFilter};
+use ariadne_store::{NewWorkflow, SessionFilter, Store, StoreError, Task, TaskFilter, TaskStep};
 use sqlx::SqlitePool;
 
 const GOALS: [&str; 4] = ["planning", "active", "completed", "cancelled"];
@@ -212,7 +212,7 @@ async fn upgraded(path: &Path) -> Store {
     Store::open(path).await.unwrap()
 }
 
-fn ids(steps: &[GoalStep]) -> Vec<&str> {
+fn ids(steps: &[TaskStep]) -> Vec<&str> {
     steps.iter().map(|step| step.id.as_str()).collect()
 }
 
@@ -242,7 +242,6 @@ async fn a_goal_becomes_a_task_with_its_id() {
     let dir = tempfile::tempdir().unwrap();
     let store = upgraded(&present_release(dir.path()).await).await;
 
-    assert!(store.list_goals(&[]).await.unwrap().is_empty());
     for (goal, status, wait, description) in [
         (
             "active",
@@ -263,10 +262,7 @@ async fn a_goal_becomes_a_task_with_its_id() {
         assert_eq!(task.title_source.as_deref(), Some("daemon"));
         assert_eq!(task.description, description);
         assert_eq!((task.status(), task.wait()), (status, wait), "{goal}");
-        assert_eq!(
-            (task.parent_id.as_ref(), task.goal_id.as_ref()),
-            (None, None)
-        );
+        assert_eq!(task.parent_id, None);
         assert_eq!(task.repo_id, "alpha");
         assert_eq!(task.base_branch.as_deref(), Some("feature/search"));
         assert_eq!(
@@ -311,7 +307,6 @@ async fn a_goal_becomes_a_task_with_its_id() {
         assert_eq!(sessions.len(), 1);
         assert_eq!(sessions[0].id, format!("{goal}-talk"));
         assert_eq!(sessions[0].task_agent_id.as_ref(), Some(&agent.id));
-        assert_eq!(sessions[0].goal_id, None);
         assert_eq!(
             sessions[0].status() == SessionStatus::Running,
             status == TaskStatus::InProgress,
@@ -387,7 +382,6 @@ async fn each_task_becomes_a_subtask() {
             assert_eq!(task.status, status, "{id}");
             assert_eq!(task.parent_step.as_deref(), Some("plan"));
             assert_eq!(task.subtask_ordinal, Some(ordinal as i64));
-            assert_eq!(task.goal_id, None);
             assert_eq!(task.branch, format!("b-{id}"));
             assert_eq!(task.worktree_path, Some(format!("/trees/{id}")));
             assert_eq!(
@@ -408,7 +402,6 @@ async fn each_task_becomes_a_subtask() {
                 .unwrap();
             assert_eq!(sessions.len(), 1);
             assert_eq!(sessions[0].task_agent_id.as_ref(), Some(&agents[0].id));
-            assert_eq!(sessions[0].goal_id, None);
         }
         assert_eq!(
             store
@@ -482,7 +475,7 @@ async fn a_goal_in_planning_becomes_a_new_task() {
     }
 
     assert_eq!(new.status(), TaskStatus::Ready);
-    assert_eq!((new.parent_id.as_ref(), new.goal_id.as_ref()), (None, None));
+    assert_eq!(new.parent_id, None);
     assert_eq!(new.description, "Do planning.\n\nPlan P2");
     assert_eq!(new.repo_id, "alpha");
     assert_eq!(new.base_branch.as_deref(), Some("feature/search"));
@@ -755,8 +748,7 @@ async fn no_row_of_work_is_lost() {
         rows(
             &path,
             "SELECT session_id FROM agent_events WHERE task_id IS NULL
-             UNION SELECT id FROM agent_sessions WHERE task_id IS NULL OR goal_id IS NOT NULL
-             UNION SELECT goal_id FROM plan_document_revisions UNION SELECT goal_id FROM goal_steps"
+             UNION SELECT id FROM agent_sessions WHERE task_id IS NULL"
         )
         .await,
         Vec::<String>::new()
@@ -801,7 +793,6 @@ async fn a_far_task_becomes_a_far_subtask() {
     let far = store.get_task("far").await.unwrap();
     assert_eq!(far.parent_id.as_deref(), Some("active"));
     assert_eq!(far.parent_step.as_deref(), Some("plan"));
-    assert_eq!(far.goal_id, None);
     assert_eq!(
         (far.status(), far.step.as_deref()),
         (TaskStatus::InProgress, Some("review"))
@@ -937,7 +928,7 @@ async fn an_unsent_linked_task_becomes_a_subtask() {
     assert_eq!(unsent.subtask_ordinal, Some(7));
     assert_eq!(unsent.status(), TaskStatus::Pending);
     assert_eq!(unsent.host.as_deref(), Some("box"));
-    assert_eq!((unsent.far_goal_id, unsent.far_task_id), (None, None));
+    assert_eq!(unsent.far_task_id, None);
     assert_eq!(unsent.description, "The ticket");
     assert_eq!(
         store.list_task_dependencies("unsent").await.unwrap(),
@@ -987,15 +978,15 @@ async fn the_first_release_upgrades_too() {
 async fn a_second_open_changes_nothing() {
     let dir = tempfile::tempdir().unwrap();
     let path = with_far_tasks(dir.path()).await;
-    let tables = rows(
-        &path,
-        "SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE '%task%'
-         UNION SELECT 'agent_sessions' UNION SELECT 'agent_events' UNION SELECT 'goals'",
-    )
-    .await;
     let mut opens = Vec::new();
     for _ in 0..2 {
         upgraded(&path).await.close().await;
+        let tables = rows(
+            &path,
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE '%task%'
+             UNION SELECT 'agent_sessions' UNION SELECT 'agent_events'",
+        )
+        .await;
         let mut dump = Vec::new();
         for table in &tables {
             let columns = rows(

@@ -565,23 +565,22 @@ async fn an_event_stream_and_a_post_both_cross_a_ready_forward() {
         event: DomainEvent::SkillDeleted(DeletedDto {
             id: "published-after-open".into(),
         }),
-        goal_id: None,
         task_id: None,
         recorded: None,
     });
     read_until(&mut stream, "published-after-open").await;
 
-    // A goal cancel posted through the forward lands on the far daemon.
-    let (goal, _) = far.goal().await;
+    // A task cancel posted through the forward lands on the far daemon.
+    let (parent, _) = far.parent().await;
     let posted = client
-        .post(format!("{endpoint}/v1/goals/{}/cancel", goal.id))
+        .post(format!("{endpoint}/v1/tasks/{}/cancel", parent.id))
         .send()
         .await
         .unwrap();
     assert_eq!(posted.status(), reqwest::StatusCode::OK);
     assert_eq!(
-        far.store.get_goal(&goal.id).await.unwrap().status(),
-        ariadne_core::GoalStatus::Cancelled
+        far.store.get_task(&parent.id).await.unwrap().status(),
+        ariadne_core::TaskStatus::Cancelled
     );
 }
 

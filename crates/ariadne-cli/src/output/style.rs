@@ -103,8 +103,7 @@ pub(crate) const WARN: Style = Style::new().fg_color(Some(anstyle::Color::Ansi(A
 // section header, the context around a line, a confirmation, an `error:`.
 // Spelled here once rather than in each of the files that print them.
 
-/// A section header: `ariadne doctor`'s sections, `attention`'s per-goal
-/// headings — what a reader's eye jumps between on a long screen.
+/// A section header: `ariadne doctor`'s sections — what a reader's eye jumps between on a long screen.
 pub(crate) const HEADING: Style = Style::new().bold();
 
 /// The key column of an inspect block. Dimmed because it is scanned down
@@ -129,8 +128,8 @@ pub(crate) const NEEDS_APPROVAL: &str = "in progress · needs approval";
 /// The status of a task in progress that waits for the end of its subtasks.
 pub(crate) const WAITS_FOR_SUBTASKS: &str = "in progress · waits for subtasks";
 
-/// A glyph and a colour for one status, in any of the three lifecycles —
-/// task, goal and session all pass through here so that "done" looks the same
+/// A glyph and a colour for one status, in either of the two lifecycles —
+/// task and session both pass through here so that "done" looks the same
 /// whatever is done.
 ///
 /// An unknown status keeps its word and loses the glyph: a spelling this build
@@ -286,7 +285,6 @@ mod tests {
         let words = ariadne_core::TaskStatus::ALL
             .iter()
             .map(|s| s.as_str())
-            .chain(ariadne_core::GoalStatus::ALL.iter().map(|s| s.as_str()))
             .chain(ariadne_core::SessionStatus::ALL.iter().map(|s| s.as_str()));
         for word in words {
             assert!(glyph(word).is_some(), "no glyph for {word}");
@@ -375,7 +373,7 @@ mod tests {
             ColorChoice::Always
         );
         assert_eq!(
-            argv(&["ariadne", "goal", "create", "--title", "--color always"]),
+            argv(&["ariadne", "task", "create", "--title", "--color always"]),
             ColorChoice::Auto,
             "a value that merely mentions the flag is not the flag"
         );

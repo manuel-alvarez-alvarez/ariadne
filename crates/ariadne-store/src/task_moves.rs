@@ -15,7 +15,7 @@ use ariadne_core::{TaskStatus, id::new_id};
 use sqlx::{Sqlite, Transaction};
 
 use crate::{
-    Change, GoalStep, NewTaskAgent, Result, SourceTaskReference, Store, StoreError, Task, now,
+    Change, NewTaskAgent, Result, SourceTaskReference, Store, StoreError, Task, TaskStep, now,
 };
 
 /// How a task that moved here starts (hosts).
@@ -68,10 +68,10 @@ pub struct MoveHere {
     /// The branch the task works on, kept on every host.
     pub branch: String,
     pub agents: Vec<NewTaskAgent>,
-    /// The workflow of a task of no goal. A goal task takes its goal's.
+    /// The workflow of the task.
     pub workflow: Option<String>,
-    /// The columns of a task of no goal.
-    pub steps: Vec<GoalStep>,
+    /// The saved steps of the task.
+    pub steps: Vec<TaskStep>,
     /// The column the task starts on.
     pub step: Option<String>,
 }
@@ -111,7 +111,7 @@ fn changed() -> StoreError {
 
 impl Store {
     /// Move local task `id` to a worker, as `reference`, in one write. The
-    /// task keeps its id, goal and dependencies. Its local record, with its
+    /// task keeps its id, parent and dependencies. Its local record, with its
     /// sessions and transitions, goes. Refused where the task changed since
     /// `snapshot`, or has a running agent. The draft of the move is the
     /// worker's copy now, so its revoked record goes.
@@ -162,8 +162,8 @@ impl Store {
             .bind(id)
             .execute(&mut *tx)
             .await?;
-        sqlx::query("INSERT INTO source_task_references (id, goal_id, repo_id, host, worker_id, request, cache, stale, move_id, start_step, created_at, updated_at, base_branch, landing, parent_id, parent_step, subtask_ordinal) VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
-            .bind(id).bind(&reference.goal_id).bind(&reference.repo_id).bind(&reference.host)
+        sqlx::query("INSERT INTO source_task_references (id, repo_id, host, worker_id, request, cache, stale, move_id, start_step, created_at, updated_at, base_branch, landing, parent_id, parent_step, subtask_ordinal) VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+            .bind(id).bind(&reference.repo_id).bind(&reference.host)
             .bind(&reference.worker_id).bind(&reference.request).bind(&reference.cache)
             .bind(&reference.move_id).bind(&reference.start_step)
             .bind(&task.created_at).bind(now()).bind(&reference.base_branch).bind(&task.landing)
@@ -273,11 +273,10 @@ impl Store {
         Ok(())
     }
 
-    /// End the moves that a daemon stop ended. The draft of a local move, or of
-    /// an approval of a plan (plan-documents), is given up: neither one ever
-    /// finishes. A move of a source reference keeps its mark and its draft, and
-    /// waits for the follower of its old host, which finishes or ends it by its
-    /// plan.
+    /// End the moves that a daemon stop ended. The draft of a local move is
+    /// given up: it never finishes. A move of a source reference keeps its mark
+    /// and its draft, and waits for the follower of its old host, which finishes
+    /// or ends it by its plan.
     pub async fn end_unfinished_moves(&self) -> Result<()> {
         let mut tx = self.w().begin().await?;
         sqlx::query("UPDATE source_task_references SET move_waits = 1 WHERE moving IS NOT NULL")
@@ -321,7 +320,7 @@ impl Store {
 
     /// Move source reference `id`, marked by move `move_id`, from the worker
     /// `from_worker` of `from_host` to this daemon, in one write. The task is
-    /// `pending` in its goal, or `ready` where it has none, and its next
+    /// `pending` where it is a subtask, or `ready` where it has no parent, and its next
     /// start enters `here.step`. The old copy is recorded as revoked, unless
     /// its worker `revoked` it already.
     pub async fn move_source_task_here(
@@ -347,31 +346,28 @@ impl Store {
             .bind(id)
             .execute(&mut *tx)
             .await?;
-        let goal_less = reference.goal_id.is_empty();
         // A subtask waits for its parent, and its base is the branch of that
         // parent (hosts, "Status after a move").
         let subtask = reference.parent_id.is_some();
-        let status = if goal_less && !subtask {
+        let status = if !subtask {
             TaskStatus::Ready
         } else {
             TaskStatus::Pending
         };
-        sqlx::query("INSERT INTO tasks (id, goal_id, repo_id, title, description, status, branch, created_at, updated_at, title_source, title_session_id, base_branch, landing, parent_id, parent_step, subtask_ordinal, issue_url) VALUES (?, NULLIF(?, ''), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
-            .bind(id).bind(&reference.goal_id).bind(&reference.repo_id).bind(&here.title)
+        sqlx::query("INSERT INTO tasks (id, repo_id, title, description, status, branch, created_at, updated_at, title_source, title_session_id, base_branch, landing, parent_id, parent_step, subtask_ordinal, issue_url) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+            .bind(id).bind(&reference.repo_id).bind(&here.title)
             .bind(&here.description).bind(status.as_str()).bind(&here.branch)
             .bind(&reference.created_at).bind(now()).bind(&here.title_source).bind(&here.title_session_id)
-            .bind(reference.base_branch.as_deref().filter(|_| goal_less && !subtask)).bind(&reference.landing)
+            .bind(reference.base_branch.as_deref().filter(|_| !subtask)).bind(&reference.landing)
             .bind(&reference.parent_id).bind(&reference.parent_step).bind(reference.subtask_ordinal).bind(&here.issue_url).execute(&mut *tx).await?;
-        if goal_less {
-            if let Some(workflow) = &here.workflow {
-                sqlx::query("INSERT INTO task_workflows (task_id, workflow) VALUES (?, ?)")
-                    .bind(id)
-                    .bind(workflow)
-                    .execute(&mut *tx)
-                    .await?;
-            }
-            Self::save_steps_in_tx(&mut tx, id, &here.steps).await?;
+        if let Some(workflow) = &here.workflow {
+            sqlx::query("INSERT INTO task_workflows (task_id, workflow) VALUES (?, ?)")
+                .bind(id)
+                .bind(workflow)
+                .execute(&mut *tx)
+                .await?;
         }
+        Self::save_steps_in_tx(&mut tx, id, &here.steps).await?;
         Self::staff_agents_in_tx(&mut tx, id, &here.agents).await?;
         Self::record_move_in_tx(&mut tx, id, here.step.as_deref()).await?;
         if !revoked {
@@ -398,10 +394,10 @@ impl Store {
         }
     }
 
-    /// Record the draft that a move or an approval of a plan (plan-documents)
-    /// sends, before it sends it. It is not cancelled while that runs: the
-    /// write that takes the draft forgets it, and one that does not finish
-    /// gives it up with [`Self::abandon_move_draft`].
+    /// Record the draft that a move sends, before it sends it. It is not
+    /// cancelled while the move runs: the write that takes the draft forgets it,
+    /// and a move that does not finish gives it up with
+    /// [`Self::abandon_move_draft`].
     pub async fn record_move_draft(&self, copy: &RevokedTaskCopy) -> Result<()> {
         sqlx::query("INSERT INTO revoked_task_copies (task_id, host, worker_id, move_id, created_at, deciding) VALUES (?, ?, ?, ?, ?, 1) ON CONFLICT DO UPDATE SET deciding = 1")
             .bind(&copy.task_id).bind(&copy.host).bind(&copy.worker_id).bind(&copy.move_id)
@@ -409,7 +405,7 @@ impl Store {
         Ok(())
     }
 
-    /// The move or the approval that sent `copy` did not finish: the draft is due for cancel,
+    /// The move that sent `copy` did not finish: the draft is due for cancel,
     /// and the followers of the hosts are woken to revoke it.
     pub async fn abandon_move_draft(&self, copy: &RevokedTaskCopy) -> Result<()> {
         sqlx::query("UPDATE revoked_task_copies SET deciding = 0 WHERE task_id = ? AND host = ? AND worker_id = ? AND move_id = ?")
@@ -637,18 +633,14 @@ impl Store {
         Ok(())
     }
 
-    /// Announce task `id` on its new host, and its goal or the attention
-    /// list.
+    /// Announce task `id` on its new host, and the attention list.
     async fn publish_move(&self, id: &str) -> Result<Task> {
         let task = self.get_task(id).await?;
         self.publish(Change::TaskUpdated {
             task: task.clone(),
             transition: None,
         });
-        match &task.goal_id {
-            Some(goal) => self.publish_goal_update(goal).await?,
-            None => self.publish(Change::AttentionChanged),
-        }
+        self.publish(Change::AttentionChanged);
         Ok(task)
     }
 }

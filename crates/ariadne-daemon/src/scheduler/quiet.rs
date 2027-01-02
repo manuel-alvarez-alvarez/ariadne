@@ -23,8 +23,7 @@ use super::{QUIET_FLAG_SECS, QUIET_NUDGE_SECS, QUIET_RELAUNCH_SECS, SPAWN_RETRY_
 pub(super) struct Quiet {
     /// What the two steps below were taken in: the column entry for a task's
     /// agent — two visits of one task to one column read as the same status
-    /// and are not the same situation — and the status of the goal for an
-    /// orchestrator.
+    /// and are not the same situation.
     pub(super) situation: String,
     /// Whether the one nudge for that situation has been spent.
     pub(super) nudged: bool,
@@ -168,6 +167,12 @@ impl super::Scheduler {
             self.store
                 .set_session_attention(&session.id, AttentionReason::Stalled)
                 .await?;
+            // A quiet subtask is news for the orchestrator of its parent.
+            if let Some(task_id) = &session.task_id
+                && let Some(parent) = self.store.get_task(task_id).await?.parent_id
+            {
+                self.launcher.acp.wake_task(&parent);
+            }
             return Ok(());
         }
         if done.nudged {
@@ -191,7 +196,7 @@ impl super::Scheduler {
     }
 
     /// What the relaunch or the nudge of a quiet agent waits for, as other
-    /// starts do. An orchestrator's never waits.
+    /// starts do.
     async fn quiet_start_blocked(
         &mut self,
         session: &AgentSession,
@@ -215,7 +220,7 @@ impl super::Scheduler {
     /// Whether the agent is between turns. The row says running from the
     /// agent's `session_start` on, so the runtime driving it is asked too:
     /// an agent that came up and was never prompted is between turns.
-    async fn between_turns(&self, session: &AgentSession) -> bool {
+    pub(super) async fn between_turns(&self, session: &AgentSession) -> bool {
         session.status() != SessionStatus::Running
             || self.launcher.acp.in_turn(&session.id).await == Some(false)
     }
@@ -258,8 +263,7 @@ impl super::Scheduler {
     /// an agent that goes quiet, is put back and goes quiet again is not one
     /// more relaunch away from working, so [`SPAWN_RETRY_BUDGET`] of them is
     /// what there is and a task whose agent will not run is failed rather
-    /// than restarted for ever. An orchestrator has no task to fail — its own
-    /// flag is what is left, and it stands.
+    /// than restarted for ever.
     ///
     /// Every seat is revived with the resume the caller already rendered,
     /// through the same `revive_session` a message addressed to a dead agent
@@ -293,8 +297,8 @@ impl super::Scheduler {
                 .clone()
                 .filter(|_| session.pull_request_id.is_none())
             else {
-                // A taskless session — an orchestrator's, a reviewer's —
-                // has no task to fail instead: this exhausted-relaunch
+                // A taskless session — a reviewer's, a keeper's — has no
+                // task to fail instead: this exhausted-relaunch
                 // decision is its own give-up, the same evidence the
                 // spawn-retry budget leaves behind elsewhere, so a client
                 // reads one recovery item either way rather than the bare
@@ -303,6 +307,14 @@ impl super::Scheduler {
                 record_taskless_relaunch_give_up(&self.store, session).await;
                 return Ok(());
             };
+            // Nor does a task that waits for its subtasks fail for its
+            // orchestrator (needs-attention, "Stamp of the give-up mark").
+            if self.store.get_task(&task_id).await?.waits_for_subtasks() {
+                self.store
+                    .set_task_orchestrator_given_up(&task_id, true)
+                    .await?;
+                return Ok(());
+            }
             // A retry of the task is a fresh start, so the relaunches go
             // back with it, as a spawn budget does.
             self.quiet.remove(&session.id);
@@ -331,10 +343,10 @@ impl super::Scheduler {
     /// resort — a relaunch that left nothing running is not a row to lose the
     /// flag over.
     async fn relaunched_session(&self, session: &AgentSession) -> AgentSession {
-        let (Some(goal), Some(seat)) = (session.goal_id.as_deref(), session.seat()) else {
+        let (Some(task), Some(seat)) = (session.task_id.as_deref(), session.seat()) else {
             return session.clone();
         };
-        self.live_sessions(goal, session.task_id.as_deref(), seat)
+        self.live_sessions(task, seat)
             .await
             .ok()
             .and_then(|mut live| live.pop())
@@ -346,16 +358,13 @@ impl super::Scheduler {
 /// budget. Kept beside the watchdog decision so each seat's persisted mark
 /// has a direct, process-free regression as well as its scheduler path.
 async fn record_taskless_relaunch_give_up(store: &Store, session: &AgentSession) {
-    match (session.seat(), &session.goal_id, &session.pull_request_id) {
-        (Some(Seat::Orchestrator), Some(goal_id), _) => {
-            let _ = store.set_goal_orchestrator_given_up(goal_id, true).await;
-        }
-        (Some(Seat::Reviewer), _, Some(pull_request_id)) => {
+    match (session.seat(), &session.pull_request_id) {
+        (Some(Seat::Reviewer), Some(pull_request_id)) => {
             let _ = store
                 .set_pull_request_reviewer_given_up(pull_request_id, true)
                 .await;
         }
-        (Some(Seat::Keeper), _, Some(pull_request_id)) => {
+        (Some(Seat::Keeper), Some(pull_request_id)) => {
             let _ = store
                 .set_pull_request_keeper_given_up(pull_request_id, true)
                 .await;
@@ -374,7 +383,6 @@ mod tests {
         AgentSession {
             place: None,
             id: "session".into(),
-            goal_id: None,
             task_id: None,
             seat: Some("reviewer".into()),
             task_agent_id: None,

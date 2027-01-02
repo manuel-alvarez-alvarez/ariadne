@@ -1,34 +1,28 @@
 //! What the fleet state reads from the store, and its revision (daemon-link,
 //! part C).
-use crate::{Goal, Result, Store, Task};
+use crate::{Result, Store, Task};
 
-/// The open goals of this daemon and their tasks, newest change first.
+/// The open tasks of this daemon, with the subtasks of each one.
 #[derive(Debug, Clone, Default)]
 pub struct FleetWork {
-    pub goals: Vec<Goal>,
     pub tasks: Vec<Task>,
-    /// True where a goal or a task was left out for the limit.
+    /// True where a task was left out for the limit.
     pub truncated: bool,
 }
 
 impl Store {
-    /// The goals that are `planning` or `active`, and each task of those
-    /// goals and each task with no goal that has not ended: at most
-    /// `max_goals` goals and `max_tasks` tasks, the ones that changed last:
-    /// a goal by its creation or its latest move to another status, a task by its creation or its latest move
-    /// to another status. The answer is sorted by id.
-    pub async fn fleet_work(&self, max_goals: usize, max_tasks: usize) -> Result<FleetWork> {
-        let mut goals: Vec<Goal> = sqlx::query_as(
-            "SELECT * FROM goals WHERE status IN ('planning', 'active')
-             ORDER BY COALESCE(fleet_changed_at, updated_at) DESC, id DESC LIMIT ?",
-        )
-        .bind(max_goals as i64 + 1)
-        .fetch_all(self.r())
-        .await?;
+    /// Each task with no parent that has not ended, and each subtask of it at
+    /// each depth: at most `max_tasks` tasks, the ones that changed last. A
+    /// task changes by its creation or its latest move to another status. The
+    /// answer is sorted by id.
+    pub async fn fleet_work(&self, max_tasks: usize) -> Result<FleetWork> {
         let mut tasks: Vec<Task> = sqlx::query_as(
-            "SELECT * FROM task_index
-             WHERE goal_id IN (SELECT id FROM goals WHERE status IN ('planning', 'active'))
-                OR (goal_id IS NULL AND status NOT IN ('finished', 'cancelled'))
+            "WITH RECURSIVE open(id) AS (
+                 SELECT id FROM task_index
+                  WHERE parent_id IS NULL AND status NOT IN ('finished', 'cancelled')
+                 UNION ALL
+                 SELECT t.id FROM task_index t JOIN open ON t.parent_id = open.id)
+             SELECT * FROM task_index WHERE id IN (SELECT id FROM open)
              ORDER BY CASE
                  WHEN EXISTS (SELECT 1 FROM tasks x WHERE x.id = task_index.id)
                  THEN MAX(created_at, COALESCE(
@@ -41,18 +35,12 @@ impl Store {
         .bind(max_tasks as i64 + 1)
         .fetch_all(self.r())
         .await?;
-        let truncated = goals.len() > max_goals || tasks.len() > max_tasks;
-        goals.truncate(max_goals);
+        let truncated = tasks.len() > max_tasks;
         tasks.truncate(max_tasks);
         // The order of the answer is the order of the ids, so a change of
         // a field the fleet state does not hold never moves an entry.
-        goals.sort_by(|a, b| a.id.cmp(&b.id));
         tasks.sort_by(|a, b| a.id.cmp(&b.id));
-        Ok(FleetWork {
-            goals,
-            tasks,
-            truncated,
-        })
+        Ok(FleetWork { tasks, truncated })
     }
 
     /// The revision of the fleet state with this `content` (a serialized

@@ -5,16 +5,13 @@
 //! metric. A task's endings and the time it spent in each status are read
 //! off the store's change hook in [`crate::bus`], because a task has many
 //! writers and its `TaskUpdated` change carries each transition exactly once.
-//! A goal's ending is recorded at its two call sites instead, since its
-//! `GoalUpdated` change carries no transition to tell an ending from a later
-//! edit of an ended goal.
 //!
 //! An instrument is built on each record, not cached: one built before the
 //! meter provider is set stays a no-op for good, and the SDK returns the same
 //! stream for the same name anyway. A histogram's buckets are the provider's
 //! [`view`], not the instrument's.
 //!
-//! No attribute carries a goal, task, session or launch id, or a path.
+//! No attribute carries a task, session or launch id, or a path.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -27,8 +24,8 @@ use opentelemetry::KeyValue;
 use opentelemetry::metrics::{Counter, Histogram, Meter};
 use opentelemetry_sdk::metrics::{Aggregation, Instrument, InstrumentKind, Stream};
 
-use ariadne_core::{GoalStatus, TaskStatus, TokenUsage};
-use ariadne_store::{AgentSession, Goal, SessionFilter, Store, Task, TaskFilter, TaskTransition};
+use ariadne_core::{TaskStatus, TokenUsage};
+use ariadne_store::{AgentSession, SessionFilter, Store, Task, TaskFilter, TaskTransition};
 
 const METER: &str = "ariadned";
 
@@ -67,7 +64,6 @@ fn buckets(name: &str) -> Option<&'static [f64]> {
     Some(match name {
         "ariadne.task.lead_time"
         | "ariadne.task.status_time"
-        | "ariadne.goal.lead_time"
         | "ariadne.session.lifetime"
         | "ariadne.permission.wait"
         | "ariadne.attention.wait" => LONG_SECONDS,
@@ -129,17 +125,12 @@ pub(crate) async fn repo_name(store: &Store, repo_id: &str) -> String {
         .unwrap_or_else(|| NONE.into())
 }
 
-/// The repository of a session: its task's, else its goal's.
+/// The repository of a session: its task's.
 async fn session_repo(store: &Store, session: &AgentSession) -> String {
     if let Some(task_id) = &session.task_id
         && let Ok(task) = store.get_task(task_id).await
     {
         return repo_name(store, &task.repo_id).await;
-    }
-    if let Some(goal_id) = &session.goal_id
-        && let Ok(goal) = store.get_goal(goal_id).await
-    {
-        return repo_name(store, &goal.repository_id).await;
     }
     NONE.into()
 }
@@ -354,10 +345,11 @@ pub async fn record_task_transition(store: &Store, task: &Task, transition: &Tas
             })
     });
     let workflow = store
-        .task_goal(task)
+        .task_workflow(&task.id)
         .await
-        .map(|goal| goal.workflow)
-        .unwrap_or_else(|_| NONE.into());
+        .ok()
+        .flatten()
+        .unwrap_or_else(|| NONE.into());
     let repo = repo_name(store, &task.repo_id).await;
     counter("ariadne.tasks.ended").add(
         1,
@@ -391,29 +383,6 @@ fn kind_of(subtask: bool) -> &'static str {
         true => "subtask",
         false => "task",
     }
-}
-
-/// Record a goal that has just ended, at the call that ended it.
-pub async fn record_goal_ended(store: &Store, goal: &Goal) {
-    if !matches!(goal.status(), GoalStatus::Completed | GoalStatus::Cancelled) {
-        return;
-    }
-    let repo = repo_name(store, &goal.repository_id).await;
-    counter("ariadne.goals.ended").add(
-        1,
-        &[
-            kv("status", goal.status.clone()),
-            kv("workflow", goal.workflow.clone()),
-            kv("repo", repo),
-        ],
-    );
-    seconds("ariadne.goal.lead_time").record(
-        between(&goal.created_at, &goal.updated_at),
-        &[
-            kv("status", goal.status.clone()),
-            kv("workflow", goal.workflow.clone()),
-        ],
-    );
 }
 
 /// The attention flag each session was last seen with, as its reason and
@@ -663,7 +632,6 @@ type Observed = (Vec<KeyValue>, u64);
 #[derive(Clone, Copy)]
 enum Live {
     Tasks,
-    Goals,
     Sessions,
     Attention,
 }
@@ -699,14 +667,6 @@ async fn read_live(store: &Store, gauge: Live) -> ariadne_store::Result<Vec<Obse
                     }),
             )
         }
-        Live::Goals => tally(
-            store
-                .list_goals(&[])
-                .await?
-                .iter()
-                .filter(|g| !matches!(g.status(), GoalStatus::Completed | GoalStatus::Cancelled))
-                .map(|g| vec![kv("status", g.status.clone())]),
-        ),
         Live::Sessions => {
             let sessions = store
                 .list_sessions(SessionFilter {
@@ -858,7 +818,6 @@ pub fn start(files: [PathBuf; 2]) {
     let meter = meter();
     for (name, gauge) in [
         ("ariadne.tasks.active", Live::Tasks),
-        ("ariadne.goals.active", Live::Goals),
         ("ariadne.sessions.live", Live::Sessions),
         ("ariadne.attention.pending", Live::Attention),
     ] {
