@@ -314,7 +314,7 @@ async fn post_goal_less_task(h: &Harness, repo_id: &str) -> TaskDto {
             "/v1/tasks",
             json!({
                 "title": "Implement it", "host": "local", "repo_id": repo_id,
-                "workflow": "develop-review-merge",
+                "workflow": "develop-review-land",
                 "agents": [{"step": "develop", "model": model}, {"step": "review", "model": model}],
             }),
         ),

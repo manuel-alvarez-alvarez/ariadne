@@ -40,7 +40,7 @@
 //! `every_default_text_is_simplified_technical_english` keeps the sentences
 //! short across both.
 
-use ariadne_core::{PromptKind, Seat, SkillScope};
+use ariadne_core::{Landing, PromptKind, Seat, SkillScope};
 
 /// A skill Ariadne ships: one document that tells a generic agent how to do
 /// one kind of work.
@@ -65,10 +65,23 @@ pub struct BuiltinSkill {
 pub const ORCHESTRATION_SKILL: &str = "orchestration";
 
 /// The skill that keeps an open request moving (pull-requests, workflows): the
-/// `pr` column of `develop-review-pr` stages it, and its agent keeps the
-/// request until a human merges or closes it. Its seat is a fact of the name,
-/// as the orchestrator's is.
+/// agent of a landing step whose task lands by a request holds it, and keeps
+/// the request until a human merges or closes it. Its seat is a fact of the
+/// name, as the orchestrator's is.
 pub const PR_BABYSIT_SKILL: &str = "pr-babysit";
+
+/// The skill that lands a reviewed task on its base branch: the agent of a
+/// landing step whose task lands by a squash merge holds it.
+const MERGE_SKILL: &str = "merge";
+
+/// The skill of the agent of a step with the `landed` gate, by the landing of
+/// its task (workflows, "Skill of a landing step").
+pub(crate) fn landing_skill(landing: Landing) -> &'static str {
+    match landing {
+        Landing::Merge => MERGE_SKILL,
+        Landing::Pr => PR_BABYSIT_SKILL,
+    }
+}
 
 /// The skill of a reviewer pull request session (reviewing-a-request): the
 /// daemon loads it for every session it starts on an open request that asks for
@@ -160,10 +173,8 @@ pub const BUILTIN_SKILLS: [BuiltinSkill; 15] = [
         SkillScope::Operate,
         include_str!("../skills/pr-babysit/SKILL.md"),
     ),
-    // The `merge` column of the shipped `develop-review-merge` workflow
-    // staffs this: land a reviewed task on the base branch itself.
     builtin(
-        "merge",
+        MERGE_SKILL,
         SkillScope::Operate,
         include_str!("../skills/merge/SKILL.md"),
     ),
@@ -370,13 +381,9 @@ const fn builtin_workflow(name: &'static str, document: &'static str) -> Builtin
     BuiltinWorkflow { name, document }
 }
 
-/// The workflow a repository registered without one runs its goals on, and
-/// the one every database that predates workflows was moved onto: the task
-/// lands on the base branch itself.
-pub const DEFAULT_WORKFLOW: &str = "develop-review-merge";
-
-/// The workflow that lands a task by a request a human merges or closes.
-pub const PULL_REQUEST_WORKFLOW: &str = "develop-review-pr";
+/// The workflow a repository registered without one runs its goals on. A
+/// repository whose default leaves the catalog moves onto it too.
+pub const DEFAULT_WORKFLOW: &str = "develop-review-land";
 
 /// The name a review task (reviewing-a-request) records as its workflow. No
 /// workflow of the catalog has it: the task's one column is
@@ -441,18 +448,12 @@ pub fn pr_operation_step(
     }
 }
 
-/// The two workflows Ariadne ships: one that lands a task on the base branch
-/// itself, and one that lands it by a request a human merges or closes.
-pub const BUILTIN_WORKFLOWS: [BuiltinWorkflow; 2] = [
-    builtin_workflow(
-        DEFAULT_WORKFLOW,
-        include_str!("../workflows/develop-review-merge.yaml"),
-    ),
-    builtin_workflow(
-        PULL_REQUEST_WORKFLOW,
-        include_str!("../workflows/develop-review-pr.yaml"),
-    ),
-];
+/// The workflow Ariadne ships. It lands a task as the repository of the task
+/// says: on the base branch itself, or by a request a human merges or closes.
+pub const BUILTIN_WORKFLOWS: [BuiltinWorkflow; 1] = [builtin_workflow(
+    DEFAULT_WORKFLOW,
+    include_str!("../workflows/develop-review-land.yaml"),
+)];
 
 /// The document Ariadne ships under `name`, or `None` where it ships none —
 /// which is every workflow the user wrote, and those carry their own text.
@@ -551,7 +552,7 @@ pub fn pull_request_briefing_prompt() -> &'static str {
 /// The prompt the daemon wakes a session with when a request has news: one
 /// line per thing it has not been told yet, rendered by `forge::news`. The
 /// session is the review session of a request (reviewing-a-request), or the
-/// agent of the `pr` column of the task that opened it (workflows).
+/// agent of the landing step of the task that opened it (workflows).
 pub fn pull_request_news_prompt() -> &'static str {
     PULL_REQUEST_NEWS
 }
@@ -574,7 +575,7 @@ pub const PULL_REQUEST_PLACEHOLDERS: [&str; 9] = [
 /// The system prompt of a session that keeps a request asked for by hand
 /// (babysitting-a-request-by-hand): what the seat owes, as
 /// [`default_system_prompt`] says it for the task seats. The work itself is the
-/// [`PR_BABYSIT_SKILL`] document, the same one the `pr` column of a task stages
+/// [`PR_BABYSIT_SKILL`] document, the same one the landing step of a task loads
 /// (workflows).
 pub fn pull_request_keeper_system_prompt() -> &'static str {
     PULL_REQUEST_KEEPER_SYSTEM_PROMPT
@@ -1814,7 +1815,7 @@ pub(crate) mod tests {
     }
 
     /// The orchestrator's own texts name no forge: which way a task lands is
-    /// the workflow's `pr` or `merge` column to say, and the procedure
+    /// the landing step of the task to say, and the procedure
     /// reaches that column's agent as its skill. A playbook that spelled out
     /// one of the two landings would be a second copy of those details,
     /// going stale on its own. The orchestration skill and its orchestrator
@@ -1873,8 +1874,8 @@ pub(crate) mod tests {
         }
     }
 
-    /// The two shipped workflows are named once, each parses, and each
-    /// names only skills the catalog ships: a column staged on a skill
+    /// Each shipped workflow is named once and parses, and it names
+    /// only skills the catalog ships: a column staged on a skill
     /// nothing ships would refuse every task of its goal.
     #[test]
     fn every_shipped_workflow_parses_and_stages_shipped_skills() {
@@ -1887,7 +1888,6 @@ pub(crate) mod tests {
             "a workflow is listed twice"
         );
         assert!(names.contains(&DEFAULT_WORKFLOW));
-        assert!(names.contains(&PULL_REQUEST_WORKFLOW));
         for workflow in &BUILTIN_WORKFLOWS {
             let parsed = ariadne_core::workflow::parse(workflow.document)
                 .unwrap_or_else(|e| panic!("{} does not parse: {e}", workflow.name));
@@ -1911,42 +1911,23 @@ pub(crate) mod tests {
     /// example: changing one changes which configured models can staff it.
     #[test]
     fn shipped_workflow_rank_bands_match_the_catalog_contract() {
-        let expected = [
-            (
-                DEFAULT_WORKFLOW,
+        let expected = [(
+            DEFAULT_WORKFLOW,
+            vec![
                 vec![
-                    vec![
-                        ModelRank::Fast,
-                        ModelRank::Balanced,
-                        ModelRank::Frontier,
-                        ModelRank::Flagship,
-                    ],
-                    vec![
-                        ModelRank::Balanced,
-                        ModelRank::Frontier,
-                        ModelRank::Flagship,
-                    ],
-                    vec![],
+                    ModelRank::Fast,
+                    ModelRank::Balanced,
+                    ModelRank::Frontier,
+                    ModelRank::Flagship,
                 ],
-            ),
-            (
-                PULL_REQUEST_WORKFLOW,
                 vec![
-                    vec![
-                        ModelRank::Fast,
-                        ModelRank::Balanced,
-                        ModelRank::Frontier,
-                        ModelRank::Flagship,
-                    ],
-                    vec![
-                        ModelRank::Balanced,
-                        ModelRank::Frontier,
-                        ModelRank::Flagship,
-                    ],
-                    vec![],
+                    ModelRank::Balanced,
+                    ModelRank::Frontier,
+                    ModelRank::Flagship,
                 ],
-            ),
-        ];
+                vec![],
+            ],
+        )];
 
         for (name, bands) in expected {
             let document = default_workflow_document(name).unwrap();

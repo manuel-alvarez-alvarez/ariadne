@@ -192,7 +192,7 @@ async fn a_task_retried_after_its_dependency_landed_is_not_failed_again() {
         .transition_task(&w.first.id, TaskStatus::Ready, Actor::User, None, None)
         .await
         .unwrap();
-    w.advance_to(&w.first, "merge").await;
+    w.advance_to(&w.first, "land").await;
     w.store
         .transition_task(
             &w.first.id,
@@ -281,7 +281,7 @@ async fn a_task_retried_before_its_dependency_finished_waits_for_it() {
     .await;
 
     // The dependency lands, and the task behind it starts.
-    w.advance_to(&w.first, "merge").await;
+    w.advance_to(&w.first, "land").await;
     w.store
         .transition_task(
             &w.first.id,

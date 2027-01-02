@@ -149,11 +149,11 @@ mod tests {
     fn a_goal_and_a_task_of_an_older_daemon_decode() {
         let usage = serde_json::to_value(crate::usage::TokenUsageDto::default()).unwrap();
         let goal: GoalDto = serde_json::from_value(json!({
-            "workflow": "develop-review-merge", "id": "goal", "title": "Goal",
+            "workflow": "develop-review-land", "id": "goal", "title": "Goal",
             "description": "", "issue_url": null, "status": "active", "orchestrated": true,
             "model": "stub:model", "effort": null,
             "repository": {"id": "repo", "path": "/src/alpha", "base_branch": "main",
-                "description": null, "default_workflow": "develop-review-merge",
+                "description": null, "default_workflow": "develop-review-land",
                 "auto_merge": false, "permission_mode": "ask", "forge": null,
                 "created_at": "then", "updated_at": "then"},
             "usage": {"total": usage, "orchestrator": usage, "agents": []},

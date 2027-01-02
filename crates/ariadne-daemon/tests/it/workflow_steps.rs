@@ -1,9 +1,11 @@
+use std::path::PathBuf;
+
 use crate::common::{
     Harness, QUIET, TIMEOUT, acp, as_session, eventually, sh, test_pin, with_forge,
 };
 use ariadne_api::sessions::SessionDto;
 use ariadne_core::SessionStatus;
-use ariadne_core::{Actor, GoalStatus, Seat, TaskStatus};
+use ariadne_core::{Actor, GoalStatus, Landing, Seat, TaskStatus};
 use ariadne_daemon::timeouts::Timeouts;
 use ariadne_store::{
     AgentSession, NewGoal, NewSession, NewTask, NewTaskAgent, SessionFilter, Task,
@@ -22,16 +24,25 @@ async fn a_goal_takes_the_repository_default_and_snapshots_its_workflow() {
     let defaulted: ariadne_api::goals::GoalDto =
         h.get(&format!("/v1/goals/{}", defaulted.id)).await;
     assert_eq!(defaulted.workflow, repo.default_workflow);
-    assert_eq!(defaulted.workflow, "develop-review-merge");
+    assert_eq!(defaulted.workflow, "develop-review-land");
     assert_eq!(
         defaulted
             .steps
             .iter()
             .map(|s| s.id.as_str())
             .collect::<Vec<_>>(),
-        ["develop", "review", "merge"]
+        ["develop", "review", "land"]
     );
     assert!(defaulted.usage.agents.is_empty());
+    let _: Value = h
+        .json(
+            post_json(
+                "/v1/workflows",
+                json!({"name": "by-request", "document": "name: by-request\nsteps:\n  - id: build\n    title: Build\n  - id: request\n    title: Request\n    session: build\n    gate: request-merged\n"}),
+            ),
+            StatusCode::CREATED,
+        )
+        .await;
     let goal: Value = h
         .json(
             post_json(
@@ -39,13 +50,13 @@ async fn a_goal_takes_the_repository_default_and_snapshots_its_workflow() {
                 json!({
                     "title": "Build a change", "description": "Run its workflow.",
                     "repository_id": repo.id, "model": "stub:test-model",
-                    "workflow": "develop-review-pr"
+                    "workflow": "by-request"
                 }),
             ),
             StatusCode::CREATED,
         )
         .await;
-    assert_eq!(goal["workflow"], "develop-review-pr");
+    assert_eq!(goal["workflow"], "by-request");
     assert_eq!(
         goal["steps"]
             .as_array()
@@ -53,7 +64,7 @@ async fn a_goal_takes_the_repository_default_and_snapshots_its_workflow() {
             .iter()
             .map(|s| s["id"].as_str().unwrap())
             .collect::<Vec<_>>(),
-        ["develop", "review", "pr"]
+        ["build", "request"]
     );
 }
 
@@ -130,7 +141,7 @@ async fn stepped(h: &Harness) -> Task {
             issue_url: None,
             repository_id: repo.id.clone(),
             pin: test_pin(),
-            workflow: Some("develop-review-merge".into()),
+            workflow: Some("develop-review-land".into()),
         })
         .await
         .unwrap();
@@ -171,7 +182,7 @@ async fn session_at(h: &Harness, task: &Task, step: &str) -> AgentSession {
         .await
         .unwrap()
         .into_iter()
-        .rfind(|a| a.step == step || (a.step == "develop" && matches!(step, "merge" | "pr")))
+        .rfind(|a| a.step == step || (a.step == "develop" && step == "land"))
         .unwrap();
     eventually(
         TIMEOUT,
@@ -221,7 +232,7 @@ async fn call(
 }
 
 #[tokio::test]
-async fn a_task_walks_develop_review_merge_with_one_agent_per_column() {
+async fn a_task_walks_develop_review_land_with_one_agent_per_column() {
     let h = harness().scheduler().await;
     let task = stepped(&h).await;
     let develop = session_at(&h, &task, "develop").await;
@@ -307,10 +318,10 @@ async fn a_task_walks_develop_review_merge_with_one_agent_per_column() {
             .contains("The column before this one sent the task forward again.")
     );
     call(&h, &task, &review, "complete", "The change passes review.").await;
-    let merge = session_at(&h, &task, "merge").await;
+    let merge = session_at(&h, &task, "land").await;
     assert_eq!(
         merge.id, develop.id,
-        "the merge column runs in the develop session"
+        "the landing step runs in the develop session"
     );
     for (session, step, skill) in [
         (&develop, "develop", "coding"),
@@ -361,7 +372,7 @@ async fn a_task_walks_develop_review_merge_with_one_agent_per_column() {
     assert_eq!(refused.error.code, "step_gate_failed");
     assert_eq!(
         h.store.get_task(&task.id).await.unwrap().step.as_deref(),
-        Some("merge")
+        Some("land")
     );
     let refused = h
         .error(
@@ -418,12 +429,12 @@ async fn a_task_walks_develop_review_merge_with_one_agent_per_column() {
             ),
             (
                 Some("review"),
-                Some("merge"),
+                Some("land"),
                 Some("The change passes review.")
             ),
             (
-                Some("merge"),
-                Some("merge"),
+                Some("land"),
+                Some("land"),
                 Some("The change is on the base.")
             ),
         ]
@@ -580,7 +591,7 @@ async fn a_runnable_task_with_an_unstaffed_column_fails_before_it_starts() {
             issue_url: None,
             repository_id: repo.id.clone(),
             pin: test_pin(),
-            workflow: Some("develop-review-merge".into()),
+            workflow: Some("develop-review-land".into()),
         })
         .await
         .unwrap();
@@ -862,15 +873,15 @@ async fn a_pass_behind_a_completion_hands_the_next_entry_to_nobody() {
     })
     .await;
 
-    h.entry_ahead_of_its_task(&task, "review", "merge").await;
+    h.entry_ahead_of_its_task(&task, "review", "land").await;
     h.notify(&task.id);
     h.flush_scheduler().await;
-    h.task_row_on(&task, "merge").await;
+    h.task_row_on(&task, "land").await;
     std::fs::write(&release, "go").unwrap();
     h.notify(&task.id);
     h.flush_scheduler().await;
 
-    let merge = session_at(&h, &task, "merge").await;
+    let merge = session_at(&h, &task, "land").await;
     eventually(
         TIMEOUT,
         "the merge entry to reach the develop session",
@@ -1538,11 +1549,11 @@ async fn the_orchestrator_reads_the_workflow_and_agents_load_their_own_skills() 
         .unwrap()
         .initial_prompt
         .unwrap();
-    assert!(briefing.contains("Workflow: develop-review-merge"));
+    assert!(briefing.contains("Workflow: develop-review-land"));
     for column in [
         "- develop [Develop]:",
         "- review [Review]:",
-        "- merge [Merge]:",
+        "- land [Land]:",
     ] {
         assert!(briefing.lines().any(|line| line.starts_with(column)));
     }
@@ -2258,4 +2269,212 @@ async fn a_switch_of_the_shared_session_applies_in_each_of_its_columns() {
         call(&h, &task, &switched, "complete", "Rebuilt.").await["step"],
         "check"
     );
+}
+
+/// A task of the shipped workflow with no goal, on `repo_id`.
+async fn shipped_task(h: &Harness, repo_id: &str, skills: &[&str]) -> Value {
+    let model = test_pin().model;
+    h.json(
+        post_json(
+            "/v1/tasks",
+            json!({
+                "title": "Land it", "description": "Do the work.", "host": "local",
+                "repo_id": repo_id, "workflow": "develop-review-land",
+                "agents": [
+                    {"step": "develop", "model": model, "skills": skills},
+                    {"step": "review", "model": model},
+                ],
+            }),
+        ),
+        StatusCode::CREATED,
+    )
+    .await
+}
+
+async fn set_landing(h: &Harness, repo_id: &str, landing: &str) {
+    let _: Value = h
+        .json(
+            crate::common::put_json(
+                &format!("/v1/repositories/{repo_id}"),
+                json!({"landing": landing}),
+            ),
+            StatusCode::OK,
+        )
+        .await;
+}
+
+/// The landing of a task is what its repository names at the creation. No
+/// later change of the repository, edit or retry changes it
+/// (goal-and-task-lifecycle, "Landing of a task").
+#[tokio::test]
+async fn a_task_keeps_the_landing_of_its_creation() {
+    let h = harness().await;
+    let repo = h.repository(&h.at("repo")).await;
+    set_landing(&h, &repo.id, "pr").await;
+    let task = shipped_task(&h, &repo.id, &[]).await;
+    let id = task["id"].as_str().unwrap();
+    assert_eq!(task["landing"], "pr");
+
+    set_landing(&h, &repo.id, "merge").await;
+    let uri = format!("/v1/tasks/{id}");
+    let edited: Value = h
+        .json(
+            crate::common::patch_json(&uri, json!({"title": "Land it well"})),
+            StatusCode::OK,
+        )
+        .await;
+    assert_eq!(edited["landing"], "pr");
+    for (status, actor) in [
+        (TaskStatus::InProgress, Actor::Daemon),
+        (TaskStatus::Failed, Actor::Daemon),
+    ] {
+        h.store
+            .transition_task(id, status, actor, None, None)
+            .await
+            .unwrap();
+    }
+    let retried: Value = h
+        .json(
+            post_json(&format!("{uri}/retry"), json!({})),
+            StatusCode::OK,
+        )
+        .await;
+    assert_eq!(retried["landing"], "pr");
+
+    // A task that is created now takes the new landing, and each row of the
+    // list has its own.
+    let later = shipped_task(&h, &repo.id, &[]).await;
+    assert_eq!(later["landing"], "merge");
+    let page: Value = h.get("/v1/tasks").await;
+    let landing_of = |id: &Value| {
+        let rows = page["tasks"].as_array().unwrap();
+        rows.iter().find(|row| row["id"] == *id).unwrap()["landing"].clone()
+    };
+    assert_eq!(landing_of(&task["id"]), "pr");
+    assert_eq!(landing_of(&later["id"]), "merge");
+
+    // No request of a task names a landing.
+    let doc: Value = h.get("/api-docs/openapi.json").await;
+    for request in [
+        "CreateTaskRequest",
+        "CreateStandaloneTaskRequest",
+        "UpdateTaskRequest",
+    ] {
+        let fields = &doc["components"]["schemas"][request]["properties"];
+        assert!(fields.is_object(), "{request}");
+        assert!(fields.get("landing").is_none(), "{request}: {fields}");
+    }
+}
+
+/// The agent of a landing step holds the skill of the landing after the skills
+/// of its steps, and not a second time where it has it (workflows, "Skill of a
+/// landing step").
+#[tokio::test]
+async fn the_landing_adds_its_skill_one_time() {
+    let h = harness().await;
+    let repo = h.repository(&h.at("repo")).await;
+    for (landing, skill) in [("merge", "merge"), ("pr", "pr-babysit")] {
+        set_landing(&h, &repo.id, landing).await;
+        let task = shipped_task(&h, &repo.id, &[]).await;
+        assert_eq!(task["agents"][0]["skills"], json!(["coding", skill]));
+        assert_eq!(task["agents"][1]["skills"], json!(["code-review"]));
+        let named = shipped_task(&h, &repo.id, &[skill, "coding"]).await;
+        assert_eq!(named["agents"][0]["skills"], json!([skill, "coding"]));
+    }
+}
+
+/// A task with one commit in its worktree, on the `land` step of the shipped
+/// workflow, and the session of its develop agent.
+async fn on_the_landing_step(h: &Harness) -> (Task, AgentSession, PathBuf) {
+    let path = h.git_repo("repo");
+    let cast = h.active_cast().await;
+    let worktree = h.at("land-worktree");
+    h.launcher
+        .git
+        .add_worktree(&path, &worktree, &cast.task.branch, "main")
+        .await
+        .unwrap();
+    h.store
+        .set_task_worktree(&cast.task.id, Some(worktree.to_str().unwrap()))
+        .await
+        .unwrap();
+    sh(
+        &worktree,
+        "echo change > feature && git add feature && git -c user.name=Test -c user.email=test@test commit -qm 'feat: add the feature'",
+    );
+    h.advance_to(&cast.task, "land").await;
+    let session = h.agent_session(&cast, "land").await;
+    (cast.task, session, path)
+}
+
+fn landed(task: &Task, session: &AgentSession, sha: &str) -> axum::http::Request<axum::body::Body> {
+    as_session(
+        &format!("/v1/tasks/{}/step/complete", task.id),
+        &session.id,
+        json!({"reason": "The change is on the base.", "merge_commit": sha}),
+    )
+}
+
+/// A task whose landing is a squash merge passes its `landed` gate only with a
+/// commit that is on its base (workflows, "The landed gate").
+#[tokio::test]
+async fn the_landed_gate_reads_the_base_of_a_merge_landing() {
+    let h = harness().await;
+    let (task, session, path) = on_the_landing_step(&h).await;
+    assert_eq!(task.landing(), Landing::Merge);
+    let sha = sh(&path, &format!("git rev-parse {}", task.branch));
+
+    let refused = h
+        .error(landed(&task, &session, &sha), StatusCode::CONFLICT)
+        .await;
+    assert_eq!(refused.error.code, "step_gate_failed");
+    let held = h.store.get_task(&task.id).await.unwrap();
+    assert_eq!(held.step.as_deref(), Some("land"));
+
+    sh(&path, &format!("git merge -q --ff-only {}", task.branch));
+    let finished: Value = h.json(landed(&task, &session, &sha), StatusCode::OK).await;
+    assert_eq!(finished["status"], "finished");
+    assert_eq!(finished["merge_commit"], sha.as_str());
+}
+
+/// A change of the user in the primary checkout blocks the fast-forward: the
+/// gate refuses, so the task stays with its landing agent, and the change is as
+/// it was. The same fast-forward and the same commit pass after the path is
+/// clear (workflows, "Blocked fast-forward of a landing").
+#[tokio::test]
+async fn a_blocked_fast_forward_gives_the_work_back() {
+    let h = harness().await;
+    let (task, session, path) = on_the_landing_step(&h).await;
+    let sha = sh(&path, &format!("git rev-parse {}", task.branch));
+    let base = sh(&path, "git rev-parse main");
+    std::fs::write(path.join("feature"), "mine").unwrap();
+
+    let forward = format!("git merge -q --ff-only {}", task.branch);
+    assert_eq!(
+        sh(&path, &format!("{forward} 2> /dev/null || echo blocked")),
+        "blocked"
+    );
+    let refused = h
+        .error(landed(&task, &session, &sha), StatusCode::CONFLICT)
+        .await;
+    assert_eq!(refused.error.code, "step_gate_failed");
+    let held = h.store.get_task(&task.id).await.unwrap();
+    assert_eq!(held.status(), TaskStatus::InProgress);
+    assert_eq!(held.step.as_deref(), Some("land"));
+    assert_eq!(
+        std::fs::read_to_string(path.join("feature")).unwrap(),
+        "mine"
+    );
+    assert_eq!(sh(&path, "git rev-parse main"), base);
+
+    std::fs::remove_file(path.join("feature")).unwrap();
+    sh(&path, &forward);
+    let finished: Value = h.json(landed(&task, &session, &sha), StatusCode::OK).await;
+    assert_eq!(finished["status"], "finished");
+    assert_eq!(sh(&path, "git rev-list --count main"), {
+        let before: u32 = sh(&path, &format!("git rev-list --count {base}"))
+            .parse()
+            .unwrap();
+        (before + 1).to_string()
+    });
 }

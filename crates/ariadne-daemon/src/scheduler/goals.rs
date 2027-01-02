@@ -696,6 +696,7 @@ mod tests {
     fn task(title: &str, status: &str, stalled: bool) -> Task {
         Task {
             base_branch: None,
+            landing: "merge".into(),
             title_source: None,
             title_session_id: None,
             step: None,

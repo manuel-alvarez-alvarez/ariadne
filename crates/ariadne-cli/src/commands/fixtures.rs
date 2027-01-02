@@ -23,7 +23,7 @@ pub(crate) const NOW: &str = "2026-08-18T10:00:00Z";
 
 /// The workflow every fixture runs on, which is the one Ariadne ships as the
 /// default.
-pub(crate) const WORKFLOW: &str = "develop-review-merge";
+pub(crate) const WORKFLOW: &str = "develop-review-land";
 
 /// An active goal on the shipped workflow, with no columns of its own: the
 /// caller adds the steps it is testing with struct-update syntax.
@@ -76,6 +76,7 @@ pub(crate) fn task(id: &str, goal_id: &str) -> TaskDto {
         stacked_on: Vec::new(),
         branch: format!("a-task-{id}"),
         base_branch: "main".into(),
+        landing: Default::default(),
         worktree_path: None,
         stalled: false,
         merge_commit: None,

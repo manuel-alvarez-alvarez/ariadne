@@ -213,7 +213,7 @@ impl Launcher {
     }
 
     /// What a keeper session loads (babysitting-a-request-by-hand):
-    /// `pr-babysit`, the same playbook the `pr` column of a task stages
+    /// `pr-babysit`, the same playbook the landing step of a task loads
     /// (workflows), and the skills the user picked when asking. A skill deleted
     /// since is passed over rather than failing the launch.
     async fn keeper_skills(&self, pull: &PullRequest) -> Result<Vec<ariadne_store::Skill>> {
@@ -1854,7 +1854,7 @@ async fn kill_gated_session(
 /// A review session: its worktree detached at the request's head, its row,
 /// and its agent (reviewing-a-request). The daemon staffs it on the pin asked
 /// directly on the row; no goal, task or orchestrator is behind it. A request
-/// of the user's own has none: its task's `pr` column keeps it (workflows),
+/// of the user's own has none: its task's landing step keeps it (workflows),
 /// unless the user asked Ariadne to keep it by hand instead, on a keeper
 /// session of its own (babysitting-a-request-by-hand).
 impl Launcher {

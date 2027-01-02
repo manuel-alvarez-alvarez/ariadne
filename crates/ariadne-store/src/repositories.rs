@@ -12,7 +12,7 @@ use crate::{Change, Repository, Result, SetForgeIntegration, Store, StoreError, 
 pub struct NewRepository {
     pub auto_merge: Option<bool>,
     /// The workflow a new goal in this repository runs on where its request
-    /// names none. None = `develop-review-merge`.
+    /// names none. None = `develop-review-land`.
     pub default_workflow: Option<String>,
     /// Absolute path of the checkout.
     pub path: String,

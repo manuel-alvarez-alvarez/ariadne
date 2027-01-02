@@ -174,8 +174,9 @@ impl Store {
         let description = format!("{verb} pull request {} until it merges or closes.", new.url);
         sqlx::query(
             "INSERT INTO tasks (id, goal_id, repo_id, title, description, status, branch,
-                                created_at, updated_at)
-             VALUES (?, NULL, ?, ?, ?, 'pending', ?, ?, ?)",
+                                created_at, updated_at, landing)
+             VALUES (?, NULL, ?, ?, ?, 'pending', ?, ?, ?,
+                     (SELECT landing FROM repositories WHERE id = ?))",
         )
         .bind(&id)
         .bind(&new.repository_id)
@@ -184,6 +185,7 @@ impl Store {
         .bind(branch_name(&title, &id))
         .bind(&ts)
         .bind(&ts)
+        .bind(&new.repository_id)
         .execute(&mut *tx)
         .await?;
         sqlx::query(

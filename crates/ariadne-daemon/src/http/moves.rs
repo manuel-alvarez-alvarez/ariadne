@@ -544,6 +544,7 @@ async fn remote_request(
         // The host's id of the repository replaces this in `send`.
         repo_id: dto.repo_id.clone(),
         base_branch: base_branch.map(str::to_owned),
+        landing: Some(dto.landing),
         title: dto.title.clone(),
         title_source: dto.title_source.clone(),
         title_session_id: dto.title_session_id.clone(),
@@ -622,6 +623,9 @@ async fn send(
                 }
             }
         }
+    }
+    if !protocol.takes_tree() {
+        request.landing = None;
     }
     if let Some(moved) = &mut request.moved {
         moved.worker_id = Some(protocol.daemon_id.clone());
@@ -1042,6 +1046,7 @@ fn new_reference(
         goal_id: task.goal_id.clone().unwrap_or_default(),
         repo_id: task.repo_id.clone(),
         base_branch,
+        landing: task.landing.clone(),
         host: draft.copy.host.clone(),
         worker_id: draft.copy.worker_id.clone(),
         request: None,

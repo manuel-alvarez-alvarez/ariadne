@@ -1,6 +1,6 @@
 //! Task DTOs.
 
-use ariadne_core::TaskStatus;
+use ariadne_core::{Landing, TaskStatus};
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 
@@ -57,13 +57,18 @@ pub struct TaskDto {
     #[serde(default)]
     #[schema(required = true, example = "main")]
     pub base_branch: String,
+    /// How the task lands, fixed at its creation: `merge` for a squash merge
+    /// onto its base, `pr` for a request into it.
+    #[serde(default)]
+    #[schema(required = true)]
+    pub landing: Landing,
     pub worktree_path: Option<String>,
     /// Set when the agent went idle without advancing the task.
     pub stalled: bool,
     /// The commit the task landed as, where its last column reported one.
     pub merge_commit: Option<String>,
-    /// URL of the pull or merge request the task's `pr` column opened, once
-    /// it has; null for a task landed directly. On a review or babysit task
+    /// URL of the pull or merge request the task's landing step opened,
+    /// once it has; null for a task landed directly. On a review or babysit task
     /// (one with an `operation`) that opened none, the request it works on, in
     /// the response only.
     pub pr_url: Option<String>,
@@ -291,7 +296,7 @@ pub struct TransitionRequest {
     pub merge_commit: Option<String>,
 }
 
-/// The agent of the `pr` column asking the daemon to open the pull or merge
+/// The agent of a landing step asking the daemon to open the pull or merge
 /// request its task lands by. The daemon runs the forge's own CLI, so this
 /// carries only what the agent cannot read off the task or the repository
 /// itself.
@@ -379,6 +384,10 @@ pub struct TaskRowDto {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
     pub branch: String,
+    /// How the task lands (`TaskDto.landing`).
+    #[serde(default)]
+    #[schema(required = true)]
+    pub landing: Landing,
     /// The pull or merge request of the task (`TaskDto.pr_url`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pr_url: Option<String>,
@@ -464,6 +473,13 @@ pub struct TaskRowGoal {
     pub title: String,
 }
 
+impl RemoteTaskProtocol {
+    /// Whether the worker reads the landing of a draft.
+    pub fn takes_tree(&self) -> bool {
+        self.capabilities.iter().any(|c| c == TASK_TREE)
+    }
+}
+
 impl TaskRowDto {
     /// The row of `task` in a page that the daemon `daemon_id` answers.
     pub fn of(task: TaskDto, daemon_id: &str) -> Self {
@@ -505,6 +521,7 @@ impl TaskRowDto {
             stalled: task.stalled,
             reason: task.reason,
             branch: task.branch,
+            landing: task.landing,
             pr_url: task.pr_url,
             operation: task.operation,
             depends_on: task.depends_on,
@@ -539,7 +556,8 @@ pub struct TaskPageDto {
 pub struct CompleteStepRequest {
     /// What the next column's agent is briefed with.
     pub reason: String,
-    /// The commit the task landed as, which the `merged` gate checks.
+    /// The commit the task landed as, which the `merged` gate checks, and the
+    /// `landed` gate of a task that lands by a squash merge.
     pub merge_commit: Option<String>,
     /// The task has nothing to land: its work is on the base branch
     /// already. The column's gate then passes only where the task branch
@@ -604,6 +622,11 @@ pub struct CreateRemoteTaskRequest {
     /// The named base to fetch on the worker. None uses its repository base.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub base_branch: Option<String>,
+    /// How the task lands. Absent from a source of an older release: the task
+    /// then takes the landing of the worker's repository. Needs
+    /// `task-tree-v1`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub landing: Option<Landing>,
     pub title: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title_source: Option<String>,

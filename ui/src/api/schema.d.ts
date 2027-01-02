@@ -4673,7 +4673,10 @@ export interface components {
          *     hands the task to the next column, or finishes it from the last one.
          */
         CompleteStepRequest: {
-            /** @description The commit the task landed as, which the `merged` gate checks. */
+            /**
+             * @description The commit the task landed as, which the `merged` gate checks, and the
+             *     `landed` gate of a task that lands by a squash merge.
+             */
             merge_commit?: string | null;
             /**
              * @description The task has nothing to land: its work is on the base branch
@@ -4857,6 +4860,7 @@ export interface components {
             /** @description The named base to fetch on the worker. None uses its repository base. */
             base_branch?: string | null;
             description?: string;
+            landing?: components["schemas"]["Landing"] | null;
             moved?: components["schemas"]["RemoteTaskMove"] | null;
             repo_id: string;
             /** @description Source identity for goal-less work. Goal work uses source_goal.daemon_id. */
@@ -4874,7 +4878,7 @@ export interface components {
             base_branch?: string | null;
             /**
              * @description The workflow a new goal in this repository runs on where its request
-             *     names none. Omit for `develop-review-merge`.
+             *     names none. Omit for `develop-review-land`.
              */
             default_workflow?: string | null;
             description?: string | null;
@@ -6281,7 +6285,7 @@ export interface components {
             turn_id: string;
         };
         /**
-         * @description The agent of the `pr` column asking the daemon to open the pull or merge
+         * @description The agent of a landing step asking the daemon to open the pull or merge
          *     request its task lands by. The daemon runs the forge's own CLI, so this
          *     carries only what the agent cannot read off the task or the repository
          *     itself.
@@ -6950,7 +6954,7 @@ export interface components {
             /**
              * @description The workflow a new goal runs on where its request names none, a name
              *     of the catalog (`GET /v1/workflows`).
-             * @example develop-review-merge
+             * @example develop-review-land
              */
             default_workflow: string;
             description?: string | null;
@@ -7832,12 +7836,17 @@ export interface components {
              */
             host_unreachable?: boolean;
             id: string;
+            /**
+             * @description How the task lands, fixed at its creation: `merge` for a squash merge
+             *     onto its base, `pr` for a request into it.
+             */
+            landing: components["schemas"]["Landing"];
             /** @description The commit the task landed as, where its last column reported one. */
             merge_commit?: string | null;
             operation?: components["schemas"]["PrOperation"] | null;
             /**
-             * @description URL of the pull or merge request the task's `pr` column opened, once
-             *     it has; null for a task landed directly. On a review or babysit task
+             * @description URL of the pull or merge request the task's landing step opened,
+             *     once it has; null for a task landed directly. On a review or babysit task
              *     (one with an `operation`) that opened none, the request it works on, in
              *     the response only.
              */
@@ -7963,6 +7972,8 @@ export interface components {
             /** @description The source progress is stale after a loss of the host. */
             host_unreachable?: boolean;
             id: string;
+            /** @description How the task lands (`TaskDto.landing`). */
+            landing: components["schemas"]["Landing"];
             /** @description The latest RFC 3339 activity of a session of this task, ended sessions included. */
             last_activity_at?: string | null;
             operation?: components["schemas"]["PrOperation"] | null;
@@ -8617,7 +8628,7 @@ export interface components {
             invalid?: components["schemas"]["InvalidWorkflowDto"] | null;
             /**
              * @description Kebab-case; the `name` of the document.
-             * @example develop-review-merge
+             * @example develop-review-land
              */
             name: string;
             /** @description `document`, parsed into its entries. Empty where it does not parse. */
@@ -8634,7 +8645,7 @@ export interface components {
             form: components["schemas"]["IncludeForm"];
             /**
              * @description The name of the workflow.
-             * @example develop-review-merge
+             * @example develop-review-land
              */
             workflow: string;
         };

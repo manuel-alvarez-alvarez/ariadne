@@ -144,7 +144,7 @@ async fn a_workflow_staffs_each_column_and_a_host_goes_in_the_body() {
             "--repo",
             REPO,
             "--workflow",
-            "develop-review-merge",
+            "develop-review-land",
             "--agent",
             "develop=codex-acp:o3",
             "--agent",
@@ -155,7 +155,7 @@ async fn a_workflow_staffs_each_column_and_a_host_goes_in_the_body() {
     server.abort();
     assert_eq!(code, Some(0), "{stderr}");
     let sent = body(&seen, "POST /v1/tasks");
-    assert_eq!(sent["workflow"], "develop-review-merge");
+    assert_eq!(sent["workflow"], "develop-review-land");
     assert_eq!(sent["host"], "build");
     assert_eq!(sent["agents"][0]["step"], "develop");
     assert_eq!(sent["agents"][1]["step"], "merge");

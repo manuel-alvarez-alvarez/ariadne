@@ -463,7 +463,7 @@ mod tests {
     #[test]
     fn the_columns_label_joins_their_titles() {
         assert_eq!(
-            columns_label(&workflow("develop-review-merge").steps),
+            columns_label(&workflow("develop-review-land").steps),
             "Develop → Review"
         );
         assert_eq!(columns_label(&[]), "");
@@ -482,13 +482,13 @@ mod tests {
     /// and a document that is about to go says which one it is.
     #[test]
     fn the_questions_name_the_workflow() {
-        let w = workflow("develop-review-merge");
+        let w = workflow("develop-review-land");
         assert_eq!(
             reset_question(&w),
-            "Throw away the text written over the develop-review-merge workflow and go back \
+            "Throw away the text written over the develop-review-land workflow and go back \
              to the one Ariadne ships?"
         );
-        assert_eq!(rm_question(&w), "Delete the develop-review-merge workflow?");
+        assert_eq!(rm_question(&w), "Delete the develop-review-land workflow?");
     }
 
     /// One column of `workflow check`, with a dash for the ranks and the

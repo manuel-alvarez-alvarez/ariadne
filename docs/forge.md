@@ -2,7 +2,7 @@
 
 Ariadne works with a repository's forge — GitHub, through `gh` — once you
 enable it. Enabled, a request a
-task's `pr` column opens is kept by that column's agent until a human or GitHub
+task's landing column opens is kept by that column's agent until a human or GitHub
 merges it, a request asking for your review is yours to start Ariadne's
 review of, by hand, whenever you choose, and a request of your own that no
 task opened is yours to ask Ariadne to keep by hand too; no agent runs a
@@ -82,12 +82,13 @@ itself: the briefing that opens a request names no forge command, and the
 agent keeping its request, or a `pr-reviewer` session, reaches the forge
 only through the tools its session lists — never a shell.
 
-## How the `pr` column keeps its request
+## How a landing column keeps its request
 
-A task whose workflow gates its last column on `request-merged` —
-`develop-review-pr`'s `pr` column — does not finish when its request opens.
+A task that lands by a request does not finish when its request opens. Its
+landing column is gated on `landed`, with the [landing](workflows.md#the-shipped-workflow)
+`pr`, or on `request-merged` in a workflow of your own.
 That column's agent keeps the request until a human or GitHub merges it, or a human closes it,
-with the `pr-babysit` skill the column stages. Opening it needs the
+with the `pr-babysit` skill. Opening it needs the
 integration on: with it off, `open_pull_request` is refused with 409
 `forge_disabled`, since nothing would read the request for the agent.
 Every request this column opens starts as a draft. Replies and inline

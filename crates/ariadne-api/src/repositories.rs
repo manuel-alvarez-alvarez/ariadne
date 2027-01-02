@@ -14,7 +14,7 @@ pub struct RepositoryDto {
     pub auto_merge: bool,
     /// The workflow a new goal runs on where its request names none, a name
     /// of the catalog (`GET /v1/workflows`).
-    #[schema(example = "develop-review-merge")]
+    #[schema(example = "develop-review-land")]
     pub default_workflow: String,
     pub id: String,
     /// Where the finished work of a task goes. A daemon of an older release
@@ -172,7 +172,7 @@ fn present<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Option<u32>>
 pub struct CreateRepositoryRequest {
     pub auto_merge: Option<bool>,
     /// The workflow a new goal in this repository runs on where its request
-    /// names none. Omit for `develop-review-merge`.
+    /// names none. Omit for `develop-review-land`.
     #[serde(default)]
     pub default_workflow: Option<String>,
     /// Absolute path of an existing git work tree.

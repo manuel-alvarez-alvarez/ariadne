@@ -12,7 +12,7 @@ use std::sync::Arc;
 
 use ariadne_api::stream::DomainEvent;
 use ariadne_api::tasks::TaskDto;
-use ariadne_core::{Actor, TaskStatus};
+use ariadne_core::{Actor, Landing, TaskStatus};
 use ariadne_daemon::acp::AcpRuntime;
 use ariadne_daemon::launcher::Launcher;
 use ariadne_daemon::scheduler::{self, SchedEvent};
@@ -33,22 +33,25 @@ struct Stack {
     dependent: Task,
 }
 
-async fn stack(workflow: &str, upstreams: &[&str]) -> Stack {
-    stack_on(workflow, upstreams, None).await
+async fn stack(landing: Landing, upstreams: &[&str]) -> Stack {
+    stack_on(landing, upstreams, None).await
 }
 
 /// A [`stack`] whose goal names `base`.
-async fn stack_on(workflow: &str, upstreams: &[&str], base: Option<&str>) -> Stack {
-    stack_in(harness().scheduler().await, workflow, upstreams, base).await
+async fn stack_on(landing: Landing, upstreams: &[&str], base: Option<&str>) -> Stack {
+    stack_in(harness().scheduler().await, landing, upstreams, base).await
 }
 
-async fn stack_in(h: Harness, workflow: &str, upstreams: &[&str], base: Option<&str>) -> Stack {
+async fn stack_in(h: Harness, landing: Landing, upstreams: &[&str], base: Option<&str>) -> Stack {
     let path = h.git_repo("widgets");
     sh(
         &path,
         "git config user.name Test && git config user.email test@test",
     );
     let repo = h.repository(&path).await;
+    if landing == Landing::Pr {
+        h.land_by_request(&repo.id).await;
+    }
     let goal = h
         .store
         .create_goal(NewGoal {
@@ -58,7 +61,7 @@ async fn stack_in(h: Harness, workflow: &str, upstreams: &[&str], base: Option<&
             issue_url: None,
             repository_id: repo.id.clone(),
             pin: test_pin(),
-            workflow: Some(workflow.into()),
+            workflow: None,
         })
         .await
         .unwrap();
@@ -107,7 +110,7 @@ async fn agent_session(h: &Harness, task: &Task, step: &str) -> AgentSession {
         .await
         .unwrap()
         .into_iter()
-        .rfind(|a| a.step == step || (a.step == "develop" && matches!(step, "merge" | "pr")))
+        .rfind(|a| a.step == step || (a.step == "develop" && step == "land"))
         .unwrap();
     let briefed = async || {
         h.store
@@ -168,7 +171,7 @@ async fn last_reason(h: &Harness, task: &Task) -> String {
 /// branch merged in.
 #[tokio::test]
 async fn a_dependent_starts_on_its_upstream_branch_once_the_upstream_passes_review() {
-    let s = stack("develop-review-pr", &["Build the engine"]).await;
+    let s = stack(Landing::Pr, &["Build the engine"]).await;
     let h = &s.h;
     let upstream = &s.upstreams[0];
     let develop = agent_session(h, upstream, "develop").await;
@@ -197,9 +200,9 @@ async fn a_dependent_starts_on_its_upstream_branch_once_the_upstream_passes_revi
 /// starts nothing before it finishes.
 #[tokio::test]
 async fn a_dependent_waits_for_an_upstream_that_ends_in_a_merge_column() {
-    let s = stack("develop-review-merge", &["Build the engine"]).await;
+    let s = stack(Landing::Merge, &["Build the engine"]).await;
     let h = &s.h;
-    h.advance_to(&s.upstreams[0], "merge").await;
+    h.advance_to(&s.upstreams[0], "land").await;
     h.notify(&s.dependent.id);
     h.flush_scheduler().await;
     assert_eq!(h.status(&s.dependent.id).await, TaskStatus::Pending);
@@ -267,7 +270,7 @@ async fn land(s: &Stack, upstream: &Task, extra: &str) {
 /// depends on the dependent still waits.
 #[tokio::test]
 async fn upstream_branches_that_conflict_start_the_dependent_with_the_conflict() {
-    let s = stack("develop-review-pr", &["Paint it red", "Paint it blue"]).await;
+    let s = stack(Landing::Pr, &["Paint it red", "Paint it blue"]).await;
     let h = &s.h;
     let goal = h.store.task_goal(&s.dependent).await.unwrap();
     let last = dependent_on(h, &goal, std::slice::from_ref(&s.dependent)).await;
@@ -305,7 +308,7 @@ async fn upstream_branches_that_conflict_start_the_dependent_with_the_conflict()
 /// conflict does not hide the next.
 #[tokio::test]
 async fn every_branch_and_every_file_in_conflict_is_named() {
-    let s = stack("develop-review-pr", &["Build the engine", "Build the hull"]).await;
+    let s = stack(Landing::Pr, &["Build the engine", "Build the hull"]).await;
     let h = &s.h;
     let engine = agent_session(h, &s.upstreams[0], "develop").await;
     agent_session(h, &s.upstreams[1], "develop").await;
@@ -336,7 +339,7 @@ async fn retried_in_conflict(s: &Stack, leftover: &str) -> (PathBuf, String) {
     let develop = agent_session(h, &s.dependent, "develop").await;
     let tree = worktree(&develop).to_path_buf();
     commit(&tree, "color", "green");
-    let keeps = agent_session(h, upstream, "pr").await;
+    let keeps = agent_session(h, upstream, "land").await;
     commit(worktree(&keeps), "color", "red");
 
     let store = &h.store;
@@ -387,7 +390,7 @@ async fn retried_in_conflict(s: &Stack, leftover: &str) -> (PathBuf, String) {
 /// starts again with the conflict, and keeps that work.
 #[tokio::test]
 async fn a_retried_task_whose_work_conflicts_starts_with_the_conflict() {
-    let s = stack("develop-review-pr", &["Build the engine"]).await;
+    let s = stack(Landing::Pr, &["Build the engine"]).await;
     let (tree, _) = retried_in_conflict(&s, "true").await;
     assert_eq!(sh(&tree, "cat color"), "green");
 }
@@ -397,7 +400,7 @@ async fn a_retried_task_whose_work_conflicts_starts_with_the_conflict() {
 /// stays.
 #[tokio::test]
 async fn a_retried_task_with_an_uncommitted_edit_starts_with_the_conflict() {
-    let s = stack("develop-review-pr", &["Build the engine"]).await;
+    let s = stack(Landing::Pr, &["Build the engine"]).await;
     let (tree, _) = retried_in_conflict(&s, "echo teal > color").await;
     assert_eq!(sh(&tree, "cat color"), "teal");
 }
@@ -406,7 +409,7 @@ async fn a_retried_task_with_an_uncommitted_edit_starts_with_the_conflict() {
 /// still open for the agent of the retry.
 #[tokio::test]
 async fn a_merge_that_an_agent_left_open_survives_the_retry() {
-    let s = stack("develop-review-pr", &["Build the engine"]).await;
+    let s = stack(Landing::Pr, &["Build the engine"]).await;
     let merge = format!(
         "git merge -q refs/heads/{} > merge.log 2>&1 || true; rm merge.log; \
          echo half > color",
@@ -425,7 +428,7 @@ async fn a_merge_that_an_agent_left_open_survives_the_retry() {
 /// the branch, and no earlier column runs again.
 #[tokio::test]
 async fn a_base_that_conflicts_goes_to_the_agent_of_the_request_column() {
-    let s = stack("develop-review-pr", &["Build the engine"]).await;
+    let s = stack(Landing::Pr, &["Build the engine"]).await;
     let h = &s.h;
     let goal = h.store.task_goal(&s.dependent).await.unwrap();
     let last = dependent_on(h, &goal, std::slice::from_ref(&s.dependent)).await;
@@ -438,8 +441,8 @@ async fn a_base_that_conflicts_goes_to_the_agent_of_the_request_column() {
         names_conflict(&prompt, "main", &tip(&s, "main"), "driver"),
         "{prompt}"
     );
-    assert!(prompt.contains("Pull request"), "{prompt}");
-    let opens = agent_session(h, &s.dependent, "pr").await;
+    assert!(prompt.contains(": Land (land)"), "{prompt}");
+    let opens = agent_session(h, &s.dependent, "land").await;
     let open = || {
         as_session(
             &format!("/v1/tasks/{}/pull-request", s.dependent.id),
@@ -474,7 +477,7 @@ async fn a_base_that_conflicts_goes_to_the_agent_of_the_request_column() {
         .filter(|t| t.to_status == "in_progress")
         .filter_map(|t| t.to_step)
         .collect();
-    assert_eq!(columns, ["develop", "review", "pr"]);
+    assert_eq!(columns, ["develop", "review", "land"]);
     assert_eq!(h.status(&s.dependent.id).await, TaskStatus::InProgress);
     assert_ne!(h.status(&last.id).await, TaskStatus::Failed);
 }
@@ -540,19 +543,13 @@ impl Drop for Daemon {
 /// A dependent at work on its first column with a conflict, on a harness whose
 /// daemon the test starts and stops itself.
 async fn started_in_conflict() -> (Stack, Daemon) {
-    let s = stack_in(
-        harness().await,
-        "develop-review-pr",
-        &["Build the engine"],
-        None,
-    )
-    .await;
+    let s = stack_in(harness().await, Landing::Pr, &["Build the engine"], None).await;
     let upstream = &s.upstreams[0];
     sh(&s.path, &format!("git checkout -q -b {}", upstream.branch));
     commit(&s.path, "engine", "v1");
     sh(&s.path, "git checkout -q main");
     commit(&s.path, "engine", "main");
-    s.h.advance_to(upstream, "pr").await;
+    s.h.advance_to(upstream, "land").await;
     let daemon = Daemon::start(&s).await;
     let prompt = conflict_prompt(&s.h, &s.dependent, 1).await;
     assert!(
@@ -661,7 +658,7 @@ async fn a_restart_before_the_briefing_keeps_the_conflict() {
 /// holds only the dependent's own change.
 #[tokio::test]
 async fn the_request_column_waits_for_every_upstream_and_then_takes_the_base_in() {
-    let s = stack("develop-review-pr", &["Build the engine"]).await;
+    let s = stack(Landing::Pr, &["Build the engine"]).await;
     let h = &s.h;
     let upstream = &s.upstreams[0];
     pass_review(h, upstream, "engine", "v1").await;
@@ -685,7 +682,7 @@ async fn the_request_column_waits_for_every_upstream_and_then_takes_the_base_in(
         .await;
     h.flush_scheduler().await;
     let held = h.store.get_task(&s.dependent.id).await.unwrap();
-    assert_eq!(held.step.as_deref(), Some("pr"));
+    assert_eq!(held.step.as_deref(), Some("land"));
     assert_eq!(
         h.store.task_wait(&held).as_deref(),
         Some("waits for every upstream request to merge")
@@ -693,7 +690,7 @@ async fn the_request_column_waits_for_every_upstream_and_then_takes_the_base_in(
     assert!(
         !h.prompts_to(&develop)
             .iter()
-            .any(|prompt| prompt.contains("Pull request")),
+            .any(|prompt| prompt.contains(": Land (land)")),
         "the request column was briefed before its upstream merged"
     );
 
@@ -717,13 +714,13 @@ async fn the_request_column_waits_for_every_upstream_and_then_takes_the_base_in(
         .await
         .unwrap();
 
-    let opens = agent_session(h, &s.dependent, "pr").await;
+    let opens = agent_session(h, &s.dependent, "land").await;
     // The develop session already runs: the request column's briefing, which
     // follows the merge of the base, is what shows the column started.
     eventually(TIMEOUT, "the request column's briefing", || async {
         h.prompts_to(&opens)
             .iter()
-            .any(|prompt| prompt.contains("Pull request"))
+            .any(|prompt| prompt.contains(": Land (land)"))
     })
     .await;
     let tree = worktree(&opens);
@@ -752,9 +749,8 @@ async fn old_tasks_stack_only_in_the_same_repository() {
         )
         .await
         .unwrap();
-    let goal = h
-        .goal_running(&home, test_pin(), Some("develop-review-pr"))
-        .await;
+    h.land_by_request(&home.id).await;
+    let goal = h.goal_running(&home, test_pin(), None).await;
     let upstream = h
         .task_on(&goal, &home, "Build the engine", test_pin())
         .await;
@@ -765,7 +761,7 @@ async fn old_tasks_stack_only_in_the_same_repository() {
     h.activate(&goal).await;
 
     pass_review(&h, &upstream, "engine", "v1").await;
-    h.step_session(&upstream, "pr").await;
+    h.step_session(&upstream, "land").await;
     let started = h.step_session(&same, "develop").await;
     let tree = worktree(&started);
     assert_eq!(sh(tree, "git branch --show-current"), same.branch);
@@ -793,7 +789,7 @@ async fn old_tasks_stack_only_in_the_same_repository() {
 /// is refused until the branch holds the upstream's merge commit.
 #[tokio::test]
 async fn a_request_before_the_base_merge_is_refused() {
-    let s = stack("develop-review-pr", &["Build the engine"]).await;
+    let s = stack(Landing::Pr, &["Build the engine"]).await;
     let h = &s.h;
     let upstream = &s.upstreams[0];
     pass_review(h, upstream, "engine", "v1").await;
@@ -842,7 +838,7 @@ async fn a_request_before_the_base_merge_is_refused() {
 /// A dependent at work on its upstream's branch fails, naming the upstream,
 /// when that upstream fails or is cancelled.
 async fn an_upstream_that_ends_unmerged_fails_the_dependent(ending: TaskStatus) {
-    let s = stack("develop-review-pr", &["Build the engine"]).await;
+    let s = stack(Landing::Pr, &["Build the engine"]).await;
     let h = &s.h;
     let upstream = &s.upstreams[0];
     pass_review(h, upstream, "engine", "v1").await;
@@ -886,11 +882,7 @@ async fn dto(h: &Harness, task: &Task) -> TaskDto {
 /// branch. Until it starts, `stacked_on` is empty.
 #[tokio::test]
 async fn a_stacked_start_lists_its_upstreams_and_names_them_in_its_reason() {
-    let s = stack(
-        "develop-review-pr",
-        &["Build the engine", "Build the wheels"],
-    )
-    .await;
+    let s = stack(Landing::Pr, &["Build the engine", "Build the wheels"]).await;
     let h = &s.h;
     assert!(dto(h, &s.dependent).await.stacked_on.is_empty());
     pass_review(h, &s.upstreams[0], "engine", "v1").await;
@@ -924,7 +916,7 @@ async fn a_stacked_start_lists_its_upstreams_and_names_them_in_its_reason() {
 /// task event says so.
 #[tokio::test]
 async fn stacked_on_empties_and_a_task_event_follows_when_the_upstream_finishes() {
-    let s = stack("develop-review-pr", &["Build the engine"]).await;
+    let s = stack(Landing::Pr, &["Build the engine"]).await;
     let h = &s.h;
     let upstream = &s.upstreams[0];
     pass_review(h, upstream, "engine", "v1").await;
@@ -964,11 +956,12 @@ async fn a_retry_with_new_dependencies_keeps_what_the_task_started_on() {
     let h = harness().await;
     let path = h.git_repo("widgets");
     let repo = h.repository(&path).await;
+    h.land_by_request(&repo.id).await;
     let goal = h
         .store
         .create_goal(NewGoal {
             base_branch: None,
-            workflow: Some("develop-review-pr".into()),
+            workflow: None,
             issue_url: None,
             title: "Ship the UI".into(),
             description: "desc".into(),
@@ -1032,7 +1025,7 @@ async fn a_retry_with_new_dependencies_keeps_what_the_task_started_on() {
 /// branch of the repository.
 #[tokio::test]
 async fn a_stacked_task_starts_from_and_merges_the_named_base() {
-    let s = stack_on("develop-review-pr", &["Build the engine"], Some("next")).await;
+    let s = stack_on(Landing::Pr, &["Build the engine"], Some("next")).await;
     let h = &s.h;
     let upstream = &s.upstreams[0];
     pass_review(h, upstream, "engine", "v1").await;
@@ -1068,11 +1061,11 @@ async fn a_stacked_task_starts_from_and_merges_the_named_base() {
     let review = agent_session(h, &s.dependent, "review").await;
     h.complete_step(&s.dependent, &review, "The change passes review.")
         .await;
-    let opens = agent_session(h, &s.dependent, "pr").await;
+    let opens = agent_session(h, &s.dependent, "land").await;
     eventually(TIMEOUT, "the request column's briefing", || async {
         h.prompts_to(&opens)
             .iter()
-            .any(|prompt| prompt.contains("Pull request"))
+            .any(|prompt| prompt.contains(": Land (land)"))
     })
     .await;
 

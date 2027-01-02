@@ -4765,7 +4765,7 @@ async fn a_deletion_retry_after_the_item_is_made_again_writes_the_item() {
         .json(
             put_json(
                 &format!("/v1/repositories/{}", users[1].id),
-                json!({"default_workflow": "develop-review-merge"}),
+                json!({"default_workflow": "develop-review-land"}),
             ),
             StatusCode::OK,
         )
@@ -5710,14 +5710,14 @@ async fn a_host_of_the_release_before_gets_no_option_and_one_problem() {
     let (local, _dir) = local_with_host(&endpoint).await;
 
     let settings = json!({
-        "landing": "pr", "default_workflow": "develop-review-pr",
+        "landing": "pr", "default_workflow": "first-flow",
         "description": "mine", "permission_mode": "ask",
     });
-    forge_repository(&local, "widgets-here", "acme/widgets", settings).await;
-    let theirs = forge_repository(&far, "widgets-there", "acme/widgets", json!({})).await;
     for name in ["first-flow", "second-flow", "third-flow"] {
         create_workflow(&local, name, "mine").await;
     }
+    forge_repository(&local, "widgets-here", "acme/widgets", settings).await;
+    let theirs = forge_repository(&far, "widgets-there", "acme/widgets", json!({})).await;
     local.state.hosts.start();
 
     // Each other setting goes there as before.
@@ -5757,7 +5757,7 @@ async fn a_host_of_the_release_before_gets_no_option_and_one_problem() {
     );
     let kept = repository_of(&far, &theirs.id).await;
     assert_eq!(kept.permission_mode, PermissionMode::Ask);
-    assert_eq!(kept.default_workflow, "develop-review-merge");
+    assert_eq!(kept.default_workflow, "develop-review-land");
     assert_eq!(kept.landing, Landing::Merge);
     assert!(workflow_on(&far, "first-flow").await.is_none());
     let seen = writes.lock().unwrap().clone();
@@ -5782,7 +5782,7 @@ async fn a_host_of_the_release_before_gets_no_option_and_one_problem() {
     assert!(workflow_on(&far, "later-flow").await.is_some());
     let updated = repository_of(&far, &theirs.id).await;
     assert_eq!(updated.landing, Landing::Pr);
-    assert_eq!(updated.default_workflow, "develop-review-pr");
+    assert_eq!(updated.default_workflow, "first-flow");
     local.state.hosts.shutdown().await;
 }
 
@@ -5933,8 +5933,8 @@ async fn a_text_form_workflow_of_an_old_source_is_refused() {
     let text = |name: &str| format!("workflow {name}\n  solo[Solo]\n    skills: coding\n");
     for request in [
         put_json(
-            "/v1/workflows/develop-review-merge",
-            json!({"document": text("develop-review-merge")}),
+            "/v1/workflows/develop-review-land",
+            json!({"document": text("develop-review-land")}),
         ),
         post_json(
             "/v1/workflows",

@@ -908,6 +908,7 @@ async fn an_unacknowledged_create_moves_with_its_branch() {
                 goal_id: goal.id.clone(),
                 repo_id: goal.repository.id.clone(),
                 base_branch: None,
+                landing: "merge".into(),
                 host: "far".into(),
                 worker_id: p.far.store.daemon_id().await.unwrap(),
                 request: Some(
@@ -1418,6 +1419,7 @@ async fn another_workers_refusal_keeps_a_waiting_move() {
 async fn a_task_that_moves_here_and_starts_stacked_shows_its_upstreams() {
     let (p, _) = on(pair_on(true).await).await;
     let repo = p.local.store.list_repositories().await.unwrap().remove(0);
+    p.local.land_by_request(&repo.id).await;
     let goal: GoalDto = p
         .local
         .json(
@@ -1428,7 +1430,7 @@ async fn a_task_that_moves_here_and_starts_stacked_shows_its_upstreams() {
                     "description": "Across the machines.",
                     "repository_id": repo.id,
                     "model": crate::common::test_pin().model,
-                    "workflow": "develop-review-pr",
+                    "workflow": "develop-review-land",
                 }),
             ),
             StatusCode::CREATED,
@@ -1471,7 +1473,7 @@ async fn a_task_that_moves_here_and_starts_stacked_shows_its_upstreams() {
     );
     activate(&p.local, &goal).await;
     let upstream_row = p.local.store.get_task(&upstream.id).await.unwrap();
-    p.local.advance_to(&upstream_row, "pr").await;
+    p.local.advance_to(&upstream_row, "land").await;
     p.local.notify(&mover.id);
     p.local.flush_scheduler().await;
 

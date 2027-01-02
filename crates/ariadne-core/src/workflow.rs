@@ -65,6 +65,17 @@ impl StepGate {
         }
     }
 
+    /// The gate that a step of a task with `landing` checks: the `landed` gate
+    /// is the one of the way that the task lands (workflows, "The landed
+    /// gate"). Each other gate is itself.
+    pub fn for_landing(self, landing: crate::Landing) -> Self {
+        match (self, landing) {
+            (Self::Landed, crate::Landing::Merge) => Self::Merged,
+            (Self::Landed, crate::Landing::Pr) => Self::RequestMerged,
+            (gate, _) => gate,
+        }
+    }
+
     /// Whether the gate passes on the landing of the task.
     fn lands(&self) -> bool {
         matches!(self, Self::Merged | Self::RequestMerged | Self::Landed)

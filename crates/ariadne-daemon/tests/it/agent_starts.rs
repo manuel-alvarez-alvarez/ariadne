@@ -108,7 +108,7 @@ async fn tasks(h: &Harness, count: usize) -> Vec<Task> {
             issue_url: None,
             repository_id: repo.id.clone(),
             pin: test_pin(),
-            workflow: Some("develop-review-merge".into()),
+            workflow: Some("develop-review-land".into()),
         })
         .await
         .unwrap();

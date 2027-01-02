@@ -708,7 +708,9 @@ impl Check<'_> {
             let named = agent.skills.as_ref();
             let names = named.map(|skills| skills.value.clone()).unwrap_or_default();
             let mut loaded = match staffable_column(&self.steps, &agent.column) {
-                Ok(step) => staffed_skills(&self.steps, step, names.clone())?,
+                Ok(step) => {
+                    staffed_skills(&self.steps, step, self.repository.landing(), names.clone())?
+                }
                 Err(_) => names.clone(),
             };
             let tool = specification_tool_skill(&loaded, &self.repository.specification);

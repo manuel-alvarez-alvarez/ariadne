@@ -13,7 +13,7 @@ use axum::http::StatusCode;
 
 use ariadne_api::skills::{SkillDto, SkillSeat};
 use ariadne_api::tasks::TaskDto;
-use ariadne_core::{Actor, GoalStatus, Seat, TaskStatus};
+use ariadne_core::{Actor, GoalStatus, Landing, Seat, TaskStatus};
 use ariadne_store::defaults::{
     BUILTIN_SKILLS, ORCHESTRATION_SKILL, PR_BABYSIT_SKILL, default_skill_document,
     default_system_prompt, skill_text,
@@ -575,15 +575,15 @@ fn skill_file(h: &Harness, session: &AgentSession, skill: &str) -> std::path::Pa
 }
 
 /// A column's agent loads the skills it is staffed on, and no other: the
-/// `pr` column of `develop-review-pr` runs in the develop session, so that
+/// `land` column of a task that lands by a request runs in the develop session, so that
 /// agent is indexed on `coding` and on `pr-babysit`, over the seat text every
 /// column's agent owes.
 #[tokio::test]
-async fn a_columns_agent_loads_its_staffed_skills_and_the_pr_column_loads_pr_babysit() {
+async fn a_columns_agent_loads_its_staffed_skills_and_a_request_landing_loads_pr_babysit() {
     let h = harness().scheduler().await;
     h.git_repo("repo");
-    let cast = h.active_cast_running(Some("develop-review-pr")).await;
-    let pr = column_session(&h, &cast.task, "pr").await;
+    let cast = h.active_cast_landing(Landing::Pr).await;
+    let pr = column_session(&h, &cast.task, "land").await;
 
     let launch = h.launch_file(&pr.id).expect("a launch file");
     assert!(

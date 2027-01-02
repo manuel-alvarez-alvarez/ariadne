@@ -194,6 +194,7 @@ dto! {
         stacked_on: Vec::new(),
         usage: usage,
         reason: reason,
+        landing: t.landing(),
         .. id, goal_id, repo_id, title, title_source, title_session_id, description, branch, worktree_path, step,
            merge_commit, pr_url, created_at, updated_at
     }
@@ -644,7 +645,7 @@ pub(super) fn saved_steps(
             let gate = match &step.gates[..] {
                 _ if step.subflow.is_some() || step.form == StepForm::Parallel => None,
                 [] => Some(None),
-                [StepGate::Landed | StepGate::Approved] => None,
+                [StepGate::Approved] => None,
                 [gate] => Some(Some(gate.as_str().to_string())),
                 _ => None,
             };

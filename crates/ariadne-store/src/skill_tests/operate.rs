@@ -264,14 +264,15 @@ fn the_merge_skill_lands_in_order_and_no_skill_merges_a_request_itself() {
     // A failure has one owner, and the rules are read in order: a hook
     // that fails is a failed check, never a moved base, so a check that
     // names a file of the task returns the task, a check that names none
-    // is the requester's, and only then does the base-moved route go
-    // round again. The merge agent fixes no code, and commits only the
+    // is the requester's, a file of the checkout in the way is the user's to
+    // clear, and only then does the base-moved route go round again. The merge agent fixes no code, and commits only the
     // merge of step 2 and the squash.
     let mut at = 0;
     for route in [
         "A hook that fails is a failed check, not a moved base. Take the first rule that fits.",
         "A failed check that names a file of the task. Return the work, with the check's output as the return report.",
         "A failed check that names no file of the task. Send it to the requester. Land nothing.",
+        "A fast-forward that an uncommitted or untracked file of `<repo>` blocks. The base did not move. Send the blocking paths to the requester once.",
         "Else the base moved: a non-fast-forward rejection, an extra file in `git diff --stat`, or a failed fast-forward. Start again from step 1.",
     ] {
         let found = text[at..]
@@ -448,7 +449,7 @@ fn the_conflict_resolution_skill_resolves_by_intent_and_finishes_the_operation()
     }
 }
 
-/// The `pr` column's agent is fed by the daemon (pull-requests, workflows), so
+/// The agent of a request landing is fed by the daemon (pull-requests, workflows), so
 /// its skill names none of the ways an agent would feed itself: no forge CLI,
 /// no timer, no poll. A human closes a thread and a human merges, so it names
 /// neither the call that resolves one nor a forge merge command. The agent

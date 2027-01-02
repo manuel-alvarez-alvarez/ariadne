@@ -63,7 +63,7 @@ async fn admission_refuses_missing_context_dependencies_and_reserved_workflows()
     let h = harness().await;
     let repo = h.repository(&h.at("repo")).await;
     let valid = json!({"title":"Work", "host":"local", "repo_id":repo.id,
-        "workflow":"develop-review-merge", "agents":[
+        "workflow":"develop-review-land", "agents":[
             {"step":"develop","model":test_pin().model},
             {"step":"review","model":test_pin().model}]});
     for (field, value, status, reason) in [
@@ -138,7 +138,7 @@ async fn a_refused_dependency_edit_leaves_the_rest_of_the_patch_unsaved() {
     let h = harness().await;
     let repo = h.repository(&h.at("repo")).await;
     let body = json!({"title":"Original", "host":"local", "repo_id":repo.id,
-        "workflow":"develop-review-merge", "agents":[
+        "workflow":"develop-review-land", "agents":[
             {"step":"develop","model":test_pin().model},
             {"step":"review","model":test_pin().model}]});
     let created: Value = h
@@ -676,7 +676,7 @@ async fn a_no_workflow_task_refuses_any_staffing_but_one_agent_with_no_step() {
     let (status, bytes) = h
         .send(post_json(
             "/v1/tasks",
-            json!({"title":"Work","host":"local", "repo_id":repo.id,"workflow":"develop-review-merge",
+            json!({"title":"Work","host":"local", "repo_id":repo.id,"workflow":"develop-review-land",
                 "agents":[{"model":model}]}),
         ))
         .await;

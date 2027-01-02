@@ -108,7 +108,7 @@ async fn session_at(h: &Harness, task: &Task, step: &str) -> AgentSession {
         .await
         .unwrap()
         .into_iter()
-        .rfind(|a| a.step == step || (a.step == "develop" && matches!(step, "merge" | "pr")))
+        .rfind(|a| a.step == step || (a.step == "develop" && step == "land"))
         .unwrap();
     eventually(
         TIMEOUT,
@@ -179,6 +179,7 @@ async fn request_column_with_full_reconcile(
     let path = h.git_repo("widgets");
     let repo = h.repository(&path).await;
     with_forge(&h, &repo).await;
+    h.land_by_request(&repo.id).await;
     sh(&path, "git push -q origin main");
     let workflow = if deploy_after {
         h.store.create_workflow(NewWorkflow {
@@ -187,7 +188,7 @@ async fn request_column_with_full_reconcile(
         }).await.unwrap();
         "pr-then-deploy"
     } else {
-        "develop-review-pr"
+        "develop-review-land"
     };
     let goal = h
         .store
@@ -266,7 +267,7 @@ async fn request_column_with_full_reconcile(
     let _: Value = h
         .json(step(&review, "The change passes review."), StatusCode::OK)
         .await;
-    let agent = session_at(&h, &task, "pr").await;
+    let agent = session_at(&h, &task, if deploy_after { "pr" } else { "land" }).await;
     let remote = h.at("remote.git");
     sh(worktree, "git push -q origin HEAD");
     forge.reprogram(script("OPEN", &task.branch, &[], &[]));
@@ -333,8 +334,49 @@ fn merge_request(request: &RequestColumn) -> String {
     sh(&clone, "git rev-parse HEAD")
 }
 
+/// A task whose landing is a request refuses its `landed` gate while the
+/// request is open, and passes it once a fresh forge read says that the
+/// request merged (workflows, "The landed gate").
 #[tokio::test]
-async fn the_pr_column_opens_the_request_once_and_keeps_it() {
+async fn the_landed_gate_waits_for_the_merged_request() {
+    let request = request_column_without_periodic_reconcile(false, false).await;
+    let (h, task) = (&request.h, &request.task);
+    let steps = h.store.task_steps(task).await.unwrap();
+    assert_eq!(steps[2].gate.as_deref(), Some("landed"));
+    let complete = || {
+        as_session(
+            &format!("/v1/tasks/{}/step/complete", task.id),
+            &request.agent.id,
+            json!({"reason":"The request merged."}),
+        )
+    };
+    let refused = h.error(complete(), StatusCode::CONFLICT).await;
+    assert_eq!(refused.error.code, "step_gate_failed");
+    let open = h.store.get_task(&task.id).await.unwrap();
+    assert_eq!(open.status(), TaskStatus::InProgress);
+    assert_eq!(open.step.as_deref(), Some("land"));
+
+    let merge = merge_request(&request);
+    let mut merged = script("MERGED", &task.branch, &[], &[]);
+    for entry in merged.as_array_mut().unwrap() {
+        if entry["args"] == json!(["pr", "view"]) {
+            let mut pull = opened_pull(URL, &task.branch);
+            pull["state"] = json!("MERGED");
+            pull["mergeCommit"] = json!({"oid": merge});
+            entry["stdout"] = json!(pull.to_string());
+        }
+    }
+    request.forge.reprogram(merged);
+    let finished: Value = h.json(complete(), StatusCode::OK).await;
+    assert_eq!(finished["status"], "finished");
+    assert_eq!(finished["landing"], "pr");
+}
+
+/// The develop session keeps the request of a landing step: it opens it one
+/// time, gets its news once and answers it, until it merges (workflows,
+/// "Request kept by the develop session").
+#[tokio::test]
+async fn a_landing_step_keeps_its_request() {
     let request = request_column_without_periodic_reconcile(false, false).await;
     let RequestColumn {
         h,
@@ -345,6 +387,10 @@ async fn the_pr_column_opens_the_request_once_and_keeps_it() {
         path,
         ..
     } = &request;
+    let develop = session_at(h, task, "develop").await;
+    assert_eq!(agent.id, develop.id);
+    let kept = h.store.get_task(&task.id).await.unwrap();
+    assert_eq!(kept.step.as_deref(), Some("land"));
     let create = forge
         .invocations()
         .into_iter()
@@ -961,7 +1007,7 @@ async fn auto_merge_mutations(rollup: &str, expect_one: bool) -> (usize, Vec<Str
         .collect();
     assert_eq!(
         h.store.get_task(&task.id).await.unwrap().step.as_deref(),
-        Some("pr")
+        Some("land")
     );
     (mutations(), failures)
 }

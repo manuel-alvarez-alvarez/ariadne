@@ -4,7 +4,6 @@
 
 use tracing::{debug, info, warn};
 
-use ariadne_core::workflow::StepGate;
 use ariadne_core::{
     Actor, AttentionReason, GoalStatus, PromptKind, Seat, SessionStatus, TaskStatus,
 };
@@ -55,7 +54,7 @@ pub(crate) async fn stacked_upstreams(
         let Some(last) = steps.last() else {
             return Ok(None);
         };
-        if last.gate.as_deref() != Some(StepGate::RequestMerged.as_str()) {
+        if !upstream.keeps_request(last) {
             return Ok(None);
         }
         if upstream.status() != TaskStatus::Finished
@@ -219,8 +218,7 @@ impl super::Scheduler {
                 // review, which can start the tasks waiting on it.
                 let steps = self.store.task_steps(&task).await?;
                 if steps.last().is_some_and(|last| {
-                    task.step.as_ref() == Some(&last.id)
-                        && last.gate.as_deref() == Some(StepGate::RequestMerged.as_str())
+                    task.step.as_ref() == Some(&last.id) && task.keeps_request(last)
                 }) {
                     self.wake_dependents(&task, false).await?;
                 }
@@ -324,7 +322,7 @@ impl super::Scheduler {
         if entry.to_status != "in_progress" || entry.to_step.as_ref() != Some(&step.id) {
             return Ok(());
         }
-        if step.gate.as_deref() == Some(StepGate::RequestMerged.as_str())
+        if task.keeps_request(step)
             && task.pr_url.is_none()
             && Box::pin(self.hold_request(&task, &step.id, &entry.id)).await?
         {
@@ -974,6 +972,7 @@ mod tests {
     fn dependency(title: &str, id: &str, status: &str) -> Task {
         Task {
             base_branch: None,
+            landing: "merge".into(),
             title_source: None,
             title_session_id: None,
             step: None,

@@ -41,7 +41,8 @@ use ariadne_api::stream::DomainEvent;
 use ariadne_core::acp::LaunchConfig;
 use ariadne_core::models::agent_of;
 use ariadne_core::{
-    Actor, AttentionReason, ForgeKind, GoalStatus, PermissionMode, Seat, SessionStatus, TaskStatus,
+    Actor, AttentionReason, ForgeKind, GoalStatus, Landing, PermissionMode, Seat, SessionStatus,
+    TaskStatus,
 };
 use ariadne_daemon::acp::AcpLaunch;
 use ariadne_daemon::acp_discovery::IndexFetch;
@@ -1467,14 +1468,14 @@ impl Cast {
         &self.agents[1]
     }
 
-    /// The agent of the column `step`: for the last column of a built-in
+    /// The agent of the column `step`: for the last column of the built-in
     /// workflow, which runs in the develop session, the develop agent.
     pub(crate) fn agent(&self, step: &str) -> &TaskAgent {
         self.agents
             .iter()
             .find(|a| a.step == step)
             .or_else(|| {
-                matches!(step, "merge" | "pr")
+                (step == "land")
                     .then(|| self.agents.iter().find(|a| a.step == "develop"))
                     .flatten()
             })
@@ -1482,11 +1483,11 @@ impl Cast {
     }
 }
 
-/// The agent that works column `step`. The last column of a built-in
-/// workflow, `merge` or `pr`, runs in the develop session and has no agent
+/// The agent that works column `step`. The last column of the built-in
+/// workflow, `land`, runs in the develop session and has no agent
 /// of its own, so it reads as the develop agent.
 pub(crate) fn agent_on(agents: Vec<TaskAgent>, step: &str) -> Option<TaskAgent> {
-    let fallback = matches!(step, "merge" | "pr")
+    let fallback = (step == "land")
         .then(|| agents.iter().find(|a| a.step == "develop").cloned())
         .flatten();
     agents.into_iter().find(|a| a.step == step).or(fallback)
@@ -1495,7 +1496,7 @@ pub(crate) fn agent_on(agents: Vec<TaskAgent>, step: &str) -> Option<TaskAgent> 
 /// A bare remote for `repo` named `origin`, and a forge row the daemon can
 /// call `gh` through — independent of the real git remote, since the CLI is
 /// stubbed and only the push and `ls-remote` the daemon runs need to be real.
-/// The integration is on: the `pr` column keeps the request it opens, and the
+/// The integration is on: a landing step keeps the request it opens, and the
 /// integration is what reads it for the agent (workflows).
 pub(crate) async fn with_forge(h: &Harness, repo: &Repository) {
     with_forge_enabled(h, repo, true).await
@@ -1561,6 +1562,20 @@ impl Harness {
             })
             .await
             .unwrap()
+    }
+
+    /// Make each task that the repository gets from here on land by a request.
+    pub(crate) async fn land_by_request(&self, repo_id: &str) {
+        self.store
+            .update_repository(
+                repo_id,
+                RepositoryUpdate {
+                    landing: Some(Landing::Pr),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
     }
 
     /// Set how a repository's sessions answer their permission requests.
@@ -1679,12 +1694,15 @@ impl Harness {
             model: model.to_string(),
             effort: None,
         };
-        self.cast_of(pin, None).await
+        self.cast_of(pin, Landing::Merge).await
     }
 
-    async fn cast_of(&self, pin: AgentPin, workflow: Option<&str>) -> Cast {
+    async fn cast_of(&self, pin: AgentPin, landing: Landing) -> Cast {
         let repo = self.repository(&self.at("repo")).await;
-        let goal = self.goal_running(&repo, pin.clone(), workflow).await;
+        if landing == Landing::Pr {
+            self.land_by_request(&repo.id).await;
+        }
+        let goal = self.goal_running(&repo, pin.clone(), None).await;
         let task = self.task_on(&goal, &repo, "task", pin).await;
         let agents = self.store.list_task_agents(&task.id).await.unwrap();
         Cast {
@@ -1713,13 +1731,13 @@ impl Harness {
     /// are out too — so a stream opened afterwards sees nothing but what the
     /// test itself does.
     pub(crate) async fn active_cast(&self) -> Cast {
-        self.active_cast_running(None).await
+        self.active_cast_landing(Landing::Merge).await
     }
 
-    /// The same, on a goal running the named workflow.
-    pub(crate) async fn active_cast_running(&self, workflow: Option<&str>) -> Cast {
+    /// The same, on a task that lands as `landing` says.
+    pub(crate) async fn active_cast_landing(&self, landing: Landing) -> Cast {
         let mut rx = self.bus.subscribe();
-        let mut cast = self.cast_of(test_pin(), workflow).await;
+        let mut cast = self.cast_of(test_pin(), landing).await;
         cast.goal = self.activate(&cast.goal).await;
         next_event(
             &mut rx,

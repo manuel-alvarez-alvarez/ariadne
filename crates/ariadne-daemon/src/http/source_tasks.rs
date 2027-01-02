@@ -2,7 +2,7 @@
 use ariadne_api::tasks::{
     CreateRemoteTaskRequest, SourceGoalReference, TaskDto, TaskWorkflowContext,
 };
-use ariadne_core::id::new_id;
+use ariadne_core::{Landing, id::new_id};
 use ariadne_store::defaults::specification_tool_skill;
 use ariadne_store::{Goal, SourceTaskReference, Store, StoreError, Task};
 use axum::http::StatusCode;
@@ -67,12 +67,14 @@ pub(super) async fn draft(
     if let Some(goal) = goal {
         check_active_staffing(&state.store, goal, &agents).await?;
     }
-    let specification = state.store.get_repository(repo_id).await?.specification;
-    name_tool_skill(&workflow, &specification, &mut agents)?;
+    let repository = state.store.get_repository(repo_id).await?;
+    let landing = repository.landing();
+    name_tool_skill(&workflow, landing, &repository.specification, &mut agents)?;
     let source_id = state.store.daemon_id().await?;
     let request = CreateRemoteTaskRequest {
         repo_id: worker_repo.clone(),
         base_branch: base_branch.map(str::to_owned),
+        landing: protocol.takes_tree().then_some(landing),
         title: title.into(),
         title_source: title_source.map(str::to_owned),
         title_session_id: None,
@@ -92,7 +94,7 @@ pub(super) async fn draft(
     let timestamp = chrono::Utc::now().to_rfc3339();
     let cache = json!({"id":id,"goal_id":goal.map(|g| &g.id),"repo_id":repo_id,"title":title,"title_source":title_source,"description":description,
         "workflow": (!request.workflow.name.is_empty()).then_some(&request.workflow.name), "steps": request.workflow.steps,
-        "status":"pending","step":null,"branch":"","agents":[],"depends_on":dependencies,
+        "status":"pending","step":null,"branch":"","landing":landing,"agents":[],"depends_on":dependencies,
         "worktree_path":null,"stalled":false,"merge_commit":null,"pr_url":null,"reason":null,
         "usage":ariadne_api::tasks::TaskUsageDto::default(),
         "created_at":timestamp,"updated_at":timestamp});
@@ -102,6 +104,7 @@ pub(super) async fn draft(
             goal_id: goal.map(|g| g.id.clone()).unwrap_or_default(),
             repo_id: repo_id.into(),
             base_branch: request.base_branch.clone(),
+            landing: landing.as_str().into(),
             host: host.into(),
             worker_id: protocol.daemon_id.clone(),
             request: Some(serde_json::to_string(&request).unwrap()),
@@ -136,6 +139,7 @@ pub(super) async fn draft(
 /// column.
 fn name_tool_skill(
     workflow: &TaskWorkflowContext,
+    landing: Landing,
     tool: &str,
     agents: &mut [ariadne_api::tasks::AgentAssignment],
 ) -> ApiResult<()> {
@@ -143,7 +147,7 @@ fn name_tool_skill(
     for agent in agents {
         let named = agent.skills.clone();
         let mut skills = match steps.iter().find(|s| Some(&s.id) == agent.step.as_ref()) {
-            Some(step) => ariadne_store::staffed_skills(&steps, step, named)?,
+            Some(step) => ariadne_store::staffed_skills(&steps, step, landing, named)?,
             None => named,
         };
         if let Some(skill) = specification_tool_skill(&skills, tool) {
@@ -338,6 +342,8 @@ pub(crate) fn reference_dto(
 ) -> Result<TaskDto, StoreError> {
     let mut dto: TaskDto =
         serde_json::from_str(&reference.cache).map_err(|e| StoreError::Invalid(e.to_string()))?;
+    // The source owns the landing: a worker of an older release answers none.
+    dto.landing = reference.landing.parse().map_err(StoreError::Invalid)?;
     dto.host = reference.host;
     dto.host_daemon_id = reference.worker_id;
     dto.repo_id = reference.repo_id;

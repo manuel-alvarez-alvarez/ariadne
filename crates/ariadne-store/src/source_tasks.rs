@@ -10,6 +10,8 @@ pub struct SourceTaskReference {
     pub goal_id: String,
     pub repo_id: String,
     pub base_branch: Option<String>,
+    /// How the task lands, as [`ariadne_core::Landing`] spells it.
+    pub landing: String,
     pub host: String,
     pub worker_id: String,
     pub request: Option<String>,
@@ -118,10 +120,10 @@ impl Store {
         tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
         reference: &SourceTaskReference,
     ) -> Result<()> {
-        sqlx::query("INSERT INTO source_task_references (id, goal_id, repo_id, host, worker_id, request, cache, created_at, updated_at, base_branch) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+        sqlx::query("INSERT INTO source_task_references (id, goal_id, repo_id, host, worker_id, request, cache, created_at, updated_at, base_branch, landing) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
             .bind(&reference.id).bind(&reference.goal_id).bind(&reference.repo_id).bind(&reference.host)
             .bind(&reference.worker_id).bind(&reference.request).bind(&reference.cache)
-            .bind(&reference.created_at).bind(&reference.updated_at).bind(&reference.base_branch).execute(&mut **tx).await?;
+            .bind(&reference.created_at).bind(&reference.updated_at).bind(&reference.base_branch).bind(&reference.landing).execute(&mut **tx).await?;
         Ok(())
     }
 

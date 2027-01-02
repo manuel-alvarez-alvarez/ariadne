@@ -31,16 +31,16 @@ its own git worktree.
    task back one column for changes, with what to change. A development
    column builds and commits the change; a review column judges it against
    the task and the repository's rules, failing the step back where it
-   finds a problem. See [Workflows](workflows.md) for the two shipped
-   workflows, every column's gate, and how to write your own.
+   finds a problem. See [Workflows](workflows.md) for the shipped
+   workflow, every column's gate, and how to write your own.
 5. The last column's gate decides whether the task is actually done. In
-   `develop-review-merge`, its `merge` column rebases the task onto the
-   base branch, squashes, fast-forwards and pushes; the repository's
-   checks run at that push. In `develop-review-pr`, its `pr` column pushes
-   the branch and opens a request through the daemon's own call to the
-   forge — never a command the agent runs itself — and keeps the request
-   until a human merges or closes it.
-6. The `pr` column's agent keeps its request open with the `pr-babysit`
+   `develop-review-land`, its `land` column lands the task as the repository
+   says. With the landing `merge`, it rebases the task onto the base branch,
+   squashes, pushes and fast-forwards; the repository's checks run at that
+   push. With the landing `pr`, it pushes the branch and opens a request
+   through the daemon's own call to the forge — never a command the agent
+   runs itself — and keeps the request until a human merges or closes it.
+6. The agent that opened a request keeps it open with the `pr-babysit`
    skill until a human merges or closes it; a request asking for your
    review gets a `pr-reviewer` session instead. See [The forge
    integration](forge.md) for how each keeps up with the request, and what
@@ -106,7 +106,7 @@ the branch again, and retry the task.
 ### The first landing on it
 
 A base that you made with the integration off, or never pushed, is not on the
-remote. In `develop-review-merge`, the first landing then makes the branch on
+remote. With the landing `merge`, the first landing then makes the branch on
 the remote with its push. A checkout with no remote lands on the local branch.
 
 If you turn the integration on after such a create, push the base yourself.
@@ -306,12 +306,11 @@ daemon, and later retried: a retry puts it back on its first column.
 `ariadne task inspect <task-id>` shows the task, its workflow, each column's
 agent, and the reason it carries, whichever way it ended.
 
-On a workflow that ends in a pull request column, such as
-`develop-review-pr`, a task does not wait for its dependencies in the same
-repository to merge. It starts once every dependency has passed its review. Its branch is cut from
-the base branch, and each dependency branch is merged into it. Its develop
-and review columns run while the dependency pull requests are still open.
-Its own pull request column waits until every dependency has merged. Then
+A task that lands by a request does not hold back the tasks that depend on it in
+the same repository. Such a task starts once every dependency has passed its
+review. Its branch is cut from the base branch, and each dependency branch is
+merged into it. Its develop and review columns run while the dependency pull
+requests are still open. Its own landing column waits until every dependency has merged. Then
 the base branch is merged into its branch, and its pull request shows only
 its own change. If a dependency fails or is cancelled, the task fails with the
 reason. See
@@ -320,7 +319,7 @@ reason. See
 
 A merge conflict does not fail the task. If a dependency branch conflicts, the
 task starts all the same, and the agent of its first column merges that branch.
-If the base branch conflicts later, the agent of the pull request column merges
+If the base branch conflicts later, the agent of the landing column merges
 it before it opens the pull request. The agent gets the name of each branch and
 each file in conflict, also after a restart of the daemon.
 

@@ -404,7 +404,7 @@ async fn completing_a_goal_removes_a_cancelled_tasks_worktree() {
         "a cancelled task keeps its worktree while its goal is still active"
     );
 
-    h.advance_to(&cast.task, "merge").await;
+    h.advance_to(&cast.task, "land").await;
     h.store
         .transition_task(
             &cast.task.id,

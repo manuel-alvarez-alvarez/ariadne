@@ -79,7 +79,8 @@ pub(super) async fn complete(
         .as_deref()
         .map(str::parse::<StepGate>)
         .transpose()
-        .map_err(|_| gate_failed("the stored column has an invalid gate"))?;
+        .map_err(|_| gate_failed("the stored column has an invalid gate"))?
+        .map(|gate| gate.for_landing(task.landing()));
     let git = &state.launcher.git;
     // The merge commit a `merged` or `request-merged` gate verified, carried
     // to wherever the task finishes rather than only to the step that
@@ -194,12 +195,10 @@ pub(super) async fn complete(
             }
             verified_merge_commit = Some(pull.merge_sha.unwrap_or(pull.head_sha));
         }
+        Some(StepGate::Landed) => unreachable!("the landing of the task named the gate"),
         // No task saves one: its create is refused until the engine runs it.
-        Some(gate @ (StepGate::Landed | StepGate::Approved)) => {
-            return Err(gate_failed(format!(
-                "this release does not run the {} gate",
-                gate.as_str()
-            )));
+        Some(StepGate::Approved) => {
+            return Err(gate_failed("this release does not run the approved gate"));
         }
         None => {}
     }

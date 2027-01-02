@@ -4,6 +4,7 @@ import { Fact, FactList } from "@/components/fact-list"
 import { BranchValue, CommitValue } from "@/components/git-value"
 import { PrLink } from "@/components/pr-link"
 import { stepUsageRows, TokenFigure } from "@/components/token-figure"
+import { LANDING_MARKS } from "@/features/repositories/repository-options"
 import { stepTitle } from "./steps"
 
 export function TaskFacts({ task, steps = [] }: { task: TaskDto; steps?: WorkflowStepDto[] }) {
@@ -18,6 +19,9 @@ export function TaskFacts({ task, steps = [] }: { task: TaskDto; steps?: Workflo
         <Fact label="Base" wide>
           <BranchValue branch={task.base_branch} label="base branch" />
         </Fact>
+      ) : null}
+      {task.landing && !task.operation ? (
+        <Fact label="Landing">{LANDING_MARKS[task.landing].label}</Fact>
       ) : null}
       {task.worktree_path ? (
         <Fact label="Worktree" wide>

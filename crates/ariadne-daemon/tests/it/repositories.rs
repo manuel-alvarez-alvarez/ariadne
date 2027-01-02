@@ -261,7 +261,7 @@ async fn the_same_path_and_branch_cannot_be_registered_twice() {
 }
 
 /// A repository supplies the workflow for a goal that does not name one.
-/// A repository created without one is on `develop-review-merge`. A
+/// A repository created without one is on `develop-review-land`. A
 /// goal that does name one keeps it, and an edit of the repository changes
 /// neither goal: a goal snapshots its workflow when it is created.
 #[tokio::test]
@@ -269,19 +269,28 @@ async fn a_repository_defaults_new_goals_without_changing_existing_ones() {
     let h = harness().await;
     let first_path = h.git_repo("a");
     let second_path = h.git_repo("z");
+    let _: serde_json::Value = h
+        .json(
+            post_json(
+                "/v1/workflows",
+                serde_json::json!({"name": "by-request", "document": "name: by-request\nsteps:\n  - id: build\n    title: Build\n  - id: request\n    title: Request\n    session: build\n    gate: request-merged\n"}),
+            ),
+            StatusCode::CREATED,
+        )
+        .await;
     let created: RepositoryDto = h
         .json(
             post_json(
                 "/v1/repositories",
                 serde_json::json!({
                     "path": first_path.display().to_string(),
-                    "default_workflow": "develop-review-pr",
+                    "default_workflow": "by-request",
                 }),
             ),
             StatusCode::CREATED,
         )
         .await;
-    assert_eq!(created.default_workflow, "develop-review-pr");
+    assert_eq!(created.default_workflow, "by-request");
     let second: RepositoryDto = h
         .json(
             post_json(
@@ -292,7 +301,7 @@ async fn a_repository_defaults_new_goals_without_changing_existing_ones() {
         )
         .await;
     assert_eq!(
-        second.default_workflow, "develop-review-merge",
+        second.default_workflow, "develop-review-land",
         "a repository that names no workflow is on the shipped default"
     );
 
@@ -309,10 +318,10 @@ async fn a_repository_defaults_new_goals_without_changing_existing_ones() {
             StatusCode::CREATED,
         )
         .await;
-    assert_eq!(goal.workflow, "develop-review-pr");
+    assert_eq!(goal.workflow, "by-request");
     assert_eq!(
         goal.steps.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(),
-        ["develop", "review", "pr"],
+        ["build", "request"],
         "the goal exposes the columns of the workflow it took"
     );
 
@@ -324,33 +333,33 @@ async fn a_repository_defaults_new_goals_without_changing_existing_ones() {
                     "title": "Keep the choice",
                     "repository_id": created.id,
                     "model": common::test_pin().model,
-                    "workflow": "develop-review-merge",
+                    "workflow": "develop-review-land",
                 }),
             ),
             StatusCode::CREATED,
         )
         .await;
-    assert_eq!(explicit.workflow, "develop-review-merge");
+    assert_eq!(explicit.workflow, "develop-review-land");
 
     let edited: RepositoryDto = h
         .json(
             put_json(
                 &format!("/v1/repositories/{}", created.id),
-                serde_json::json!({"default_workflow": "develop-review-merge"}),
+                serde_json::json!({"default_workflow": "develop-review-land"}),
             ),
             StatusCode::OK,
         )
         .await;
-    assert_eq!(edited.default_workflow, "develop-review-merge");
+    assert_eq!(edited.default_workflow, "develop-review-land");
 
     let unchanged: GoalDto = h.get(&format!("/v1/goals/{}", goal.id)).await;
-    assert_eq!(unchanged.workflow, "develop-review-pr");
+    assert_eq!(unchanged.workflow, "by-request");
     assert_eq!(
-        unchanged.repository.default_workflow, "develop-review-merge",
+        unchanged.repository.default_workflow, "develop-review-land",
         "the goal reads its repository live, and its own workflow stays"
     );
     let unchanged: GoalDto = h.get(&format!("/v1/goals/{}", explicit.id)).await;
-    assert_eq!(unchanged.workflow, "develop-review-merge");
+    assert_eq!(unchanged.workflow, "develop-review-land");
 }
 
 /// A workflow the catalog does not hold is refused by name, on a create and
@@ -404,7 +413,7 @@ async fn an_unknown_default_workflow_is_refused_by_name() {
         err.error.message
     );
     let kept: RepositoryDto = h.get(&format!("/v1/repositories/{}", created.id)).await;
-    assert_eq!(kept.default_workflow, "develop-review-merge");
+    assert_eq!(kept.default_workflow, "develop-review-land");
 }
 
 /// A repository answers its sessions' permission requests with `auto` until

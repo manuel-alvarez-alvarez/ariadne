@@ -3,6 +3,7 @@ use crate::common::{
     TIMEOUT, as_session, eventually_some, get, harness, patch_json, post_json, put_json, test_pin,
     with_forge_enabled,
 };
+use ariadne_core::Landing;
 use axum::http::StatusCode;
 use serde_json::{Value, json};
 
@@ -1232,4 +1233,45 @@ async fn a_draft_names_the_skill_of_the_tool() {
     let far = task(&p.far, &made.id).await;
     assert_eq!(far.agents[0].skills, ["spec-writing", "openspec"]);
     assert_eq!(far.agents[1].skills, ["coding"]);
+}
+
+/// The draft of a far task carries the landing that its repository names at
+/// the source. The worker fixes it on the task, whatever its own repository
+/// says, and gives the landing step its skill (hosts, "Content of a worker
+/// draft").
+#[tokio::test]
+async fn a_far_task_lands_as_its_draft_says() {
+    use crate::far_tasks::{forge_repository, pair_setup, task};
+
+    let p = pair_setup(false).await;
+    let repo = forge_repository(&p.local, "mine", "acme/widgets").await;
+    forge_repository(&p.far, "theirs", "acme/widgets").await;
+    p.local.land_by_request(&repo.id).await;
+    let made: ariadne_api::tasks::TaskDto = p
+        .local
+        .json(
+            post_json(
+                "/v1/tasks",
+                json!({
+                    "repo_id":repo.id, "title":"Land it there", "host":"far",
+                    "workflow":"develop-review-land",
+                    "agents":[{"step":"develop","model":p.model},{"step":"review","model":p.model}],
+                }),
+            ),
+            StatusCode::CREATED,
+        )
+        .await;
+    assert_eq!(made.landing, Landing::Pr);
+    let context = p.far.store.remote_task_context(&made.id).await.unwrap();
+    let request: Value = serde_json::from_str(&context.unwrap().request).unwrap();
+    assert_eq!(request["landing"], "pr");
+    assert_eq!(request["workflow"]["steps"][2]["gates"], json!(["landed"]));
+    let far = task(&p.far, &made.id).await;
+    assert_eq!(far.landing, Landing::Pr);
+    assert_eq!(far.agents[0].skills, ["coding", "pr-babysit"]);
+
+    // The worker reads the gate: on the landing step it waits for a request.
+    let row = p.far.store.get_task(&made.id).await.unwrap();
+    let steps = p.far.store.task_steps(&row).await.unwrap();
+    assert!(row.keeps_request(&steps[2]));
 }

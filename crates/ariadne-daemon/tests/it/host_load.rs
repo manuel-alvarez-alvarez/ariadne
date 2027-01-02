@@ -82,7 +82,7 @@ pub(crate) async fn push_limits(h: &Harness, limits: Value) {
     assert_eq!(applied["state"], "in_sync", "{applied}");
 }
 
-/// A task of an active goal on the develop-review-merge workflow.
+/// A task of an active goal on the develop-review-land workflow.
 async fn stepped(h: &Harness) -> Task {
     let path = h.git_repo("load-repo");
     let repo = h.repository(&path).await;
@@ -95,7 +95,7 @@ async fn stepped(h: &Harness) -> Task {
             issue_url: None,
             repository_id: repo.id.clone(),
             pin: test_pin(),
-            workflow: Some("develop-review-merge".into()),
+            workflow: Some("develop-review-land".into()),
         })
         .await
         .unwrap();
@@ -506,7 +506,7 @@ async fn the_first_sample_is_in_before_the_scheduler_starts() {
             issue_url: None,
             repository_id: repo.id.clone(),
             pin: test_pin(),
-            workflow: Some("develop-review-merge".into()),
+            workflow: Some("develop-review-land".into()),
         })
         .await
         .unwrap();

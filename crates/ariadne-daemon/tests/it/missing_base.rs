@@ -36,7 +36,7 @@ fn task_create(repo: &Repository, base: &str) -> Request<Body> {
 /// Both creates that take a base.
 fn creates(repo: &Repository, base: &str) -> [Request<Body>; 2] {
     [
-        goal_create(repo, base, "develop-review-merge"),
+        goal_create(repo, base, "develop-review-land"),
         task_create(repo, base),
     ]
 }
@@ -147,7 +147,7 @@ async fn an_absent_base_is_made_from_the_repository_base() {
 async fn a_checkout_with_no_remote_gets_the_branch() {
     let (h, repo, path) = toy().await;
     assert_eq!(sh(&path, "git remote"), "");
-    create(&h, goal_create(&repo, BASE, "develop-review-merge")).await;
+    create(&h, goal_create(&repo, BASE, "develop-review-land")).await;
     assert_eq!(tip(&path, BASE), tip(&path, "main"));
 }
 
@@ -183,7 +183,7 @@ async fn a_new_base_is_on_the_forge_remote_when_the_create_answers() {
 #[tokio::test]
 async fn a_new_base_is_not_pushed_with_the_integration_off() {
     let (h, repo, path, remote) = toy_with_remote(false).await;
-    create(&h, goal_create(&repo, BASE, "develop-review-merge")).await;
+    create(&h, goal_create(&repo, BASE, "develop-review-land")).await;
     assert!(branch_exists(&path, BASE));
     assert!(!branch_exists(&remote, BASE));
 }

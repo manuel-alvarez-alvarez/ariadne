@@ -1,23 +1,23 @@
 //! Workflow repository.
 //!
 //! A workflow is an ordered list of steps that a task walks from its first
-//! commit to its landing. Every goal runs on one. Ariadne ships two
+//! commit to its landing. Every goal runs on one. Ariadne ships its own
 //! (`defaults::BUILTIN_WORKFLOWS`) and the user adds and edits their own, the
 //! same way a skill is: a built-in is stored with a `NULL` document while it
 //! runs on the text Ariadne ships, and a reset is a `NULL` rather than a copy
 //! of the default.
 //!
-//! Goals snapshot their workflow columns. A repository default keeps a
-//! reference to the catalog name that blocks deletion outright, and so does
-//! an include of another workflow; a goal's reference blocks it only while
-//! the goal has not yet ended, so a workflow named by nothing but terminal
-//! goals is free to delete.
+//! Goals and tasks save their workflow columns, so a workflow that they alone
+//! name is free to delete. A repository default and an include of another
+//! workflow each keep a reference to the catalog name that blocks a deletion.
 
 use ariadne_core::workflow::{
     self, StepGate, WorkflowCatalog, WorkflowEntry, WorkflowParseError, WorkflowStep,
 };
 
-use crate::defaults::{BUILTIN_WORKFLOWS, default_workflow_document, is_pr_operation_workflow};
+use crate::defaults::{
+    BUILTIN_WORKFLOWS, DEFAULT_WORKFLOW, default_workflow_document, is_pr_operation_workflow,
+};
 use crate::query::Filtered;
 use crate::{Change, GoalStep, Result, SkillSeat, Store, StoreError, Workflow, not_found, now};
 
@@ -56,8 +56,11 @@ impl Store {
     /// seeds a skill: a workflow the database lacks is inserted with a NULL
     /// document, no document the database holds is ever touched, and a
     /// built-in the catalog no longer holds is taken back out — adopted as a
-    /// skill of the user's own where somebody wrote a document over it, or
-    /// dropped outright where nothing did.
+    /// workflow of the user's own where somebody wrote a document over it, or
+    /// dropped outright where nothing did. A repository whose default is
+    /// dropped gets [`DEFAULT_WORKFLOW`] (repositories-branches-and-worktrees,
+    /// "Default workflow at the upgrade"). Each goal and each task keeps the
+    /// name and the columns that it saved.
     pub(crate) async fn seed_builtin_workflows(&self) -> Result<()> {
         let mut tx = self.w().begin().await?;
         let ts = now();
@@ -76,24 +79,36 @@ impl Store {
             .await?;
         }
 
-        let shipped = vec!["?"; BUILTIN_WORKFLOWS.len()].join(", ");
-        let mut adopted = sqlx::query(sqlx::AssertSqlSafe(format!(
+        let names: Vec<&str> = BUILTIN_WORKFLOWS.iter().map(|w| w.name).collect();
+        let shipped = serde_json::to_string(&names).expect("names serialize");
+        sqlx::query(
             "UPDATE workflows SET builtin = 0, updated_at = ?
-             WHERE builtin = 1 AND document IS NOT NULL AND name NOT IN ({shipped})"
-        )))
-        .bind(&ts);
-        for builtin in &BUILTIN_WORKFLOWS {
-            adopted = adopted.bind(builtin.name);
+             WHERE builtin = 1 AND document IS NOT NULL
+               AND name NOT IN (SELECT value FROM json_each(?))",
+        )
+        .bind(&ts)
+        .bind(&shipped)
+        .execute(&mut *tx)
+        .await?;
+        let removed: Vec<String> = sqlx::query_scalar(
+            "SELECT name FROM workflows WHERE builtin = 1 AND document IS NULL
+             AND name NOT IN (SELECT value FROM json_each(?))",
+        )
+        .bind(&shipped)
+        .fetch_all(&mut *tx)
+        .await?;
+        for name in removed {
+            // A repository default is a foreign key into the catalog.
+            sqlx::query("UPDATE repositories SET default_workflow = ? WHERE default_workflow = ?")
+                .bind(DEFAULT_WORKFLOW)
+                .bind(&name)
+                .execute(&mut *tx)
+                .await?;
+            sqlx::query("DELETE FROM workflows WHERE name = ?")
+                .bind(&name)
+                .execute(&mut *tx)
+                .await?;
         }
-        adopted.execute(&mut *tx).await?;
-
-        let mut dropped = sqlx::query(sqlx::AssertSqlSafe(format!(
-            "DELETE FROM workflows WHERE builtin = 1 AND document IS NULL AND name NOT IN ({shipped})"
-        )));
-        for builtin in &BUILTIN_WORKFLOWS {
-            dropped = dropped.bind(builtin.name);
-        }
-        dropped.execute(&mut *tx).await?;
 
         tx.commit().await?;
         Ok(())
@@ -187,18 +202,12 @@ impl Store {
     /// Delete a workflow of the user's own; refused for a built-in, which is
     /// reset rather than removed.
     ///
-    /// A repository naming it as its default blocks the delete outright. A
-    /// goal naming it blocks the delete only while that goal is not yet
-    /// terminal (`completed` or `cancelled`): once every goal that named it
-    /// has ended, the workflow is unused and free to go. An include of another
-    /// workflow blocks it too.
+    /// A repository naming it as its default blocks the delete, and so does
+    /// an include of another workflow. A goal or a task naming it does not:
+    /// each of them saved its columns.
     ///
-    /// The check and the delete run on the writer's own connection, inside
-    /// the one transaction that commits them: a read on the separate read
-    /// pool could find the workflow unused a moment before a concurrent
-    /// goal creation — itself read and written on the writer (`create_goal`)
-    /// — commits a fresh, nonterminal reference to it, which the delete
-    /// would then remove out from under.
+    /// The check and the delete run in the one transaction that commits them,
+    /// so no repository takes the workflow as its default in between.
     pub async fn delete_workflow(&self, name: &str) -> Result<()> {
         let mut tx = self.w().begin().await?;
         let workflow: Workflow = sqlx::query_as("SELECT * FROM workflows WHERE name = ?")
@@ -207,12 +216,7 @@ impl Store {
             .await?
             .ok_or_else(|| not_found("workflow", name))?;
         let used: bool = sqlx::query_scalar(
-            "SELECT EXISTS (
-                 SELECT 1 FROM goals
-                 WHERE workflow = ?1 AND status NOT IN ('completed', 'cancelled')
-                 UNION ALL
-                 SELECT 1 FROM repositories WHERE default_workflow = ?1
-             )",
+            "SELECT EXISTS (SELECT 1 FROM repositories WHERE default_workflow = ?)",
         )
         .bind(name)
         .fetch_one(&mut *tx)
@@ -265,8 +269,8 @@ impl Store {
     /// answer to a row, and it must not be the one that a reviewer pull request
     /// session or an explainer loads: neither staffs a step agent. Only a
     /// fan-out step can name the orchestrator's skill (workflows, "Step that can
-    /// name orchestration"). `pr-babysit` is allowed: the `pr` column of
-    /// `develop-review-pr` loads it.
+    /// name orchestration"). `pr-babysit` is allowed: a workflow of the
+    /// user can stage it.
     ///
     /// Read on `tx`'s own connection, inside the same transaction the save
     /// it clears the way for commits in: the store's one writer serializes
@@ -394,8 +398,6 @@ fn part_with_no_engine(step: &WorkflowStep) -> Option<&'static str> {
         Some("the parallel list")
     } else if step.gates.contains(&StepGate::Approved) {
         Some("the approved gate")
-    } else if step.gates.contains(&StepGate::Landed) {
-        Some("the landed gate")
     } else {
         None
     }

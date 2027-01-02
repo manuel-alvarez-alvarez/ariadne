@@ -295,7 +295,12 @@ the agent uses that command. Where the repository has no `openspec/` folder, the
 agent makes it on the branch of the task.
 
 At the upgrade, a repository whose default workflow is `develop-review-pr` gets
-`pr`. Each other repository gets `merge`. Each repository gets `openspec`.
+the landing `pr`. Each other repository gets `merge`. Each repository gets
+`openspec`. The upgrade removes `develop-review-merge` and `develop-review-pr`:
+see [The shipped workflow](workflows.md#the-shipped-workflow).
+
+The landing is read when a task is created. A change of it reaches no task that
+exists.
 
 ## What this daemon pushes to each host
 

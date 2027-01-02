@@ -5,7 +5,8 @@
 use std::collections::{HashMap, HashSet};
 
 use ariadne_core::id::new_id;
-use ariadne_core::{Actor, AttentionReason, GoalStatus, TaskStatus, check_transition};
+use ariadne_core::workflow::StepGate;
+use ariadne_core::{Actor, AttentionReason, GoalStatus, Landing, TaskStatus, check_transition};
 
 use crate::query::Filtered;
 use crate::task_parts::{IDS, ids_json};
@@ -155,10 +156,12 @@ pub fn staffable_column<'a>(
 /// The skills that the agent of column `step` loads: the ones it is `named`,
 /// or else the ones of its column. The agent works each column that runs in
 /// its session, so it holds the skills of those columns too, after its own
-/// (workflows).
+/// (workflows). A column with the `landed` gate adds the skill of `landing`,
+/// after the skills of that column (workflows, "Skill of a landing step").
 pub fn staffed_skills(
     steps: &[GoalStep],
     step: &GoalStep,
+    landing: Landing,
     named: Vec<String>,
 ) -> Result<Vec<String>> {
     let skills_of = |step: &GoalStep| -> Result<Vec<String>> {
@@ -170,14 +173,25 @@ pub fn staffed_skills(
         true => skills_of(step)?,
         false => named,
     };
+    let mut add = |skill: String| {
+        if !skills.contains(&skill) {
+            skills.push(skill);
+        }
+    };
+    let lands = |step: &GoalStep| step.gate.as_deref() == Some(StepGate::Landed.as_str());
+    let landing_skill = crate::defaults::landing_skill(landing);
+    if lands(step) {
+        add(landing_skill.into());
+    }
     for shared in steps
         .iter()
         .filter(|s| s.session.as_deref() == Some(step.id.as_str()))
     {
         for skill in skills_of(shared)? {
-            if !skills.contains(&skill) {
-                skills.push(skill);
-            }
+            add(skill);
+        }
+        if lands(shared) {
+            add(landing_skill.into());
         }
     }
     Ok(skills)
@@ -266,11 +280,13 @@ impl Store {
     async fn check_workflow_staffing(
         &self,
         goal: &Goal,
+        landing: Landing,
         agents: &mut [NewTaskAgent],
     ) -> Result<()> {
         let steps = self.goal_steps(&goal.id).await?;
         Self::check_step_staffing(
             &steps,
+            landing,
             agents,
             (goal.status() != GoalStatus::Planning).then_some(goal.status.as_str()),
         )
@@ -278,6 +294,7 @@ impl Store {
 
     pub(crate) fn check_step_staffing(
         steps: &[GoalStep],
+        landing: Landing,
         agents: &mut [NewTaskAgent],
         status: Option<&str>,
     ) -> Result<()> {
@@ -299,7 +316,7 @@ impl Store {
                     step.id
                 )));
             }
-            agent.skills = staffed_skills(steps, step, std::mem::take(&mut agent.skills))?;
+            agent.skills = staffed_skills(steps, step, landing, std::mem::take(&mut agent.skills))?;
         }
         if let Some(status) = status {
             let staffed: Vec<String> = staffed.into_iter().collect();
@@ -621,8 +638,9 @@ impl Store {
         unplaced: bool,
     ) -> Result<Task> {
         let goal = self.get_goal(&new.goal_id).await?;
-        self.check_workflow_staffing(&goal, &mut new.agents).await?;
-        self.get_repository(&new.repo_id).await?;
+        let landing = self.get_repository(&new.repo_id).await?.landing();
+        self.check_workflow_staffing(&goal, landing, &mut new.agents)
+            .await?;
         if origin_task_id.is_none() {
             Self::check_goal_repository(&goal, &new.repo_id)?;
         }
@@ -644,7 +662,8 @@ impl Store {
                 )));
             }
         }
-        Self::insert_task_in_tx(&mut tx, &id, &new, host, origin_task_id, unplaced).await?;
+        Self::insert_task_in_tx(&mut tx, &id, &new, landing, host, origin_task_id, unplaced)
+            .await?;
 
         if !new.depends_on.is_empty() {
             Self::insert_dependencies(&mut tx, &goal.id, &id, &new.depends_on).await?;
@@ -673,6 +692,7 @@ impl Store {
         tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
         id: &str,
         new: &NewTask,
+        landing: Landing,
         host: Option<&str>,
         origin_task_id: Option<&str>,
         unplaced: bool,
@@ -680,8 +700,8 @@ impl Store {
         let ts = now();
         sqlx::query(
             "INSERT INTO tasks (id, goal_id, repo_id, title, description, status, branch,
-                                created_at, updated_at, host, origin_task_id)
-             VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?)",
+                                created_at, updated_at, host, origin_task_id, landing)
+             VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?)",
         )
         .bind(id)
         .bind(&new.goal_id)
@@ -693,6 +713,7 @@ impl Store {
         .bind(&ts)
         .bind(host)
         .bind(origin_task_id)
+        .bind(landing.as_str())
         .execute(&mut **tx)
         .await?;
 
@@ -956,7 +977,7 @@ impl Store {
             let goal = self.task_goal(&task).await?;
             let status =
                 (!draft && goal.status() != GoalStatus::Planning).then_some(goal.status.as_str());
-            Self::check_step_staffing(&steps, agents, status)?;
+            Self::check_step_staffing(&steps, task.landing(), agents, status)?;
             Self::restaff_agents_in_tx(&mut tx, id, agents).await?;
         }
         sqlx::query("UPDATE remote_task_contexts SET revision = revision + 1 WHERE task_id = ? AND authorized_revision IS NULL").bind(id).execute(&mut *tx).await?;

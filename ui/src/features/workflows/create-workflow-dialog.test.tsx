@@ -310,17 +310,17 @@ describe("creating", () => {
       if (pathname === "/v1/workflows/parse" && request.method === "POST")
         return jsonResponse({ name: "my-workflow", steps: PARSED_STEPS })
       if (pathname === "/v1/workflows" && request.method === "POST")
-        return errorResponse(409, "conflict", "workflow develop-review-merge is taken")
+        return errorResponse(409, "conflict", "workflow develop-review-land is taken")
       return new Response("not stubbed", { status: 404 })
     })
     const { onOpenChange } = renderDialog()
 
     await user.click(within(dialog()).getByLabelText("Name"))
-    await user.paste("develop-review-merge")
+    await user.paste("develop-review-land")
     await user.click(within(dialog()).getByRole("button", { name: "Create workflow" }))
 
     expect(
-      await screen.findByText('A workflow named "develop-review-merge" already exists.'),
+      await screen.findByText('A workflow named "develop-review-land" already exists.'),
     ).toBeDefined()
     expect(onOpenChange).not.toHaveBeenCalledWith(false)
   })

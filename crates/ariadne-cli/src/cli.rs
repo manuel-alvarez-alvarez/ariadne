@@ -73,11 +73,11 @@ Examples:
 const WORKFLOW_EXAMPLES: &str = "\
 Examples:
   ariadne workflow ls                           # every workflow, shipped and yours
-  ariadne workflow show develop-review-merge
+  ariadne workflow show develop-review-land
   ariadne workflow check --file draft.md        # read it back, or the line it breaks on
   ariadne workflow create my-workflow --file draft.md
   ariadne workflow update my-workflow --file draft.md
-  ariadne workflow reset develop-review-merge   # back to the one Ariadne ships
+  ariadne workflow reset develop-review-land   # back to the one Ariadne ships
 ";
 
 const REPO_EXAMPLES: &str = "\

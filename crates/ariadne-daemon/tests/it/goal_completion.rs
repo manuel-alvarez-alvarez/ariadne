@@ -29,7 +29,7 @@ fn complete_uri(cast: &Cast) -> String {
 /// Walk the goal's one task all the way to finished: through every column to
 /// the last, and out of it with the merge commit its gate asks for.
 async fn land(h: &Harness, cast: &Cast) {
-    h.advance_to(&cast.task, "merge").await;
+    h.advance_to(&cast.task, "land").await;
     h.store
         .transition_task(
             &cast.task.id,
@@ -90,7 +90,7 @@ async fn a_goal_with_a_task_still_going_is_refused_by_name() {
     let h = harness().await;
     let cast = h.active_cast().await;
     let orchestrator = h.orchestrator_session(&cast.goal).await;
-    h.advance_to(&cast.task, "merge").await;
+    h.advance_to(&cast.task, "land").await;
 
     let envelope: ErrorBody = h
         .json(

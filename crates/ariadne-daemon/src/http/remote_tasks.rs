@@ -171,6 +171,10 @@ pub(super) async fn create(
         super::repositories::valid_base(&state, &repo, base).await?;
     }
     let agents = super::tasks::resolve_agents(&state, &req.agents, false).await?;
+    let landing = match req.landing {
+        Some(landing) => landing,
+        None => state.store.get_repository(&req.repo_id).await?.landing(),
+    };
     let moved = req.moved.clone();
     let goal_id = source.as_ref().map_or("", |s| s.goal_id.as_str());
     let steps = super::convert::saved_steps(goal_id, &req.workflow.steps)?;
@@ -180,6 +184,7 @@ pub(super) async fn create(
             id,
             repo_id: req.repo_id,
             base_branch: req.base_branch,
+            landing,
             title: req.title.clone(),
             title_source: req.title_source,
             title_session_id: req.title_session_id,

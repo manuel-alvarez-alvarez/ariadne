@@ -957,6 +957,7 @@ fn inspect_pairs(t: &TaskDto, g: Option<&GoalDto>) -> Vec<(&'static str, Kv)> {
             }),
         ),
         ("branch", t.branch.clone().into()),
+        ("landing", t.landing.as_str().into()),
         ("worktree", dash(t.worktree_path.as_deref()).into()),
         ("tokens", usage_lines(t).into()),
         ("stalled", yes_no(t.stalled, "no").into()),
@@ -965,7 +966,7 @@ fn inspect_pairs(t: &TaskDto, g: Option<&GoalDto>) -> Vec<(&'static str, Kv)> {
         // the agent that gave it up said about it.
         ("reason", dash(t.reason.as_deref()).into()),
         // The forge's own link, where the rest of a published task's story
-        // is; only a `pr` column that opened one reports it.
+        // is; only a landing step that opened one reports it.
         ("pull request", dash(t.pr_url.as_deref()).into()),
         ("created", Kv::meta(moment(&t.created_at))),
         ("description", format!("\n---\n{}", t.description).into()),
@@ -1080,6 +1081,8 @@ mod tests {
     use super::*;
 
     use ariadne_api::tasks::{AgentUsageDto, TaskAgentDto, TaskUsageDto};
+
+    use ariadne_core::Landing;
 
     use crate::commands::fixtures;
     use crate::output::{View, kv_block, render_table, style};
@@ -1464,7 +1467,7 @@ mod tests {
 
         let block = kv_block(&pairs, &View::plain());
         assert!(
-            block.contains("workflow      develop-review-merge"),
+            block.contains("workflow      develop-review-land"),
             "{block}"
         );
         assert!(block.contains("step          review"), "{block}");
@@ -1476,6 +1479,24 @@ mod tests {
             block.contains("Review · code-review · stub:test-model · 01SESSION"),
             "{block}"
         );
+    }
+
+    /// The landing of a task is fixed at its creation, so its block names it
+    /// beside the branch and the base.
+    #[test]
+    fn task_inspect_names_the_landing() {
+        for (landing, word) in [(Landing::Merge, "merge"), (Landing::Pr, "pr")] {
+            let t = TaskDto { landing, ..dto() };
+            let pairs = inspect_pairs(&t, None);
+            let keys: Vec<_> = pairs.iter().map(|(key, _)| *key).collect();
+            let at = keys.iter().position(|key| *key == "branch").unwrap();
+            assert_eq!(keys[at..at + 3], ["branch", "base", "landing"]);
+            let block = kv_block(&pairs, &View::plain());
+            assert!(
+                block.contains(&format!("landing       {word}\n")),
+                "{block}"
+            );
+        }
     }
 
     /// A task pending its first column has no `step` of its own yet, and the

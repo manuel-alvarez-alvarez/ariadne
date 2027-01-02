@@ -495,6 +495,7 @@ it("lists the facts of the task, each branch, commit and pull request with its i
   expect(factLabels()).toEqual([
     "Branch",
     "Base",
+    "Landing",
     "Worktree",
     "Tokens",
     "Merge commit",
@@ -528,7 +529,7 @@ it("shows no task fact that has no value", async () => {
   openTask({ worktree_path: null, merge_commit: null, pr_url: null })
   await screen.findByText("Tokens")
 
-  expect(factLabels()).toEqual(["Branch", "Base", "Tokens"])
+  expect(factLabels()).toEqual(["Branch", "Base", "Landing", "Tokens"])
   expect(factsOf().get("Tokens")?.textContent).toContain("0 in")
 })
 
@@ -540,6 +541,28 @@ it("shows the base of the task after its branch", async () => {
   const base = factsOf().get("Base") as HTMLElement
   expect(base.textContent).toBe("release/2.1")
   expect(within(base).getByRole("button", { name: "Copy base branch" })).toBeTruthy()
+})
+
+it.each([
+  ["merge", "Merge"],
+  ["pr", "Request"],
+] as const)("shows the landing of the task: %s", async (landing, label) => {
+  openTask({ landing })
+  await screen.findByText("Landing")
+
+  expect(factLabels().slice(0, 3)).toEqual(["Branch", "Base", "Landing"])
+  expect(factsOf().get("Landing")?.textContent).toBe(label)
+})
+
+it.each<[string, Partial<TaskDto>]>([
+  ["a review task", { operation: "review" }],
+  ["a babysit task", { operation: "babysit" }],
+  ["a task of an older host", { landing: undefined }],
+])("shows no landing for a request operation or an older host: %s", async (_, overrides) => {
+  openTask(overrides)
+  await screen.findByText("Tokens")
+
+  expect(factLabels()).not.toContain("Landing")
 })
 
 it.each<[string, Partial<TaskDto>]>([

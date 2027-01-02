@@ -71,7 +71,7 @@ impl McpSeat {
                 "post_to_session",
             ],
             // The current column's agent moves the task with the two step
-            // tools, and the `pr` column keeps the request its task opens
+            // tools, and a landing step keeps the request its task opens
             // until a human merges it (workflows): the request's tools are its
             // own too. None of them resolves a thread: the reviewer that opened
             // it does.

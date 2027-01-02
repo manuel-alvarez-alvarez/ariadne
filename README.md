@@ -75,10 +75,9 @@ every task. Read it, edit it, and approve it in the app. Nothing runs until you 
 A task steps through its workflow's columns in order — build, review, finish — failing a step back for changes rather than passing broken work on.
 </td>
 <td width="50%" valign="top">
-<h4>🚢 Two shipped workflows, and your own</h4>
-<code>develop-review-merge</code> squashes and fast-forwards onto the base branch;
-<code>develop-review-pr</code> opens a request through the forge and keeps it until a human
-merges it. Each shipped workflow runs two agents: the <code>develop</code> agent also lands the task, and the <code>review</code> agent judges it. Write your own in a plain-text document, column by column.
+<h4>🚢 One shipped workflow, and your own</h4>
+<code>develop-review-land</code> lands each task as its repository says: a squash merge onto
+the base branch, or a request that it keeps until a human merges it. It runs two agents: the <code>develop</code> agent also lands the task, and the <code>review</code> agent judges it. Write your own in a plain-text document, column by column.
 </td>
 </tr>
 <tr>

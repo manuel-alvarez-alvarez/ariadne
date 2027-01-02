@@ -338,9 +338,9 @@ const REFUSED: [Refused; 14] = [
         orchestrator_only: false,
     },
     Refused {
-        edits: &[("#### review", "#### merge")],
+        edits: &[("#### review", "#### land")],
         body: |body| {
-            body["agents"][1]["step"] = json!("merge");
+            body["agents"][1]["step"] = json!("land");
         },
         line: 20,
         orchestrator_only: false,

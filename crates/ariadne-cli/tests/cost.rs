@@ -37,7 +37,7 @@ fn agent_usage(usage: TokenUsageDto) -> AgentUsageDto {
 fn goal(total: TokenUsageDto, orchestrator: TokenUsageDto, agent: TokenUsageDto) -> GoalDto {
     GoalDto {
         title_source: None,
-        workflow: "develop-review-merge".into(),
+        workflow: "develop-review-land".into(),
         steps: Vec::new(),
         issue_url: None,
         id: GOAL.into(),
@@ -53,7 +53,7 @@ fn goal(total: TokenUsageDto, orchestrator: TokenUsageDto, agent: TokenUsageDto)
             path: "/work/repo".into(),
             base_branch: "main".into(),
             description: None,
-            default_workflow: "develop-review-merge".into(),
+            default_workflow: "develop-review-land".into(),
             auto_merge: false,
             landing: Default::default(),
             specification: Default::default(),
@@ -93,6 +93,7 @@ fn task(total: TokenUsageDto) -> TaskDto {
         stacked_on: Vec::new(),
         branch: "branch".into(),
         base_branch: "main".into(),
+        landing: Default::default(),
         worktree_path: None,
         stalled: false,
         merge_commit: None,

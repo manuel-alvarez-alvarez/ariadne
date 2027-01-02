@@ -19,6 +19,7 @@ use ariadne_core::{PromptKind, Seat};
 use ariadne_store::defaults::{default_prompt_text, default_system_prompt, skill_supplement};
 use ariadne_store::{
     Goal, GoalStep, MergeConflict, PlanDocument, PlanNotice, PullRequest, Repository, Skill, Task,
+    staffed_skills,
 };
 
 /// The template `kind` is rendered from: the built-in text of that kind,
@@ -541,7 +542,7 @@ pub(crate) fn step_briefing(
     } else {
         fence(previous)
     };
-    let step_skills = step_skills(step);
+    let step_skills = step_skills(task, step);
     render(
         template,
         &[
@@ -592,10 +593,13 @@ pub(crate) fn merge_conflicts(conflicts: &[MergeConflict]) -> String {
     )
 }
 
-/// The skills a column names, comma-separated, or `none`: a briefing names
-/// them, since one session can work columns with different skills (workflows).
-pub(crate) fn step_skills(step: &GoalStep) -> String {
-    let skills: Vec<String> = serde_json::from_str(&step.skills).unwrap_or_default();
+/// The skills of a column, comma-separated, or `none`: a briefing names them,
+/// since one session can work columns with different skills (workflows). A
+/// landing step has the skill of the landing of its task too (workflows, "Skill
+/// of a landing step").
+fn step_skills(task: &Task, step: &GoalStep) -> String {
+    let skills = staffed_skills(std::slice::from_ref(step), step, task.landing(), vec![])
+        .unwrap_or_default();
     if skills.is_empty() {
         "none".to_string()
     } else {
@@ -678,7 +682,7 @@ mod tests {
             repository_id: repo().id,
             base_branch: None,
             title_source: None,
-            workflow: "develop-review-merge".into(),
+            workflow: "develop-review-land".into(),
             issue_url: None,
             id: "01goalxxxxxxxxxxxxxxxxxxxx".into(),
             title: "Ship the UI".into(),
@@ -701,7 +705,7 @@ mod tests {
             auto_merge: false,
             landing: "merge".into(),
             specification: "openspec".into(),
-            default_workflow: "develop-review-merge".into(),
+            default_workflow: "develop-review-land".into(),
             id: "01repoxxxxxxxxxxxxxxxxxxxx".into(),
             path: "/repos/ariadne".into(),
             base_branch: "main".into(),
@@ -727,6 +731,7 @@ mod tests {
             status: "in_progress".into(),
             branch: "render-prompts-from-the-database-xxxxxx".into(),
             base_branch: None,
+            landing: "merge".into(),
             worktree_path: Some("/worktrees/task-eng".into()),
             stalled: 0,
             merge_commit: None,
@@ -1288,7 +1293,7 @@ mod tests {
             &steps(),
         );
         assert!(
-            briefing.contains("Workflow: develop-review-merge"),
+            briefing.contains("Workflow: develop-review-land"),
             "{briefing}"
         );
         assert!(
@@ -1584,6 +1589,22 @@ mod tests {
             "",
         );
         assert!(merge.contains("\nSkills: none\n"), "{merge}");
+
+        // A landing step has the skill of the landing of its task.
+        steps[2].gate = Some("landed".into());
+        for (landing, skill) in [("merge", "merge"), ("pr", "pr-babysit")] {
+            let mut task = task.clone();
+            task.landing = landing.into();
+            let land = step_briefing(
+                default(PromptKind::StepBriefing),
+                &task,
+                &repo,
+                "main",
+                &steps[2],
+                "",
+            );
+            assert!(land.contains(&format!("\nSkills: {skill}\n")), "{land}");
+        }
     }
 
     /// A return names its direction as one sentence and its reason on a line

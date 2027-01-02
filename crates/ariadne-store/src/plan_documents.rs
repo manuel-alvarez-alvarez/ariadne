@@ -5,8 +5,8 @@ use ariadne_core::GoalStatus;
 use ariadne_core::plan_document::{ApprovedPlanTask, PlanDocumentAuthor, PlanProblem};
 
 use crate::{
-    Change, Goal, NewTask, PlanDocument, Result, SourceTaskReference, Store, StoreError, not_found,
-    now,
+    Change, Goal, NewTask, PlanDocument, Repository, Result, SourceTaskReference, Store,
+    StoreError, not_found, now,
 };
 
 /// A save of a plan document, with what its check found.
@@ -218,10 +218,15 @@ impl Store {
         let steps = self.goal_steps(&goal_id).await?;
         let mut tx = self.w().begin().await?;
         let goal: Goal = Self::fetch_by_in_tx(&mut tx, "goal", "goals", &goal_id).await?;
+        let repository: Repository =
+            Self::fetch_by_in_tx(&mut tx, "repository", "repositories", &goal.repository_id)
+                .await?;
+        let landing = repository.landing();
         for task in &mut tasks {
             if let PlanTaskWork::Here { task, .. } = &mut task.work {
                 Self::check_step_staffing(
                     &steps,
+                    landing,
                     &mut task.agents,
                     Some(GoalStatus::Active.as_str()),
                 )?;
@@ -247,7 +252,8 @@ impl Store {
                     task: new,
                     unplaced,
                 } => {
-                    Self::insert_task_in_tx(&mut tx, &task.id, new, None, None, *unplaced).await?;
+                    Self::insert_task_in_tx(&mut tx, &task.id, new, landing, None, None, *unplaced)
+                        .await?;
                 }
                 PlanTaskWork::Worker(reference) => {
                     Self::insert_source_reference_in_tx(&mut tx, reference).await?;

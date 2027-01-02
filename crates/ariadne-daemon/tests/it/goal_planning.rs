@@ -154,16 +154,25 @@ async fn a_task_of_a_goal_in_planning_waits_for_the_approval() {
 async fn a_goal_created_without_a_workflow_runs_its_repositorys_default() {
     let h = harness().await;
     let repo = h.repository(&h.at("repo")).await;
+    let _: Value = h
+        .json(
+            post_json(
+                "/v1/workflows",
+                json!({"name": "by-request", "document": "name: by-request\nsteps:\n  - id: build\n    title: Build\n  - id: request\n    title: Request\n    session: build\n    gate: request-merged\n"}),
+            ),
+            StatusCode::CREATED,
+        )
+        .await;
     let updated: Value = h
         .json(
             put_json(
                 &format!("/v1/repositories/{}", repo.id),
-                json!({"default_workflow": "develop-review-pr"}),
+                json!({"default_workflow": "by-request"}),
             ),
             StatusCode::OK,
         )
         .await;
-    assert_eq!(updated["default_workflow"], "develop-review-pr");
+    assert_eq!(updated["default_workflow"], "by-request");
 
     let goal: Value = h
         .json(
@@ -178,21 +187,21 @@ async fn a_goal_created_without_a_workflow_runs_its_repositorys_default() {
         )
         .await;
 
-    assert_eq!(goal["workflow"], "develop-review-pr");
-    assert_eq!(step_ids(&goal), ["develop", "review", "pr"]);
+    assert_eq!(goal["workflow"], "by-request");
+    assert_eq!(step_ids(&goal), ["build", "request"]);
     // Snapshotted at creation: a later read says the same, and so does the
     // row behind it.
     let read: Value = h
         .get(&format!("/v1/goals/{}", goal["id"].as_str().unwrap()))
         .await;
-    assert_eq!(step_ids(&read), ["develop", "review", "pr"]);
+    assert_eq!(step_ids(&read), ["build", "request"]);
     assert_eq!(
         h.store
             .get_goal(goal["id"].as_str().unwrap())
             .await
             .unwrap()
             .workflow,
-        "develop-review-pr"
+        "by-request"
     );
 }
 

@@ -36,7 +36,7 @@ pub enum WorkflowEntryDto {
 pub struct WorkflowIncludeDto {
     pub form: IncludeForm,
     /// The name of the workflow.
-    #[schema(example = "develop-review-merge")]
+    #[schema(example = "develop-review-land")]
     pub workflow: String,
 }
 
@@ -114,7 +114,7 @@ pub struct InvalidWorkflowDto {
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct WorkflowDto {
     /// Kebab-case; the `name` of the document.
-    #[schema(example = "develop-review-merge")]
+    #[schema(example = "develop-review-land")]
     pub name: String,
     /// The `description` of the document, where it has one.
     pub description: Option<String>,

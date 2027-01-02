@@ -71,9 +71,9 @@ export function aStep(overrides: Partial<WorkflowStepDto> = {}): WorkflowStepDto
 
 export function aWorkflow(overrides: Partial<WorkflowDto> = {}): WorkflowDto {
   return {
-    name: "develop-review-merge",
+    name: "develop-review-land",
     document:
-      "name: develop-review-merge\nsteps:\n  - id: develop\n    title: Develop\n    description: Build the task.",
+      "name: develop-review-land\nsteps:\n  - id: develop\n    title: Develop\n    description: Build the task.",
     builtin: true,
     steps: [
       aStep({
@@ -153,6 +153,7 @@ export function aTask(overrides: Partial<TaskDto> = {}): TaskDto {
     status: "in_progress",
     branch: "wire-the-sessions-screen-000001",
     base_branch: "main",
+    landing: "merge",
     repo_id: REPO_ID,
     stalled: false,
     agents: [

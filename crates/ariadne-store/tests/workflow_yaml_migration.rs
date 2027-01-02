@@ -60,18 +60,15 @@ fn steps(workflow: &Workflow) -> Vec<WorkflowStep> {
 #[tokio::test]
 async fn a_converted_document_has_the_same_columns() {
     let dir = tempfile::tempdir().unwrap();
-    let over_a_shipped_one = MINE.replace("workflow mine", "workflow develop-review-merge");
+    let over_a_shipped_one = MINE.replace("workflow mine", "workflow develop-review-land");
     let path = before_yaml(
         dir.path(),
-        &[
-            ("mine", MINE),
-            ("develop-review-merge", &over_a_shipped_one),
-        ],
+        &[("mine", MINE), ("develop-review-land", &over_a_shipped_one)],
     )
     .await;
     let store = Store::open(&path).await.unwrap();
 
-    for (name, builtin) in [("mine", false), ("develop-review-merge", true)] {
+    for (name, builtin) in [("mine", false), ("develop-review-land", true)] {
         let workflow = store.get_workflow(name).await.unwrap();
         assert!(
             workflow
@@ -120,7 +117,7 @@ async fn a_second_open_changes_nothing() {
         rows
     };
     let first = catalog().await;
-    assert_eq!(first.len(), 4);
+    assert_eq!(first.len(), 3);
     assert_eq!(catalog().await, first);
 }
 

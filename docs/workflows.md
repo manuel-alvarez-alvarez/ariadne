@@ -5,7 +5,7 @@ of the goal is staffed one agent per column, except a column that runs in
 another column's session, and it walks the columns on one
 branch, in one worktree, until the last column's gate lets it finish.
 
-Ariadne ships two workflows, `develop-review-merge` and `develop-review-pr`.
+Ariadne ships one workflow, [`develop-review-land`](#the-shipped-workflow).
 A pull request review or babysit runs on no workflow: it is
 [one task with one fixed column](#pull-request-reviews-and-babysits).
 `ariadne workflow` manages the catalog the way `ariadne skill` manages
@@ -18,7 +18,8 @@ A workflow is a YAML document. It names itself and lists its steps, and each
 step is one column of the board:
 
 ```yaml
-name: develop-review-merge
+name: develop-review-land
+description: For a small change that needs no specification. One agent builds it, one agent reviews it, and it lands.
 steps:
   - id: develop
     title: Develop
@@ -28,15 +29,14 @@ steps:
     gate: committed
   - id: review
     title: Review
-    description: Judge the change against the task and the repository rules.
+    description: Judge the change against the task and the repository rules. Fail the step with the changes to make.
     skills: [code-review]
     ranks: [balanced, frontier, flagship]
-  - id: merge
-    title: Merge
-    description: Land the task on the base branch.
-    skills: [merge]
+  - id: land
+    title: Land
+    description: Land the task on the base branch, as the repository says.
     session: develop
-    gate: merged
+    gate: landed
 ```
 
 The top of the document has three keys:
@@ -145,7 +145,7 @@ after the steps are put in, and a later `session` can name an included step.
 name: review-and-announce
 description: The usual flow, with a note at the end.
 steps:
-  - include: develop-review-merge
+  - include: develop-review-land
   - id: announce
     title: Announce
     description: Write what changed for the users.
@@ -159,9 +159,9 @@ includes this one. An included workflow cannot be deleted.
 ### What does not run yet
 
 This release reads, checks, saves and shows each form above. It does not yet
-run a `subflow`, a `parallel` list, an `include`, or the gates `landed` and
-`approved`. A goal or a task on a workflow with one of them is refused, and
-the refusal names the part.
+run a `subflow`, a `parallel` list, an `include`, or the gate `approved`. A goal
+or a task on a workflow with one of them is refused, and the refusal names the
+part.
 
 ### A document of an earlier release
 
@@ -176,45 +176,38 @@ No goal and no task runs on it until you save a YAML document over it.
 A [host](hosts.md) of an earlier release gets no workflow from this one.
 Update Ariadne on that host.
 
-## The two workflows for goals
+## The shipped workflow
 
-`develop-review-merge` — the document shown above — lands a task on the
-base branch itself: its `merge` column rebases the task, squashes,
-fast-forwards and pushes. The `merge` column runs in the `develop` session,
-so a task has two agents and two sessions: one for `develop` and `merge`,
-and one for `review`. The develop agent loads `coding` and `merge`. When
-`review` fails the step back to `develop`, the develop session continues.
+`develop-review-land` is the document shown above, and the default workflow of
+a repository that names none. Its `land` column lands the task as the
+repository says. The column runs in the `develop` session, so a task has two
+agents and two sessions: one for `develop` and `land`, and one for `review`.
+When `review` fails the step back to `develop`, the develop session continues.
 
-`develop-review-pr` shares its first two columns, and ends at a pull
-request instead: its `pr` column pushes the branch, opens the request, and
-keeps it until it merges or closes. It runs the same way: the `pr` column
-runs in the `develop` session, and that session keeps the request until it
-merges or closes. Its agent loads `coding` and `pr-babysit`.
+The [landing option](configuration.md#options-of-a-repository)
+of the repository has two values:
 
-```yaml
-name: develop-review-pr
-steps:
-  - id: develop
-    title: Develop
-    description: Build the task on its branch and commit it.
-    skills: [coding]
-    ranks: [fast, balanced, frontier, flagship]
-    gate: committed
-  - id: review
-    title: Review
-    description: Judge the change against the task and the repository rules.
-    skills: [code-review]
-    ranks: [balanced, frontier, flagship]
-  - id: pr
-    title: Pull request
-    description: Keep the task's request until it merges or closes.
-    skills: [pr-babysit]
-    session: develop
-    gate: request-merged
-```
+| Landing | What the `land` column does | Skill | When the task finishes |
+| --- | --- | --- | --- |
+| `merge` | It squashes the task onto its base branch, pushes, and fast-forwards your checkout. | `merge` | The merge commit is on the base branch. |
+| `pr` | It pushes the branch, opens a request, and keeps it. | `pr-babysit` | The request merges. |
 
-`develop-review-merge` is the default workflow of a repository that names
-none.
+Ariadne adds the skill of the landing to the agent that works the column. The
+workflow names neither skill.
+
+A task takes its landing from the repository when it is created, and keeps it.
+A later change of the repository, an edit of the task and a retry do not change
+it. `ariadne task inspect` and the task panel show it.
+
+With `merge`, a change in your own checkout can block the fast-forward. The
+agent then changes no file there. It asks you once to clear the paths, and
+fast-forwards again after you answer.
+
+Earlier releases shipped `develop-review-merge` and `develop-review-pr`. The
+upgrade removes each one that you did not change, and a repository that used it
+by default gets `develop-review-land`. One that you changed stays as your own
+workflow. A task that started on a removed workflow keeps its columns and ends
+on them.
 
 ## Pull request reviews and babysits
 
@@ -274,7 +267,7 @@ the next column, or finishes from the last one:
 | `pushed` | The remote holds the branch's current tip. |
 | `merged` | The supplied merge commit, and the task's branch, are both ancestors of the base branch. |
 | `request-merged` | A fresh read of the forge says the task's pull request merged. |
-| `landed` | The task landed in the way that its repository asks for. [Not run yet](#what-does-not-run-yet). |
+| `landed` | The check of `merged` or of `request-merged`, by the [landing of the task](#the-shipped-workflow). |
 | `approved` | You approved the step. [Not run yet](#what-does-not-run-yet). |
 
 `approved` can stand beside `committed` or `pushed`, as
@@ -282,8 +275,8 @@ the next column, or finishes from the last one:
 
 A gate that fails answers 409 and leaves the task on its column; nothing
 moves. The current column's agent can open the task's pull request before
-completing a column gated on `request-merged`. See [The forge
-integration](forge.md) for what the `pr` column's agent does with the
+completing a column gated on `request-merged`, or on `landed` with the landing
+`pr`. See [The forge integration](forge.md) for what the agent does with the
 request it keeps.
 
 ## Capability bands
@@ -304,11 +297,11 @@ demands justify it.
 
 ```sh
 ariadne workflow ls
-ariadne workflow show develop-review-merge
+ariadne workflow show develop-review-land
 ariadne workflow check --file draft.yaml
 ariadne workflow create my-workflow --file draft.yaml
 ariadne workflow update my-workflow --file draft.yaml
-ariadne workflow reset develop-review-merge
+ariadne workflow reset develop-review-land
 ariadne workflow rm my-workflow
 ```
 
@@ -319,8 +312,8 @@ rule broke on. `show`
 prints the document whole. Resetting puts a shipped workflow back on its
 shipped text; deleting removes one of your own. Neither verb works on the
 other kind: a shipped workflow refuses delete, and one of your own refuses
-reset. A workflow that a goal, a repository or an include still names refuses
-delete too.
+reset. A workflow that a repository or an include still names refuses delete
+too. A goal or a task does not block the delete, because it saved its columns.
 
 In the desktop app, the Workflows screen lists shipped and your own
 workflows in two groups, each opening a document editor with a parsed
@@ -328,12 +321,12 @@ kanban preview beside it.
 
 ## The default and the override
 
-A repository has a default workflow, `develop-review-merge` until you set
+A repository has a default workflow, `develop-review-land` until you set
 another:
 
 ```sh
-ariadne repo add ~/projects/api --workflow develop-review-pr
-ariadne repo update <repo-id> --workflow develop-review-merge
+ariadne repo add ~/projects/api --workflow my-workflow
+ariadne repo update <repo-id> --workflow develop-review-land
 ```
 
 In the desktop app, the repository dialog has a default workflow picker.
@@ -343,7 +336,7 @@ where it names none:
 
 ```sh
 ariadne goal create --title "Add rate limiting" --repo ~/projects/api \
-    --model codex-acp:<model-id> --workflow develop-review-pr
+    --model codex-acp:<model-id> --workflow my-workflow
 ```
 
 In the desktop app, the workflow of a new goal starts at the workflow of your

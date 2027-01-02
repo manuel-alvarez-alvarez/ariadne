@@ -1,5 +1,5 @@
 //! Task endpoints: CRUD and transitions. What a task's agents say to each
-//! other and the request its `pr` column opens are in [`super::channel`];
+//! other and the request its landing step opens are in [`super::channel`];
 //! the two step calls that move it through its columns are in
 //! [`super::steps`].
 
@@ -1166,9 +1166,10 @@ async fn run_create_standalone(
     };
     if let Some(host) = &host {
         let mut agents = far_agents(&req.agents)?;
+        let landing = state.store.get_repository(&req.repo_id).await?.landing();
         let steps = state
             .store
-            .standalone_task_steps(req.workflow.as_deref(), &mut agents)
+            .standalone_task_steps(req.workflow.as_deref(), landing, &mut agents)
             .await?
             .into_iter()
             .map(super::convert::step_dto)
@@ -1225,7 +1226,7 @@ async fn run_create_standalone(
         // The store refuses a bad workflow or skill, but only after the push.
         state
             .store
-            .check_standalone_staffing(req.workflow.as_deref(), &agents)
+            .check_standalone_staffing(req.workflow.as_deref(), repo.landing(), &agents)
             .await?;
         named_base = Some(super::repositories::take_base(&state, &repo, base).await?);
     }

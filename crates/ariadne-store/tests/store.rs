@@ -3,7 +3,7 @@
 use ariadne_core::{
     Actor, AttentionReason, GoalStatus, PermissionMode, Seat, SessionStatus, TaskStatus, TokenUsage,
 };
-use ariadne_store::defaults::{DEFAULT_WORKFLOW, PULL_REQUEST_WORKFLOW};
+use ariadne_store::defaults::DEFAULT_WORKFLOW;
 use ariadne_store::*;
 
 use std::path::{Path, PathBuf};
@@ -1080,13 +1080,14 @@ async fn repository_crud_and_unique_path_branch() {
     assert_eq!(repo.permission_mode(), PermissionMode::Auto);
     assert_eq!(repo.default_workflow, DEFAULT_WORKFLOW);
 
+    custom_workflow(&store).await;
     // The same checkout on another branch is a different repository.
     let other = store
         .create_repository(NewRepository {
             auto_merge: None,
             landing: None,
             specification: None,
-            default_workflow: Some(PULL_REQUEST_WORKFLOW.into()),
+            default_workflow: Some("custom".into()),
             path: "/tmp/repo".into(),
             base_branch: "next".into(),
             description: None,
@@ -1096,7 +1097,7 @@ async fn repository_crud_and_unique_path_branch() {
         .unwrap();
     assert!(other.description.is_none());
     assert_eq!(other.permission_mode(), PermissionMode::Learn);
-    assert_eq!(other.default_workflow, PULL_REQUEST_WORKFLOW);
+    assert_eq!(other.default_workflow, "custom");
     assert_eq!(store.list_repositories().await.unwrap().len(), 2);
 
     // A default workflow is a reference into the catalog, so a name nothing
@@ -1162,7 +1163,7 @@ async fn repository_crud_and_unique_path_branch() {
                 base_branch: Some("trunk".into()),
                 description: Some(None),
                 permission_mode: Some(PermissionMode::Ask),
-                default_workflow: Some(PULL_REQUEST_WORKFLOW.into()),
+                default_workflow: Some("custom".into()),
                 ..Default::default()
             },
         )
@@ -1172,7 +1173,7 @@ async fn repository_crud_and_unique_path_branch() {
     assert_eq!(edited.base_branch, "trunk");
     assert!(edited.description.is_none());
     assert_eq!(edited.permission_mode(), PermissionMode::Ask);
-    assert_eq!(edited.default_workflow, PULL_REQUEST_WORKFLOW);
+    assert_eq!(edited.default_workflow, "custom");
 
     // An update that names neither the mode, the flag, nor the workflow
     // keeps them.
@@ -1187,7 +1188,7 @@ async fn repository_crud_and_unique_path_branch() {
         .await
         .unwrap();
     assert_eq!(renamed.permission_mode(), PermissionMode::Ask);
-    assert_eq!(renamed.default_workflow, PULL_REQUEST_WORKFLOW);
+    assert_eq!(renamed.default_workflow, "custom");
 
     // An update onto a taken (path, base_branch) conflicts like a create.
     assert!(matches!(
@@ -1236,14 +1237,10 @@ async fn a_goal_created_with_no_workflow_takes_its_repositorys_default() {
             .unwrap()
     }
     let (store, _dir) = test_store().await;
+    custom_workflow(&store).await;
     let suffix = ariadne_core::id::new_id();
-    let by_request = register(
-        &store,
-        format!("/tmp/a-{suffix}"),
-        Some(PULL_REQUEST_WORKFLOW),
-    )
-    .await;
-    let by_merge = register(&store, format!("/tmp/b-{suffix}"), None).await;
+    let by_custom = register(&store, format!("/tmp/a-{suffix}"), Some("custom")).await;
+    let by_shipped = register(&store, format!("/tmp/b-{suffix}"), None).await;
     let goal_on = |workflow: Option<&str>, repository_id: String| NewGoal {
         base_branch: None,
         workflow: workflow.map(str::to_string),
@@ -1258,40 +1255,40 @@ async fn a_goal_created_with_no_workflow_takes_its_repositorys_default() {
     // Nothing said, one repository: the goal runs on that repository's
     // default, and its columns are that workflow's.
     let goal = store
-        .create_goal(goal_on(None, by_merge.id.clone()))
+        .create_goal(goal_on(None, by_shipped.id.clone()))
         .await
         .unwrap();
     assert_eq!(goal.workflow, DEFAULT_WORKFLOW);
     assert_eq!(
         column_ids(store.goal_steps(&goal.id).await.unwrap()),
-        ["develop", "review", "merge"]
+        ["develop", "review", "land"]
     );
 
     let goal = store
-        .create_goal(goal_on(None, by_request.id.clone()))
+        .create_goal(goal_on(None, by_custom.id.clone()))
         .await
         .unwrap();
-    assert_eq!(goal.workflow, PULL_REQUEST_WORKFLOW);
+    assert_eq!(goal.workflow, "custom");
     assert_eq!(
         column_ids(store.goal_steps(&goal.id).await.unwrap()),
-        ["develop", "review", "pr"]
+        ["build"]
     );
 
     // The named workflow overrides the repository's default.
     let goal = store
-        .create_goal(goal_on(Some(DEFAULT_WORKFLOW), by_request.id))
+        .create_goal(goal_on(Some(DEFAULT_WORKFLOW), by_custom.id))
         .await
         .unwrap();
     assert_eq!(goal.workflow, DEFAULT_WORKFLOW);
     assert_eq!(
         column_ids(store.goal_steps(&goal.id).await.unwrap()).last(),
-        Some(&"merge".to_string())
+        Some(&"land".to_string())
     );
 
     // And a name nothing answers to refuses the whole creation.
     assert!(matches!(
         store
-            .create_goal(goal_on(Some("no-such-workflow"), by_merge.id))
+            .create_goal(goal_on(Some("no-such-workflow"), by_shipped.id))
             .await,
         Err(StoreError::NotFound {
             entity: "workflow",
@@ -1497,17 +1494,17 @@ async fn task_happy_path_to_finished() {
     assert_eq!(reviewing.step.as_deref(), Some("review"));
 
     let merging = store
-        .move_step(&w.task.id, "merge", Actor::Agent, "passed", None)
+        .move_step(&w.task.id, "land", Actor::Agent, "passed", None)
         .await
         .unwrap();
     assert_eq!(merging.status(), TaskStatus::InProgress);
-    assert_eq!(merging.step.as_deref(), Some("merge"));
+    assert_eq!(merging.step.as_deref(), Some("land"));
     assert_eq!(merging.merge_commit, None, "nothing has landed yet");
 
     let t = store
         .end_step(
             &w.task.id,
-            Some("merge"),
+            Some("land"),
             TaskStatus::Finished,
             "fast-forwarded",
             Some("abc123"),
@@ -1545,14 +1542,14 @@ async fn task_happy_path_to_finished() {
                 "in_progress",
                 "in_progress",
                 Some("review"),
-                Some("merge"),
+                Some("land"),
                 "agent"
             ),
             (
                 "in_progress",
                 "finished",
-                Some("merge"),
-                Some("merge"),
+                Some("land"),
+                Some("land"),
                 "agent"
             ),
         ]
@@ -1629,7 +1626,7 @@ async fn illegal_transitions_are_rejected_and_unaudited() {
         store
             .end_step(
                 &task.id,
-                Some("merge"),
+                Some("land"),
                 TaskStatus::Finished,
                 "done",
                 Some("x")
@@ -1639,7 +1636,7 @@ async fn illegal_transitions_are_rejected_and_unaudited() {
     ));
     assert!(matches!(
         store
-            .move_step(&task.id, "merge", Actor::Agent, "skip the review", None)
+            .move_step(&task.id, "land", Actor::Agent, "skip the review", None)
             .await,
         Err(StoreError::Conflict(_))
     ));
@@ -4077,8 +4074,10 @@ async fn the_forge_integrations_kind_check_accepts_github_and_rejects_other_kind
     // `kind` CHECK is what this test means to probe, not the unrelated
     // foreign key `forge_integrations.repository_id` also carries.
     sqlx::query(
-        "INSERT INTO repositories (id, path, base_branch, created_at, updated_at)
-         VALUES ('r1', '/repo-1', 'main', '', ''), ('r2', '/repo-2', 'main', '', '')",
+        "INSERT INTO repositories
+            (id, path, base_branch, default_workflow, created_at, updated_at)
+         VALUES ('r1', '/repo-1', 'main', 'develop-review-land', '', ''),
+                ('r2', '/repo-2', 'main', 'develop-review-land', '', '')",
     )
     .execute(&pool)
     .await
@@ -4122,8 +4121,9 @@ async fn a_forge_row_defaults_to_webhook_on_with_no_interval_and_bounds_the_inte
         .await
         .unwrap();
     sqlx::query(
-        "INSERT INTO repositories (id, path, base_branch, created_at, updated_at)
-         VALUES ('r1', '/repo-1', 'main', '', '')",
+        "INSERT INTO repositories
+            (id, path, base_branch, default_workflow, created_at, updated_at)
+         VALUES ('r1', '/repo-1', 'main', 'develop-review-land', '', '')",
     )
     .execute(&pool)
     .await
@@ -5138,8 +5138,8 @@ async fn a_task_agent_cannot_be_staffed_on_the_orchestrators_skill() {
 /// `pr-reviewer` is the daemon's own, loaded onto the session that reviews a
 /// request the user was asked to review (reviewing-a-request): no staffing
 /// names it, at creation or by a later edit. `pr-babysit` is a task agent's:
-/// the `pr` column of the shipped request workflow stages it (workflows), so an
-/// agent may be staffed on it.
+/// a landing step with the landing `pr` adds it (workflows), so an agent may be
+/// staffed on it.
 #[tokio::test]
 async fn a_task_agent_cannot_be_staffed_on_the_reviewer_sessions_skill() {
     let (store, _dir) = test_store().await;
@@ -6675,13 +6675,10 @@ async fn a_fresh_database_is_seeded_with_every_shipped_workflow_on_its_own_text(
         "every seeded workflow runs on the shipped text"
     );
 
-    let merge = store.get_workflow("develop-review-merge").await.unwrap();
-    assert_eq!(merge.parsed().unwrap().steps.len(), 3);
-    assert_eq!(step_of(&merge, 0).id, "develop");
-
-    let pr = store.get_workflow("develop-review-pr").await.unwrap();
-    assert_eq!(pr.parsed().unwrap().steps.len(), 3);
-    assert_eq!(step_of(&pr, 2).id, "pr");
+    let shipped = store.get_workflow("develop-review-land").await.unwrap();
+    assert_eq!(shipped.parsed().unwrap().steps.len(), 3);
+    assert_eq!(step_of(&shipped, 0).id, "develop");
+    assert_eq!(step_of(&shipped, 2).id, "land");
 }
 
 /// Seeding a workflow is by name and overwrites no document the database
@@ -6691,10 +6688,10 @@ async fn a_reopen_reseeds_no_workflow_row_the_database_already_holds() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("test.db");
 
-    let edited = "name: develop-review-merge\nsteps:\n  - id: solo\n    title: Solo\n    description: Do it all.\n    skills: [coding]\n";
+    let edited = "name: develop-review-land\nsteps:\n  - id: solo\n    title: Solo\n    description: Do it all.\n    skills: [coding]\n";
     let store = Store::open(&path).await.unwrap();
     store
-        .set_workflow_document("develop-review-merge", edited)
+        .set_workflow_document("develop-review-land", edited)
         .await
         .unwrap();
     store
@@ -6709,7 +6706,7 @@ async fn a_reopen_reseeds_no_workflow_row_the_database_already_holds() {
     drop(store);
 
     let store = Store::open(&path).await.unwrap();
-    let reopened = store.get_workflow("develop-review-merge").await.unwrap();
+    let reopened = store.get_workflow("develop-review-land").await.unwrap();
     assert!(
         !reopened.document_is_default(),
         "the edit survived the reopen"
@@ -6731,7 +6728,7 @@ async fn a_reopen_reseeds_no_workflow_row_the_database_already_holds() {
 async fn workflow_crud_and_the_two_refusals_that_tell_them_apart() {
     let (store, _dir) = test_store().await;
 
-    let shipped = store.get_workflow("develop-review-merge").await.unwrap();
+    let shipped = store.get_workflow("develop-review-land").await.unwrap();
     assert!(shipped.is_builtin());
     assert!(shipped.document_is_default());
 
@@ -6748,8 +6745,8 @@ async fn workflow_crud_and_the_two_refusals_that_tell_them_apart() {
     assert!(matches!(
         store
             .create_workflow(NewWorkflow {
-                name: "develop-review-merge".into(),
-                document: "name: develop-review-merge\nsteps:\n  - id: a\n    title: A\n    description: Do it.\n    skills: [coding]\n"
+                name: "develop-review-land".into(),
+                document: "name: develop-review-land\nsteps:\n  - id: a\n    title: A\n    description: Do it.\n    skills: [coding]\n"
                     .into(),
             })
             .await,
@@ -6757,7 +6754,7 @@ async fn workflow_crud_and_the_two_refusals_that_tell_them_apart() {
     ));
 
     assert!(matches!(
-        store.delete_workflow("develop-review-merge").await,
+        store.delete_workflow("develop-review-land").await,
         Err(StoreError::Conflict(_))
     ));
     assert!(matches!(
@@ -6772,13 +6769,13 @@ async fn workflow_crud_and_the_two_refusals_that_tell_them_apart() {
 
     let edited = store
         .set_workflow_document(
-            "develop-review-merge",
-            "name: develop-review-merge\nsteps:\n  - id: solo\n    title: Solo\n    description: Do it all.\n    skills: [coding]\n",
+            "develop-review-land",
+            "name: develop-review-land\nsteps:\n  - id: solo\n    title: Solo\n    description: Do it all.\n    skills: [coding]\n",
         )
         .await
         .unwrap();
     assert!(!edited.document_is_default());
-    let reset = store.reset_workflow("develop-review-merge").await.unwrap();
+    let reset = store.reset_workflow("develop-review-land").await.unwrap();
     assert!(reset.document_is_default());
     assert_eq!(step_of(&reset, 0).id, "develop");
 }
@@ -6801,8 +6798,8 @@ async fn a_workflow_save_refuses_an_unknown_skill_naming_it() {
 }
 
 /// A workflow column cannot staff the orchestrator's skill or the one a
-/// reviewer pull request session loads; `pr-babysit` is allowed, since the
-/// shipped `develop-review-pr` workflow stages it on its last column.
+/// reviewer pull request session loads; `pr-babysit` is allowed, since a
+/// workflow of the user can stage it.
 #[tokio::test]
 async fn a_workflow_save_refuses_the_orchestrators_skill_and_the_reviewer_sessions_skill() {
     let (store, _dir) = test_store().await;
@@ -6831,7 +6828,7 @@ async fn a_workflow_save_refuses_the_orchestrators_skill_and_the_reviewer_sessio
         .unwrap();
 }
 
-/// A goal that names the shipped `develop-review-merge` workflow outright,
+/// A goal that names the shipped `develop-review-land` workflow outright,
 /// on a repository of its own.
 async fn stepped_goal(store: &Store) -> (Goal, Repository) {
     let repo = seed_repository(store).await;
@@ -6850,7 +6847,7 @@ async fn stepped_goal(store: &Store) -> (Goal, Repository) {
     (goal, repo)
 }
 
-/// One agent per column of `develop-review-merge`, each on its column's own
+/// One agent per column of `develop-review-land`, each on its column's own
 /// skills.
 fn step_agents() -> Vec<NewTaskAgent> {
     ["develop", "review"]
@@ -6886,7 +6883,7 @@ async fn a_staffing_names_the_goals_columns_once_each_and_may_leave_some_for_lat
     unknown[1].step = "publish".into();
     let refused = format!("{:?}", store.create_task(new(unknown)).await.unwrap_err());
     assert!(refused.contains("unknown column publish"), "{refused}");
-    assert!(refused.contains("develop, review, merge"), "{refused}");
+    assert!(refused.contains("develop, review, land"), "{refused}");
     let mut duplicate = step_agents();
     duplicate[1].step = "develop".into();
     let refused = format!("{:?}", store.create_task(new(duplicate)).await.unwrap_err());
@@ -6998,17 +6995,9 @@ async fn a_staffing_names_the_goals_columns_once_each_and_may_leave_some_for_lat
 }
 
 #[tokio::test]
-async fn workflow_snapshots_keep_their_columns_and_references_prevent_deletion() {
+async fn workflow_snapshots_keep_their_columns_and_a_default_prevents_deletion() {
     let (store, _dir) = test_store().await;
-    store
-        .create_workflow(NewWorkflow {
-            name: "custom".into(),
-            document:
-                "name: custom\nsteps:\n  - id: build\n    title: Build\n    skills: [pr-babysit]\n"
-                    .into(),
-        })
-        .await
-        .unwrap();
+    custom_workflow(&store).await;
     let repo = seed_repository(&store).await;
     store
         .update_repository(
@@ -7061,10 +7050,7 @@ async fn workflow_snapshots_keep_their_columns_and_references_prevent_deletion()
         )
         .await
         .unwrap();
-    assert!(matches!(
-        store.delete_workflow("custom").await,
-        Err(StoreError::WorkflowInUse(_))
-    ));
+    store.delete_workflow("custom").await.unwrap();
     let agent = NewTaskAgent::new("build", Vec::<String>::new(), default_pin());
     let task = store
         .create_task(NewTask {
@@ -7084,75 +7070,13 @@ async fn workflow_snapshots_keep_their_columns_and_references_prevent_deletion()
     );
 }
 
-/// A workflow a goal names is freed for deletion once that goal ends: a
-/// repository's default keeps blocking regardless, but a goal's reference
-/// stops counting once nothing more will ever staff from it.
+/// A goal creation and a delete of its workflow, issued together, run one
+/// after the other on the one writer connection. Where the delete wins, no
+/// goal names the workflow. Where the creation wins, the goal keeps the
+/// columns that it saved, and the delete succeeds too (workflows, "Workflow in
+/// use at a delete").
 #[tokio::test]
-async fn a_workflow_named_only_by_a_terminal_goal_can_be_deleted() {
-    let (store, _dir) = test_store().await;
-    store
-        .create_workflow(NewWorkflow {
-            name: "custom".into(),
-            document:
-                "name: custom\nsteps:\n  - id: build\n    title: Build\n    skills: [pr-babysit]\n"
-                    .into(),
-        })
-        .await
-        .unwrap();
-    let repo = seed_repository(&store).await;
-    let goal = store
-        .create_goal(NewGoal {
-            base_branch: None,
-            workflow: Some("custom".into()),
-            title: "Use it then stop".into(),
-            description: "desc".into(),
-            issue_url: None,
-            repository_id: repo.id.clone(),
-            pin: default_pin(),
-        })
-        .await
-        .unwrap();
-
-    let refused = store.delete_workflow("custom").await;
-    assert!(
-        matches!(refused, Err(StoreError::WorkflowInUse(_))),
-        "a nonterminal goal still blocks the delete: {refused:?}"
-    );
-
-    store
-        .end_goal(&goal.id, GoalStatus::Cancelled)
-        .await
-        .unwrap();
-
-    store
-        .delete_workflow("custom")
-        .await
-        .expect("a workflow named only by a terminal goal is free to delete");
-    assert!(matches!(
-        store.get_workflow("custom").await,
-        Err(StoreError::NotFound { .. })
-    ));
-}
-
-/// A workflow's usage check and its delete run in the one writer
-/// transaction a goal creation also reads and writes on: of the two issued
-/// together for the same name, whichever reaches that one connection first
-/// runs its whole transaction to completion before the other is even let
-/// in, so exactly one of the two wins outright and the other sees its
-/// result rather than the state from before it. A goal can never be
-/// created naming a workflow a concurrent deletion already removed, and a
-/// deletion can never remove a workflow a concurrent, nonterminal goal
-/// creation already named — the two states this match has no arm for, so
-/// it fails on either rather than silently passing through them.
-///
-/// Neither call ever waits on a lock held by anything outside the store: both
-/// read and write the one writer-pool connection (`max_connections(1)`), so
-/// there is nothing to time or poll for and nothing to hold open from the
-/// test — the loser is simply not let onto that connection until the
-/// winner's whole transaction has committed, which `tokio::join!` alone
-/// already guarantees, deterministically and without a wall clock.
-#[tokio::test]
-async fn concurrent_goal_creation_never_outruns_a_workflow_deletion() {
+async fn a_goal_created_during_a_workflow_deletion_keeps_its_columns() {
     let (store, _dir) = test_store().await;
     let repo = seed_repository(&store).await;
     store
@@ -7175,24 +7099,38 @@ async fn concurrent_goal_creation_never_outruns_a_workflow_deletion() {
         repository_id: repo.id.clone(),
         pin: default_pin(),
     });
-    match tokio::join!(delete, create) {
-        (Ok(()), Err(_)) => {
-            // The delete won: nothing is left for the goal to have named.
-            assert!(store.get_workflow("custom-flow").await.is_err());
-        }
-        (Err(_), Ok(goal)) => {
-            // The goal won: its own reference must be what refused the delete.
+    let (deleted, created) = tokio::join!(delete, create);
+    deleted.unwrap();
+    assert!(store.get_workflow("custom-flow").await.is_err());
+    match created {
+        Ok(goal) => {
             assert_eq!(goal.workflow, "custom-flow");
-            assert!(
-                store.get_workflow("custom-flow").await.is_ok(),
-                "a goal naming the workflow means the deletion must have been refused"
-            );
+            assert_eq!(store.goal_steps(&goal.id).await.unwrap()[0].id, "build");
         }
-        other => panic!(
-            "exactly one of the delete or the create must win outright, \
-             never both succeeding or both failing: {other:?}"
+        Err(refused) => assert!(
+            matches!(
+                refused,
+                StoreError::NotFound {
+                    entity: "workflow",
+                    ..
+                }
+            ),
+            "{refused:?}"
         ),
     }
+}
+
+/// A second workflow beside the shipped one, whose one column is `build`.
+async fn custom_workflow(store: &Store) {
+    store
+        .create_workflow(NewWorkflow {
+            name: "custom".into(),
+            document:
+                "name: custom\nsteps:\n  - id: build\n    title: Build\n    skills: [pr-babysit]\n"
+                    .into(),
+        })
+        .await
+        .unwrap();
 }
 
 /// A second connection to the database file a store holds open, for the
@@ -7495,7 +7433,7 @@ async fn pull_request_operations_run_on_no_workflow_of_the_catalog() {
         .into_iter()
         .map(|w| w.name)
         .collect();
-    assert_eq!(names, ["develop-review-merge", "develop-review-pr"]);
+    assert_eq!(names, ["develop-review-land"]);
     for (name, column) in [("pr-review", "review"), ("pr-babysit", "babysit")] {
         let goal = store
             .create_goal(NewGoal {
@@ -8317,6 +8255,7 @@ fn reference(
         goal_id: goal.id.clone(),
         repo_id: repo.id.clone(),
         base_branch: None,
+        landing: "merge".into(),
         host: host.into(),
         worker_id: worker.into(),
         request: None,

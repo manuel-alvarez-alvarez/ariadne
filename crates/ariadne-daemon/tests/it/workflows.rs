@@ -12,6 +12,7 @@ use ariadne_core::workflow::StepGate;
 
 use ariadne_api::goals::GoalDto;
 use ariadne_api::repositories::RepositoryDto;
+use ariadne_api::tasks::TaskDto;
 
 use crate::common;
 use common::{Harness, delete, get, harness, next_event, post, post_json, put_json};
@@ -161,14 +162,14 @@ async fn a_taken_name_is_a_409_and_a_built_in_refuses_delete_and_a_user_one_refu
         .send(post_json(
             "/v1/workflows",
             serde_json::json!({
-                "name": "develop-review-merge",
-                "document": "name: develop-review-merge\nsteps:\n  - id: a\n    title: A\n    description: Do it.\n    skills: [coding]\n",
+                "name": "develop-review-land",
+                "document": "name: develop-review-land\nsteps:\n  - id: a\n    title: A\n    description: Do it.\n    skills: [coding]\n",
             }),
         ))
         .await;
     assert_eq!(status, StatusCode::CONFLICT);
 
-    let (status, _) = h.send(delete("/v1/workflows/develop-review-merge")).await;
+    let (status, _) = h.send(delete("/v1/workflows/develop-review-land")).await;
     assert_eq!(status, StatusCode::CONFLICT);
 
     h.send(post_json(
@@ -185,47 +186,91 @@ async fn a_taken_name_is_a_409_and_a_built_in_refuses_delete_and_a_user_one_refu
     assert_eq!(status, StatusCode::CONFLICT);
 }
 
-/// A goal naming a workflow blocks its delete with `workflow_in_use` while
-/// the goal is running, and stops blocking it once the goal ends: nothing
-/// more will ever staff from it.
+/// A workflow that only goals and tasks name is free to delete, because each
+/// of them saved its steps. A repository that names it blocks the delete
+/// (workflows, "Workflow in use at a delete").
 #[tokio::test]
-async fn a_workflow_is_freed_for_deletion_once_the_goal_naming_it_ends() {
+async fn a_workflow_that_only_tasks_name_is_free_to_delete() {
     let h = harness().await;
-    h.send(post_json(
-        "/v1/workflows",
-        serde_json::json!({"name": "api-design", "document": DOC}),
-    ))
-    .await;
+    create(&h, "api-design", DOC).await;
     let goal = goal_on(&h, "api-design").await;
-
+    let repo = &goal.repository.id;
+    let task: TaskDto = h
+        .json(
+            post_json(
+                "/v1/tasks",
+                serde_json::json!({"title": "Work", "host": "local", "repo_id": repo,
+                    "workflow": "api-design",
+                    "agents": [{"step": "build", "model": "stub:test-model"}]}),
+            ),
+            StatusCode::CREATED,
+        )
+        .await;
+    let default_of = async |workflow: &str| {
+        let _: RepositoryDto = h
+            .json(
+                put_json(
+                    &format!("/v1/repositories/{repo}"),
+                    serde_json::json!({"default_workflow": workflow}),
+                ),
+                StatusCode::OK,
+            )
+            .await;
+    };
+    default_of("api-design").await;
     let err = h
         .error(delete("/v1/workflows/api-design"), StatusCode::CONFLICT)
         .await;
     assert_eq!(err.error.code, "workflow_in_use");
 
-    let _goal: GoalDto = h
-        .json(
-            post(&format!("/v1/goals/{}/cancel", goal.id)),
-            StatusCode::OK,
-        )
-        .await;
-
+    default_of("develop-review-land").await;
     let (status, _) = h.send(delete("/v1/workflows/api-design")).await;
     assert_eq!(status, StatusCode::NO_CONTENT);
+    let kept: TaskDto = h.get(&format!("/v1/tasks/{}", task.id)).await;
+    assert_eq!(kept.workflow.as_deref(), Some("api-design"));
+    assert_eq!(kept.steps.len(), 1);
+    let kept: GoalDto = h.get(&format!("/v1/goals/{}", goal.id)).await;
+    assert_eq!(kept.workflow, "api-design");
+    assert_eq!(kept.steps.len(), 1);
+}
+
+/// The catalog ships one ordinary workflow, whose last step lands the task as
+/// its repository says (workflows, "The develop-review-land workflow").
+#[tokio::test]
+async fn the_shipped_catalog_has_develop_review_land() {
+    let h = harness().await;
+    let listed: Vec<WorkflowDto> = h.get("/v1/workflows").await;
+    let names: Vec<&str> = listed.iter().map(|w| w.name.as_str()).collect();
+    assert_eq!(names, ["develop-review-land"]);
+    let shipped = &listed[0];
+    assert!(shipped.builtin);
+    assert!(shipped.description.is_some());
+    let ids: Vec<&str> = (0..3)
+        .map(|n| step(&shipped.steps, n).id.as_str())
+        .collect();
+    assert_eq!(ids, ["develop", "review", "land"]);
+    let land = step(&shipped.steps, 2);
+    assert_eq!(land.session.as_deref(), Some("develop"));
+    assert_eq!(land.gates, [StepGate::Landed]);
+    assert_eq!(land.skills, Vec::<String>::new());
+    for gone in ["develop-review-merge", "develop-review-pr"] {
+        let (status, _) = h.send(get(&format!("/v1/workflows/{gone}"))).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{gone}");
+    }
 }
 
 #[tokio::test]
 async fn resetting_a_built_in_drops_the_override() {
     let h = harness().await;
     h.send(put_json(
-        "/v1/workflows/develop-review-merge",
+        "/v1/workflows/develop-review-land",
         serde_json::json!({"document": DOC}),
     ))
     .await;
 
     let (status, body) = h
         .send(post_json(
-            "/v1/workflows/develop-review-merge/reset",
+            "/v1/workflows/develop-review-land/reset",
             serde_json::json!({}),
         ))
         .await;
@@ -341,7 +386,7 @@ async fn the_catalog_holds_no_pull_request_operation_workflow() {
     let h = harness().await;
     let listed: Vec<WorkflowDto> = h.get("/v1/workflows").await;
     let names: Vec<&str> = listed.iter().map(|w| w.name.as_str()).collect();
-    assert_eq!(names, ["develop-review-merge", "develop-review-pr"]);
+    assert_eq!(names, ["develop-review-land"]);
 
     let repo = h.git_repo("pr-operation-default");
     let registered: RepositoryDto = h
@@ -523,7 +568,7 @@ async fn a_save_that_breaks_an_including_workflow_is_refused() {
 #[tokio::test]
 async fn a_reset_checks_its_includes() {
     let h = harness().await;
-    let shipped = "develop-review-merge";
+    let shipped = "develop-review-land";
     let mine = flow(shipped, &plain("solo"));
     let _: WorkflowDto = h.json(save(shipped, &mine), StatusCode::OK).await;
     create(
@@ -551,11 +596,11 @@ async fn a_reset_checks_its_includes() {
 #[tokio::test]
 async fn the_old_form_is_refused_and_named() {
     let h = harness().await;
-    let old = "workflow develop-review-merge\n  solo[Solo]\n    skills: coding\n";
-    let before: WorkflowDto = h.get("/v1/workflows/develop-review-merge").await;
+    let old = "workflow develop-review-land\n  solo[Solo]\n    skills: coding\n";
+    let before: WorkflowDto = h.get("/v1/workflows/develop-review-land").await;
 
     let saved = h
-        .error(save("develop-review-merge", old), StatusCode::BAD_REQUEST)
+        .error(save("develop-review-land", old), StatusCode::BAD_REQUEST)
         .await;
     let parsed = h
         .error(
@@ -568,7 +613,7 @@ async fn the_old_form_is_refused_and_named() {
     for message in [saved.error.message, parsed.error.message] {
         assert!(message.contains("a workflow document is YAML"), "{message}");
     }
-    let after: WorkflowDto = h.get("/v1/workflows/develop-review-merge").await;
+    let after: WorkflowDto = h.get("/v1/workflows/develop-review-land").await;
     assert_eq!(after.document, before.document);
 }
 
@@ -642,11 +687,6 @@ async fn a_form_that_cannot_run_yet_is_refused_at_the_create() {
             "checks",
             "  - id: build\n    title: Build\n  - id: checks\n    title: Checks\n    parallel:\n      - id: one\n        title: One\n      - id: two\n        title: Two\n",
             "the parallel list of the step checks",
-        ),
-        (
-            "landing",
-            "  - id: land\n    title: Land\n    gate: landed\n",
-            "the landed gate of the step land",
         ),
         ("ship", "  - include: finish\n", "the include of finish"),
     ] {

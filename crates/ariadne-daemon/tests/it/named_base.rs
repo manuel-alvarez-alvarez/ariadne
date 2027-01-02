@@ -25,7 +25,7 @@ use crate::far_tasks::{self, Pair, forge_repository, pair, pair_on};
 /// The body of a goal create in `repo`, with `base` where it is no `Null`.
 fn goal_body(repo: &Repository, base: Value) -> Value {
     let mut body = json!({"title": "Ship it", "repository_id": repo.id,
-                          "model": test_pin().model, "workflow": "develop-review-merge"});
+                          "model": test_pin().model, "workflow": "develop-review-land"});
     if !base.is_null() {
         body["base_branch"] = base;
     }
@@ -126,7 +126,7 @@ async fn a_goal_and_a_standalone_task_take_a_named_base() {
     assert_eq!(plain["base_branch"], "next");
 
     let mut body = task_body(&repo, json!("next"));
-    body["workflow"] = json!("develop-review-merge");
+    body["workflow"] = json!("develop-review-land");
     let model = "stub:old-model";
     body["agents"] = json!([{"step": "develop", "model": model},
                             {"step": "review", "model": model}]);

@@ -5,6 +5,7 @@
 use std::str::FromStr;
 
 use ariadne_core::plan_document::{PlanDocumentAuthor, PlanProblem};
+use ariadne_core::workflow::StepGate;
 use ariadne_core::{
     AttentionReason, ForgeKind, GoalStatus, Landing, PermissionMode, Seat, SessionStatus,
     SkillScope, SpecificationTool, TaskStatus,
@@ -46,7 +47,10 @@ macro_rules! enum_columns {
 
 enum_columns! {
     Goal { status: GoalStatus }
-    Task { status: TaskStatus }
+    Task {
+        status: TaskStatus,
+        landing: Landing,
+    }
     ForgeIntegration { kind: ForgeKind }
     Repository {
         landing: Landing,
@@ -555,9 +559,12 @@ pub struct Task {
     pub stalled: i64,
     /// The commit the task landed as, where its last column reported one.
     pub merge_commit: Option<String>,
-    /// URL of the pull or merge request this task's `pr` column opened, once
+    /// URL of the pull or merge request this task's landing step opened, once
     /// it has. None for a task landed directly.
     pub pr_url: Option<String>,
+    /// How the task lands, fixed at its creation, as [`Landing`] spells it.
+    /// Read through [`Task::landing`].
+    pub landing: String,
     pub created_at: String,
     pub updated_at: String,
     /// The host a far task runs on (hosts). None for a task on this daemon.
@@ -574,6 +581,19 @@ pub struct Task {
 }
 
 impl Task {
+    /// The gate that `step` of this task checks: a `landed` gate is the one of
+    /// the landing of the task (workflows, "Rules of a landing step"). None
+    /// where the step has no gate, or one that this release does not know.
+    pub fn gate_of(&self, step: &GoalStep) -> Option<StepGate> {
+        let gate: StepGate = step.gate.as_deref()?.parse().ok()?;
+        Some(gate.for_landing(self.landing()))
+    }
+
+    /// Whether `step` of this task keeps a request until it merges.
+    pub fn keeps_request(&self, step: &GoalStep) -> bool {
+        self.gate_of(step) == Some(StepGate::RequestMerged)
+    }
+
     pub fn is_stalled(&self) -> bool {
         self.stalled != 0
     }
@@ -781,7 +801,7 @@ pub struct PullRequestRow {
     pub url: String,
     /// `author` for a request of the user's, `reviewer` for another author's.
     pub role: String,
-    /// The task that opened the request: the agent of its `pr` column keeps
+    /// The task that opened the request: the agent of its landing step keeps
     /// it (workflows).
     pub origin_task_id: Option<String>,
 

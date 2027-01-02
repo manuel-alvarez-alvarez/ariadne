@@ -1,6 +1,6 @@
 //! Worker-owned execution context, independent of local goals.
 use crate::{Change, Goal, GoalStep, NewTaskAgent, Result, Store, StoreError, Task, now};
-use ariadne_core::{Actor, GoalStatus, TaskStatus, id::new_id};
+use ariadne_core::{Actor, GoalStatus, Landing, TaskStatus, id::new_id};
 use sqlx::{Sqlite, Transaction};
 
 #[derive(Debug, Clone, sqlx::FromRow)]
@@ -40,6 +40,7 @@ pub struct NewRemoteTask {
     pub id: String,
     pub repo_id: String,
     pub base_branch: Option<String>,
+    pub landing: Landing,
     pub title: String,
     pub title_source: Option<String>,
     pub title_session_id: Option<String>,
@@ -122,15 +123,15 @@ impl Store {
             base_branch,
         } = new;
         let workflow = workflow.as_deref();
-        self.get_repository(&repo_id).await?;
+        let landing = self.get_repository(&repo_id).await?.landing();
         let (title, title_source) = crate::creation_title(&title, &description)?;
         let mut tx = self.w().begin().await?;
-        let steps = Self::standalone_steps_in_tx(&mut tx, workflow, &mut agents).await?;
+        let steps = Self::standalone_steps_in_tx(&mut tx, workflow, landing, &mut agents).await?;
         let id = new_id();
         let ts = now();
-        sqlx::query("INSERT INTO tasks (id, goal_id, repo_id, title, description, status, branch, created_at, updated_at, title_source, base_branch) VALUES (?, NULL, ?, ?, ?, 'ready', ?, ?, ?, ?, ?)")
+        sqlx::query("INSERT INTO tasks (id, goal_id, repo_id, title, description, status, branch, created_at, updated_at, title_source, base_branch, landing) VALUES (?, NULL, ?, ?, ?, 'ready', ?, ?, ?, ?, ?, ?)")
             .bind(&id).bind(&repo_id).bind(title).bind(&description)
-            .bind(crate::tasks::branch_name(title, &id)).bind(&ts).bind(&ts).bind(title_source).bind(&base_branch).execute(&mut *tx).await?;
+            .bind(crate::tasks::branch_name(title, &id)).bind(&ts).bind(&ts).bind(title_source).bind(&base_branch).bind(landing.as_str()).execute(&mut *tx).await?;
         if unplaced {
             Self::mark_unplaced_in_tx(&mut tx, &id).await?;
         }
@@ -159,11 +160,12 @@ impl Store {
     pub async fn check_standalone_staffing(
         &self,
         workflow: Option<&str>,
+        landing: Landing,
         agents: &[NewTaskAgent],
     ) -> Result<()> {
         let mut agents = agents.to_vec();
         let mut tx = self.w().begin().await?;
-        Self::standalone_steps_in_tx(&mut tx, workflow, &mut agents).await?;
+        Self::standalone_steps_in_tx(&mut tx, workflow, landing, &mut agents).await?;
         for skill in agents.iter().flat_map(|agent| &agent.skills) {
             Self::check_agent_skill_in_tx(&mut tx, skill, false).await?;
         }
@@ -174,15 +176,17 @@ impl Store {
     pub async fn standalone_task_steps(
         &self,
         workflow: Option<&str>,
+        landing: Landing,
         agents: &mut [NewTaskAgent],
     ) -> Result<Vec<GoalStep>> {
         let mut tx = self.w().begin().await?;
-        Self::standalone_steps_in_tx(&mut tx, workflow, agents).await
+        Self::standalone_steps_in_tx(&mut tx, workflow, landing, agents).await
     }
 
     async fn standalone_steps_in_tx(
         tx: &mut Transaction<'_, Sqlite>,
         workflow: Option<&str>,
+        landing: Landing,
         agents: &mut [NewTaskAgent],
     ) -> Result<Vec<GoalStep>> {
         if let Some(workflow) = workflow
@@ -204,7 +208,7 @@ impl Store {
                 saved.runnable_steps()?
             }
         };
-        Self::check_step_staffing(&steps, agents, Some("active"))?;
+        Self::check_step_staffing(&steps, landing, agents, Some("active"))?;
         // An agent loads a skill once: the table refuses a second row.
         for agent in agents.iter() {
             let mut named = std::collections::HashSet::new();
@@ -389,7 +393,7 @@ impl Store {
         {
             return Err(StoreError::Conflict("the task ID already exists".into()));
         }
-        Self::check_step_staffing(&new.steps, &mut new.agents, None)?;
+        Self::check_step_staffing(&new.steps, new.landing, &mut new.agents, None)?;
         let ts = now();
         let move_id = new.moved.as_ref().map(|m| m.id.clone()).unwrap_or_default();
         let branch = match &new.moved {
@@ -400,9 +404,9 @@ impl Store {
             .bind(&new.id).bind(&new.source_daemon_id).bind(&new.source_goal_id).bind(&new.source_title)
             .bind(&new.source_description).bind(&new.workflow).bind(&new.request).bind(&move_id)
             .execute(&mut *tx).await?;
-        sqlx::query("INSERT INTO tasks (id, goal_id, repo_id, title, description, branch, created_at, updated_at, title_source, title_session_id, base_branch) VALUES (?, NULLIF(?, ''), ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+        sqlx::query("INSERT INTO tasks (id, goal_id, repo_id, title, description, branch, created_at, updated_at, title_source, title_session_id, base_branch, landing) VALUES (?, NULLIF(?, ''), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
             .bind(&new.id).bind(&new.source_goal_id).bind(&new.repo_id).bind(&new.title).bind(&new.description)
-            .bind(&branch).bind(&ts).bind(&ts).bind(&new.title_source).bind(&new.title_session_id).bind(&new.base_branch).execute(&mut *tx).await?;
+            .bind(&branch).bind(&ts).bind(&ts).bind(&new.title_source).bind(&new.title_session_id).bind(&new.base_branch).bind(new.landing.as_str()).execute(&mut *tx).await?;
         if new.source_goal_id.is_empty() && !new.workflow.is_empty() {
             sqlx::query("INSERT INTO task_workflows (task_id, workflow) VALUES (?, ?)")
                 .bind(&new.id)
@@ -445,14 +449,14 @@ impl Store {
                 task.status
             )));
         }
-        Self::check_step_staffing(&new.steps, &mut new.agents, None)?;
+        Self::check_step_staffing(&new.steps, new.landing, &mut new.agents, None)?;
         let ts = now();
         let moved = new.moved.take().expect("a replacement is a move");
         sqlx::query("UPDATE remote_task_contexts SET source_goal_id=?, source_title=?, source_description=?, workflow=?, request=?, revision=revision+1, authorized_revision=NULL, move_id=? WHERE task_id=?")
             .bind(&new.source_goal_id).bind(&new.source_title).bind(&new.source_description)
             .bind(&new.workflow).bind(&new.request).bind(&moved.id).bind(&new.id).execute(&mut *tx).await?;
-        sqlx::query("UPDATE tasks SET title=?, description=?, branch=?, status='pending', step=NULL, stalled=0, merge_commit=NULL, pr_url=NULL, updated_at=?, title_source=?, title_session_id=?, base_branch=? WHERE id=?")
-            .bind(&new.title).bind(&new.description).bind(&moved.branch).bind(&ts).bind(&new.title_source).bind(&new.title_session_id).bind(&new.base_branch).bind(&new.id)
+        sqlx::query("UPDATE tasks SET title=?, description=?, branch=?, status='pending', step=NULL, stalled=0, merge_commit=NULL, pr_url=NULL, updated_at=?, title_source=?, title_session_id=?, base_branch=?, landing=? WHERE id=?")
+            .bind(&new.title).bind(&new.description).bind(&moved.branch).bind(&ts).bind(&new.title_source).bind(&new.title_session_id).bind(&new.base_branch).bind(new.landing.as_str()).bind(&new.id)
             .execute(&mut *tx).await?;
         for table in ["remote_task_steps", "task_workflows", "task_auto_retries"] {
             sqlx::query(sqlx::AssertSqlSafe(format!(

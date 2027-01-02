@@ -915,7 +915,7 @@ sets the wait between timer fetches, and `--reset-poll-interval` goes back to
 integration](forge.md). There is no repository
 setting that pins a review: every review's model and effort are picked on
 the request itself, by `pr review` below. A request a task opens needs no
-pin either way: the agent of the task's `pr` column keeps it. See [The
+pin either way: the agent of the task's landing column keeps it. See [The
 forge integration](forge.md) for what each session does.
 
 ```sh
@@ -1080,19 +1080,19 @@ See [AI gateways](ai-gateways.md) for the key, the decision models, and other ho
 ## Custom workflows
 
 A workflow is a linear kanban of columns a goal's tasks step through, one
-agent per column. Ariadne ships two, `develop-review-merge` and
-`develop-review-pr`; `ariadne workflow` manages the catalog the way `ariadne
+agent per column. Ariadne ships one, `develop-review-land`;
+`ariadne workflow` manages the catalog the way `ariadne
 skill` manages skills — a shipped one is reset rather than deleted, one of
 your own is deleted rather than reset. See [Workflows](workflows.md) for the
 document syntax and what each gate checks.
 
 ```sh
 ariadne workflow ls
-ariadne workflow show develop-review-merge
+ariadne workflow show develop-review-land
 ariadne workflow check --file draft.yaml
 ariadne workflow create my-workflow --file draft.yaml
 ariadne workflow update my-workflow --file draft.yaml
-ariadne workflow reset develop-review-merge
+ariadne workflow reset develop-review-land
 ariadne workflow rm my-workflow
 ```
 
@@ -1110,8 +1110,8 @@ default:
 
 ```sh
 ariadne goal create --title "Add rate limiting" --repo ~/projects/api \
-    --model codex-acp:<model-id> --workflow develop-review-merge
-ariadne repo update <repo-id> --workflow develop-review-merge
+    --model codex-acp:<model-id> --workflow develop-review-land
+ariadne repo update <repo-id> --workflow develop-review-land
 ```
 
 The tasks of a goal come from its [plan document](how-it-works.md#the-plan-document).
@@ -1188,7 +1188,7 @@ An incompatible worker produces an upgrade instruction before task creation.
 column after the title, which names that host. A host that cannot be reached
 shows `(unreachable)` after its name. A task whose host the daemon has still to
 choose shows `not chosen`. A list with no such task has no `HOST`
-column. `task inspect` prints the workflow, the current
+column. `task inspect` prints the workflow, the landing, the current
 column, and one line per column — its skills, its pin, and its session.
 On a worker, inspection uses the task’s saved workflow without a worker goal.
 A goal filter can use the saved source-goal ID or its prefix.

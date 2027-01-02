@@ -35,7 +35,7 @@ use tokio::sync::mpsc::UnboundedSender;
 use tracing_subscriber::layer::SubscriberExt;
 
 use ariadne_core::flaky_test;
-use ariadne_core::{Actor, AttentionReason, GoalStatus, Seat, SessionStatus, TaskStatus};
+use ariadne_core::{Actor, AttentionReason, GoalStatus, Landing, Seat, SessionStatus, TaskStatus};
 // The watchdog's timeline and the orchestrator's budget come from the scheduler
 // rather than being written down again here, so that moving a threshold moves
 // the tests with it instead of leaving them backdating clocks past a number
@@ -45,7 +45,6 @@ use ariadne_daemon::scheduler::{
     QUIET_RELAUNCH_SECS as RELAUNCH_SECS, START_GRACE_SECS, SchedEvent,
 };
 use ariadne_daemon::timeouts::Timeouts;
-use ariadne_store::defaults::PULL_REQUEST_WORKFLOW;
 use ariadne_store::{AgentSession, Goal, NewTaskAgent, SessionFilter, Task};
 
 #[cfg(unix)]
@@ -155,11 +154,11 @@ impl World {
         World::build(harness().await).await
     }
 
-    /// An active goal on the `develop-review-pr` workflow, whose last column
-    /// keeps the request the task opens.
+    /// An active goal whose task lands by a request: its last column keeps
+    /// the request that the task opens.
     async fn on_pull_requests() -> World {
         let h = harness().await;
-        let cast = h.active_cast_running(Some(PULL_REQUEST_WORKFLOW)).await;
+        let cast = h.active_cast_landing(Landing::Pr).await;
         World {
             develop: cast.develop().id.clone(),
             review: cast.review().id.clone(),
@@ -216,7 +215,7 @@ impl World {
             .await
             .unwrap()
             .into_iter()
-            .rfind(|a| a.step == step || (a.step == "develop" && matches!(step, "merge" | "pr")))
+            .rfind(|a| a.step == step || (a.step == "develop" && step == "land"))
             .unwrap_or_else(|| panic!("the task has no agent on column {step}"))
             .id
     }
@@ -1834,7 +1833,7 @@ async fn a_goal_whose_tasks_all_landed_wakes_its_orchestrator() {
     let orchestrator = w.orchestrator_session(&w.goal).await;
     w.agent_runs(&orchestrator).await;
     w.set_status(&orchestrator, SessionStatus::Idle).await;
-    w.advance_to(&w.task, "merge").await;
+    w.advance_to(&w.task, "land").await;
     w.store
         .transition_task(
             &w.task.id,
@@ -1882,7 +1881,7 @@ impl World {
         let orchestrator = self.orchestrator_session(&self.goal).await;
         self.agent_runs(&orchestrator).await;
         self.set_status(&orchestrator, SessionStatus::Idle).await;
-        self.advance_to(&self.task, "merge").await;
+        self.advance_to(&self.task, "land").await;
         self.store
             .transition_task(
                 &self.task.id,
@@ -2228,7 +2227,7 @@ async fn an_orchestrator_that_outlives_a_daemon_restart_hears_every_task_is_done
         "the replayed setup leaves the idle orchestrator idle"
     );
 
-    w.advance_to(&w.task, "merge").await;
+    w.advance_to(&w.task, "land").await;
     w.store
         .transition_task(
             &w.task.id,
@@ -2260,7 +2259,7 @@ async fn a_held_back_goal_message_is_logged_once_with_its_reason() {
     let w = World::active().await;
     let orchestrator = w.orchestrator_session(&w.goal).await;
     w.agent_runs(&orchestrator).await;
-    w.advance_to(&w.task, "merge").await;
+    w.advance_to(&w.task, "land").await;
     w.store
         .transition_task(
             &w.task.id,
@@ -2306,7 +2305,7 @@ async fn a_reason_logged_for_a_situation_is_not_logged_again_when_it_returns() {
     let w = World::active().await;
     let orchestrator = w.orchestrator_session(&w.goal).await;
     w.agent_runs(&orchestrator).await;
-    w.advance_to(&w.task, "merge").await;
+    w.advance_to(&w.task, "land").await;
     w.store
         .transition_task(
             &w.task.id,
@@ -2929,9 +2928,9 @@ async fn an_open_pull_request_raises_no_attention() {
 /// went away, and the row of its open request. Answers the agent's session
 /// and the row's id.
 async fn on_the_pr_column_with_a_kept_request(w: &World) -> (AgentSession, String) {
-    w.advance_to(&w.task, "pr").await;
+    w.advance_to(&w.task, "land").await;
     w.briefed(&w.task).await;
-    let keeper = w.agent_of("pr").await;
+    let keeper = w.agent_of("land").await;
     let session = w
         .session(&w.goal, Some(&w.task), Seat::Agent, &keeper)
         .await;
@@ -4630,7 +4629,7 @@ async fn a_stalled_tasks_warning_does_not_suppress_the_done_notice_that_follows(
     // The stall clears, and the task lands: a different situation, with
     // the same empty `failed_tasks` the stall warning's own key carried.
     w.store.clear_session_attention(&session.id).await.unwrap();
-    w.advance_to(&w.task, "merge").await;
+    w.advance_to(&w.task, "land").await;
     w.store
         .transition_task(
             &w.task.id,

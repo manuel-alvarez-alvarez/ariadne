@@ -1064,13 +1064,13 @@ fn goal_create_workflow_sends_the_name_and_landing_is_gone() {
         "--model",
         "codex-acp:gpt-5.3-codex",
         "--workflow",
-        "develop-review-merge",
+        "develop-review-land",
     ])
     .command
     else {
         panic!("goal create")
     };
-    assert_eq!(workflow.as_deref(), Some("develop-review-merge"));
+    assert_eq!(workflow.as_deref(), Some("develop-review-land"));
 
     assert!(
         try_parse(&[
@@ -1414,7 +1414,7 @@ fn a_repository_sets_the_default_workflow_for_new_goals() {
         "--description",
         "the API",
         "--workflow",
-        "develop-review-pr",
+        "by-request",
     ])
     .command
     else {
@@ -1424,7 +1424,7 @@ fn a_repository_sets_the_default_workflow_for_new_goals() {
     assert_eq!(branch.as_deref(), Some("next"));
     assert_eq!(description.as_deref(), Some("the API"));
     assert_eq!(permission_mode, None, "the daemon's `auto` stands in");
-    assert_eq!(workflow.as_deref(), Some("develop-review-pr"));
+    assert_eq!(workflow.as_deref(), Some("by-request"));
 
     // The flags that used to say how landing works are gone, not ignored.
     for gone in [
@@ -1653,11 +1653,11 @@ fn every_workflow_verb_parses_and_is_classified() {
     };
     for verb in ["show", "reset", "rm"] {
         let Command::Workflow { command } =
-            parse(&["ariadne", "workflow", verb, "develop-review-merge"]).command
+            parse(&["ariadne", "workflow", verb, "develop-review-land"]).command
         else {
             panic!("workflow {verb}");
         };
-        assert_eq!(named(command), Some("develop-review-merge".to_string()));
+        assert_eq!(named(command), Some("develop-review-land".to_string()));
     }
 
     let Command::Workflow {

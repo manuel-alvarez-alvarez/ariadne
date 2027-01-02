@@ -104,7 +104,7 @@ pub(crate) enum RepoCommand {
 
         /// Run new goals through this workflow by default, where their own
         /// `goal create` line leaves `--workflow` out (default:
-        /// develop-review-merge)
+        /// develop-review-land)
         #[arg(long, add = clap_complete::engine::ArgValueCandidates::new(crate::complete::workflow_names))]
         workflow: Option<String>,
         /// Where finished work goes: a squash merge onto the base, or a
@@ -637,7 +637,7 @@ mod tests {
                 "x"
             ])
             .is_err(),
-            "a request of the user's own runs on its task's `pr` column, not on a pin"
+            "a request of the user's own runs on its task's landing step, not on a pin"
         );
 
         for argv in [
@@ -691,13 +691,13 @@ mod tests {
             "add",
             "/r",
             "--workflow",
-            "develop-review-merge",
+            "develop-review-land",
         ])
         .expect("parses")
         else {
             panic!("repo add")
         };
-        assert_eq!(workflow.as_deref(), Some("develop-review-merge"));
+        assert_eq!(workflow.as_deref(), Some("develop-review-land"));
 
         let Repo {
             command: RepoCommand::Update { workflow, .. },
@@ -706,13 +706,13 @@ mod tests {
             "update",
             "01R",
             "--workflow",
-            "develop-review-pr",
+            "by-request",
         ])
         .expect("parses")
         else {
             panic!("repo update")
         };
-        assert_eq!(workflow.as_deref(), Some("develop-review-pr"));
+        assert_eq!(workflow.as_deref(), Some("by-request"));
         assert!(
             <Repo as clap::Parser>::try_parse_from([
                 "repo",
@@ -736,7 +736,7 @@ mod tests {
             auto_merge: false,
             landing: Default::default(),
             specification: Default::default(),
-            default_workflow: "develop-review-pr".into(),
+            default_workflow: "by-request".into(),
             ..fixtures::repository("01A", "/r", "main")
         };
         assert!(
@@ -744,7 +744,7 @@ mod tests {
                 &inspect_rows(&with_workflow, None),
                 &crate::output::View::plain()
             )
-            .contains("develop-review-pr")
+            .contains("by-request")
         );
     }
 

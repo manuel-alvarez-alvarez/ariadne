@@ -31,6 +31,7 @@ export function taskRow(task: TaskDto): TaskRowDto {
     running: task.agents.some((agent) => !!agent.session_id),
     reason: task.reason,
     branch: task.branch,
+    landing: task.landing,
     pr_url: task.pr_url,
     operation: task.operation,
     depends_on: task.depends_on,

@@ -252,6 +252,7 @@ async fn a_task_that_waits_for_dependencies_does_not_count_on_its_host() {
 /// request.
 async fn stacked_goal(p: &Pair) -> GoalDto {
     let (repo, _) = both(p).await;
+    p.local.land_by_request(&repo.id).await;
     p.local
         .json(
             post_json(
@@ -259,7 +260,7 @@ async fn stacked_goal(p: &Pair) -> GoalDto {
                 json!({
                     "title": "Stacked", "description": "On a branch.",
                     "repository_id": repo.id, "model": p.model,
-                    "workflow": "develop-review-pr",
+                    "workflow": "develop-review-land",
                 }),
             ),
             StatusCode::CREATED,

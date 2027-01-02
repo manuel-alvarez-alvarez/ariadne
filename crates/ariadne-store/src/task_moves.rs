@@ -147,11 +147,11 @@ impl Store {
             .bind(id)
             .execute(&mut *tx)
             .await?;
-        sqlx::query("INSERT INTO source_task_references (id, goal_id, repo_id, host, worker_id, request, cache, stale, move_id, start_step, created_at, updated_at, base_branch) VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?)")
+        sqlx::query("INSERT INTO source_task_references (id, goal_id, repo_id, host, worker_id, request, cache, stale, move_id, start_step, created_at, updated_at, base_branch, landing) VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?)")
             .bind(id).bind(&reference.goal_id).bind(&reference.repo_id).bind(&reference.host)
             .bind(&reference.worker_id).bind(&reference.request).bind(&reference.cache)
             .bind(&reference.move_id).bind(&reference.start_step)
-            .bind(&task.created_at).bind(now()).bind(&reference.base_branch).execute(&mut *tx).await?;
+            .bind(&task.created_at).bind(now()).bind(&reference.base_branch).bind(&task.landing).execute(&mut *tx).await?;
         Self::forget_copy_in_tx(
             &mut tx,
             id,
@@ -337,11 +337,11 @@ impl Store {
         } else {
             TaskStatus::Pending
         };
-        sqlx::query("INSERT INTO tasks (id, goal_id, repo_id, title, description, status, branch, created_at, updated_at, title_source, title_session_id, base_branch) VALUES (?, NULLIF(?, ''), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+        sqlx::query("INSERT INTO tasks (id, goal_id, repo_id, title, description, status, branch, created_at, updated_at, title_source, title_session_id, base_branch, landing) VALUES (?, NULLIF(?, ''), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
             .bind(id).bind(&reference.goal_id).bind(&reference.repo_id).bind(&here.title)
             .bind(&here.description).bind(status.as_str()).bind(&here.branch)
             .bind(&reference.created_at).bind(now()).bind(&here.title_source).bind(&here.title_session_id)
-            .bind(reference.base_branch.as_deref().filter(|_| goal_less)).execute(&mut *tx).await?;
+            .bind(reference.base_branch.as_deref().filter(|_| goal_less)).bind(&reference.landing).execute(&mut *tx).await?;
         if goal_less {
             if let Some(workflow) = &here.workflow {
                 sqlx::query("INSERT INTO task_workflows (task_id, workflow) VALUES (?, ?)")

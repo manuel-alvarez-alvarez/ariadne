@@ -214,7 +214,7 @@ async fn a_finished_task_names_the_model_of_its_committed_gate_column() {
     let h = harness().await;
     let cast = h.active_cast().await;
     h.move_agent(&cast.review().id, "stub:sonnet").await;
-    h.advance_to(&cast.task, "merge").await;
+    h.advance_to(&cast.task, "land").await;
     h.store
         .transition_task(
             &cast.task.id,
@@ -230,7 +230,7 @@ async fn a_finished_task_names_the_model_of_its_committed_gate_column() {
             "ariadne.tasks.ended",
             &[
                 ("status", "finished"),
-                ("step", "merge"),
+                ("step", "land"),
                 ("model", "stub:test-model"),
             ],
         )
@@ -281,7 +281,7 @@ async fn a_goal_is_counted_under_its_repository() {
 /// An active goal whose one task walked every column and finished.
 async fn finished_goal(h: &Harness) -> Cast {
     let cast = h.active_cast().await;
-    h.advance_to(&cast.task, "merge").await;
+    h.advance_to(&cast.task, "land").await;
     h.store
         .transition_task(
             &cast.task.id,

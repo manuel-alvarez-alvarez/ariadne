@@ -38,7 +38,7 @@ use ariadne_api::repositories::{
 };
 use ariadne_api::skills::{CreateSkillRequest, SkillDto, UpdateSkillRequest};
 use ariadne_api::stream::DomainEvent;
-use ariadne_api::tasks::{RemoteTaskProtocol, TASK_TREE};
+use ariadne_api::tasks::RemoteTaskProtocol;
 use ariadne_api::workflows::{
     CreateWorkflowRequest, UpdateWorkflowRequest, WorkflowDto, WorkflowEntryDto,
 };
@@ -1397,7 +1397,7 @@ impl Pusher<'_> {
             .get_json::<RemoteTaskProtocol>("/v1/remote-tasks/protocol")
             .await
         {
-            Ok(protocol) => protocol.capabilities.iter().any(|c| c == TASK_TREE),
+            Ok(protocol) => protocol.takes_tree(),
             Err(error) if not_found(&error) => false,
             Err(error) => return Err(error),
         };
@@ -2826,7 +2826,7 @@ mod tests {
             auto_merge: false,
             landing: Default::default(),
             specification: Default::default(),
-            default_workflow: "develop-review-merge".into(),
+            default_workflow: "develop-review-land".into(),
             id: id.into(),
             path: format!("/src/{id}"),
             base_branch: branch.into(),

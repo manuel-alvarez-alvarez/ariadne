@@ -1,4 +1,4 @@
-//! The request the `pr` column opens, and the base a task's work is read
+//! The request a landing step opens, and the base a task's work is read
 //! against.
 
 use axum::extract::{Path, State};
@@ -116,7 +116,7 @@ pub(super) async fn open_pull_request(
             "no forge was detected for this repository",
         ));
     };
-    // The `pr` column keeps the request it opens, and the integration is
+    // A landing step keeps the request it opens, and the integration is
     // what reads the forge and tells it the request's news (pull-requests,
     // workflows): with it off, nobody would.
     if !state

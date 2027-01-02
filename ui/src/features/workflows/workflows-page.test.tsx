@@ -190,7 +190,7 @@ describe("the combobox", () => {
     await openCombobox(user)
 
     expect(
-      within(group("Shipped with Ariadne")).getByRole("option", { name: /develop-review-merge/ })
+      within(group("Shipped with Ariadne")).getByRole("option", { name: /develop-review-land/ })
         .textContent,
     ).toContain("Develop")
     // The full join, not a substring: both steps, in order, joined by " · ".
@@ -205,7 +205,7 @@ describe("the combobox", () => {
     renderPage()
     await openCombobox(user)
 
-    const row = screen.getByRole("option", { name: /^develop-review-merge/ })
+    const row = screen.getByRole("option", { name: /^develop-review-land/ })
     expect(row.textContent).toContain("Build, review and land.")
   })
 
@@ -215,12 +215,12 @@ describe("the combobox", () => {
     await openCombobox(user)
 
     const filter = screen.getByRole("combobox", { name: "Workflow" })
-    // "Ship" names no word of "release" or "develop-review-merge": only the
+    // "Ship" names no word of "release" or "develop-review-land": only the
     // detail line can be what answers to it.
     await user.type(filter, "Ship")
 
     expect(screen.getByRole("option", { name: /^release/ })).toBeDefined()
-    expect(screen.queryByRole("option", { name: /^develop-review-merge/ })).toBeNull()
+    expect(screen.queryByRole("option", { name: /^develop-review-land/ })).toBeNull()
     expect(screen.queryByRole("group", { name: "Shipped with Ariadne" })).toBeNull()
   })
 
@@ -230,9 +230,9 @@ describe("the combobox", () => {
     await openCombobox(user)
 
     const filter = screen.getByRole("combobox", { name: "Workflow" })
-    await user.type(filter, "develop-review-merge")
+    await user.type(filter, "develop-review-land")
 
-    expect(screen.getByRole("option", { name: /^develop-review-merge/ })).toBeDefined()
+    expect(screen.getByRole("option", { name: /^develop-review-land/ })).toBeDefined()
     expect(screen.queryByRole("option", { name: /^release/ })).toBeNull()
 
     await user.clear(filter)
@@ -264,7 +264,7 @@ describe("an unreadable workflow", () => {
             }),
             { status: 400, headers: { "content-type": "application/json" } },
           )
-        : jsonResponse({ name: "develop-review-merge", steps: SHIPPED.steps }),
+        : jsonResponse({ name: "develop-review-land", steps: SHIPPED.steps }),
     )
     renderPage(paths.workflow(SHIPPED.name))
     await screen.findByRole("heading", { name: "Develop" })
@@ -273,7 +273,7 @@ describe("an unreadable workflow", () => {
     const row = screen.getByRole("option", { name: /^old-flow/ })
     expect(row.textContent).toContain("no new task can run")
     expect(row.textContent).toContain("Line 3: a workflow document is YAML")
-    expect(screen.getByRole("option", { name: /^develop-review-merge/ }).textContent).not.toContain(
+    expect(screen.getByRole("option", { name: /^develop-review-land/ }).textContent).not.toContain(
       "no new task can run",
     )
     await user.click(row)
@@ -304,11 +304,11 @@ describe("the selection", () => {
     renderPage()
     await openCombobox(user)
 
-    await user.click(screen.getByRole("option", { name: /^develop-review-merge/ }))
+    await user.click(screen.getByRole("option", { name: /^develop-review-land/ }))
 
-    expect(await editorFor("develop-review-merge")).toBeDefined()
-    expect(selectedInUrl()).toBe("develop-review-merge")
-    expect(trigger().textContent).toContain("develop-review-merge")
+    expect(await editorFor("develop-review-land")).toBeDefined()
+    expect(selectedInUrl()).toBe("develop-review-land")
+    expect(trigger().textContent).toContain("develop-review-land")
   })
 
   it("picks with the keyboard: open, filter, enter", async () => {
