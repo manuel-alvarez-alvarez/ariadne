@@ -2997,22 +2997,49 @@ fn clip_line(spans: Vec<Span<'static>>, room: usize) -> Vec<Span<'static>> {
     kept
 }
 
-/// The run of `turn` that `notice` came in: the last one that began no later
-/// than the notice, else the first. A closed run has no steps to look in, so
-/// its start decides.
+/// The run of `turn` that `notice` came in. The run that the notice opened is
+/// its own. Else the places of the steps the turn holds leave out each run that
+/// starts after the notice or ends before it. Of the runs left, it is the last
+/// that began no later than the notice, else the first: an old daemon sends no
+/// place, and the turn may not hold the step that ends a run.
 fn run_of_notice<'a>(turn: &'a TurnDto, notice: &StepDto) -> Option<&'a str> {
-    use ariadne_api::trajectory::TurnSegmentDto;
+    use ariadne_api::trajectory::{RunSegmentDto, TurnSegmentDto};
+    let place_of = |id: &str| {
+        turn.shown
+            .iter()
+            .chain(&turn.steps)
+            .find(|step| crate::trajectory::step_id(step) == id)
+            .and_then(StepDto::place)
+    };
+    let mut runs: Vec<&RunSegmentDto> = Vec::new();
+    let mut around: Vec<&RunSegmentDto> = Vec::new();
+    let mut previous = None;
+    for segment in &turn.segments {
+        match segment {
+            TurnSegmentDto::Message { id } | TurnSegmentDto::Question { id } => {
+                previous = Some(id.as_str());
+            }
+            TurnSegmentDto::Run(run) => {
+                if run.id == crate::trajectory::step_id(notice) {
+                    return Some(&run.id);
+                }
+                runs.push(run);
+                let start = place_of(&run.id).or_else(|| previous.and_then(place_of));
+                let end = run.before.as_deref().and_then(place_of);
+                if notice.place().is_none_or(|place| {
+                    start.is_none_or(|start| start <= place) && end.is_none_or(|end| place < end)
+                }) {
+                    around.push(run);
+                }
+            }
+        }
+    }
+    let left = if around.is_empty() { runs } else { around };
     let time = |at: &str| chrono::DateTime::parse_from_rfc3339(at).ok();
     let at = time(crate::trajectory::step_at(notice));
-    let runs = || {
-        turn.segments.iter().filter_map(|segment| match segment {
-            TurnSegmentDto::Run(run) => Some(run),
-            _ => None,
-        })
-    };
-    runs()
+    left.iter()
         .rfind(|run| time(&run.started_at) <= at)
-        .or_else(|| runs().next())
+        .or_else(|| left.first())
         .map(|run| run.id.as_str())
 }
 

@@ -376,6 +376,49 @@ it("shows a compaction between the steps of an open run, once", async () => {
   ).toBe(true)
 })
 
+/** The compacted turn with places, its compaction in the millisecond that the second run began. */
+function aTurnCompactedAsTheNextRunBegan() {
+  const made = aCompactedTurn()
+  const { turn, first, compaction, second, third } = made
+  compaction.created_at = third.created_at
+  const steps = [first, compaction, second, ...turn.shown, third]
+  steps.forEach((step, place) => {
+    step.place = place
+  })
+  return made
+}
+
+it("shows a compaction under its own closed run when the next run began in the same millisecond", () => {
+  const { turn, first, third } = aTurnCompactedAsTheNextRunBegan()
+  const { container } = renderTurn(turn)
+  expect(
+    inOrder(
+      container.querySelector(`[data-run-id="${first.id}"] [data-run-handle]`),
+      screen.getByText("Compacted the context"),
+      screen.getByText("Between the runs"),
+      container.querySelector(`[data-run-id="${third.id}"]`),
+    ),
+  ).toBe(true)
+})
+
+it("shows a compaction once in its open run when the next run began in the same millisecond", async () => {
+  const { turn, first, compaction, second } = aTurnCompactedAsTheNextRunBegan()
+  daemonFetch.mockResolvedValue(
+    Response.json({ steps: [first, compaction, second], earlier_steps: 0 }),
+  )
+  const { container } = renderTurn(turn, { folds: { [first.id]: true } })
+  await waitFor(() =>
+    expect(container.querySelector(`[data-step-id="${second.id}"]`)).not.toBeNull(),
+  )
+  expect(
+    inOrder(
+      container.querySelector(`[data-step-id="${first.id}"]`),
+      screen.getByText("Compacted the context"),
+      container.querySelector(`[data-step-id="${second.id}"]`),
+    ),
+  ).toBe(true)
+})
+
 // A message step id is `<id>:output:<n>`: it sorts by text against no other step id.
 const LATE_RUN = "01m8j2773fb0ft5khqytg9sa79"
 const EARLY_MESSAGE = "01m8j275d71p1zbxwyatjdch3h:output:79"

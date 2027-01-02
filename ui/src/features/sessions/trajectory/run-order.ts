@@ -106,14 +106,33 @@ export function inTime<T extends StepDto>(notices: readonly T[]): T[] {
 }
 
 /**
- * The id of the run that a notice came in: the last run that began no later
- * than the notice, else the first. A closed run has no steps to look in, so its
- * start decides. None where the turn has no run.
+ * The id of the run that a notice came in. The run that the notice opened is its
+ * own. Else the places of `steps`, the steps the console holds, leave out each
+ * run that starts after the notice or ends before it. Of the runs left, it is
+ * the last that began no later than the notice, else the first: an old host
+ * sends no place, and the console may not hold the step that ends a run. None
+ * where the turn has no run.
  */
-export function runOfNotice(notice: StepDto, segments: TurnDto["segments"]): string | undefined {
-  const at = Date.parse(notice.created_at)
+export function runOfNotice(
+  notice: StepDto,
+  segments: TurnDto["segments"],
+  steps: readonly StepDto[],
+): string | undefined {
   const runs = segments.filter((segment): segment is Run => segment.type === "run")
-  return (runs.findLast((run) => Date.parse(run.started_at) <= at) ?? runs[0])?.id
+  if (runs.some((run) => run.id === notice.id)) return notice.id
+  const placeOf = (id?: string | null) => steps.find((step) => step.id === id)?.place
+  const place = notice.place
+  const around =
+    place == null
+      ? runs
+      : runs.filter((run) => {
+          const start = placeOf(run.id) ?? placeOf(segments[segments.indexOf(run) - 1]?.id)
+          const end = placeOf(run.before)
+          return (start == null || start <= place) && (end == null || place < end)
+        })
+  const at = Date.parse(notice.created_at)
+  const left = around.length > 0 ? around : runs
+  return (left.findLast((run) => Date.parse(run.started_at) <= at) ?? left[0])?.id
 }
 
 /** Old hosts retain the order of their lists. */

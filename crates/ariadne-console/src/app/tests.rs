@@ -7399,6 +7399,23 @@ fn a_notice_shows_under_the_closed_run_it_came_in() {
 }
 
 #[test]
+fn a_notice_stays_in_its_run_when_the_next_run_began_in_the_same_millisecond() {
+    let mut value = two_runs_and_their_notices();
+    value["state"] = json!("completed");
+    value["steps"] = json!([]);
+    value["shown"][0]["place"] = json!(4);
+    for (notice, place) in [(0, 2), (1, 1)] {
+        value["notices"][notice]["place"] = json!(place);
+        value["notices"][notice]["created_at"] = value["segments"][2]["started_at"].clone();
+    }
+    let screen = draw(&app_with(vec![value]), 100, 35);
+    let at = |text: &str| row_of(&screen, text);
+    assert!(at("2 tools") < at("context compacted"), "{screen:#?}");
+    assert!(at("context compacted") < at("Rate limited"), "{screen:#?}");
+    assert!(at("Rate limited") < at("Between the runs"), "{screen:#?}");
+}
+
+#[test]
 fn a_notice_shows_between_the_steps_of_an_open_run() {
     let mut app = app_with(vec![two_runs_and_their_notices()]);
     let handle = row_of(&draw(&app, 100, 35), "Ran 2 commands");

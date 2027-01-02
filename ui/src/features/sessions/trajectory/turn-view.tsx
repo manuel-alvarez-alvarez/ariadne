@@ -218,7 +218,7 @@ export const TurnView = memo(function TurnView({
   // Each notice draws with the run it came in; a turn with no run draws them last.
   const notices = inTime(turn.notices.filter(isNotice)).map((step) => ({
     step,
-    run: runOfNotice(step, segments),
+    run: runOfNotice(step, segments, steps),
   }))
 
   // A run of a turn with no segments opens with the turn: the reader asked to read its steps.

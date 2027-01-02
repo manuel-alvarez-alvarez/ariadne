@@ -27,6 +27,7 @@ None.
 ### Modified Capabilities
 
 - `sessions-terminals-and-logs`: a notice has a place in its turn.
+- `desktop-app`: the key of a notice comes after the key of its run.
 
 ## Impact
 
