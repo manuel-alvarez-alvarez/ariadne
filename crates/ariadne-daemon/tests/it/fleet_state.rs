@@ -194,8 +194,9 @@ async fn an_old_host_gets_no_fleet_push() {
     source.state.hosts.start();
     // The source asks for the capabilities before it pushes: once it has
     // read them, a push would follow at once.
+    // The host sync reads them too, once.
     eventually(TIMEOUT, "the source to read the capabilities", || async {
-        wire.protocol_reads.load(Ordering::SeqCst) >= 1
+        wire.protocol_reads.load(Ordering::SeqCst) >= 2
     })
     .await;
     assert_quiet(async || assert_eq!(wire.count(), 0)).await;
@@ -1056,11 +1057,16 @@ async fn a_host_that_stays_unsupported_through_a_lag_is_not_asked_again() {
     wire.not_found.store(true, Ordering::SeqCst);
     let _ = source.goal().await;
     source.state.hosts.start();
-    eventually(TIMEOUT, "the refused push", || async { wire.count() == 1 }).await;
+    // The fleet push and the host sync each read the protocol once.
+    let reads = || wire.protocol_reads.load(Ordering::SeqCst);
+    eventually(TIMEOUT, "the refused push", || async {
+        wire.count() == 1 && reads() == 2
+    })
+    .await;
     make_the_pusher_lag(&source).await;
     assert_quiet(async || {
         assert_eq!(wire.count(), 1);
-        assert_eq!(wire.protocol_reads.load(Ordering::SeqCst), 1);
+        assert_eq!(reads(), 2);
     })
     .await;
 }

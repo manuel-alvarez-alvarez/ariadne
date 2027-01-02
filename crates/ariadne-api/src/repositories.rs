@@ -3,7 +3,7 @@
 //! A repository is a checkout and a base branch. It also supplies the
 //! workflow that a new goal runs on where its request does not name one.
 
-use ariadne_core::{ForgeKind, PermissionMode};
+use ariadne_core::{ForgeKind, Landing, PermissionMode, SpecificationTool};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
@@ -17,6 +17,16 @@ pub struct RepositoryDto {
     #[schema(example = "develop-review-merge")]
     pub default_workflow: String,
     pub id: String,
+    /// Where the finished work of a task goes. A daemon of an older release
+    /// sends none.
+    #[schema(required = true)]
+    #[serde(default)]
+    pub landing: Landing,
+    /// The tool of the specifications of this repository. A daemon of an
+    /// older release sends none.
+    #[schema(required = true)]
+    #[serde(default)]
+    pub specification: SpecificationTool,
     /// Absolute path of the checkout.
     pub path: String,
     pub base_branch: String,
@@ -174,6 +184,14 @@ pub struct CreateRepositoryRequest {
     /// Omit for `auto`.
     #[serde(default)]
     pub permission_mode: Option<PermissionMode>,
+    /// Omit for `merge`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(value_type = Option<Landing>)]
+    pub landing: Option<String>,
+    /// Omit for `openspec`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(value_type = Option<SpecificationTool>)]
+    pub specification: Option<String>,
     /// The forge integration to set up once the remote is detected.
     #[serde(default)]
     pub forge: Option<ForgeUpdate>,
@@ -202,6 +220,14 @@ pub struct CloneRepositoryRequest {
     /// `known_hosts` file of the user.
     #[serde(default)]
     pub known_hosts: Option<String>,
+    /// Omit for `merge`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(value_type = Option<Landing>)]
+    pub landing: Option<String>,
+    /// Omit for `openspec`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(value_type = Option<SpecificationTool>)]
+    pub specification: Option<String>,
 }
 
 /// Partial update; absent fields stay unchanged.
@@ -220,6 +246,14 @@ pub struct UpdateRepositoryRequest {
     /// Absent = unchanged.
     #[serde(default)]
     pub permission_mode: Option<PermissionMode>,
+    /// Absent = unchanged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(value_type = Option<Landing>)]
+    pub landing: Option<String>,
+    /// Absent = unchanged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(value_type = Option<SpecificationTool>)]
+    pub specification: Option<String>,
     /// Absent = unchanged.
     #[serde(default)]
     pub forge: Option<ForgeUpdate>,

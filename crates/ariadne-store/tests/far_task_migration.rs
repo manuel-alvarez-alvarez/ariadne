@@ -74,6 +74,8 @@ async fn an_upgrade_keeps_two_active_linked_goals_of_one_origin() {
     let repo = store
         .create_repository(ariadne_store::NewRepository {
             auto_merge: None,
+            landing: None,
+            specification: None,
             default_workflow: None,
             path: dir.path().join("repo").display().to_string(),
             base_branch: "main".into(),

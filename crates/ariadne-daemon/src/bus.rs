@@ -701,6 +701,8 @@ mod tests {
         let repository = store
             .create_repository(NewRepository {
                 auto_merge: None,
+                landing: None,
+                specification: None,
                 default_workflow: None,
                 path: "/tmp/probe".into(),
                 base_branch: "main".into(),

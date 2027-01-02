@@ -365,6 +365,34 @@ async fn host_ls_shows_remote_and_sync_state_of_each_host() {
     server.abort();
 }
 
+/// A host of the release before prints its one problem, which says to update
+/// it.
+#[tokio::test]
+async fn a_host_to_update_prints_one_problem() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = format!("http://{}", listener.local_addr().unwrap());
+    let message = "update Ariadne on host old: it takes no workflow and neither repository option";
+    let error = format!("workflows: {message}");
+    let registry = json!([
+        {"name":"local","kind":"local","status":"ready","endpoint":endpoint,"error":null,"remote":null,"sync":{"state":"in_sync","error":null,"missing_repositories":[],"skipped_permissions":0}},
+        {"name":"old","kind":"direct","status":"ready","endpoint":"http://127.0.0.1:1","error":null,"remote":null,"sync":{"state":"failed","error":error,"missing_repositories":[],"skipped_permissions":0,
+         "problems":[{"kind":"failure","item":"workflows","message":message,"at":"2027-01-02T10:00:00Z","attempts":3}]}}
+    ]);
+    let app = Router::new().route("/v1/hosts", get(move || async move { Json(registry) }));
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let output = tokio::process::Command::new(env!("CARGO_BIN_EXE_ariadne"))
+        .args(["--endpoint", &endpoint, "host", "ls", "--no-trunc"])
+        .env("ARIADNE_TELEMETRY", "off")
+        .output()
+        .await
+        .unwrap();
+    let table = String::from_utf8_lossy(&output.stdout).into_owned();
+    assert_eq!(table.matches(message).count(), 1, "{table}");
+    let old = table.lines().find(|l| l.starts_with("old")).unwrap();
+    assert!(old.contains(&error), "{table}");
+    server.abort();
+}
+
 /// `host ls` shows each host's stats, its worst pressure level and its
 /// hold. A host that sends no stats shows `-` in each of them.
 #[tokio::test]

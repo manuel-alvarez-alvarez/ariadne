@@ -32,6 +32,7 @@ pub(super) async fn protocol(State(state): State<AppState>) -> ApiResult<Json<Re
             ariadne_api::tasks::TASK_MOVES.into(),
             ariadne_api::tasks::NAMED_BASE.into(),
             ariadne_api::tasks::TASK_TITLES.into(),
+            ariadne_api::tasks::TASK_TREE.into(),
             "sync-digest-v1".into(),
             ariadne_api::fleet::FLEET_STATE.into(),
         ],

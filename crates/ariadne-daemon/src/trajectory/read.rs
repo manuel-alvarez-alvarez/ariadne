@@ -1168,6 +1168,8 @@ mod tests {
         let repository = store
             .create_repository(ariadne_store::NewRepository {
                 auto_merge: None,
+                landing: None,
+                specification: None,
                 default_workflow: None,
                 path: "/tmp/probe".into(),
                 base_branch: "main".into(),

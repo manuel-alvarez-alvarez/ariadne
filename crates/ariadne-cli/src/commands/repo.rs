@@ -8,7 +8,7 @@ use ariadne_api::repositories::{
     UpdateRepositoryRequest,
 };
 use ariadne_client::Client;
-use ariadne_core::PermissionMode;
+use ariadne_core::{Landing, PermissionMode, SpecificationTool};
 use clap::{Args, ValueEnum};
 use serde_json::json;
 
@@ -29,6 +29,8 @@ const LS: &[Column] = &[
     col("branch", 24).rank(3),
     col("permissions", UNCAPPED).rank(2),
     col("workflow", UNCAPPED).rank(1),
+    col("landing", UNCAPPED).rank(1),
+    col("specification", UNCAPPED).rank(1),
     col("forge", 40).rank(2),
     col("auto-merge", UNCAPPED).rank(2),
     col("description", 40).rank(0),
@@ -105,6 +107,13 @@ pub(crate) enum RepoCommand {
         /// develop-review-merge)
         #[arg(long, add = clap_complete::engine::ArgValueCandidates::new(crate::complete::workflow_names))]
         workflow: Option<String>,
+        /// Where finished work goes: a squash merge onto the base, or a
+        /// request into it (default: merge)
+        #[arg(long, value_enum)]
+        landing: Option<Landing>,
+        /// The tool of the specifications (default: openspec)
+        #[arg(long, value_enum)]
+        specification: Option<SpecificationTool>,
         #[command(flatten)]
         forge: ForgeArgs,
     },
@@ -141,6 +150,13 @@ pub(crate) enum RepoCommand {
         /// New default workflow for the goals created in it from now on
         #[arg(long, add = clap_complete::engine::ArgValueCandidates::new(crate::complete::workflow_names))]
         workflow: Option<String>,
+        /// New place for finished work: a squash merge onto the base, or a
+        /// request into it
+        #[arg(long, value_enum)]
+        landing: Option<Landing>,
+        /// New tool of the specifications
+        #[arg(long, value_enum)]
+        specification: Option<SpecificationTool>,
         #[command(flatten)]
         forge: ForgeArgs,
     },
@@ -159,48 +175,57 @@ pub(crate) enum RepoCommand {
 /// (hosts, "Refused synced-setting commands on a host"), and what the command
 /// takes on a named host instead.
 pub(crate) fn synced_flag(cmd: &RepoCommand) -> Option<(&'static str, &'static str)> {
-    let (branch, description, permission_mode, workflow, auto_merge, forge, takes) = match cmd {
-        RepoCommand::Add {
-            description,
-            permission_mode,
-            workflow,
-            auto_merge,
-            forge,
-            ..
-        } => (
-            false,
-            description,
-            permission_mode,
-            workflow,
-            auto_merge,
-            forge,
-            "PATH and --branch",
-        ),
-        RepoCommand::Update {
-            branch,
-            description,
-            permission_mode,
-            workflow,
-            auto_merge,
-            forge,
-            ..
-        } => (
-            branch.is_some(),
-            description,
-            permission_mode,
-            workflow,
-            auto_merge,
-            forge,
-            "ID and --path",
-        ),
-        RepoCommand::Ls | RepoCommand::Inspect { .. } | RepoCommand::Rm { .. } => return None,
-    };
+    let (branch, description, permission_mode, workflow, auto_merge, options, forge, takes) =
+        match cmd {
+            RepoCommand::Add {
+                description,
+                permission_mode,
+                workflow,
+                auto_merge,
+                landing,
+                specification,
+                forge,
+                ..
+            } => (
+                false,
+                description,
+                permission_mode,
+                workflow,
+                auto_merge,
+                (landing, specification),
+                forge,
+                "PATH and --branch",
+            ),
+            RepoCommand::Update {
+                branch,
+                description,
+                permission_mode,
+                workflow,
+                auto_merge,
+                landing,
+                specification,
+                forge,
+                ..
+            } => (
+                branch.is_some(),
+                description,
+                permission_mode,
+                workflow,
+                auto_merge,
+                (landing, specification),
+                forge,
+                "ID and --path",
+            ),
+            RepoCommand::Ls | RepoCommand::Inspect { .. } | RepoCommand::Rm { .. } => return None,
+        };
     [
         ("branch", branch),
         ("description", description.is_some()),
         ("permission-mode", permission_mode.is_some()),
         ("workflow", workflow.is_some()),
         ("auto-merge", auto_merge.is_some()),
+        ("landing", options.0.is_some()),
+        ("specification", options.1.is_some()),
         ("forge", forge.forge.is_some()),
     ]
     .into_iter()
@@ -229,6 +254,8 @@ pub(crate) async fn run(client: &Client, cmd: RepoCommand, format: Format) -> Re
             description,
             permission_mode,
             workflow,
+            landing,
+            specification,
             forge,
         } => {
             let repo: RepositoryDto = client
@@ -241,7 +268,8 @@ pub(crate) async fn run(client: &Client, cmd: RepoCommand, format: Format) -> Re
                         base_branch: branch,
                         description,
                         permission_mode,
-
+                        landing: landing.map(|v| v.as_str().into()),
+                        specification: specification.map(|v| v.as_str().into()),
                         forge: forge.update(),
                     },
                 )
@@ -272,6 +300,8 @@ pub(crate) async fn run(client: &Client, cmd: RepoCommand, format: Format) -> Re
             description,
             permission_mode,
             workflow,
+            landing,
+            specification,
             forge,
         } => {
             let id = resolve::id(client, Kind::Repo, &id).await?;
@@ -285,7 +315,8 @@ pub(crate) async fn run(client: &Client, cmd: RepoCommand, format: Format) -> Re
                         base_branch: branch,
                         description,
                         permission_mode,
-
+                        landing: landing.map(|v| v.as_str().into()),
+                        specification: specification.map(|v| v.as_str().into()),
                         forge: forge.update(),
                     },
                 )
@@ -324,6 +355,8 @@ fn ls_row(r: &RepositoryDto, now: chrono::DateTime<chrono::Utc>) -> Vec<String> 
         r.base_branch.clone(),
         r.permission_mode.as_str().into(),
         r.default_workflow.clone(),
+        r.landing.as_str().into(),
+        r.specification.as_str().into(),
         r.forge.as_ref().map_or_else(|| "-".into(), forge_label),
         switch_label(r.auto_merge).into(),
         r.description.clone().unwrap_or_else(|| "-".into()),
@@ -357,6 +390,8 @@ fn inspect_rows(r: &RepositoryDto, tunnel: Option<&ForgeTunnelDto>) -> Vec<(&'st
         ("branch", r.base_branch.clone().into()),
         ("permissions", r.permission_mode.as_str().into()),
         ("default workflow", r.default_workflow.clone().into()),
+        ("landing", r.landing.as_str().into()),
+        ("specification", r.specification.as_str().into()),
         ("auto merge", r.auto_merge.to_string().into()),
         (
             "description",
@@ -687,7 +722,7 @@ mod tests {
                 "merge"
             ])
             .is_err(),
-            "how a task ends is its workflow's gates, not a repository flag"
+            "the flag of the landing is `--landing`"
         );
 
         assert_eq!(
@@ -699,6 +734,8 @@ mod tests {
         );
         let with_workflow = RepositoryDto {
             auto_merge: false,
+            landing: Default::default(),
+            specification: Default::default(),
             default_workflow: "develop-review-pr".into(),
             ..fixtures::repository("01A", "/r", "main")
         };
@@ -709,6 +746,53 @@ mod tests {
             )
             .contains("develop-review-pr")
         );
+    }
+
+    #[test]
+    fn a_repository_shows_its_landing_and_its_tool() {
+        let r = RepositoryDto {
+            landing: ariadne_core::Landing::Pr,
+            ..fixtures::repository("01A", "/repos/widgets", "main")
+        };
+        let row = ls_row(&r, chrono::Utc::now());
+        let cell = |header: &str| &row[LS.iter().position(|c| c.header == header).unwrap()];
+        assert_eq!(cell("landing"), "pr");
+        assert_eq!(cell("specification"), "openspec");
+
+        let block = crate::output::kv_block(&inspect_rows(&r, None), &crate::output::View::plain());
+        for (label, value) in [("landing", "pr"), ("specification", "openspec")] {
+            assert!(
+                block
+                    .lines()
+                    .any(|l| l.starts_with(label) && l.trim_end().ends_with(value)),
+                "{block}"
+            );
+        }
+    }
+
+    /// The two options are synced settings, so a named host refuses them.
+    #[test]
+    fn the_two_options_are_refused_on_a_named_host() {
+        #[derive(clap::Parser)]
+        struct Repo {
+            #[command(subcommand)]
+            command: RepoCommand,
+        }
+        for (argv, flag) in [
+            (["repo", "add", "/r", "--landing", "pr"], "landing"),
+            (["repo", "update", "01R", "--landing", "pr"], "landing"),
+            (
+                ["repo", "update", "01R", "--specification", "openspec"],
+                "specification",
+            ),
+        ] {
+            let parsed = <Repo as clap::Parser>::try_parse_from(argv).expect("parses");
+            assert_eq!(
+                synced_flag(&parsed.command).map(|(flag, _)| flag),
+                Some(flag),
+                "{argv:?}"
+            );
+        }
     }
 
     #[test]

@@ -112,6 +112,8 @@ dto! {
 
     pub(crate) fn repository_dto(r: store::Repository) -> RepositoryDto {
         permission_mode: r.permission_mode(),
+        landing: r.landing(),
+        specification: r.specification(),
 
         forge: r.forge.map(forge_dto),
         .. id, path, base_branch, description, default_workflow, auto_merge, created_at, updated_at

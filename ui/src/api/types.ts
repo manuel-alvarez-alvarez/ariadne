@@ -26,6 +26,8 @@ export type SetTunnelRequest = Schemas["SetTunnelRequest"]
 export type ForgeDetectionDto = Schemas["ForgeDetectionDto"]
 export type DetectForgeRequest = Schemas["DetectForgeRequest"]
 export type PermissionMode = Schemas["PermissionMode"]
+export type Landing = Schemas["Landing"]
+export type SpecificationTool = Schemas["SpecificationTool"]
 
 export type TaskDto = Schemas["TaskDto"]
 export type TaskPageDto = Schemas["TaskPageDto"]

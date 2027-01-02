@@ -916,6 +916,8 @@ async fn auto_merge_mutations(rollup: &str, expect_one: bool) -> (usize, Vec<Str
             &task.repo_id,
             ariadne_store::RepositoryUpdate {
                 auto_merge: Some(true),
+                landing: None,
+                specification: None,
                 ..Default::default()
             },
         )
@@ -1038,6 +1040,8 @@ async fn auto_merge_waits_for_a_draft_to_be_marked_ready() {
             &task.repo_id,
             ariadne_store::RepositoryUpdate {
                 auto_merge: Some(true),
+                landing: None,
+                specification: None,
                 ..Default::default()
             },
         )

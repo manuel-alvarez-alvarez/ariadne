@@ -4609,9 +4609,11 @@ export interface components {
              *     `known_hosts` file of the user.
              */
             known_hosts?: string | null;
+            landing?: components["schemas"]["Landing"] | null;
             /** @description The repository name: the last part of the destination. */
             name: string;
             owner: string;
+            specification?: components["schemas"]["SpecificationTool"] | null;
             /**
              * @description The Git remote URL to clone from. It must name the forge repository
              *     below, over the network: no local path or `file://` URL.
@@ -4877,12 +4879,14 @@ export interface components {
             default_workflow?: string | null;
             description?: string | null;
             forge?: components["schemas"]["ForgeUpdate"] | null;
+            landing?: components["schemas"]["Landing"] | null;
             /**
              * @description Absolute path of an existing git work tree.
              * @example /home/me/dev/ariadne
              */
             path: string;
             permission_mode?: components["schemas"]["PermissionMode"] | null;
+            specification?: components["schemas"]["SpecificationTool"] | null;
         };
         CreateSkillRequest: {
             /**
@@ -5953,6 +5957,12 @@ export interface components {
             repository_id: string;
         };
         /**
+         * @description Where the finished work of a task goes in its repository
+         *     (repositories-branches-and-worktrees).
+         * @enum {string}
+         */
+        Landing: "merge" | "pr";
+        /**
          * @description One user choice or denial of an ACP permission request, keyed by the
          *     repository, the tool name, the level and the normalized input.
          */
@@ -6930,6 +6940,11 @@ export interface components {
             description?: string | null;
             forge?: components["schemas"]["ForgeDto"] | null;
             id: string;
+            /**
+             * @description Where the finished work of a task goes. A daemon of an older release
+             *     sends none.
+             */
+            landing: components["schemas"]["Landing"];
             /** @description Absolute path of the checkout. */
             path: string;
             /**
@@ -6937,6 +6952,11 @@ export interface components {
              *     answered.
              */
             permission_mode: components["schemas"]["PermissionMode"];
+            /**
+             * @description The tool of the specifications of this repository. A daemon of an
+             *     older release sends none.
+             */
+            specification: components["schemas"]["SpecificationTool"];
             updated_at: string;
         };
         /**
@@ -7498,6 +7518,13 @@ export interface components {
             id: string;
             task_id: string;
         };
+        /**
+         * @description The table of the specification tools that Ariadne knows, one entry for each
+         *     (specification-tools). The name of a tool is a value of the `specification`
+         *     option of a repository, and the name of its skill.
+         * @enum {string}
+         */
+        SpecificationTool: "openspec";
         /**
          * @description Body of `POST /v1/tasks/{id}/explanations` and of
          *     `POST /v1/pull-requests/{id}/explanations`.
@@ -8471,8 +8498,10 @@ export interface components {
             /** @description New description, or empty to clear it. Absent = unchanged. */
             description?: string | null;
             forge?: components["schemas"]["ForgeUpdate"] | null;
+            landing?: components["schemas"]["Landing"] | null;
             path?: string | null;
             permission_mode?: components["schemas"]["PermissionMode"] | null;
+            specification?: components["schemas"]["SpecificationTool"] | null;
         };
         /** @description Explicit updates use the selected worker's saved SSH connection. */
         UpdateRequest: {
@@ -12430,7 +12459,7 @@ export interface operations {
                     "application/json": components["schemas"]["RepositoryDto"];
                 };
             };
-            /** @description not an absolute path, not a git work tree, an unknown branch, or a forge pin that is no catalog model */
+            /** @description not an absolute path, not a git work tree, an unknown branch, a forge pin that is no catalog model, or an option value that is not permitted */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -12476,7 +12505,7 @@ export interface operations {
                     "application/json": components["schemas"]["RepositoryDto"];
                 };
             };
-            /** @description a name or URL that cannot be used, or a branch the checkout does not have */
+            /** @description a name or URL that cannot be used, a branch the checkout does not have, or an option value that is not permitted */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -12551,7 +12580,7 @@ export interface operations {
                     "application/json": components["schemas"]["RepositoryDto"];
                 };
             };
-            /** @description not an absolute path, not a git work tree, an unknown branch, or a forge pin that is no catalog model */
+            /** @description not an absolute path, not a git work tree, an unknown branch, a forge pin that is no catalog model, or an option value that is not permitted */
             400: {
                 headers: {
                     [name: string]: unknown;

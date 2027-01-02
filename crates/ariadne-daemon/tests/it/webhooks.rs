@@ -724,6 +724,8 @@ async fn startup_checks_a_stored_hook_without_creating_another_and_fetches_once(
         .create_repository_with_forge(
             NewRepository {
                 auto_merge: None,
+                landing: None,
+                specification: None,
                 default_workflow: None,
                 path: "/test/widgets".into(),
                 base_branch: "main".into(),

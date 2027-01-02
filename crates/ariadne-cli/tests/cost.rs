@@ -55,6 +55,8 @@ fn goal(total: TokenUsageDto, orchestrator: TokenUsageDto, agent: TokenUsageDto)
             description: None,
             default_workflow: "develop-review-merge".into(),
             auto_merge: false,
+            landing: Default::default(),
+            specification: Default::default(),
             permission_mode: ariadne_core::PermissionMode::Ask,
             forge: None,
             created_at: NOW.into(),

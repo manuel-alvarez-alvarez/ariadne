@@ -301,6 +301,8 @@ export function aRepository(overrides: Partial<RepositoryDto> = {}): RepositoryD
     description: "The orchestrator itself.",
     permission_mode: "auto",
     default_workflow: "build-test",
+    landing: "merge",
+    specification: "openspec",
     forge: null,
     created_at: STAMP,
     updated_at: STAMP,

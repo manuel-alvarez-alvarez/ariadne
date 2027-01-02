@@ -129,6 +129,48 @@ wire_enum! { PermissionMode, "permission mode", [
     Auto = "auto", Ask = "ask", Learn = "learn", Ai = "ai",
 ]}
 
+/// Where the finished work of a task goes in its repository
+/// (repositories-branches-and-worktrees).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[cfg_attr(
+    feature = "clap",
+    derive(clap::ValueEnum),
+    value(rename_all = "kebab-case")
+)]
+#[serde(rename_all = "snake_case")]
+pub enum Landing {
+    /// A squash merge onto the base.
+    #[default]
+    Merge,
+    /// A request into the base.
+    Pr,
+}
+
+wire_enum! { Landing, "landing", [
+    Merge = "merge", Pr = "pr",
+]}
+
+/// The table of the specification tools that Ariadne knows, one entry for each
+/// (specification-tools). The name of a tool is a value of the `specification`
+/// option of a repository, and the name of its skill.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[cfg_attr(
+    feature = "clap",
+    derive(clap::ValueEnum),
+    value(rename_all = "kebab-case")
+)]
+#[serde(rename_all = "snake_case")]
+pub enum SpecificationTool {
+    #[default]
+    Openspec,
+}
+
+wire_enum! { SpecificationTool, "specification tool", [
+    Openspec = "openspec",
+]}
+
 /// The forge a repository's remote is on (forge-integration): which CLI speaks
 /// to it. An enum, rather than an open string, so that a later forge is added
 /// as a new variant every match arm must answer for, not a string a caller

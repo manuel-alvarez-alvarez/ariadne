@@ -1551,6 +1551,8 @@ impl Harness {
         self.store
             .create_repository(NewRepository {
                 auto_merge: None,
+                landing: None,
+                specification: None,
                 default_workflow: None,
                 path: path.display().to_string(),
                 base_branch: "main".into(),
@@ -1568,6 +1570,8 @@ impl Harness {
                 &repo.id,
                 RepositoryUpdate {
                     auto_merge: None,
+                    landing: None,
+                    specification: None,
                     permission_mode: Some(mode),
                     ..Default::default()
                 },
@@ -3021,6 +3025,37 @@ pub(crate) fn sh(dir: &Path, cmd: &str) -> String {
         String::from_utf8_lossy(&output.stderr)
     );
     String::from_utf8_lossy(&output.stdout).trim().to_string()
+}
+
+/// `router`, whose protocol answer has no `task-tree-v1` while `before`
+/// holds: that of a daemon of the release before.
+pub(crate) fn of_the_release_before(
+    router: Router,
+    before: Arc<std::sync::atomic::AtomicBool>,
+) -> Router {
+    router.layer(axum::middleware::from_fn(
+        move |mut request: axum::extract::Request, next: axum::middleware::Next| {
+            let before = before.clone();
+            async move {
+                if request.uri().path() != "/v1/remote-tasks/protocol"
+                    || !before.load(std::sync::atomic::Ordering::SeqCst)
+                {
+                    return next.run(request).await;
+                }
+                request.headers_mut().remove(header::ACCEPT_ENCODING);
+                let answer = next.run(request).await;
+                let body = axum::body::to_bytes(answer.into_body(), usize::MAX)
+                    .await
+                    .unwrap();
+                let mut protocol: serde_json::Value = serde_json::from_slice(&body).unwrap();
+                protocol["capabilities"]
+                    .as_array_mut()
+                    .unwrap()
+                    .retain(|capability| capability != "task-tree-v1");
+                axum::response::IntoResponse::into_response(axum::Json(protocol))
+            }
+        },
+    ))
 }
 
 #[cfg(test)]

@@ -756,6 +756,21 @@ has one, colors comments, strings, numbers and keywords for the common
 languages, and has a `Copy` button that copies the code as written. Diffs
 keep their green and red lines.
 
+## Repository options
+
+A repository has a landing option and a specification option. `repo add` and
+`repo update` set them:
+
+```sh
+ariadne repo add ~/projects/api --landing pr --specification openspec
+ariadne repo update <repo-id> --landing merge --specification openspec
+```
+
+`--landing` takes `merge` or `pr`. `--specification` takes `openspec`.
+`repo add` without these flags gives `merge` and `openspec`. `repo update`
+without them keeps both values. `repo ls` and `repo inspect` show both values.
+See [Options of a repository](configuration.md#options-of-a-repository).
+
 ## Work with tasks
 
 ```sh
@@ -1540,7 +1555,7 @@ The local daemon syncs these settings to every host.
 On a named host, these commands write the host's own settings:
 
 - `repo add PATH [--branch BRANCH]`, `repo update ID --path PATH` and `repo rm ID`.
-  A synced flag, such as `--description` or `--workflow`, is refused on a named host.
+  A synced flag, such as `--description`, `--workflow`, `--landing` or `--specification`, is refused on a named host.
 
 Some commands run on `local` only, and refuse `--host NAME` and `--host all`:
 
@@ -1580,7 +1595,7 @@ the built-in help screen.
 | `ai-gateway` | `ls`, `add NAME --base-url URL [--api-key KEY]`, `edit NAME [--base-url URL] [--api-key KEY\|--clear-api-key]`, `rm NAME`, `models NAME`, `coding ls NAME`, `coding add NAME MODEL...`, `coding rm NAME MODEL...`, `default [GATEWAY MODEL\|--clear]`. |
 | `skill` | `ls`, `get NAME`, `inspect NAME`, `create NAME [--file FILE]`, `set NAME [--file FILE]`, `reset NAME [-y]`, `rm NAME [-y]`. |
 | `workflow` | `ls`, `show NAME`, `check [--file FILE]`, `create NAME [--file FILE]`, `update NAME [--file FILE]`, `reset NAME [-y]`, `rm NAME [-y]`. |
-| `repo` | `ls`, `inspect ID`, `add PATH`, `update ID`, `rm ID [-y]`. Add and update use `--branch`, `--description`, `--permission-mode auto\|ask\|learn\|ai`, `--workflow`, and `--forge on\|off`; update also uses `--path`. |
+| `repo` | `ls`, `inspect ID`, `add PATH`, `update ID`, `rm ID [-y]`. Add and update use `--branch`, `--description`, `--permission-mode auto\|ask\|learn\|ai`, `--workflow`, `--landing merge\|pr`, `--specification openspec`, and `--forge on\|off`; update also uses `--path`. |
 | `goal` | `create --model AGENT:MODEL [--title] [-d\|--description] [--from-issue] [--repo REPO] [--effort] [--workflow] [--base BRANCH]`; `ls [--status STATUS,...] [-a] [--watch]`; `inspect`, `complete`, `cancel [-y]`, `rm [-y]`, and `attach` take an ID. |
 | `task` | `create [GOAL] [--title TEXT] --agent [STEP][:SKILLS]=MODEL[@EFFORT] [--description] [--depends-on]... [--repo] [--base BRANCH]` (the title is required with `GOAL`, and `--base` is only for a task with no goal); `update ID` accepts `--title`, `--description`, repeatable `--agent` and `--depends-on`, or `--clear-depends-on`; `ls` accepts `--goal`, repeatable `--status`, `-a`, `--step`, and `--watch`; `inspect`, `history`, `cancel [-y]`, `retry`, `rm [-y]` (a failed, finished or cancelled task), `move [--to HOST]`, `diff`, `attach [--seat] [--step]`, and `logs [--seat] [-f] [--steps] [--tail] [--since] [--kind]...` take an ID. |
 | `session` | `ls` accepts `--agent`, `--task`, `--goal`, `--pull-request`, repeatable `--status`, `--seat`, `--attention`, `--dir`, `--since`, `--until`, `--search`, `--limit`, `--cursor`, `-a`, and `--watch`; `switch ID --model AGENT:MODEL [--effort]`; `inspect ID`; `send ID TEXT`; `logs ID [-f] [--steps] [--tail] [--since] [--kind]...`; `resume ID`; `kill ID [-y]`. |

@@ -5247,7 +5247,7 @@
             }
           },
           "400": {
-            "description": "not an absolute path, not a git work tree, an unknown branch, or a forge pin that is no catalog model"
+            "description": "not an absolute path, not a git work tree, an unknown branch, a forge pin that is no catalog model, or an option value that is not permitted"
           },
           "409": {
             "description": "this path and base branch are already registered, `ai` was asked for while the AI permission model is off, or the forge integration cannot be enabled"
@@ -5294,7 +5294,7 @@
             }
           },
           "400": {
-            "description": "a name or URL that cannot be used, or a branch the checkout does not have"
+            "description": "a name or URL that cannot be used, a branch the checkout does not have, or an option value that is not permitted"
           },
           "409": {
             "description": "the destination holds other content, a path on the way is no real directory, or `gh` is not signed in to the forge host"
@@ -5374,7 +5374,7 @@
             }
           },
           "400": {
-            "description": "not an absolute path, not a git work tree, an unknown branch, or a forge pin that is no catalog model"
+            "description": "not an absolute path, not a git work tree, an unknown branch, a forge pin that is no catalog model, or an option value that is not permitted"
           },
           "404": {},
           "409": {
@@ -9581,12 +9581,34 @@
             ],
             "description": "`known_hosts` lines for the SSH host of `url`. Only the clone and the\nlater fetches of its checkout trust them, through\n`.git/ariadne-known-hosts` and `core.sshCommand`. The daemon writes no\n`known_hosts` file of the user."
           },
+          "landing": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Landing",
+                "description": "Omit for `merge`."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "name": {
             "type": "string",
             "description": "The repository name: the last part of the destination."
           },
           "owner": {
             "type": "string"
+          },
+          "specification": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SpecificationTool",
+                "description": "Omit for `openspec`."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "url": {
             "type": "string",
@@ -10381,6 +10403,17 @@
               }
             ]
           },
+          "landing": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Landing",
+                "description": "Omit for `merge`."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "path": {
             "type": "string",
             "description": "Absolute path of an existing git work tree.",
@@ -10391,6 +10424,17 @@
               {
                 "$ref": "#/components/schemas/PermissionMode",
                 "description": "Omit for `auto`."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "specification": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SpecificationTool",
+                "description": "Omit for `openspec`."
               },
               {
                 "type": "null"
@@ -13186,6 +13230,14 @@
           }
         }
       },
+      "Landing": {
+        "type": "string",
+        "description": "Where the finished work of a task goes in its repository\n(repositories-branches-and-worktrees).",
+        "enum": [
+          "merge",
+          "pr"
+        ]
+      },
       "LearnedPermissionDto": {
         "type": "object",
         "description": "One user choice or denial of an ACP permission request, keyed by the\nrepository, the tool name, the level and the normalized input.",
@@ -15577,6 +15629,8 @@
         "required": [
           "default_workflow",
           "id",
+          "landing",
+          "specification",
           "path",
           "base_branch",
           "permission_mode",
@@ -15619,6 +15673,10 @@
           "id": {
             "type": "string"
           },
+          "landing": {
+            "$ref": "#/components/schemas/Landing",
+            "description": "Where the finished work of a task goes. A daemon of an older release\nsends none."
+          },
           "path": {
             "type": "string",
             "description": "Absolute path of the checkout."
@@ -15626,6 +15684,10 @@
           "permission_mode": {
             "$ref": "#/components/schemas/PermissionMode",
             "description": "How the ACP permission requests of every session in this checkout are\nanswered."
+          },
+          "specification": {
+            "$ref": "#/components/schemas/SpecificationTool",
+            "description": "The tool of the specifications of this repository. A daemon of an\nolder release sends none."
           },
           "updated_at": {
             "type": "string"
@@ -17035,6 +17097,13 @@
             "type": "string"
           }
         }
+      },
+      "SpecificationTool": {
+        "type": "string",
+        "description": "The table of the specification tools that Ariadne knows, one entry for each\n(specification-tools). The name of a tool is a value of the `specification`\noption of a repository, and the name of its skill.",
+        "enum": [
+          "openspec"
+        ]
       },
       "StartExplanationRequest": {
         "type": "object",
@@ -19780,6 +19849,17 @@
               }
             ]
           },
+          "landing": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Landing",
+                "description": "Absent = unchanged."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "path": {
             "type": [
               "string",
@@ -19790,6 +19870,17 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/PermissionMode",
+                "description": "Absent = unchanged."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "specification": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SpecificationTool",
                 "description": "Absent = unchanged."
               },
               {

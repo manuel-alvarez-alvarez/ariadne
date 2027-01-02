@@ -55,6 +55,8 @@ mod tests {
             store
                 .create_repository(NewRepository {
                     auto_merge: None,
+                    landing: None,
+                    specification: None,
                     default_workflow: None,
                     path: format!("/tmp/repo-{n}"),
                     base_branch: "main".to_string(),

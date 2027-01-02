@@ -371,12 +371,27 @@ describe("RepositoriesPage", () => {
     expect(repository.querySelector("svg.lucide-git-branch")).not.toBeNull()
     expect(repository.querySelectorAll("button")).toHaveLength(1)
     expect(within(repository).queryByRole("group")).toBeNull()
-    expect(setup.textContent).toBe("WorkflowreleasePermissionsLearn")
+    expect(setup.textContent).toBe("WorkflowreleaseLandingMergeSpecOpenSpecPermissionsLearn")
     const workflow = within(setup).getByRole("link", { name: "Workflow: release" })
     expect(workflow.textContent).toBe("release")
     const mode = within(setup).getByRole("group", { name: "Permission mode: Learn" })
     expect(mode.textContent).toBe("Learn")
     for (const pill of [workflow, mode]) expect(pill.querySelector("svg")).not.toBeNull()
+  })
+
+  it("shows the landing and the tool of each repository", async () => {
+    stubDaemon([ARIADNE, { ...SANDBOX, landing: "pr" }])
+    renderScreen(<RepositoriesPage />)
+
+    for (const [path, landing] of [
+      [ARIADNE.path, "Merge"],
+      [SANDBOX.path, "Request"],
+    ] as const) {
+      const row = within((await screen.findByTitle(path)).closest("tr") as HTMLElement)
+      expect(row.getByRole("group", { name: `Landing: ${landing}` }).textContent).toBe(landing)
+      const tool = row.getByRole("group", { name: "Specification: OpenSpec" })
+      expect(tool.textContent).toBe("OpenSpec")
+    }
   })
 
   it.each([

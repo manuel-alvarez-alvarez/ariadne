@@ -263,6 +263,29 @@ One forward carries everything both ways: requests, event streams and
 answers. A client on this machine uses the `endpoint` as if the far daemon
 were local.
 
+## Options of a repository
+
+Each repository has two options:
+
+| Option | Values | Default | What it says |
+| --- | --- | --- | --- |
+| `landing` | `merge`, `pr` | `merge` | How the work of a task lands: a merge, or a pull request. |
+| `specification` | `openspec` | `openspec` | The tool that holds the specification of the repository. |
+
+Set them when you register the repository, or change them later:
+
+```sh
+ariadne repo add ~/projects/api --landing pr --specification openspec
+ariadne repo update <repo-id> --landing merge
+```
+
+The repository dialog of the desktop app has the selects **Landing** (**Merge**
+or **Request**) and **Specification**. The daemon refuses each other value, and
+the refusal names the permitted values.
+
+At the upgrade, a repository whose default workflow is `develop-review-pr` gets
+`pr`. Each other repository gets `merge`. Each repository gets `openspec`.
+
 ## What this daemon pushes to each host
 
 Make your changes on the local daemon. It pushes them to every host, and a
@@ -281,8 +304,8 @@ host's own API:
   model refuses them and shows the reason, and the daemon tries again. A host
   that is on takes them, and shows `unavailable`.
 - the settings of each repository the host has a checkout of: the default
-  workflow, the base branch, the description, the permission mode and
-  whether the forge integration is on.
+  workflow, the landing, the specification tool, the base branch, the
+  description, the permission mode and whether the forge integration is on.
 
 Skills include their registered document and supporting files under their skill directory.
 The transfer preserves nested paths and executable scripts. File changes and removals
@@ -331,6 +354,13 @@ The push also carries these settings of `local`, with no restart of the host:
 
 A host that refuses one of these pushes is `failed`, with the reason in
 `error`. The daemon tries the push again as for any other failed push.
+
+A host of an earlier release does not list `task-tree-v1` in the capabilities of
+`GET /v1/remote-tasks/protocol`. The daemon pushes no workflow to it, and no
+default workflow, landing or specification tool of a repository. It pushes each
+other item. The host is `failed`, with one problem that says to update Ariadne
+on that host. The Hosts screen and `ariadne host ls` show this problem. After
+the update, the host gets the workflows and the options.
 
 A repository matches by its forge: the same `owner/repo` on the same forge.
 The host keeps its own checkout path.

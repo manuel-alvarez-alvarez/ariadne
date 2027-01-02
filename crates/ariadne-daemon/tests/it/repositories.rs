@@ -14,7 +14,7 @@ use axum::http::StatusCode;
 use ariadne_api::goals::GoalDto;
 use ariadne_api::repositories::RepositoryDto;
 use ariadne_api::stream::DomainEvent;
-use ariadne_core::PermissionMode;
+use ariadne_core::{Landing, PermissionMode, SpecificationTool};
 
 use common::{delete, get, harness, next_event, post_json, put_json, sh};
 
@@ -457,4 +457,179 @@ async fn a_repository_carries_its_permission_mode() {
         ))
         .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+}
+
+/// Register a fresh checkout of `h` with the other fields of `body`.
+async fn registered(h: &common::Harness, body: serde_json::Value) -> RepositoryDto {
+    let repo = h.git_repo("repo");
+    let mut body = body;
+    body["path"] = repo.display().to_string().into();
+    h.json(post_json("/v1/repositories", body), StatusCode::CREATED)
+        .await
+}
+
+/// `PUT /v1/repositories/{id}` with `body`.
+async fn edit(h: &common::Harness, id: &str, body: serde_json::Value) -> RepositoryDto {
+    h.json(
+        put_json(&format!("/v1/repositories/{id}"), body),
+        StatusCode::OK,
+    )
+    .await
+}
+
+#[tokio::test]
+async fn a_new_repository_has_the_default_options() {
+    let h = harness().await;
+    let created = registered(&h, serde_json::json!({})).await;
+    assert_eq!(created.landing, Landing::Merge);
+    assert_eq!(created.specification, SpecificationTool::Openspec);
+
+    let read: serde_json::Value = h.get(&format!("/v1/repositories/{}", created.id)).await;
+    assert_eq!(read["landing"], "merge");
+    assert_eq!(read["specification"], "openspec");
+}
+
+#[tokio::test]
+async fn an_edit_changes_one_option() {
+    let h = harness().await;
+    let created = registered(&h, serde_json::json!({})).await;
+    let mut events = h.bus.subscribe();
+
+    let edited = edit(&h, &created.id, serde_json::json!({"landing": "pr"})).await;
+    assert_eq!(edited.landing, Landing::Pr);
+    assert_eq!(edited.specification, created.specification);
+
+    let event = next_event(&mut events, |e| e.event.kind() == "repository_updated").await;
+    let DomainEvent::RepositoryUpdated(dto) = event.event else {
+        unreachable!("matched on kind above");
+    };
+    assert_eq!(dto.landing, Landing::Pr);
+    assert_eq!(dto.specification, SpecificationTool::Openspec);
+}
+
+#[tokio::test]
+async fn an_edit_without_an_option_keeps_it() {
+    let h = harness().await;
+    let created = registered(
+        &h,
+        serde_json::json!({"landing": "pr", "specification": "openspec"}),
+    )
+    .await;
+    assert_eq!(created.landing, Landing::Pr);
+
+    let edited = edit(&h, &created.id, serde_json::json!({"description": "new"})).await;
+    assert_eq!(edited.description.as_deref(), Some("new"));
+    assert_eq!(edited.landing, Landing::Pr);
+    assert_eq!(edited.specification, SpecificationTool::Openspec);
+}
+
+/// A clone registers the checkout with the options that the request names.
+#[tokio::test]
+async fn a_clone_takes_the_two_options() {
+    let h = harness().await;
+    // The checkout is at the destination already, so nothing is cloned.
+    let destination = h.launcher.cfg.native_home.join("workspace").join("gadgets");
+    std::fs::create_dir_all(destination.parent().unwrap()).unwrap();
+    std::fs::rename(h.git_repo("existing"), &destination).unwrap();
+    sh(
+        &destination,
+        "git remote add origin git@github.com:acme/gadgets.git",
+    );
+    let request = |landing: &str| {
+        post_json(
+            "/v1/repositories/clone",
+            serde_json::json!({
+                "url": "git@github.com:acme/gadgets.git", "base_branch": "main",
+                "forge_host": "github.com", "owner": "acme", "name": "gadgets",
+                "landing": landing,
+            }),
+        )
+    };
+
+    let refused = h.error(request("rebase"), StatusCode::BAD_REQUEST).await;
+    assert!(
+        refused.error.message.contains("`merge` or `pr`"),
+        "{}",
+        refused.error.message
+    );
+    let cloned: RepositoryDto = h.json(request("pr"), StatusCode::CREATED).await;
+    assert_eq!(cloned.landing, Landing::Pr);
+    assert_eq!(cloned.specification, SpecificationTool::Openspec);
+}
+
+#[tokio::test]
+async fn an_unknown_option_value_is_refused_with_the_permitted_ones() {
+    let h = harness().await;
+    let repo = h.git_repo("repo");
+    let path = repo.display().to_string();
+
+    for (option, value, permitted) in [
+        ("landing", "rebase", "`merge` or `pr`"),
+        ("specification", "none", "`openspec`"),
+    ] {
+        let refused = h
+            .error(
+                post_json(
+                    "/v1/repositories",
+                    serde_json::json!({"path": path, option: value}),
+                ),
+                StatusCode::BAD_REQUEST,
+            )
+            .await;
+        let message = refused.error.message;
+        assert!(
+            message.contains(value) && message.contains(permitted),
+            "{message}"
+        );
+    }
+    let all: Vec<RepositoryDto> = h.get("/v1/repositories").await;
+    assert!(all.is_empty(), "a refused create registers nothing");
+
+    let created: RepositoryDto = h
+        .json(
+            post_json("/v1/repositories", serde_json::json!({"path": path})),
+            StatusCode::CREATED,
+        )
+        .await;
+    for (option, value) in [("landing", "rebase"), ("specification", "none")] {
+        h.error(
+            put_json(
+                &format!("/v1/repositories/{}", created.id),
+                serde_json::json!({"description": "changed", option: value}),
+            ),
+            StatusCode::BAD_REQUEST,
+        )
+        .await;
+    }
+    let kept: RepositoryDto = h.get(&format!("/v1/repositories/{}", created.id)).await;
+    assert_eq!(kept.description, None, "a refused edit changes nothing");
+    assert_eq!(kept.landing, Landing::Merge);
+}
+
+/// The check of the option and the schema that each client reads hold the
+/// tools of one table.
+#[tokio::test]
+async fn the_permitted_tools_come_from_one_table() {
+    let h = harness().await;
+    let tools: Vec<&str> = SpecificationTool::ALL
+        .iter()
+        .map(SpecificationTool::as_str)
+        .collect();
+
+    let doc: serde_json::Value = h.get("/api-docs/openapi.json").await;
+    assert_eq!(
+        doc["components"]["schemas"]["SpecificationTool"]["enum"],
+        serde_json::json!(tools)
+    );
+
+    let created = registered(&h, serde_json::json!({})).await;
+    for tool in SpecificationTool::ALL {
+        let edited = edit(
+            &h,
+            &created.id,
+            serde_json::json!({"specification": tool.as_str()}),
+        )
+        .await;
+        assert_eq!(edited.specification, tool);
+    }
 }

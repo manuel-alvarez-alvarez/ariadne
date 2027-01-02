@@ -83,12 +83,12 @@ fn no_help_screen_leaks_the_endpoint_of_the_shell_it_runs_in() {
 }
 
 /// The old pipeline's words are gone from every help screen: a task is
-/// staffed one agent per workflow column, and how it ends is the workflow's
-/// own gate, so no screen offers an author, a reviewer or a landing. The
-/// `reviewer` seat is the pull request review session's and stays where a
-/// seat is named.
+/// staffed one agent per workflow column, so no screen offers an author or a
+/// reviewer. Only the repository commands name a landing, which is an option of
+/// a repository. The `reviewer` seat is the pull request review session's and
+/// stays where a seat is named.
 #[test]
-fn no_help_screen_names_an_author_a_reviewer_or_a_landing() {
+fn no_help_screen_names_an_author_or_a_reviewer() {
     fn screens(cmd: &clap::Command, path: &mut Vec<String>, out: &mut Vec<(String, String)>) {
         out.push((path.join(" "), cmd.clone().render_long_help().to_string()));
         for sub in cmd.get_subcommands() {
@@ -102,8 +102,11 @@ fn no_help_screen_names_an_author_a_reviewer_or_a_landing() {
     assert!(out.len() > 50, "the walk reached {} screens", out.len());
     for (name, help) in out {
         let lower = help.to_lowercase();
-        for gone in ["author", "landing", "--reviewer", "no-reviewer"] {
+        for gone in ["author", "--reviewer", "no-reviewer"] {
             assert!(!lower.contains(gone), "{name} names {gone}: {help}");
+        }
+        if !name.starts_with("repo") {
+            assert!(!lower.contains("landing"), "{name} names a landing: {help}");
         }
     }
 }
@@ -1335,6 +1338,57 @@ fn an_agent_slot_that_names_no_real_agent_is_a_usage_error() {
     let err = refused("review=codex-acp:o3@");
     assert!(err.contains("no effort was named"), "{err}");
     assert!(refused("review=@high").contains("STEP:SKILLS=MODEL@EFFORT"));
+}
+
+/// `--landing` and `--specification` reach `repo add` and `repo update`. A
+/// command without one sends none, and a value that is not permitted is a
+/// usage error that names the permitted ones.
+#[test]
+fn repo_add_and_update_take_the_two_options() {
+    use ariadne_core::{Landing, SpecificationTool};
+
+    let options = |argv: &[&str]| match parse(argv).command {
+        Command::Repo {
+            command:
+                RepoCommand::Add {
+                    landing,
+                    specification,
+                    ..
+                }
+                | RepoCommand::Update {
+                    landing,
+                    specification,
+                    ..
+                },
+        } => (landing, specification),
+        _ => panic!("repo add or update"),
+    };
+    for command in [["add", "/r"], ["update", "01R"]] {
+        let argv = |rest: &[&'static str]| {
+            let mut argv = vec!["ariadne", "repo", command[0], command[1]];
+            argv.extend_from_slice(rest);
+            argv
+        };
+        assert_eq!(
+            options(&argv(&["--landing", "pr", "--specification", "openspec"])),
+            (Some(Landing::Pr), Some(SpecificationTool::Openspec))
+        );
+        assert_eq!(
+            options(&argv(&["--landing", "merge"])),
+            (Some(Landing::Merge), None)
+        );
+        assert_eq!(options(&argv(&["--description", "text"])), (None, None));
+        for (flag, value, permitted) in [
+            ("--landing", "rebase", "merge, pr"),
+            ("--specification", "none", "openspec"),
+        ] {
+            let error = Cli::try_parse_from(argv(&[flag, value]))
+                .err()
+                .expect("a value that is not permitted")
+                .to_string();
+            assert!(error.contains(permitted), "{error}");
+        }
+    }
 }
 
 /// A repository supplies the workflow for a new goal that leaves it out.

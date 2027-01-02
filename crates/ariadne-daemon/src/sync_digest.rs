@@ -22,7 +22,7 @@ use crate::http::convert::{
 };
 
 /// The format of the digests this daemon answers and knows.
-pub(crate) const FORMAT: u32 = 2;
+pub(crate) const FORMAT: u32 = 3;
 
 /// `value` as JSON with sorted object keys and no white space.
 fn canonical(value: &Value, out: &mut String) {
@@ -117,6 +117,8 @@ pub(crate) fn repository(repository: &RepositoryDto) -> String {
         "default_workflow": repository.default_workflow,
         "description": repository.description.clone().unwrap_or_default(),
         "permission_mode": to_value(&repository.permission_mode),
+        "landing": to_value(&repository.landing),
+        "specification": to_value(&repository.specification),
         "base_branch": repository.base_branch,
         "forge_enabled": repository.forge.as_ref().map(|forge| forge.enabled),
         "forge_webhook": repository.forge.as_ref().map(|forge| forge.webhook_enabled),

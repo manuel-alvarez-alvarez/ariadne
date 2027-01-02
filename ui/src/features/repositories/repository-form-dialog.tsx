@@ -2,8 +2,8 @@
  * Create and edit dialog for a repository — one form for both, because the two
  * differ only in where they post and in what an omitted base branch means.
  *
- * A repository is a checkout, a base branch, how its agents' permission
- * requests are answered, and the workflow a new goal against it runs where the
+ * A repository is a checkout, a base branch, how its work lands, the tool of its
+ * specification, how its agents' permission requests are answered, and the workflow a new goal against it runs where the
  * goal's own request names none. Which workflow a given goal runs is still
  * agreed with the user there, not here — this is only the default that choice
  * starts from.
@@ -38,6 +38,7 @@ import { z } from "zod"
 
 import { ApiError, type ForgeDetectionDto, type ForgeDto, type RepositoryDto } from "@/api"
 import { FormDialog, FormDialogBody, FormDialogContent } from "@/components/form-dialog"
+import { FormSelect } from "@/components/form-select"
 import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import {
@@ -54,8 +55,14 @@ import { describeError } from "@/lib/format"
 import { forgeCliName, forgeKindLabel, forgeRepositoryLabel } from "./forge"
 import { PERMISSION_MODES } from "./permission-modes"
 import { useCreateRepository, useDetectForge, useUpdateRepository } from "./queries"
+import { LANDING_MARKS, SPECIFICATION_MARKS } from "./repository-options"
 
 const PERMISSION_ITEMS = PERMISSION_MODES.map(({ value, label }) => ({ value, label }))
+const LANDING_ITEMS = Object.entries(LANDING_MARKS).map(([value, { label }]) => ({ value, label }))
+const SPECIFICATION_ITEMS = Object.entries(SPECIFICATION_MARKS).map(([value, { label }]) => ({
+  value,
+  label,
+}))
 
 /** The interval field as the API takes it: whole minutes, or null for the default. */
 function pollInterval(text: string): number | null {
@@ -88,6 +95,8 @@ const formSchema = z.object({
   base_branch: z.string().trim(),
   description: z.string(),
   auto_merge: z.boolean(),
+  landing: z.enum(["merge", "pr"]),
+  specification: z.enum(["openspec"]),
   permission_mode: z.enum(["auto", "ask", "learn", "ai"]),
   default_workflow: z.string().min(1, "Pick a workflow."),
   forge_enabled: z.boolean(),
@@ -109,6 +118,8 @@ const EMPTY_VALUES: RepositoryFormValues = {
   base_branch: "",
   description: "",
   auto_merge: false,
+  landing: "merge",
+  specification: "openspec",
   permission_mode: "auto",
   default_workflow: "",
   forge_enabled: false,
@@ -221,6 +232,8 @@ export function RepositoryFormDialog({
         base_branch: repository.base_branch,
         description: repository.description ?? "",
         auto_merge: repository.auto_merge,
+        landing: repository.landing,
+        specification: repository.specification,
         permission_mode: repository.permission_mode,
         default_workflow: repository.default_workflow ?? "",
         forge_enabled: repository.forge?.enabled ?? false,
@@ -262,6 +275,8 @@ export function RepositoryFormDialog({
             // Empty is how the daemon spells "clear the description".
             description,
             auto_merge: values.auto_merge,
+            landing: values.landing,
+            specification: values.specification,
             permission_mode: values.permission_mode,
             default_workflow: workflow,
             ...(Object.keys(forgeUpdate).length > 0 ? { forge: forgeUpdate } : {}),
@@ -275,6 +290,8 @@ export function RepositoryFormDialog({
           base_branch: branch || null,
           description: description || null,
           auto_merge: values.auto_merge,
+          landing: values.landing,
+          specification: values.specification,
           permission_mode: values.permission_mode,
           default_workflow: workflow,
           ...(detected
@@ -476,6 +493,30 @@ export function RepositoryFormDialog({
               Merge task pull requests with squash. Enable Allow auto-merge and required checks in
               GitHub first.
             </FieldDescription>
+          </Field>
+
+          <Field>
+            <FieldLabel htmlFor="repository-landing">Landing</FieldLabel>
+            <FormSelect
+              control={control}
+              name="landing"
+              id="repository-landing"
+              options={LANDING_ITEMS}
+            />
+            <FieldDescription>
+              How the work of a task lands: a merge, or a pull request.
+            </FieldDescription>
+          </Field>
+
+          <Field>
+            <FieldLabel htmlFor="repository-specification">Specification</FieldLabel>
+            <FormSelect
+              control={control}
+              name="specification"
+              id="repository-specification"
+              options={SPECIFICATION_ITEMS}
+            />
+            <FieldDescription>The tool that holds the specification.</FieldDescription>
           </Field>
 
           <Field data-invalid={formState.errors.default_workflow ? true : undefined}>

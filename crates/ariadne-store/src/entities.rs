@@ -6,7 +6,8 @@ use std::str::FromStr;
 
 use ariadne_core::plan_document::{PlanDocumentAuthor, PlanProblem};
 use ariadne_core::{
-    AttentionReason, ForgeKind, GoalStatus, PermissionMode, Seat, SessionStatus, TaskStatus,
+    AttentionReason, ForgeKind, GoalStatus, Landing, PermissionMode, Seat, SessionStatus,
+    SpecificationTool, TaskStatus,
 };
 
 use crate::defaults::{
@@ -47,6 +48,10 @@ enum_columns! {
     Goal { status: GoalStatus }
     Task { status: TaskStatus }
     ForgeIntegration { kind: ForgeKind }
+    Repository {
+        landing: Landing,
+        specification: SpecificationTool,
+    }
     AgentSession {
         seat: [Seat],
         status: SessionStatus,
@@ -387,6 +392,11 @@ pub struct Repository {
     /// (workflows): a name of the catalog.
     pub default_workflow: String,
     pub id: String,
+    /// As [`Landing`] spells it. Read through [`Repository::landing`].
+    pub landing: String,
+    /// As [`SpecificationTool`] spells it. Read through
+    /// [`Repository::specification`].
+    pub specification: String,
     /// Absolute path of the checkout.
     pub path: String,
     pub base_branch: String,

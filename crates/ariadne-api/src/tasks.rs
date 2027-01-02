@@ -751,6 +751,11 @@ pub const NAMED_BASE: &str = "named-base-v1";
 /// The worker accepts title provenance for standalone tasks.
 pub const TASK_TITLES: &str = "task-titles-v1";
 
+/// A worker takes the saved steps, the landing and the parent of a task. A host
+/// that lacks it is a host of the release before: it gets no workflow, neither
+/// repository option and no default workflow (hosts).
+pub const TASK_TREE: &str = "task-tree-v1";
+
 /// The filtered, resumable event stream and the batched read (daemon-link, part
 /// A).
 pub const LINK_STREAM: &str = "link-stream-v1";

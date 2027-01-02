@@ -184,6 +184,64 @@ fn even_an_empty_hosts_table_is_refused() {
 }
 
 /// `http://host:80` names its port even though 80 is the scheme's default.
+/// Registers a host that serves `router`, and waits for its one problem.
+/// One host for each test keeps the full push of an older host short.
+async fn says_to_update(router: axum::Router) {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    let (_dir, home) = home_with("");
+    std::fs::write(
+        home.join("host-fixture.toml"),
+        format!("[hosts.box]\nendpoint = \"http://{address}\"\n"),
+    )
+    .unwrap();
+    let h = harness().home(home).await;
+    h.state.hosts.start();
+
+    common::eventually(common::TIMEOUT, "the host to update", || async {
+        let listed: Vec<HostDto> = h.get("/v1/hosts").await;
+        listed.iter().any(|host| {
+            host.name == "box"
+                && host.sync.problems.iter().any(|problem| {
+                    problem.item == "workflows" && problem.message.contains("update")
+                })
+        })
+    })
+    .await;
+    h.state.hosts.shutdown().await;
+}
+
+/// A worker of this release lists `task-tree-v1`. A host that lacks it is a
+/// host of the release before: its sync says to update it.
+#[tokio::test]
+async fn a_host_with_no_task_tree_is_of_the_release_before() {
+    let far = common::harness().await;
+    let protocol: ariadne_api::tasks::RemoteTaskProtocol =
+        far.get("/v1/remote-tasks/protocol").await;
+    assert!(protocol.capabilities.iter().any(|c| c == "task-tree-v1"));
+
+    let before = std::sync::Arc::new(true.into());
+    says_to_update(common::of_the_release_before(far.router.clone(), before)).await;
+}
+
+/// A host with no protocol route at all is older still.
+#[tokio::test]
+async fn a_host_with_no_protocol_is_of_the_release_before() {
+    use axum::response::IntoResponse;
+
+    let far = common::harness().await;
+    let router = far.router.clone().layer(axum::middleware::from_fn(
+        |request: axum::extract::Request, next: axum::middleware::Next| async move {
+            if request.uri().path() == "/v1/remote-tasks/protocol" {
+                return axum::http::StatusCode::NOT_FOUND.into_response();
+            }
+            next.run(request).await
+        },
+    ));
+    says_to_update(router).await;
+}
+
 #[tokio::test]
 async fn an_http_host_on_the_default_port_is_accepted_and_listed() {
     let (_dir, home) = home_with("[hosts.web]\nendpoint = \"http://example.com:80\"\n");

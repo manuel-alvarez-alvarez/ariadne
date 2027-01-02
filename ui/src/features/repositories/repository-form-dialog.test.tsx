@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { screen, waitFor } from "@testing-library/react"
+import { fireEvent, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { expect, it, vi } from "vitest"
 
@@ -26,6 +26,11 @@ function stubDaemon(
     if (extraResponse) return extraResponse
     return new Response("not found", { status: 404 })
   })
+}
+
+/** The label a select shows, without the arrow of its trigger. */
+function shown(select: HTMLElement): string | null | undefined {
+  return select.querySelector('[data-slot="select-value"]')?.textContent
 }
 
 /** Registering with no workflow picked is refused before it reaches the daemon. */
@@ -369,6 +374,80 @@ it("reads and changes repository auto-merge", async () => {
   await user.click(toggle)
   await user.click(screen.getByRole("button", { name: /save/i }))
   await waitFor(() => expect(sentBody).toMatchObject({ auto_merge: true }))
+})
+
+it("sends the landing and the specification tool", async () => {
+  const user = userEvent.setup({ delay: null })
+  let sentBody: unknown
+  stubDaemon(null, async (pathname, request) => {
+    if (pathname.startsWith("/v1/repositories/") && request.method === "PUT") {
+      sentBody = await request.json()
+      return jsonResponse(aRepository({ landing: "pr" }))
+    }
+    return undefined
+  })
+  renderScreen(<RepositoryFormDialog open onOpenChange={vi.fn()} repository={aRepository()} />)
+
+  const landing = await screen.findByRole("combobox", { name: "Landing" })
+  expect(shown(landing)).toBe("Merge")
+  await user.click(landing)
+  await user.click(await screen.findByRole("option", { name: "Request" }))
+  await user.click(screen.getByRole("button", { name: /save/i }))
+
+  await waitFor(() =>
+    expect(sentBody).toMatchObject({
+      landing: "pr",
+      specification: "openspec",
+      auto_merge: false,
+      permission_mode: "auto",
+      default_workflow: "build-test",
+    }),
+  )
+})
+
+it("shows the stored landing of an edited repository", async () => {
+  stubDaemon(null)
+  renderScreen(
+    <RepositoryFormDialog
+      open
+      onOpenChange={vi.fn()}
+      repository={aRepository({ landing: "pr" })}
+    />,
+  )
+
+  const landing = await screen.findByRole("combobox", { name: "Landing" })
+  expect(shown(landing)).toBe("Request")
+})
+
+it("starts a new repository on Merge and OpenSpec", async () => {
+  const user = userEvent.setup({ delay: null })
+  let sentBody: unknown
+  stubDaemon(null, async (pathname, request) => {
+    if (pathname === "/v1/repositories" && request.method === "POST") {
+      sentBody = await request.json()
+      return jsonResponse(aRepository(), 201)
+    }
+    return undefined
+  })
+  renderScreen(<RepositoryFormDialog open onOpenChange={vi.fn()} repository={null} />)
+
+  const landing = await screen.findByRole("combobox", { name: "Landing" })
+  const specification = screen.getByRole("combobox", { name: "Specification" })
+  expect([shown(landing), shown(specification)]).toEqual(["Merge", "OpenSpec"])
+
+  fireEvent.change(screen.getByLabelText("Path"), {
+    target: { value: "/home/me/dev/widgets" },
+  })
+  await user.click(await screen.findByLabelText("Default workflow"))
+  await user.click(await screen.findByRole("option", { name: "build-test" }))
+  await user.click(specification)
+  expect(screen.getAllByRole("option").map((option) => option.textContent)).toEqual(["OpenSpec"])
+  await user.keyboard("{Escape}")
+  await user.click(screen.getByRole("button", { name: /register/i }))
+
+  await waitFor(() =>
+    expect(sentBody).toMatchObject({ landing: "merge", specification: "openspec" }),
+  )
 })
 
 // The stream can be down while REST is up, so the save itself must do it.
